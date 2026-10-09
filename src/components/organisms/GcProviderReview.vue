@@ -96,7 +96,8 @@ async function submitFinishReview(verdict: SelectableVerdict, summary: string): 
 // confirmReviewDraftSubmission / reopenUnconfirmedReviewDraft had no caller.
 const isUnconfirmed = computed(() => drafts.records[props.id]?.draft?.state === 'unconfirmed')
 const isSubmittingDraft = computed(() => drafts.records[props.id]?.draft?.state === 'submitting')
-const isInterrupted = computed(() => isSubmittingDraft.value && !drafts.records[props.id]?.submitting && !props.submitting)
+const isDraftUnavailable = computed(() => drafts.records[props.id]?.syncState === 'unavailable')
+const isInterrupted = computed(() => isSubmittingDraft.value && !isDraftUnavailable.value && !drafts.records[props.id]?.submitting && !props.submitting)
 const unconfirmedBusy = ref(false)
 async function confirmDraftSubmitted(): Promise<void> {
   unconfirmedBusy.value = true
@@ -168,9 +169,9 @@ function updateAction(event: Event): void {
   <section class="provider-review">
     <header class="review-actions-bar">
       <div class="review-toolbar">
-        <GcButton v-if="hasDraftRecord" variant="primary" :disabled="busy || isUnconfirmed || isSubmittingDraft" @click="openFinishReview">{{ draftCopy.finishReview }}<template v-if="drafts.pendingCount(id) > 0"> ({{ drafts.pendingCount(id) }})</template></GcButton>
+        <GcButton v-if="hasDraftRecord" variant="primary" :disabled="busy || isDraftUnavailable || isUnconfirmed || isSubmittingDraft" @click="openFinishReview">{{ draftCopy.finishReview }}<template v-if="drafts.pendingCount(id) > 0"> ({{ drafts.pendingCount(id) }})</template></GcButton>
         <GcButton v-else ref="reviewTrigger" variant="primary" :disabled="busy || submitting" @click="focusReview">{{ copy.review }}</GcButton>
-        <GcButton v-if="hasDraftRecord && drafts.records[id]?.draft" :disabled="busy || isUnconfirmed || isSubmittingDraft" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton>
+        <GcButton v-if="hasDraftRecord && drafts.records[id]?.draft" :disabled="busy || isDraftUnavailable || isUnconfirmed || isSubmittingDraft" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton>
         <GcMenuButton :label="REVIEW_DIFF_COPY.stackActions" :disabled="busy || submitting"
           trigger-class="rounded-gc-4 border border-bd p-gc-6 text-tx3 hover:bg-elev hover:text-tx">
           <GcIcon name="moreHorizontal" />
@@ -178,6 +179,7 @@ function updateAction(event: Event): void {
         </GcMenuButton>
       </div>
       <p v-if="finishReviewUnavailable" role="alert">{{ finishReviewUnavailable }}</p>
+      <p v-if="isDraftUnavailable" role="alert" data-ui="review-draft.unavailable">{{ drafts.records[id]?.error ?? draftCopy.unavailable }}</p>
       <div v-if="isInterrupted" class="discard-review-confirm" role="alert" :aria-label="draftCopy.interruptedTitle">
         <p><strong>{{ draftCopy.interruptedTitle }}</strong> {{ draftCopy.interruptedBody }}</p>
         <p v-if="drafts.records[id]?.error">{{ drafts.records[id]?.error }}</p>
@@ -187,7 +189,7 @@ function updateAction(event: Event): void {
           <GcButton data-ui="review-draft.check-interrupted" :disabled="unconfirmedBusy || drafts.records[id]?.submitting || submitting" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton>
         </div>
       </div>
-      <div v-if="isUnconfirmed" class="discard-review-confirm" role="alert" :aria-label="draftCopy.unconfirmedTitle">
+      <div v-if="isUnconfirmed && !isDraftUnavailable" class="discard-review-confirm" role="alert" :aria-label="draftCopy.unconfirmedTitle">
         <p><strong>{{ draftCopy.unconfirmedTitle }}</strong> {{ draftCopy.unconfirmedBody }}</p>
         <p v-if="drafts.records[id]?.error">{{ drafts.records[id]?.error }}</p>
         <p v-if="drafts.records[id]?.submitError">{{ drafts.records[id]?.submitError }}</p>

@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 
 import { errorMessage } from '@/utils/ipcError'
 import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVE_DELAY_MS } from '@/constants/reviewDrafts'
@@ -73,6 +74,14 @@ interface ComposerDraft {
   side: DiffSide
   line: number
   body: string
+}
+
+function markRepositoryUnavailable(record: ReviewDraftTabState, error: { code: string, message: string }): boolean {
+  if (!REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) return false
+  record.syncState = 'unavailable'
+  record.error = error.message
+  record.submitError = null
+  return true
 }
 
 function composerKey(baseOid: string, headOid: string, path: string, side: DiffSide, line: number): string {
@@ -267,7 +276,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       ])
       if (this.records[id] !== record || this.refreshGenerations[id] !== refreshGeneration) return
       if (record.localRepositoryId === localRepositoryId && record.repoPath === repoPath
-        && record.pullRequestId === pullRequestId) return
+        && record.pullRequestId === pullRequestId && record.syncState !== 'unavailable') return
       const bindingChanged = record.localRepositoryId !== localRepositoryId || record.pullRequestId !== pullRequestId
       if (bindingChanged) {
         record.saveGeneration += 1
@@ -570,7 +579,10 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         record.error = null
         try {
           const result = await commands.discardReviewDraft(draft.id)
-          if (result.status === 'error') { record.error = result.error.message; return false }
+          if (result.status === 'error') {
+            if (!markRepositoryUnavailable(record, result.error)) record.error = result.error.message
+            return false
+          }
           record.draft = null
           record.syncState = record.localRepositoryId === null ? 'unavailable' : 'unsynced'
           return true
@@ -619,7 +631,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           if (result.error.code === 'review_partially_submitted' && record.draft !== null) {
             record.draft = { ...record.draft, state: 'unconfirmed' }
             record.submitError = REVIEW_DRAFT_COPY.submitPartial
-          } else {
+          } else if (!markRepositoryUnavailable(record, result.error)) {
             record.submitError = result.error.message
           }
           return false
@@ -673,7 +685,10 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           repository,
           number: record.context.number,
         })
-        if (result.status === 'error') { record.submitError = result.error.message; return false }
+        if (result.status === 'error') {
+          if (!markRepositoryUnavailable(record, result.error)) record.submitError = result.error.message
+          return false
+        }
         const outcome = result.data
         if (outcome.status === 'submitted') {
           record.draft = null

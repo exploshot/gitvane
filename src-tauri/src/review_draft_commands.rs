@@ -1,7 +1,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gitvane_core::cli_provider::recover_interrupted_submission_for_checkout_impl;
+use gitvane_core::cli_provider::{
+    recover_interrupted_submission_for_checkout_impl, require_draft_for_checkout_impl,
+};
 use gitvane_core::provider_adapter::{ReviewPresence, ReviewSubmission};
 use gitvane_core::provider_service::{
     reconcile_review_with_provider, server_clock_seconds_from_provider,
@@ -78,17 +80,31 @@ pub(crate) async fn interrupted_submission_path(
     store: &store::SqlStore,
     review_draft_id: &str,
 ) -> Result<Option<String>, IpcError> {
-    let id = store::RecordId::parse(review_draft_id).map_err(review_draft_error)?;
-    let draft = store
-        .find_review_draft(id)
-        .await
-        .map_err(review_draft_error)?
-        .ok_or_else(|| IpcError::not_found(RECOVERY_DRAFT_MISSING.to_owned()))?;
+    let draft = find_review_draft(store, review_draft_id).await?;
     if draft.state != store::ReviewDraftState::Submitting {
         return Ok(None);
     }
+    Ok(Some(review_draft_repository_path(store, &draft).await?))
+}
+
+async fn find_review_draft(
+    store: &store::SqlStore,
+    review_draft_id: &str,
+) -> Result<store::ReviewDraftRecord, IpcError> {
+    let id = store::RecordId::parse(review_draft_id).map_err(review_draft_error)?;
+    store
+        .find_review_draft(id)
+        .await
+        .map_err(review_draft_error)?
+        .ok_or_else(|| IpcError::not_found(RECOVERY_DRAFT_MISSING.to_owned()))
+}
+
+async fn review_draft_repository_path(
+    store: &store::SqlStore,
+    draft: &store::ReviewDraftRecord,
+) -> Result<String, IpcError> {
     let repository = store
-        .find_repository(draft.local_repository_id)
+        .find_repository(draft.local_repository_id.clone())
         .await
         .map_err(review_draft_error)?
         .ok_or_else(|| IpcError::repository_path_unavailable(RECOVERY_REPOSITORY_MISSING))?;
@@ -99,7 +115,7 @@ pub(crate) async fn interrupted_submission_path(
     let path = path
         .to_str()
         .ok_or_else(|| Error::Validation { reason: RECOVERY_PATH_NOT_UTF8.to_owned() })?;
-    Ok(Some(path.to_owned()))
+    Ok(path.to_owned())
 }
 
 #[tauri::command]
@@ -181,9 +197,19 @@ pub async fn submit_review_draft(
     provider: State<'_, Arc<ProviderService>>,
     request: SubmitReviewDraftRequest,
 ) -> Result<SubmitReviewDraftReceipt, IpcError> {
-    submit_review_draft_impl(&store, provider.inner().as_ref(), &SystemClock, request)
-        .await
-        .map_err(review_draft_error)
+    let draft = find_review_draft(&store, &request.review_draft_id).await?;
+    let repo_path = review_draft_repository_path(&store, &draft).await?;
+    let store = Arc::clone(&store);
+    let provider = Arc::clone(&provider);
+    dispatch::run_repository_stack_mutation(None, repo_path, None, move |canonical, context| {
+        context.checkpoint()?;
+        let common = dispatch::repository_scope().admit(&canonical)?.common().to_path_buf();
+        gitvane_core::stack_journal::block_on(async {
+            require_draft_for_checkout_impl(&store, &common, &request.review_draft_id).await?;
+            submit_review_draft_impl(&store, provider.as_ref(), &SystemClock, request).await
+        })
+    })
+    .await
 }
 
 #[tauri::command]

@@ -347,15 +347,15 @@ describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () =>
     wrapper.unmount()
   })
 
-  it('offers discard directly for an interrupted CLI submission', async () => {
+  it('hides interrupted recovery actions when discard loses the repository', async () => {
     seedRecord({ draft: {
       id: 'draft-1', pullRequestId: 'pr-1', localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID, worktreeId: null,
       baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40), state: 'submitting', verdict: 'commented', body: 'summary', updatedAt: 0,
       comments: [],
     } })
-    commands.discardReviewDraft
-      .mockResolvedValueOnce({ status: 'error', error: { code: 'repository_not_found', message: 'Repository is unavailable' } })
-      .mockResolvedValueOnce({ status: 'ok', data: null })
+    commands.discardReviewDraft.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_not_found', message: 'Repository is unavailable',
+    } })
     const wrapper = mount(GcProviderReview, {
       props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitLab', busy: false, submitting: false, receipt: null },
     })
@@ -366,16 +366,56 @@ describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () =>
     const confirm = buttons.find(button => button.text() === draftCopy.discardReviewConfirm)
     expect(confirm).toBeDefined()
     await confirm!.trigger('click')
-    await vi.waitFor(() => expect(wrapper.get('[role="alert"]').text()).toContain('Repository is unavailable'))
+    await vi.waitFor(() => expect(wrapper.get('[data-ui="review-draft.unavailable"]').text()).toContain('Repository is unavailable'))
     expect(useReviewDraftsStore().records['tab-1']?.draft?.state).toBe('submitting')
-    await wrapper.get('[data-ui="review-draft.discard-interrupted"]').trigger('click')
-    const retryButtons = wrapper.get('[role="alertdialog"]').findAll('button')
-    expect(retryButtons.length).toBeGreaterThan(0)
-    const retry = retryButtons.find(button => button.text() === draftCopy.discardReviewConfirm)
-    expect(retry).toBeDefined()
-    await retry!.trigger('click')
-    await vi.waitFor(() => expect(commands.discardReviewDraft).toHaveBeenCalledTimes(2))
-    await vi.waitFor(() => expect(useReviewDraftsStore().records['tab-1']?.draft).toBeNull())
+    expect(wrapper.find('[data-ui="review-draft.discard-interrupted"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="review-draft.check-interrupted"]').exists()).toBe(false)
+    expect(commands.discardReviewDraft).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('hides provider recovery actions after an unavailable repository response', async () => {
+    seedProviderRepository()
+    seedRecord({ draft: {
+      id: 'draft-1', pullRequestId: 'pr-1', localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID, worktreeId: null,
+      baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40), state: 'submitting', verdict: 'commented', body: 'summary', updatedAt: 0,
+      comments: [],
+    } })
+    commands.reconcileReviewDraftSubmission.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_path_unavailable', message: 'Repository folder is missing',
+    } })
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitLab', busy: false, submitting: false, receipt: null },
+    })
+
+    await wrapper.get('[data-ui="review-draft.check-interrupted"]').trigger('click')
+    await vi.waitFor(() => expect(wrapper.get('[data-ui="review-draft.unavailable"]').text()).toContain('Repository folder is missing'))
+    expect(wrapper.find('[data-ui="review-draft.check-interrupted"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="review-draft.discard-interrupted"]').exists()).toBe(false)
+    expect(useReviewDraftsStore().records['tab-1']?.syncState).toBe('unavailable')
+    wrapper.unmount()
+  })
+
+  it('shows an unavailable state without unconfirmed recovery actions', () => {
+    seedRecord({
+      draft: {
+        id: 'draft-1', pullRequestId: 'pr-1', localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID, worktreeId: null,
+        baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40), state: 'unconfirmed', verdict: 'commented', body: 'summary', updatedAt: 0,
+        comments: [],
+      },
+      syncState: 'unavailable', error: 'Repository folder is missing',
+    })
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitLab', busy: false, submitting: false, receipt: null },
+    })
+
+    expect(wrapper.get('[data-ui="review-draft.unavailable"]').text()).toContain('Repository folder is missing')
+    expect(wrapper.find(`[aria-label="${draftCopy.unconfirmedTitle}"]`).exists()).toBe(false)
+    const buttons = wrapper.findAll('button')
+    expect(buttons.length).toBeGreaterThan(0)
+    const finish = buttons.find(button => button.text().startsWith(draftCopy.finishReview))
+    expect(finish).toBeDefined()
+    expect(finish?.attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
 

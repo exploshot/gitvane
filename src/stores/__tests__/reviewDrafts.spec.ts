@@ -746,6 +746,21 @@ describe('useReviewDraftsStore submitDraft', () => {
     expect(store.records[TAB_ID]?.receipt?.confirmed).toBe(false)
   })
 
+  it('marks a draft unavailable when submission loses repository access', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft(), syncState: 'saved' })
+    seedProviderRepository()
+    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft() })
+    commands.submitReviewDraft.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_path_unavailable', message: 'Repository folder is missing',
+    } })
+
+    expect(await store.submitDraft(TAB_ID, 'approved', 'summary')).toBe(false)
+    expect(store.records[TAB_ID]?.syncState).toBe('unavailable')
+    expect(store.records[TAB_ID]?.error).toBe('Repository folder is missing')
+    expect(store.records[TAB_ID]?.draft?.state).toBe('drafting')
+  })
+
   it('refuses to submit without clobbering state when no dashboard repository resolves (NGG-232 m7)', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, { draft: draft() })
@@ -902,6 +917,38 @@ describe('useReviewDraftsStore partial submission and reconcileSubmission (NGG-1
     expect(store.records[TAB_ID]?.draft?.state).toBe('unconfirmed')
   })
 
+  it('marks an interrupted draft unavailable when its repository vanishes during recovery', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: { ...draft(), state: 'submitting' }, syncState: 'saved' })
+    seedProviderRepository()
+    commands.reconcileReviewDraftSubmission.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_path_unavailable', message: 'Repository was removed',
+    } })
+
+    expect(await store.reconcileSubmission(TAB_ID)).toBe(false)
+    expect(store.records[TAB_ID]?.syncState).toBe('unavailable')
+    expect(store.records[TAB_ID]?.error).toBe('Repository was removed')
+    expect(store.records[TAB_ID]?.submitError).toBeNull()
+    expect(store.records[TAB_ID]?.draft?.state).toBe('submitting')
+  })
+
+  it('clears a recovery unavailable state when repository access returns with the same binding', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, {
+      localRepositoryId: 'repo-id', repoPath: '/path', pullRequestId: 'pull-request-42',
+      draft: { ...draft(), state: 'submitting' }, syncState: 'unavailable', error: 'Repository was removed',
+    })
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: {
+      localRepositoryId: 'repo-id', repoPath: '/path', grantRecoveryCount: 0,
+    } })
+
+    await store.refreshRepository(TAB_ID)
+
+    expect(store.records[TAB_ID]?.syncState).toBe('unsynced')
+    expect(store.records[TAB_ID]?.error).toBeNull()
+    expect(store.records[TAB_ID]?.draft?.state).toBe('submitting')
+  })
+
   it('refuses to reconcile without a resolvable provider repository', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, { draft: { ...draft(), state: 'unconfirmed' } })
@@ -913,6 +960,19 @@ describe('useReviewDraftsStore partial submission and reconcileSubmission (NGG-1
 })
 
 describe('useReviewDraftsStore discardDraft (NGG-341-gated)', () => {
+  it('marks a stranded draft unavailable when discard loses repository access', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: { ...draft(), state: 'submitting' }, syncState: 'saved' })
+    commands.discardReviewDraft.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_not_in_session', message: 'Repository permission expired',
+    } })
+
+    expect(await store.discardDraft(TAB_ID)).toBe(false)
+    expect(store.records[TAB_ID]?.syncState).toBe('unavailable')
+    expect(store.records[TAB_ID]?.error).toBe('Repository permission expired')
+    expect(store.records[TAB_ID]?.draft?.state).toBe('submitting')
+  })
+
   it('discards the draft via IPC and resets sync state', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, { draft: draft({ comments: [comment()] }), syncState: 'saved' })

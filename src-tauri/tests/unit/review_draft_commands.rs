@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,11 +13,12 @@ use providers::contract::{
 use reqwest::header::{DATE, HeaderMap, HeaderValue};
 use reqwest::{Method, Request, StatusCode};
 use serde_json::{Value, json};
+use tauri::Manager;
+use tokio::sync::watch;
 
 use super::*;
 
 use crate::error::IpcErrorCode;
-use gitvane_core::cli_provider::recover_interrupted_submission_for_checkout_impl;
 use gitvane_core::provider_adapter::Adapter;
 use gitvane_core::review_drafts::{
     AnchorReconciliationPlan, apply_review_draft_anchors, confirm_review_draft_submission_impl,
@@ -70,6 +71,11 @@ const DELETED_PATH: &str = "deleted.txt";
 const HUNG_SUBMIT_TIMEOUT: Duration = Duration::from_millis(50);
 const HUNG_SUBMIT_TEST_CEILING: Duration = Duration::from_secs(10);
 const GENEROUS_SUBMIT_TIMEOUT: Duration = Duration::from_secs(30);
+const GUI_COMMAND_TEST_ENV: &str = "NGG_1643_GUI_COMMAND_TEST";
+const GUI_RECOVERY_TEST: &str = "provider_commands::review_draft_command_tests::gui_command_recovers_an_interrupted_cli_draft_before_discarding";
+const GUI_OVERLAP_TEST: &str = "provider_commands::review_draft_command_tests::gui_recovery_waits_for_provider_submission_receipt";
+const GUI_RECOVERY_WAIT: Duration = Duration::from_millis(100);
+const GUI_SINGLE_TEST_POPULATION: &str = "running 1 test";
 
 struct TestClock(AtomicI64);
 
@@ -103,6 +109,46 @@ impl HttpTransport for ScriptedTransport {
             self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
         })
     }
+}
+
+struct PausedReviewTransport {
+    scripted: Arc<ScriptedTransport>,
+    started: watch::Sender<bool>,
+    release: watch::Receiver<bool>,
+}
+
+impl HttpTransport for PausedReviewTransport {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            if request.method() == Method::POST {
+                self.started.send_replace(true);
+                let mut release = self.release.clone();
+                loop {
+                    if *release.borrow_and_update() {
+                        break;
+                    }
+                    release.changed().await.expect("provider write released");
+                }
+            }
+            self.scripted.send(request).await
+        })
+    }
+}
+
+fn isolated_gui_command_test(name: &str) -> bool {
+    if std::env::var(GUI_COMMAND_TEST_ENV).is_ok_and(|selected| selected == name) {
+        return false;
+    }
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--exact", name, "--nocapture", "--test-threads=1"])
+        .env(GUI_COMMAND_TEST_ENV, name)
+        .output()
+        .expect("isolated GUI command test");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{name} failed: {stdout}\n{stderr}");
+    assert!(stdout.contains(GUI_SINGLE_TEST_POPULATION), "{name} did not run: {stdout}");
+    true
 }
 
 struct HangingTransport {
@@ -238,6 +284,41 @@ async fn seeded_store() -> (tempfile::TempDir, Arc<SqlStore>, SeedIds) {
         "keychain:github.com/ngg",
     )
     .await
+}
+
+async fn attach_real_repository(
+    directory: &tempfile::TempDir,
+    sql: &SqlStore,
+    ids: &SeedIds,
+) -> PathBuf {
+    let path = directory.path().join("repository");
+    let repository = git2::Repository::init(&path).expect("Git repository");
+    let canonical = path.canonicalize().expect("canonical worktree");
+    let common = repository.path().canonicalize().expect("canonical Git directory");
+    let mut record = sql
+        .find_repository(ids.repository.clone())
+        .await
+        .expect("repository lookup")
+        .expect("repository present");
+    record.canonical_git_dir =
+        store::LocalDirectoryPath::parse(common.to_str().expect("UTF-8 Git directory"))
+            .expect("stored Git directory");
+    sql.upsert_repository(record).await.expect("repository updated");
+    canonical
+}
+
+fn grant_real_repository(path: &Path) {
+    if crate::desktop_workers::current().is_err() {
+        crate::desktop_workers::initialize().expect("desktop worker authority");
+    }
+    let identity = crate::ipc::dispatch::repository_identity_from_directory(path)
+        .expect("repository identity");
+    crate::ipc::dispatch::grant_repository_to_scope(
+        identity,
+        path,
+        crate::ipc::dispatch::GrantSource::UserDialog,
+    )
+    .expect("repository grant");
 }
 
 // NGG-343, NGG-345: GitLab draft submission uses the stored provider identity.
@@ -572,8 +653,12 @@ async fn discarding_a_draft_is_refused_once_it_is_submitting() {
 }
 
 #[tokio::test]
-async fn gui_owner_recovers_an_interrupted_cli_draft_before_discarding() {
-    let (_directory, sql, ids) = seeded_store().await;
+async fn gui_command_recovers_an_interrupted_cli_draft_before_discarding() {
+    if isolated_gui_command_test(GUI_RECOVERY_TEST) {
+        return;
+    }
+    let (directory, sql, ids) = seeded_store().await;
+    let repository = attach_real_repository(&directory, &sql, &ids).await;
     let draft_id = fresh_id();
     let saved = save_review_draft_impl(
         &sql,
@@ -600,24 +685,118 @@ async fn gui_owner_recovers_an_interrupted_cli_draft_before_discarding() {
     let unchanged = sql.find_review_draft(id.clone()).await.expect("unchanged lookup");
     assert_eq!(unchanged.expect("draft exists").state, store::ReviewDraftState::Submitting);
 
-    recover_interrupted_submission_for_checkout_impl(
-        &sql,
-        Path::new(SEEDED_COMMON),
-        &saved.id,
-        &TestClock::new(BASE_TIMESTAMP),
-    )
-    .await
-    .expect("owner recovered draft");
-    let recovered = sql.find_review_draft(id.clone()).await.expect("draft lookup");
-    assert_eq!(recovered.expect("draft exists").state, store::ReviewDraftState::Unconfirmed);
-    discard_review_draft_impl(&sql, saved.id, &TestClock::new(BASE_TIMESTAMP))
+    grant_real_repository(&repository);
+    let app = tauri::test::mock_app();
+    assert!(app.manage(Arc::clone(&sql)));
+    crate::review_draft_commands::discard_review_draft(app.state::<Arc<SqlStore>>(), saved.id)
         .await
-        .expect("draft discarded");
+        .expect("GUI command recovered and discarded the draft");
     let discarded = sql.find_review_draft(id).await.expect("discarded lookup");
     assert_eq!(
         discarded.expect("discarded draft exists").state,
         store::ReviewDraftState::Discarded
     );
+}
+
+#[tokio::test]
+async fn gui_recovery_waits_for_provider_submission_receipt() {
+    if isolated_gui_command_test(GUI_OVERLAP_TEST) {
+        return;
+    }
+    let (directory, sql, ids) = seeded_store().await;
+    let repository = attach_real_repository(&directory, &sql, &ids).await;
+    let draft_id = fresh_id();
+    let saved = save_review_draft_impl(
+        &sql,
+        draft_dto(&draft_id, &ids, HEAD, ReviewDraftVerdictDto::Approved, Vec::new()),
+    )
+    .await
+    .expect("draft saved");
+    let scope = github_scope();
+    let scripted = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(github_pull()),
+        response(github_repository()),
+        response(github_review()),
+    ]);
+    let (started, mut started_receiver) = watch::channel(false);
+    let (release, release_receiver) = watch::channel(false);
+    let transport =
+        Arc::new(PausedReviewTransport { scripted, started, release: release_receiver });
+    let adapter = Adapter::GitHub(
+        GithubAdapter::new(fixture_client(&scope, transport)).expect("GitHub adapter"),
+    );
+    let (_provider_directory, service) =
+        service_with_connection(&scope, adapter, ProviderKind::GitHub, ProviderDeployment::Cloud)
+            .await;
+    let app = tauri::test::mock_app();
+    assert!(app.manage(Arc::clone(&sql)));
+    assert!(app.manage(Arc::new(service)));
+    let request = SubmitReviewDraftRequest {
+        review_draft_id: saved.id.clone(),
+        repository: provider_repository(scope.id()),
+        number: 7,
+    };
+    let unavailable = crate::review_draft_commands::submit_review_draft(
+        app.state::<Arc<SqlStore>>(),
+        app.state::<Arc<ProviderService>>(),
+        request.clone(),
+    )
+    .await;
+    assert!(matches!(
+        unavailable,
+        Err(crate::error::IpcError { code: IpcErrorCode::RepositoryNotInSession, .. })
+    ));
+    grant_real_repository(&repository);
+    let submit_handle = app.handle().clone();
+    let submission = tokio::spawn(async move {
+        crate::review_draft_commands::submit_review_draft(
+            submit_handle.state::<Arc<SqlStore>>(),
+            submit_handle.state::<Arc<ProviderService>>(),
+            request,
+        )
+        .await
+    });
+    tokio::time::timeout(HUNG_SUBMIT_TEST_CEILING, async {
+        loop {
+            if *started_receiver.borrow_and_update() {
+                break;
+            }
+            started_receiver.changed().await.expect("provider write started");
+        }
+    })
+    .await
+    .expect("provider write reached");
+    let id = RecordId::parse(&saved.id).expect("draft id");
+    let submitting = sql.find_review_draft(id.clone()).await.expect("draft lookup");
+    assert_eq!(submitting.expect("draft exists").state, store::ReviewDraftState::Submitting);
+
+    let discard_handle = app.handle().clone();
+    let mut discarding = tokio::spawn(async move {
+        crate::review_draft_commands::discard_review_draft(
+            discard_handle.state::<Arc<SqlStore>>(),
+            saved.id,
+        )
+        .await
+    });
+    assert!(tokio::time::timeout(GUI_RECOVERY_WAIT, &mut discarding).await.is_err());
+    let still_submitting = sql.find_review_draft(id.clone()).await.expect("draft lookup");
+    assert_eq!(still_submitting.expect("draft exists").state, store::ReviewDraftState::Submitting);
+
+    release.send_replace(true);
+    let receipt = tokio::time::timeout(HUNG_SUBMIT_TEST_CEILING, submission)
+        .await
+        .expect("submission finished")
+        .expect("submission task")
+        .expect("submission receipt stored");
+    assert!(receipt.confirmed);
+    let discard = tokio::time::timeout(HUNG_SUBMIT_TEST_CEILING, discarding)
+        .await
+        .expect("discard finished")
+        .expect("discard task");
+    assert!(discard.is_err());
+    let submitted = sql.find_review_draft(id).await.expect("draft lookup");
+    assert_eq!(submitted.expect("draft exists").state, store::ReviewDraftState::Submitted);
 }
 
 #[tokio::test]

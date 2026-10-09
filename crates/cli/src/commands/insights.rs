@@ -90,7 +90,7 @@ pub fn settle(
 ) -> Result<Output, Failure> {
     match (outcome, released) {
         (Ok(output), Ok(())) => Ok(output),
-        (Ok(output), Err(error)) => unavailable_for(&output.command, error.to_string()),
+        (Ok(output), Err(error)) => unavailable_for(output.command, error.to_string()),
         (Err(error), released) => Failure::settle(Err(error), released),
     }
 }

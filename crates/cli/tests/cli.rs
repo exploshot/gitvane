@@ -191,6 +191,28 @@ fn hotspots_shutdown_failure_does_not_report_available_files() {
     assert!(!output.text.contains("src/request.ts"));
 }
 
+#[test]
+fn owners_shutdown_failure_does_not_report_available_files() {
+    let available = gitvane_cli::Output::new(
+        "insights.owners",
+        &serde_json::json!({ "state": "available", "files": [{ "path": "src/request.ts" }] }),
+        "src/request.ts\n".to_owned(),
+    )
+    .expect("available output");
+    let shutdown = shared_errors::Error::Repo {
+        operation: "remote_shutdown",
+        path: None,
+        detail: "connection reset".to_owned(),
+    };
+
+    let output = insights::settle(Ok(available), Err(shutdown)).expect("typed unavailable output");
+
+    assert_eq!(output.command, "insights.owners");
+    assert_eq!(output.result["state"], "unavailable");
+    assert!(output.result["reason"].as_str().expect("reason").contains("connection reset"));
+    assert!(!output.text.contains("src/request.ts"));
+}
+
 #[tokio::test]
 async fn hotspots_dispatch_keeps_shutdown_failure_typed_unavailable() {
     let fixture = common::repository();

@@ -240,7 +240,7 @@ fn unselected_model_accounts_have_no_egress_policy() {
     let registry = AccountRegistry::new(accounts, Vec::new(), Vec::new()).expect("registry");
     let (policy, credentials) =
         ProfileCredentials::from_configuration(&[], &registry, None).expect("policy");
-    assert!(policy.hosts().len() >= 1);
+    assert!(!policy.hosts().is_empty());
     assert!(
         policy
             .hosts()
@@ -252,7 +252,7 @@ fn unselected_model_accounts_have_no_egress_policy() {
 }
 
 #[test]
-fn selected_model_account_excludes_other_enabled_accounts() {
+fn selected_model_account_excludes_other_enabled_accounts_and_credentials() {
     let accounts = vec![
         model_account(MODEL_ACCOUNT_ID, AccountToolKind::ClaudeCode, true),
         model_account(DISABLED_ACCOUNT_ID, AccountToolKind::Codex, true),
@@ -266,6 +266,11 @@ fn selected_model_account_excludes_other_enabled_accounts() {
     assert!(policy.hosts().len() >= 2);
     assert!(policy.hosts().iter().any(|entry| entry.host() == MODEL_HOST));
     assert!(policy.hosts().iter().all(|entry| entry.host() != DISABLED_MODEL_HOST));
+    let url = Url::parse(&format!("https://{MODEL_HOST}/v1/messages")).expect("model URL");
+    assert!(
+        credentials.authorization(MODEL_HOST, MODEL_ACCOUNT_ID, &url).expect("selected").is_none()
+    );
+    assert_denied(credentials.authorization(MODEL_HOST, DISABLED_ACCOUNT_ID, &url));
     let other = AccountId::try_from(DISABLED_ACCOUNT_ID.to_owned()).expect("other account");
     let (other_policy, _) =
         ProfileCredentials::from_configuration(&[], &registry, Some(&other)).expect("other policy");
@@ -367,7 +372,7 @@ async fn guest_auth_headers_cannot_leave_selected_model_host() {
         .await
         .expect("package decision");
     assert_denied(package.response);
-    assert!(package.decisions.len() >= 1);
+    assert!(!package.decisions.is_empty());
     assert_eq!(
         package.decisions[0].decision,
         EgressDecision::Refused(EgressRefusal::InvalidRequest)
@@ -389,7 +394,7 @@ async fn guest_auth_headers_cannot_leave_selected_model_host() {
         .await
         .expect("header decision");
     assert_denied(invalid_header.response);
-    assert!(invalid_header.decisions.len() >= 1);
+    assert!(!invalid_header.decisions.is_empty());
     assert_eq!(
         invalid_header.decisions[0].decision,
         EgressDecision::Refused(EgressRefusal::InvalidRequest)
@@ -449,7 +454,7 @@ async fn codex_account_header_reaches_only_chatgpt_transport() {
     );
     let calls = transport.calls.lock().expect("calls");
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].3, headers);
+    assert_eq!(calls[0].headers, headers);
 }
 
 struct FakeResolver {
@@ -571,9 +576,16 @@ fn assert_denied<T>(result: Result<T>) {
     ));
 }
 
+struct RecordedHttpCall {
+    address: SocketAddr,
+    tls_host: String,
+    authorization: Option<HeaderValue>,
+    headers: Vec<(String, String)>,
+}
+
 struct FakeHttpTransport {
     replies: Mutex<VecDeque<HttpResponse>>,
-    calls: Mutex<Vec<(SocketAddr, String, Option<HeaderValue>, Vec<(String, String)>)>>,
+    calls: Mutex<Vec<RecordedHttpCall>>,
 }
 
 impl FakeHttpTransport {
@@ -593,12 +605,12 @@ impl HttpTransport for FakeHttpTransport {
         if let Some((name, _)) = &authorization {
             assert_eq!(name, &AUTHORIZATION);
         }
-        self.calls.lock().expect("calls").push((
-            destination.address(),
-            destination.tls_host().to_owned(),
-            authorization.map(|(_, value)| value),
-            request.headers.clone(),
-        ));
+        self.calls.lock().expect("calls").push(RecordedHttpCall {
+            address: destination.address(),
+            tls_host: destination.tls_host().to_owned(),
+            authorization: authorization.map(|(_, value)| value),
+            headers: request.headers.clone(),
+        });
         let reply = self.replies.lock().expect("replies").pop_front().expect("reply");
         Box::pin(async move { Ok(reply) })
     }
@@ -707,9 +719,9 @@ async fn live_egress_uses_pinned_address_and_tls_authority() {
     assert_eq!(exchange.decisions[0].decision, EgressDecision::Allowed);
     let calls = transport.calls.lock().expect("calls");
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].0.ip(), PUBLIC_V4.parse::<IpAddr>().expect("address"));
-    assert_eq!(calls[0].1, ALLOWED_HOST);
-    assert_eq!(calls[0].2, Some(HeaderValue::from_static("Bearer host-only-secret")));
+    assert_eq!(calls[0].address.ip(), PUBLIC_V4.parse::<IpAddr>().expect("address"));
+    assert_eq!(calls[0].tls_host, ALLOWED_HOST);
+    assert_eq!(calls[0].authorization, Some(HeaderValue::from_static("Bearer host-only-secret")));
     assert_eq!(
         credentials.hosts.lock().expect("hosts").as_slice(),
         &[format!("{ALLOWED_HOST}|{FIRST_ACCOUNT}")]

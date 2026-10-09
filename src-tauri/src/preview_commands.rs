@@ -129,16 +129,16 @@ pub fn receive_preview_adapter_navigation(
 ) -> Option<u64> {
     match preview_adapter_navigation_payload(url) {
         Some(payload) => {
-            let epoch = serde_json::from_str::<PreviewAdapterEnvelope>(&payload)
+            let acknowledged_epoch = serde_json::from_str::<PreviewAdapterEnvelope>(&payload)
                 .ok()
+                .filter(|envelope| {
+                    envelope.session_id == session_id
+                        && envelope.revision == revision
+                        && envelope.document_epoch == adapter.document_epoch()
+                })
                 .map(|envelope| envelope.document_epoch);
-            if adapter.accept_raw(&payload, session_id, revision).is_ok()
-                && epoch == Some(adapter.document_epoch())
-            {
-                epoch
-            } else {
-                None
-            }
+            let _ = adapter.accept_raw(&payload, session_id, revision);
+            acknowledged_epoch
         }
         None => {
             adapter.invalidate();

@@ -134,9 +134,12 @@ fn coupling_shutdown_failure_does_not_report_ready_relations() {
         detail: "connection reset".to_owned(),
     };
 
-    let failure = insights::settle(Ok(ready), Err(shutdown)).expect_err("cleanup must propagate");
+    let output = insights::settle(Ok(ready), Err(shutdown)).expect("typed unavailable output");
 
-    assert!(failure.message().contains("connection reset"));
+    assert_eq!(output.result["status"], "unavailable");
+    assert_eq!(output.result["reason"], "repository");
+    assert!(!output.text.contains("Coupling based on recent commits"));
+    assert_eq!(output.exit_code(), 0);
 }
 
 #[test]
@@ -169,8 +172,8 @@ fn coupling_remote_repository_loss_is_typed_unavailable() {
     assert_eq!(output.exit_code(), 0);
 }
 
-#[test]
-fn coupling_remote_session_loss_is_typed_unavailable() {
+#[tokio::test]
+async fn coupling_remote_session_loss_is_typed_unavailable() {
     let lost = shared_errors::Error::RemoteTransport { reason: "remote connection closed" };
 
     let output = insights::present_coupling(Err(lost.into()), "src/a.ts")
@@ -179,6 +182,27 @@ fn coupling_remote_session_loss_is_typed_unavailable() {
     assert_eq!(output.result["status"], "unavailable");
     assert_eq!(output.result["reason"], "repository");
     assert_eq!(output.exit_code(), 0);
+
+    let directory = tempfile::tempdir().expect("directory");
+    let runtime = directory.path().join("missing-runtime");
+    let global = GlobalArgs {
+        remote: Some(runtime),
+        grant: Some("main".to_owned()),
+        ..GlobalArgs::default()
+    };
+    let opened = commands::run(
+        Command::Insights {
+            command: InsightsCommand::Coupling { path: common::TRACKED.to_owned() },
+        },
+        &global,
+    )
+    .await
+    .expect("typed unavailable output when opening a remote session");
+
+    assert_eq!(opened.command, "insights.coupling");
+    assert_eq!(opened.result["status"], "unavailable");
+    assert_eq!(opened.result["reason"], "repository");
+    assert_eq!(opened.exit_code(), 0);
 }
 
 #[test]

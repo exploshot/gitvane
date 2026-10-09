@@ -21,7 +21,6 @@ const UNAVAILABLE_PREFIX: &str = "Unavailable: ";
 const INDEX_BUILDING_TEXT: &str = "Repository history is indexing. Retry shortly.\n";
 const SNAPSHOT_REPLACED_TEXT: &str = "Repository history changed. Retry shortly.\n";
 const INVALID_COUPLING_COUNTS: &str = "coupling relation has invalid counts";
-const REMOTE_CONNECTION_CLOSED: &str = "remote connection closed";
 
 pub fn unavailable(reason: String) -> Result<Output, Failure> {
     present(FileHotspots::Unavailable { reason })
@@ -30,10 +29,7 @@ pub fn unavailable(reason: String) -> Result<Output, Failure> {
 pub fn unavailable_for(command: &InsightsCommand, error: Failure) -> Result<Output, Failure> {
     match command {
         InsightsCommand::Hotspots { .. } => unavailable(error.message()),
-        InsightsCommand::Coupling { .. } => match error {
-            Failure::Local(Error::RepositoryPathUnavailable { .. }) => coupling_unavailable(),
-            error => Err(error),
-        },
+        InsightsCommand::Coupling { .. } => unavailable_for_coupling(error),
     }
 }
 
@@ -61,7 +57,7 @@ pub fn settle(
 ) -> Result<Output, Failure> {
     match (outcome, released) {
         (Ok(output), Ok(())) => Ok(output),
-        (Ok(output), Err(error)) if output.command == COUPLING_COMMAND => Err(error.into()),
+        (Ok(output), Err(_)) if output.command == COUPLING_COMMAND => coupling_unavailable(),
         (Ok(_), Err(error)) => unavailable(error.to_string()),
         (Err(error), released) => Failure::settle(Err(error), released),
     }
@@ -159,9 +155,8 @@ pub fn present_coupling(
 
 fn unavailable_for_coupling(error: Failure) -> Result<Output, Failure> {
     match error {
-        Failure::Local(Error::RepositoryPathUnavailable { .. })
-        | Failure::Remote { code: "repository_path_unavailable", .. } => coupling_unavailable(),
-        Failure::Local(Error::RemoteTransport { reason: REMOTE_CONNECTION_CLOSED }) => {
+        Failure::Local(Error::RepositoryPathUnavailable { .. } | Error::RemoteTransport { .. })
+        | Failure::Remote { code: "repository_path_unavailable" | "remote_transport", .. } => {
             coupling_unavailable()
         }
         error => Err(error),

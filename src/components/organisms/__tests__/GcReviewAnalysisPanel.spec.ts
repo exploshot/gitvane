@@ -134,7 +134,7 @@ describe('GcReviewAnalysisPanel', () => {
     { status: 'building', reads: ['indexBuilding', 'unavailable'] },
     { status: 'complete', reads: ['snapshotReplaced', 'unavailable'] },
   ] as const
-  if (hotspotReadCases.length === 0) throw new Error('hotspot read cases are empty')
+  expect(hotspotReadCases.length).toBeGreaterThan(0)
 
   it.each(hotspotReadCases)(
     'uses hotspot reads when status is $status and reads are $reads',

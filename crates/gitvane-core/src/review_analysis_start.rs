@@ -34,7 +34,7 @@ use crate::provider_service::{Connection, ProviderService};
 use crate::review_analysis::{
     admitted_linked_review_repository, managed_review_identity, resolve_review_record,
 };
-use crate::review_hotspots::{ReviewHotspotWindow, analyze_with_repository_hotspots};
+use crate::review_hotspots::ReviewHotspotWindow;
 
 const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
 const REVIEW_ANALYSIS_TASK_ENDED: &str = "review analysis task ended";
@@ -579,7 +579,7 @@ async fn publish(
                     stacks_persisted: Some(completed),
                 })
             };
-            let (analysis, _) = analyze_with_repository_hotspots(
+            let (analysis, _) = crate::review_hotspots::analyze_with_repository_hotspots(
                 workdir,
                 &inventory,
                 ReviewOrderRuleInput { table: &table, source: &table_source },

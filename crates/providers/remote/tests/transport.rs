@@ -1,7 +1,9 @@
 #![cfg(unix)]
 
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream as StdUnixStream;
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
 use std::time::Duration;
@@ -32,6 +34,8 @@ const CONCURRENT_LARGE_REQUESTS: usize = 2;
 const LARGE_REQUEST_PADDING_FRAMES: usize = 5;
 const SESSION_CLOSE_LIMIT: Duration = Duration::from_millis(750);
 const AUTH_SECRET_BYTES: usize = 32;
+const AUTH_SECRET_HEX_BYTE: &str = "07";
+const SOCKET_URL: &str = "ws://localhost/gitvane";
 const CAPACITY_EXHAUSTED: &str = "client request capacity exhausted";
 const CONNECTION_CLOSED: &str = "remote connection closed";
 const ADMISSION_TIMED_OUT: &str = "client request admission timed out";
@@ -107,6 +111,7 @@ struct State {
     cancelled: AtomicUsize,
     finished: AtomicUsize,
     release: Notify,
+    close_on_open: Mutex<Option<StdUnixStream>>,
 }
 
 struct Handler(Arc<State>);
@@ -115,6 +120,9 @@ impl ReadHandler for Handler {
     type Output = u32;
     fn session_opened(&self, _: &ServerWelcome) -> Result<()> {
         self.0.sessions.fetch_add(1, Ordering::SeqCst);
+        if let Some(stream) = self.0.close_on_open.lock().expect("close fixture lock").take() {
+            stream.shutdown(Shutdown::Both).expect("close fixture socket");
+        }
         Ok(())
     }
     fn session_closed(&self, _: &RemoteSessionId) {
@@ -313,10 +321,11 @@ async fn wrong_token_and_origin_never_open_a_session() -> TestResult {
     };
     assert_eq!(reason, "HTTP authentication or upgrade failed");
     let (stream, task) = pair(server).await?;
-    let mut request = "ws://localhost/gitvane".into_client_request()?;
-    request
-        .headers_mut()
-        .insert("authorization", format!("Bearer {}", "07".repeat(AUTH_SECRET_BYTES)).parse()?);
+    let mut request = SOCKET_URL.into_client_request()?;
+    request.headers_mut().insert(
+        "authorization",
+        format!("Bearer {}", AUTH_SECRET_HEX_BYTE.repeat(AUTH_SECRET_BYTES)).parse()?,
+    );
     request.headers_mut().insert("origin", "https://untrusted.example".parse()?);
     let upgrade = tokio_tungstenite::client_async(request, stream).await;
     let Err(error) = upgrade else { panic!("wrong origin must not upgrade") };
@@ -340,14 +349,50 @@ async fn authenticated_client_close_before_hello_is_typed() -> TestResult {
     let state = Arc::new(State::default());
     let server = server(Arc::clone(&state), limits())?;
     let (stream, task) = pair(server).await?;
-    let mut request = "ws://localhost/gitvane".into_client_request()?;
-    request
-        .headers_mut()
-        .insert("authorization", format!("Bearer {}", "07".repeat(AUTH_SECRET_BYTES)).parse()?);
+    let mut request = SOCKET_URL.into_client_request()?;
+    request.headers_mut().insert(
+        "authorization",
+        format!("Bearer {}", AUTH_SECRET_HEX_BYTE.repeat(AUTH_SECRET_BYTES)).parse()?,
+    );
     let (mut socket, _) = tokio_tungstenite::client_async(request, stream).await?;
     socket.send(Message::Close(None)).await?;
     drop(socket);
     let observed = timeout(WAIT, task).await??;
+    assert!(matches!(observed, Err(Error::RemotePeerClosed)));
+    assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn client_close_during_http_upgrade_is_typed() -> TestResult {
+    let state = Arc::new(State::default());
+    let server = server(Arc::clone(&state), limits())?;
+    let (stream, task) = pair(server).await?;
+    drop(stream);
+    let observed = timeout(WAIT, task).await??;
+    assert!(matches!(observed, Err(Error::RemotePeerClosed)));
+    assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn client_close_during_welcome_write_is_typed() -> TestResult {
+    let state = Arc::new(State::default());
+    let server = server(Arc::clone(&state), limits())?;
+    let (stream, task) = pair(server).await?;
+    let stream = stream.into_std()?;
+    let close = stream.try_clone()?;
+    *state.close_on_open.lock().expect("close fixture lock") = Some(close);
+    let stream = UnixStream::from_std(stream)?;
+    let mut request = SOCKET_URL.into_client_request()?;
+    request.headers_mut().insert(
+        "authorization",
+        format!("Bearer {}", AUTH_SECRET_HEX_BYTE.repeat(AUTH_SECRET_BYTES)).parse()?,
+    );
+    let (mut socket, _) = tokio_tungstenite::client_async(request, stream).await?;
+    socket.send(Message::Text(String::from_utf8(encode_hello(&hello()?)?)?.into())).await?;
+    let observed = timeout(WAIT, task).await??;
+    assert!(state.close_on_open.lock().expect("close fixture lock").is_none());
     assert!(matches!(observed, Err(Error::RemotePeerClosed)));
     assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
     Ok(())
@@ -548,8 +593,11 @@ async fn abrupt_disconnect_drains_shutdown_and_removes_socket() -> TestResult {
         std::fs::remove_file(cleanup_path)
     });
     let stream = UnixStream::connect(&socket_path).await?;
-    let mut request = "ws://localhost/gitvane".into_client_request()?;
-    request.headers_mut().insert("authorization", format!("Bearer {}", "07".repeat(32)).parse()?);
+    let mut request = SOCKET_URL.into_client_request()?;
+    request.headers_mut().insert(
+        "authorization",
+        format!("Bearer {}", AUTH_SECRET_HEX_BYTE.repeat(AUTH_SECRET_BYTES)).parse()?,
+    );
     let (mut socket, _) = tokio_tungstenite::client_async(request, stream).await?;
     socket.send(Message::Text(String::from_utf8(encode_hello(&hello()?)?)?.into())).await?;
     timeout(WAIT, socket.next()).await?.ok_or("missing welcome")??;
@@ -574,8 +622,11 @@ async fn raw(
     Box<dyn std::error::Error>,
 > {
     let (stream, task) = pair(server).await?;
-    let mut request = "ws://localhost/gitvane".into_client_request()?;
-    request.headers_mut().insert("authorization", format!("Bearer {}", "07".repeat(32)).parse()?);
+    let mut request = SOCKET_URL.into_client_request()?;
+    request.headers_mut().insert(
+        "authorization",
+        format!("Bearer {}", AUTH_SECRET_HEX_BYTE.repeat(AUTH_SECRET_BYTES)).parse()?,
+    );
     let (mut socket, _) = tokio_tungstenite::client_async(request, stream).await?;
     let hello = hello()?;
     socket.send(Message::Text(String::from_utf8(encode_hello(&hello)?)?.into())).await?;

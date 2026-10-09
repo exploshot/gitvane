@@ -226,9 +226,9 @@ pub(crate) async fn text(socket: &mut Socket) -> Result<Vec<u8>> {
 pub(crate) fn socket_failure(error: WebSocketError, reason: &'static str) -> Error {
     match error {
         WebSocketError::ConnectionClosed
-        | WebSocketError::Protocol(ProtocolError::ResetWithoutClosingHandshake) => {
-            Error::RemotePeerClosed
-        }
+        | WebSocketError::Protocol(
+            ProtocolError::HandshakeIncomplete | ProtocolError::ResetWithoutClosingHandshake,
+        ) => Error::RemotePeerClosed,
         WebSocketError::Io(source)
             if matches!(
                 source.kind(),

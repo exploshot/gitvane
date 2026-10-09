@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import select
 import socket
 import struct
 import sys
@@ -39,6 +40,15 @@ CLIENT_TIMEOUT_SECONDS = 2
 HOST_TIMEOUT_SECONDS = 185
 MAX_PENDING_REQUESTS = 8
 MAX_QUEUED_REPLY_FRAMES = 64
+CLIENT_POLL_SECONDS = 0.1
+EGRESS_REQUEST = 0
+EGRESS_CREDIT = 1
+EGRESS_CANCEL = 2
+EGRESS_OPCODE_BYTES = 1
+EGRESS_REQUEST_HEADER_BYTES = EGRESS_OPCODE_BYTES + LENGTH_BYTES
+MAX_REQUEST_PAYLOAD = MAX_PAYLOAD - EGRESS_REQUEST_HEADER_BYTES
+CREDIT_PER_FRAME = 1
+DISCONNECT_PEEK_BYTES = 1
 HTTP_BAD_REQUEST = 400
 HTTP_REQUEST_TOO_LARGE = 413
 HTTP_SERVICE_UNAVAILABLE = 503
@@ -86,10 +96,6 @@ def is_stream_request(body):
     return isinstance(request, dict) and request.get("stream") is True
 
 
-class ReplyMailboxOverflow(ValueError):
-    pass
-
-
 class ReplyMailbox:
     def __init__(self):
         self.condition = threading.Condition()
@@ -101,8 +107,7 @@ class ReplyMailbox:
             if self.failure is not None:
                 return
             if len(self.frames) >= MAX_QUEUED_REPLY_FRAMES:
-                self.frames.clear()
-                self.failure = ReplyMailboxOverflow("egress reply mailbox full")
+                self.failure = ValueError("egress reply mailbox full")
                 self.condition.notify_all()
                 return
             self.frames.append(frame)
@@ -114,17 +119,21 @@ class ReplyMailbox:
                 self.failure = ValueError("egress host unavailable")
             self.condition.notify_all()
 
-    def receive(self):
+    def receive(self, client=None):
         deadline = time.monotonic() + HOST_TIMEOUT_SECONDS
-        with self.condition:
-            while not self.frames and self.failure is None:
+        while True:
+            with self.condition:
+                if self.failure is not None:
+                    raise self.failure
+                if self.frames:
+                    return self.frames.popleft()
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError("egress response deadline elapsed")
-                self.condition.wait(remaining)
-            if self.frames:
-                return self.frames.popleft()
-            raise self.failure
+                self.condition.wait(min(remaining, CLIENT_POLL_SECONDS))
+            if client is not None and select.select([client], [], [], 0)[0] \
+                    and not client.recv(DISCONNECT_PEEK_BYTES, socket.MSG_PEEK | socket.MSG_DONTWAIT):
+                raise ConnectionError("egress client disconnected")
 
 
 class EgressBridge:
@@ -139,6 +148,8 @@ class EgressBridge:
         self.failed = False
 
     def submit(self, encoded):
+        if len(encoded) > MAX_REQUEST_PAYLOAD:
+            raise ValueError("egress request too large")
         mailbox = ReplyMailbox()
         try:
             with self.lock:
@@ -146,7 +157,9 @@ class EgressBridge:
                     raise ValueError("egress host unavailable")
                 sequence = self.sequence + 1
                 frame = bytes((PROTOCOL_VERSION, EGRESS_CHANNEL)) + self.identity
-                frame += struct.pack(">Q", sequence) + encoded
+                frame += struct.pack(">Q", sequence)
+                frame += bytes((EGRESS_REQUEST,))
+                frame += struct.pack(">I", MAX_QUEUED_REPLY_FRAMES) + encoded
                 self.mailboxes[sequence] = mailbox
                 write_message(self.host, frame)
                 self.sequence = sequence
@@ -155,9 +168,35 @@ class EgressBridge:
             raise
         return sequence, mailbox
 
-    def remove(self, sequence):
+    def finish(self, sequence, cancelled):
+        host_failed = False
         with self.lock:
             self.mailboxes.pop(sequence, None)
+            if cancelled and not self.failed:
+                frame = bytes((PROTOCOL_VERSION, EGRESS_CHANNEL)) + self.identity
+                frame += struct.pack(">Q", self.sequence + 1)
+                frame += bytes((EGRESS_CANCEL,)) + struct.pack(">Q", sequence)
+                try:
+                    write_message(self.host, frame)
+                    self.sequence += 1
+                except OSError:
+                    host_failed = True
+        if host_failed:
+            self.fail()
+
+    def credit(self, sequence):
+        try:
+            with self.lock:
+                if self.failed:
+                    raise ValueError("egress host unavailable")
+                frame = bytes((PROTOCOL_VERSION, EGRESS_CHANNEL)) + self.identity
+                frame += struct.pack(">Q", self.sequence + 1)
+                frame += bytes((EGRESS_CREDIT,)) + struct.pack(">QI", sequence, CREDIT_PER_FRAME)
+                write_message(self.host, frame)
+                self.sequence += 1
+        except OSError:
+            self.fail()
+            raise
 
     def fail(self):
         with self.lock:
@@ -199,17 +238,19 @@ def serve_client(client, bridge):
             raise ValueError("invalid egress request")
         request["capability"] = bridge.capability
         encoded = json.dumps(request, separators=(",", ":")).encode()
-        if len(encoded) > MAX_PAYLOAD:
+        if len(encoded) > MAX_REQUEST_PAYLOAD:
             raise ValueError("egress request too large")
     except (OSError, ValueError, json.JSONDecodeError):
         return
     sequence, mailbox = bridge.submit(encoded)
+    client.settimeout(HOST_TIMEOUT_SECONDS)
     remaining = None
     streaming = False
     streamed = 0
+    completed = False
     try:
         while remaining is None or streaming or remaining > 0:
-            chunk = mailbox.receive()
+            chunk = mailbox.receive(client)
             if remaining is None:
                 if len(chunk) < STATUS_BYTES + LENGTH_BYTES:
                     raise ValueError("invalid egress response")
@@ -222,32 +263,30 @@ def serve_client(client, bridge):
                     raise ValueError("invalid egress stream header")
             elif streaming:
                 if chunk == bytes((STREAM_END,)) or chunk == bytes((STREAM_FAILED,)):
-                    try:
-                        write_message(client, chunk)
-                    except OSError:
-                        pass
+                    write_message(client, chunk)
+                    completed = True
                     return
                 if len(chunk) < 2 or chunk[0] != STREAM_DATA:
                     raise ValueError("invalid egress stream chunk")
                 streamed += len(chunk) - 1
                 if streamed > MAX_RESPONSE_BODY:
                     raise ValueError("egress response too large")
-                try:
-                    write_message(client, chunk)
-                except OSError:
-                    pass
+                write_message(client, chunk)
+                bridge.credit(sequence)
                 continue
             else:
                 content = chunk
             if len(content) > remaining:
                 raise ValueError("invalid egress response length")
-            try:
-                write_message(client, chunk)
-            except OSError:
-                pass
+            write_message(client, chunk)
             remaining -= len(content)
+            if remaining > 0 or streaming:
+                bridge.credit(sequence)
+        completed = True
+    except OSError:
+        return
     finally:
-        bridge.remove(sequence)
+        bridge.finish(sequence, not completed)
 
 
 class ModelHttpHandler(BaseHTTPRequestHandler):

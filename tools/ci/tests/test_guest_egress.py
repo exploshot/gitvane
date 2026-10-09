@@ -8,6 +8,7 @@ import struct
 import threading
 import unittest
 import tempfile
+import time
 from pathlib import Path
 from unittest import mock
 from types import SimpleNamespace
@@ -31,6 +32,7 @@ HTTP_OK = 200
 LARGE_REPLY_BYTES = 128 * 1024
 REPLY_CHUNK_BYTES = 64 * 1024 - module.STATUS_BYTES - module.LENGTH_BYTES
 LARGE_POST_BYTES = 32 * 1024
+SLOW_READ_DELAY_SECONDS = 0.02
 
 
 class GuestEgressTests(unittest.TestCase):
@@ -39,41 +41,34 @@ class GuestEgressTests(unittest.TestCase):
         threading.Thread(target=bridge.read_responses, daemon=True).start()
         return bridge
 
-    def test_full_reply_mailbox_reports_typed_overflow(self):
-        mailbox = module.ReplyMailbox()
-        frames = [b'first', b'second', b'third']
-        self.assertGreater(len(frames), 0)
-        with mock.patch.object(module, 'MAX_QUEUED_REPLY_FRAMES', len(frames) - 1), \
-                mock.patch.object(module, 'HOST_TIMEOUT_SECONDS', SOCKET_TIMEOUT_SECONDS):
-            for frame in frames:
-                mailbox.deliver(frame)
-            with self.assertRaises(ValueError) as failure:
-                mailbox.receive()
-            self.assertIsInstance(failure.exception, module.ReplyMailboxOverflow)
-
-    def test_full_mailbox_does_not_delay_another_clients_reply(self):
+    def test_slow_client_drains_complete_reply_while_fast_client_finishes(self):
         host, remote = socket.socketpair()
         with host, remote:
             bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
-            first_id, first_mailbox = bridge.submit(b'{}')
-            second_id, second_mailbox = bridge.submit(b'{}')
-            first_request = module.read_message(remote)
-            second_request = module.read_message(remote)
-            self.assertEqual(first_request[66:module.HEADER_BYTES], struct.pack('>Q', first_id))
-            self.assertEqual(second_request[66:module.HEADER_BYTES], struct.pack('>Q', second_id))
-            header = first_request[:66]
-
-            def reply(sequence, request_id, payload):
-                module.write_message(remote, header + struct.pack('>Q', sequence) +
-                                     struct.pack('>Q', request_id) + payload)
-
             with mock.patch.object(module, 'MAX_QUEUED_REPLY_FRAMES', MAILBOX_CAPACITY):
+                first_id, first_mailbox = bridge.submit(b'{}')
+                first_request = module.read_message(remote)
+                self.assertEqual(first_request[module.HEADER_BYTES:module.HEADER_BYTES + 5],
+                                 bytes((module.EGRESS_REQUEST,)) +
+                                 struct.pack('>I', MAILBOX_CAPACITY))
+                header = first_request[:66]
+
+                def reply(sequence, request_id, payload):
+                    module.write_message(remote, header + struct.pack('>Q', sequence) +
+                                         struct.pack('>Q', request_id) + payload)
+
                 reader = threading.Thread(target=bridge.read_responses, daemon=True)
                 reader.start()
                 try:
-                    for sequence in range(1, MAILBOX_CAPACITY + 2):
-                        reply(sequence, first_id, b'stalled')
-                    reply(MAILBOX_CAPACITY + 2, second_id, b'healthy')
+                    body = [b'a', b'b', b'c', b'd', b'e']
+                    self.assertGreater(len(body), MAILBOX_CAPACITY)
+                    for sequence, part in enumerate(body[:MAILBOX_CAPACITY], 1):
+                        reply(sequence, first_id, part)
+                    second_id, second_mailbox = bridge.submit(b'{}')
+                    second_request = module.read_message(remote)
+                    self.assertEqual(second_request[66:module.HEADER_BYTES],
+                                     struct.pack('>Q', second_id))
+                    reply(MAILBOX_CAPACITY + 1, second_id, b'healthy')
                     with second_mailbox.condition:
                         ready = second_mailbox.condition.wait_for(
                             lambda: bool(second_mailbox.frames),
@@ -81,13 +76,134 @@ class GuestEgressTests(unittest.TestCase):
                         )
                     self.assertTrue(ready)
                     self.assertEqual(second_mailbox.receive(), b'healthy')
-                    with self.assertRaises(module.ReplyMailboxOverflow):
-                        first_mailbox.receive()
+                    received = []
+                    for index, part in enumerate(body):
+                        received.append(first_mailbox.receive())
+                        bridge.credit(first_id)
+                        control = module.read_message(remote)
+                        self.assertEqual(control[module.HEADER_BYTES:],
+                                         bytes((module.EGRESS_CREDIT,)) +
+                                         struct.pack('>QI', first_id, 1))
+                        if index + MAILBOX_CAPACITY < len(body):
+                            reply(MAILBOX_CAPACITY + 2 + index, first_id,
+                                  body[index + MAILBOX_CAPACITY])
+                    self.assertGreater(len(received), 0)
+                    self.assertEqual(b''.join(received), b''.join(body))
                 finally:
                     bridge.fail()
                     remote.shutdown(socket.SHUT_RDWR)
                     reader.join(1)
                 self.assertFalse(reader.is_alive())
+
+    def test_slow_local_client_receives_every_byte_with_credit_backpressure(self):
+        host, remote = socket.socketpair()
+        client, peer = socket.socketpair()
+        body = bytes(index % 251 for index in range(LARGE_REPLY_BYTES))
+        chunks = [body[index:index + REPLY_CHUNK_BYTES]
+                  for index in range(0, len(body), REPLY_CHUNK_BYTES)]
+        self.assertGreater(len(chunks), MAILBOX_CAPACITY)
+        controls = []
+
+        def answer():
+            request = module.read_message(remote)
+            header = request[:66]
+            request_id = request[66:module.HEADER_BYTES]
+            for index, chunk in enumerate(chunks):
+                if index >= MAILBOX_CAPACITY:
+                    controls.append(module.read_message(remote)[module.HEADER_BYTES:])
+                content = struct.pack('>HI', HTTP_OK, len(body)) + chunk if index == 0 else chunk
+                module.write_message(remote, header + struct.pack('>Q', index + 1) +
+                                     request_id + content)
+
+        with host, remote, client, peer, \
+                mock.patch.object(module, 'MAX_QUEUED_REPLY_FRAMES', MAILBOX_CAPACITY):
+            bridge = self.bridge_for(host)
+            remote.settimeout(ROUTING_DEADLINE_SECONDS)
+            peer.settimeout(ROUTING_DEADLINE_SECONDS)
+            producer = threading.Thread(target=answer)
+            server = threading.Thread(target=module.serve_client, args=(client, bridge))
+            producer.start()
+            module.write_message(peer, json.dumps({
+                'account_id': ACCOUNT_ID,
+                'url': f'https://{HOST}/',
+                'method': 'GET',
+                'body': [],
+            }).encode())
+            server.start()
+            replies = []
+            for _ in chunks:
+                replies.append(module.read_message(peer))
+                time.sleep(SLOW_READ_DELAY_SECONDS)
+            server.join(ROUTING_DEADLINE_SECONDS)
+            producer.join(ROUTING_DEADLINE_SECONDS)
+            self.assertFalse(server.is_alive())
+            self.assertFalse(producer.is_alive())
+            self.assertGreater(len(replies), 0)
+            self.assertEqual(replies[0][:module.STATUS_BYTES + module.LENGTH_BYTES],
+                             struct.pack('>HI', HTTP_OK, len(body)))
+            self.assertEqual(replies[0][module.STATUS_BYTES + module.LENGTH_BYTES:] +
+                             b''.join(replies[1:]), body)
+            self.assertEqual(len(controls), len(chunks) - MAILBOX_CAPACITY)
+            self.assertTrue(all(control[0] == module.EGRESS_CREDIT for control in controls))
+
+    def test_disconnected_waiting_client_sends_cancel_without_host_reply(self):
+        host, remote = socket.socketpair()
+        client, peer = socket.socketpair()
+        with host, remote, client, peer:
+            bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+            module.write_message(peer, json.dumps({
+                'account_id': ACCOUNT_ID,
+                'url': f'https://{HOST}/',
+                'method': 'GET',
+                'body': [],
+            }).encode())
+            worker = threading.Thread(target=module.serve_client, args=(client, bridge))
+            remote.settimeout(ROUTING_DEADLINE_SECONDS)
+            with mock.patch.object(module, 'CLIENT_POLL_SECONDS', SOCKET_TIMEOUT_SECONDS):
+                worker.start()
+                request = module.read_message(remote)
+                peer.close()
+                cancel = module.read_message(remote)
+                worker.join(ROUTING_DEADLINE_SECONDS)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(cancel[module.HEADER_BYTES:],
+                             bytes((module.EGRESS_CANCEL,)) +
+                             request[66:module.HEADER_BYTES])
+
+    def test_idle_response_deadline_sends_cancel(self):
+        host, remote = socket.socketpair()
+        client, peer = socket.socketpair()
+        with host, remote, client, peer:
+            bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+            module.write_message(peer, json.dumps({
+                'account_id': ACCOUNT_ID,
+                'url': f'https://{HOST}/',
+                'method': 'GET',
+                'body': [],
+            }).encode())
+            worker = threading.Thread(target=module.serve_client, args=(client, bridge))
+            remote.settimeout(ROUTING_DEADLINE_SECONDS)
+            with mock.patch.object(module, 'HOST_TIMEOUT_SECONDS', SOCKET_TIMEOUT_SECONDS):
+                worker.start()
+                request = module.read_message(remote)
+                cancel = module.read_message(remote)
+                worker.join(ROUTING_DEADLINE_SECONDS)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(cancel[module.HEADER_BYTES:],
+                             bytes((module.EGRESS_CANCEL,)) +
+                             request[66:module.HEADER_BYTES])
+
+    def test_oversized_request_is_refused_without_failing_bridge(self):
+        host, remote = socket.socketpair()
+        with host, remote:
+            bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+            with mock.patch.object(module, 'MAX_REQUEST_PAYLOAD', len(b'{}')):
+                with self.assertRaisesRegex(ValueError, 'request too large'):
+                    bridge.submit(b'overlong')
+                request_id, _ = bridge.submit(b'{}')
+            request = module.read_message(remote)
+            self.assertEqual(request[66:module.HEADER_BYTES], struct.pack('>Q', request_id))
+            self.assertFalse(bridge.failed)
 
     def test_incomplete_client_times_out_and_next_client_is_forwarded(self):
         host, remote = socket.socketpair()
@@ -126,7 +242,8 @@ class GuestEgressTests(unittest.TestCase):
             self.assertFalse(worker.is_alive())
             self.assertEqual(bridge.sequence, 1)
             self.assertEqual(len(forwarded), 1)
-            self.assertEqual(json.loads(forwarded[0][module.HEADER_BYTES:])['account_id'], ACCOUNT_ID)
+            self.assertEqual(json.loads(forwarded[0][module.HEADER_BYTES + 5:])['account_id'],
+                             ACCOUNT_ID)
             self.assertEqual(module.read_message(client_peer), struct.pack('>HI', HTTP_OK, 2) + b'ok')
 
     def test_large_response_chunks_arrive_complete_and_in_order(self):
@@ -234,7 +351,10 @@ class GuestEgressTests(unittest.TestCase):
                                  struct.pack('>HI', HTTP_OK, module.STREAM_LENGTH))
             module.write_message(remote, header + struct.pack('>Q', 2) + first_id +
                                  bytes((module.STREAM_DATA,)) + event)
-            second_request = module.read_message(remote)
+            while True:
+                second_request = module.read_message(remote)
+                if second_request[module.HEADER_BYTES] == module.EGRESS_REQUEST:
+                    break
             second_id = second_request[66:module.HEADER_BYTES]
             module.write_message(remote, header + struct.pack('>Q', 3) + second_id +
                                  struct.pack('>HI', HTTP_OK, 2) + b'ok')
@@ -312,7 +432,7 @@ class GuestEgressTests(unittest.TestCase):
             }).encode())
             client_peer.close()
             module.serve_client(client, bridge)
-            self.assertEqual(bridge.sequence, 1)
+            self.assertEqual(bridge.sequence, 2)
             worker.join(1)
             self.assertFalse(worker.is_alive())
 

@@ -48,6 +48,8 @@ mod commit_graph;
 mod commit_graph_order_cap;
 #[path = "../commit_graph_window.rs"]
 mod commit_graph_window;
+#[path = "../commit_heat.rs"]
+mod commit_heat;
 #[path = "../commit_hook_output.rs"]
 mod commit_hook_output;
 #[path = "../commit_identity.rs"]

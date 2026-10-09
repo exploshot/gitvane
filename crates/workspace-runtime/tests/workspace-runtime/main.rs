@@ -38,6 +38,8 @@ mod file_hotspots;
 mod dependency_boundary;
 #[path = "../graph_cache.rs"]
 mod graph_cache;
+#[path = "../graph_insights_contract.rs"]
+mod graph_insights_contract;
 #[path = "../common/guarded_mutation_execution.rs"]
 mod guarded_mutation_execution;
 #[path = "../guarded_transport.rs"]

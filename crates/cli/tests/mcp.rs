@@ -2847,6 +2847,9 @@ fn initialize_and_list_match_the_clap_tree() {
         "graph",
         "graph.index-status",
         "graph.range",
+        "graph.date-map",
+        "graph.date-selection",
+        "graph.heat-range",
         "job.progress",
         "job.cancel",
         "agent.lease.list",
@@ -3326,7 +3329,15 @@ fn graph_parent_remains_an_mcp_tool_alongside_index_subcommands() {
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 200, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
-    for name in ["graph", "graph.index-status", "graph.index-progress", "graph.range"] {
+    for name in [
+        "graph",
+        "graph.index-status",
+        "graph.index-progress",
+        "graph.range",
+        "graph.date-map",
+        "graph.date-selection",
+        "graph.heat-range",
+    ] {
         assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
     }
     let progress_tool = tools.iter().find(|tool| tool["name"] == "graph.index-progress").unwrap();

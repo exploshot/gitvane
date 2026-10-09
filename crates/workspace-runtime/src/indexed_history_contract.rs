@@ -4,6 +4,8 @@ use shared_types::HistoryIndexStatus;
 
 const SNAPSHOT_BYTES: usize = 1024;
 const RANGE_COUNT: u32 = 5000;
+const HEAT_RANGE_COUNT: u32 = 256;
+const DATE_BIN_COUNT: usize = 64;
 const FILTER_REFS: usize = 10_000;
 const REF_BYTES: usize = 4096;
 const REVISION_BYTES: usize = 4096;
@@ -63,6 +65,15 @@ impl ReadOperation {
                         .is_none_or(|value| crate::graph_layout::valid_pinned_sha(value))
             }
             Self::CommitPosition { snapshot: value, sha: oid } => snapshot(value) && sha(oid),
+            Self::GraphDateMap { snapshot: value } => snapshot(value),
+            Self::GraphDateSelection { snapshot: value, from_timestamp, to_timestamp } => {
+                snapshot(value) && from_timestamp <= to_timestamp
+            }
+            Self::GraphHeatRange { snapshot: value, start, count, .. } => {
+                snapshot(value)
+                    && (1..=HEAT_RANGE_COUNT).contains(count)
+                    && start.checked_add(u64::from(*count)).is_some()
+            }
             Self::ResolveMergeBase { base_sha, head_sha } => sha(base_sha) && sha(head_sha),
             Self::Remotes { .. }
             | Self::ResolveRepositoryProviderLink { .. }
@@ -228,6 +239,47 @@ impl ReadResult {
                     )
             }
             (Self::CommitPosition(_), ReadOperation::CommitPosition { .. }) => true,
+            (Self::GraphDateMap(value), ReadOperation::GraphDateMap { snapshot }) => {
+                let layout =
+                    store::GraphDateBins::new(value.earliest_timestamp, value.latest_timestamp)
+                        .map_err(|_| invalid(INVALID_RESPONSE))?;
+                value.snapshot == *snapshot
+                    && value.bins.len() <= DATE_BIN_COUNT
+                    && (value.indexed_count == 0) == value.bins.is_empty()
+                    && (value.indexed_count == 0 || value.bins.len() == layout.bin_count())
+                    && value.bins.iter().enumerate().all(|(index, bin)| {
+                        layout.bounds(index).is_ok_and(|(start, _)| bin.start_timestamp == start)
+                    })
+                    && value.bins.iter().try_fold(0_u64, |total, bin| total.checked_add(bin.count))
+                        == Some(value.indexed_count)
+            }
+            (
+                Self::GraphDateSelection(value),
+                ReadOperation::GraphDateSelection { snapshot, from_timestamp, to_timestamp },
+            ) => {
+                value.snapshot == *snapshot
+                    && value.from_timestamp == *from_timestamp
+                    && value.to_timestamp == *to_timestamp
+                    && value.first_position.is_some() == value.last_position.is_some()
+                    && value
+                        .first_position
+                        .zip(value.last_position)
+                        .is_none_or(|(first, last)| first <= last && last < value.indexed_count)
+            }
+            (
+                Self::GraphHeatRange(value),
+                ReadOperation::GraphHeatRange { snapshot, start, count, metric },
+            ) => {
+                value.snapshot == *snapshot
+                    && value.start == *start
+                    && value.metric == *metric
+                    && value.points.len() <= *count as usize
+                    && value
+                        .points
+                        .iter()
+                        .enumerate()
+                        .all(|(offset, point)| point.position == *start + offset as u64)
+            }
             (Self::ResolveRevision(oid), ReadOperation::ResolveRevision { .. }) => sha(oid),
             (Self::ResolveMergeBase(oid), ReadOperation::ResolveMergeBase { .. }) => sha(oid),
             (

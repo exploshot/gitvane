@@ -127,8 +127,9 @@ pub enum CacheCleanupResidue {
 }
 
 pub const CACHE_RETENTION_POLICY: &str = "drop-inactive";
-pub const CACHE_FILE_LOGICAL_BUDGET_BYTES: u64 =
-    crate::COMMIT_INDEX_AGGREGATE_BUDGET_BYTES + crate::GLOBAL_CACHE_BUDGET_BYTES as u64;
+pub const CACHE_FILE_LOGICAL_BUDGET_BYTES: u64 = crate::COMMIT_INDEX_AGGREGATE_BUDGET_BYTES
+    + crate::GLOBAL_CACHE_BUDGET_BYTES as u64
+    + crate::GRAPH_INSIGHTS_CACHE_BUDGET_BYTES;
 
 pub fn cache_aggregate_logical_budget_bytes(active_instances: u64) -> Result<u64> {
     CACHE_FILE_LOGICAL_BUDGET_BYTES.checked_mul(active_instances).ok_or_else(|| {

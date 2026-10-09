@@ -871,7 +871,10 @@ impl Local {
         let snapshot = match &operation {
             ReadOperation::CommitRange { snapshot, .. }
             | ReadOperation::CommitPosition { snapshot, .. }
-            | ReadOperation::FileHotspots { snapshot, .. } => snapshot,
+            | ReadOperation::FileHotspots { snapshot, .. }
+            | ReadOperation::GraphDateMap { snapshot }
+            | ReadOperation::GraphDateSelection { snapshot, .. }
+            | ReadOperation::GraphHeatRange { snapshot, .. } => snapshot,
             _ => return Err(result_mismatch(READ_COMMAND)),
         };
         let started = self

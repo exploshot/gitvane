@@ -1,12 +1,12 @@
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{
-    CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPageRequest, GraphSeedFilter,
-    GraphTruncation,
+    CommitNode, GraphCursor, GraphHeatMetric, GraphLayoutEdge, GraphLayoutRow, GraphPageRequest,
+    GraphSeedFilter, GraphTruncation,
 };
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -25,6 +25,27 @@ const INDEX_PROGRESS_ABOUT: &str = "Read commit index progress";
 const RANGE_ABOUT: &str = "Read an indexed commit range";
 const POSITION_ABOUT: &str = "Find a commit in an indexed snapshot";
 const COMMIT_ABSENT: &str = "commit absent\n";
+const DATE_MAP_COMMAND: &str = "graph.date-map";
+const DATE_SELECTION_COMMAND: &str = "graph.date-selection";
+const HEAT_RANGE_COMMAND: &str = "graph.heat-range";
+const DATE_MAP_ABOUT: &str = "Read the repository history date minimap";
+const DATE_SELECTION_ABOUT: &str = "Map a date interval to indexed history positions";
+const HEAT_RANGE_ABOUT: &str = "Read commit churn or changed-file counts from indexed history";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum HeatMetric {
+    Churn,
+    FilesChanged,
+}
+
+impl From<HeatMetric> for GraphHeatMetric {
+    fn from(value: HeatMetric) -> Self {
+        match value {
+            HeatMetric::Churn => Self::Churn,
+            HeatMetric::FilesChanged => Self::FilesChanged,
+        }
+    }
+}
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum GraphCommand {
@@ -74,6 +95,39 @@ pub enum GraphCommand {
         snapshot: String,
         #[arg(value_parser = crate::parse_text, help = "Commit SHA to locate")]
         sha: String,
+        #[arg(long, value_parser = crate::parse_text, help = "Show history reachable from this ref")]
+        solo_ref: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, help = "Hide history reachable from this ref")]
+        hidden_ref: Vec<String>,
+    },
+    #[command(about = DATE_MAP_ABOUT)]
+    DateMap {
+        #[arg(value_parser = crate::parse_text)]
+        snapshot: String,
+        #[arg(long, value_parser = crate::parse_text, help = "Show history reachable from this ref")]
+        solo_ref: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, help = "Hide history reachable from this ref")]
+        hidden_ref: Vec<String>,
+    },
+    #[command(about = DATE_SELECTION_ABOUT)]
+    DateSelection {
+        #[arg(value_parser = crate::parse_text)]
+        snapshot: String,
+        from_timestamp: i64,
+        to_timestamp: i64,
+        #[arg(long, value_parser = crate::parse_text, help = "Show history reachable from this ref")]
+        solo_ref: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, help = "Hide history reachable from this ref")]
+        hidden_ref: Vec<String>,
+    },
+    #[command(about = HEAT_RANGE_ABOUT)]
+    HeatRange {
+        #[arg(value_parser = crate::parse_text)]
+        snapshot: String,
+        start: u64,
+        count: u32,
+        #[arg(long, value_enum)]
+        metric: HeatMetric,
         #[arg(long, value_parser = crate::parse_text, help = "Show history reachable from this ref")]
         solo_ref: Option<String>,
         #[arg(long, value_parser = crate::parse_text, help = "Hide history reachable from this ref")]
@@ -177,6 +231,60 @@ pub async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Ou
                 None => COMMIT_ABSENT.to_owned(),
             };
             Output::new(POSITION_COMMAND, &position, text)
+        }
+        GraphCommand::DateMap { snapshot, solo_ref, hidden_ref } => {
+            let result = target
+                .indexed_read(
+                    ReadOperation::GraphDateMap { snapshot },
+                    seed_filter(solo_ref, hidden_ref),
+                )
+                .await?;
+            let ReadResult::GraphDateMap(map) = result else {
+                return Err(result_mismatch(DATE_MAP_COMMAND));
+            };
+            Output::new(
+                DATE_MAP_COMMAND,
+                &map,
+                format!("{} commits across {} date bins\n", map.indexed_count, map.bins.len()),
+            )
+        }
+        GraphCommand::DateSelection {
+            snapshot,
+            from_timestamp,
+            to_timestamp,
+            solo_ref,
+            hidden_ref,
+        } => {
+            let result = target
+                .indexed_read(
+                    ReadOperation::GraphDateSelection { snapshot, from_timestamp, to_timestamp },
+                    seed_filter(solo_ref, hidden_ref),
+                )
+                .await?;
+            let ReadResult::GraphDateSelection(selection) = result else {
+                return Err(result_mismatch(DATE_SELECTION_COMMAND));
+            };
+            let text = match selection.first_position.zip(selection.last_position) {
+                Some((first, last)) => format!("positions {first} through {last}\n"),
+                None => COMMIT_ABSENT.to_owned(),
+            };
+            Output::new(DATE_SELECTION_COMMAND, &selection, text)
+        }
+        GraphCommand::HeatRange { snapshot, start, count, metric, solo_ref, hidden_ref } => {
+            let result = target
+                .indexed_read(
+                    ReadOperation::GraphHeatRange { snapshot, start, count, metric: metric.into() },
+                    seed_filter(solo_ref, hidden_ref),
+                )
+                .await?;
+            let ReadResult::GraphHeatRange(range) = result else {
+                return Err(result_mismatch(HEAT_RANGE_COMMAND));
+            };
+            Output::new(
+                HEAT_RANGE_COMMAND,
+                &range,
+                format!("{} commit heat values from {start}\n", range.points.len()),
+            )
         }
     }
 }

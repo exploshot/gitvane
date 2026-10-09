@@ -9,10 +9,10 @@ use crate::schema::{
     ACCOUNT_REGISTRY_TABLE, APP_SETTINGS_TABLE, AUTHORIZED_REPOSITORY_TABLE, CACHE_IDENTITY_TABLE,
     COMMIT_GRAPH_CACHE_TABLE, COMMIT_INDEX_BYTES, COMMIT_INDEX_LAYOUT, COMMIT_INDEX_META,
     COMMIT_INDEX_PIN_COVERAGE, COMMIT_INDEX_PIN_LAYOUT, COMMIT_INDEX_POSITIONS, COMMIT_INDEX_ROWS,
-    COMMIT_NODE_CACHE_TABLE, COUPLING_CACHE_TABLE, META_TABLE, PROVIDER_PROFILES_TABLE,
-    REMOTE_DEPLOYMENT_CONSENT_TABLE, REPOSITORY_CONFIGURATION_TABLE, SCHEMA_VERSION,
-    SCHEMA_VERSION_KEY, TRACKER_BINDINGS_TABLE, TRACKER_CONNECTIONS_TABLE, WORKSPACE_SESSION_TABLE,
-    WORKTREE_VIEW_STATE_TABLE,
+    COMMIT_NODE_CACHE_TABLE, COUPLING_CACHE_TABLE, GRAPH_DATE_CACHE_TABLE, GRAPH_HEAT_CACHE_TABLE,
+    META_TABLE, PROVIDER_PROFILES_TABLE, REMOTE_DEPLOYMENT_CONSENT_TABLE,
+    REPOSITORY_CONFIGURATION_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY, TRACKER_BINDINGS_TABLE,
+    TRACKER_CONNECTIONS_TABLE, WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE,
 };
 
 pub type StoreHandle = Database;
@@ -150,6 +150,12 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
         .open_table(COUPLING_CACHE_TABLE)
         .map_err(store_err("open_table", COUPLING_CACHE_TABLE.name()))?;
     write_txn
+        .open_table(GRAPH_DATE_CACHE_TABLE)
+        .map_err(store_err("open_table", GRAPH_DATE_CACHE_TABLE.name()))?;
+    write_txn
+        .open_table(GRAPH_HEAT_CACHE_TABLE)
+        .map_err(store_err("open_table", GRAPH_HEAT_CACHE_TABLE.name()))?;
+    write_txn
         .open_table(CACHE_IDENTITY_TABLE)
         .map_err(store_err("open_table", CACHE_IDENTITY_TABLE.name()))?;
     crate::cache_retention::initialize(&write_txn)?;
@@ -213,6 +219,12 @@ fn migrate(write_txn: &WriteTransaction, from: u32, to: u32) -> Result<(), Error
                 write_txn
                     .open_table(COUPLING_CACHE_TABLE)
                     .map_err(store_err("open_table", COUPLING_CACHE_TABLE.name()))?;
+                write_txn
+                    .open_table(GRAPH_DATE_CACHE_TABLE)
+                    .map_err(store_err("open_table", GRAPH_DATE_CACHE_TABLE.name()))?;
+                write_txn
+                    .open_table(GRAPH_HEAT_CACHE_TABLE)
+                    .map_err(store_err("open_table", GRAPH_HEAT_CACHE_TABLE.name()))?;
                 SCHEMA_VERSION_COUPLING
             }
             _ => {

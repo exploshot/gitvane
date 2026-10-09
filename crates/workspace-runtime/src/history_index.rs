@@ -9,7 +9,10 @@ use std::time::Duration;
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_errors::{Error, HistoryIndexRetry, Result};
-use shared_types::{CommitIndexStatus, CommitRange, GraphSeedFilter, HistoryIndexStatus};
+use shared_types::{
+    CommitIndexStatus, CommitRange, GraphDateMap, GraphDateSelection, GraphHeatMetric,
+    GraphHeatPoint, GraphHeatRange, GraphSeedFilter, HistoryIndexStatus,
+};
 
 const UNKNOWN_TOTAL: u64 = u64::MAX;
 const MAX_INDEXERS: usize = 1;
@@ -1475,6 +1478,138 @@ impl HistoryIndexService {
         entry.authority.checkpoint()?;
         self.validate(admission)?;
         Ok(range)
+    }
+
+    fn insights_key(&self, admission: &HistoryAdmission, snapshot: &str) -> Result<String> {
+        self.validate(admission)?;
+        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
+        let entry = owned_entry(&entries, admission, admission.repository_key(), snapshot)?;
+        entry.authority.checkpoint()?;
+        if let Some(error) =
+            entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
+        {
+            return Err(error.clone());
+        }
+        if entry.cancel.load(Ordering::Acquire) {
+            return Err(invalid(INDEX_STOPPED));
+        }
+        Ok(entry.store_key.clone())
+    }
+
+    fn check_insights_snapshot(&self, key: &str, snapshot: &str, indexed_count: u64) -> Result<()> {
+        let status = store::get_commit_index_status(&self.db, key)?
+            .ok_or_else(|| invalid("history insight index is unavailable"))?;
+        if status.snapshot != snapshot || status.indexed_count != indexed_count {
+            return Err(invalid("history insight snapshot changed; reload history"));
+        }
+        Ok(())
+    }
+
+    pub fn graph_date_map(
+        &self,
+        admission: &HistoryAdmission,
+        snapshot: &str,
+    ) -> Result<GraphDateMap> {
+        let key = self.insights_key(admission, snapshot)?;
+        let map = store::graph_date_map(&self.db, &key, snapshot)?;
+        self.check_insights_snapshot(&key, snapshot, map.indexed_count)?;
+        self.validate(admission)?;
+        admission.checkpoint()?;
+        Ok(map)
+    }
+
+    pub fn graph_date_selection(
+        &self,
+        admission: &HistoryAdmission,
+        snapshot: &str,
+        from_timestamp: i64,
+        to_timestamp: i64,
+    ) -> Result<GraphDateSelection> {
+        let key = self.insights_key(admission, snapshot)?;
+        let selection =
+            store::graph_date_selection(&self.db, &key, snapshot, from_timestamp, to_timestamp)?;
+        self.check_insights_snapshot(&key, snapshot, selection.indexed_count)?;
+        self.validate(admission)?;
+        admission.checkpoint()?;
+        Ok(selection)
+    }
+
+    pub fn graph_heat_range(
+        &self,
+        admission: &HistoryAdmission,
+        snapshot: &str,
+        start: u64,
+        count: u32,
+        metric: GraphHeatMetric,
+        checkpoint: &dyn Fn() -> Result<()>,
+    ) -> Result<GraphHeatRange> {
+        const MAX_HEAT_RANGE: u32 = 256;
+        if count == 0 || count > MAX_HEAT_RANGE {
+            return Err(invalid("commit heat range size is invalid"));
+        }
+        let key = self.insights_key(admission, snapshot)?;
+        let range = store::get_commit_range(&self.db, &key, snapshot, start, count)?;
+        let indexed_count = range.indexed_count;
+        let mut missing = Vec::new();
+        let mut values = Vec::with_capacity(range.nodes.len());
+        for node in &range.nodes {
+            checkpoint()?;
+            admission.checkpoint()?;
+            let cached = store::get_commit_heat(&self.db, &key, &node.sha)?;
+            if cached.is_none() {
+                missing.push(node.sha.clone());
+            }
+            values.push(cached);
+        }
+        if !missing.is_empty() {
+            let repo_path = admission
+                .repository_key()
+                .to_str()
+                .ok_or_else(|| invalid("history repository path is not UTF-8"))?;
+            let computed = git_engine::commit_heat_batch(repo_path, &missing, checkpoint)?;
+            let entries = missing
+                .into_iter()
+                .zip(computed)
+                .map(|(sha, heat)| {
+                    (
+                        sha,
+                        store::CachedCommitHeat {
+                            files_changed: heat.files_changed,
+                            churn: heat.churn,
+                        },
+                    )
+                })
+                .collect::<Vec<_>>();
+            self.validate(admission)?;
+            admission.checkpoint()?;
+            store::put_commit_heat(&self.db, &key, &entries)?;
+            let by_sha = entries.into_iter().collect::<HashMap<_, _>>();
+            for (node, value) in range.nodes.iter().zip(&mut values) {
+                if value.is_none() {
+                    *value = by_sha.get(&node.sha).copied();
+                }
+            }
+        }
+        let points = values
+            .into_iter()
+            .enumerate()
+            .map(|(offset, heat)| {
+                let heat = heat.ok_or_else(|| invalid("commit heat cache entry is missing"))?;
+                let position = start
+                    .checked_add(offset as u64)
+                    .ok_or_else(|| invalid("commit heat position overflow"))?;
+                let value = match metric {
+                    GraphHeatMetric::Churn => heat.churn,
+                    GraphHeatMetric::FilesChanged => heat.files_changed,
+                };
+                Ok(GraphHeatPoint { position, value })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.check_insights_snapshot(&key, snapshot, indexed_count)?;
+        self.validate(admission)?;
+        admission.checkpoint()?;
+        checkpoint()?;
+        Ok(GraphHeatRange { snapshot: snapshot.to_owned(), start, metric, points })
     }
 
     pub fn position<C>(

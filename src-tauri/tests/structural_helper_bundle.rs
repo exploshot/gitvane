@@ -3,6 +3,11 @@ use serde_json::Value;
 use shared_errors::Error;
 use std::path::PathBuf;
 
+#[cfg(target_os = "linux")]
+use gitvane_core::agent_run_setup::{packaged_cli_resource_directory, run_packaged_linux_probe};
+#[cfg(target_os = "linux")]
+use shared_errors::{MicroVmRefusal, MicroVmStage};
+
 const HELPER_EXTERNAL_BIN: &str = "binaries/gitvane-structural-helper";
 const HELPER_MISSING: &str = "missing";
 
@@ -28,7 +33,60 @@ fn linux_gui_startup_uses_only_its_tauri_resource_directory() {
     assert!(startup.contains("packaged_gui_resource_directory("));
     assert!(startup.contains("tauri_resource_dir.as_deref()"));
     assert!(!startup.contains("discover_packaged_resource_directory("));
-    assert!(source.contains("run_packaged_linux_probe()"));
+    let probe = source
+        .split_once("if std::env::args_os().nth(1).as_deref()")
+        .expect("packaged probe branch")
+        .1
+        .split_once("if std::env::args_os().nth(1).as_deref()")
+        .expect("structural helper branch")
+        .0;
+    assert!(probe.contains("tauri::utils::platform::resource_dir("));
+    assert!(probe.contains("context.package_info()"));
+    assert!(probe.contains("&tauri::utils::Env::default()"));
+    assert!(probe.contains("run_packaged_linux_probe(tauri_resource_dir.as_deref())"));
+    let core = include_str!("../../crates/gitvane-core/src/agent_run_setup.rs");
+    let core_probe = core
+        .split_once("pub fn run_packaged_linux_probe(")
+        .expect("core probe")
+        .1
+        .split_once("pub fn guest_image_installed(")
+        .expect("guest image setup")
+        .0;
+    assert!(core_probe.contains("packaged_gui_resource_directory(gui_resources)"));
+    assert!(!core_probe.contains("discover_packaged_resource_directory("));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn packaged_probe_refuses_missing_gui_resources_when_cli_finds_another_installation() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let executable = directory.path().join("other/usr/bin/ngg");
+    let other_resources = directory.path().join("other/usr/lib/GitVane");
+    std::fs::create_dir_all(executable.parent().expect("other bin directory"))
+        .expect("other bin directory");
+    std::fs::create_dir_all(other_resources.join("guest-image")).expect("other guest directory");
+    std::fs::write(other_resources.join("guest-image/manifest.json"), b"fixture")
+        .expect("other guest manifest");
+    let missing_resources = directory.path().join("current/usr/lib/GitVane");
+    let discovered =
+        packaged_cli_resource_directory(&executable, None, None, None, Some(&missing_resources))
+            .expect("CLI resource discovery")
+            .expect("other installation discovered");
+    assert_eq!(discovered.canonicalize().expect("installed resources"), other_resources);
+    assert!(matches!(
+        run_packaged_linux_probe(Some(&missing_resources)),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::InvalidGuestDigest,
+        })
+    ));
+    assert!(matches!(
+        run_packaged_linux_probe(None),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::InvalidGuestDigest,
+        })
+    ));
 }
 
 #[test]

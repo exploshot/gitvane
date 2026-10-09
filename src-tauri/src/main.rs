@@ -881,7 +881,19 @@ fn main() {
     if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new(gitvane_core::agent_run_setup::PACKAGED_LINUX_PROBE_ARGUMENT))
     {
-        match gitvane_core::agent_run_setup::run_packaged_linux_probe() {
+        let context = tauri::generate_context!();
+        let tauri_resource_dir = match tauri::utils::platform::resource_dir(
+            context.package_info(),
+            &tauri::utils::Env::default(),
+        ) {
+            Ok(directory) => Some(directory),
+            Err(error) => {
+                eprintln!("packaged Linux resource directory unavailable: {error}");
+                None
+            }
+        };
+        match gitvane_core::agent_run_setup::run_packaged_linux_probe(tauri_resource_dir.as_deref())
+        {
             Ok(report) => {
                 println!("app: {}", report.app_profile);
                 println!("vm: {}", report.vm_profile);

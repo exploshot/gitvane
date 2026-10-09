@@ -34,10 +34,11 @@ const LINUX_RESOURCE_DIRECTORY: &str = "GitVane";
 pub const PACKAGED_LINUX_PROBE_ARGUMENT: &str = "--gitvane-packaged-linux-probe";
 
 #[cfg(target_os = "linux")]
-pub fn run_packaged_linux_probe() -> Result<workspace_runtime::agent_run_microvm::LinuxProbeReport>
-{
+pub fn run_packaged_linux_probe(
+    gui_resources: Option<&Path>,
+) -> Result<workspace_runtime::agent_run_microvm::LinuxProbeReport> {
     let resource =
-        discover_packaged_resource_directory(None)?.ok_or_else(|| Error::MicroVmRefused {
+        packaged_gui_resource_directory(gui_resources)?.ok_or_else(|| Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::InvalidGuestDigest,
         })?;

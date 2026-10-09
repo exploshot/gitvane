@@ -157,6 +157,19 @@ fn mcp_advertises_preview_export_with_the_pull_request_argument() {
 }
 
 #[test]
+fn mcp_advertises_preview_mapping_with_typed_unavailable_result() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1700, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("advertised tools");
+    assert!(tools.len() >= 1);
+    let mapping: Vec<_> = tools.iter().filter(|tool| tool["name"] == "preview.mapping").collect();
+    assert_eq!(mapping.len(), 1);
+    let result = call_tool(&mut server, 1701, "preview.mapping", json!({}));
+    assert_eq!(result["result"]["structuredContent"]["result"]["kind"], "unavailable");
+}
+
+#[test]
 fn mcp_advertises_revert_abort_on_conflict() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

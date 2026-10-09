@@ -9,7 +9,8 @@ use shared_errors::{Error, ErrorClass};
 use shared_types::RepositoryIdentity;
 use shared_types::preview::{
     PreviewConfigurationOutcome, PreviewExportOutcome, PreviewIdentity, PreviewIdentityOutcome,
-    PreviewLocalAuthorization, PreviewPhase, PreviewProposalLayer, PreviewSession,
+    PreviewLocalAuthorization, PreviewMappingOutcome, PreviewMappingSessionResult,
+    PreviewMappingUnavailable, PreviewPhase, PreviewProposalLayer, PreviewSession,
     PreviewSessionOutcome, PreviewSettings, PreviewSettingsOutcome, PreviewStartOutcome,
     PreviewUnavailable, StartPreviewRequest,
 };
@@ -20,8 +21,11 @@ use workspace_runtime::preview_adapter::PreviewAdapterState;
 
 use crate::GlobalArgs;
 use crate::reply::{Failure, Output};
+use crate::target::Target;
 
 const SOURCES_COMMAND: &str = "preview.sources";
+const MAPPING_COMMAND: &str = "preview.mapping";
+const MAPPING_ABOUT: &str = "Show changed file source to rendered mapping";
 const SOURCES_ABOUT: &str = "Inspect changed source files in a preview revision";
 const ROOT_HELP: &str = "Directory containing the immutable preview revision";
 const PATH_HELP: &str = "Changed file relative to the preview revision";
@@ -250,6 +254,8 @@ pub async fn run_foreground_start(
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum PreviewCommand {
+    #[command(about = MAPPING_ABOUT)]
+    Mapping,
     #[command(about = SOURCES_ABOUT)]
     Sources {
         #[arg(value_name = "REVISION_ROOT", value_parser = crate::parse_path, help = ROOT_HELP)]
@@ -547,6 +553,9 @@ fn session_output(
 
 pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     match &command {
+        PreviewCommand::Mapping => {
+            return Err(Error::Validation { reason: MAPPING_ABOUT.to_owned() }.into());
+        }
         PreviewCommand::Export { pr } => {
             return run_pr_configuration(global, pr, false, None, true).await;
         }
@@ -592,7 +601,8 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         },
         PreviewCommand::Start { identity } => (START, identity),
         PreviewCommand::Status { identity } => (STATUS, identity),
-        PreviewCommand::Sources { .. }
+        PreviewCommand::Mapping
+        | PreviewCommand::Sources { .. }
         | PreviewCommand::Identity { .. }
         | PreviewCommand::Stop { .. }
         | PreviewCommand::Logs { .. }
@@ -617,6 +627,9 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
     };
     let service = PreviewService::peer(Arc::clone(&store));
     match command {
+        PreviewCommand::Mapping => {
+            Err(Error::Validation { reason: MAPPING_ABOUT.to_owned() }.into())
+        }
         PreviewCommand::Config { command: PreviewConfigCommand::Show { .. } } => {
             settings_output(name, service.settings_outcome(identity))
         }
@@ -841,4 +854,90 @@ fn unavailable_for(command: &'static str, reason: PreviewUnavailable) -> Result<
         START => unavailable(command, &PreviewStartOutcome::Unavailable(reason), reason),
         _ => unavailable(command, &PreviewSessionOutcome::Unavailable(reason), reason),
     }
+}
+
+pub fn output(outcome: PreviewMappingOutcome) -> Result<Output, Failure> {
+    let text = match &outcome {
+        PreviewMappingOutcome::Available(sessions) => {
+            let mut text = String::new();
+            for session in sessions {
+                match &session.result {
+                    PreviewMappingSessionResult::Available { files, .. } => {
+                        for file in files {
+                            let path = escaped_path(&file.path);
+                            text.push_str(&format!(
+                                "{}  {:?}  {}\n",
+                                path, file.status, file.rendered_instances
+                            ));
+                        }
+                    }
+                    PreviewMappingSessionResult::Unavailable(reason) => {
+                        text.push_str(&format!(
+                            "{} {} unavailable\n",
+                            session.identity.pull_request_id,
+                            unavailable_name(*reason)
+                        ));
+                    }
+                }
+            }
+            text
+        }
+        PreviewMappingOutcome::Unavailable(reason) => {
+            format!("{} unavailable\n", unavailable_name(*reason))
+        }
+    };
+    Output::new(MAPPING_COMMAND, &outcome, text)
+}
+
+pub fn open_unavailable(
+    error: Failure,
+    remote: bool,
+) -> Result<PreviewMappingUnavailable, Failure> {
+    let reason = match (remote, &error) {
+        (
+            false,
+            Failure::Local(
+                Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. },
+            ),
+        ) => PreviewMappingUnavailable::Repository,
+        (false, Failure::Local(Error::Store { .. })) => PreviewMappingUnavailable::Initialization,
+        (
+            true,
+            Failure::Local(Error::Authentication { .. } | Error::RepositoryNotInSession { .. }),
+        ) => PreviewMappingUnavailable::RemoteAuthorization,
+        (true, _) if matches!(error.class(), ErrorClass::Transport | ErrorClass::Unavailable) => {
+            PreviewMappingUnavailable::RemoteSession
+        }
+        _ => return Err(error),
+    };
+    Ok(reason)
+}
+
+fn escaped_path(path: &str) -> String {
+    let mut escaped = String::with_capacity(path.len());
+    for character in path.chars() {
+        if character.is_control() {
+            escaped.extend(character.escape_default());
+        } else {
+            escaped.push(character);
+        }
+    }
+    escaped
+}
+
+fn unavailable_name(reason: PreviewMappingUnavailable) -> &'static str {
+    match reason {
+        PreviewMappingUnavailable::Repository => "repository",
+        PreviewMappingUnavailable::Initialization => "preview initialization",
+        PreviewMappingUnavailable::Worktree => "worktree",
+        PreviewMappingUnavailable::StoppedPreview => "preview",
+        PreviewMappingUnavailable::Session => "preview mapping",
+        PreviewMappingUnavailable::RemoteSession => "remote session",
+        PreviewMappingUnavailable::RemoteAuthorization => "remote authorization",
+        PreviewMappingUnavailable::Storage => "storage",
+    }
+}
+
+pub async fn run_mapping(target: &Target) -> Result<Output, Failure> {
+    output(target.preview_mapping().await?)
 }

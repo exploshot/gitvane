@@ -661,6 +661,7 @@ fn close_registered(
     state: &mut PreviewWebviewState,
     key: &PreviewSessionKey,
     label: Option<&str>,
+    service: &PreviewService,
 ) -> Result<bool, IpcError> {
     let Some((registered_label, entry)) = state.open.take_current(key, label) else {
         if label.is_none() {
@@ -668,6 +669,10 @@ fn close_registered(
         }
         return Ok(false);
     };
+    if service.invalidate_adapter(key.identity.clone(), key.generation).is_err() {
+        state.open.register(key.clone(), registered_label, entry);
+        return Err(failed());
+    }
     if entry.webview.close().is_err() {
         state.open.register(key.clone(), registered_label, entry);
         return Err(failed());
@@ -684,6 +689,7 @@ fn close_other_revisions(
     webviews: &PreviewWebviews,
     identity: &PreviewIdentity,
     live_generation: Option<u64>,
+    service: &PreviewService,
 ) -> Result<(), IpcError> {
     let mut state = webviews.inner.lock().map_err(|_| failed())?;
     state
@@ -696,7 +702,7 @@ fn close_other_revisions(
         .cloned()
         .collect();
     for key in keys {
-        close_registered(&mut state, &key, None)?;
+        close_registered(&mut state, &key, None, service)?;
     }
     Ok(())
 }
@@ -739,7 +745,7 @@ pub async fn set_preview_viewport(
     let key = preview_session_key(&session_id)?;
     if let Err(error) = live_endpoint(&key, &service) {
         let mut state = webviews.inner.lock().map_err(|_| failed())?;
-        close_registered(&mut state, &key, None)?;
+        close_registered(&mut state, &key, None, &service)?;
         return Err(error);
     }
     let bounds = bounds.map(|bounds| window_bounds(&app, bounds)).transpose()?;
@@ -991,7 +997,12 @@ pub async fn open_preview_webview(
         })
         .is_err()
     {
-        close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key, Some(&label))?;
+        close_registered(
+            &mut webviews.inner.lock().map_err(|_| failed())?,
+            &key,
+            Some(&label),
+            &service,
+        )?;
         return Err(failed());
     }
     let mut state = match await_preview_installation(receiver, &webviews.inner, |state| {
@@ -1006,20 +1017,21 @@ pub async fn open_preview_webview(
                 &mut webviews.inner.lock().map_err(|_| failed())?,
                 &key,
                 Some(&label),
+                &service,
             )?;
             return Err(error);
         }
     };
     if !matches!(live_endpoint(&key, &service), Ok(current) if current == expected_endpoint) {
-        close_registered(&mut state, &key, Some(&label))?;
+        close_registered(&mut state, &key, Some(&label), &service)?;
         return Err(refused());
     }
     if webview.navigate(bootstrap).is_err() {
-        close_registered(&mut state, &key, Some(&label))?;
+        close_registered(&mut state, &key, Some(&label), &service)?;
         return Err(failed());
     }
     if !matches!(live_endpoint(&key, &service), Ok(current) if current == expected_endpoint) {
-        close_registered(&mut state, &key, Some(&label))?;
+        close_registered(&mut state, &key, Some(&label), &service)?;
         return Err(refused());
     }
     Ok(())
@@ -1100,7 +1112,7 @@ pub async fn navigate_preview(
         Ok(endpoint) => endpoint,
         Err(error) => {
             let mut state = webviews.inner.lock().map_err(|_| failed())?;
-            close_registered(&mut state, &key, None)?;
+            close_registered(&mut state, &key, None, &service)?;
             return Err(error);
         }
     };
@@ -1143,6 +1155,7 @@ pub async fn navigate_preview(
 #[specta::specta]
 pub async fn get_preview_adapter(
     session_id: String,
+    changed_paths: Option<Vec<String>>,
     service: State<'_, Arc<PreviewService>>,
     webviews: State<'_, PreviewWebviews>,
 ) -> Result<PreviewAdapterSnapshot, IpcError> {
@@ -1152,7 +1165,11 @@ pub async fn get_preview_adapter(
     }
     let state = webviews.inner.lock().map_err(|_| failed())?;
     let Some(entry) = state.open.get(&key) else { return Ok(unavailable_adapter()) };
-    Ok(entry.adapter.lock().map_err(|_| failed())?.snapshot())
+    let adapter = entry.adapter.lock().map_err(|_| failed())?.snapshot();
+    match service.publish_adapter(key.identity, key.generation, adapter, changed_paths) {
+        Ok(Some(snapshot)) => Ok(snapshot),
+        Ok(None) | Err(_) => Ok(unavailable_adapter()),
+    }
 }
 
 #[tauri::command]
@@ -1187,7 +1204,11 @@ pub async fn close_preview_webview(
     {
         return Ok(());
     }
-    if close_registered(&mut state, &key, None)? { live.map(|_| ()) } else { Err(refused()) }
+    if close_registered(&mut state, &key, None, &service)? {
+        live.map(|_| ())
+    } else {
+        Err(refused())
+    }
 }
 
 #[tauri::command]
@@ -1342,7 +1363,7 @@ pub async fn get_preview_session(
         }
         _ => None,
     };
-    close_other_revisions(&webviews, &identity, live_generation)?;
+    close_other_revisions(&webviews, &identity, live_generation, &service)?;
     outcome.map_err(IpcError::from)
 }
 
@@ -1355,6 +1376,6 @@ pub async fn stop_preview(
     webviews: State<'_, PreviewWebviews>,
 ) -> Result<PreviewSessionOutcome, IpcError> {
     let outcome = service.stop(identity.clone(), generation).map_err(IpcError::from)?;
-    close_other_revisions(&webviews, &identity, None)?;
+    close_other_revisions(&webviews, &identity, None, &service)?;
     Ok(outcome)
 }

@@ -367,6 +367,24 @@ fn preview_linux_permission_signal_denies_and_handles_requests() {
     assert!(denied.get());
 }
 
+#[test]
+fn closing_preview_webview_invalidates_mapping_before_releasing_the_webview_lock() {
+    let source = include_str!("../src/preview_commands.rs");
+    let close = source.split("fn close_registered(").nth(1).expect("close helper");
+    let close = close.split("fn close_other_revisions(").next().expect("close body");
+    let invalidation = close.find("service.invalidate_adapter(").expect("mapping invalidation");
+    let webview_close = close.find("entry.webview.close()").expect("webview close");
+    assert!(invalidation < webview_close);
+    let command =
+        source.split("pub async fn close_preview_webview(").nth(1).expect("close command");
+    let command = command.split("#[tauri::command]").next().expect("close command body");
+    assert!(command.contains("close_registered(&mut state, &key, None, &service)"));
+    let poll = source.split("pub async fn get_preview_adapter(").nth(1).expect("adapter poll");
+    let poll = poll.split("#[tauri::command]").next().expect("adapter poll body");
+    assert!(poll.contains("service.publish_adapter("));
+    assert!(!poll.contains("drop(state)"));
+}
+
 fn glob_matches(pattern: &str, value: &str) -> bool {
     let pattern = pattern.as_bytes();
     let value = value.as_bytes();

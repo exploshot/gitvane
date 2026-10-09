@@ -29,7 +29,10 @@ pub mod pull_request_inbox;
 mod pull_request_inbox_poll;
 pub use pull_request_inbox_poll::PullRequestInboxPollClaim;
 mod preview;
-pub use preview::{DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace};
+pub use preview::{
+    DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace,
+    StoredPreviewMapping,
+};
 pub mod pull_request_inbox_filters;
 pub mod pull_request_sync;
 mod recent_repositories;

@@ -35,6 +35,7 @@ pub mod path_probe;
 pub mod preview;
 pub mod preview_adapter;
 pub mod preview_configuration;
+pub mod preview_mapping;
 pub mod pull_request_inbox_sweep;
 pub mod reads;
 pub mod remote_codec;

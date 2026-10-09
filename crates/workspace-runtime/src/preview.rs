@@ -15,9 +15,9 @@ use shared_errors::{Error, MicroVmSessionId, Result};
 use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
-    GuestLiveness, PreviewConfigurationOutcome, PreviewFailure, PreviewIdentity,
-    PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
-    PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettings,
+    GuestLiveness, PreviewAdapterSnapshot, PreviewConfigurationOutcome, PreviewFailure,
+    PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase,
+    PreviewProposal, PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettings,
     PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
     PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
 };
@@ -223,6 +223,33 @@ impl PreviewResidue {
 }
 
 impl PreviewService {
+    pub fn invalidate_adapter(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
+        crate::preview_mapping::invalidate(&self.store, identity, generation)
+    }
+
+    pub fn publish_adapter(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+        adapter: PreviewAdapterSnapshot,
+        changed_paths: Option<Vec<String>>,
+    ) -> Result<Option<PreviewAdapterSnapshot>> {
+        let Some(source) = self.live_adapter_source(&identity, generation)? else {
+            return Ok(None);
+        };
+        if !crate::preview_mapping::publish(
+            &self.store,
+            identity.clone(),
+            generation,
+            source.source_prefix,
+            adapter,
+            changed_paths,
+        )? {
+            return Ok(None);
+        }
+        crate::preview_mapping::read_session_adapter(&self.store, &identity, generation)
+    }
+
     pub fn from_resources(
         store: Arc<SqlStore>,
         app_data_dir: &Path,

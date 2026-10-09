@@ -554,7 +554,9 @@ pub(crate) async fn run_with_placement(
         Command::Account { command } => return account::run(command).await,
         Command::Issue { command } => return issue::run(command, global).await,
         Command::Feedback { command } => return feedback::run(command).await,
-        Command::Preview { command } => return preview::run(command, global).await,
+        Command::Preview { command } if !matches!(&command, preview::PreviewCommand::Mapping) => {
+            return preview::run(command, global).await;
+        }
         Command::Pr { command } if command.detached() => {
             return pr::run_global(command, global, mcp).await;
         }
@@ -610,6 +612,17 @@ pub(crate) async fn run_with_placement(
     }
     let target = match Target::open_leased(global, lease).await {
         Ok(target) => target,
+        Err(error)
+            if matches!(
+                &command,
+                Command::Preview { command: preview::PreviewCommand::Mapping }
+            ) =>
+        {
+            let reason = preview::open_unavailable(error, global.remote.is_some())?;
+            return preview::output(shared_types::preview::PreviewMappingOutcome::Unavailable(
+                reason,
+            ));
+        }
         Err(error) if agent_run && error.class() == shared_errors::ErrorClass::Transport => {
             return Err(agent::host_unavailable());
         }
@@ -643,6 +656,9 @@ async fn dispatch(
         Command::Job { command } => job::run(command, target).await,
         Command::Repo { command } => repo::run(command, target).await,
         Command::Pr { command } => pr::run(command, target).await,
+        Command::Preview { command: preview::PreviewCommand::Mapping } => {
+            preview::run_mapping(target).await
+        }
         Command::Preview { command } => preview::run(command, global).await,
         Command::Review { command } => review::run(command, target, global).await,
         Command::Git { command } => git::run(command, target, mcp).await,

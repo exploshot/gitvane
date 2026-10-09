@@ -68,7 +68,10 @@ pub use sql::{
     DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS, MAX_TERMINAL_RUNS,
     validate_pool_history_retention,
 };
-pub use sql::{DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace};
+pub use sql::{
+    DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace,
+    StoredPreviewMapping,
+};
 #[cfg(feature = "test-fixtures")]
 pub fn list_durable_record_keys_for_test(
     connection: &mut diesel::SqliteConnection,

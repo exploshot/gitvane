@@ -206,6 +206,58 @@ pub struct PreviewAdapterSnapshot {
     pub route_candidates: Vec<PreviewRouteCandidate>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewFileMappingStatus {
+    Mapped,
+    Unmapped,
+    Unsupported,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewFileMapping {
+    pub path: String,
+    pub status: PreviewFileMappingStatus,
+    pub rendered_instances: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewMappingSession {
+    pub identity: PreviewIdentity,
+    pub generation: u64,
+    pub result: PreviewMappingSessionResult,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewMappingSessionResult {
+    Available { adapter_status: PreviewAdapterStatus, files: Vec<PreviewFileMapping> },
+    Unavailable(PreviewMappingUnavailable),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewMappingUnavailable {
+    Repository,
+    Initialization,
+    Worktree,
+    StoppedPreview,
+    Session,
+    RemoteSession,
+    RemoteAuthorization,
+    Storage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewMappingOutcome {
+    Available(Vec<PreviewMappingSession>),
+    Unavailable(PreviewMappingUnavailable),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreviewIdentity {

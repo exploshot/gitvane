@@ -6,9 +6,10 @@ use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
-use shared_errors::{Error, RemoteProtocolRefusal};
+use shared_errors::{Error, ErrorClass, RemoteProtocolRefusal};
 use shared_types::agent_runtime::AgentRun;
 use shared_types::parse_repository_endpoint;
+use shared_types::preview::{PreviewMappingOutcome, PreviewMappingUnavailable};
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RpcResponse,
@@ -52,10 +53,8 @@ const CURRENT_DIRECTORY_OPERATION: &str = "cli_current_directory";
 const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
 const DAEMON_UNREACHABLE: &str = "gitvane-daemon runtime directory is unreachable";
 const NONCE_OPERATION: &str = "cli_handshake_nonce";
-const REPOSITORY_UNREADABLE: &str = "repository directory is not accessible";
 const REMOTE_REQUEST_EXCEEDS_LIMIT: &str = "remote request exceeds the negotiated transfer limit";
 const TOKEN_INVALID: &str = "daemon token must be exactly 32 bytes";
-const GRANT_MISSING: &str = "the daemon grants no repository with this label";
 const GRANT_AMBIGUOUS: &str = "the daemon grants several repositories with this label";
 const LOCAL_ONLY: &str = "this command runs only against a local repository";
 const MUTATION_COMMAND: &str = "mutation";
@@ -97,6 +96,9 @@ const GUI_PROCESS: &str = "the GitVane GUI process";
 const JOB_STATE: &str = "live job registry";
 const JOB_OWNER: &str =
     "the GitVane GUI or a reachable gitvane-daemon; select its runtime with --daemon";
+const PREVIEW_MAPPING_COMMAND: &str = "preview.mapping";
+const REMOTE_GRANT_UNAVAILABLE_CODE: &str = "repository_not_in_session";
+const REMOTE_REPOSITORY_UNAVAILABLE_CODE: &str = "repository_path_unavailable";
 
 pub(crate) type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
@@ -166,6 +168,39 @@ impl PathDisplay {
 }
 
 impl Target {
+    pub async fn preview_mapping(&self) -> Result<PreviewMappingOutcome, Failure> {
+        match self {
+            Self::Local(local) => {
+                let data_dir = match data_dir::app_data_dir() {
+                    Ok(data_dir) => data_dir,
+                    Err(_) => {
+                        return Ok(PreviewMappingOutcome::Unavailable(
+                            PreviewMappingUnavailable::Storage,
+                        ));
+                    }
+                };
+                let store = match store::open_peer_sql_store(&data_dir) {
+                    Ok(store) => store,
+                    Err(_) => {
+                        return Ok(PreviewMappingOutcome::Unavailable(
+                            PreviewMappingUnavailable::Storage,
+                        ));
+                    }
+                };
+                Ok(workspace_runtime::preview_mapping::read_repository(&store, local.path()))
+            }
+            Self::Remote(remote) => match remote.request(RepositoryOperation::PreviewMapping).await
+            {
+                Ok(RepositoryResult::PreviewMapping(outcome)) => Ok(outcome),
+                Ok(_) => Err(result_mismatch(PREVIEW_MAPPING_COMMAND)),
+                Err(error) => match preview_mapping_unavailable(&error) {
+                    Some(reason) => Ok(PreviewMappingOutcome::Unavailable(reason)),
+                    None => Err(error),
+                },
+            },
+        }
+    }
+
     pub async fn open(global: &GlobalArgs) -> Result<Self, Failure> {
         Self::open_leased(global, None).await
     }
@@ -554,6 +589,18 @@ impl Target {
     }
 }
 
+pub fn preview_mapping_unavailable(error: &Failure) -> Option<PreviewMappingUnavailable> {
+    if matches!(error.class(), ErrorClass::Transport | ErrorClass::Unavailable)
+        || error.code() == REMOTE_GRANT_UNAVAILABLE_CODE
+    {
+        return Some(PreviewMappingUnavailable::RemoteSession);
+    }
+    if error.code() == REMOTE_REPOSITORY_UNAVAILABLE_CODE {
+        return Some(PreviewMappingUnavailable::Repository);
+    }
+    None
+}
+
 async fn local_agent_lease_host() -> Result<HostClient, Failure> {
     let data_dir = data_dir::app_data_dir()?;
     HostClient::discover(data_dir)
@@ -602,9 +649,9 @@ fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf, PathBu
     })?;
     match &global.repo {
         Some(path) => {
-            let selected = path.canonicalize().map_err(|error| Error::Validation {
-                reason: format!("{REPOSITORY_UNREADABLE}: {error}"),
-            })?;
+            let selected = path
+                .canonicalize()
+                .map_err(|_| Error::RepositoryPathUnavailable { path: path.clone() })?;
             let root = git_engine::discover_repository_root(&selected, false)?;
             Ok((root, selected, current))
         }
@@ -630,9 +677,8 @@ impl Local {
         honor_repository_environment: bool,
         lease: Option<Arc<RepositoryLeaseHandoff>>,
     ) -> Result<Self, Failure> {
-        let canonical = std::fs::canonicalize(&repository).map_err(|error| Error::Validation {
-            reason: format!("{REPOSITORY_UNREADABLE}: {error}"),
-        })?;
+        let canonical = std::fs::canonicalize(&repository)
+            .map_err(|_| Error::RepositoryPathUnavailable { path: repository.clone() })?;
         git_engine::configure_repository_selection(&canonical, honor_repository_environment)?;
         let identity = repository_identity_from_directory(&canonical)?;
         let scope = Arc::new(RepositoryScope::default());
@@ -1210,7 +1256,7 @@ impl Remote {
             .map(|entry| (entry.grant_id.clone(), entry.repository_path.clone()));
         let (grant, repository_path) = match (matches.next(), matches.next()) {
             (Some(grant), None) => grant,
-            (None, _) => return Err(Error::Validation { reason: GRANT_MISSING.to_owned() }.into()),
+            (None, _) => return Err(Error::RepositoryNotInSession { path: None }.into()),
             (Some(_), Some(_)) => {
                 return Err(Error::Validation { reason: GRANT_AMBIGUOUS.to_owned() }.into());
             }

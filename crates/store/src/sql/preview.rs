@@ -2,9 +2,9 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Binary, Integer, Nullable, Text};
 use shared_errors::{Error, Result};
 use shared_types::preview::{
-    GuestLiveness, PREVIEW_SCHEMA_VERSION, PREVIEW_SHA256_HEX_BYTES, PreviewConnection,
-    PreviewFailure, PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
-    PreviewProposalLayer, PreviewSession, PreviewSettings, PreviewStopReason,
+    GuestLiveness, PREVIEW_SCHEMA_VERSION, PREVIEW_SHA256_HEX_BYTES, PreviewAdapterSnapshot,
+    PreviewConnection, PreviewFailure, PreviewIdentity, PreviewLocalAuthorization, PreviewPhase,
+    PreviewProposal, PreviewProposalLayer, PreviewSession, PreviewSettings, PreviewStopReason,
     resolve_preview_proposal,
 };
 use shared_types::repository_configuration::{MAX_CONFIGURATION_LAYERS, ResolutionContext};
@@ -14,6 +14,7 @@ use crate::sql::worker::SqlStore;
 
 const SETTINGS_TABLE: &str = "preview_settings";
 const SESSIONS_TABLE: &str = "preview_sessions";
+const MAPPING_TABLE: &str = "preview_mapping";
 const VM_OWNERSHIP_TABLE: &str = "preview_vm_ownership";
 const SETTINGS_OPERATION: &str = "preview_settings";
 const SESSION_OPERATION: &str = "preview_session";
@@ -30,6 +31,46 @@ const BOOLEAN_FALSE: i32 = 0;
 const BOOLEAN_TRUE: i32 = 1;
 const PREVIEW_ENDPOINT_HOST: &str = "127.0.0.1";
 pub const PREVIEW_LOG_CAPACITY_BYTES: usize = 1024 * 1024;
+const MAX_MAPPING_SESSIONS: i64 = 64;
+const MAPPING_QUERY_LIMIT: i64 = MAX_MAPPING_SESSIONS + 1;
+const RUNNING_PHASE: &str = "running";
+const READY_PHASE: &str = "ready";
+
+pub struct StoredPreviewMapping {
+    pub identity: PreviewIdentity,
+    pub generation: u64,
+    pub phase: PreviewPhase,
+    pub worktree_path: Option<String>,
+    pub source_prefix: Option<String>,
+    pub adapter: Option<PreviewAdapterSnapshot>,
+    pub changed_paths: Option<Vec<String>>,
+}
+
+#[derive(QueryableByName)]
+struct MappingRow {
+    #[diesel(sql_type = Text)]
+    repository_identity: String,
+    #[diesel(sql_type = Text)]
+    provider_repository_id: String,
+    #[diesel(sql_type = Text)]
+    pull_request_id: String,
+    #[diesel(sql_type = Text)]
+    revision: String,
+    #[diesel(sql_type = BigInt)]
+    generation: i64,
+    #[diesel(sql_type = Text)]
+    phase: String,
+    #[diesel(sql_type = Nullable<Text>)]
+    worktree_path: Option<String>,
+    #[diesel(sql_type = Nullable<Text>)]
+    source_prefix: Option<String>,
+    #[diesel(sql_type = Nullable<Text>)]
+    adapter_json: Option<String>,
+    #[diesel(sql_type = Nullable<Text>)]
+    changed_paths_json: Option<String>,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    mapping_generation: Option<i64>,
+}
 
 #[derive(QueryableByName)]
 struct SettingsRow {
@@ -693,6 +734,120 @@ impl SqlStore {
                     .ok_or_else(|| corrupt(SESSIONS_TABLE))
                 })
                 .collect()
+        })
+    }
+
+    pub fn write_preview_mapping(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+        source_prefix: String,
+        adapter: PreviewAdapterSnapshot,
+        changed_paths: Option<Vec<String>>,
+    ) -> Result<bool> {
+        valid_identity(&identity)?;
+        let generation = i64::try_from(generation).map_err(|_| invalid_input())?;
+        let adapter_json = encode(&adapter)?;
+        let changed_paths_json = encode(&changed_paths)?;
+        self.call_blocking(move |connection| {
+            write_transaction(connection, SESSION_OPERATION, MAPPING_TABLE, |connection| {
+                let Some(session) = load_session(connection, &identity)? else {
+                    return Ok(false);
+                };
+                if i64::try_from(session.generation).map_err(|_| corrupt(SESSIONS_TABLE))?
+                    != generation
+                    || !matches!(session.phase, PreviewPhase::Running | PreviewPhase::Ready)
+                {
+                    return Ok(false);
+                }
+                diesel::sql_query(
+                    "INSERT INTO preview_mapping (repository_identity, provider_repository_id, pull_request_id, revision, generation, source_prefix, adapter_json, changed_paths_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(repository_identity, provider_repository_id, pull_request_id, revision) DO UPDATE SET generation = excluded.generation, source_prefix = excluded.source_prefix, adapter_json = excluded.adapter_json, changed_paths_json = excluded.changed_paths_json",
+                )
+                .bind::<Text, _>(&identity.repository_identity)
+                .bind::<Text, _>(&identity.provider_repository_id)
+                .bind::<Text, _>(&identity.pull_request_id)
+                .bind::<Text, _>(&identity.revision)
+                .bind::<BigInt, _>(generation)
+                .bind::<Text, _>(source_prefix)
+                .bind::<Text, _>(adapter_json)
+                .bind::<Text, _>(changed_paths_json)
+                .execute(connection)
+                .map_err(|error| sql_error(SESSION_OPERATION, MAPPING_TABLE, error))?;
+                Ok(true)
+            })
+        })
+    }
+
+    pub fn clear_preview_mapping(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
+        valid_identity(&identity)?;
+        let generation = i64::try_from(generation).map_err(|_| invalid_input())?;
+        self.call_blocking(move |connection| {
+            diesel::sql_query(
+                "DELETE FROM preview_mapping WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
+            )
+            .bind::<Text, _>(&identity.repository_identity)
+            .bind::<Text, _>(&identity.provider_repository_id)
+            .bind::<Text, _>(&identity.pull_request_id)
+            .bind::<Text, _>(&identity.revision)
+            .bind::<BigInt, _>(generation)
+            .execute(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, MAPPING_TABLE, error))?;
+            Ok(())
+        })
+    }
+
+    pub fn read_preview_mapping(
+        &self,
+        repository_identity: String,
+    ) -> Result<Vec<StoredPreviewMapping>> {
+        self.call_blocking(move |connection| {
+            let rows: Vec<MappingRow> = diesel::sql_query(
+                "SELECT s.repository_identity, s.provider_repository_id, s.pull_request_id, s.revision, s.generation, s.phase, s.worktree_path, m.source_prefix, m.adapter_json, m.changed_paths_json, m.generation AS mapping_generation FROM preview_sessions s LEFT JOIN preview_mapping m ON m.repository_identity = s.repository_identity AND m.provider_repository_id = s.provider_repository_id AND m.pull_request_id = s.pull_request_id AND m.revision = s.revision WHERE s.repository_identity = ? ORDER BY CASE WHEN s.phase IN ('running', 'ready') THEN 0 ELSE 1 END, s.pull_request_id, s.revision LIMIT ?",
+            )
+            .bind::<Text, _>(repository_identity)
+            .bind::<BigInt, _>(MAPPING_QUERY_LIMIT)
+            .load(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, MAPPING_TABLE, error))?;
+            if rows
+                .iter()
+                .filter(|row| row.phase == RUNNING_PHASE || row.phase == READY_PHASE)
+                .count()
+                > MAX_MAPPING_SESSIONS as usize
+            {
+                return Err(corrupt(MAPPING_TABLE));
+            }
+            rows.into_iter().map(|row| {
+                if row.generation <= 0 {
+                    return Err(corrupt(MAPPING_TABLE));
+                }
+                let current = row.mapping_generation == Some(row.generation);
+                let (adapter, changed_paths) = if current {
+                    (
+                        row.adapter_json.as_deref().map(|json| decode(json, MAPPING_TABLE)).transpose()?,
+                        row.changed_paths_json
+                            .as_deref()
+                            .map(|json| decode::<Option<Vec<String>>>(json, MAPPING_TABLE))
+                            .transpose()?
+                            .flatten(),
+                    )
+                } else {
+                    (None, None)
+                };
+                Ok(StoredPreviewMapping {
+                    identity: PreviewIdentity {
+                        repository_identity: row.repository_identity,
+                        provider_repository_id: row.provider_repository_id,
+                        pull_request_id: row.pull_request_id,
+                        revision: row.revision,
+                    },
+                    generation: u64::try_from(row.generation).map_err(|_| corrupt(MAPPING_TABLE))?,
+                    phase: parse_enum(row.phase)?,
+                    worktree_path: row.worktree_path,
+                    source_prefix: current.then_some(row.source_prefix).flatten(),
+                    adapter,
+                    changed_paths,
+                })
+            }).collect()
         })
     }
 

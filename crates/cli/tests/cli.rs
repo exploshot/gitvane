@@ -2,9 +2,609 @@ use crate::common;
 
 use clap::{Parser, error::ErrorKind};
 use common::{assert_failure, gv};
+use diesel::sql_types::{BigInt, Nullable, Text};
+use diesel::{Connection, RunQueryDsl};
+use gitvane_cli::commands::preview;
 use gitvane_cli::commands::worktree::WorktreeCommand;
-use gitvane_cli::{Cli, Command, GlobalArgs};
+use gitvane_cli::reply::Failure;
+use gitvane_cli::{Cli, Command, GlobalArgs, target};
+use serde_json::{Value, json};
+use shared_types::preview::{
+    PreviewAdapterSnapshot, PreviewAdapterStatus, PreviewFileMapping, PreviewFileMappingStatus,
+    PreviewIdentity, PreviewMappingEvidence, PreviewMappingOutcome, PreviewMappingSession,
+    PreviewMappingSessionResult, PreviewMappingUnavailable, PreviewRenderedInstance,
+    PreviewSourceLocation,
+};
 use std::ffi::OsString;
+use std::path::Path;
+use std::process::Command as ProcessCommand;
+
+const PREVIEW_TEST_REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const PREVIEW_TEST_PROVIDER: &str = "provider:preview";
+const PREVIEW_TEST_PULL_REQUEST: &str = "pull:preview";
+const PREVIEW_TEST_GENERATION: i64 = 1;
+
+fn preview_json(repository: &Path, data_dir: &Path) -> Value {
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(repository)
+        .arg("preview")
+        .arg("mapping")
+        .arg("--json")
+        .env("GITVANE_DATA_DIR", data_dir)
+        .output()
+        .expect("preview CLI output");
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    serde_json::from_slice(&output.stdout).expect("preview JSON")
+}
+
+fn seed_preview_session(
+    repository: &Path,
+    data_dir: &Path,
+    phase: &str,
+    worktree: Option<&Path>,
+) -> (store::SqlStore, PreviewIdentity) {
+    seed_preview_session_named(repository, data_dir, phase, worktree, PREVIEW_TEST_PULL_REQUEST)
+}
+
+fn seed_preview_session_named(
+    repository: &Path,
+    data_dir: &Path,
+    phase: &str,
+    worktree: Option<&Path>,
+    pull_request_id: &str,
+) -> (store::SqlStore, PreviewIdentity) {
+    let store = store::open_peer_sql_store(data_dir).expect("preview store");
+    let common = git_engine::repository_identity(repository.to_str().expect("repository path"))
+        .expect("repository common path");
+    let repository_identity =
+        shared_types::RepositoryIdentity::from_directory(&common).expect("repository identity");
+    let identity = PreviewIdentity {
+        repository_identity: repository_identity.as_str().to_owned(),
+        provider_repository_id: PREVIEW_TEST_PROVIDER.to_owned(),
+        pull_request_id: pull_request_id.to_owned(),
+        revision: PREVIEW_TEST_REVISION.to_owned(),
+    };
+    let path = store::sql_database_path(data_dir);
+    let mut connection = diesel::SqliteConnection::establish(path.to_str().expect("SQL path"))
+        .expect("preview SQL connection");
+    let changed = diesel::sql_query(
+        "INSERT INTO preview_sessions (repository_identity, provider_repository_id, pull_request_id, revision, generation, phase, connection, cleanup_error, worktree_path) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
+    )
+    .bind::<Text, _>(&identity.repository_identity)
+    .bind::<Text, _>(&identity.provider_repository_id)
+    .bind::<Text, _>(&identity.pull_request_id)
+    .bind::<Text, _>(&identity.revision)
+    .bind::<BigInt, _>(PREVIEW_TEST_GENERATION)
+    .bind::<Text, _>(phase)
+    .bind::<Text, _>(if phase == "running" { "connected" } else { "disconnected" })
+    .bind::<Nullable<Text>, _>(worktree.map(|path| path.to_str().expect("worktree path")))
+    .execute(&mut connection)
+    .expect("seed preview session");
+    assert_eq!(changed, 1);
+    (store, identity)
+}
+
+#[test]
+fn preview_mapping_missing_repository_is_typed_unavailable() {
+    let directory = tempfile::tempdir().expect("preview directory");
+    let result = preview_json(&directory.path().join("missing"), directory.path());
+    assert_eq!(result["result"], json!({"kind": "unavailable", "value": "repository"}));
+}
+
+#[test]
+fn preview_mapping_open_failure_keeps_initialization_and_remote_authorization_distinct() {
+    let initialization = Failure::Local(shared_errors::Error::Store {
+        operation: "open_preview_store",
+        table: "preview".to_owned(),
+        detail: "unavailable".to_owned(),
+    });
+    assert_eq!(
+        preview::open_unavailable(initialization, false).expect("storage initialization"),
+        PreviewMappingUnavailable::Initialization
+    );
+    let authorization = Failure::Local(shared_errors::Error::Authentication {
+        host: "GitVane daemon".to_owned(),
+        username: None,
+    });
+    assert_eq!(
+        preview::open_unavailable(authorization, true).expect("remote authorization"),
+        PreviewMappingUnavailable::RemoteAuthorization
+    );
+    let session = Failure::Local(shared_errors::Error::RemotePeerClosed);
+    assert_eq!(
+        preview::open_unavailable(session, true).expect("remote session"),
+        PreviewMappingUnavailable::RemoteSession
+    );
+}
+
+#[test]
+fn preview_mapping_open_validation_failure_keeps_its_typed_error() {
+    let runtime = tempfile::tempdir().expect("remote directory");
+    std::fs::write(runtime.path().join("token"), b"short").expect("invalid token");
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--remote")
+        .arg(runtime.path())
+        .args(["--grant", "repository", "preview", "mapping", "--json"])
+        .output()
+        .expect("remote preview output");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stderr.is_empty());
+    let reply: Value = serde_json::from_slice(&output.stdout).expect("remote preview JSON");
+    assert_eq!(reply["code"], "validation");
+    assert_eq!(reply["class"], "invalid_input");
+    assert!(reply["message"].as_str().expect("validation message").contains("32 bytes"));
+}
+
+#[test]
+fn preview_mapping_remote_lifecycle_failures_are_typed_unavailable() {
+    let grant = shared_errors::Error::RepositoryNotInSession { path: None };
+    let session = shared_errors::Error::ProcessStateUnavailable {
+        state: "remote session",
+        owner: "gitvane-daemon",
+    };
+    let repository = shared_errors::Error::RepositoryPathUnavailable {
+        path: std::path::PathBuf::from("missing"),
+    };
+    let unrelated = shared_errors::Error::Validation { reason: "bad request".to_owned() };
+    assert_eq!(
+        target::preview_mapping_unavailable(&Failure::from(&grant)),
+        Some(PreviewMappingUnavailable::RemoteSession)
+    );
+    assert_eq!(
+        target::preview_mapping_unavailable(&Failure::from(&session)),
+        Some(PreviewMappingUnavailable::RemoteSession)
+    );
+    assert_eq!(
+        target::preview_mapping_unavailable(&Failure::from(&repository)),
+        Some(PreviewMappingUnavailable::Repository)
+    );
+    assert_eq!(target::preview_mapping_unavailable(&Failure::from(&unrelated)), None);
+}
+
+#[test]
+fn preview_mapping_text_escapes_control_characters_even_for_untrusted_snapshots() {
+    let path = "src/real.tsx\nforged  Mapped  1";
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: PREVIEW_TEST_PROVIDER.to_owned(),
+        pull_request_id: PREVIEW_TEST_PULL_REQUEST.to_owned(),
+        revision: PREVIEW_TEST_REVISION.to_owned(),
+    };
+    let outcome = PreviewMappingOutcome::Available(vec![PreviewMappingSession {
+        identity,
+        generation: PREVIEW_TEST_GENERATION as u64,
+        result: PreviewMappingSessionResult::Available {
+            adapter_status: PreviewAdapterStatus::Available,
+            files: vec![PreviewFileMapping {
+                path: path.to_owned(),
+                status: PreviewFileMappingStatus::Mapped,
+                rendered_instances: 1,
+            }],
+        },
+    }]);
+    let output = preview::output(outcome).expect("preview mapping output");
+    assert_eq!(output.text.lines().count(), 1);
+    assert!(output.text.contains("src/real.tsx\\nforged"));
+    assert_eq!(output.result["value"][0]["result"]["value"]["files"][0]["path"], path);
+}
+
+#[test]
+fn preview_mapping_missing_worktree_is_typed_unavailable() {
+    let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("preview-data");
+    let missing = fixture.temp.path().join("missing-worktree");
+    let (_store, _identity) =
+        seed_preview_session(&fixture.path, &data_dir, "running", Some(&missing));
+    let result = preview_json(&fixture.path, &data_dir);
+    assert_eq!(result["result"], json!({"kind": "unavailable", "value": "worktree"}));
+}
+
+#[test]
+fn preview_mapping_stopped_preview_is_typed_unavailable() {
+    let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("preview-data");
+    let (store, identity) =
+        seed_preview_session(&fixture.path, &data_dir, "running", Some(&fixture.path));
+    let adapter = PreviewAdapterSnapshot {
+        status: PreviewAdapterStatus::Absent,
+        adapter_name: None,
+        adapter_version: None,
+        build_mode: None,
+        capabilities: Vec::new(),
+        instances: Vec::new(),
+        route_candidates: Vec::new(),
+    };
+    assert!(
+        workspace_runtime::preview_mapping::publish(
+            &store,
+            identity.clone(),
+            PREVIEW_TEST_GENERATION as u64,
+            String::new(),
+            adapter,
+            Some(vec!["src/App.tsx".to_owned()]),
+        )
+        .expect("publish prior mapping")
+    );
+    store
+        .advance_preview_session(
+            identity.clone(),
+            PREVIEW_TEST_GENERATION as u64,
+            shared_types::preview::PreviewPhase::Stopping,
+            None,
+            None,
+            false,
+        )
+        .expect("stop preview");
+    store
+        .advance_preview_session(
+            identity,
+            PREVIEW_TEST_GENERATION as u64,
+            shared_types::preview::PreviewPhase::Stopped,
+            None,
+            None,
+            false,
+        )
+        .expect("stopped preview");
+    let result = preview_json(&fixture.path, &data_dir);
+    assert_eq!(result["result"], json!({"kind": "unavailable", "value": "stoppedPreview"}));
+}
+
+#[test]
+fn preview_mapping_missing_remote_session_is_typed_unavailable() {
+    let directory = tempfile::tempdir().expect("remote directory");
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--remote")
+        .arg(directory.path())
+        .arg("--grant")
+        .arg("repository")
+        .arg("preview")
+        .arg("mapping")
+        .arg("--json")
+        .output()
+        .expect("remote preview output");
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let result: Value = serde_json::from_slice(&output.stdout).expect("remote preview JSON");
+    assert_eq!(result["result"], json!({"kind": "unavailable", "value": "remoteSession"}));
+}
+
+#[test]
+fn preview_mapping_reports_each_changed_file_state_and_instance_count() {
+    let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("preview-data");
+    let (store, identity) =
+        seed_preview_session(&fixture.path, &data_dir, "running", Some(&fixture.path));
+    let adapter = PreviewAdapterSnapshot {
+        status: PreviewAdapterStatus::Available,
+        adapter_name: Some("react".to_owned()),
+        adapter_version: Some("1".to_owned()),
+        build_mode: None,
+        capabilities: Vec::new(),
+        instances: ["first", "second"]
+            .into_iter()
+            .map(|instance_id| PreviewRenderedInstance {
+                instance_id: instance_id.to_owned(),
+                source: PreviewSourceLocation {
+                    path: "src/App.tsx".to_owned(),
+                    line: 1,
+                    column: 1,
+                    evidence: PreviewMappingEvidence::RuntimeComponent,
+                },
+                root_id: None,
+            })
+            .collect(),
+        route_candidates: Vec::new(),
+    };
+    let paths = vec![
+        "src/App.tsx".to_owned(),
+        "src/Empty.jsx".to_owned(),
+        "src/Other.vue".to_owned(),
+        "README.md".to_owned(),
+    ];
+    let published = workspace_runtime::preview_mapping::publish(
+        &store,
+        identity,
+        PREVIEW_TEST_GENERATION as u64,
+        String::new(),
+        adapter,
+        Some(paths),
+    )
+    .expect("publish preview mapping");
+    assert!(published);
+    let result = preview_json(&fixture.path, &data_dir);
+    let files =
+        result["result"]["value"][0]["result"]["value"]["files"].as_array().expect("mapped files");
+    assert!(files.len() >= 1);
+    assert_eq!(files.len(), 4);
+    assert_eq!(
+        files[0],
+        json!({"path": "README.md", "status": "unsupported", "renderedInstances": 0})
+    );
+    assert_eq!(
+        files[1],
+        json!({"path": "src/App.tsx", "status": "mapped", "renderedInstances": 2})
+    );
+    assert_eq!(
+        files[2],
+        json!({"path": "src/Empty.jsx", "status": "unmapped", "renderedInstances": 0})
+    );
+    assert_eq!(
+        files[3],
+        json!({"path": "src/Other.vue", "status": "unsupported", "renderedInstances": 0})
+    );
+}
+
+#[test]
+fn preview_mapping_reports_unavailable_files_when_adapter_is_absent() {
+    let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("preview-data");
+    let (store, identity) =
+        seed_preview_session(&fixture.path, &data_dir, "running", Some(&fixture.path));
+    let adapter = PreviewAdapterSnapshot {
+        status: PreviewAdapterStatus::Absent,
+        adapter_name: None,
+        adapter_version: None,
+        build_mode: None,
+        capabilities: Vec::new(),
+        instances: Vec::new(),
+        route_candidates: Vec::new(),
+    };
+    assert!(
+        workspace_runtime::preview_mapping::publish(
+            &store,
+            identity,
+            PREVIEW_TEST_GENERATION as u64,
+            String::new(),
+            adapter,
+            Some(vec!["src/App.tsx".to_owned()])
+        )
+        .expect("publish absent adapter")
+    );
+    let result = preview_json(&fixture.path, &data_dir);
+    let files =
+        result["result"]["value"][0]["result"]["value"]["files"].as_array().expect("changed files");
+    assert!(files.len() >= 1);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["status"], "unavailable");
+}
+
+#[test]
+fn preview_mapping_resolves_project_relative_svelte_sources() {
+    let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("preview-data");
+    let (store, identity) =
+        seed_preview_session(&fixture.path, &data_dir, "running", Some(&fixture.path));
+    let adapter = PreviewAdapterSnapshot {
+        status: PreviewAdapterStatus::Available,
+        adapter_name: Some("svelte".to_owned()),
+        adapter_version: Some("1".to_owned()),
+        build_mode: None,
+        capabilities: Vec::new(),
+        instances: vec![PreviewRenderedInstance {
+            instance_id: "item".to_owned(),
+            source: PreviewSourceLocation {
+                path: "src/Item.svelte".to_owned(),
+                line: 1,
+                column: 1,
+                evidence: PreviewMappingEvidence::CompilerSourceMap,
+            },
+            root_id: None,
+        }],
+        route_candidates: Vec::new(),
+    };
+    assert!(
+        workspace_runtime::preview_mapping::publish(
+            &store,
+            identity,
+            PREVIEW_TEST_GENERATION as u64,
+            "web/".to_owned(),
+            adapter,
+            Some(vec!["web/src/Item.svelte".to_owned(), "src/Item.svelte".to_owned()]),
+        )
+        .expect("publish Svelte mapping")
+    );
+    let result = preview_json(&fixture.path, &data_dir);
+    let files =
+        result["result"]["value"][0]["result"]["value"]["files"].as_array().expect("Svelte files");
+    assert!(files.len() >= 1);
+    assert_eq!(files.len(), 2);
+    assert_eq!(
+        files[0],
+        json!({"path": "src/Item.svelte", "status": "unmapped", "renderedInstances": 0})
+    );
+    assert_eq!(
+        files[1],
+        json!({"path": "web/src/Item.svelte", "status": "mapped", "renderedInstances": 1})
+    );
+}
+
+#[test]
+fn preview_mapping_closed_webview_clears_the_running_session_snapshot() {
+    let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("preview-data");
+    let (store, identity) =
+        seed_preview_session(&fixture.path, &data_dir, "running", Some(&fixture.path));
+    let adapter = PreviewAdapterSnapshot {
+        status: PreviewAdapterStatus::Available,
+        adapter_name: Some("react".to_owned()),
+        adapter_version: None,
+        build_mode: None,
+        capabilities: Vec::new(),
+        instances: Vec::new(),
+        route_candidates: Vec::new(),
+    };
+    assert!(
+        workspace_runtime::preview_mapping::publish(
+            &store,
+            identity.clone(),
+            PREVIEW_TEST_GENERATION as u64,
+            String::new(),
+            adapter,
+            Some(vec!["src/App.tsx".to_owned()]),
+        )
+        .expect("publish mapping")
+    );
+    assert_eq!(preview_json(&fixture.path, &data_dir)["result"]["kind"], "available");
+    workspace_runtime::preview_mapping::invalidate(
+        &store,
+        identity.clone(),
+        PREVIEW_TEST_GENERATION as u64,
+    )
+    .expect("close webview mapping");
+    let session =
+        store.get_preview_session(identity).expect("preview session").expect("running preview");
+    assert_eq!(session.phase, shared_types::preview::PreviewPhase::Running);
+    assert_eq!(
+        preview_json(&fixture.path, &data_dir)["result"],
+        json!({"kind": "unavailable", "value": "session"})
+    );
+}
+
+#[test]
+fn preview_mapping_accepts_changed_paths_with_spaces_and_unicode() {
+    let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("preview-data");
+    let (store, identity) =
+        seed_preview_session(&fixture.path, &data_dir, "running", Some(&fixture.path));
+    let paths = vec!["src/Hello World.tsx".to_owned(), "src/Überblick.tsx".to_owned()];
+    let adapter = PreviewAdapterSnapshot {
+        status: PreviewAdapterStatus::Available,
+        adapter_name: Some("react".to_owned()),
+        adapter_version: None,
+        build_mode: None,
+        capabilities: Vec::new(),
+        instances: paths
+            .iter()
+            .enumerate()
+            .map(|(index, path)| PreviewRenderedInstance {
+                instance_id: format!("instance-{index}"),
+                source: PreviewSourceLocation {
+                    path: path.clone(),
+                    line: 1,
+                    column: 1,
+                    evidence: PreviewMappingEvidence::RuntimeComponent,
+                },
+                root_id: None,
+            })
+            .collect(),
+        route_candidates: Vec::new(),
+    };
+    assert!(
+        workspace_runtime::preview_mapping::publish(
+            &store,
+            identity.clone(),
+            PREVIEW_TEST_GENERATION as u64,
+            String::new(),
+            adapter.clone(),
+            Some(paths),
+        )
+        .expect("publish unicode paths")
+    );
+    let result = preview_json(&fixture.path, &data_dir);
+    let files =
+        result["result"]["value"][0]["result"]["value"]["files"].as_array().expect("changed files");
+    assert!(files.len() >= 2);
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["status"], "mapped");
+    assert_eq!(files[1]["status"], "mapped");
+    let invalid = [
+        "../escape.tsx",
+        "/absolute.tsx",
+        "src/\0hidden.tsx",
+        "src/real.tsx\nforged  Mapped  1",
+        "src/real.tsx\rforged.tsx",
+        "src/real.tsx\tforged.tsx",
+    ];
+    let expected = invalid.len();
+    let mut rejected = 0;
+    for path in invalid {
+        assert!(
+            workspace_runtime::preview_mapping::publish(
+                &store,
+                identity.clone(),
+                PREVIEW_TEST_GENERATION as u64,
+                String::new(),
+                adapter.clone(),
+                Some(vec![path.to_owned()]),
+            )
+            .is_err(),
+            "accepted {path:?}"
+        );
+        rejected += 1;
+    }
+    assert!(rejected >= 1);
+    assert_eq!(rejected, expected);
+}
+
+#[test]
+fn preview_mapping_reports_unpublished_session_without_hiding_published_session() {
+    let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("preview-data");
+    let (store, identity) =
+        seed_preview_session(&fixture.path, &data_dir, "running", Some(&fixture.path));
+    let (_, unpublished) = seed_preview_session_named(
+        &fixture.path,
+        &data_dir,
+        "running",
+        Some(&fixture.path),
+        "pull:unpublished",
+    );
+    let adapter = PreviewAdapterSnapshot {
+        status: PreviewAdapterStatus::Available,
+        adapter_name: Some("react".to_owned()),
+        adapter_version: None,
+        build_mode: None,
+        capabilities: Vec::new(),
+        instances: Vec::new(),
+        route_candidates: Vec::new(),
+    };
+    assert!(
+        workspace_runtime::preview_mapping::publish(
+            &store,
+            identity.clone(),
+            PREVIEW_TEST_GENERATION as u64,
+            String::new(),
+            adapter,
+            Some(vec!["src/App.tsx".to_owned()]),
+        )
+        .expect("publish first session")
+    );
+    let result = preview_json(&fixture.path, &data_dir);
+    assert_eq!(result["result"]["kind"], "available");
+    let sessions = result["result"]["value"].as_array().expect("session results");
+    assert!(sessions.len() >= 2);
+    assert_eq!(sessions.len(), 2);
+    let published = sessions
+        .iter()
+        .find(|session| {
+            session["identity"]["pullRequestId"].as_str() == Some(identity.pull_request_id.as_str())
+        })
+        .expect("published session");
+    let missing = sessions
+        .iter()
+        .find(|session| {
+            session["identity"]["pullRequestId"].as_str()
+                == Some(unpublished.pull_request_id.as_str())
+        })
+        .expect("unpublished session");
+    assert_eq!(published["result"]["kind"], "available");
+    assert_eq!(published["result"]["value"]["files"][0]["path"], "src/App.tsx");
+    assert_eq!(missing["result"], json!({"kind": "unavailable", "value": "session"}));
+    let human = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("preview")
+        .arg("mapping")
+        .env("GITVANE_DATA_DIR", &data_dir)
+        .output()
+        .expect("human preview output");
+    assert_eq!(human.status.code(), Some(0));
+    let text = String::from_utf8(human.stdout).expect("human preview text");
+    assert!(text.contains("src/App.tsx"));
+    assert!(text.contains("pull:unpublished preview mapping unavailable"));
+}
 
 #[test]
 fn non_pipe_stdout_and_closed_stderr_write_errors_remain_typed() {

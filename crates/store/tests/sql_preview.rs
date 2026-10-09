@@ -23,6 +23,7 @@ const PREVIEW_CONFIGURATION_MIGRATION: &str = "00000000000095";
 const PREVIEW_STOP_REQUEST_MIGRATION: &str = "00000000000101";
 const CONFIRMED_STOP_AT: u64 = 1_700_000_000_000;
 const PREVIEW_RUNNING_MIGRATION: &str = "00000000000099";
+const PREVIEW_MAPPING_MIGRATION: &str = "00000000000106";
 const PREVIEW_RUNNING_REPOSITORY: &str = "preview-running";
 const PREVIEW_READY_REPOSITORY: &str = "preview-ready";
 const PREVIEW_RUNNING_WORKTREE: &str = "/tmp/preview-running-worktree";
@@ -401,6 +402,18 @@ fn approval_compares_the_reviewed_digest_inside_the_settings_transaction() {
         approved.local_authorization.expect("authorization").proposal_sha256,
         stored.proposal_sha256
     );
+}
+
+#[test]
+fn preview_mapping_migration_rolls_back_and_reapplies() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert mapping migration");
+    assert_eq!(reverted.to_string(), PREVIEW_MAPPING_MIGRATION);
+    let applied =
+        connection.run_next_migration(store::MIGRATIONS).expect("apply mapping migration");
+    assert_eq!(applied.to_string(), PREVIEW_MAPPING_MIGRATION);
 }
 
 #[test]

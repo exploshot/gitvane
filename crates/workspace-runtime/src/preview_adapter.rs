@@ -9,7 +9,7 @@ use shared_types::preview::{
     MAX_PREVIEW_ID_BYTES, PREVIEW_ADAPTER_HOST_CAPABILITIES, PREVIEW_ADAPTER_PROTOCOL_VERSION,
     PreviewAdapterBuildMode, PreviewAdapterCapability, PreviewAdapterEnvelope,
     PreviewAdapterMessage, PreviewAdapterSnapshot, PreviewAdapterStatus, PreviewRenderedInstance,
-    PreviewRouteCandidate, PreviewSourceLocation, validate_preview_path,
+    PreviewRouteCandidate, PreviewSourceLocation,
 };
 
 const INVALID_ADAPTER_MESSAGE: &str = "invalid preview adapter message";
@@ -63,7 +63,9 @@ struct SourceIdentity {
 }
 
 fn source_identity(root: &Path, source: &PreviewSourceLocation) -> Result<SourceIdentity> {
-    validate_preview_path(&source.path).map_err(|_| invalid())?;
+    if !crate::preview_mapping::valid_repository_path(&source.path) {
+        return Err(invalid());
+    }
     if source.path == "." || source.line == 0 || source.column == 0 {
         return Err(invalid());
     }
@@ -97,7 +99,7 @@ fn validate_instance_shape(
         || instance.root_id.as_deref().is_some_and(|id| {
             !capabilities.contains(&PreviewAdapterCapability::MultipleRoots) || !valid_id(id)
         })
-        || validate_preview_path(&instance.source.path).is_err()
+        || !crate::preview_mapping::valid_repository_path(&instance.source.path)
         || instance.source.path == "."
         || instance.source.line == 0
         || instance.source.column == 0

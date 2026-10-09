@@ -283,7 +283,7 @@ async function refreshAdapter(id: string): Promise<PreviewAdapterSnapshot | null
   if (attachedSessionId !== id || sessionId.value !== id || !browserReady.value) return null
   const token = ++adapterPollToken
   try {
-    const next = await getPreviewAdapter(id)
+    const next = await getPreviewAdapter(id, props.changedPaths ?? null)
     if (token === adapterPollToken && attachedSessionId === id && sessionId.value === id && browserReady.value) adapter.value = next
     return next
   } catch {

@@ -272,7 +272,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <label :for="`preview-draft-${tabId}`">{{ copy.draft }}</label>
       <textarea :id="`preview-draft-${tabId}`" v-model="editor" data-ui="preview.draft" spellcheck="false" />
       <p v-if="unsavedDraft">{{ copy.unsavedDraft }}</p>
-      <GcButton data-ui="preview.save-draft" @click="store.saveDetectedDraft(tabId)">{{ copy.saveDraft }}</GcButton>
+      <GcButton data-ui="preview.save-draft" :disabled="state.savingDraft" @click="store.saveDetectedDraft(tabId)">{{ copy.saveDraft }}</GcButton>
       <GcButton data-ui="preview.export-draft" :disabled="state.status.kind !== 'configured' || unsavedDraft || repositoryPath === null" @click="exportDraft">{{ copy.exportDraft }}</GcButton>
       <p v-if="exportText !== null">{{ copy.exported }}</p>
       <textarea v-if="exportText !== null" :aria-label="copy.exportName" :value="exportText" readonly />

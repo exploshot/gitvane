@@ -91,6 +91,16 @@ describe('GcPreviewPanel', () => {
     expect(preview.approve).toHaveBeenCalledWith(props.tabId)
   })
 
+  it('disables Save while a detected draft save is pending', () => {
+    const proposal = { capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' }
+    preview.records.review = { status: { kind: 'configured', session: null }, source: 'detected',
+      draftText: JSON.stringify(proposal, null, 2), savingDraft: true,
+      settings: { localAuthorization: null, proposal }, staleRevision: null }
+    const wrapper = mount(GcPreviewPanel, { props })
+    const save = wrapper.get('[data-ui="preview.save-draft"]')
+    expect(save.attributes('disabled')).toBeDefined()
+  })
+
   it('keeps approval and execution disabled while detected edits are unsaved', () => {
     preview.records.review = { status: { kind: 'configured', session: null }, source: 'detected',
       identity: { repositoryIdentity: 'directory:1:2' }, draftText: '{"projectRoot":"web"}',

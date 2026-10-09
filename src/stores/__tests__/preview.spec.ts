@@ -99,8 +99,9 @@ describe('preview status precedence', () => {
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => { resolve = done })
-  return { promise, resolve }
+  let reject!: (reason: Error) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
 
 function session(generation: number): PreviewSession {
@@ -256,6 +257,86 @@ describe('preview store', () => {
     expect(store.records[TAB]?.draftRevision).toBe(store.records[TAB]?.savedDraftRevision)
     await store.approve(TAB)
     expect(api.approvePreviewConfiguration).toHaveBeenCalledOnce()
+  })
+
+  it('keeps newer settings when an older overlapping save read completes later', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const oldProposal = { ...settings.proposal, projectRoot: 'web' }
+    const newProposal = { ...settings.proposal, projectRoot: 'app' }
+    const oldRead = deferred<{ kind: 'settings'; value: PreviewSettings }>()
+    const initialReads = api.getPreviewConfiguration.mock.calls.length
+    api.getPreviewConfiguration.mockReturnValueOnce(oldRead.promise)
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
+      ...settings, proposal: newProposal, localAuthorization: null,
+    } })
+
+    store.editDraft(TAB, JSON.stringify(oldProposal))
+    const oldSave = store.saveDetectedDraft(TAB)
+    await vi.waitFor(() => expect(api.getPreviewConfiguration).toHaveBeenCalledTimes(initialReads + 1))
+    store.editDraft(TAB, JSON.stringify(newProposal))
+    const newSave = store.saveDetectedDraft(TAB)
+    await newSave
+    expect(store.records[TAB]?.savingDraft).toBe(false)
+    oldRead.resolve({ kind: 'settings', value: { ...settings, proposal: oldProposal, localAuthorization: null } })
+    await oldSave
+
+    expect(store.records[TAB]?.settings?.proposal).toEqual(newProposal)
+    expect(store.records[TAB]?.draftText).toBe(JSON.stringify(newProposal, null, 2))
+    expect(store.records[TAB]?.status).toEqual({ kind: 'configured', session: null })
+    expect(store.records[TAB]?.error).toBeNull()
+    expect(store.records[TAB]?.savingDraft).toBe(false)
+  })
+
+  it('ignores an older overlapping save read failure after a newer save', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const oldProposal = { ...settings.proposal, projectRoot: 'web' }
+    const newProposal = { ...settings.proposal, projectRoot: 'app' }
+    const oldRead = deferred<{ kind: 'settings'; value: PreviewSettings }>()
+    const initialReads = api.getPreviewConfiguration.mock.calls.length
+    api.getPreviewConfiguration.mockReturnValueOnce(oldRead.promise)
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
+      ...settings, proposal: newProposal, localAuthorization: null,
+    } })
+
+    store.editDraft(TAB, JSON.stringify(oldProposal))
+    const oldSave = store.saveDetectedDraft(TAB)
+    await vi.waitFor(() => expect(api.getPreviewConfiguration).toHaveBeenCalledTimes(initialReads + 1))
+    store.editDraft(TAB, JSON.stringify(newProposal))
+    await store.saveDetectedDraft(TAB)
+    oldRead.reject(new Error('old configuration read failed'))
+    await oldSave
+
+    expect(store.records[TAB]?.settings?.proposal).toEqual(newProposal)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'configured', session: null })
+    expect(store.records[TAB]?.error).toBeNull()
+    expect(store.records[TAB]?.savingDraft).toBe(false)
+  })
+
+  it('skips an older overlapping save before reading its configuration', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const oldProposal = { ...settings.proposal, projectRoot: 'web' }
+    const newProposal = { ...settings.proposal, projectRoot: 'app' }
+    const oldWrite = deferred<undefined>()
+    const initialReads = api.getPreviewConfiguration.mock.calls.length
+    api.savePreviewProposal.mockReturnValueOnce(oldWrite.promise)
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
+      ...settings, proposal: newProposal, localAuthorization: null,
+    } })
+
+    store.editDraft(TAB, JSON.stringify(oldProposal))
+    const oldSave = store.saveDetectedDraft(TAB)
+    store.editDraft(TAB, JSON.stringify(newProposal))
+    await store.saveDetectedDraft(TAB)
+    oldWrite.resolve(undefined)
+    await oldSave
+
+    expect(api.getPreviewConfiguration).toHaveBeenCalledTimes(initialReads + 1)
+    expect(store.records[TAB]?.settings?.proposal).toEqual(newProposal)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'configured', session: null })
+    expect(store.records[TAB]?.error).toBeNull()
   })
 
   it('keeps a draft unsaved when edits return to the saved text during an in-flight save', async () => {

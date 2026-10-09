@@ -16,6 +16,8 @@ export interface PreviewState {
   draftText: string | null
   draftRevision: number
   savedDraftRevision: number
+  saveSequence: number
+  savingDraft: boolean
   staleRevision: string | null
   error: string | null
   starting: boolean
@@ -44,6 +46,7 @@ const PREVIEW_STATUS_PRECEDENCE = {
 } as const
 
 const INITIAL_DRAFT_REVISION = 0
+const INITIAL_SAVE_SEQUENCE = 0
 
 export function transitionPreviewStatus(status: PreviewStatus, event: PreviewStatusEvent): PreviewStatus {
   const precedence = PREVIEW_STATUS_PRECEDENCE[status.kind][event.kind]
@@ -89,6 +92,10 @@ export const usePreviewStore = defineStore('preview', () => {
     return records.value[tabId] === state
   }
 
+  function latestSave(tabId: string, state: PreviewState, sequence: number): boolean {
+    return current(tabId, state) && state.saveSequence === sequence
+  }
+
   async function open(tabId: string, repositoryPath: string | null, pullRequestId: string | null, revision: string, force = false): Promise<void> {
     const key = JSON.stringify([repositoryPath, pullRequestId, revision])
     const prior = records.value[tabId]
@@ -97,6 +104,7 @@ export const usePreviewStore = defineStore('preview', () => {
     const state = reactive<PreviewState>({
       key, revision, identity: null, settings: null, source: null, context: null, status: { kind: 'loading' }, draftText: null,
       draftRevision: INITIAL_DRAFT_REVISION, savedDraftRevision: INITIAL_DRAFT_REVISION,
+      saveSequence: INITIAL_SAVE_SEQUENCE, savingDraft: false,
       staleRevision,
       error: null, starting: false, stopping: false, cancelRequested: false,
     })
@@ -165,13 +173,16 @@ export const usePreviewStore = defineStore('preview', () => {
   async saveDetectedDraft(tabId: string): Promise<void> {
     const state = records.value[tabId]
     if (state === undefined || state.source !== 'detected' || state.identity === null || state.context === null || state.draftText === null) return
+    const sequence = ++state.saveSequence
+    state.savingDraft = true
     try {
       const proposal = JSON.parse(state.draftText) as PreviewProposal
       const draftRevision = state.draftRevision
       const layers: PreviewProposalLayer[] = [{ scope: { kind: 'repository' }, proposal }]
       await savePreviewProposal(state.identity, layers, state.context)
+      if (!latestSave(tabId, state, sequence)) return
       const result = await getPreviewConfiguration(state.identity)
-      if (!current(tabId, state)) return
+      if (!latestSave(tabId, state, sequence)) return
       if (result.kind === 'unavailable') { state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: result.value } }); return }
       state.settings = result.value
       if (state.draftRevision === draftRevision) {
@@ -181,10 +192,12 @@ export const usePreviewStore = defineStore('preview', () => {
       state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'configured', session: previewSession(state.status) } })
       state.error = null
     } catch {
-      if (current(tabId, state)) {
+      if (latestSave(tabId, state, sequence)) {
         state.error = PREVIEW_COPY.invalidDraft
         state.status = transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'rejected', reason: 'invalidConfiguration' } })
       }
+    } finally {
+      if (latestSave(tabId, state, sequence)) state.savingDraft = false
     }
   }
 

@@ -30,6 +30,10 @@ const BROKEN_PIPE_HISTORY_COMMITS: usize = 2_048;
 const PICKAXE_SHORT_SHA_CHARS: usize = 7;
 const RENAMED_TRACKED: &str = "renamed.txt";
 const RENAME_HISTORY_COMMITS: usize = 2;
+const WIDE_HISTORY_COMMITS: usize = 2;
+const PICKAXE_FILE_LIMIT: usize = 1024;
+const PICKAXE_UNRELATED_FILES: usize = PICKAXE_FILE_LIMIT + 1;
+const PICKAXE_BLOB_MODE: i32 = 0o100644;
 
 #[test]
 fn pickaxe_log_json_reports_matching_commits_and_path_filter() {
@@ -88,6 +92,37 @@ fn pickaxe_log_ignores_a_pure_rename_with_or_without_a_path_filter() {
             assert!(hits.is_empty());
         }
     }
+}
+
+#[test]
+fn pickaxe_log_path_filter_ignores_unrelated_deltas_beyond_file_bound() {
+    let fixture = common::repository();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let base_tree = parent.tree().unwrap();
+    let mut builder = fixture.repo.treebuilder(Some(&base_tree)).unwrap();
+    let changed_blob = fixture.repo.blob(b"one needle\n").unwrap();
+    let unrelated_blob = fixture.repo.blob(b"unrelated\n").unwrap();
+    builder.insert(TRACKED, changed_blob, PICKAXE_BLOB_MODE).unwrap();
+    for index in 0..PICKAXE_UNRELATED_FILES {
+        builder
+            .insert(format!("unrelated-{index}.txt"), unrelated_blob, PICKAXE_BLOB_MODE)
+            .unwrap();
+    }
+    let tree = fixture.repo.find_tree(builder.write().unwrap()).unwrap();
+    assert!(tree.len() > PICKAXE_FILE_LIMIT);
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let changed = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "wide change", &tree, &[&parent])
+        .unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["log", "-S", "needle", "--path", TRACKED]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "log", "historySearch");
+    assert_eq!(reply["result"]["data"]["examined"], WIDE_HISTORY_COMMITS);
+    let hits = reply["result"]["data"]["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["sha"], changed.to_string());
 }
 
 fn test_limits() -> git_engine::GraphPageLimits {

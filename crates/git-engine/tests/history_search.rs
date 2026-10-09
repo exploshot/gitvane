@@ -11,6 +11,12 @@ const RENAMED_FILE: &str = "renamed.txt";
 const NEEDLE: &str = "needle";
 const EXPECTED_COMMITS: u32 = 4;
 const RENAME_COMMITS: u32 = 2;
+const WIDE_HISTORY_COMMITS: u32 = 2;
+const REPLACED_SOURCE_COMMITS: u32 = 2;
+const REPLACED_SOURCE_FILES: usize = 2;
+const FILE_LIMIT: usize = 1024;
+const UNRELATED_FILES: usize = FILE_LIMIT + 1;
+const BLOB_FILE_MODE: i32 = 0o100644;
 
 fn commit(
     repo: &Repository,
@@ -67,7 +73,7 @@ fn occurrences_find_add_and_remove_but_not_a_move_within_one_file() {
 }
 
 #[test]
-fn occurrences_ignore_pure_renames_with_or_without_a_path_filter() {
+fn history_search_ignores_pure_renames_with_or_without_a_path_filter() {
     let directory = tempfile::tempdir().unwrap();
     let repo = Repository::init(directory.path()).unwrap();
     let root = commit(&repo, directory.path(), None, "root", "needle\n");
@@ -84,24 +90,98 @@ fn occurrences_ignore_pure_renames_with_or_without_a_path_filter() {
     assert_ne!(renamed, root);
     let repo_path = directory.path().to_str().unwrap();
 
-    for selected_path in [None, Some(FILE), Some(RENAMED_FILE)] {
+    for mode in [HistorySearchMode::Occurrences, HistorySearchMode::ChangedLines] {
+        for selected_path in [None, Some(FILE), Some(RENAMED_FILE)] {
+            let result = search_history(
+                repo_path,
+                &HistorySearchRequest {
+                    mode,
+                    pattern: NEEDLE.into(),
+                    path: selected_path.map(str::to_owned),
+                },
+                |_| Ok(()),
+            )
+            .unwrap();
+            assert_eq!(result.examined, RENAME_COMMITS);
+            let expected = if selected_path == Some(RENAMED_FILE) {
+                Vec::new()
+            } else {
+                vec![root.to_string()]
+            };
+            assert_eq!(result.hits.len(), expected.len());
+            assert_eq!(
+                result.hits.iter().map(|hit| hit.sha.as_str()).collect::<Vec<_>>(),
+                expected.iter().map(String::as_str).collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+#[test]
+fn path_filter_ignores_unrelated_deltas_beyond_file_bound() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let root = commit(&repo, directory.path(), None, "root", "base\n");
+    let root_commit = repo.find_commit(root).unwrap();
+    let root_tree = root_commit.tree().unwrap();
+    let mut builder = repo.treebuilder(Some(&root_tree)).unwrap();
+    let changed_blob = repo.blob(b"needle\n").unwrap();
+    let unrelated_blob = repo.blob(b"unrelated\n").unwrap();
+    builder.insert(FILE, changed_blob, BLOB_FILE_MODE).unwrap();
+    for index in 0..UNRELATED_FILES {
+        builder.insert(format!("unrelated-{index}.txt"), unrelated_blob, BLOB_FILE_MODE).unwrap();
+    }
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    assert!(tree.len() > FILE_LIMIT);
+    let signature = Signature::now("Search", "search@example.test").unwrap();
+    let changed = repo
+        .commit(Some("HEAD"), &signature, &signature, "wide change", &tree, &[&root_commit])
+        .unwrap();
+    let repo_path = directory.path().to_str().unwrap();
+
+    for mode in [HistorySearchMode::Occurrences, HistorySearchMode::ChangedLines] {
         let result = search_history(
             repo_path,
-            &HistorySearchRequest {
-                mode: HistorySearchMode::Occurrences,
-                pattern: NEEDLE.into(),
-                path: selected_path.map(str::to_owned),
-            },
+            &HistorySearchRequest { mode, pattern: NEEDLE.into(), path: Some(FILE.into()) },
             |_| Ok(()),
         )
         .unwrap();
-        assert_eq!(result.examined, RENAME_COMMITS);
-        let expected =
-            if selected_path == Some(RENAMED_FILE) { Vec::new() } else { vec![root.to_string()] };
-        assert_eq!(
-            result.hits.iter().map(|hit| hit.sha.as_str()).collect::<Vec<_>>(),
-            expected.iter().map(String::as_str).collect::<Vec<_>>()
-        );
+        assert_eq!(result.examined, WIDE_HISTORY_COMMITS);
+        assert_eq!(result.hits.len(), 1);
+        assert_eq!(result.hits[0].sha, changed.to_string());
+    }
+}
+
+#[test]
+fn path_filter_counts_an_added_file_when_the_matching_source_path_changes() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let root = commit(&repo, directory.path(), None, "root", "needle\n");
+    let root_commit = repo.find_commit(root).unwrap();
+    let root_tree = root_commit.tree().unwrap();
+    let mut builder = repo.treebuilder(Some(&root_tree)).unwrap();
+    let changed_blob = repo.blob(b"base\n").unwrap();
+    let original_blob = repo.blob(b"needle\n").unwrap();
+    builder.insert(FILE, changed_blob, BLOB_FILE_MODE).unwrap();
+    builder.insert(RENAMED_FILE, original_blob, BLOB_FILE_MODE).unwrap();
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    assert_eq!(tree.len(), REPLACED_SOURCE_FILES);
+    let signature = Signature::now("Search", "search@example.test").unwrap();
+    let changed = repo
+        .commit(Some("HEAD"), &signature, &signature, "source changed", &tree, &[&root_commit])
+        .unwrap();
+    let repo_path = directory.path().to_str().unwrap();
+
+    for mode in [HistorySearchMode::Occurrences, HistorySearchMode::ChangedLines] {
+        let result = search_history(
+            repo_path,
+            &HistorySearchRequest { mode, pattern: NEEDLE.into(), path: Some(RENAMED_FILE.into()) },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(result.examined, REPLACED_SOURCE_COMMITS);
+        assert_eq!(result.hits.len(), 1);
+        assert_eq!(result.hits[0].sha, changed.to_string());
     }
 }
 

@@ -367,25 +367,36 @@ fn coupling_missing_explicit_repository_is_typed_unavailable() {
 }
 
 #[test]
-fn explicit_repository_permission_and_other_io_errors_are_not_unavailable() {
+fn explicit_repository_permission_error_is_not_unavailable() {
     let selected = Path::new("denied-repository");
-    let kinds = [IoErrorKind::PermissionDenied, IoErrorKind::NotADirectory];
-    assert!(!kinds.is_empty());
-    for kind in kinds {
-        let error = gitvane_cli::target::canonicalized_repository_path(
-            selected,
-            Err(std::io::Error::from(kind)),
-        )
-        .expect_err("repository selection must fail");
-        assert!(matches!(
-            error,
-            gitvane_cli::Failure::Local(shared_errors::Error::Repo {
-                operation: "cli_repository_selection",
-                path: Some(path),
-                detail,
-            }) if path.as_path() == selected && !detail.is_empty()
-        ));
-    }
+    let error = gitvane_cli::target::canonicalized_repository_path(
+        selected,
+        Err(std::io::Error::from(IoErrorKind::PermissionDenied)),
+    )
+    .expect_err("repository selection must fail");
+    assert!(matches!(
+        error,
+        gitvane_cli::Failure::Local(shared_errors::Error::Repo {
+            operation: "cli_repository_selection",
+            path: Some(path),
+            detail,
+        }) if path.as_path() == selected && !detail.is_empty()
+    ));
+}
+
+#[test]
+fn explicit_repository_nondirectory_path_is_unavailable() {
+    let selected = Path::new("nondirectory-repository");
+    let error = gitvane_cli::target::canonicalized_repository_path(
+        selected,
+        Err(std::io::Error::from(IoErrorKind::NotADirectory)),
+    )
+    .expect_err("repository selection must fail");
+    assert!(matches!(
+        error,
+        gitvane_cli::Failure::Local(shared_errors::Error::RepositoryPathUnavailable { path })
+            if path.as_path() == selected
+    ));
 }
 
 #[test]
@@ -481,9 +492,9 @@ fn binary_refusals_carry_stable_codes_classes_and_exit_codes() {
                 missing.clone().into(),
                 "--json".into(),
             ],
-            "validation",
-            "invalid_input",
-            2,
+            "repository_path_unavailable",
+            "not_found",
+            3,
         ),
         (
             vec![

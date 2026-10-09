@@ -52,7 +52,7 @@ pub fn classify_registered_repository_metadata_error(
     if !registered {
         return refuse_repository(path);
     }
-    if error.kind() == std::io::ErrorKind::NotFound {
+    if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) {
         return shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() };
     }
     shared_errors::Error::Repo {
@@ -521,7 +521,8 @@ impl RepositoryScope {
                     Ok(()) => Ok(RestoredGrant::Granted),
                     Err(
                         shared_errors::Error::Repo { .. }
-                        | shared_errors::Error::RepositoryNotFound { .. },
+                        | shared_errors::Error::RepositoryNotFound { .. }
+                        | shared_errors::Error::RepositoryPathUnavailable { .. },
                     ) => Ok(RestoredGrant::Unavailable(git_engine::repository_unavailable_reason(
                         canonical,
                     ))),
@@ -674,7 +675,11 @@ impl RepositoryScope {
             }
         };
         if !metadata.is_dir() {
-            return Err(refuse_repository(path));
+            return Err(if registered()? {
+                shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() }
+            } else {
+                refuse_repository(path)
+            });
         }
         let identity = match RepositoryIdentity::from_directory(path) {
             Ok(identity) => identity,
@@ -994,14 +999,6 @@ impl RepositoryScope {
     }
 
     pub fn admit(&self, path: &Path) -> shared_errors::Result<RepositoryAdmission> {
-        self.admit_with_metadata(path, git_engine::repository_metadata)
-    }
-
-    fn admit_with_metadata(
-        &self,
-        path: &Path,
-        repository_metadata: impl FnOnce(&str) -> shared_errors::Result<git_engine::RepositoryMetadata>,
-    ) -> shared_errors::Result<RepositoryAdmission> {
         let grant = match self.authorize_repository(path) {
             Ok(grant) => grant,
             Err(shared_errors::Error::RepositoryNotInSession { .. }) => {
@@ -1018,7 +1015,7 @@ impl RepositoryScope {
         let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
-        let metadata = repository_metadata(text)?;
+        let metadata = git_engine::repository_metadata(text)?;
         #[cfg(unix)]
         let (directory_identity, directory_pin) =
             pin_authorized_directory(path, &canonical, &grant)?;
@@ -1118,7 +1115,3 @@ impl RepositoryScope {
 #[cfg(all(test, unix))]
 #[path = "../tests/unit/directory_pins.rs"]
 mod directory_pin_tests;
-
-#[cfg(test)]
-#[path = "../tests/unit/admission.rs"]
-mod admission_tests;

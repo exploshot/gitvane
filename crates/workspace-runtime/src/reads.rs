@@ -514,6 +514,9 @@ impl ReadResult {
         self,
         paths: &[String],
     ) -> Result<shared_types::repository_insights::CouplingReport, Error> {
+        if !matches!(&self, Self::Coupling(_)) {
+            return Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() });
+        }
         self.validate_indexed_history(&ReadOperation::Coupling { paths: paths.to_vec() })?;
         match self {
             Self::Coupling(sample) => Ok(sample.report(paths)),

@@ -32,34 +32,34 @@ fn enroll(scope: &RepositoryScope, path: &Path) -> String {
 }
 
 #[test]
-fn registered_repository_metadata_errors_only_mark_missing_paths_unavailable() {
+fn registered_repository_metadata_errors_mark_missing_and_nondirectory_paths_unavailable() {
     let selected = Path::new("registered-repository");
-    let missing = classify_registered_repository_metadata_error(
-        selected,
-        std::io::Error::from(std::io::ErrorKind::NotFound),
-        true,
-    );
-    assert!(
-        matches!(missing, Error::RepositoryPathUnavailable { path } if path.as_path() == selected)
-    );
-
-    let kinds = [std::io::ErrorKind::PermissionDenied, std::io::ErrorKind::NotADirectory];
-    assert!(!kinds.is_empty());
-    for kind in kinds {
-        let error = classify_registered_repository_metadata_error(
+    let unavailable_kinds = [std::io::ErrorKind::NotFound, std::io::ErrorKind::NotADirectory];
+    for kind in unavailable_kinds {
+        let unavailable = classify_registered_repository_metadata_error(
             selected,
             std::io::Error::from(kind),
             true,
         );
         assert!(matches!(
-            error,
-            Error::Repo {
-                operation: "repository_scope_metadata",
-                path: Some(path),
-                detail,
-            } if path.as_path() == selected && !detail.is_empty()
+            unavailable,
+            Error::RepositoryPathUnavailable { path } if path.as_path() == selected
         ));
     }
+
+    let error = classify_registered_repository_metadata_error(
+        selected,
+        std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        true,
+    );
+    assert!(matches!(
+        error,
+        Error::Repo {
+            operation: "repository_scope_metadata",
+            path: Some(path),
+            detail,
+        } if path.as_path() == selected && !detail.is_empty()
+    ));
 }
 
 #[cfg(unix)]

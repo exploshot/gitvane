@@ -12,7 +12,7 @@ fn failed_open_does_not_persist_a_grant_for_a_directory_that_later_becomes_a_rep
     let scope = RepositoryScope::default();
 
     let failure = open_repository(&store, &scope, &directory).expect_err("not a repository");
-    assert!(matches!(failure, shared_errors::Error::Repo { .. }));
+    assert!(matches!(failure, shared_errors::Error::RepositoryPathUnavailable { .. }));
     let grants = list_repository_grants(&store, &scope).expect("grants");
     assert_eq!(grants.grants.len(), 0);
     assert_eq!(grants.unreadable_count, 0);

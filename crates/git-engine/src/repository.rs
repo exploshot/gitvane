@@ -676,7 +676,7 @@ fn directory_identity(path: &Path) -> Result<RepositoryFileIdentity, Error> {
 }
 
 pub(crate) fn repository_directory_error(path: &Path, error: std::io::Error) -> Error {
-    if error.kind() == std::io::ErrorKind::NotFound {
+    if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) {
         return Error::RepositoryPathUnavailable { path: path.to_path_buf() };
     }
     Error::Repo {

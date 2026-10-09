@@ -61,8 +61,8 @@ fn graph_insights_json_matches_indexed_repository_and_rejects_stale_snapshot() {
     assert_ne!(stale_exit, 0, "{stale}");
     let missing = fixture.path.join("missing");
     let (missing_exit, missing_reply) = json_in(&missing, ["graph", "date-map", snapshot]);
-    assert_ne!(missing_exit, 0, "{missing_reply}");
-    assert_failure(&missing_reply, "validation", "invalid_input");
+    assert_eq!(missing_exit, 3, "{missing_reply}");
+    assert_failure(&missing_reply, "repository_path_unavailable", "not_found");
 }
 
 #[test]
@@ -299,9 +299,9 @@ fn graph_refuses_an_unreadable_repository_with_a_typed_error() {
     let fixture = common::repository();
     let missing = fixture.path.join("missing");
     let output = common::gv(["graph", "--repo", missing.to_str().unwrap(), "--json"]);
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(3));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_failure(&reply, "validation", "invalid_input");
+    assert_failure(&reply, "repository_path_unavailable", "not_found");
 }
 
 #[test]
@@ -373,9 +373,9 @@ fn graph_initial_refuses_bad_filter_pin_and_missing_repository() {
 
     let missing = fixture.path.join("missing");
     let output = common::gv(["--repo", missing.to_str().unwrap(), "--json", "graph", "initial"]);
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(3));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_failure(&reply, "validation", "invalid_input");
+    assert_failure(&reply, "repository_path_unavailable", "not_found");
 }
 
 #[test]

@@ -19,6 +19,7 @@ use shared_errors::microvm::ResidueKind;
 use shared_errors::{
     AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result,
 };
+use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmState, SessionDescription,
@@ -86,6 +87,10 @@ const CONTROL_PROFILE_INSTALL: &[u8] = b"oauth-install:";
 const CONTROL_PROFILE_INSTALLED: &[u8] = b"oauth-installed:";
 const CONTROL_PROFILE_REVOKE: &[u8] = b"oauth-revoke:";
 const CONTROL_PROFILE_REVOKED: &[u8] = b"oauth-revoked:";
+const CODEX_PROGRAM: &str = "/bin/codex";
+const CLAUDE_PROGRAM: &str = "/bin/claude";
+const CODEX_CLI: &str = "codex";
+const CLAUDE_CLI: &str = "claude";
 const MAX_CLI_ID_BYTES: usize = 64;
 const PROFILE_SEQUENCE: u64 = OUTPUT_SEQUENCE_START + OUTPUT_SEQUENCE_STEP;
 const PROFILE_RESIDUE: &str = "oauth-profile";
@@ -3186,8 +3191,10 @@ pub struct MicroVmRunner {
     limits: ResourceLimits,
     egress_revision: u64,
     services: SessionServices,
-    selected_cli_profile: Option<SelectedCliProfile>,
+    selected_cli_profile: Option<Arc<SelectedCliProfileLoader>>,
 }
+
+pub type SelectedCliProfileLoader = dyn Fn(&AccountId) -> Result<SelectedCliProfile> + Send + Sync;
 
 impl MicroVmRunner {
     pub fn new(
@@ -3220,8 +3227,8 @@ impl MicroVmRunner {
         })
     }
 
-    pub fn with_selected_cli_profile(mut self, profile: SelectedCliProfile) -> Self {
-        self.selected_cli_profile = Some(profile);
+    pub fn with_selected_cli_profile(mut self, loader: Arc<SelectedCliProfileLoader>) -> Self {
+        self.selected_cli_profile = Some(loader);
         self
     }
 }
@@ -3347,7 +3354,30 @@ impl AgentRunner for MicroVmRunner {
                 SessionCapacity::new(scratch_root, limits),
                 revision,
             )?;
-            if let Some(profile) = selected_cli_profile {
+            if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
+                let lease = context.account_lease.as_ref().ok_or_else(|| Error::AgentTooling {
+                    reason: AgentToolingRejection::ModelUnavailable,
+                })?;
+                let loader = selected_cli_profile.as_ref().ok_or_else(|| Error::AgentTooling {
+                    reason: AgentToolingRejection::ModelUnavailable,
+                })?;
+                let profile = loader(&lease.account_id)?;
+                let expected_program = match profile.cli.as_str() {
+                    CODEX_CLI => CODEX_PROGRAM,
+                    CLAUDE_CLI => CLAUDE_PROGRAM,
+                    _ => {
+                        return Err(refused(
+                            MicroVmStage::Preflight,
+                            MicroVmRefusal::InvalidGuestProtocol,
+                        ));
+                    }
+                };
+                if command.program != expected_program {
+                    return Err(refused(
+                        MicroVmStage::Preflight,
+                        MicroVmRefusal::InvalidGuestProtocol,
+                    ));
+                }
                 spec = spec.with_selected_cli_profile(profile);
             }
             let attempt = context.attempt;

@@ -34,11 +34,11 @@ use agents::microvm::session::{
 
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
-    AgentRunner, ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, GuestCommandSpec,
-    GuestMcpAdmission, GuestTask, LaneLaunch, LeaseResult, LeaseService, LeaseStatus,
-    RepositoryLeaseFence, RunContext, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
-    SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
-    WorktreeAuthority, start_owned_contained_worker,
+    AccountLease, AgentRunner, ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession,
+    GuestCommandSpec, GuestMcpAdmission, GuestTask, LaneLaunch, LeaseResult, LeaseService,
+    LeaseStatus, RepositoryLeaseFence, RunContext, RunnerExitEvidence, RunnerLiveness,
+    RunnerOutputFrame, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
+    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, start_owned_contained_worker,
 };
 use git_engine::AgentWorktreeIdentity;
 use git2::{Repository, Signature};
@@ -48,6 +48,7 @@ use shared_errors::{
     AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result,
     WorkerError, WorkerResult,
 };
+use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, WorktreeId,
 };
@@ -3273,8 +3274,11 @@ async fn blocking_launch_and_native_io_leave_executor_responsive() {
 }
 
 #[tokio::test]
-async fn subscription_runner_sends_resume_command_to_fake_guest() {
+async fn subscription_runner_installs_selected_profile_before_cli() {
     let fixture = Fixture::new(None);
+    let credential = b"selected-run-credential";
+    let selected_account =
+        AccountId::try_from("00000000-0000-0000-0000-000000000075".to_owned()).expect("account id");
     let mut guest_reply = guest_frame(GUEST_ACK);
     let mut output_frame = vec![1];
     output_frame.extend_from_slice(CLI_OUTPUT);
@@ -3311,7 +3315,11 @@ async fn subscription_runner_sends_resume_command_to_fake_guest() {
     let context = RunContext {
         run_id: fixture.spec.description().run_id,
         attempt: RunAttempt::new(1),
-        account_lease: None,
+        account_lease: Some(AccountLease {
+            run_id: fixture.spec.description().run_id,
+            account_id: selected_account.clone(),
+            generation: 1,
+        }),
         worktree: fixture.worktree.clone(),
         required_isolation: IsolationClass::MicroVm,
         lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
@@ -3352,8 +3360,17 @@ async fn subscription_runner_sends_resume_command_to_fake_guest() {
         REVISION,
         fixture.services,
     )
-    .expect("runner");
+    .expect("runner")
+    .with_selected_cli_profile(Arc::new(move |account_id| {
+        assert_eq!(account_id, &selected_account);
+        SelectedCliProfile::new("codex".to_owned(), credential.to_vec())
+    }));
     let handle = runner.start(context).await.expect("run start");
+    let profiles = fixture.profile_frames.lock().expect("profile frames");
+    assert_eq!(profiles.len(), 1);
+    assert!(profiles[0].len() >= credential.len());
+    assert!(profiles[0].windows(credential.len()).any(|part| part == credential));
+    drop(profiles);
     let sent = requests.lock().expect("requests").clone();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0], expected);

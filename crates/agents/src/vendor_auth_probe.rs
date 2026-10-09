@@ -49,11 +49,11 @@ fn credential_name(tool: AccountToolKind) -> &'static OsStr {
     }
 }
 
-pub fn vendor_auth_probe(
+fn read_credential(
     tool: AccountToolKind,
     profile_root: &Path,
     profile: &Path,
-) -> Result<bool> {
+) -> Result<Option<Vec<u8>>> {
     if profile.parent() != Some(profile_root) {
         return Err(unavailable());
     }
@@ -61,7 +61,7 @@ pub fn vendor_auth_probe(
     let mut credential =
         match openat(&directory, credential_name(tool), CREDENTIAL_FLAGS, Mode::empty()) {
             Ok(credential) => File::from(credential),
-            Err(rustix::io::Errno::NOENT) => return Ok(false),
+            Err(rustix::io::Errno::NOENT) => return Ok(None),
             Err(_) => return Err(unavailable()),
         };
     let metadata = credential.metadata().map_err(|_| unavailable())?;
@@ -83,9 +83,24 @@ pub fn vendor_auth_probe(
     let valid = serde_json::from_slice::<serde_json::Value>(&bytes)
         .map(|value| value.is_object())
         .map_err(|_| unavailable())?;
-    drop(bytes);
     if !valid {
         return Err(unavailable());
     }
-    Ok(true)
+    Ok(Some(bytes))
+}
+
+pub fn vendor_auth_probe(
+    tool: AccountToolKind,
+    profile_root: &Path,
+    profile: &Path,
+) -> Result<bool> {
+    read_credential(tool, profile_root, profile).map(|credential| credential.is_some())
+}
+
+pub fn read_selected_cli_credential(
+    tool: AccountToolKind,
+    profile_root: &Path,
+    profile: &Path,
+) -> Result<Vec<u8>> {
+    read_credential(tool, profile_root, profile)?.ok_or_else(unavailable)
 }

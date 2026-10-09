@@ -3,11 +3,11 @@ use agents::{AccountPool, LeaseService, ModelAccount, SystemAccountPoolClock, Sy
 use gitvane_core::agent_run_setup::{
     RunServiceIntegrations, guest_image_installed, initialize_run_services,
     locate_installed_bundle, locate_installed_worker_backend, packaged_cli_resource_directory,
-    submit_agent_run,
+    selected_cli_profile_for_account, submit_agent_run,
 };
 use shared_errors::{
-    AgentRunError, ConflictAgentRefusal, Error, GuestImageProbeFailure, MicroVmRefusal,
-    MicroVmStage, Result,
+    AgentRunError, AgentToolingRejection, ConflictAgentRefusal, Error, GuestImageProbeFailure,
+    MicroVmRefusal, MicroVmStage, Result,
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
@@ -209,6 +209,57 @@ fn profile(id: &str) -> AccountProfile {
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     }
+}
+
+#[test]
+fn selected_cli_profile_reads_only_the_leased_account() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let store = open_app_sql_store(directory.path()).expect("sql store");
+    let (_, revision) = store.load_configured_account_registry_revision().expect("empty registry");
+    let selected = profile(SECOND_ACCOUNT_ID);
+    let unavailable = profile(FIRST_ACCOUNT_ID);
+    let selected_path = directory.path().join(selected.directory_name());
+    std::fs::create_dir(&selected_path).expect("selected directory");
+    std::fs::write(selected_path.join("auth.json"), b"{\"selected\":true}")
+        .expect("selected credential");
+    store
+        .mutate_configured_account_registry(
+            revision,
+            AccountRegistryMutation::Add(unavailable.clone()),
+        )
+        .expect("first account");
+    let (_, revision) = store.load_configured_account_registry_revision().expect("first revision");
+    store
+        .mutate_configured_account_registry(
+            revision,
+            AccountRegistryMutation::Add(selected.clone()),
+        )
+        .expect("selected account");
+    let (registry, _) = store.load_configured_account_registry_revision().expect("registry");
+    assert!(selected_cli_profile_for_account(&registry, directory.path(), &selected.id).is_ok());
+    assert!(matches!(
+        selected_cli_profile_for_account(&registry, directory.path(), &unavailable.id),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
+    std::fs::remove_file(selected_path.join("auth.json")).expect("remove credential");
+    assert!(matches!(
+        selected_cli_profile_for_account(&registry, directory.path(), &selected.id),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
+    std::fs::write(selected_path.join("auth.json"), b"{\"selected\":true}")
+        .expect("restore credential");
+    let (_, revision) = store.load_configured_account_registry_revision().expect("revision");
+    store
+        .mutate_configured_account_registry(
+            revision,
+            AccountRegistryMutation::SetEnabled { account: selected.id.clone(), enabled: false },
+        )
+        .expect("disable selected account");
+    let (registry, _) = store.load_configured_account_registry_revision().expect("disabled");
+    assert!(matches!(
+        selected_cli_profile_for_account(&registry, directory.path(), &selected.id),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
 }
 
 #[test]

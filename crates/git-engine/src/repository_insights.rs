@@ -65,10 +65,8 @@ pub fn coupling_commits(
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
         .map_err(|error| git_err(WALK_OPERATION, error))?;
     walk.push(head_oid).map_err(|error| git_err(WALK_OPERATION, error))?;
-    if incremental {
-        if let Some(previous) = previous {
-            walk.hide(previous).map_err(|error| git_err(WALK_OPERATION, error))?;
-        }
+    if incremental && let Some(previous) = previous {
+        walk.hide(previous).map_err(|error| git_err(WALK_OPERATION, error))?;
     }
     let mut commits = Vec::new();
     for oid in walk.take(COUPLING_WINDOW + 1) {

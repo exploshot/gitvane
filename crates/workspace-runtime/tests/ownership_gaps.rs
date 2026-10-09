@@ -333,6 +333,19 @@ fn gitlab_bare_username_leaves_hotspot_uncovered() {
 }
 
 #[test]
+fn owner_syntax_follows_the_provider() {
+    let content = "/config/ @@maintainer\n/src/ @org/team\n/mail/ a@b@c\n";
+    let github = Codeowners::parse(content, CodeownersSyntax::GitHub).expect("GitHub rules parse");
+    assert!(!github.covers("config/settings.yml"));
+    assert!(github.covers("src/main.rs"));
+    assert!(!github.covers("mail/message.txt"));
+    let gitlab = Codeowners::parse(content, CodeownersSyntax::GitLab).expect("GitLab rules parse");
+    assert!(gitlab.covers("config/settings.yml"));
+    assert!(gitlab.covers("src/main.rs"));
+    assert!(!gitlab.covers("mail/message.txt"));
+}
+
+#[test]
 fn gitlab_bare_section_default_does_not_cover_hotspot() {
     let rules = Codeowners::parse(
         "[Unowned] maintainer\n/config/\n[Owned] @group\n/src/\n",

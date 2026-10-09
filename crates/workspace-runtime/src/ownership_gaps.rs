@@ -79,14 +79,21 @@ fn section_header(line: &str) -> Option<(String, bool)> {
     if name.is_empty() {
         return None;
     }
-    let defaults = rest.split_whitespace().any(owner_token);
+    let defaults =
+        rest.split_whitespace().any(|field| owner_token(CodeownersSyntax::GitLab, field));
     Some((name.to_ascii_lowercase(), defaults))
 }
 
-fn owner_token(value: &str) -> bool {
+fn owner_token(syntax: CodeownersSyntax, value: &str) -> bool {
     match value.split_once('@') {
-        Some(("", handle)) => !handle.trim_start_matches('@').is_empty(),
-        Some((local, domain)) => !local.is_empty() && !domain.is_empty(),
+        Some(("", handle)) => {
+            let name = match (syntax, handle.strip_prefix('@')) {
+                (CodeownersSyntax::GitLab, Some(role)) => role,
+                _ => handle,
+            };
+            !name.is_empty() && !name.contains('@')
+        }
+        Some((local, domain)) => !local.is_empty() && !domain.is_empty() && !domain.contains('@'),
         None => false,
     }
 }
@@ -176,10 +183,10 @@ impl Codeowners {
                 normalized.rsplit('/').next().ok_or_else(|| invalid(UNAVAILABLE_CODEOWNERS))?;
             let match_directories = directory || !last.contains('*') && !last.contains('?');
             let explicit_owner = match syntax {
-                CodeownersSyntax::GitHub => {
-                    fields.take_while(|field| !field.starts_with('#')).any(owner_token)
-                }
-                CodeownersSyntax::GitLab => fields.any(owner_token),
+                CodeownersSyntax::GitHub => fields
+                    .take_while(|field| !field.starts_with('#'))
+                    .any(|field| owner_token(syntax, field)),
+                CodeownersSyntax::GitLab => fields.any(|field| owner_token(syntax, field)),
             };
             let covered =
                 !excluded && (explicit_owner || syntax == CodeownersSyntax::GitLab && defaults);

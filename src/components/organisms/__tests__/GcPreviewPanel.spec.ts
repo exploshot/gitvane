@@ -18,8 +18,8 @@ vi.mock('@/api/preview', () => browser)
 const OID_LENGTH = 40
 const REVISION = 'a'.repeat(OID_LENGTH)
 const props = { tabId: 'review', repositoryPath: '/repo', pullRequestId: 'pull:1', revision: REVISION, width: PREVIEW_PANEL_DEFAULT_WIDTH_PX }
-enableAutoUnmount(afterEach)
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
+enableAutoUnmount(afterEach)
 
 beforeEach(() => {
   vi.resetAllMocks()

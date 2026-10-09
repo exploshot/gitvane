@@ -865,7 +865,6 @@ fn forward(
     );
     let response_result = (|| -> Result<()> {
         let mut informational_heads = 0;
-        let mut response_heads = String::new();
         loop {
             let response_head = match read_head(&mut guest_reader, |stream, remaining| {
                 set_guest_read_timeout(&**stream, Some(remaining))
@@ -906,22 +905,23 @@ fn forward(
                 }
             }
             response.push_str(&format!("Content-Security-Policy: {csp}\r\n\r\n"));
-            response_heads.push_str(&response);
-            if !informational {
-                match admit_authenticated_connection(connections, id, &client)? {
-                    AdmissionOutcome::Accepted | AdmissionOutcome::Evicted => {}
-                    AdmissionOutcome::Rejected(AdmissionRejection::Disconnected) => {
-                        return Err(failure());
-                    }
-                    AdmissionOutcome::Rejected(AdmissionRejection::Capacity) => {
-                        client.write_all(CAPACITY_RESPONSE).map_err(|_| failure())?;
-                        return Err(failure());
-                    }
-                }
-                record_activity(connections, id, true)?;
-                client.write_all(response_heads.as_bytes()).map_err(|_| failure())?;
-                break;
+            if informational {
+                client.write_all(response.as_bytes()).map_err(|_| failure())?;
+                continue;
             }
+            match admit_authenticated_connection(connections, id, &client)? {
+                AdmissionOutcome::Accepted | AdmissionOutcome::Evicted => {}
+                AdmissionOutcome::Rejected(AdmissionRejection::Disconnected) => {
+                    return Err(failure());
+                }
+                AdmissionOutcome::Rejected(AdmissionRejection::Capacity) => {
+                    client.write_all(CAPACITY_RESPONSE).map_err(|_| failure())?;
+                    return Err(failure());
+                }
+            }
+            record_activity(connections, id, true)?;
+            client.write_all(response.as_bytes()).map_err(|_| failure())?;
+            break;
         }
         set_guest_read_timeout(&*guest_reader, Some(RESPONSE_READ_TIMEOUT))?;
         transfer_response(&mut *guest_reader, &mut client, stopping, connections, id)

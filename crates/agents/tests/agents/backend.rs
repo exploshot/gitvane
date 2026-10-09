@@ -44,6 +44,7 @@ const PREVIEW_TEST_REQUEST_HEAD_BYTES: usize = 1024;
 const PREVIEW_TEST_INTERIM_STATUS: u16 = 100;
 const PREVIEW_TEST_EARLY_HINTS_STATUS: u16 = 103;
 const PREVIEW_TEST_CHUNKED_BODY: &[u8] = b"4\r\nWiki\r\n0\r\nX-Preview: yes\r\n\r\n";
+const PREVIEW_TEST_EXPECT_BODY: &[u8] = b"data";
 const PREVIEW_TEST_DELAYED_BODY: Duration = Duration::from_millis(300);
 const PREVIEW_TEST_IDLE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const PREVIEW_TEST_IDLE_HANGUP_GRACE: Duration = Duration::from_millis(200);
@@ -680,6 +681,38 @@ fn preview_guest_head(guest: &mut std::os::unix::net::UnixStream) -> String {
 
 struct PreviewChunkedDriver {
     body: Arc<Mutex<Vec<u8>>>,
+}
+
+struct PreviewExpectContinueDriver {
+    body: Arc<Mutex<Vec<u8>>>,
+}
+
+impl BackendDriver for PreviewExpectContinueDriver {
+    fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
+        Ok(GuestExit::Code { code: 0 })
+    }
+
+    fn wait(&self) -> GuestExitFuture<'_> {
+        Box::pin(async { Ok(GuestExit::Code { code: 0 }) })
+    }
+
+    fn connect_vsock(&self, _port: u32) -> shared_errors::Result<Box<dyn VmStream>> {
+        let (host, mut guest) = std::os::unix::net::UnixStream::pair().expect("guest pair");
+        let body = Arc::clone(&self.body);
+        std::thread::spawn(move || {
+            let head = preview_guest_head(&mut guest);
+            assert!(head.starts_with("POST /expect HTTP/1.1\r\n"));
+            assert!(head.contains("Expect: 100-continue\r\n"));
+            guest.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").expect("continue response");
+            let mut received = vec![0; PREVIEW_TEST_EXPECT_BODY.len()];
+            guest.read_exact(&mut received).expect("upload body");
+            *body.lock().expect("body") = received;
+            guest
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .expect("final response");
+        });
+        Ok(Box::new(host))
+    }
 }
 
 impl BackendDriver for PreviewChunkedDriver {
@@ -1716,6 +1749,31 @@ fn preview_forwarding_handles_interim_heads() {
     assert!(response.contains("HTTP/1.1 200"));
     assert_eq!(response.matches("Content-Security-Policy:").count(), 2);
     assert!(!response.contains("Content-Security-Policy: default-src 'none'"));
+}
+
+#[test]
+fn preview_forwarding_sends_continue_before_upload_body() {
+    let body = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewExpectContinueDriver {
+        body: Arc::clone(&body),
+    })));
+    let forwarder = PreviewForwarder::start(backend, PREVIEW_TEST_GUEST_PORT).expect("forwarder");
+    let address: SocketAddr =
+        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
+    let bootstrap = forwarder.bootstrap_url().expect("bootstrap URL");
+    let route = bootstrap.strip_prefix(&forwarder.endpoint()).expect("bootstrap route");
+    let cookie = preview_cookie(&preview_request(address, route, ""));
+    let mut client = TcpStream::connect(address).expect("upload client");
+    client.set_read_timeout(Some(PREVIEW_TEST_DISCONNECT_BOUND)).expect("continue timeout");
+    write!(client, "POST /expect HTTP/1.1\r\nHost: 127.0.0.1\r\n{cookie}Expect: 100-continue\r\nContent-Length: {}\r\n\r\n", PREVIEW_TEST_EXPECT_BODY.len())
+        .expect("upload request head");
+    let interim = preview_read_response_head(&mut client);
+    assert!(interim.starts_with(b"HTTP/1.1 100 Continue\r\n"));
+    client.write_all(PREVIEW_TEST_EXPECT_BODY).expect("upload body");
+    let mut final_response = Vec::new();
+    client.read_to_end(&mut final_response).expect("final response");
+    assert!(final_response.starts_with(b"HTTP/1.1 200 OK\r\n"));
+    assert_eq!(&*body.lock().expect("body"), PREVIEW_TEST_EXPECT_BODY);
 }
 
 fn assert_bad_gateway_response(status: u16) {

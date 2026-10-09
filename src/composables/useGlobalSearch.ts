@@ -59,6 +59,7 @@ export function useGlobalSearch() {
   function commandUnavailable(id: GlobalSearchCommandId): string | null {
     if (id === 'density') return settings.loaded && !settings.busy ? null : GLOBAL_SEARCH_COPY.unavailableSettings
     if (id === 'settings' || id === 'shortcuts' || id === 'home' || id === 'pullRequests' || id === 'agents') return null
+    if (id === 'repository') return repoPath.value === null ? GLOBAL_SEARCH_COPY.unavailableRepository : null
     if (repoPath.value === null || repository.loadState !== 'ready' || shell.repositorySurface === REBASE_MODE_SURFACE
       || repository.error !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.error.code)
       || repository.refreshState === 'error' && repository.refreshError !== null

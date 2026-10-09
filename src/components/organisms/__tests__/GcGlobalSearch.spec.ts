@@ -163,6 +163,48 @@ describe('GcGlobalSearch', () => {
     expect(useShellStore().requestRepositoryAction('fetch')).toBe(false)
   })
 
+  it('opens the repository from Home after its path becomes unavailable', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: '/repo', loadState: 'ready' })
+    const shell = useShellStore()
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>go to the repository')
+
+    repository.$patch({
+      loadState: 'error', error: { code: 'repository_path_unavailable', message: 'Path missing' },
+    })
+    await flushPromises()
+    expect(shell.activeView).toBe('home')
+    expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBeUndefined()
+
+    await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
+    expect(shell.activeView).toBe('repository')
+    expect(shell.repositoryActionRequest).toBeNull()
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
+  })
+
+  it('opens the repository from Home after its remote session becomes unavailable', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: '/remote', loadState: 'ready' })
+    const shell = useShellStore()
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>go to the repository')
+
+    repository.$patch({
+      refreshState: 'error', refreshError: { code: 'repository_not_in_session', message: 'Session lost' },
+    })
+    await flushPromises()
+    expect(shell.activeView).toBe('home')
+    expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBeUndefined()
+
+    await wrapper.get('[data-ui="global-search.result"]').trigger('click')
+    expect(shell.activeView).toBe('repository')
+    expect(shell.repositoryActionRequest).toBeNull()
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
+  })
+
   it('routes available repository commands to the current repository and graph for stash', async () => {
     const repository = useRepositoryStore()
     repository.$patch({ repoPath: '/repo', loadState: 'ready' })

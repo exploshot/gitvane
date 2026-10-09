@@ -206,6 +206,28 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(shell.repositoryActionRequest).toBeNull()
   })
 
+  it('holds a palette stash request until an in-flight save finishes', async () => {
+    const { pinia, wrapper } = mountSidebar(true)
+    const shell = useShellStore(pinia)
+    expect(shell.requestRepositoryAction('stash')).toBe(true)
+    await flushPromises()
+    await wrapper.get(ui('explorer-stashes.save-form')).trigger('submit')
+    await flushPromises()
+    expect(wrapper.emitted('saveStash')).toHaveLength(1)
+    expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(false)
+
+    await wrapper.setProps({ isSaveStashPending: true })
+    expect(shell.requestRepositoryAction('stash')).toBe(true)
+    await flushPromises()
+    expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(false)
+    expect(shell.repositoryActionRequest?.kind).toBe('stash')
+
+    await wrapper.setProps({ isSaveStashPending: false })
+    await flushPromises()
+    expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(true)
+    expect(shell.repositoryActionRequest).toBeNull()
+  })
+
   it('reloads worktrees when the same repository gets a new grant', async () => {
     const { store } = mountSidebar(true)
     await flushPromises()

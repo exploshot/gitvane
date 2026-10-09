@@ -1,8 +1,22 @@
 {
   "version": 1,
-  "baselineCommit": "666498b65cbd70f6883fc87efd791ffd6829f0a8",
-  "commandCount": 333,
+  "baselineCommit": "cea7605326bae416e934a88e57b7eb9497a574cf",
+  "commandCount": 348,
   "commands": [
+    "list_flows",
+    "get_flow",
+    "create_flow",
+    "duplicate_flow",
+    "archive_flow",
+    "restore_flow",
+    "save_flow_draft",
+    "save_flow_version",
+    "import_flow_yaml",
+    "export_flow_yaml",
+    "validate_flow",
+    "parse_flow_yaml",
+    "render_flow_yaml",
+    "simulate_flow",
     "send_bus_message",
     "get_gui_bus_principal",
     "get_bus_mailbox_mode",
@@ -293,6 +307,7 @@
     "get_stack",
     "reconcile_stack",
     "read_stack_branch_summaries",
+    "create_stack",
     "update_stack",
     "preview_stack_restack",
     "apply_stack_restack",
@@ -337,6 +352,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 239700,
-  "sha256": "18a8a9f7d4a1b34f0f2eeb3944fbd2df2004041fc3d2bd9b2364ed9c4855f6e6"
+  "byteLength": 245970,
+  "sha256": "a1f02dedb2e4462b5b804b598f64e0f7f2b993fe92e0cd676c84e151349b2954"
 }

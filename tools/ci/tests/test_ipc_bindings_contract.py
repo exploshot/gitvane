@@ -11,8 +11,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
 COMMAND_COUNT = 348
-BASELINE_COMMAND_COUNT = 333
-PRIOR_COMMAND_COUNT = 330
+BASELINE_COMMAND_COUNT = 348
+IN_FLIGHT_COMMANDS = ()
 FLOW_COMMANDS = (
     "listFlows", "getFlow", "createFlow", "duplicateFlow", "archiveFlow",
     "restoreFlow", "saveFlowDraft", "saveFlowVersion", "importFlowYaml",
@@ -78,13 +78,14 @@ class IpcBindingsContractTests(unittest.TestCase):
         ]
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
-        self.assertEqual(len(FLOW_COMMANDS) + 1, COMMAND_COUNT - BASELINE_COMMAND_COUNT)
-        self.assertEqual(len(NEW_COMMANDS), BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT)
+        self.assertEqual(BASELINE_COMMAND_COUNT + len(IN_FLIGHT_COMMANDS), COMMAND_COUNT)
+        self.assertEqual(names[: len(FLOW_COMMANDS)], list(FLOW_COMMANDS))
         for name in NEW_COMMANDS + EXISTING_POOL_HISTORY_COMMANDS:
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
-        expected.insert(expected.index(UPDATE_STACK_COMMAND), CREATE_STACK_COMMAND)
-        self.assertEqual(names, list(FLOW_COMMANDS) + expected)
+        self.assertEqual(names.count(CREATE_STACK_COMMAND), 1)
+        self.assertEqual(names.index(CREATE_STACK_COMMAND) + 1, names.index(UPDATE_STACK_COMMAND))
+        self.assertEqual(names, expected)
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

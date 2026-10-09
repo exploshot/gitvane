@@ -74,6 +74,11 @@ fn representative_variants_carry_their_code_and_class() {
         ),
         (Error::Validation { reason: "bad".into() }, "validation", ErrorClass::InvalidInput),
         (
+            Error::ProviderAccountMismatch { provider: "gitlab".into() },
+            "provider_account_mismatch",
+            ErrorClass::Credential,
+        ),
+        (
             Error::ProviderResponse {
                 provider: "gitlab".into(),
                 status_code: 404,

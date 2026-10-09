@@ -124,6 +124,7 @@ impl PullRequestRepository {
             Some(labels) => Some(crate::sql::records::serialize_labels(labels)?),
             None => None,
         };
+        let display_json = crate::sql::records::serialize_pull_request_display(&record.display)?;
         let assignees_json = record
             .facts
             .assignees
@@ -280,6 +281,7 @@ impl PullRequestRepository {
                 pull_request_dsl::facts_refreshed_at.eq(facts_refreshed_at),
                 pull_request_dsl::head_ref_name.eq(&head_ref_name),
                 pull_request_dsl::base_ref_name.eq(&base_ref_name),
+                pull_request_dsl::display_json.eq(&display_json),
             ))
             .execute(conn)
             .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;

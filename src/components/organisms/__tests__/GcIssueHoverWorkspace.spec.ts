@@ -166,7 +166,7 @@ describe('workspace issue integration', () => {
     await flushPromises()
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledWith('/rebound', 'work', 'NGG-978')
   })
-  it('maps preview and open failures into toasts while the hovercard stays neutral', async () => {
+  it('maps preview failure into an unavailable state and open failure into a toast', async () => {
     ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Preview denied by tracker' } })
     const wrapper = render()
     await flushPromises()
@@ -175,7 +175,7 @@ describe('workspace issue integration', () => {
     await flushPromises()
     expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain(ISSUE_HOVER_COPY.unavailable)
     expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain('Preview denied by tracker')
-    expect(useToastStore().items).toEqual([expect.objectContaining({ message: REPOSITORY_ISSUES_COPY.trackerFailed, details: REPOSITORY_ISSUES_COPY.connectionUnavailable })])
+    expect(useToastStore().items).toEqual([])
     ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data: { kind: 'found', issue: {
       connectionId: 'work', issueId: 'NGG-2', summary: 'Issue', project: { key: 'NGG', name: 'GitVane', icon: null },
       issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
@@ -186,6 +186,7 @@ describe('workspace issue integration', () => {
     await flushPromises()
     document.querySelector<HTMLButtonElement>('[data-ui="issue-hover.open"]')!.click()
     await flushPromises()
+    expect(useToastStore().items).toHaveLength(1)
     expect(useToastStore().items.every(toast => !JSON.stringify(toast).includes('Issue URL was rejected'))).toBe(true)
     expect(useToastStore().items.some(toast => toast.message === REPOSITORY_ISSUES_COPY.trackerFailed)).toBe(true)
   })
@@ -432,8 +433,7 @@ it('shows GitHub issue chips in a PR title and opens their provider hovercard', 
   await flushPromises()
   expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain(ISSUE_HOVER_COPY.unavailable)
   expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain('private provider error')
-  expect(useToastStore().items).toEqual([expect.objectContaining({ message: REPOSITORY_ISSUES_COPY.loadFailed,
-    details: REPOSITORY_ISSUES_COPY.providerUnavailable })])
+  expect(useToastStore().items).toEqual([])
   expect(JSON.stringify(useToastStore().items)).not.toContain('private provider error')
 })
 

@@ -207,6 +207,10 @@ fn provider_reply(path: &str, origin: &str) -> (&'static str, Vec<u8>) {
             "user": {"login": "author"},
             "html_url": format!("{origin}/team/repo/issues/8")
         })
+    } else if path.starts_with("/api/v3/repos/team/repo/issues/7/comments") {
+        serde_json::json!([{"body":"Review note","user":{"login":"reviewer"},"created_at":"2026-10-07T09:30:00Z"}])
+    } else if path.starts_with("/api/v3/repos/team/repo/issues/7/timeline") {
+        serde_json::json!([])
     } else if path.starts_with("/api/v3/repos/team/repo/issues/7") {
         serde_json::json!({
             "number": 7, "state": "open", "title": "Local issue",
@@ -303,6 +307,7 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
     assert_eq!(closed.items[0].number, 6);
     let shown = get_provider_issue_impl(&restored, mapped.clone(), 7).await.unwrap();
     assert_eq!(shown.title, "Local issue");
+    assert_eq!(shown.details.as_ref().unwrap().comments.as_ref().unwrap().len(), 1);
     assert!(matches!(
         get_provider_issue_impl(&restored, mapped, 9).await.unwrap_err(),
         Error::Validation { .. }

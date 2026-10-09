@@ -70,6 +70,58 @@ fn hovercard_description_reporter_and_epoch_millis_are_bounded() {
 }
 
 #[test]
+fn issue_details_keep_full_description_comments_custom_fields_and_links() {
+    let mut value = issue();
+    value["comments"][0]["text"] = json!("First **reply**");
+    value["comments"][1]["text"] = json!("Second reply");
+    value["customFields"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name":"Team","value":{"name":"Platform"}}));
+    let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
+    let details = preview.details.unwrap();
+    assert_eq!(
+        details.description.as_deref(),
+        Some("First **line**\nSecond line\nThird line\nFourth line")
+    );
+    let comments = details.comments.unwrap();
+    assert_eq!(comments.len(), 2);
+    assert_eq!(comments[0].body, "First **reply**");
+    assert_eq!(comments[1].author.as_deref(), Some("Bob"));
+    let fields = details.custom_fields.unwrap();
+    assert!(!fields.is_empty());
+    assert!(fields.iter().any(|field| field.name == "Team" && field.values == ["Platform"]));
+    let links = details.linked_issues.unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].source, shared_types::IssueSource::YouTrack);
+    assert_eq!(links[0].id, "PROJECT_KEY-240");
+    assert!(details.linked_pull_requests.is_none());
+}
+
+#[test]
+fn incomplete_tracker_comments_are_explicitly_unavailable() {
+    let mut value = issue();
+    value["comments"][0]["text"] = json!("Only one body");
+    value["comments"].as_array_mut().unwrap().remove(1);
+    let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
+    assert_eq!(preview.details.unwrap().comments, None);
+}
+
+#[test]
+fn tracker_links_and_custom_fields_survive_absent_description_and_comments() {
+    let mut value = issue();
+    value.as_object_mut().unwrap().remove("description");
+    value.as_object_mut().unwrap().remove("comments");
+    value.as_object_mut().unwrap().remove("commentsCount");
+    let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
+    let details = preview.details.unwrap();
+    assert!(details.description.is_none());
+    assert!(details.comments.is_none());
+    assert_eq!(details.linked_issues.as_ref().unwrap().len(), 1);
+    assert!(details.custom_fields.as_ref().is_some_and(|fields| !fields.is_empty()));
+}
+
+#[test]
 fn explicit_state_names_separate_active_states_from_open_and_resolved() {
     let mut value = issue();
     let state = &mut value["customFields"][0];
@@ -261,7 +313,7 @@ fn hovercard_absent_optional_fields_are_omitted() {
 #[test]
 fn hovercard_malformed_and_over_limit_fields_report_paths() {
     let cases = [
-        ("description", json!("x".repeat(65_537))),
+        ("description", json!("x".repeat(providers::MAX_PROSE_BYTES + 1))),
         ("reporter.login", json!({"fullName": "Missing login"})),
         ("created", json!(false)),
         ("updated", json!(i64::MAX)),

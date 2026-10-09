@@ -105,6 +105,7 @@ fn found(connection_id: &str, issue_id: &str) -> TrackerIssueOutcome {
             spent_minutes: None,
             comment_count: None,
             latest_comment: None,
+            details: None,
         }),
     }
 }

@@ -3,17 +3,18 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
+import { emitRepositoryPalette } from '@/composables/repositoryPaletteEvents'
 import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useShellStore } from '@/stores/shell'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ createBranch: vi.fn(), listRemotes: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 
-function setup() {
-  const pinia = createPinia()
+function setup(pinia = createPinia()) {
   const repository = useRepositoryStore(pinia)
   repository.$patch({ repoPath: '/repo', loadState: 'ready', status: {
     head: 'main', headSha: 'a'.repeat(40), detached: false, entries: [],
@@ -25,6 +26,75 @@ beforeEach(() => { vi.resetAllMocks() })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('repository command panels', () => {
+  it('opens the requested palette action in the existing repository panel', async () => {
+    const wrapper = setup()
+    const shell = useShellStore()
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    emitRepositoryPalette(shell, 'branch')
+    await flushPromises()
+    expect(wrapper.get('.command-panel').attributes('aria-label')).toBe(copy.branch)
+  })
+
+  it.each(['fetch', 'pull', 'push'] as const)('opens the existing %s panel for a palette request', async kind => {
+    commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
+    const wrapper = setup()
+    const shell = useShellStore()
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    emitRepositoryPalette(shell, kind)
+    await flushPromises()
+    expect(wrapper.get('.command-panel').attributes('aria-label')).toBe(copy[kind])
+  })
+
+  it('closes a palette panel after the repository generation changes', async () => {
+    const wrapper = setup()
+    const shell = useShellStore()
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    emitRepositoryPalette(shell, 'branch')
+    await flushPromises()
+    expect(wrapper.find('.command-panel').exists()).toBe(true)
+    useRepositoryStore().loadGeneration += 1
+    await flushPromises()
+    expect(wrapper.find('.command-panel').exists()).toBe(false)
+  })
+
+  it('drops a palette action when no repository controls are mounted', async () => {
+    const pinia = createPinia()
+    const wrapper = setup(pinia)
+    const shell = useShellStore()
+    wrapper.unmount()
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    emitRepositoryPalette(shell, 'branch')
+    const remounted = setup(pinia)
+    await flushPromises()
+    expect(remounted.find('.command-panel').exists()).toBe(false)
+  })
+
+  it('closes a palette panel when repository access is lost', async () => {
+    const wrapper = setup()
+    const shell = useShellStore()
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    emitRepositoryPalette(shell, 'branch')
+    await flushPromises()
+    expect(wrapper.find('.command-panel').exists()).toBe(true)
+    const repository = useRepositoryStore()
+    repository.$patch({ refreshState: 'error', refreshError: { code: 'repository_not_in_session', message: 'Session lost' } })
+    await flushPromises()
+    expect(wrapper.find('.command-panel').exists()).toBe(false)
+  })
+
+  it('does not restore a palette panel after leaving and returning to the repository', async () => {
+    const wrapper = setup()
+    const shell = useShellStore()
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    emitRepositoryPalette(shell, 'branch')
+    await flushPromises()
+    expect(wrapper.find('.command-panel').exists()).toBe(true)
+    shell.navigate({ view: 'home', surface: shell.repositorySurface })
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    await flushPromises()
+    expect(wrapper.find('.command-panel').exists()).toBe(false)
+  })
+
   it('replaces pending branch and empty-remotes labels when the session is lost', async () => {
     commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
     const wrapper = setup()

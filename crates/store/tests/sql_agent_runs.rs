@@ -19,7 +19,7 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000106";
+const LATEST_VERSION: &str = "00000000000108";
 const SESSION_INBOX_PREVIOUS_VERSION: &str = "00000000000087";
 const SESSION_INBOX_VERSION: &str = "00000000000088";
 const PROCESS_IDENTITY_PREVIOUS_VERSION: &str = "00000000000089";
@@ -76,6 +76,10 @@ const ARTIFACT_ID_HEX_BYTES: usize = 32;
 const WAITING_RESET_AT_MS: i64 = 100;
 const RESUME_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const SESSION_WAKE_RUN_ID: &str = "0123456789abcdef0123456789abcdef";
+const ORIGIN_DISPLAY_NAME: &str = "Ada Reviewer";
+const ORIGIN_PROVIDER: &str = "OpenAI";
+const ORIGIN_TICKET_REF: &str = "NGG-1729";
+const ORIGIN_PREVIOUS_VERSION: &str = "00000000000100";
 const SESSION_WAKE_DELIVERY_ID: &str = "session-wake-delivery";
 const WAITING_STEP_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
 const ARTIFACT_OWNER_RUN_SEED: u8 = 33;
@@ -266,13 +270,12 @@ fn process_identity_migration_91_is_additive_and_reversible() {
     let applied = connection.run_next_migration(MIGRATIONS).expect("process identity migration");
     assert_eq!(applied.to_string(), PROCESS_IDENTITY_VERSION);
     assert_eq!(user_table_names(&mut connection).len(), before_tables.len() + 1);
-    assert_eq!(
-        AgentRunRepository::get(&mut connection, run.run.run_id).expect("run survives"),
-        run
-    );
+    assert_input_schema_run(&mut connection, &run);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert process identity");
     assert_eq!(reverted.to_string(), PROCESS_IDENTITY_VERSION);
     assert_eq!(user_table_names(&mut connection), before_tables);
+    assert_input_schema_run(&mut connection, &run);
+    connection.run_pending_migrations(MIGRATIONS).expect("restore current schema");
     assert_eq!(AgentRunRepository::get(&mut connection, run.run.run_id).expect("run remains"), run);
 }
 
@@ -287,14 +290,16 @@ fn waiting_migration_83_is_additive_and_reversible() {
     let applied = connection.run_next_migration(MIGRATIONS).expect("waiting migration");
     assert_eq!(applied.to_string(), WAITING_VERSION);
     assert_eq!(user_table_names(&mut connection), before_tables);
-    assert_eq!(
-        AgentRunRepository::get(&mut connection, run.run.run_id).expect("preserved run"),
-        run
-    );
+    assert_input_schema_run(&mut connection, &run);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("waiting rollback");
     assert_eq!(reverted.to_string(), WAITING_VERSION);
     assert_eq!(user_table_names(&mut connection), before_tables);
     assert_input_schema_run(&mut connection, &run);
+    connection.run_pending_migrations(MIGRATIONS).expect("restore current schema");
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, run.run.run_id).expect("preserved run"),
+        run
+    );
 }
 
 #[test]
@@ -533,6 +538,9 @@ fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {
             run_id: AgentRunId::from_bytes([seed; 16]),
             run_group_id: RunGroupId::new("group".to_owned()).expect("valid group"),
             repository_id: repository_id.to_owned(),
+            display_name: None,
+            provider: None,
+            ticket_ref: None,
             worktree_id: None,
             worktree_path: None,
             kind: RunKind::LocalTask,
@@ -1039,6 +1047,44 @@ fn queued_source_worktree_survives_store_round_trip() {
     runtime.block_on(store.insert_agent_run(queued.clone())).expect("insert");
     let read = runtime.block_on(store.get_agent_run(queued.run.run_id)).expect("read");
     assert_eq!(read.source_worktree_path.as_deref(), Some(SOURCE_WORKTREE));
+}
+
+#[test]
+fn run_origin_metadata_survives_get_and_list() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let mut record = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    record.run.display_name = Some(ORIGIN_DISPLAY_NAME.to_owned());
+    record.run.provider = Some(ORIGIN_PROVIDER.to_owned());
+    record.run.ticket_ref = Some(ORIGIN_TICKET_REF.to_owned());
+    AgentRunRepository::insert(&mut connection, &record).expect("insert run");
+    let read = AgentRunRepository::get(&mut connection, record.run.run_id).expect("read run");
+    assert_eq!(read.run.display_name.as_deref(), Some(ORIGIN_DISPLAY_NAME));
+    assert_eq!(read.run.provider.as_deref(), Some(ORIGIN_PROVIDER));
+    assert_eq!(read.run.ticket_ref.as_deref(), Some(ORIGIN_TICKET_REF));
+    let page = AgentRunRepository::list(&mut connection, REPOSITORY, None, MIGRATION_READ_LIMIT)
+        .expect("list runs");
+    assert!(page.rows().iter().any(|run| run.run_id == record.run.run_id));
+    assert_eq!(page.rows().len(), 1);
+    assert_eq!(page.rows()[0].display_name.as_deref(), Some(ORIGIN_DISPLAY_NAME));
+    assert_eq!(page.rows()[0].provider.as_deref(), Some(ORIGIN_PROVIDER));
+    assert_eq!(page.rows()[0].ticket_ref.as_deref(), Some(ORIGIN_TICKET_REF));
+}
+
+#[test]
+fn run_origin_migration_keeps_existing_runs_unattributed() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let record = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    AgentRunRepository::insert(&mut connection, &record).expect("insert historical run");
+    revert_after(&mut connection, ORIGIN_PREVIOUS_VERSION);
+    let applied = connection.run_next_migration(MIGRATIONS).expect("apply origin migration");
+    assert_eq!(applied.to_string(), LATEST_VERSION);
+    let read =
+        AgentRunRepository::get(&mut connection, record.run.run_id).expect("read migrated run");
+    assert_eq!(read.run.display_name, None);
+    assert_eq!(read.run.provider, None);
+    assert_eq!(read.run.ticket_ref, None);
 }
 
 #[test]

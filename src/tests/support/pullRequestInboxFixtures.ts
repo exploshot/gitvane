@@ -1,3 +1,4 @@
+import { PR_DISPLAY_UNAVAILABLE } from '@/constants/pullRequestDashboard'
 import type { PrInboxAccountStatus, PrInboxBucket, PrInboxPage, PrInboxRow } from '@/types/generated/bindings'
 
 export function inboxRow(number: number, overrides: Partial<Omit<PrInboxRow, 'pullRequest'>> = {}, title = `Change ${number}`): PrInboxRow {
@@ -6,6 +7,7 @@ export function inboxRow(number: number, overrides: Partial<Omit<PrInboxRow, 'pu
       id: `pull-request-${number}`, providerRepositoryId: 'provider-repository-1', remotePullRequestId: `remote-${number}`,
       number, title, state: 'open', headOid: 'a'.repeat(40), fetchedAt: 1_700_000_000, baseOid: null,
       author: 'ada', labels: null, reviewDecision: null, providerUpdatedAt: null,
+      display: PR_DISPLAY_UNAVAILABLE,
     },
     isDraft: false,
     ciStatus: null,

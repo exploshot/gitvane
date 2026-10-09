@@ -49,6 +49,16 @@ fn provider_admission_and_account_conflicts_keep_distinct_ipc_codes() {
 }
 
 #[test]
+fn provider_account_mismatch_maps_to_credential_without_losing_diagnostic() {
+    let error = Error::ProviderAccountMismatch { provider: "GitLab".to_owned() };
+    let ipc = IpcError::from(&error);
+
+    assert_eq!(ipc.code, IpcErrorCode::Credential);
+    assert_eq!(ipc.message, error.to_string());
+    assert_eq!(error.code(), "provider_account_mismatch");
+}
+
+#[test]
 fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
     let cases = [
         (AgentRunError::InvalidRequest, IpcErrorCode::AgentRunInvalidRequest),

@@ -42,6 +42,8 @@ fn row(
             labels: None,
             review_decision: None,
             provider_updated_at: updated_at,
+
+            display: Default::default(),
         },
         is_draft: draft,
         connection_id: format!("connection-{account}"),

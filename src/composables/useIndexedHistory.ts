@@ -6,7 +6,7 @@ import { INDEX_COPY, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES } from '@/cons
 import { isCommitNodeArray } from '@/stores/repository'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundFailureId, BackgroundTaskId } from '@/stores/backgroundTasks'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { CommitNode, GraphLayoutRow, GraphSeedFilter } from '@/types/generated/bindings'
 
 export const INDEX_CACHE_LIMIT = 5000

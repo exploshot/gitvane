@@ -1,7 +1,7 @@
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { toIpcError } from '@/utils/ipcError'
 import { Channel } from '@tauri-apps/api/core'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_NODE_EXPANSION_BATCH_LIMIT } from '@/constants/reviewAnalysis'
 import type {
   InboxRanking,

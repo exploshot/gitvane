@@ -36,11 +36,12 @@ export const AGENT_RAIL_GROUPS = ['running', 'waiting', 'failed', 'blocked', 'qu
 export const AGENT_WORKSPACE_SURFACES = ['workbench', 'map', 'metrics', 'flows'] as const
 export type AgentWorkspaceSurface = typeof AGENT_WORKSPACE_SURFACES[number]
 export const AGENT_DETAIL_TABS = ['overview', 'timeline', 'events', 'messages', 'tools'] as const
+export const AGENT_RUN_SHORT_ID_LENGTH = 8
 export const AGENT_CONSOLE_TABS = ['output', 'commands', 'raw'] as const
 export const AGENT_MAP_LAYOUT = {
   rootId: 'orchestrator', runPrefix: 'run:', flowPrefix: 'flow:', outputPort: 'out',
   rootX: 48, rootY: 64, flowX: 292, runX: 292, groupedRunX: 536,
-  rowGap: 116, shortId: 8, runningOrder: 0, reviewOrder: 1, queuedOrder: 2,
+  rowGap: 116, shortId: AGENT_RUN_SHORT_ID_LENGTH, runningOrder: 0, reviewOrder: 1, queuedOrder: 2,
 } as const
 export const AGENT_MAP_LINK_LIMIT = 100
 export const AGENT_MAP_COPY = {
@@ -76,16 +77,18 @@ export const AGENT_DATE_KEY_LENGTH = 10
 export const AGENT_WORKBENCH_COPY = {
   newTask: 'New agent task',
   workspaceAgents: 'Workspace agents',
-  searchRuns: 'Search runs, kinds or worktrees',
+  searchRuns: 'Search runs, names, providers, tickets or worktrees',
   noMatches: 'No matching agent runs.',
   selectRun: 'Select a run to inspect its activity.',
   runningCount: 'running',
   queuedCount: 'queued',
   attention: 'Attention required',
   runKinds: { localTask: 'Local task', author: 'Agent as author', reviewer: 'Review', conflict: 'Conflict resolution' },
+  runTitle: (kind: string, shortId: string) => `${kind} · ${shortId}`,
   detailTabs: { overview: 'Overview', timeline: 'Timeline', events: 'All events', messages: 'Messages', tools: 'Tools & audit' },
   consoleTabs: { output: 'Output', commands: 'Commands', raw: 'Raw log' },
   provider: 'Provider',
+  ticket: 'Ticket / task',
   role: 'Role',
   autopilot: 'Autopilot',
   isolation: 'Isolation',

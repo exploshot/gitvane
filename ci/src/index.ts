@@ -602,6 +602,7 @@ export class Ci {
   private rawGeneratedTypes(source: Directory, cargoJobs: number): Container {
     return this.rustToolchainContainer(source, cargoJobs, CARGO_GENERATED_TYPES_VOLUME)
       .withExec([...CARGO_SNAPSHOT, 'run', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--features', 'generate-types', '--bin', 'generate_types'])
+      .withExec(['python3', 'tools/ci/ipc_bindings_freshness.py', 'stamp'])
   }
 
   private checkedGeneratedTypes(source: Directory, cargoJobs: number): Container {

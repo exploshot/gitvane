@@ -4,7 +4,7 @@ import { useDestructiveConfirmation } from '@/composables/useDestructiveConfirma
 import { worktreeError } from '@/composables/useWorktrees'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRepositoryStore } from '@/stores/repository'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { DestructiveOperation, IpcError, IpcErrorCode } from '@/types/generated/bindings'
 
 class WorktreeActionFailure extends Error {

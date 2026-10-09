@@ -3,7 +3,7 @@ import type { Ref } from 'vue'
 
 import { SHELL_COPY } from '@/constants/copy'
 import { toIpcError } from '@/utils/ipcError'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
 export type WorkdirFileOpener = {

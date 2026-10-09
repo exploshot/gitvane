@@ -2,6 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use shared_errors::{Error, Result};
+use shared_types::{
+    PullRequestDisplay, PullRequestLabelDisplay, PullRequestReviewerDisplay,
+    PullRequestReviewerDisplayKind,
+};
 
 use crate::contract::{
     capability::{Capability, CapabilityOutcome},
@@ -23,6 +27,8 @@ const REPOSITORY_IDENTITY_CHANGED: &str = "pull request sync repository identity
 const DUPLICATE_PULL_REQUEST: &str =
     "the pull request sync page contained a duplicate pull request";
 const UNSUPPORTED_CLOUD_ORIGIN: &str = "custom GitHub origin is not supported for cloud sync";
+const MAX_SYNC_DESCRIPTION_BYTES: usize = 65_536;
+const CI_COUNT_FIELD: &str = "count";
 
 impl GithubAdapter {
     // see NGG-226: cloud-only pull request sync page via fixed GraphQL query.
@@ -158,6 +164,79 @@ fn parse_ci_status(value: &Value) -> Result<Option<String>> {
     }
 }
 
+fn optional_count(value: &Value, field: &str) -> Result<Option<i64>> {
+    match value.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(_) => {
+            i64::try_from(wire::count(value, field)?).map(Some).map_err(|_| wire::rejected(field))
+        }
+    }
+}
+
+fn parse_ci_counts(value: &Value) -> Result<(Option<i64>, Option<i64>, Option<i64>)> {
+    let Some(rollup) = value.get("statusCheckRollup").filter(|value| !value.is_null()) else {
+        return Ok((None, None, None));
+    };
+    let Some(contexts) = rollup.get("contexts").filter(|value| !value.is_null()) else {
+        return Ok((None, None, None));
+    };
+    let mut success = 0i64;
+    let mut failure = 0i64;
+    let mut pending = 0i64;
+    for field in ["checkRunCountsByState", "statusContextCountsByState"] {
+        let Some(rows) = contexts.get(field).filter(|value| !value.is_null()) else {
+            return Ok((None, None, None));
+        };
+        let rows = rows.as_array().ok_or_else(|| wire::rejected(field))?;
+        for row in rows {
+            let count = i64::try_from(wire::count(row, CI_COUNT_FIELD)?)
+                .map_err(|_| wire::rejected(CI_COUNT_FIELD))?;
+            let total = match wire::text(row, "state")?.as_str() {
+                "SUCCESS" => Some(&mut success),
+                "FAILURE" | "ERROR" | "ACTION_REQUIRED" | "STARTUP_FAILURE" | "TIMED_OUT" => {
+                    Some(&mut failure)
+                }
+                "PENDING" | "IN_PROGRESS" | "QUEUED" | "WAITING" | "EXPECTED" => Some(&mut pending),
+                "CANCELLED" | "COMPLETED" | "NEUTRAL" | "SKIPPED" | "STALE" => None,
+                _ => return Err(wire::rejected("statusCheckRollup.contexts.state")),
+            };
+            if let Some(total) = total {
+                *total = total.checked_add(count).ok_or_else(|| wire::rejected(CI_COUNT_FIELD))?;
+            }
+        }
+    }
+    Ok((Some(success), Some(failure), Some(pending)))
+}
+
+fn parse_reviewer_display(value: &Value) -> Result<Vec<PullRequestReviewerDisplay>> {
+    let mut reviewers = BTreeMap::new();
+    for node in bounded_connection_nodes(value, "latestReviews", MAX_SYNC_REVIEWERS)? {
+        if let Some(author) = required_nullable(node, "author")? {
+            reviewers.insert(
+                (PullRequestReviewerKind::User, wire::text(author, "login")?),
+                wire::optional_text(author, "avatarUrl")?,
+            );
+        }
+    }
+    for node in bounded_connection_nodes(value, "reviewRequests", MAX_SYNC_REVIEWERS)? {
+        let reviewer = required_nullable(node, "requestedReviewer")?
+            .ok_or_else(|| wire::rejected("reviewRequests.requestedReviewer"))?;
+        let identity = parse_requested_reviewer(node)?;
+        reviewers.insert(identity, wire::optional_text(reviewer, "avatarUrl")?);
+    }
+    Ok(reviewers
+        .into_iter()
+        .map(|((kind, login), avatar_url)| PullRequestReviewerDisplay {
+            kind: Some(match kind {
+                PullRequestReviewerKind::User => PullRequestReviewerDisplayKind::User,
+                PullRequestReviewerKind::Team => PullRequestReviewerDisplayKind::Team,
+            }),
+            login,
+            avatar_url,
+        })
+        .collect())
+}
+
 pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
     if !value.is_object() {
         return Err(wire::rejected("pullRequests.nodes.item"));
@@ -202,7 +281,15 @@ pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
         .map(|node| PullRequestLabel::new(&wire::text(node, "name")?))
         .collect::<Result<Vec<_>>>()?;
     let labels = checked_labels(labels)?;
+    let label_display = label_nodes
+        .iter()
+        .map(|node| {
+            let color = wire::optional_text(node, "color")?.map(|color| format!("#{color}"));
+            Ok(PullRequestLabelDisplay { name: wire::text(node, "name")?, color })
+        })
+        .collect::<Result<Vec<_>>>()?;
     let reviewers = Some(parse_reviewers(value)?);
+    let reviewer_display = Some(parse_reviewer_display(value)?);
     let assignees = match value.get("assignees") {
         Some(_) => Some(
             bounded_connection_nodes(value, "assignees", MAX_SYNC_REVIEWERS)?
@@ -213,6 +300,7 @@ pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
         None => None,
     };
     let ci_status = parse_ci_status(value)?;
+    let (ci_success_count, ci_failure_count, ci_pending_count) = parse_ci_counts(value)?;
     let has_conflict = match value.get("mergeable") {
         Some(Value::String(state)) if state == "CONFLICTING" => Some(true),
         Some(Value::String(state)) if state == "MERGEABLE" => Some(false),
@@ -286,6 +374,37 @@ pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
         reviewers,
         facts,
         updated_at,
+        display: PullRequestDisplay {
+            draft: wire::optional_flag(value, "isDraft")?,
+            head_branch: wire::optional_text(value, "headRefName")?,
+            base_branch: wire::optional_text(value, "baseRefName")?,
+            ci_rollup: parse_ci_status(value)?,
+            ci_success_count,
+            ci_failure_count,
+            ci_pending_count,
+            reviewers: reviewer_display,
+            comment_count: optional_count(value, "totalCommentsCount")?,
+            additions,
+            deletions,
+            changed_file_count: optional_count(value, "changedFiles")?,
+            labels: Some(label_display),
+            description: match value.get("body") {
+                None | Some(Value::Null) => None,
+                Some(_) => Some(wire::bounded_prose(
+                    value
+                        .get("body")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| wire::rejected("body"))?,
+                    "body",
+                    MAX_SYNC_DESCRIPTION_BYTES,
+                )?),
+            },
+            stack_position: match value.get("stackEntry") {
+                Some(entry @ Value::Object(_)) => optional_count(entry, "position")?,
+                None | Some(Value::Null) => None,
+                Some(_) => return Err(wire::rejected("stackEntry")),
+            },
+        },
     })
 }
 

@@ -137,6 +137,8 @@ fn team_request(
             state,
         }]),
         facts: Default::default(),
+
+        display: Default::default(),
     }
 }
 

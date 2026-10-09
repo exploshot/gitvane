@@ -285,6 +285,7 @@ define_error_codes! {
     Error::ProviderVersionBelowMinimum { .. } => "provider_version_below_minimum", Refused,
     Error::ProviderRepositoryIdentityChanged { .. } => "provider_repository_identity_changed", Conflict,
     Error::Provider { .. } => PROVIDER_FAILURE_CODE, Transport,
+    Error::ProviderAccountMismatch { .. } => "provider_account_mismatch", Credential,
     Error::WorktreeOccupiedByAgent { .. } => "worktree_occupied_by_agent", Busy,
     Error::RepositoryLeaseHandoffRefused => "repository_lease_handoff_refused", Refused,
     Error::RepositoryScopeBusy => "repository_scope_busy", Busy,

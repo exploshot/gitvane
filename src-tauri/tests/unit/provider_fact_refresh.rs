@@ -216,6 +216,7 @@ async fn pending_pull_request(sql: &store::SqlStore) -> store::RecordId {
         review_decision: None,
         provider_updated_at: None,
         facts: store::PullRequestFacts::default(),
+        display: Default::default(),
     })
     .await
     .unwrap();

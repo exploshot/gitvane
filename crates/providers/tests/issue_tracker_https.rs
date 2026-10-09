@@ -31,7 +31,10 @@ use std::thread;
 use std::time::Duration;
 
 const MAX_RESPONSE_BYTES: usize = 262_144;
-const ISSUE_PREVIEW_FIELDS: &str = "idReadable,summary,description,created,updated,resolved,reporter(login,fullName),project(shortName,name,iconUrl),tags(name),customFields(name,projectCustomField(defaultValues(id)),value(id,isResolved,name,login,fullName,avatarUrl,color(background),minutes)),links(direction,linkType(sourceToTarget,targetToSource,directed),issues(idReadable,summary,resolved,customFields(name,value(name,color(background))))),subtasks(issues(idReadable,resolved)),commentsCount,comments(created,author(login,fullName))";
+const ISSUE_PREVIEW_FIELDS: &str = "idReadable,summary,description,created,updated,resolved,reporter(login,fullName),project(shortName,name,iconUrl),tags(name),customFields(name,projectCustomField(defaultValues(id)),value(id,isResolved,name,login,fullName,avatarUrl,color(background),minutes,presentation,text)),links(direction,linkType(sourceToTarget,targetToSource,directed),issues(idReadable,summary,resolved,customFields(name,value(name,color(background))))),subtasks(issues(idReadable,resolved)),commentsCount,comments(text,created,author(login,fullName))";
+const ISSUE_COMMENT_FIELDS: &str = "text,created,author(login,fullName)";
+const PAGINATED_COMMENT_COUNT: usize = 43;
+const ISSUE_COMMENT_PAGE_SIZE: usize = 42;
 
 const TOKEN: &str = "fixture-youtrack-token-never-live";
 const TEST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -421,6 +424,49 @@ async fn actual_client_sends_bound_bearer_query_and_parses_https_issue() {
     let requests = server.captured();
     assert_eq!(requests.len(), 1);
     assert_request(&requests[0], "/youtrack/api/issues/NGG-303", ISSUE_PREVIEW_FIELDS);
+}
+
+#[tokio::test]
+async fn issue_preview_fetches_all_paginated_comment_bodies() {
+    let rows = (0..PAGINATED_COMMENT_COUNT)
+        .map(|index| json!({"text":format!("Reply {index}"),"created":1_800_000_000_000_i64 + index as i64,"author":{"login":"reviewer"}}))
+        .collect::<Vec<_>>();
+    let mut payload = issue();
+    payload["commentsCount"] = json!(PAGINATED_COMMENT_COUNT);
+    payload["comments"] = json!([rows[0].clone()]);
+    let server = Server::new(vec![
+        Reply::json(200, payload),
+        Reply::json(200, json!(&rows[..ISSUE_COMMENT_PAGE_SIZE])),
+        Reply::json(200, json!(&rows[ISSUE_COMMENT_PAGE_SIZE..])),
+    ]);
+    let TrackerIssueOutcome::Found { issue } =
+        server.client(true).issue_preview("NGG-303").await.unwrap()
+    else {
+        panic!("issue detail unavailable");
+    };
+    let comments = issue.details.as_ref().unwrap().comments.as_ref().unwrap();
+    assert_eq!(comments.len(), PAGINATED_COMMENT_COUNT);
+    assert_eq!(comments[ISSUE_COMMENT_PAGE_SIZE].body, "Reply 42");
+    let requests = server.captured();
+    assert_eq!(requests.len(), 3);
+    for (index, (skip, top)) in
+        [(0, ISSUE_COMMENT_PAGE_SIZE), (ISSUE_COMMENT_PAGE_SIZE, 1)].into_iter().enumerate()
+    {
+        let line = requests[index + 1].lines().next().unwrap();
+        let target = line.strip_prefix("GET ").unwrap().strip_suffix(" HTTP/1.1").unwrap();
+        let url = reqwest::Url::parse(&format!("https://localhost{target}")).unwrap();
+        assert_eq!(url.path(), "/youtrack/api/issues/NGG-303/comments");
+        let query: Vec<_> = url.query_pairs().collect();
+        assert_eq!(query.len(), 3);
+        assert!(query.contains(&("fields".into(), ISSUE_COMMENT_FIELDS.into())));
+        assert!(query.contains(&("$top".into(), top.to_string().into())));
+        assert!(query.contains(&("$skip".into(), skip.to_string().into())));
+        assert!(
+            requests[index + 1]
+                .to_ascii_lowercase()
+                .contains(&format!("authorization: bearer {TOKEN}"))
+        );
+    }
 }
 
 #[tokio::test]

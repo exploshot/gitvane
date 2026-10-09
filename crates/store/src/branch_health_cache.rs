@@ -1,4 +1,4 @@
-use redb::{Database, ReadableTable, TableHandle};
+use redb::{Database, TableHandle};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;

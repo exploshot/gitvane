@@ -108,14 +108,20 @@ pub async fn list_stacks_for_repository_impl(
     store: &store::SqlStore,
     repo_path: String,
 ) -> Result<StackListing, IpcError> {
-    let identity = dispatch::run_repository_identity_operation(
+    let discovery_path = repo_path.clone();
+    let admitted = dispatch::run_repository_identity_operation(
         repo_path.clone(),
         GitOperationKind::Read,
-        move |identity_path| -> shared_errors::Result<PathBuf> { Ok(identity_path) },
+        move |identity_path| -> shared_errors::Result<(PathBuf, StackListing)> {
+            let identity = gitvane_core::stack_commands::path_to_utf8_owned(&identity_path)?;
+            let discovery =
+                gitvane_core::stack_commands::discover_stack_listing(&discovery_path, &identity)?;
+            Ok((identity_path, discovery))
+        },
     )
     .await;
-    let (identity, discovery_available) = match identity {
-        Ok(identity) => (identity, true),
+    let (identity, discovery) = match admitted {
+        Ok(admitted) => admitted,
         Err(error) if error.code == crate::error::IpcErrorCode::RepositoryPathUnavailable => {
             let path = match shared_types::endpoint::parse_repository_endpoint(&repo_path)
                 .map_err(IpcError::from)?
@@ -127,29 +133,22 @@ pub async fn list_stacks_for_repository_impl(
                 .granted_common_for_path(&path)
                 .map_err(IpcError::from)?
             {
-                Some(identity) => (identity, false),
+                Some(identity) => {
+                    (identity, gitvane_core::stack_commands::unavailable_stack_discovery())
+                }
                 None => return Err(error),
             }
         }
         Err(error) => return Err(error),
     };
-    if discovery_available {
-        gitvane_core::stack_commands::list_stacks_for_repository_impl(
-            &STACK_SERVICES,
-            store,
-            identity,
-        )
-        .await
-        .map_err(stack_read_error)
-    } else {
-        gitvane_core::stack_commands::list_stacks_for_unavailable_repository_impl(
-            &STACK_SERVICES,
-            store,
-            identity,
-        )
-        .await
-        .map_err(stack_read_error)
-    }
+    gitvane_core::stack_commands::list_stacks_from_discovery_impl(
+        &STACK_SERVICES,
+        store,
+        identity,
+        discovery,
+    )
+    .await
+    .map_err(stack_read_error)
 }
 
 pub async fn adopt_stack_candidate_impl(
@@ -178,16 +177,23 @@ async fn list_stacks_with_identity(
     repo_path: String,
     kind: GitOperationKind,
 ) -> Result<(PathBuf, StackListing), IpcError> {
-    let identity_path = dispatch::run_repository_identity_operation(
+    let discovery_path = repo_path.clone();
+    let (identity_path, discovery) = dispatch::run_repository_identity_operation(
         repo_path,
         kind,
-        move |identity_path| -> shared_errors::Result<PathBuf> { Ok(identity_path) },
+        move |identity_path| -> shared_errors::Result<(PathBuf, StackListing)> {
+            let identity = gitvane_core::stack_commands::path_to_utf8_owned(&identity_path)?;
+            let discovery =
+                gitvane_core::stack_commands::discover_stack_listing(&discovery_path, &identity)?;
+            Ok((identity_path, discovery))
+        },
     )
     .await?;
-    let stacks = gitvane_core::stack_commands::list_stacks_for_repository_impl(
+    let stacks = gitvane_core::stack_commands::list_stacks_from_discovery_impl(
         &STACK_SERVICES,
         store,
         identity_path.clone(),
+        discovery,
     )
     .await
     .map_err(stack_read_error)?;

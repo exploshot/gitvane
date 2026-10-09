@@ -630,6 +630,15 @@ fn current_base_opens_independently_and_removed_base_is_refused() {
     );
     base.revision = seeded_oid("bb").as_str().to_owned();
     let head = PreviewIdentity { revision: seeded_oid("aa").as_str().to_owned(), ..base.clone() };
+    let configuration = proposal();
+    put_proposal(&store, base.clone(), configuration.clone()).expect("base proposal");
+    store
+        .set_preview_authorization(base.clone(), authorization(&configuration))
+        .expect("base authorization");
+    put_proposal(&store, head.clone(), configuration.clone()).expect("head proposal");
+    store
+        .set_preview_authorization(head.clone(), authorization(&configuration))
+        .expect("head authorization");
     let base_session = store.begin_preview_session_for_pull_request(base.clone()).expect("base");
     let head_session = store.begin_preview_session_for_pull_request(head).expect("head");
     assert!(base_session.is_some());

@@ -1701,23 +1701,68 @@ pub async fn list_stacks_for_repository_impl(
     services: &StackServices,
     store: &store::SqlStore,
     identity_path: PathBuf,
+    discovery_path: String,
 ) -> shared_errors::Result<StackListing> {
-    list_stacks_with_discovery_impl(services, store, identity_path, true).await
+    let identity = path_to_utf8_owned(&identity_path)?;
+    let discovery =
+        tokio::task::spawn_blocking(move || discover_stack_listing(&discovery_path, &identity))
+            .await
+            .map_err(|error| Error::Ipc {
+                detail: format!("{STACK_DISCOVERY_TASK_FAILED}: {error}"),
+            })??;
+    list_stacks_from_discovery_impl(services, store, identity_path, discovery).await
 }
 
-pub async fn list_stacks_for_unavailable_repository_impl(
+pub fn unavailable_stack_discovery() -> StackListing {
+    StackListing {
+        stacks: Vec::new(),
+        candidates: Vec::new(),
+        rejected: Vec::new(),
+        discovery_state: StackDiscoveryState::RepositoryUnavailable,
+    }
+}
+
+pub fn discover_stack_listing(
+    discovery_path: &str,
+    repository_identity: &str,
+) -> shared_errors::Result<StackListing> {
+    let repository =
+        git_engine::StackRepository::open(discovery_path, git_engine::STACK_ANCESTRY_MAX_COMMITS);
+    let (discovery, discovery_state) = match repository {
+        Ok(repository) => (
+            repository.discover_local_stacks_auto(repository_identity)?,
+            StackDiscoveryState::Available,
+        ),
+        Err(_error) if std::fs::metadata(discovery_path).is_err() => (
+            git_engine::StackDiscovery { stacks: Vec::new(), rejected: Vec::new() },
+            StackDiscoveryState::RepositoryUnavailable,
+        ),
+        Err(error) => return Err(error),
+    };
+    let rejected = discovery
+        .rejected
+        .into_iter()
+        .map(|candidate| StackDiscoveryRejection {
+            branch_names: candidate.branch_names,
+            reason: candidate.reason.to_string(),
+        })
+        .collect();
+    let candidates = discovery
+        .stacks
+        .into_iter()
+        .map(|validated| StackDiscoveryCandidate {
+            stack: validated.stack().clone(),
+            overlapping_stack_ids: Vec::new(),
+        })
+        .collect();
+    Ok(StackListing { stacks: Vec::new(), candidates, rejected, discovery_state })
+}
+
+pub async fn list_stacks_from_discovery_impl(
     services: &StackServices,
     store: &store::SqlStore,
     identity_path: PathBuf,
-) -> shared_errors::Result<StackListing> {
-    list_stacks_with_discovery_impl(services, store, identity_path, false).await
-}
-
-async fn list_stacks_with_discovery_impl(
-    services: &StackServices,
-    store: &store::SqlStore,
-    identity_path: PathBuf,
-    discovery_available: bool,
+    discovery: StackListing,
 ) -> shared_errors::Result<StackListing> {
     let repository_identity = path_to_utf8_owned(&identity_path)?;
     let records = store.list_stacks_for_repository(repository_identity.clone()).await?;
@@ -1737,49 +1782,17 @@ async fn list_stacks_with_discovery_impl(
         };
         stacks.push(stack_with_import_to_dto(services, with_import)?);
     }
-    if !discovery_available {
-        return Ok(StackListing {
-            stacks,
-            candidates: Vec::new(),
-            rejected: Vec::new(),
-            discovery_state: StackDiscoveryState::RepositoryUnavailable,
-        });
-    }
-    let discovery_identity = repository_identity.clone();
-    let discovery = tokio::task::spawn_blocking(move || {
-        let repository = git_engine::StackRepository::open(
-            &discovery_identity,
-            git_engine::STACK_ANCESTRY_MAX_COMMITS,
-        );
-        match repository {
-            Ok(repository) => Ok((
-                repository.discover_local_stacks_auto(&discovery_identity)?,
-                StackDiscoveryState::Available,
-            )),
-            Err(_error) if std::fs::metadata(&discovery_identity).is_err() => Ok((
-                git_engine::StackDiscovery { stacks: Vec::new(), rejected: Vec::new() },
-                StackDiscoveryState::RepositoryUnavailable,
-            )),
-            Err(error) => Err(error),
-        }
-    })
-    .await
-    .map_err(|error| Error::Ipc { detail: format!("{STACK_DISCOVERY_TASK_FAILED}: {error}") })??;
-    let (discovery, discovery_state) = discovery;
-    let rejected = discovery
-        .rejected
-        .into_iter()
-        .map(|candidate| StackDiscoveryRejection {
-            branch_names: candidate.branch_names,
-            reason: candidate.reason.to_string(),
-        })
-        .collect();
     let candidates = discovery
-        .stacks
+        .candidates
         .into_iter()
-        .filter_map(|validated| discovery_candidate(validated.stack().clone(), &stacks))
+        .filter_map(|candidate| discovery_candidate(candidate.stack, &stacks))
         .collect();
-    Ok(StackListing { stacks, candidates, rejected, discovery_state })
+    Ok(StackListing {
+        stacks,
+        candidates,
+        rejected: discovery.rejected,
+        discovery_state: discovery.discovery_state,
+    })
 }
 
 fn discovery_candidate(stack: Stack, saved: &[Stack]) -> Option<StackDiscoveryCandidate> {

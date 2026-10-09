@@ -10,7 +10,7 @@ import {
 import { usePreviewStore } from '@/stores/preview'
 import type { PreviewBounds, PreviewNavigation } from '@/types/generated/bindings'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   tabId: string
   repositoryPath: string | null
   pullRequestId: string | null
@@ -21,7 +21,7 @@ const props = defineProps<{
   startAllowed?: boolean
   comparisonViewport?: 'desktop' | 'tablet' | 'mobile'
   browserVisible?: boolean
-}>()
+}>(), { browserVisible: true })
 const emit = defineEmits<{ close: []; resize: [width: number]; viewportChange: [viewport: 'desktop' | 'tablet' | 'mobile'] }>()
 const store = usePreviewStore()
 const state = computed(() => store.records[props.tabId] ?? null)
@@ -86,6 +86,8 @@ let panelClosing = false
 let dragX: number | null = null
 let dragWidth = 0
 
+function browserIsVisible(): boolean { return props.browserVisible }
+
 function surfaceBounds(): PreviewBounds | null {
   const rectangle = surface.value?.getBoundingClientRect()
   if (rectangle === undefined || !Number.isFinite(rectangle.left) || !Number.isFinite(rectangle.top)
@@ -98,13 +100,13 @@ function surfaceBounds(): PreviewBounds | null {
 }
 
 async function updateViewport(id: string): Promise<boolean> {
-  if (props.browserVisible === false) return false
+  if (!browserIsVisible()) return false
   const bounds = surfaceBounds()
   if (bounds === null) { waitingForBounds = true; browserUnavailable.value = true; return false }
   waitingForBounds = false
   try {
     await setPreviewViewport(id, bounds, webviewOwner)
-    if (props.browserVisible === false) {
+    if (!browserIsVisible()) {
       await setPreviewViewport(id, null, webviewOwner)
       return false
     }
@@ -126,7 +128,7 @@ async function updateViewport(id: string): Promise<boolean> {
 async function attachBrowser(id: string, epoch: number): Promise<void> {
   await nextTick()
   if (epoch !== browserEpoch || sessionId.value !== id || !await updateViewport(id)) return
-  if (epoch !== browserEpoch || sessionId.value !== id || props.browserVisible === false) return
+  if (epoch !== browserEpoch || sessionId.value !== id || !browserIsVisible()) return
   try {
     await openPreviewWebview(id, webviewOwner)
     if (epoch !== browserEpoch || sessionId.value !== id) {
@@ -134,7 +136,7 @@ async function attachBrowser(id: string, epoch: number): Promise<void> {
       return
     }
     attachedSessionId = id
-    if (props.browserVisible === false) await setPreviewViewport(id, null, webviewOwner)
+    if (!browserIsVisible()) await setPreviewViewport(id, null, webviewOwner)
     browserReady.value = true
     browserUnavailable.value = false
   } catch {
@@ -150,7 +152,7 @@ function scheduleViewport(): void {
   viewportTimer = setTimeout(() => {
     viewportTimer = undefined
     const id = attachedSessionId
-    if (props.browserVisible === false) return
+    if (!browserIsVisible()) return
     if (id !== null && sessionId.value === id) void updateViewport(id)
     else if (waitingForBounds && sessionId.value !== null) void attachBrowser(sessionId.value, browserEpoch)
   }, PREVIEW_VIEWPORT_THROTTLE_MS)
@@ -169,7 +171,7 @@ watch(sessionId, (id) => {
   if (previous !== null) void closePreviewWebview(previous, webviewOwner).catch(() => {
     if (sessionId.value === previous) browserUnavailable.value = true
   })
-  if (id !== null && props.browserVisible !== false) void attachBrowser(id, browserEpoch)
+  if (id !== null && browserIsVisible()) void attachBrowser(id, browserEpoch)
 }, { immediate: true })
 
 watch(viewport, scheduleViewport)

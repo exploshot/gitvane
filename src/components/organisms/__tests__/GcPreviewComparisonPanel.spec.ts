@@ -13,6 +13,13 @@ const api = vi.hoisted(() => ({ savePreviewProposal: vi.fn(), authorizePreviewCo
 const routes = vi.hoisted(() => ({ before: vi.fn(), after: vi.fn() }))
 vi.mock('@/stores/preview', () => ({ usePreviewStore: () => store }))
 vi.mock('@/api/preview', () => api)
+vi.mock('@/components/atoms/GcModal.vue', async () => {
+  const { defineComponent, h } = await import('vue')
+  return { default: defineComponent({
+    props: ['open'],
+    setup(props, { slots }) { return () => props.open ? h('div', slots.default?.()) : null },
+  }) }
+})
 vi.mock('@/components/organisms/GcPreviewPanel.vue', async () => {
   const { defineComponent, h } = await import('vue')
   return { default: defineComponent({

@@ -611,6 +611,9 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
           <p v-if="state.loadState === 'error'" role="alert" data-stack-load-error class="text-gc-13 text-red">
             {{ errorMessage(state.loadError) ?? STACK_COPY.loadFailed }}
           </p>
+          <p v-if="state.loadState === 'error' && restoredNotice !== null" role="status" data-stack-undo-restored class="text-gc-12 text-tx2">
+            {{ restoredNotice }}
+          </p>
           <div v-if="state.loadState === 'ready' && state.discoveryRejected.length > 0" role="status" data-stack-discovery-rejected>
             <p>{{ STACK_COPY.discoveryRejected }}</p>
             <ul><li v-for="(candidate, index) in state.discoveryRejected" :key="index">

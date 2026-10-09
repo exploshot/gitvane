@@ -913,6 +913,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     }
     return stack as Stack
   },
+  adopt_stack_candidate: unavailableQaCommand,
   preview_stack_submission: stackSubmissionPreview,
   confirm_stack_submission: stackSubmissionReceipt,
   recover_uncertain_stack_submission: recoveredStackSubmission,
@@ -1262,6 +1263,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   scan_dependencies_online: (args): DependencyInsightReport => dependencyInsightReport(args),
   save_preview_proposal: unavailableQaCommand,
   authorize_preview_configuration: unavailableQaCommand,
+  revoke_preview_authorization: unavailableQaCommand,
   get_preview_configuration: () => ({ kind: 'unavailable', value: 'repository' }),
   resolve_preview_identity: () => ({ kind: 'unavailable', value: 'repository' }),
   start_preview: () => ({ kind: 'unavailable', value: 'repository' }),

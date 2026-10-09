@@ -704,9 +704,15 @@ async fn open_store() -> Result<Arc<store::SqlStore>, Failure> {
 
 async fn list(local: &Local) -> Result<Output, Failure> {
     let identity = identity_path(local)?;
+    let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
-    let listing =
-        stack_commands::list_stacks_for_repository_impl(&STACK_SERVICES, &store, identity).await?;
+    let listing = stack_commands::list_stacks_for_repository_impl(
+        &STACK_SERVICES,
+        &store,
+        identity,
+        repo_path,
+    )
+    .await?;
     let mut text = views::stack::list(&listing.stacks);
     if !listing.candidates.is_empty() {
         text.push_str(&views::stack::list_candidates(&listing.candidates));

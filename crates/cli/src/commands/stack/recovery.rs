@@ -306,9 +306,13 @@ pub async fn overlaps(local: &Local) -> Result<Output, Failure> {
     let path = repo_path_string(local)?;
     let identity_path = identity_path(local)?;
     let store = open_store().await?;
-    let listing =
-        stack_commands::list_stacks_for_repository_impl(&STACK_SERVICES, &store, identity_path)
-            .await?;
+    let listing = stack_commands::list_stacks_for_repository_impl(
+        &STACK_SERVICES,
+        &store,
+        identity_path,
+        path.clone(),
+    )
+    .await?;
     let report = blocking(move || {
         let worktrees = git_engine::list_worktrees(&path)?;
         workspace_runtime::overlap::OverlapIndex::default().assess_overlaps(

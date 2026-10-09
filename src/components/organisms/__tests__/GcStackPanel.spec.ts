@@ -306,7 +306,7 @@ it('shows rejected local candidates alongside a valid saved stack', async () => 
 
   expect(wrapper.find('[data-stack-discovery-rejected]').exists()).toBe(true)
   expect(wrapper.get('[data-stack-discovery-rejected]').text()).toContain('huge/a')
-  expect(wrapper.text()).toContain(stack.id)
+  expect(wrapper.get('[data-stack-summary]').text()).toContain(stack.trunkBranch)
 })
 
 it('shows typed repository discovery unavailability while keeping saved stacks visible', async () => {
@@ -357,7 +357,9 @@ it('names a saved stack overlap and adopts the candidate into it', async () => {
 })
 
 it('shows only the typed load error when the repository becomes unavailable', async () => {
-  mockCommands.listStacksForRepository.mockResolvedValue(err('repository unavailable'))
+  mockCommands.listStacksForRepository.mockResolvedValue({
+    status: 'error', error: { code: 'ipc', message: 'repository unavailable' },
+  })
   const { wrapper } = panel()
   await flushPromises()
 
@@ -1731,7 +1733,7 @@ describe('GcStackPanel', () => {
     const reparented = stackEdge(probe.edge.childBranch, probe.upstreamBranch, probe.edge.forkOid)
     const persisted = { ...stack, edges: stack.edges.map((edge) => edge === probe.edge ? reparented : edge) }
     expect(stackUpstreamMergeProbes(persisted, tips)).toHaveLength(0)
-    mockCommands.listStacksForRepository.mockResolvedValueOnce(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValueOnce(listing([stack]))
     mockCommands.listStacksForRepository.mockResolvedValue(listing([persisted]))
     mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
     mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(ok(persisted))

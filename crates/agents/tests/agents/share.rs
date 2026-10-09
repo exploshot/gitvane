@@ -2,13 +2,17 @@ use agents::RepositoryLeaseFence;
 use agents::microvm::share::{MAX_ANCHORED_FILE_BYTES, WorktreeShare};
 use git_engine::AgentWorktreeIdentity;
 use git2::{Repository, Signature};
+use rustix::fs::{Mode, OFlags, open, openat};
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::{AgentRunId, WorktreeId};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::{self, File, FileTimes};
+use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
 
@@ -24,6 +28,24 @@ const INITIAL_COMMIT: &str = "initial";
 const EXECUTABLE_MODE: u32 = 0o755;
 const FILE_BYTES: &[u8] = b"\xff\x80\r\nlast";
 const MOUNT_DIRECTORY: &str = "mounted-directory";
+const DIRECTORY_FLAGS: OFlags =
+    OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
+const FILE_FLAGS: OFlags =
+    OFlags::RDONLY.union(OFlags::NOFOLLOW).union(OFlags::NONBLOCK).union(OFlags::CLOEXEC);
+const COPY_BUFFER_BYTES: usize = 1024 * 1024;
+const TRANSFER_REPORT_PREFIX: &str = "NGG_MICROVM_TRANSFER";
+const GIT_MODE_TYPE_MASK: u32 = 0o170000;
+const GIT_REGULAR_FILE_TYPE: u32 = 0o100000;
+
+struct TransferManifest {
+    files: BTreeMap<PathBuf, FileEvidence>,
+    bytes: u64,
+}
+
+struct FileEvidence {
+    bytes: u64,
+    digest: [u8; 32],
+}
 
 struct Fixture {
     _root: TempDir,
@@ -283,7 +305,9 @@ fn live_guest_share_transfer_times_real_repository_fixture() {
     let fixture = Fixture::new();
     live_guest::install_fixture(&fixture.identity.canonical_path);
     let destination = fixture.identity.canonical_path.join("real-repository-fixture");
-    let (files, bytes) = copy_repository_files(&source, &destination);
+    let manifest = copy_repository_files(&source, &destination);
+    let files = manifest.files.len();
+    let bytes = manifest.bytes;
     assert!(files > 0);
     assert!(bytes > 0);
     let root = live_guest::external_scratch_root();
@@ -294,30 +318,169 @@ fn live_guest_share_transfer_times_real_repository_fixture() {
     );
     let output = guest.command("transfer");
     let report = String::from_utf8(output).expect("throughput report");
-    assert!(report.contains(&format!("files={files} bytes={bytes} elapsed_ns=")));
-    println!("repository={} {report}", source.display());
+    let expected = format!("files={files} bytes={bytes} elapsed_ns=");
+    let elapsed_ns = report
+        .trim()
+        .strip_prefix(&expected)
+        .expect("matching throughput report")
+        .parse::<u64>()
+        .expect("elapsed nanoseconds");
+    assert!(elapsed_ns > 0);
+    verify_transfer_output(&fixture.identity.canonical_path.join("transfer-output"), &manifest)
+        .expect("guest output matches repository fixture");
+    println!("\n{TRANSFER_REPORT_PREFIX} files={files} bytes={bytes} elapsed_ns={elapsed_ns}");
     let scratch = guest.stop();
     assert!(!scratch.exists());
 }
 
-fn copy_repository_files(source: &Path, destination: &Path) -> (usize, u64) {
+#[test]
+fn repository_fixture_rejects_symlinked_index_parent() {
+    let fixture = Fixture::new();
+    let nested = fixture.checkout.join("nested");
+    fs::create_dir(&nested).expect("tracked directory");
+    fs::write(nested.join("payload"), b"tracked").expect("tracked bytes");
+    let repository = Repository::open(&fixture.checkout).expect("repository");
+    let mut index = repository.index().expect("index");
+    index.add_path(Path::new("nested/payload")).expect("stage tracked file");
+    index.write().expect("write index");
+    let outside = fixture.checkout.parent().expect("fixture root").join("outside");
+    fs::create_dir(&outside).expect("outside directory");
+    let secret = b"outside secret";
+    fs::write(outside.join("payload"), secret).expect("outside file");
+    fs::rename(&nested, fixture.checkout.join("saved-nested")).expect("move tracked directory");
+    symlink(&outside, &nested).expect("replace tracked directory");
+    let destination = fixture.identity.canonical_path.join("fixture-copy");
+    let result =
+        std::panic::catch_unwind(|| copy_repository_files(&fixture.checkout, &destination));
+    assert!(result.is_err());
+    assert_ne!(fs::read(destination.join("nested/payload")).ok(), Some(secret.to_vec()));
+}
+
+#[test]
+fn repository_fixture_rejects_symlinked_index_file() {
+    let fixture = Fixture::new();
+    let outside = fixture.checkout.parent().expect("fixture root").join("outside-file");
+    fs::write(&outside, b"outside secret").expect("outside file");
+    fs::remove_file(fixture.checkout.join(INITIAL_FILE)).expect("remove tracked file");
+    symlink(&outside, fixture.checkout.join(INITIAL_FILE)).expect("replace tracked file");
+    let destination = fixture.identity.canonical_path.join("fixture-copy");
+    let result =
+        std::panic::catch_unwind(|| copy_repository_files(&fixture.checkout, &destination));
+    assert!(result.is_err());
+    assert!(!destination.join(INITIAL_FILE).exists());
+}
+
+#[test]
+fn transfer_output_verification_rejects_corruption_and_omission() {
+    let fixture = Fixture::new();
+    let destination = fixture.identity.canonical_path.join("fixture-copy");
+    let manifest = copy_repository_files(&fixture.checkout, &destination);
+    assert!(!manifest.files.is_empty());
+    let output = fixture.identity.canonical_path.join("transfer-output");
+    fs::create_dir(&output).expect("output directory");
+    fs::copy(destination.join(INITIAL_FILE), output.join(INITIAL_FILE)).expect("guest copy");
+    verify_transfer_output(&output, &manifest).expect("matching output");
+    fs::write(output.join(INITIAL_FILE), b"corrupt\n").expect("corrupt output");
+    assert!(verify_transfer_output(&output, &manifest).is_err());
+    fs::remove_file(output.join(INITIAL_FILE)).expect("omit output");
+    assert!(verify_transfer_output(&output, &manifest).is_err());
+    symlink(destination.join(INITIAL_FILE), output.join(INITIAL_FILE)).expect("link output");
+    assert!(verify_transfer_output(&output, &manifest).is_err());
+}
+
+fn copy_repository_files(source: &Path, destination: &Path) -> TransferManifest {
     let repository = Repository::open(source).expect("real repository");
     let index = repository.index().expect("real repository index");
     assert!(index.len() > 0);
-    let mut files = 0;
+    let directory =
+        File::from(open(source, DIRECTORY_FLAGS, Mode::empty()).expect("repository directory"));
+    let mut files = BTreeMap::new();
     let mut bytes = 0;
     for entry in index.iter() {
+        if entry.mode & GIT_MODE_TYPE_MASK != GIT_REGULAR_FILE_TYPE {
+            continue;
+        }
         let relative = Path::new(OsStr::from_bytes(&entry.path));
-        let path = source.join(relative);
-        let metadata = fs::symlink_metadata(&path).expect("tracked file metadata");
-        if metadata.is_file() {
-            let output = destination.join(relative);
-            fs::create_dir_all(output.parent().expect("tracked file parent"))
-                .expect("fixture directory");
-            fs::copy(path, output).expect("fixture file");
-            files += 1;
-            bytes += metadata.len();
+        let mut input = open_anchored_file(&directory, relative).expect("regular tracked file");
+        let output = destination.join(relative);
+        fs::create_dir_all(output.parent().expect("tracked file parent"))
+            .expect("fixture directory");
+        let mut output = File::create(output).expect("fixture file");
+        let evidence = copy_with_evidence(&mut input, &mut output).expect("fixture bytes");
+        bytes += evidence.bytes;
+        assert!(files.insert(relative.to_path_buf(), evidence).is_none());
+    }
+    assert!(!files.is_empty());
+    TransferManifest { files, bytes }
+}
+
+fn open_anchored_file(directory: &File, relative: &Path) -> io::Result<File> {
+    let mut components = relative.components().peekable();
+    if relative.is_absolute() || components.peek().is_none() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid relative path"));
+    }
+    let mut parent = directory.try_clone()?;
+    while let Some(component) = components.next() {
+        let Component::Normal(name) = component else {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid relative path"));
+        };
+        if components.peek().is_some() {
+            parent = File::from(openat(&parent, name, DIRECTORY_FLAGS, Mode::empty())?);
+        } else {
+            let file = File::from(openat(&parent, name, FILE_FLAGS, Mode::empty())?);
+            if !file.metadata()?.is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "tracked file is not regular",
+                ));
+            }
+            return Ok(file);
         }
     }
-    (files, bytes)
+    Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid relative path"))
+}
+
+fn copy_with_evidence(input: &mut File, output: &mut File) -> io::Result<FileEvidence> {
+    let mut digest = Sha256::new();
+    let mut bytes = 0;
+    let mut buffer = [0; COPY_BUFFER_BYTES];
+    loop {
+        let count = input.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        output.write_all(&buffer[..count])?;
+        digest.update(&buffer[..count]);
+        bytes += count as u64;
+    }
+    Ok(FileEvidence { bytes, digest: digest.finalize().into() })
+}
+
+fn verify_transfer_output(root: &Path, manifest: &TransferManifest) -> io::Result<()> {
+    if manifest.files.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "empty transfer manifest"));
+    }
+    let directory = File::from(open(root, DIRECTORY_FLAGS, Mode::empty())?);
+    let mut verified = 0;
+    for (relative, expected) in &manifest.files {
+        let mut file = open_anchored_file(&directory, relative)?;
+        let mut digest = Sha256::new();
+        let mut bytes = 0;
+        let mut buffer = [0; COPY_BUFFER_BYTES];
+        loop {
+            let count = file.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            digest.update(&buffer[..count]);
+            bytes += count as u64;
+        }
+        let actual_digest: [u8; 32] = digest.finalize().into();
+        if bytes != expected.bytes || actual_digest != expected.digest {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "guest output differs"));
+        }
+        verified += 1;
+    }
+    assert!(verified > 0);
+    Ok(())
 }

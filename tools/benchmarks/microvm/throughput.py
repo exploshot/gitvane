@@ -7,7 +7,7 @@ import sys
 
 
 TEST_NAME = "live_guest_share_transfer_times_real_repository_fixture"
-REPORT = re.compile(r"files=(\d+) bytes=(\d+) elapsed_ns=(\d+)")
+REPORT = re.compile(r"NGG_MICROVM_TRANSFER files=(\d+) bytes=(\d+) elapsed_ns=(\d+)")
 NANOSECONDS_PER_SECOND = 1_000_000_000
 BYTES_PER_MEBIBYTE = 1024 * 1024
 
@@ -28,10 +28,11 @@ def main():
         text=True,
         env=environment,
     )
-    match = REPORT.search(completed.stdout)
-    if match is None:
+    matches = [match for line in completed.stdout.splitlines()
+               if (match := REPORT.fullmatch(line)) is not None]
+    if len(matches) != 1:
         raise SystemExit(completed.stdout + completed.stderr)
-    files, byte_count, elapsed_ns = map(int, match.groups())
+    files, byte_count, elapsed_ns = map(int, matches[0].groups())
     if files <= 0 or byte_count <= 0 or elapsed_ns <= 0:
         raise SystemExit("empty or untimed transfer")
     result = {

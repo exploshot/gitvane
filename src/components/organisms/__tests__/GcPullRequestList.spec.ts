@@ -97,6 +97,31 @@ describe('GcPullRequestList', () => {
     expect(navigateSpy).toHaveBeenCalledWith({ view: 'review', surface: shell.repositorySurface })
   })
 
+  it('moves the preview with ArrowDown and ArrowUp', async () => {
+    const { wrapper, store } = mountList()
+    store.$patch({
+      repository,
+      items: [pr({ id: 'pr-2', number: 2, title: 'Second review' }), pr({ id: 'pr-1', number: 1, title: 'First review' })],
+      loadState: 'ready',
+    })
+    await wrapper.vm.$nextTick()
+
+    const rows = wrapper.findAll('[data-pr-id]')
+    expect(rows.length).toBe(2)
+    expect(wrapper.find('[data-ui="pull-request-preview"]').exists()).toBe(false)
+    const scroll = wrapper.get('[data-ui="pull-request-scroll"]')
+
+    await scroll.trigger('keydown', { key: 'ArrowDown' })
+    expect(store.selectedIndex).toBe(1)
+    expect(wrapper.get('[data-ui="pull-request-preview"]').text()).toContain('First review')
+    expect(wrapper.get('[data-pr-id="pr-1"]').attributes('aria-selected')).toBe('true')
+
+    await scroll.trigger('keydown', { key: 'ArrowUp' })
+    expect(store.selectedIndex).toBe(0)
+    expect(wrapper.get('[data-ui="pull-request-preview"]').text()).toContain('Second review')
+    expect(wrapper.get('[data-pr-id="pr-2"]').attributes('aria-selected')).toBe('true')
+  })
+
   type EmptyStateRow = [kind: PrEmptyStateKind, patch: Partial<PullRequestDashboardState>, expectedText: string]
 
   const emptyStateCases: EmptyStateRow[] = [

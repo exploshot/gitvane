@@ -190,6 +190,37 @@ describe('Vue preview adapter', () => {
     expect(messages(sent, 'unmounted')).toHaveLength(1)
   })
 
+  it('keeps supported root mappings when another Vue app is unsupported', () => {
+    vi.useFakeTimers()
+    const { sent, hook, Element } = fixture()
+    const firstApp = {}
+    const unsupportedApp = {}
+    const secondApp = {}
+    const instance = (uid: number) => ({
+      uid, type: { __file: '/scratch/src/Card.vue' }, subTree: { el: new Element() },
+    })
+
+    hook.emit('app:init', firstApp, '3.4.0')
+    hook.emit('component:added', firstApp, 1, undefined, instance(1))
+    hook.emit('app:init', unsupportedApp, '3.3.0')
+    hook.emit('component:added', unsupportedApp, 2, undefined, instance(2))
+    hook.emit('app:init', secondApp, '3.4.0')
+    hook.emit('component:added', secondApp, 1, undefined, instance(1))
+    hook.emit('component:updated', firstApp, 1, undefined, instance(1))
+
+    expect(sent.length).toBeGreaterThan(0)
+    const handshakes = messages(sent, 'handshake')
+    const mounts = messages(sent, 'mounted')
+    const reused = messages(sent, 'reused')
+    expect(handshakes.length).toBeGreaterThan(0)
+    expect(mounts.length).toBeGreaterThan(0)
+    expect(reused.length).toBeGreaterThan(0)
+    expect(handshakes).toHaveLength(1)
+    expect(handshakes[0]).toMatchObject({ value: { buildMode: 'developmentClient' } })
+    expect(mounts.map(message => message.value.instanceId)).toEqual(['vue-1:1', 'vue-2:1'])
+    expect(reused.map(message => message.value.instanceId)).toEqual(['vue-1:1'])
+  })
+
   it('reports unsupported when a client app has no SFC source metadata', () => {
     vi.useFakeTimers()
     const { sent, hook, Element } = fixture()

@@ -86,7 +86,7 @@ function installVuePreviewAdapter(window, config) {
         window.clearTimeout(metadataTimer)
         metadataTimer = null
       }
-      sendHandshake(false, false)
+      markUnsupported()
       return
     }
     appRoot(app)

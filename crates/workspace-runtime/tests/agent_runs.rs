@@ -1648,6 +1648,33 @@ fn request(path: &std::path::Path) -> AgentRunRequest {
     .expect("valid run request")
 }
 
+#[tokio::test]
+async fn admitted_run_origin_survives_get_and_list() {
+    const DISPLAY_NAME: &str = "Ada Reviewer";
+    const PROVIDER: &str = "OpenAI";
+    const TICKET_REF: &str = "NGG-1729";
+    const LIST_LIMIT: u32 = 10;
+    let fixture = fixture().await;
+    let request = request(&fixture.path)
+        .with_origin(
+            Some(DISPLAY_NAME.to_owned()),
+            Some(PROVIDER.to_owned()),
+            Some(TICKET_REF.to_owned()),
+        )
+        .expect("run origin");
+    let admitted = fixture.services.admit_queued_for_test(request).await.expect("admit run");
+    assert_eq!(admitted.display_name.as_deref(), Some(DISPLAY_NAME));
+    assert_eq!(admitted.provider.as_deref(), Some(PROVIDER));
+    assert_eq!(admitted.ticket_ref.as_deref(), Some(TICKET_REF));
+    let read = fixture.services.get(admitted.run_id).await.expect("get run");
+    assert_eq!(read, admitted);
+    let path = fixture.path.to_str().expect("repository path").to_owned();
+    let page = fixture.services.list(path, None, LIST_LIMIT).await.expect("list runs");
+    assert!(page.rows.iter().any(|run| run.run_id == admitted.run_id));
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0], admitted);
+}
+
 fn hold_run_lease(fixture: &Fixture, run_id: AgentRunId) -> RepositoryLocalLeasePermit {
     let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
     let path = agent_worktree_path(fixture.path.to_str().expect("repository path"), run_id)
@@ -5487,6 +5514,58 @@ async fn retry_with_same_admission_id_returns_existing_run() {
         fixture.services.admit_queued_for_test(changed).await,
         Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
     ));
+}
+
+#[tokio::test]
+async fn retry_with_same_admission_id_rejects_conflicting_origin() {
+    const DISPLAY_NAME: &str = "Ada Reviewer";
+    const PROVIDER: &str = "OpenAI";
+    const TICKET_REF: &str = "NGG-1729";
+    const OTHER_DISPLAY_NAME: &str = "Bea Reviewer";
+    const OTHER_PROVIDER: &str = "Other Provider";
+    const OTHER_TICKET_REF: &str = "NGG-1730";
+    let fixture = fixture().await;
+    let request = request(&fixture.path)
+        .with_origin(
+            Some(DISPLAY_NAME.to_owned()),
+            Some(PROVIDER.to_owned()),
+            Some(TICKET_REF.to_owned()),
+        )
+        .expect("run origin");
+    let admitted =
+        fixture.services.admit_queued_for_test(request.clone()).await.expect("first admission");
+    let retry =
+        fixture.services.admit_queued_for_test(request.clone()).await.expect("matching retry");
+    assert_eq!(retry, admitted);
+
+    let mut renamed = request.clone();
+    renamed.display_name = Some(OTHER_DISPLAY_NAME.to_owned());
+    assert!(matches!(
+        fixture.services.admit_queued_for_test(renamed).await,
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    let mut reprovided = request.clone();
+    reprovided.provider = Some(OTHER_PROVIDER.to_owned());
+    assert!(matches!(
+        fixture.services.admit_queued_for_test(reprovided).await,
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    let mut reticketed = request;
+    reticketed.ticket_ref = Some(OTHER_TICKET_REF.to_owned());
+    assert!(matches!(
+        fixture.services.admit_queued_for_test(reticketed).await,
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+
+    let stored = fixture.services.get(admitted.run_id).await.expect("stored run");
+    assert_eq!(stored, admitted);
+    let rows = fixture
+        .services
+        .list(fixture.path.to_str().expect("UTF-8 path").to_owned(), None, PAGE_LIMIT)
+        .await
+        .expect("runs");
+    assert_eq!(rows.rows().len(), 1);
+    assert_eq!(rows.rows()[0], admitted);
 }
 
 #[tokio::test]

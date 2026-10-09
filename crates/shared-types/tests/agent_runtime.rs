@@ -10,6 +10,63 @@ use shared_types::{
 const RUN_HEX: &str = "0123456789abcdef0123456789abcdef";
 const WORKTREE_HEX: &str = "fedcba9876543210fedcba9876543210";
 const LIMIT_ATTEMPTS: u64 = 3;
+const DISPLAY_NAME: &str = "Ada Reviewer";
+const PROVIDER: &str = "OpenAI";
+const TICKET_REF: &str = "NGG-1729";
+
+#[test]
+fn run_origin_metadata_serializes_and_validates() {
+    let request = AgentRunRequest::new(
+        run_id(),
+        "/repo".to_owned(),
+        RunKind::LocalTask,
+        "task-internal".to_owned(),
+        IsolationClass::DirectProcess,
+        AgentRunInput::new(BoundedText::new("Review".to_owned()).unwrap(), vec![]).unwrap(),
+    )
+    .unwrap()
+    .with_origin(
+        Some(DISPLAY_NAME.to_owned()),
+        Some(PROVIDER.to_owned()),
+        Some(TICKET_REF.to_owned()),
+    )
+    .unwrap();
+    let request_json = serde_json::to_value(&request).unwrap();
+    assert_eq!(request_json["displayName"], json!(DISPLAY_NAME));
+    assert_eq!(request_json["provider"], json!(PROVIDER));
+    assert_eq!(request_json["ticketRef"], json!(TICKET_REF));
+    assert_eq!(serde_json::from_value::<AgentRunRequest>(request_json.clone()).unwrap(), request);
+
+    let mut row = run();
+    row.display_name = request.display_name.clone();
+    row.provider = request.provider.clone();
+    row.ticket_ref = request.ticket_ref.clone();
+    let row_json = serde_json::to_value(&row).unwrap();
+    assert_eq!(row_json["displayName"], json!(DISPLAY_NAME));
+    assert_eq!(row_json["provider"], json!(PROVIDER));
+    assert_eq!(row_json["ticketRef"], json!(TICKET_REF));
+    assert_eq!(serde_json::from_value::<AgentRun>(row_json.clone()).unwrap(), row);
+
+    let mut without_ticket = row_json.clone();
+    without_ticket["ticketRef"] = Value::Null;
+    assert_eq!(serde_json::from_value::<AgentRun>(without_ticket).unwrap().ticket_ref, None);
+    let invalid_fields = [
+        ("displayName", json!(" ")),
+        ("provider", json!("bad\nprovider")),
+        ("ticketRef", json!("x".repeat(4_097))),
+    ];
+    let field_population =
+        invalid_fields.iter().filter(|(field, _)| row_json.get(*field).is_some()).count();
+    assert!(field_population > 0);
+    for (field, value) in invalid_fields {
+        let mut invalid_request = request_json.clone();
+        invalid_request[field] = value.clone();
+        assert!(serde_json::from_value::<AgentRunRequest>(invalid_request).is_err());
+        let mut invalid_run = row_json.clone();
+        invalid_run[field] = value;
+        assert!(serde_json::from_value::<AgentRun>(invalid_run).is_err());
+    }
+}
 
 fn run_id() -> AgentRunId {
     AgentRunId::try_from(RUN_HEX.to_owned()).unwrap()
@@ -24,6 +81,9 @@ fn run() -> AgentRun {
         run_id: run_id(),
         run_group_id: RunGroupId::new("group-1".to_owned()).unwrap(),
         repository_id: "directory:1:2".to_owned(),
+        display_name: None,
+        provider: None,
+        ticket_ref: None,
         worktree_id: Some(worktree_id()),
         worktree_path: Some("/repo/.gitvane/run".to_owned()),
         kind: RunKind::Reviewer,

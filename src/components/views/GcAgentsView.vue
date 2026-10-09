@@ -16,6 +16,7 @@ import {
   AGENT_AUTHOR_TASK_PREFIX, AGENT_CONSOLE_TABS, AGENT_DATE_KEY_LENGTH, AGENT_DETAIL_TABS, AGENT_RAIL_GROUPS, AGENT_RUN_COPY,
   AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_MAX_ARTIFACT_BYTES, AGENT_LOG_ARTIFACT_KIND,
   AGENT_RUN_OUTPUT_ARTIFACT_KIND_PREFIX,
+  AGENT_RUN_SHORT_ID_LENGTH,
   AGENT_WORKSPACE_COPY, AGENT_WORKSPACE_SURFACES,
   AGENT_WORKBENCH_COPY, AGENT_MAP_NODE_GAP, AGENT_MAP_ZOOM_MAX, agentRunGroup,
   AGENT_MAP_ZOOM_MIN, AGENT_MAP_ZOOM_STEP, AGENT_METRICS_DAY_LIMIT,
@@ -99,7 +100,8 @@ const runList = computed(() => agentRuns.phase === 'ready'
 const matchingRuns = computed(() => {
   const query = runQuery.value.trim().toLocaleLowerCase()
   return query.length === 0 ? runList.value : runList.value.filter(run =>
-    [run.runId, run.kind, run.state, run.worktreePath].some(value => value?.toLocaleLowerCase().includes(query)))
+    [runTitle(run), run.runId, run.kind, run.state, run.worktreePath, run.provider, run.ticketRef]
+      .some(value => value?.toLocaleLowerCase().includes(query)))
 })
 const runningCount = computed(() => agentRuns.groupedRuns.running.length)
 const queuedCount = computed(() => agentRuns.groupedRuns.queued.length)
@@ -282,7 +284,8 @@ function moveMap(event: PointerEvent): void {
 function stopMapDrag(): void { mapDrag = null }
 
 function runTitle(run: AgentRun): string {
-  return `${AGENT_WORKBENCH_COPY.runKinds[run.kind]} · ${run.runId.slice(0, AGENT_MAP_NODE_GAP.shortId)}`
+  return run.displayName ?? AGENT_WORKBENCH_COPY.runTitle(
+    AGENT_WORKBENCH_COPY.runKinds[run.kind], run.runId.slice(0, AGENT_RUN_SHORT_ID_LENGTH))
 }
 
 function runGroup(run: AgentRun): string {
@@ -349,6 +352,9 @@ async function startAuthor(): Promise<void> {
       repositoryPath: path,
       kind: 'author',
       taskRef: `${AGENT_AUTHOR_TASK_PREFIX}${branch.targetSha}:${title}`,
+      displayName: null,
+      provider: null,
+      ticketRef: null,
       requiredIsolation: 'microVm',
       input: { instructions: task, contextRefs: [], providerModel: null, accountPin: null },
     })
@@ -719,7 +725,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                       {{ AGENT_WORKBENCH_COPY.provider }}
                     </small>
                     <strong>
-                      {{ AGENT_WORKBENCH_COPY.unknown }}
+                      {{ selectedRun.provider ?? AGENT_WORKBENCH_COPY.unknown }}
                     </strong>
                   </div>
                   <div>
@@ -749,7 +755,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 </div>
                 <div class="agents-detail-actions">
                   <span class="agents-ticket">
-                    {{ AGENT_WORKBENCH_COPY.ticketUnavailable }}
+                    {{ selectedRun?.ticketRef ?? AGENT_WORKBENCH_COPY.ticketUnavailable }}
                   </span>
                   <GcButton
                     size="row"
@@ -1128,6 +1134,12 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                   <span>
                     {{ entry.run.runId }}
                   </span>
+                  <span>
+                    {{ AGENT_WORKBENCH_COPY.provider }}: {{ entry.run.provider ?? AGENT_WORKBENCH_COPY.unknown }}
+                  </span>
+                  <span>
+                    {{ AGENT_WORKBENCH_COPY.ticket }}: {{ entry.run.ticketRef ?? AGENT_WORKBENCH_COPY.unknown }}
+                  </span>
                 </button>
               </div>
             </div>
@@ -1148,6 +1160,8 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 <p>
                   {{ selectedRun.runId }}
                 </p>
+                <p>{{ AGENT_WORKBENCH_COPY.provider }}: {{ selectedRun.provider ?? AGENT_WORKBENCH_COPY.unknown }}</p>
+                <p>{{ AGENT_WORKBENCH_COPY.ticket }}: {{ selectedRun.ticketRef ?? AGENT_WORKBENCH_COPY.unknown }}</p>
                 <p>
                   {{ selectedRun.worktreePath === null ? AGENT_WORKSPACE_COPY.noWorktree : visibleRepositoryText(selectedRun.worktreePath) }}
                 </p>
@@ -1705,6 +1719,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
 .agents-map-wires { position: absolute; inset: 0; fill: none; stroke: var(--gc-bd); stroke-width: var(--gc-size-2); }
 .agents-map-node { position: absolute; display: grid; gap: var(--gc-size-4); width: var(--gc-size-260); padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); text-align: left; pointer-events: auto; }
 .agents-map-node small, .agents-map-node span { color: var(--gc-tx3); }
+.agents-map-node.run strong, .agents-map-node.run span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agents-map-node.repo { left: var(--gc-size-32); border-color: var(--gc-ac); }
 .agents-map-node.run.selected { border-color: var(--gc-ac); background: var(--gc-acbg); }
 .agents-map-inspector { width: var(--gc-size-260); padding: var(--gc-size-16); border-left: var(--gc-size-1) solid var(--gc-bd); overflow: auto; }

@@ -1324,7 +1324,8 @@ impl RunServices {
             request.task_ref,
             request.required_isolation,
             request.input,
-        )?;
+        )?
+        .with_origin(request.display_name, request.provider, request.ticket_ref)?;
         let request = self.authorize_request(request)?;
         let required = request.required_isolation;
         let path = PathBuf::from(&request.repository_path);
@@ -1336,7 +1337,8 @@ impl RunServices {
             request.task_ref,
             required,
             request.input,
-        )?;
+        )?
+        .with_origin(request.display_name, request.provider, request.ticket_ref)?;
         let path = admission.canonical().to_path_buf();
         let common = admission.common().to_path_buf();
         let repository_id = repository_id(admission.common())?;
@@ -1363,6 +1365,9 @@ impl RunServices {
                         run_id,
                         run_group_id: RunGroupId::new(run_id.to_hex())?,
                         repository_id: repository_id.clone(),
+                        display_name: request.display_name.clone(),
+                        provider: request.provider.clone(),
+                        ticket_ref: request.ticket_ref.clone(),
                         worktree_id: None,
                         worktree_path: None,
                         kind: request.kind,
@@ -1429,7 +1434,8 @@ impl RunServices {
             request.task_ref,
             required,
             request.input,
-        )
+        )?
+        .with_origin(request.display_name, request.provider, request.ticket_ref)
     }
 
     async fn try_dispatch_locked(
@@ -4603,6 +4609,9 @@ fn existing_run(
             if record.run.repository_id != repository_id
                 || record.run.kind != request.kind
                 || record.task_ref != request.task_ref
+                || record.run.display_name != request.display_name
+                || record.run.provider != request.provider
+                || record.run.ticket_ref != request.ticket_ref
                 || record.input.as_ref() != Some(&request.input)
                 || record.run.required_isolation != request.required_isolation
                 || record.source_worktree_path.as_deref() != Some(request.repository_path.as_str())

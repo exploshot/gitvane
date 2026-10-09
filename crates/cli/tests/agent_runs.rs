@@ -47,6 +47,9 @@ use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
 
 const RUN_ID: &str = "0123456789abcdef0123456789abcdef";
+const ORIGIN_DISPLAY_NAME: &str = "Ada Reviewer";
+const ORIGIN_PROVIDER: &str = "OpenAI";
+const ORIGIN_TICKET_REF: &str = "NGG-1729";
 const ARTIFACT_ID: &str = "artifact-1";
 const ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000095";
 const REVISION: &str = "1";
@@ -1099,9 +1102,15 @@ fn stopped_daemon_reports_typed_agent_run_unavailable() {
 }
 
 #[tokio::test]
-async fn injected_runner_round_trips_run_history_artifact_and_controls() {
+async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
     let fixture = run_fixture().await;
-    let request = request_for(&fixture, AgentRunId::from_bytes([1; 16]));
+    let request = request_for(&fixture, AgentRunId::from_bytes([1; 16]))
+        .with_origin(
+            Some(ORIGIN_DISPLAY_NAME.to_owned()),
+            Some(ORIGIN_PROVIDER.to_owned()),
+            Some(ORIGIN_TICKET_REF.to_owned()),
+        )
+        .unwrap();
     let started = run_command(
         &fixture,
         RunCommand::Start { request: serde_json::to_string(&request).unwrap() },
@@ -1111,6 +1120,9 @@ async fn injected_runner_round_trips_run_history_artifact_and_controls() {
     assert_bounded(&started);
     let run: AgentRun = serde_json::from_value(started.result).unwrap();
     assert_eq!(run.run_id, request.run_id);
+    assert_eq!(run.display_name.as_deref(), Some(ORIGIN_DISPLAY_NAME));
+    assert_eq!(run.provider.as_deref(), Some(ORIGIN_PROVIDER));
+    assert_eq!(run.ticket_ref.as_deref(), Some(ORIGIN_TICKET_REF));
     assert_eq!(run.state, RunState::Running);
     assert_eq!(fixture.runner.starts.load(Ordering::SeqCst), 1);
 
@@ -1121,6 +1133,9 @@ async fn injected_runner_round_trips_run_history_artifact_and_controls() {
     let page: AgentRunPage = serde_json::from_value(listed.result).unwrap();
     assert_eq!(page.rows().len(), 1);
     assert_eq!(page.rows()[0].run_id, run.run_id);
+    assert_eq!(page.rows()[0].display_name.as_deref(), Some(ORIGIN_DISPLAY_NAME));
+    assert_eq!(page.rows()[0].provider.as_deref(), Some(ORIGIN_PROVIDER));
+    assert_eq!(page.rows()[0].ticket_ref.as_deref(), Some(ORIGIN_TICKET_REF));
 
     let author = run_with_services(
         RunCommand::Author { run_id: run.run_id.to_hex() },

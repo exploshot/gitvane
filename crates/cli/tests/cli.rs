@@ -7,7 +7,7 @@ use diesel::{Connection, RunQueryDsl};
 use gitvane_cli::commands::preview;
 use gitvane_cli::commands::worktree::WorktreeCommand;
 use gitvane_cli::reply::Failure;
-use gitvane_cli::{Cli, Command, GlobalArgs};
+use gitvane_cli::{Cli, Command, GlobalArgs, target};
 use serde_json::{Value, json};
 use shared_types::preview::{
     PreviewAdapterSnapshot, PreviewAdapterStatus, PreviewFileMapping, PreviewFileMappingStatus,
@@ -101,7 +101,7 @@ fn preview_mapping_open_failure_keeps_initialization_and_remote_authorization_di
         detail: "unavailable".to_owned(),
     });
     assert_eq!(
-        preview::open_unavailable(&initialization, false),
+        preview::open_unavailable(initialization, false).expect("storage initialization"),
         PreviewMappingUnavailable::Initialization
     );
     let authorization = Failure::Local(shared_errors::Error::Authentication {
@@ -109,11 +109,58 @@ fn preview_mapping_open_failure_keeps_initialization_and_remote_authorization_di
         username: None,
     });
     assert_eq!(
-        preview::open_unavailable(&authorization, true),
+        preview::open_unavailable(authorization, true).expect("remote authorization"),
         PreviewMappingUnavailable::RemoteAuthorization
     );
     let session = Failure::Local(shared_errors::Error::RemotePeerClosed);
-    assert_eq!(preview::open_unavailable(&session, true), PreviewMappingUnavailable::RemoteSession);
+    assert_eq!(
+        preview::open_unavailable(session, true).expect("remote session"),
+        PreviewMappingUnavailable::RemoteSession
+    );
+}
+
+#[test]
+fn preview_mapping_open_validation_failure_keeps_its_typed_error() {
+    let runtime = tempfile::tempdir().expect("remote directory");
+    std::fs::write(runtime.path().join("token"), b"short").expect("invalid token");
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--remote")
+        .arg(runtime.path())
+        .args(["--grant", "repository", "preview", "mapping", "--json"])
+        .output()
+        .expect("remote preview output");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stderr.is_empty());
+    let reply: Value = serde_json::from_slice(&output.stdout).expect("remote preview JSON");
+    assert_eq!(reply["code"], "validation");
+    assert_eq!(reply["class"], "invalid_input");
+    assert!(reply["message"].as_str().expect("validation message").contains("32 bytes"));
+}
+
+#[test]
+fn preview_mapping_remote_lifecycle_failures_are_typed_unavailable() {
+    let grant = shared_errors::Error::RepositoryNotInSession { path: None };
+    let session = shared_errors::Error::ProcessStateUnavailable {
+        state: "remote session",
+        owner: "gitvane-daemon",
+    };
+    let repository = shared_errors::Error::RepositoryPathUnavailable {
+        path: std::path::PathBuf::from("missing"),
+    };
+    let unrelated = shared_errors::Error::Validation { reason: "bad request".to_owned() };
+    assert_eq!(
+        target::preview_mapping_unavailable(&Failure::from(&grant)),
+        Some(PreviewMappingUnavailable::RemoteSession)
+    );
+    assert_eq!(
+        target::preview_mapping_unavailable(&Failure::from(&session)),
+        Some(PreviewMappingUnavailable::RemoteSession)
+    );
+    assert_eq!(
+        target::preview_mapping_unavailable(&Failure::from(&repository)),
+        Some(PreviewMappingUnavailable::Repository)
+    );
+    assert_eq!(target::preview_mapping_unavailable(&Failure::from(&unrelated)), None);
 }
 
 #[test]

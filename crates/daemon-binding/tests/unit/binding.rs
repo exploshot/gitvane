@@ -413,10 +413,40 @@ async fn conflict_dispatch_checkpoint_fences_revocation_and_request_cancellation
     .unwrap();
     assert!(matches!(
         conflict_dispatch_checkpoint(&bound.session, &operation, &stop),
-        Err(Error::Validation { reason }) if reason == GRANT_REFUSED
+        Err(Error::RepositoryNotInSession { .. })
     ));
     drop(operation);
     assert!(revoking.await.unwrap().unwrap());
+}
+
+#[tokio::test]
+async fn preview_mapping_after_grant_revocation_reports_typed_unavailability() {
+    let (root, _, _, binding) = fixture();
+    let welcome = welcome("session-preview-grant-revoked");
+    binding.session_opened(&welcome).unwrap();
+    let grant = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
+    assert!(binding.revoke_grant(&welcome.session_id, &grant).await.unwrap());
+    let mut mapping = request(&welcome, grant, 1);
+    mapping.params = RepositoryOperation::PreviewMapping;
+    assert!(matches!(
+        binding.execute(mapping, Cancellation::default()).await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+}
+
+#[tokio::test]
+async fn preview_mapping_after_session_close_reports_typed_unavailability() {
+    let (root, _, _, binding) = fixture();
+    let welcome = welcome("session-preview-closed-1234");
+    binding.session_opened(&welcome).unwrap();
+    let grant = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
+    binding.close_session(&welcome.session_id).unwrap();
+    let mut mapping = request(&welcome, grant, 1);
+    mapping.params = RepositoryOperation::PreviewMapping;
+    assert!(matches!(
+        binding.execute(mapping, Cancellation::default()).await,
+        Err(Error::ProcessStateUnavailable { .. })
+    ));
 }
 
 #[tokio::test]
@@ -620,13 +650,13 @@ async fn captured_watcher_authority_signals_revocation_without_rebinding_old_gra
     captured.checkpoint().unwrap();
     assert!(binding.revoke_grant(&welcome.session_id, &grant).await.unwrap());
     tokio::time::timeout(DEADLINE, captured.revoked()).await.unwrap();
-    assert!(captured.checkpoint().is_err());
+    assert!(matches!(captured.checkpoint(), Err(Error::RepositoryNotInSession { .. })));
     let fresh = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
     let captured =
         binding.capture_grant(&welcome.session_id, &welcome.incarnation, &fresh).unwrap();
     binding.close_session(&welcome.session_id).unwrap();
     tokio::time::timeout(DEADLINE, captured.revoked()).await.unwrap();
-    assert!(captured.checkpoint().is_err());
+    assert!(matches!(captured.checkpoint(), Err(Error::ProcessStateUnavailable { .. })));
 }
 
 #[tokio::test]

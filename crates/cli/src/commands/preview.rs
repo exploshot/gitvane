@@ -55,14 +55,18 @@ pub fn output(outcome: PreviewMappingOutcome) -> Result<Output, Failure> {
     Output::new(COMMAND, &outcome, text)
 }
 
-pub fn open_unavailable(error: &Failure, remote: bool) -> PreviewMappingUnavailable {
-    match (remote, error) {
+pub fn open_unavailable(
+    error: Failure,
+    remote: bool,
+) -> Result<PreviewMappingUnavailable, Failure> {
+    let reason = match (remote, &error) {
         (
             false,
             Failure::Local(
                 Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. },
             ),
         ) => PreviewMappingUnavailable::Repository,
+        (false, Failure::Local(Error::Store { .. })) => PreviewMappingUnavailable::Initialization,
         (
             true,
             Failure::Local(Error::Authentication { .. } | Error::RepositoryNotInSession { .. }),
@@ -70,8 +74,9 @@ pub fn open_unavailable(error: &Failure, remote: bool) -> PreviewMappingUnavaila
         (true, _) if matches!(error.class(), ErrorClass::Transport | ErrorClass::Unavailable) => {
             PreviewMappingUnavailable::RemoteSession
         }
-        _ => PreviewMappingUnavailable::Initialization,
-    }
+        _ => return Err(error),
+    };
+    Ok(reason)
 }
 
 fn escaped_path(path: &str) -> String {

@@ -89,6 +89,8 @@ const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 const LOCK_FAILED: &str = "remote session authority is unavailable";
 const SESSION_REFUSED: &str = "remote session is not active";
 const GRANT_REFUSED: &str = "remote repository grant is not active";
+const REMOTE_SESSION_STATE: &str = "remote session";
+const REMOTE_SESSION_OWNER: &str = "gitvane-daemon";
 const LOCAL_SOURCE_REFUSED: &str = "local source has no active repository grant";
 const SOURCE_SCHEME_SEPARATOR: &str = "://";
 const REPOSITORY_IDENTITY_ENCODING: &str = "remote repository identity is not representable";
@@ -151,7 +153,7 @@ impl GrantOperation {
     }
 
     fn checkpoint(&self) -> Result<()> {
-        if self.grant.active.load(Ordering::SeqCst) { Ok(()) } else { Err(refusal(GRANT_REFUSED)) }
+        if self.grant.active.load(Ordering::SeqCst) { Ok(()) } else { Err(grant_unavailable()) }
     }
 }
 
@@ -446,7 +448,7 @@ impl BoundRepository {
     pub fn checkpoint(&self) -> Result<()> {
         ensure_active(&self.session)?;
         if !self.grant.active.load(Ordering::Acquire) {
-            return Err(refusal(GRANT_REFUSED));
+            return Err(grant_unavailable());
         }
         Ok(())
     }
@@ -999,10 +1001,9 @@ impl DaemonReadBinding {
 
     fn session(&self, id: &RemoteSessionId) -> Result<Arc<Session>> {
         if self.lifecycle.closed.load(Ordering::Acquire) {
-            return Err(refusal(SESSION_REFUSED));
+            return Err(session_unavailable());
         }
-        let session =
-            lock(&self.sessions)?.get(id).cloned().ok_or_else(|| refusal(SESSION_REFUSED))?;
+        let session = lock(&self.sessions)?.get(id).cloned().ok_or_else(session_unavailable)?;
         ensure_active(&session)?;
         Ok(session)
     }
@@ -1015,10 +1016,9 @@ impl DaemonReadBinding {
     ) -> Result<BoundRepository> {
         let session = self.session(session_id)?;
         if &session.incarnation != incarnation {
-            return Err(refusal(SESSION_REFUSED));
+            return Err(session_unavailable());
         }
-        let grant =
-            lock(&session.grants)?.get(grant_id).cloned().ok_or_else(|| refusal(GRANT_REFUSED))?;
+        let grant = lock(&session.grants)?.get(grant_id).cloned().ok_or_else(grant_unavailable)?;
         let bound = BoundRepository { session, grant };
         bound.checkpoint()?;
         Ok(bound)
@@ -2434,7 +2434,15 @@ async fn cancellable<T>(
     }
 }
 fn ensure_active(session: &Session) -> Result<()> {
-    if session.active.load(Ordering::Acquire) { Ok(()) } else { Err(refusal(SESSION_REFUSED)) }
+    if session.active.load(Ordering::Acquire) { Ok(()) } else { Err(session_unavailable()) }
+}
+
+fn session_unavailable() -> Error {
+    Error::ProcessStateUnavailable { state: REMOTE_SESSION_STATE, owner: REMOTE_SESSION_OWNER }
+}
+
+fn grant_unavailable() -> Error {
+    Error::RepositoryNotInSession { path: None }
 }
 fn random_id() -> Result<String> {
     let mut bytes = [0u8; RANDOM_BYTES];

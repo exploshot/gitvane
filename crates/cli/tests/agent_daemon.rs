@@ -40,6 +40,7 @@ struct Fixture {
     repository: common::Fixture,
     runtime: tempfile::TempDir,
     store: Arc<store::SqlStore>,
+    scope: Arc<RepositoryScope>,
     services: Arc<RunServices>,
     server: JoinHandle<()>,
 }
@@ -106,7 +107,7 @@ async fn fixture_with_mapping_error(mapping_error: Option<shared_errors::Error>)
         None => Ok(Arc::clone(&store)),
     };
     let binding = DaemonReadBinding::with_repositories(
-        scope,
+        Arc::clone(&scope),
         scheduler,
         ReadServices::default(),
         leases,
@@ -134,7 +135,7 @@ async fn fixture_with_mapping_error(mapping_error: Option<shared_errors::Error>)
             });
         }
     });
-    Fixture { repository, runtime, store, services, server: serving }
+    Fixture { repository, runtime, store, scope, services, server: serving }
 }
 
 async fn call_bare(fixture: &Fixture, arguments: &[String]) -> serde_json::Value {
@@ -189,6 +190,25 @@ async fn daemon_preview_mapping_read_returns_a_typed_unavailable_session() {
     let result: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("remote preview response");
     assert_eq!(result["result"], serde_json::json!({"kind": "unavailable", "value": "session"}));
+    fixture.server.abort();
+}
+
+#[tokio::test]
+async fn preview_mapping_after_repository_grant_loses_scope_is_remote_session_unavailable() {
+    let fixture = fixture().await;
+    let runtime = fixture.runtime.path().to_str().expect("remote runtime path");
+    let cli = Cli::parse_from(["gv", "--remote", runtime, "--grant", LABEL, "preview", "mapping"]);
+    let target = gitvane_cli::target::Target::open(&cli.global).await.expect("remote target");
+    let identity =
+        repository_identity_from_directory(&fixture.repository.path).expect("repository identity");
+    assert!(fixture.scope.remove(&identity).expect("remove repository grant").is_some());
+    assert_eq!(
+        target.preview_mapping().await.expect("preview mapping"),
+        shared_types::preview::PreviewMappingOutcome::Unavailable(
+            shared_types::preview::PreviewMappingUnavailable::RemoteSession
+        )
+    );
+    target.close().await.expect("remote close");
     fixture.server.abort();
 }
 

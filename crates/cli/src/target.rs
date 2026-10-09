@@ -97,6 +97,8 @@ const JOB_STATE: &str = "live job registry";
 const JOB_OWNER: &str =
     "the GitVane GUI or a reachable gitvane-daemon; select its runtime with --daemon";
 const PREVIEW_MAPPING_COMMAND: &str = "preview.mapping";
+const REMOTE_GRANT_UNAVAILABLE_CODE: &str = "repository_not_in_session";
+const REMOTE_REPOSITORY_UNAVAILABLE_CODE: &str = "repository_path_unavailable";
 
 pub(crate) type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
@@ -191,12 +193,10 @@ impl Target {
             {
                 Ok(RepositoryResult::PreviewMapping(outcome)) => Ok(outcome),
                 Ok(_) => Err(result_mismatch(PREVIEW_MAPPING_COMMAND)),
-                Err(error)
-                    if matches!(error.class(), ErrorClass::Transport | ErrorClass::Unavailable) =>
-                {
-                    Ok(PreviewMappingOutcome::Unavailable(PreviewMappingUnavailable::RemoteSession))
-                }
-                Err(error) => Err(error),
+                Err(error) => match preview_mapping_unavailable(&error) {
+                    Some(reason) => Ok(PreviewMappingOutcome::Unavailable(reason)),
+                    None => Err(error),
+                },
             },
         }
     }
@@ -587,6 +587,18 @@ impl Target {
             Self::Remote(remote) => remote.client.shutdown().await,
         }
     }
+}
+
+pub fn preview_mapping_unavailable(error: &Failure) -> Option<PreviewMappingUnavailable> {
+    if matches!(error.class(), ErrorClass::Transport | ErrorClass::Unavailable)
+        || error.code() == REMOTE_GRANT_UNAVAILABLE_CODE
+    {
+        return Some(PreviewMappingUnavailable::RemoteSession);
+    }
+    if error.code() == REMOTE_REPOSITORY_UNAVAILABLE_CODE {
+        return Some(PreviewMappingUnavailable::Repository);
+    }
+    None
 }
 
 async fn local_agent_lease_host() -> Result<HostClient, Failure> {

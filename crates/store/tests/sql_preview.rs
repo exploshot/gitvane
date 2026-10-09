@@ -18,6 +18,14 @@ const REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECRET_VALUE: &str = "not-a-persisted-secret";
 const PREVIEW_CONFIGURATION_MIGRATION: &str = "00000000000095";
+const PREVIEW_RUNNING_MIGRATION: &str = "00000000000104";
+const PREVIEW_RUNNING_REPOSITORY: &str = "preview-running";
+const PREVIEW_READY_REPOSITORY: &str = "preview-ready";
+const PREVIEW_RUNNING_WORKTREE: &str = "/tmp/preview-running-worktree";
+const PREVIEW_PROVIDER_REPOSITORY: &str = "preview-provider";
+const PREVIEW_PULL_REQUEST: &str = "preview-pull-request";
+const PREVIEW_GENERATION: i64 = 1;
+const PREVIEW_CLEANUP_ERROR: i32 = 0;
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const VM_PROVIDER_ID: &str = "11111111111111111111111111111111";
 const VM_PULL_ID: &str = "22222222222222222222222222222222";
@@ -73,6 +81,69 @@ fn authorization(proposal: &PreviewProposal) -> PreviewLocalAuthorization {
         secret_refs: vec!["keychain:test_preview".to_owned().try_into().expect("reference")],
         allowed_requirements: Vec::new(),
     }
+}
+
+#[test]
+fn running_phase_migration_rollback_preserves_sessions_as_starting() {
+    use store::sql_schema::preview_sessions::dsl;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert migration 104");
+    assert_eq!(reverted.to_string(), PREVIEW_RUNNING_MIGRATION);
+    let applied = connection.run_next_migration(store::MIGRATIONS).expect("apply migration 104");
+    assert_eq!(applied.to_string(), PREVIEW_RUNNING_MIGRATION);
+
+    let sessions = [
+        (PREVIEW_RUNNING_REPOSITORY, "running", Some(PREVIEW_RUNNING_WORKTREE)),
+        (PREVIEW_READY_REPOSITORY, "ready", None),
+    ];
+    for (repository, phase, worktree_path) in sessions {
+        let inserted = diesel::insert_into(dsl::preview_sessions)
+            .values((
+                dsl::repository_identity.eq(repository),
+                dsl::provider_repository_id.eq(PREVIEW_PROVIDER_REPOSITORY),
+                dsl::pull_request_id.eq(PREVIEW_PULL_REQUEST),
+                dsl::revision.eq(REVISION),
+                dsl::generation.eq(PREVIEW_GENERATION),
+                dsl::phase.eq(phase),
+                dsl::connection.eq("connected"),
+                dsl::cleanup_error.eq(PREVIEW_CLEANUP_ERROR),
+                dsl::worktree_path.eq(worktree_path),
+            ))
+            .execute(&mut connection)
+            .expect("seed preview session");
+        assert_eq!(inserted, 1);
+    }
+
+    let before: Vec<(String, String, Option<String>)> = dsl::preview_sessions
+        .order(dsl::repository_identity.asc())
+        .select((dsl::repository_identity, dsl::phase, dsl::worktree_path))
+        .load(&mut connection)
+        .expect("sessions before rollback");
+    assert_eq!(before.len(), sessions.len());
+
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("rollback running phase");
+    assert_eq!(reverted.to_string(), PREVIEW_RUNNING_MIGRATION);
+    let after: Vec<(String, String, Option<String>)> = dsl::preview_sessions
+        .order(dsl::repository_identity.asc())
+        .select((dsl::repository_identity, dsl::phase, dsl::worktree_path))
+        .load(&mut connection)
+        .expect("sessions after rollback");
+    assert_eq!(after.len(), before.len());
+    assert_eq!(
+        after,
+        [
+            (PREVIEW_READY_REPOSITORY.to_owned(), "ready".to_owned(), None),
+            (
+                PREVIEW_RUNNING_REPOSITORY.to_owned(),
+                "starting".to_owned(),
+                Some(PREVIEW_RUNNING_WORKTREE.to_owned()),
+            ),
+        ]
+    );
 }
 
 #[test]

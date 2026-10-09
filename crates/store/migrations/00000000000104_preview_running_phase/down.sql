@@ -16,6 +16,11 @@ CREATE TABLE preview_sessions_previous (
     PRIMARY KEY (repository_identity, provider_repository_id, pull_request_id, revision)
 ) STRICT;
 
-INSERT INTO preview_sessions_previous SELECT * FROM preview_sessions;
+INSERT INTO preview_sessions_previous
+SELECT repository_identity, provider_repository_id, pull_request_id, revision,
+       generation, CASE phase WHEN 'running' THEN 'starting' ELSE phase END,
+       connection, failure, stop_reason, cleanup_error, worktree_common_path,
+       worktree_name, worktree_path, snapshot_path
+FROM preview_sessions;
 DROP TABLE preview_sessions;
 ALTER TABLE preview_sessions_previous RENAME TO preview_sessions;

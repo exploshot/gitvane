@@ -65,6 +65,8 @@ use shared_types::repository_configuration::{
 use store::{MicroVmRecord, NewMicroVmRecord};
 use tempfile::TempDir;
 
+const PRIVATE_RUNTIME_MODE: u32 = 0o700;
+
 #[test]
 fn console_tail_keeps_only_the_last_bounded_bytes() {
     let tail = ConsoleTail::new(session_id());
@@ -4796,7 +4798,9 @@ async fn live_microvm_measurement() {
         let root_path = root.path().to_path_buf();
         roots.lock().expect("fixture roots").push(root);
         let runtime = root_path.join("runtime");
-        fs::create_dir(&runtime).expect("runtime directory");
+        std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), PRIVATE_RUNTIME_MODE)
+            .create(&runtime)
+            .expect("runtime directory");
         let artifacts = SessionArtifacts::new(
             manifest.clone(),
             kernel.clone(),

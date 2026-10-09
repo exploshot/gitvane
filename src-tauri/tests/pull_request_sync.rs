@@ -590,6 +590,7 @@ fn make_test_item(id: i64, number: u32, title: &str) -> PullRequestSyncItem {
         labels: vec![PullRequestLabel::new("bug").unwrap()],
         reviewers: None,
         facts: Default::default(),
+        display: Default::default(),
         updated_at: Timestamp::from_epoch_seconds(BASE_TIMESTAMP).unwrap(),
     }
 }
@@ -1331,7 +1332,7 @@ fn fixture_gitlab_mr_node() -> serde_json::Value {
         },
         "author": { "username": "developer" },
         "labels": ["feature"],
-        "reviewers": serde_json::Value::Null,
+        "reviewers": [],
         "created_at": "2026-09-06T12:00:00Z",
         "updated_at": "2026-09-06T12:00:00Z",
     })
@@ -1353,7 +1354,7 @@ fn fixture_gitlab_mr_node_merged() -> serde_json::Value {
         },
         "author": { "username": "developer" },
         "labels": ["feature"],
-        "reviewers": serde_json::Value::Null,
+        "reviewers": [],
         "created_at": "2026-09-06T12:00:00Z",
         "updated_at": "2026-09-06T12:00:00Z",
     })
@@ -1663,7 +1664,7 @@ async fn a_rate_limited_refusal_still_leaves_the_refresh_resumable() {
     ok_headers.insert(
         reqwest::header::HeaderName::from_static("link"),
         reqwest::header::HeaderValue::from_static(
-            "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true>; rel=\"next\"",
+            "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true&with_labels_details=true>; rel=\"next\"",
         ),
     );
     let replies = vec![
@@ -1706,7 +1707,7 @@ async fn a_rate_limited_refusal_still_leaves_the_refresh_resumable() {
     let state = store.find_pull_request_sync_state(scope.clone()).await.unwrap().unwrap();
     assert_eq!(state.status, PullRequestSyncStatus::Failed);
     assert_eq!(state.failure, Some(PullRequestSyncFailure::RateLimited));
-    let expected_checkpoint = "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true";
+    let expected_checkpoint = "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true&with_labels_details=true";
     assert_eq!(state.next_cursor.as_deref(), Some(expected_checkpoint));
 
     let resumed_state =

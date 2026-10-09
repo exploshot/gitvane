@@ -214,6 +214,8 @@ async fn deleted_draft_comment_is_not_reported_as_relocated() {
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+
+        display: Default::default(),
     })
     .await
     .expect("pull request stored");
@@ -308,6 +310,8 @@ async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+
+        display: Default::default(),
     })
     .await
     .expect("pull request stored");
@@ -435,6 +439,8 @@ async fn forged_relocated_resolution_is_refused_without_persisting() {
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+
+        display: Default::default(),
     })
     .await
     .expect("pull request stored");

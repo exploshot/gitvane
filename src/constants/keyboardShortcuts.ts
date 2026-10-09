@@ -64,6 +64,11 @@ export const OPEN_GLOBAL_SEARCH_SHORTCUT: KeyboardShortcut = {
   modifiers: ['Mod'], keys: ['k'],
 }
 
+export const OPEN_COMMAND_PALETTE_SHORTCUT: KeyboardShortcut = {
+  id: 'navigation-open-command-palette', group: 'Navigation', label: 'Open command palette',
+  modifiers: ['Mod', 'Shift'], keys: ['P'], code: 'KeyP',
+}
+
 export const NEW_TAB_SHORTCUT: KeyboardShortcut = {
   id: 'navigation-new-tab', group: 'Navigation', label: 'Open a repository in a new tab',
   modifiers: ['Mod'], keys: ['t'],
@@ -180,6 +185,7 @@ export const KEYBOARD_SHORTCUTS: readonly KeyboardShortcut[] = [
   PUSH_SHORTCUT,
   REFRESH_REPOSITORY_SHORTCUT,
   OPEN_GLOBAL_SEARCH_SHORTCUT,
+  OPEN_COMMAND_PALETTE_SHORTCUT,
   NEW_TAB_SHORTCUT,
   CLOSE_TAB_SHORTCUT,
   SHOW_HOME_SHORTCUT,

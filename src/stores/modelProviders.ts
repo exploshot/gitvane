@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { MODEL_PROVIDER_COPY, MODEL_PROVIDER_MIN_CONCURRENCY } from '@/constants/settings'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { AccountProfile, ModelProviderSnapshot } from '@/types/generated/bindings'
 
 interface ModelProvidersState {

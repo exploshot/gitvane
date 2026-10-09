@@ -2371,6 +2371,8 @@ fn provider_page_close_with_same_head_invalidates_current_analysis_and_retains_o
                 provider_updated_at: None,
                 reviewers: None,
                 facts: Default::default(),
+
+                display: Default::default(),
             }],
             next_cursor: None,
             observed_at: BASE_TIMESTAMP + 2,
@@ -2455,6 +2457,8 @@ fn inbox_close_with_same_head_invalidates_current_analysis_and_retains_override(
                 provider_updated_at: None,
                 reviewers: None,
                 facts: Default::default(),
+
+                display: Default::default(),
             },
         }],
         BASE_TIMESTAMP + 2,

@@ -68,6 +68,15 @@ pub fn normalize_pull_request(record: store::PullRequestRecord) -> NormalizedPul
             store::PullRequestReviewDecision::ReviewRequired => PrReviewDecision::ReviewRequired,
         }),
         provider_updated_at: record.provider_updated_at,
+        display: shared_types::PullRequestDisplay {
+            head_branch: record.facts.head_ref_name.or(record.display.head_branch.clone()),
+            base_branch: record.facts.base_ref_name.or(record.display.base_branch.clone()),
+            ci_rollup: record.facts.ci_status.or(record.display.ci_rollup.clone()),
+            additions: record.facts.additions.or(record.display.additions),
+            deletions: record.facts.deletions.or(record.display.deletions),
+            changed_file_count: record.facts.changes_count.or(record.display.changed_file_count),
+            ..record.display
+        },
     }
 }
 

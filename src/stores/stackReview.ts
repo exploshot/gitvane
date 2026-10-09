@@ -6,7 +6,7 @@ import { STACK_REVIEW_COPY as copy } from '@/constants/stackReview'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { Stack, StackNavigationLink, StackNavigationView, StackNode, WorkspaceReview } from '@/types/generated/bindings'
 
 import { errorMessage } from '@/utils/ipcError'

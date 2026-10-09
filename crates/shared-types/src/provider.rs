@@ -244,6 +244,9 @@ pub struct ProviderIssue {
     pub updated_at_millis: Option<i64>,
     pub description: Option<String>,
     pub comment_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub details: Option<crate::IssueDetails>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

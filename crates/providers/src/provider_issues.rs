@@ -2,9 +2,14 @@ use reqwest::Url;
 use serde_json::Value;
 use shared_errors::Result;
 use shared_types::provider::{ProviderIssue, ProviderRequestState};
+use shared_types::{IssueComment, IssueCustomField, IssueRelation, IssueSource};
 
 use crate::contract::identity::{ProviderInstance, ProviderKind, RepositoryLocator};
 use crate::contract::time::Timestamp;
+use crate::transport::{
+    ApiClient,
+    pagination::{DEFAULT_PAGE_SIZE, PageCursor},
+};
 use crate::wire;
 
 const MIN_ISSUE_NUMBER: u64 = 1;
@@ -15,6 +20,166 @@ const ISSUE_OPEN: &str = "open";
 const ISSUE_OPENED: &str = "opened";
 const ISSUE_CLOSED: &str = "closed";
 const MILLISECONDS_PER_SECOND: i64 = 1_000;
+const GITHUB_CROSS_REFERENCE: &str = "cross-referenced";
+const GITHUB_REFERENCE_TYPE: &str = "issue";
+const GITLAB_RELATES_TO: &str = "relates_to";
+const GITLAB_RELATED_MERGE_REQUEST: &str = "related_merge_request";
+const MAX_ISSUE_DETAIL_PAGES: usize = 20;
+
+pub async fn issue_rows(client: &ApiClient, path: &[&str]) -> Result<Vec<Value>> {
+    let query = [("per_page", DEFAULT_PAGE_SIZE.to_string())];
+    let mut cursor = PageCursor::First;
+    let mut rows = Vec::new();
+    for _ in 0..MAX_ISSUE_DETAIL_PAGES {
+        let page = client.page(path, &query, cursor).await?;
+        let next = page.cursor();
+        rows.extend(page.items);
+        match next {
+            Some(next) => cursor = next,
+            None => return Ok(rows),
+        }
+    }
+    Err(wire::rejected("issue detail pages"))
+}
+
+pub fn complete_comments(
+    reported_count: Option<u64>,
+    comments: Vec<IssueComment>,
+) -> Option<Vec<IssueComment>> {
+    if reported_count.is_some_and(|count| count != comments.len() as u64) {
+        None
+    } else {
+        Some(comments)
+    }
+}
+
+pub fn github_comment(value: &Value) -> Result<IssueComment> {
+    comment(value, "user", "login", "body", "created_at")
+}
+
+pub fn gitlab_comment(value: &Value) -> Result<Option<IssueComment>> {
+    if wire::optional_flag(value, "system")? == Some(true) {
+        return Ok(None);
+    }
+    comment(value, "author", "username", "body", "created_at").map(Some)
+}
+
+fn comment(
+    value: &Value,
+    author_field: &str,
+    login_field: &str,
+    body_field: &str,
+    time_field: &str,
+) -> Result<IssueComment> {
+    if wire::present(value, body_field)?.is_null() {
+        return Err(wire::rejected(body_field));
+    }
+    let author = wire::optional_object(value, author_field)?
+        .map(|person| wire::text(person, login_field))
+        .transpose()?;
+    let timestamp = Timestamp::parse(&wire::text(value, time_field)?, time_field)?;
+    Ok(IssueComment {
+        body: wire::prose(value, body_field)?,
+        author,
+        created_at_millis: timestamp.epoch_seconds() * MILLISECONDS_PER_SECOND,
+    })
+}
+
+pub fn github_reference(
+    value: &Value,
+    instance: &ProviderInstance,
+) -> Result<Option<IssueRelation>> {
+    if wire::text(value, "event")? != GITHUB_CROSS_REFERENCE {
+        return Ok(None);
+    }
+    let source = wire::object(value, "source")?;
+    if wire::text(source, "type")? != GITHUB_REFERENCE_TYPE {
+        return Ok(None);
+    }
+    let issue = wire::object(source, "issue")?;
+    if wire::count(issue, "number")? < MIN_ISSUE_NUMBER {
+        return Err(wire::rejected("number"));
+    }
+    let raw_url = wire::text(issue, "html_url")?;
+    let url = Url::parse(&raw_url).map_err(|_| wire::rejected("html_url"))?;
+    instance.web_origin().accept(&url)?;
+    Ok(Some(IssueRelation {
+        source: IssueSource::GitHub,
+        id: raw_url.clone(),
+        title: wire::text(issue, "title")?,
+        relationship: GITHUB_CROSS_REFERENCE.to_owned(),
+        web_url: Some(raw_url),
+    }))
+}
+
+pub fn github_reference_is_pull(value: &Value) -> Result<bool> {
+    let source = wire::object(value, "source")?;
+    let issue = wire::object(source, "issue")?;
+    match issue.get("pull_request") {
+        None => Ok(false),
+        Some(marker) if marker.is_object() => Ok(true),
+        Some(_) => Err(wire::rejected("pull_request")),
+    }
+}
+
+pub fn gitlab_relation(
+    value: &Value,
+    instance: &ProviderInstance,
+    is_pull: bool,
+) -> Result<IssueRelation> {
+    if wire::count(value, "iid")? < MIN_ISSUE_NUMBER {
+        return Err(wire::rejected("iid"));
+    }
+    let raw_url = wire::text(value, "web_url")?;
+    let url = Url::parse(&raw_url).map_err(|_| wire::rejected("web_url"))?;
+    instance.web_origin().accept(&url)?;
+    let reference = match wire::optional_object(value, "references")? {
+        Some(references) => wire::text(references, "full")?,
+        None => raw_url.clone(),
+    };
+    let relationship = if is_pull {
+        GITLAB_RELATED_MERGE_REQUEST.to_owned()
+    } else {
+        match wire::optional_text(value, "link_type")? {
+            Some(value) => value,
+            None => GITLAB_RELATES_TO.to_owned(),
+        }
+    };
+    Ok(IssueRelation {
+        source: IssueSource::GitLab,
+        id: reference,
+        title: wire::text(value, "title")?,
+        relationship,
+        web_url: Some(raw_url),
+    })
+}
+
+pub fn gitlab_custom_fields(value: &Value) -> Result<Vec<IssueCustomField>> {
+    let mut fields = Vec::new();
+    for name in ["weight", "health_status"] {
+        match value.get(name) {
+            None | Some(Value::Null) => {}
+            Some(Value::Number(_)) if name == "weight" => fields.push(IssueCustomField {
+                name: name.to_owned(),
+                values: vec![wire::count(value, name)?.to_string()],
+            }),
+            Some(Value::String(raw)) => fields.push(IssueCustomField {
+                name: name.to_owned(),
+                values: vec![wire::bounded_text(raw, name)?],
+            }),
+            Some(_) => return Err(wire::rejected(name)),
+        }
+    }
+    for name in ["milestone", "iteration"] {
+        if let Some(item) = wire::optional_object(value, name)? {
+            fields.push(IssueCustomField {
+                name: name.to_owned(),
+                values: vec![wire::text(item, "title")?],
+            });
+        }
+    }
+    Ok(fields)
+}
 
 pub fn issue_browser_url(
     instance: &ProviderInstance,
@@ -130,5 +295,6 @@ fn issue(
             .map(|timestamp| timestamp.epoch_seconds() * MILLISECONDS_PER_SECOND),
         description: (!description.is_empty()).then_some(description),
         comment_count: wire::optional_count(value, comment_field)?,
+        details: None,
     })
 }

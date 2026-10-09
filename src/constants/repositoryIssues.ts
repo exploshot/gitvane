@@ -64,6 +64,11 @@ export const REPOSITORY_ISSUES_COPY = {
   stateFilter: 'Filter issues by state', sort: 'Sort issues',
   synced: (age: string) => `Synced ${age}`, partialSync: (age: string) => `Partially synced ${age}`, notSynced: 'Not synced yet',
   details: 'Issue details', description: 'Description', comments: 'Comments', linkedPullRequests: 'Linked PRs',
+  customFields: 'Custom fields', unavailableDetails: 'Issue details are unavailable.',
+  noCustomFields: 'No custom fields.', unsupportedCustomFields: 'Custom fields unavailable for this source.',
+  emptyComments: 'No comments.', unknownAuthor: 'Unknown author', noLinkedIssues: 'No linked issues.',
+  unsupportedLinkedIssues: 'Linked issues unavailable for this source.',
+  unsupportedLinkedPullRequests: 'Linked pull requests unavailable for this source.',
   branches: 'Linked branches', linkedIssues: 'Linked issues', noDescription: 'No description available.',
   descriptionExcerpt: 'GitVane currently has only a YouTrack description preview.',
   detailUnavailable: 'Issue details unavailable', detailLoading: 'Loading issue details…', retryDetail: 'Retry',
@@ -76,6 +81,7 @@ export const REPOSITORY_ISSUES_COPY = {
 } as const
 
 export const ISSUE_SOURCE_IDS = { all: 'all', github: 'github', gitlab: 'gitlab', youtrack: 'youtrack' } as const
+export const ISSUE_RELATION_SOURCE_IDS = { github: 'gitHub', gitlab: 'gitLab', youtrack: 'youTrack' } as const
 export const ISSUE_FILTER_IDS = { open: 'open', assigned: 'assigned', mentioned: 'mentioned' } as const
 export const ISSUE_WORK_BRANCH_PREFIX = 'issue/'
 export const ISSUE_WORK_BRANCH_PATTERN = /^issue\/((?:[A-Z][A-Z0-9_]*-[1-9][0-9]*|[1-9][0-9]*))-[a-z0-9]+(?:-[a-z0-9]+)*$/

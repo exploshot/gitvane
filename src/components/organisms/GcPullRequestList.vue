@@ -3,15 +3,16 @@ import { storeToRefs } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcTooltip from '@/components/atoms/GcTooltip.vue'
-import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
+import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useClock } from '@/composables/useClock'
 import { relativeShort } from '@/composables/useRelativeTime'
 import {
+  PR_BRANCH_OID_LENGTH,
   PR_DASHBOARD_COPY,
   PR_DASHBOARD_ROW_HEIGHT_PX,
   PR_FILTER_LABEL,
@@ -64,6 +65,15 @@ function authorLabel(author: string | null): string {
 
 function activityLabel(updatedAt: number | null): string {
   return updatedAt === null ? PR_DASHBOARD_COPY.activityUnavailable : PR_DASHBOARD_COPY.updated(relativeShort(updatedAt, now.value))
+}
+
+function checksLabel(pr: NormalizedPullRequest): string {
+  const display = pr.display
+  if (display.ciRollup !== null) return display.ciRollup
+  if (display.ciSuccessCount !== null && display.ciFailureCount !== null && display.ciPendingCount !== null) {
+    return PR_DASHBOARD_COPY.checksSummary(display.ciSuccessCount, display.ciFailureCount, display.ciPendingCount)
+  }
+  return PR_DASHBOARD_COPY.checksUnavailable
 }
 
 function selectPreview(index: number): void {
@@ -166,14 +176,23 @@ function onKeydown(event: KeyboardEvent): void {
               <span class="shrink-0">{{ activityLabel(pr.providerUpdatedAt) }}</span>
               <GcStatusPill v-if="pr.reviewDecision !== null" :tone="PR_REVIEW_DECISION_TONE[pr.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[pr.reviewDecision]" />
               <span v-else class="truncate">{{ PR_DASHBOARD_COPY.reviewUnavailable }}</span>
-              <span class="truncate">{{ PR_DASHBOARD_COPY.checksUnavailable }}</span>
+              <span class="truncate">{{ checksLabel(pr) }}</span>
+              <!-- see NGG-228: missing comment counts stay unavailable -->
+              <GcStatusPill v-if="pr.display.draft === true" tone="draft" :label="PR_DASHBOARD_COPY.draft" />
+              <span v-if="pr.display.commentCount !== null" class="shrink-0">{{ PR_DASHBOARD_COPY.comments(pr.display.commentCount) }}</span>
             </span>
             <span class="flex min-w-0 items-center gap-gc-8 text-gc-10_5 text-tx3">
-              <GcTooltip v-slot="{ describedBy }" :text="PR_DASHBOARD_COPY.commitOids(pr.headOid, pr.baseOid)">
-                <span class="truncate" :aria-describedby="describedBy">{{ PR_DASHBOARD_COPY.branchUnavailable }}</span>
-              </GcTooltip>
+              <span class="flex min-w-0 items-center gap-gc-5">
+                <GcBranchChip v-if="pr.display.headBranch !== null" :name="pr.display.headBranch" />
+                <code v-else :title="pr.headOid">{{ pr.headOid.slice(0, PR_BRANCH_OID_LENGTH) }}</code>
+                <template v-if="pr.baseOid !== null">
+                  <GcBranchChip v-if="pr.display.baseBranch !== null" :name="pr.display.baseBranch" />
+                  <code v-else :title="pr.baseOid">{{ pr.baseOid.slice(0, PR_BRANCH_OID_LENGTH) }}</code>
+                </template>
+              </span>
               <span v-for="label in pr.labels ?? []" :key="label" class="max-w-gc-96 truncate rounded-gc-20 bg-elev2 px-gc-7 py-gc-2 text-tx2">{{ label }}</span>
-              <span class="min-w-0 truncate">{{ PR_DASHBOARD_COPY.detailsUnavailable }}</span>
+              <span v-if="pr.display.description !== null" class="min-w-0 truncate">{{ pr.display.description }}</span>
+              <span v-else class="min-w-0 truncate">{{ PR_DASHBOARD_COPY.detailsUnavailable }}</span>
             </span>
           </button>
         </div>
@@ -186,9 +205,9 @@ function onKeydown(event: KeyboardEvent): void {
         <div class="flex flex-col gap-gc-14 p-gc-14 text-gc-11_5">
           <div class="flex flex-wrap items-center gap-gc-6"><GcStatusPill :tone="PR_STATE_TONE[selectedPreview.state]" :label="PR_STATE_COPY[selectedPreview.state]" /><span>{{ activityLabel(selectedPreview.providerUpdatedAt) }}</span></div>
           <p>{{ authorLabel(selectedPreview.author) }}</p>
-          <section><h3 class="mb-gc-4 font-semibold">{{ PR_DASHBOARD_COPY.description }}</h3><p class="text-tx3">{{ PR_DASHBOARD_COPY.descriptionUnavailable }}</p></section>
-          <section><h3 class="mb-gc-4 font-semibold">{{ PR_DASHBOARD_COPY.checks }}</h3><p class="text-tx3">{{ PR_DASHBOARD_COPY.checksUnavailable }}</p></section>
-          <section><h3 class="mb-gc-4 font-semibold">{{ PR_DASHBOARD_COPY.reviewers }}</h3><p class="text-tx3">{{ PR_DASHBOARD_COPY.reviewerUnavailable }}</p><GcStatusPill v-if="selectedPreview.reviewDecision !== null" class="mt-gc-6" :tone="PR_REVIEW_DECISION_TONE[selectedPreview.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[selectedPreview.reviewDecision]" /></section>
+          <section><h3 class="mb-gc-4 font-semibold">{{ PR_DASHBOARD_COPY.description }}</h3><p class="text-tx3">{{ selectedPreview.display.description ?? PR_DASHBOARD_COPY.descriptionUnavailable }}</p></section>
+          <section><h3 class="mb-gc-4 font-semibold">{{ PR_DASHBOARD_COPY.checks }}</h3><p class="text-tx3">{{ checksLabel(selectedPreview) }}</p></section>
+          <section><h3 class="mb-gc-4 font-semibold">{{ PR_DASHBOARD_COPY.reviewers }}</h3><p class="text-tx3">{{ selectedPreview.display.reviewers === null ? PR_DASHBOARD_COPY.reviewerUnavailable : selectedPreview.display.reviewers.map(reviewer => reviewer.login).join(', ') || PR_DASHBOARD_COPY.noReviewers }}</p><GcStatusPill v-if="selectedPreview.reviewDecision !== null" class="mt-gc-6" :tone="PR_REVIEW_DECISION_TONE[selectedPreview.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[selectedPreview.reviewDecision]" /></section>
           <p class="text-tx3">{{ PR_DASHBOARD_COPY.detailsUnavailable }}</p>
           <GcButton data-ui="pull-request-preview.open-review" @click="openReview(selectedPreview)">{{ PR_DASHBOARD_COPY.openReview }}</GcButton>
         </div>

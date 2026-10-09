@@ -9,13 +9,16 @@ import sys
 
 
 CONTRACT_VERSION = 1
-EXPECTED_COMMAND_COUNT = 335
 MIN_BINDINGS_BYTES = 100_000
+REGISTRATION_PATH = Path(__file__).resolve().parents[2] / "src-tauri/src/lib.rs"
 SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
 COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}")
 COMMAND_PATTERN = re.compile(r"[a-z][a-z0-9_]*")
 TICKET_PATTERN = re.compile(r"NGG-[1-9][0-9]*")
 INVOKE_PATTERN = re.compile(rb'TAURI_INVOKE\("([a-z][a-z0-9_]*)"')
+RUST_IDENTIFIER = re.compile(r"(?:r#)?[A-Za-z_][A-Za-z0-9_]*")
+RUST_RAW_STRING = re.compile(r'(?:br|rb|r)(#*)"')
+RUST_CHAR = re.compile(r"'(?:\\.|[^'\\\n])'")
 MANIFEST_FIELDS = {
     "version",
     "baselineCommit",
@@ -32,6 +35,114 @@ REBASELINE_HINT = "an intentional change requires IPC_REBASELINE_TICKET=NGG-<id>
 
 class ContractError(Exception):
     pass
+
+
+def rust_tokens(source: str) -> list[str]:
+    tokens = []
+    index = 0
+    while index < len(source):
+        if source[index].isspace():
+            index += 1
+        elif source.startswith("//", index):
+            end = source.find("\n", index + 2)
+            index = len(source) if end < 0 else end + 1
+        elif source.startswith("/*", index):
+            depth = 1
+            index += 2
+            while depth:
+                if index >= len(source):
+                    raise ContractError("unterminated Rust block comment")
+                if source.startswith("/*", index):
+                    depth += 1
+                    index += 2
+                elif source.startswith("*/", index):
+                    depth -= 1
+                    index += 2
+                else:
+                    index += 1
+        else:
+            raw = RUST_RAW_STRING.match(source, index)
+            if raw is not None:
+                closing = source.find('"' + raw.group(1), raw.end())
+                if closing < 0:
+                    raise ContractError("unterminated Rust raw string")
+                index = closing + 1 + len(raw.group(1))
+            elif source[index] == '"':
+                index += 1
+                while index < len(source) and source[index] != '"':
+                    index += 2 if source[index] == "\\" else 1
+                if index >= len(source):
+                    raise ContractError("unterminated Rust string")
+                index += 1
+            elif source[index] == "'" and (character := RUST_CHAR.match(source, index)):
+                index = character.end()
+            else:
+                identifier = RUST_IDENTIFIER.match(source, index)
+                if identifier is not None:
+                    tokens.append(identifier.group())
+                    index = identifier.end()
+                elif source.startswith("::", index):
+                    tokens.append("::")
+                    index += 2
+                else:
+                    tokens.append(source[index])
+                    index += 1
+    return tokens
+
+
+def registered_commands(source: str) -> list[str]:
+    tokens = rust_tokens(source)
+    marker = ["tauri_specta", "::", "collect_commands", "!", "["]
+    starts = [index for index in range(len(tokens)) if tokens[index:index + len(marker)] == marker]
+    if len(starts) != 1:
+        raise ContractError(f"expected one collect_commands macro; found {len(starts)}")
+    opening = starts[0] + len(marker) - 1
+    stack = ["["]
+    closing = {"[": "]", "(": ")", "{": "}"}
+    end = opening + 1
+    while stack and end < len(tokens):
+        token = tokens[end]
+        if token in closing:
+            stack.append(token)
+        elif token in closing.values():
+            if token != closing[stack.pop()]:
+                raise ContractError("unbalanced collect_commands macro")
+        end += 1
+    if stack:
+        raise ContractError("unbalanced collect_commands macro")
+    body = tokens[opening + 1:end - 1]
+    commands = []
+    index = 0
+    while index < len(body):
+        if body[index:index + 1] == ["::"]:
+            index += 1
+        if index >= len(body):
+            raise ContractError("invalid collect_commands path segment")
+        if RUST_IDENTIFIER.fullmatch(body[index]) is None:
+            raise ContractError(f"invalid collect_commands entry: {body[index]}")
+        path = [body[index]]
+        index += 1
+        while body[index:index + 1] == ["::"]:
+            index += 1
+            if index >= len(body) or RUST_IDENTIFIER.fullmatch(body[index]) is None:
+                raise ContractError("invalid collect_commands path segment")
+            path.append(body[index])
+            index += 1
+        commands.append(path[-1].removeprefix("r#"))
+        if index < len(body) and body[index] != ",":
+            raise ContractError("collect_commands entries must be comma-separated")
+        if index < len(body):
+            index += 1
+    if not commands:
+        raise ContractError("collect_commands macro contains no commands")
+    if len(commands) != len(set(commands)):
+        duplicates = sorted(name for name in set(commands) if commands.count(name) > 1)
+        raise ContractError(f"collect_commands macro contains duplicate commands: {duplicates}")
+    return commands
+
+
+def registered_command_names() -> list[str]:
+    return registered_commands(REGISTRATION_PATH.read_text())
 
 
 def read_regular_file(path: Path, subject: str) -> bytes:
@@ -77,9 +188,10 @@ def facts(content: bytes, commands: list[str]) -> dict[str, object]:
 def binding_facts(path: Path) -> dict[str, object]:
     content = bindings_content(path, GENERATED_SUBJECT)
     commands = command_inventory(content, GENERATED_SUBJECT)
-    if len(commands) != EXPECTED_COMMAND_COUNT:
+    expected_command_count = len(registered_command_names())
+    if len(commands) != expected_command_count:
         raise ContractError(
-            f"{GENERATED_SUBJECT} contain {len(commands)} commands; expected {EXPECTED_COMMAND_COUNT}"
+            f"{GENERATED_SUBJECT} contain {len(commands)} commands; expected {expected_command_count}"
         )
     return facts(content, commands)
 
@@ -103,6 +215,7 @@ def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def manifest(path: Path) -> dict[str, object]:
+    expected_command_count = len(registered_command_names())
     content = read_regular_file(path, "binding contract")
     try:
         value = json.loads(content.decode("utf-8"), object_pairs_hook=unique_object)
@@ -123,14 +236,14 @@ def manifest(path: Path) -> dict[str, object]:
             "binding contract baselineCommit metadata must be a full lowercase commit SHA"
         )
     command_count = value["commandCount"]
-    if type(command_count) is not int or command_count != EXPECTED_COMMAND_COUNT:
-        raise ContractError(f"binding contract commandCount must be {EXPECTED_COMMAND_COUNT}")
+    if type(command_count) is not int or command_count != expected_command_count:
+        raise ContractError(f"binding contract commandCount must be {expected_command_count}")
     commands = value["commands"]
     if type(commands) is not list or any(type(name) is not str for name in commands):
         raise ContractError("binding contract commands must be a string array")
-    if len(commands) != EXPECTED_COMMAND_COUNT:
+    if len(commands) != expected_command_count:
         raise ContractError(
-            f"binding contract contains {len(commands)} commands; expected {EXPECTED_COMMAND_COUNT}"
+            f"binding contract contains {len(commands)} commands; expected {expected_command_count}"
         )
     if len(set(commands)) != len(commands):
         raise ContractError("binding contract commands must be unique")

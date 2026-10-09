@@ -3,8 +3,9 @@ use crate::wire;
 use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::{
-    TrackerAssignee, TrackerColor, TrackerField, TrackerIssuePreview, TrackerLatestComment,
-    TrackerLinkedIssue, TrackerProject, TrackerStateCategory, TrackerSubtaskProgress,
+    IssueComment, IssueCustomField, IssueDetails, IssueRelation, IssueSource, TrackerAssignee,
+    TrackerColor, TrackerField, TrackerIssuePreview, TrackerLatestComment, TrackerLinkedIssue,
+    TrackerProject, TrackerStateCategory, TrackerSubtaskProgress,
 };
 use std::collections::HashSet;
 
@@ -13,10 +14,10 @@ const MAX_ASSIGNEES: usize = 64;
 const MAX_TAGS: usize = 64;
 const MAX_LINK_GROUPS: usize = 32;
 const MAX_LINKED_ISSUES: usize = 64;
-const MAX_COMMENTS: usize = 128;
+pub(super) const MAX_COMMENTS: usize = 128;
 const MAX_COMMENT_COUNT: u64 = 1_000_000;
 const MAX_PERIOD_MINUTES: u64 = 10_000_000;
-const MAX_DESCRIPTION_BYTES: usize = 65_536;
+const MAX_DESCRIPTION_BYTES: usize = wire::MAX_PROSE_BYTES;
 const MAX_DESCRIPTION_EXCERPT_BYTES: usize = 4_096;
 const DESCRIPTION_EXCERPT_LINES: usize = 3;
 const STATE: &str = "State";
@@ -83,6 +84,7 @@ pub fn parse_issue_preview(
         spent_minutes: None,
         comment_count,
         latest_comment: latest_comment(value, comment_count)?,
+        details: None,
     };
     let mut seen = HashSet::new();
     for (index, field) in optional_list(value, "customFields")?.iter().enumerate() {
@@ -117,7 +119,119 @@ pub fn parse_issue_preview(
     if result.resolved_at_millis.is_some() {
         result.state_category = TrackerStateCategory::Closed;
     }
+    if value.get("description").is_some()
+        || value.get("comments").is_some()
+        || value.get("commentsCount").is_some()
+        || value.get("links").is_some()
+    {
+        result.details = Some(issue_details(value, &result)?);
+    }
     Ok(result)
+}
+
+fn issue_details(value: &Value, preview: &TrackerIssuePreview) -> Result<IssueDetails> {
+    let description = match value.get("description") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(_)) => Some(at(wire::prose(value, "description"), "description")?),
+        Some(_) => return Err(wire::rejected("description")),
+    };
+    let comments = match value.get("comments") {
+        None => None,
+        Some(Value::Array(rows)) if rows.len() > MAX_COMMENTS => None,
+        Some(_) => {
+            let rows = optional_list(value, "comments")?;
+            if preview.comment_count != Some(rows.len() as u64)
+                || rows.len() > MAX_COMMENTS
+                || rows.iter().any(|row| row.get("text").is_none())
+            {
+                None
+            } else {
+                Some(
+                    rows.iter()
+                        .enumerate()
+                        .map(|(index, row)| {
+                            let path = format!("comments[{index}]");
+                            let created_at_millis = at(
+                                timestamp(optional_value(row, "created")),
+                                &format!("{path}.created"),
+                            )?
+                            .ok_or_else(|| wire::rejected(&format!("{path}.created")))?;
+                            let body = at(wire::prose(row, "text"), &format!("{path}.text"))?;
+                            let author = optional_user(row, "author", &format!("{path}.author"))?
+                                .map(|user| match user.name {
+                                    Some(name) => name,
+                                    None => user.login,
+                                });
+                            Ok(IssueComment { body, author, created_at_millis })
+                        })
+                        .collect::<Result<Vec<_>>>()?,
+                )
+            }
+        }
+    };
+    let custom_fields = if value.get("customFields").is_some() {
+        Some(
+            optional_list(value, "customFields")?
+                .iter()
+                .enumerate()
+                .map(|(index, field)| {
+                    let name =
+                        at(wire::text(field, "name"), &format!("customFields[{index}].name"))?;
+                    let values = custom_values(
+                        optional_value(field, "value"),
+                        &format!("customFields[{index}].value"),
+                    )?;
+                    Ok(IssueCustomField { name, values })
+                })
+                .collect::<Result<Vec<_>>>()?,
+        )
+    } else {
+        None
+    };
+    let linked_issues = value.get("links").map(|_| {
+        preview
+            .linked_issues
+            .iter()
+            .map(|link| IssueRelation {
+                source: IssueSource::YouTrack,
+                id: link.issue_id.clone(),
+                title: link.summary.clone(),
+                relationship: link.link_type.clone(),
+                web_url: None,
+            })
+            .collect()
+    });
+    Ok(IssueDetails {
+        description,
+        comments,
+        custom_fields,
+        linked_issues,
+        linked_pull_requests: None,
+    })
+}
+
+fn custom_values(value: &Value, path: &str) -> Result<Vec<String>> {
+    match value {
+        Value::Null => Ok(Vec::new()),
+        Value::Array(values) if values.len() <= wire::MAX_LIST_ITEMS => values
+            .iter()
+            .enumerate()
+            .map(|(index, item)| custom_values(item, &format!("{path}[{index}]")))
+            .collect::<Result<Vec<_>>>()
+            .map(|groups| groups.into_iter().flatten().collect()),
+        Value::Array(_) => Err(wire::rejected(path)),
+        Value::String(raw) if raw.is_empty() => Ok(Vec::new()),
+        Value::String(raw) => Ok(vec![at(wire::outgoing_prose(raw, path), path)?]),
+        Value::Number(_) | Value::Bool(_) => Ok(vec![value.to_string()]),
+        Value::Object(_) => {
+            for name in ["name", "fullName", "login", "presentation", "text", "minutes"] {
+                if let Some(item) = value.get(name) {
+                    return custom_values(item, &format!("{path}.{name}"));
+                }
+            }
+            Ok(vec![at(wire::outgoing_prose(&value.to_string(), path), path)?])
+        }
+    }
 }
 
 fn state_category(

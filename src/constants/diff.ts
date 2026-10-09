@@ -10,6 +10,9 @@ export const DIFF_COPY = {
   treeToWorkdir: 'Commit to working tree',
   oldSha: 'Old commit SHA',
   newSha: 'New commit SHA',
+  oldRef: 'Old ref',
+  newRef: 'New ref',
+  chooseRef: 'Choose a ref',
   load: 'Load diff',
   loadingFile: 'Loading diff file…',
   idle: 'Choose a comparison and load its diff.',
@@ -30,7 +33,6 @@ export const DIFF_COPY = {
   origins: { context: 'Context', addition: 'Added', deletion: 'Deleted' } satisfies Record<DiffLineOrigin, string>,
 } as const
 
-export const DIFF_REF_LIST_ID = 'diff-ref-suggestions'
 export const DIFF_TARGET_KINDS = ['workdirToIndex', 'indexToHead', 'treeToTree'] as const satisfies readonly DiffTarget['kind'][]
 export const DIFF_ORIGINS = {
   context: { marker: ' ', classes: 'text-tx' },

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, ref } from 'vue'
+import { flushPromises } from '@vue/test-utils'
 
 import { useIndexedCommitReveal } from '@/composables/useIndexedCommitReveal'
 import { INDEX_RECOVERY_MS } from '@/composables/useIndexedHistory'
@@ -84,7 +85,7 @@ describe('indexed commit reveal', () => {
     expect(commands.getCommitPosition).toHaveBeenCalledTimes(1)
     expect(state.reveal).not.toHaveBeenCalled()
     resolveOld({ status: 'ok', data: 88 })
-    await settle()
+    await flushPromises()
     expect(commands.getCommitPosition).toHaveBeenCalledTimes(2)
     expect(commands.getCommitPosition).toHaveBeenLastCalledWith(
       change === 'selection' ? '/nixpkgs' : '/other-repository',

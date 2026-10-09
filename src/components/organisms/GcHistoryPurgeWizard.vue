@@ -5,7 +5,7 @@ import { computed, ref, watch } from 'vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import { HISTORY_PURGE_COPY as copy } from '@/constants/historyPurge'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { RemoteRef } from '@/types/generated/bindings'
 import { toIpcError } from '@/utils/ipcError'
 

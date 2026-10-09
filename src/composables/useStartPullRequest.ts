@@ -1,6 +1,7 @@
 import { computed, ref, watch, type Ref } from 'vue'
 
-import { commands, type BranchRef, type ResolveRemoteBranchReviewRequest } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
+import type { BranchRef, ResolveRemoteBranchReviewRequest } from '@/types/generated/bindings'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'

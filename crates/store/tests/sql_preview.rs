@@ -91,10 +91,11 @@ fn running_phase_migration_rollback_preserves_sessions_as_starting() {
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, PREVIEW_RUNNING_MIGRATION);
     let reverted =
-        connection.revert_last_migration(store::MIGRATIONS).expect("revert migration 104");
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert running phase");
     assert_eq!(reverted.to_string(), PREVIEW_RUNNING_MIGRATION);
-    let applied = connection.run_next_migration(store::MIGRATIONS).expect("apply migration 104");
+    let applied = connection.run_next_migration(store::MIGRATIONS).expect("apply running phase");
     assert_eq!(applied.to_string(), PREVIEW_RUNNING_MIGRATION);
 
     let sessions = [

@@ -1,6 +1,6 @@
 import { isRebasePlan } from '@/composables/useRebasePlan'
 import { HISTORY_REORDER_COPY } from '@/constants/historyReorder'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { BranchRef, RebasePlan } from '@/types/generated/bindings'
 
 export interface HistoryReorderReady { plan: RebasePlan; shas: ReadonlySet<string> }

@@ -169,20 +169,26 @@ struct Core {
 pub struct LeaseService {
     core: Arc<Core>,
     #[cfg(feature = "test-support")]
-    advisory_attempt: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    advisory_attempt: Mutex<Option<TestObserver>>,
     #[cfg(feature = "test-support")]
-    worker_thread_start: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    worker_thread_start: Mutex<Option<TestObserver>>,
     #[cfg(feature = "test-support")]
-    contained_before_start: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    contained_before_start: Mutex<Option<TestObserver>>,
     #[cfg(feature = "test-support")]
-    contained_after_start_check: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    contained_after_start_check: Mutex<Option<TestObserver>>,
     #[cfg(feature = "test-support")]
-    process_after_spawn: Mutex<Option<Arc<dyn Fn(u32) + Send + Sync>>>,
+    process_after_spawn: Mutex<Option<ProcessSpawnObserver>>,
     #[cfg(feature = "test-support")]
-    advisory_publication: Mutex<
-        Option<Arc<dyn Fn(crate::AdvisoryPublicationStep) -> std::io::Result<()> + Send + Sync>>,
-    >,
+    advisory_publication: Mutex<Option<AdvisoryPublicationObserver>>,
 }
+
+#[cfg(feature = "test-support")]
+type TestObserver = Arc<dyn Fn() + Send + Sync>;
+#[cfg(feature = "test-support")]
+type ProcessSpawnObserver = Arc<dyn Fn(u32) + Send + Sync>;
+#[cfg(feature = "test-support")]
+type AdvisoryPublicationObserver =
+    Arc<dyn Fn(crate::AdvisoryPublicationStep) -> std::io::Result<()> + Send + Sync>;
 
 impl LeaseService {
     #[cfg(feature = "test-support")]

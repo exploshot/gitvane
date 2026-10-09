@@ -2,8 +2,9 @@
 use agents::microvm::session::MicroVmWorkerBackend;
 use agents::{
     ContainedWorkerBackend, GuestTask, LeaseError, LeaseService, OwnedContainedWorker,
-    WorkerOutputReceiver, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
-    WorkerTiming, start_owned_contained_worker_with_start_check,
+    WorkerAdmission, WorkerOutputReceiver, WorkerProcessLaunch, WorkerProcessLimits,
+    WorkerProcessProfile, WorkerStartChecks, WorkerTiming,
+    start_owned_contained_worker_with_start_check,
 };
 #[cfg(feature = "test-support")]
 use agents::{OwnedProcess, start_owned_process_with_start_check};
@@ -1643,27 +1644,29 @@ impl DaemonReadBinding {
         let started =
             abort.start(&stop, &bound, |before_spawn, worker_start| match (backend, task) {
                 (Some(backend), Some(task)) => start_owned_contained_worker_with_start_check(
-                    Arc::clone(&self.leases),
-                    worktree,
-                    &owner,
-                    task_id.as_str(),
-                    timing,
+                    WorkerAdmission {
+                        service: Arc::clone(&self.leases),
+                        worktree,
+                        owner: owner.to_owned(),
+                        task: task_id.as_str().to_owned(),
+                        timing,
+                    },
                     task,
                     backend,
-                    before_spawn,
-                    worker_start,
+                    WorkerStartChecks { before_spawn, worker_start },
                 )
                 .map(|(worker, output)| (WorkerExecution::Contained(worker), output)),
                 #[cfg(feature = "test-support")]
                 (None, None) => start_owned_process_with_start_check(
-                    Arc::clone(&self.leases),
-                    worktree,
-                    &owner,
-                    task_id.as_str(),
-                    timing,
+                    WorkerAdmission {
+                        service: Arc::clone(&self.leases),
+                        worktree,
+                        owner: owner.to_owned(),
+                        task: task_id.as_str().to_owned(),
+                        timing,
+                    },
                     WorkerProcessLaunch { profile, input: Some(input), limits: host.limits },
-                    before_spawn,
-                    worker_start,
+                    WorkerStartChecks { before_spawn, worker_start },
                 )
                 .map(|(worker, output)| (WorkerExecution::Direct(worker), output)),
                 _ => Err(WorkerError::Operation(missing_worker_vm())),

@@ -2,9 +2,9 @@ use agents::{
     ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, DirectoryIdentity, GuestTask,
     LeaseClock, LeaseError, LeaseResult, LeaseService, MAX_WORKER_PROCESS_STOP_WINDOW,
     MIN_WORKER_OUTPUT_UPDATES, OwnedProcess, SystemLeaseClock, WORKER_PROCESS_OUTPUT_OPERATION,
-    WORKER_PROCESS_RUNTIME_OPERATION, WorkerOutputReceiver, WorkerProcessLaunch,
-    WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, WorktreeAuthority, WorktreeHandle,
-    start_owned_contained_worker, start_owned_contained_worker_with_start_check,
+    WORKER_PROCESS_RUNTIME_OPERATION, WorkerAdmission, WorkerOutputReceiver, WorkerProcessLaunch,
+    WorkerProcessLimits, WorkerProcessProfile, WorkerStartChecks, WorkerTiming, WorktreeAuthority,
+    WorktreeHandle, start_owned_contained_worker, start_owned_contained_worker_with_start_check,
     start_owned_process, start_owned_process_with_recorder_for_test,
     start_owned_process_with_start_check,
 };
@@ -366,21 +366,25 @@ fn cancelled_start_check_after_advisory_publication_prevents_process_spawn() {
     let worktree = fixture.service.register_worktree(authority).unwrap();
     let checked = AtomicBool::new(false);
     let result = start_owned_process_with_start_check(
-        Arc::clone(&fixture.service),
-        worktree,
-        "fixture-owner",
-        "cancelled-after-advisory",
-        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        WorkerAdmission {
+            service: Arc::clone(&fixture.service),
+            worktree,
+            owner: "fixture-owner".to_owned(),
+            task: "cancelled-after-advisory".to_owned(),
+            timing: WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        },
         WorkerProcessLaunch {
             profile: Arc::new(shell(&format!(": > {LAUNCH_MARKER}"))),
             input: None,
             limits: limits(),
         },
-        &|| {
-            checked.store(true, Ordering::Release);
-            Err(WorkerError::Cancelled)
+        WorkerStartChecks {
+            before_spawn: &|| {
+                checked.store(true, Ordering::Release);
+                Err(WorkerError::Cancelled)
+            },
+            worker_start: Arc::new(|| Ok(())),
         },
-        Arc::new(|| Ok(())),
     );
     assert!(matches!(result, Err(WorkerError::Cancelled)));
     assert!(checked.load(Ordering::Acquire));
@@ -478,21 +482,25 @@ async fn cancellation_during_worker_start_never_starts_vm() {
     let worker_released = Arc::clone(&released);
     let armed = AtomicBool::new(true);
     let (worker, _output) = start_owned_contained_worker_with_start_check(
-        Arc::clone(&fixture.service),
-        fixture.worktree(),
-        "fixture-owner",
-        "worker-start-gate",
-        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        WorkerAdmission {
+            service: Arc::clone(&fixture.service),
+            worktree: fixture.worktree(),
+            owner: "fixture-owner".to_owned(),
+            task: "worker-start-gate".to_owned(),
+            timing: WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        },
         startup_task(),
         backend.clone(),
-        &|| Ok(()),
-        Arc::new(move || {
-            if armed.swap(false, Ordering::AcqRel) {
-                worker_entered.wait();
-                worker_released.wait();
-            }
-            Ok(())
-        }),
+        WorkerStartChecks {
+            before_spawn: &|| Ok(()),
+            worker_start: Arc::new(move || {
+                if armed.swap(false, Ordering::AcqRel) {
+                    worker_entered.wait();
+                    worker_released.wait();
+                }
+                Ok(())
+            }),
+        },
     )
     .expect("contained worker");
     tokio::time::timeout(WAIT, tokio::task::spawn_blocking(move || entered.wait()))

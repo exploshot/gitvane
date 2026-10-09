@@ -16,7 +16,8 @@ pub use lease_control::{
 
 mod worker;
 pub use worker::{
-    OwnedWorker, WorkerContext, WorkerTiming, cancellation_refusal, start_owned_worker,
+    OwnedWorker, WorkerContext, WorkerStartChecks, WorkerTiming, cancellation_refusal,
+    start_owned_worker,
 };
 mod process;
 #[cfg(feature = "test-support")]
@@ -31,10 +32,10 @@ pub use process::{
     RawOutputReceiver, RawOutputUpdate, WORKER_PROCESS_DIRECTORY_OPERATION,
     WORKER_PROCESS_DRAIN_OPERATION, WORKER_PROCESS_INPUT_OPERATION,
     WORKER_PROCESS_OUTPUT_OPERATION, WORKER_PROCESS_RUNTIME_OPERATION,
-    WORKER_PROCESS_SIGNAL_OPERATION, WORKER_PROCESS_WAIT_OPERATION, WorkerOutputReceiver,
-    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, start_owned_contained_worker,
-    start_owned_contained_worker_with_start_check, start_owned_process,
-    start_owned_process_with_start_check,
+    WORKER_PROCESS_SIGNAL_OPERATION, WORKER_PROCESS_WAIT_OPERATION, WorkerAdmission,
+    WorkerOutputReceiver, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
+    start_owned_contained_worker, start_owned_contained_worker_with_start_check,
+    start_owned_process, start_owned_process_with_start_check,
 };
 mod vendor_auth_probe;
 pub use vendor_auth_probe::vendor_auth_probe;

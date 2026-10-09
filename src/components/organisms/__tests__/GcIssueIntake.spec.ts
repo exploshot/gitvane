@@ -914,7 +914,10 @@ it('keeps one tracker host rendered when another host fails', async () => {
   expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(1)
   expect(wrapper.text()).toContain('Second host issue')
   expect(wrapper.text()).toContain(copy.trackerFailed)
-  expect(wrapper.get('[data-ui="issues.synced"]').text()).toContain('Partially synced')
+  expect(wrapper.get('[data-ui="issues.sync-indicator"]').classes()).toContain('bg-red')
+  await wrapper.get('[data-ui="issues.refresh"]').trigger('focusin')
+  await flushPromises()
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Partially synced')
   expect(wrapper.text()).not.toContain('First tracker unavailable')
   expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.trackerFailed, details: copy.connectionUnavailable })])
 })
@@ -948,7 +951,10 @@ it('retains failed host rows and replaces successful host rows during automatic 
     expect(wrapper.find('[data-issue-key="first:NGG-1"]').exists()).toBe(true)
     expect(wrapper.find('[data-issue-key="second:NGG-2"]').exists()).toBe(false)
     expect(wrapper.find('[data-issue-key="second:NGG-3"]').exists()).toBe(true)
-    expect(wrapper.get('[data-ui="issues.synced"]').text()).toContain('Partially synced')
+    expect(wrapper.get('[data-ui="issues.sync-indicator"]').classes()).toContain('bg-red')
+    await wrapper.get('[data-ui="issues.refresh"]').trigger('focusin')
+    await flushPromises()
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Partially synced')
     expect(useToastStore().items).toEqual([])
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
@@ -1013,7 +1019,10 @@ it('clears a successful empty project when a failed sibling has no retained rows
     expect(ipc.listOpenIssueTrackerIssues).toHaveBeenCalledTimes(4)
     expect(wrapper.find('[data-issue-key="work:OPS-1"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(0)
-    expect(wrapper.get('[data-ui="issues.synced"]').text()).toContain('Partially synced')
+    expect(wrapper.get('[data-ui="issues.sync-indicator"]').classes()).toContain('bg-red')
+    await wrapper.get('[data-ui="issues.refresh"]').trigger('focusin')
+    await flushPromises()
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Partially synced')
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
 
@@ -1242,7 +1251,11 @@ it('syncs issues on a visibility-safe timer and keeps manual refresh available',
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   try {
     await flushPromises()
-    expect(wrapper.get('[data-ui="issues.synced"]').text()).toContain('Synced')
+    expect(wrapper.find('[data-ui="issues.synced"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Synced now')
+    await wrapper.get('[data-ui="issues.refresh"]').trigger('focusin')
+    await flushPromises()
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Synced')
     expect(ipc.listProviderIssues).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
     await flushPromises()
@@ -1251,6 +1264,38 @@ it('syncs issues on a visibility-safe timer and keeps manual refresh available',
     await flushPromises()
     expect(ipc.listProviderIssues).toHaveBeenCalledTimes(3)
   } finally { wrapper.unmount(); vi.useRealTimers() }
+})
+
+it('keeps issue refresh progress and failure details inside the Refresh button', async () => {
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  expect(wrapper.find('[data-ui="issues.sync-indicator"]').exists()).toBe(false)
+  let finish!: (value: { status: 'error'; error: { code: string; message: string } }) => void
+  ipc.listProviderIssues.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await wrapper.get('[data-ui="issues.refresh"]').trigger('click')
+  expect(wrapper.get('[data-ui="issues.refresh"]').attributes('aria-busy')).toBe('true')
+  expect(wrapper.find('.issue-spin').exists()).toBe(true)
+  finish({ status: 'error', error: { code: 'transport', message: 'Service down' } })
+  await flushPromises()
+  expect(wrapper.get('[data-ui="issues.sync-indicator"]').classes()).toContain('bg-red')
+  await wrapper.get('[data-ui="issues.refresh"]').trigger('focusin')
+  await flushPromises()
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(copy.loadFailed)
+  expect(wrapper.find('[data-ui="issues.synced"]').exists()).toBe(false)
+})
+
+it('marks the Refresh button stale when an inactive issue snapshot ages past the sync interval', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  try {
+    await flushPromises()
+    expect(wrapper.find('[data-ui="issues.sync-indicator"]').exists()).toBe(false)
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-ui="issues.sync-indicator"]').classes()).toContain('bg-amber')
+  } finally { wrapper.unmount(); vi.restoreAllMocks(); vi.useRealTimers() }
 })
 
 it('shows an unavailable state and clears old rows when automatic provider sync loses the repository', async () => {
@@ -1270,7 +1315,10 @@ it('shows an unavailable state and clears old rows when automatic provider sync 
     expect(wrapper.text()).toContain(copy.unavailable)
     expect(wrapper.findAll('.issue-row')).toHaveLength(0)
     expect(wrapper.find('.issue-detail').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="issues.synced"]').text()).toBe(copy.notSynced)
+    expect(wrapper.find('[data-ui="issues.synced"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="issues.refresh"]').trigger('focusin')
+    await flushPromises()
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(copy.notSynced)
     expect(useToastStore().items).toEqual([])
     expect(vi.getTimerCount()).toBe(0)
   } finally { wrapper.unmount(); vi.useRealTimers() }

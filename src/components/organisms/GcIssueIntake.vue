@@ -4,6 +4,7 @@ import GcCard from '@/components/atoms/GcCard.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcIssueTrackerAvatar from '@/components/atoms/GcIssueTrackerAvatar.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcIssueFields from '@/components/molecules/GcIssueFields.vue'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
@@ -151,6 +152,9 @@ const syncedLabel = computed(() => {
   const age = relativeShort(Math.floor(lastSyncedAt.value / ISSUE_TIME_UNIT_MS), now.value)
   return loadError.value !== null || trackerError.value !== null ? copy.partialSync(age) : copy.synced(age)
 })
+const syncTooltip = computed(() => [syncedLabel.value, loadError.value, trackerError.value].filter(value => value !== null).join('\n'))
+const syncIndicator = computed(() => loadError.value !== null || trackerError.value !== null ? 'error'
+  : lastSyncedAt.value !== null && now.value - lastSyncedAt.value >= ISSUE_SYNC_INTERVAL_MS ? 'stale' : 'idle')
 const hasTrackerPages = computed(() => [...trackerOffsets.value.values()].some(offset => offset !== null))
 const nextCursor = ref<string | null>(null)
 const cursor = ref<string | null>(null)
@@ -889,11 +893,13 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
         </select>
       </label>
       <div class="issue-sync">
-        <span data-ui="issues.synced" class="text-gc-11 text-tx3">{{ syncedLabel }}</span>
-        <button v-if="repoPath !== null" data-ui="issues.refresh" type="button" class="issue-sync-button" :disabled="loading || trackerLoading" @click="refresh()">
-          <GcIcon name="spinner" size="control" :class="loading || trackerLoading ? 'issue-spin' : ''" />
-          {{ copy.refresh }}
-        </button>
+        <GcTooltip v-if="repoPath !== null" v-slot="{ describedBy }" :text="syncTooltip">
+          <button data-ui="issues.refresh" type="button" class="issue-sync-button" :disabled="loading || trackerLoading" :aria-busy="loading || trackerLoading" :aria-describedby="describedBy" @click="refresh()">
+            <GcIcon v-if="loading || trackerLoading" name="spinner" size="control" class="issue-spin" />
+            <span v-else-if="syncIndicator !== 'idle'" data-ui="issues.sync-indicator" class="issue-sync-dot" :class="syncIndicator === 'error' ? 'bg-red' : 'bg-amber'" />
+            {{ copy.refresh }}
+          </button>
+        </GcTooltip>
       </div>
     </GcWorkspaceToolbar>
     <div class="issue-content">
@@ -1036,6 +1042,7 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
 .issue-shortcuts { padding: 0 12px; color: var(--gc-tx3); font-size: 11px; }
 button:disabled { opacity: .5; }
 .issue-spin { animation: issue-spin 1s linear infinite; }
+.issue-sync-dot { width: var(--gc-size-6); height: var(--gc-size-6); border-radius: var(--gc-round); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @keyframes issue-spin { to { transform: rotate(360deg); } }
 </style>

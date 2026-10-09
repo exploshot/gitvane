@@ -2,14 +2,15 @@
 
 use agents::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseService, MicroVmBackendHandle,
-    RunContext, RunHandle, RunnerLiveness, RunnerStopReport, SystemLeaseClock,
+    RunContext, RunHandle, RunTransition, RunnerLiveness, RunnerStopReport, SystemLeaseClock,
+    apply_run_transition,
 };
 use shared_errors::{
     AgentHistoryRejection, AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result,
 };
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
-    MAX_AGENT_RUN_TEXT_BYTES, RunAttempt, RunKind, RunState, RunTerminal,
+    MAX_AGENT_RUN_TEXT_BYTES, RunAttempt, RunKind, RunState, RunStepKind, RunTerminal,
 };
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmSessionId, SessionEvent,
@@ -25,6 +26,7 @@ use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{
     DEFAULT_RUN_CAPACITY, EGRESS_DENIAL_ARTIFACT_KIND, MAX_RETAINED_RUN_OUTPUTS, RunGate,
     RunServices, egress_denial_payload, record_egress_denial, validate_runner_output,
+    validate_runner_output_with_limit,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::{
@@ -62,6 +64,8 @@ const SECOND_RUN_BYTE: u8 = 2;
 const EXIT_CODE: i32 = 0;
 const INITIAL_ATTEMPT: u64 = 1;
 const DENIAL_ARTIFACT_READ_BYTES: u32 = 512;
+const RUN_DETAIL_PAGE_LIMIT: u32 = 10;
+const INITIAL_EVENT_CURSOR: u64 = 0;
 
 #[test]
 fn egress_denial_payload_contains_only_validated_host_and_reason() {
@@ -424,41 +428,72 @@ async fn validated_run_output_is_a_durable_verified_artifact() {
 }
 
 #[tokio::test]
-async fn egress_denial_is_visible_in_live_and_replayed_run_history() {
+async fn egress_denial_frame_is_visible_in_live_and_replayed_run_history() {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
         let fixture = fixture_with_argument(LONG_RUNNING_ARGUMENT).await;
         let request = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
         let running = fixture.services.submit(request.clone()).await.expect("running run");
         assert_eq!(running.state, RunState::Running);
         let path = fixture.path.to_str().expect("repository path").to_owned();
-        let initial = fixture.services.events_since(path.clone(), 0).await.expect("initial events");
+        let initial = fixture
+            .services
+            .events_since(path.clone(), INITIAL_EVENT_CURSOR)
+            .await
+            .expect("initial events");
         assert!(!initial.is_empty());
         let before = initial.last().expect("last initial event").sequence;
         let host = EgressHost::try_from("api.example.test".to_owned()).expect("host");
-        record_egress_denial(
-            Arc::clone(&fixture.store),
-            fixture._scratch.path(),
+        let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+        sender
+            .send(SessionEvent::EgressDenied {
+                sequence: FIRST_SEQUENCE,
+                host,
+                reason: EgressDenyReason::HostNotAllowed,
+            })
+            .await
+            .expect("denial frame");
+        sender
+            .send(SessionEvent::Exited {
+                sequence: SECOND_SEQUENCE,
+                outcome: GuestExit::Code { code: EXIT_CODE },
+            })
+            .await
+            .expect("terminal frame");
+        let mut stream = handle.take_output().await.expect("stream");
+        let (output, _, _, _) = validate_runner_output_with_limit(
             request.run_id,
-            &host,
-            EgressDenyReason::HostNotAllowed,
+            &mut stream,
+            false,
+            false,
+            Some((Arc::clone(&fixture.store), fixture._scratch.path())),
         )
         .await
-        .expect("record denial");
+        .expect("ingest denial frame");
+        assert!(matches!(
+            output,
+            Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
+        ));
         let replay = fixture.services.replay_events_since(path, before).await.expect("replay");
         assert_eq!(replay.events.len(), 1);
         assert_eq!(replay.events[0].state, RunState::Running);
         assert_eq!(replay.events[0].revision, running.revision + 1);
         let detail = fixture
             .store
-            .get_agent_run_detail(request.run_id, None, None, 10)
+            .get_agent_run_detail(request.run_id, None, None, RUN_DETAIL_PAGE_LIMIT)
             .await
             .expect("detail");
+        assert!(!detail.steps.is_empty());
+        let denial_steps: Vec<_> =
+            detail.steps.iter().filter(|step| step.kind == RunStepKind::EgressDenied).collect();
+        assert_eq!(denial_steps.len(), 1);
+        assert!(!detail.artifacts.is_empty());
         let denials: Vec<_> = detail
             .artifacts
             .iter()
             .filter(|artifact| artifact.kind == EGRESS_DENIAL_ARTIFACT_KIND)
             .collect();
         assert_eq!(denials.len(), 1);
+        assert_eq!(denials[0].step_sequence, Some(denial_steps[0].sequence));
         let chunk = fixture
             .store
             .read_agent_artifact_chunk(
@@ -473,6 +508,79 @@ async fn egress_denial_is_visible_in_live_and_replayed_run_history() {
         assert_eq!(value["host"], "api.example.test");
         assert_eq!(value["reason"], "hostNotAllowed");
         fixture.services.cancel(request.run_id, detail.run.revision).await.expect("cancel");
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn cancelled_run_does_not_record_an_orphaned_egress_artifact() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = fixture_with_argument(LONG_RUNNING_ARGUMENT).await;
+        let request = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        let running = fixture.services.submit(request.clone()).await.expect("running run");
+        assert_eq!(running.state, RunState::Running);
+        let record = fixture.store.get_agent_run(request.run_id).await.expect("running record");
+        let (stale_next, stale_step) =
+            apply_run_transition(&record, &RunTransition::EgressDenied, record.run.updated_at_ms)
+                .expect("denial transition");
+        let path = fixture.path.to_str().expect("repository path").to_owned();
+        let cancelled =
+            fixture.services.cancel(request.run_id, running.revision).await.expect("cancel");
+        assert_eq!(cancelled.state, RunState::Cancelled);
+        fixture.services.read_validated_output(request.run_id).await.expect("cancelled output");
+        let before = fixture
+            .services
+            .replay_events_since(path.clone(), INITIAL_EVENT_CURSOR)
+            .await
+            .expect("events");
+        assert!(!before.events.is_empty());
+        let host = EgressHost::try_from("api.example.test".to_owned()).expect("host");
+        assert!(matches!(
+            fixture
+                .store
+                .write_agent_artifact_with_transition(
+                    fixture._scratch.path(),
+                    request.run_id,
+                    record.run.revision,
+                    stale_next,
+                    stale_step,
+                    EGRESS_DENIAL_ARTIFACT_KIND.to_owned(),
+                    egress_denial_payload(&host, EgressDenyReason::HostNotAllowed)
+                        .expect("denial payload"),
+                    record.run.updated_at_ms,
+                )
+                .await,
+            Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
+        ));
+        record_egress_denial(
+            Arc::clone(&fixture.store),
+            fixture._scratch.path(),
+            request.run_id,
+            &host,
+            EgressDenyReason::HostNotAllowed,
+        )
+        .await
+        .expect("late denial");
+        let after = fixture
+            .services
+            .replay_events_since(path, INITIAL_EVENT_CURSOR)
+            .await
+            .expect("replayed events");
+        assert_eq!(after.events.len(), before.events.len());
+        let detail = fixture
+            .store
+            .get_agent_run_detail(request.run_id, None, None, RUN_DETAIL_PAGE_LIMIT)
+            .await
+            .expect("detail");
+        assert!(!detail.steps.is_empty());
+        assert!(!detail.artifacts.is_empty());
+        let denials: Vec<_> = detail
+            .artifacts
+            .iter()
+            .filter(|artifact| artifact.kind == EGRESS_DENIAL_ARTIFACT_KIND)
+            .collect();
+        assert!(denials.is_empty());
     })
     .await
     .expect("test operation deadline");

@@ -4379,15 +4379,7 @@ pub async fn record_egress_denial(
     host: &EgressHost,
     reason: EgressDenyReason,
 ) -> Result<()> {
-    crate::agent_history::AgentHistoryService::new(Arc::clone(&store), root.to_path_buf())
-        .record_artifact(
-            run_id,
-            None,
-            EGRESS_DENIAL_ARTIFACT_KIND.to_owned(),
-            egress_denial_payload(host, reason)?,
-            now_ms()?,
-        )
-        .await?;
+    let payload = egress_denial_payload(host, reason)?;
     for _ in 0..EGRESS_EVENT_TRANSITION_RETRIES {
         let current = store.get_agent_run(run_id).await?;
         if current.run.state != RunState::Running {
@@ -4395,7 +4387,19 @@ pub async fn record_egress_denial(
         }
         let now = now_ms()?.max(current.run.updated_at_ms);
         let (next, step) = apply_run_transition(&current, &RunTransition::EgressDenied, now)?;
-        match store.transition_agent_run(run_id, current.run.revision, next, step).await {
+        match store
+            .write_agent_artifact_with_transition(
+                root,
+                run_id,
+                current.run.revision,
+                next,
+                step,
+                EGRESS_DENIAL_ARTIFACT_KIND.to_owned(),
+                payload.clone(),
+                now,
+            )
+            .await
+        {
             Ok(_) => return Ok(()),
             Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {}
             Err(error) => return Err(error),
@@ -4435,7 +4439,7 @@ fn redact_cli_session_ids(run_id: AgentRunId, text: &str) -> Result<String> {
     Ok(redacted)
 }
 
-async fn validate_runner_output_with_limit(
+pub async fn validate_runner_output_with_limit(
     run_id: AgentRunId,
     stream: &mut RunnerOutputStream,
     observe_cli_limits: bool,

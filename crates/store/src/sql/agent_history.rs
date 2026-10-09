@@ -16,10 +16,10 @@ use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRetentionPolicy,
     AgentRetentionSweep, AgentRunDetail,
 };
-use shared_types::agent_runtime::{AgentRun, AgentRunId, WorktreeDisposition};
+use shared_types::agent_runtime::{AgentRun, AgentRunId, AgentRunStep, WorktreeDisposition};
 
 use crate::secure_fs::{create_private_directory, create_private_staging_file};
-use crate::sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRepository};
+use crate::sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRepository};
 use crate::sql::error::{sql_err, write_transaction};
 use crate::sql::pool_history_retention;
 use crate::sql::schema::{agent_artifacts, agent_runs, bus_principals, microvm_sessions};
@@ -370,6 +370,51 @@ impl SqlStore {
         bytes: Vec<u8>,
         created_at_ms: i64,
     ) -> Result<AgentArtifact> {
+        self.write_agent_artifact_record(
+            app_data_dir,
+            run_id,
+            step_sequence,
+            kind,
+            bytes,
+            created_at_ms,
+            None,
+        )
+        .await
+    }
+
+    pub async fn write_agent_artifact_with_transition(
+        &self,
+        app_data_dir: &Path,
+        run_id: AgentRunId,
+        revision: u64,
+        next: AgentRunRecord,
+        step: AgentRunStep,
+        kind: String,
+        bytes: Vec<u8>,
+        created_at_ms: i64,
+    ) -> Result<AgentArtifact> {
+        self.write_agent_artifact_record(
+            app_data_dir,
+            run_id,
+            Some(step.sequence),
+            kind,
+            bytes,
+            created_at_ms,
+            Some((revision, next, step)),
+        )
+        .await
+    }
+
+    async fn write_agent_artifact_record(
+        &self,
+        app_data_dir: &Path,
+        run_id: AgentRunId,
+        step_sequence: Option<u64>,
+        kind: String,
+        bytes: Vec<u8>,
+        created_at_ms: i64,
+        transition: Option<(u64, AgentRunRecord, AgentRunStep)>,
+    ) -> Result<AgentArtifact> {
         if bytes.len() > AGENT_ARTIFACT_MAX_BYTES
             || kind.is_empty()
             || kind.len() > ARTIFACT_KIND_MAX_BYTES
@@ -402,7 +447,13 @@ impl SqlStore {
         let result = self
             .call(move |connection| {
                 write_transaction(connection, HISTORY_OPERATION, HISTORY_TABLE, |connection| {
-                    AgentRunRepository::get(connection, run_id)?;
+                    if let Some((revision, next, step)) = transition {
+                        AgentRunRepository::transition_in_transaction(
+                            connection, run_id, revision, &next, &step,
+                        )?;
+                    } else {
+                        AgentRunRepository::get(connection, run_id)?;
+                    }
                     let count: i64 = agent_artifacts::table
                         .filter(agent_artifacts::run_id.eq(run_id.to_hex()))
                         .count()

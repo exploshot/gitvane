@@ -1,4 +1,13 @@
-const EXPECTED_COMMAND_COUNT: usize = 332;
+const EXPECTED_COMMAND_COUNT: usize = 339;
+const FLOW_EXECUTION_SIGNATURES: [&str; 7] = [
+    "async listFlowExecutions(flowId: string) : Promise<Result<FlowExecution[], IpcError>> {",
+    "async getFlowExecution(id: string) : Promise<Result<FlowExecution, IpcError>> {",
+    "async getFlowExecutionForRun(runId: string) : Promise<Result<FlowExecution | null, IpcError>> {",
+    "async startFlowExecution(flowId: string, version: number, package: FlowPackage) : Promise<Result<FlowExecution, IpcError>> {",
+    "async approveFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {",
+    "async rejectFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {",
+    "async stopFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {",
+];
 const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;
 const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {";
 const EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT: usize = 3;
@@ -18,6 +27,19 @@ fn list_bus_inbox_fixture_uses_conversation_page() {
         signatures.into_iter().filter(|line| line.starts_with("async listBusInbox(")).collect();
     assert_eq!(inbox.len(), EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT);
     assert_eq!(inbox, [LIST_BUS_INBOX_SIGNATURE]);
+}
+
+#[test]
+fn flow_execution_commands_have_pinned_signatures() {
+    let signatures: Vec<&str> =
+        include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
+    assert_eq!(signatures.len(), EXPECTED_COMMAND_COUNT);
+    let execution: Vec<&str> = signatures
+        .into_iter()
+        .filter(|line| FLOW_EXECUTION_SIGNATURES.iter().any(|signature| line == *signature))
+        .collect();
+    assert_eq!(execution.len(), FLOW_EXECUTION_SIGNATURES.len());
+    assert_eq!(execution, FLOW_EXECUTION_SIGNATURES);
 }
 
 #[test]

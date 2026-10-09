@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use git_engine::{AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest};
-use shared_errors::{Error, FlowRejection, Result};
+use shared_errors::{AgentRunError, Error, FlowRejection, Result};
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
     MAX_AGENT_RUN_TEXT_BYTES, RunKind, RunState, WorktreeDisposition,
@@ -23,7 +23,9 @@ use crate::agent_author::AuthorArtifact as RuntimeAuthorArtifact;
 use crate::agent_runs::RunServices;
 use crate::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
 use crate::flows::MAX_FLOW_AGENTS;
-use crate::local_agent_review::{LocalReviewer, start_local_agent_review};
+use crate::local_agent_review::{
+    LocalReviewer, complete_local_agent_review, prepare_local_agent_review,
+};
 use crate::local_checks::LocalCheckGuest;
 use crate::local_review_quality;
 
@@ -42,6 +44,55 @@ fn unavailable() -> Error {
     Error::Flow { reason: FlowRejection::ExecutionUnavailable }
 }
 
+fn cancelled() -> Error {
+    Error::Flow { reason: FlowRejection::ExecutionChanged }
+}
+
+enum LiveCancellation {
+    Agent(AgentRunId),
+    Author(AgentRunId),
+    Finish,
+}
+
+#[derive(Clone, Copy)]
+pub enum LiveWaitMode {
+    Abort,
+    Finish,
+}
+
+pub async fn await_live_work<T, F, C>(
+    progress: &dyn FlowProgress,
+    work: F,
+    mode: LiveWaitMode,
+    on_cancel: C,
+) -> Result<T>
+where
+    F: Future<Output = Result<T>> + Send,
+    C: Future<Output = Result<()>> + Send,
+{
+    progress.ensure_active()?;
+    let mut work = Box::pin(work);
+    tokio::select! {
+        biased;
+        () = progress.cancelled() => {
+            match mode {
+                LiveWaitMode::Abort => {
+                    drop(work);
+                    on_cancel.await?;
+                }
+                LiveWaitMode::Finish => {
+                    work.await?;
+                }
+            }
+            Err(cancelled())
+        }
+        result = &mut work => {
+            progress.ensure_active()?;
+            result
+        }
+    }
+}
+
 pub struct LiveFlowRunner {
     runs: Arc<RunServices>,
     store: Arc<store::SqlStore>,
@@ -57,14 +108,57 @@ impl LiveFlowRunner {
         Self { runs, store, guest }
     }
 
+    async fn cancel_agent(&self, run_id: AgentRunId) -> Result<()> {
+        let run = match self.runs.get(run_id).await {
+            Ok(run) => run,
+            Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if !matches!(run.state, RunState::Completed | RunState::Cancelled) {
+            let cancelled = self.runs.cancel(run_id, run.revision).await?;
+            if cancelled.state != RunState::Cancelled {
+                return Err(unavailable());
+            }
+        }
+        Ok(())
+    }
+
+    async fn await_live<T, F>(
+        &self,
+        progress: &dyn FlowProgress,
+        work: F,
+        cancellation: LiveCancellation,
+    ) -> Result<T>
+    where
+        F: Future<Output = Result<T>> + Send,
+    {
+        match cancellation {
+            LiveCancellation::Agent(run_id) => {
+                await_live_work(progress, work, LiveWaitMode::Abort, self.cancel_agent(run_id))
+                    .await
+            }
+            LiveCancellation::Author(run_id) => {
+                await_live_work(progress, work, LiveWaitMode::Abort, self.cancel_author(run_id))
+                    .await
+            }
+            LiveCancellation::Finish => {
+                await_live_work(progress, work, LiveWaitMode::Finish, async { Ok(()) }).await
+            }
+        }
+    }
+
     async fn cancel_author(&self, run_id: AgentRunId) -> Result<()> {
-        let run = self.runs.get(run_id).await?;
+        let run = match self.runs.get(run_id).await {
+            Ok(run) => run,
+            Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => return Ok(()),
+            Err(error) => return Err(error),
+        };
         match (run.state, run.disposition) {
             (RunState::Completed, WorktreeDisposition::CleanRemovable) => {
                 self.runs.remove_completed_author_worktree(run_id).await?;
             }
             (RunState::Completed, WorktreeDisposition::Removed)
-            | (RunState::Cancelled, WorktreeDisposition::Removed) => {}
+            | (RunState::Cancelled, WorktreeDisposition::Removed | WorktreeDisposition::None) => {}
             (RunState::Completed, _) => return Err(unavailable()),
             _ => {
                 let cancelled = self.runs.cancel(run_id, run.revision).await?;
@@ -106,13 +200,12 @@ impl LiveFlowRunner {
                 }
             }
         });
-        tokio::select! {
-            result = waiting => result.map_err(|_| unavailable())?,
-            () = progress.cancelled() => {
-                self.cancel_author(run_id).await?;
-                Err(Error::Flow { reason: FlowRejection::ExecutionChanged })
-            }
-        }
+        self.await_live(
+            progress,
+            async { waiting.await.map_err(|_| unavailable())? },
+            LiveCancellation::Author(run_id),
+        )
+        .await
     }
 
     fn run_request(
@@ -159,9 +252,14 @@ impl LiveFlowRunner {
         )?;
         let run_id = request.run_id;
         progress.ensure_active()?;
-        let output =
-            LocalReviewer::review(self.runs.as_ref(), request).await?.ok_or_else(unavailable)?;
-        progress.ensure_active()?;
+        let output = self
+            .await_live(
+                progress,
+                LocalReviewer::review(self.runs.as_ref(), request),
+                LiveCancellation::Agent(run_id),
+            )
+            .await?
+            .ok_or_else(unavailable)?;
         let plan = output
             .lines()
             .map(|line| line.trim().trim_start_matches(['-', '*']).trim().to_owned())
@@ -178,7 +276,7 @@ impl LiveFlowRunner {
         Ok(result)
     }
 
-    async fn pull_requests(
+    fn pull_requests(
         &self,
         execution: &FlowExecution,
     ) -> Result<Vec<git_engine::LocalPullRequest>> {
@@ -297,12 +395,24 @@ impl LiveFlowRunner {
             let request =
                 self.run_request(execution, RunKind::Author, task_ref, prompt, provider)?;
             let run_id = request.run_id;
-            self.runs.submit_external(request).await?;
+            self.await_live(
+                progress,
+                self.runs.submit_external(request),
+                LiveCancellation::Author(run_id),
+            )
+            .await?;
             let waited = self.wait_for_author(run_id, progress).await;
             self.ensure_author_active(run_id, progress).await?;
             waited?;
-            let artifact = self.runs.get_author_artifact(run_id).await?;
+            let artifact = self
+                .await_live(
+                    progress,
+                    self.runs.get_author_artifact(run_id),
+                    LiveCancellation::Author(run_id),
+                )
+                .await;
             self.ensure_author_active(run_id, progress).await?;
+            let artifact = artifact?;
             let local_pull_request_id = match artifact {
                 RuntimeAuthorArtifact::New { id, title, base_oid, head_oid } => {
                     let request = git_engine::CreateLocalPullRequestRequest {
@@ -342,8 +452,13 @@ impl LiveFlowRunner {
                 RuntimeAuthorArtifact::Unavailable { .. } => return Err(unavailable()),
             };
             self.ensure_author_active(run_id, progress).await?;
-            let recorded =
-                progress.record_task(execution, run_id.to_hex(), local_pull_request_id).await;
+            let recorded = self
+                .await_live(
+                    progress,
+                    progress.record_task(execution, run_id.to_hex(), local_pull_request_id),
+                    LiveCancellation::Author(run_id),
+                )
+                .await;
             self.ensure_author_active(run_id, progress).await?;
             recorded?;
         }
@@ -357,14 +472,34 @@ impl LiveFlowRunner {
     ) -> Result<FlowNodeResult> {
         let mut result = FlowNodeResult::new(REVIEW_VERDICT_ACCEPTED);
         let mut feedback = Vec::new();
-        for pull_request in self.pull_requests(execution).await? {
+        for pull_request in self.pull_requests(execution)? {
             progress.ensure_active()?;
             let request = StartLocalAgentReviewRequest {
                 repository_path: execution.package.repository_path.clone(),
                 local_pull_request_id: LocalPullRequestId::new(pull_request.id.as_str()),
                 expected_revision_oid: LocalPullRequestRevisionOid::new(pull_request.revision_oid),
             };
-            match start_local_agent_review(self.runs.as_ref(), self.store.as_ref(), request).await?
+            let prepared = prepare_local_agent_review(request)?.map_err(|_| unavailable())?;
+            let run_request = prepared.run_request();
+            let reviewed = self
+                .await_live(
+                    progress,
+                    LocalReviewer::review(self.runs.as_ref(), run_request.clone()),
+                    LiveCancellation::Agent(run_request.run_id),
+                )
+                .await;
+            let reviewed = match reviewed {
+                Ok(reviewed) => Ok(reviewed),
+                Err(error) if error == cancelled() => return Err(error),
+                Err(error) => Err(error),
+            };
+            match self
+                .await_live(
+                    progress,
+                    complete_local_agent_review(self.store.as_ref(), prepared, reviewed),
+                    LiveCancellation::Finish,
+                )
+                .await?
             {
                 LocalAgentReviewOutcome::Available(report) => {
                     result.agent_run_ids.push(report.run_id.to_hex());
@@ -389,21 +524,27 @@ impl LiveFlowRunner {
         let path = Path::new(&execution.package.repository_path);
         let common = git_engine::repository_identity(&execution.package.repository_path)?;
         let mut gates = Vec::new();
-        for pull_request in self.pull_requests(execution).await? {
+        for pull_request in self.pull_requests(execution)? {
             progress.ensure_active()?;
             let request = RunLocalChecksRequest {
                 repository_path: execution.package.repository_path.clone(),
                 id: LocalPullRequestId::new(pull_request.id.as_str()),
                 expected_head_oid: LocalCommitOid::new(pull_request.head_oid),
             };
-            match local_review_quality::run_checks(
-                path,
-                &common,
-                self.store.as_ref(),
-                request,
-                self.guest.as_deref(),
-            )
-            .await?
+            match self
+                .await_live(
+                    progress,
+                    local_review_quality::run_flow_checks(
+                        path,
+                        &common,
+                        self.store.as_ref(),
+                        request,
+                        self.guest.as_deref(),
+                        progress,
+                    ),
+                    LiveCancellation::Finish,
+                )
+                .await?
             {
                 RunLocalChecksOutcome::Started { run } => {
                     if run.verdict != LocalCheckVerdict::Green {
@@ -428,7 +569,7 @@ impl LiveFlowRunner {
     ) -> Result<()> {
         let path = Path::new(&execution.package.repository_path);
         let common = git_engine::repository_identity(&execution.package.repository_path)?;
-        let pull_requests = self.pull_requests(execution).await?;
+        let pull_requests = self.pull_requests(execution)?;
         let first = pull_requests.first().ok_or_else(unavailable)?;
         let mut expected_start = first.base_oid.clone();
         let mut open_seen = false;
@@ -462,16 +603,21 @@ impl LiveFlowRunner {
                 target_branch: execution.package.target_branch.clone(),
                 squash_message: None,
             };
-            match local_review_quality::merge_on_target_with_checkpoint(
-                path,
-                &common,
-                self.store.as_ref(),
-                request,
-                &target_oid,
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
-                || progress.ensure_active(),
-            )
-            .await?
+            match self
+                .await_live(
+                    progress,
+                    local_review_quality::merge_on_target_with_checkpoint(
+                        path,
+                        &common,
+                        self.store.as_ref(),
+                        request,
+                        &target_oid,
+                        git_engine::GitEnvironmentPolicy::ScrubInherited,
+                        || progress.ensure_active(),
+                    ),
+                    LiveCancellation::Finish,
+                )
+                .await?
             {
                 MergeLocalPullRequestOutcome::Merged { merge_oid, .. } => {
                     target_oid = merge_oid.as_str().to_owned();
@@ -514,11 +660,14 @@ impl FlowNodeRunner for LiveFlowRunner {
                 FlowNodeType::AgentsRun => self.run_authors(node, execution, progress).await,
                 FlowNodeType::AgentsReview => self.review(execution, progress).await,
                 FlowNodeType::DeliveryHarvest => {
-                    self.pull_requests(execution).await?;
+                    self.pull_requests(execution)?;
                     Ok(FlowNodeResult::new("completed"))
                 }
                 FlowNodeType::DeliveryIntegrate => self.gate(execution, progress).await,
-                FlowNodeType::DeliveryCleanup => self.cleanup(execution).await,
+                FlowNodeType::DeliveryCleanup => {
+                    self.await_live(progress, self.cleanup(execution), LiveCancellation::Finish)
+                        .await
+                }
                 _ => Err(unavailable()),
             }
         })

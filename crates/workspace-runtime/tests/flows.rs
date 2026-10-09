@@ -12,6 +12,7 @@ use shared_errors::{Error, FlowRejection};
 use shared_types::flow::{FlowEdge, FlowNode, FlowNodeType};
 use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage};
 use workspace_runtime::flow_execution::{self, FlowNodeResult, FlowNodeRunner, FlowProgress};
+use workspace_runtime::flow_live::{LiveWaitMode, await_live_work};
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::flows::{
     MAX_FLOW_AGENTS, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_FLOW_RETRIES, MAX_FLOW_STEPS,
@@ -436,6 +437,158 @@ async fn stop_waits_for_live_driver_cancellation_before_storing_stopped() {
         store.get_flow_execution(stopped.id).await.expect("final execution").state,
         FlowExecutionState::Stopped
     );
+}
+
+struct BlockedPhaseRunner {
+    phase: FlowNodeType,
+    entered: Notify,
+    cancelled: Notify,
+    release: Notify,
+    effects: AtomicUsize,
+    cleanups: AtomicUsize,
+}
+
+impl FlowNodeRunner for BlockedPhaseRunner {
+    fn execute<'a>(
+        &'a self,
+        node: &'a FlowNode,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
+        Box::pin(async move {
+            if node.kind == self.phase {
+                self.entered.notify_one();
+                let outcome = match node.kind {
+                    FlowNodeType::AgentsReview => "accepted",
+                    FlowNodeType::DeliveryIntegrate => "passed",
+                    _ => "completed",
+                };
+                let work = async {
+                    tokio::select! {
+                        () = progress.cancelled(), if self.phase == FlowNodeType::DeliveryIntegrate => {
+                            self.cancelled.notify_one();
+                            Ok(FlowNodeResult::new(outcome))
+                        }
+                        () = self.release.notified() => {
+                            self.effects.fetch_add(1, Ordering::SeqCst);
+                            Ok(FlowNodeResult::new(outcome))
+                        }
+                    }
+                };
+                let mode = if self.phase == FlowNodeType::DeliveryIntegrate {
+                    LiveWaitMode::Finish
+                } else {
+                    LiveWaitMode::Abort
+                };
+                return await_live_work(progress, work, mode, async {
+                    self.cancelled.notify_one();
+                    Ok(())
+                })
+                .await;
+            }
+            let mut result = FlowNodeResult::new(match node.kind {
+                FlowNodeType::AgentsReview => "accepted",
+                FlowNodeType::DeliveryIntegrate => "passed",
+                _ => "completed",
+            });
+            if node.kind == FlowNodeType::AgentsPlan {
+                result.plan = execution.package.plan.clone();
+            }
+            Ok(result)
+        })
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        _execution: &'a FlowExecution,
+        _progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn cleanup_stopped<'a>(
+        &'a self,
+        _execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            self.cleanups.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn stop_acknowledges_blocked_live_work_in_each_phase() {
+    let phases = [
+        FlowNodeType::AgentsPlan,
+        FlowNodeType::AgentsRun,
+        FlowNodeType::AgentsReview,
+        FlowNodeType::DeliveryIntegrate,
+    ];
+    let populated = phases
+        .iter()
+        .filter(|phase| built_in_definition().nodes.iter().any(|node| node.kind == **phase))
+        .count();
+    assert!(populated > 0);
+    assert_eq!(populated, phases.len());
+    for phase in phases {
+        let directory = tempfile::tempdir().expect("flow data directory");
+        let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("flow store"));
+        let runner = Arc::new(BlockedPhaseRunner {
+            phase,
+            entered: Notify::new(),
+            cancelled: Notify::new(),
+            release: Notify::new(),
+            effects: AtomicUsize::new(0),
+            cleanups: AtomicUsize::new(0),
+        });
+        let service = Arc::new(FlowService::new(
+            Arc::clone(&store),
+            Arc::clone(&runner) as Arc<dyn FlowNodeRunner>,
+        ));
+        let id = built_in_definition().id;
+        let driver = if phase == FlowNodeType::DeliveryIntegrate {
+            let review = service.start(id.clone(), 1, package()).await.expect("review checkpoint");
+            assert_eq!(review.state, FlowExecutionState::WaitingReview);
+            let service = Arc::clone(&service);
+            tokio::spawn(async move { service.approve(review.id, review.revision).await })
+        } else {
+            let service = Arc::clone(&service);
+            let flow_id = id.clone();
+            tokio::spawn(async move { service.start(flow_id, 1, package()).await })
+        };
+        tokio::time::timeout(DRIVER_TEST_DEADLINE, runner.entered.notified())
+            .await
+            .expect("blocked phase entered");
+        let rows = store.list_flow_executions(id).await.expect("running execution");
+        assert_eq!(rows.len(), 1);
+        let active = &rows[0];
+        let stopped = tokio::time::timeout(
+            DRIVER_TEST_DEADLINE,
+            service.stop(active.id.clone(), active.revision),
+        )
+        .await
+        .expect("stop deadline")
+        .expect("stop blocked phase");
+        tokio::time::timeout(DRIVER_TEST_DEADLINE, runner.cancelled.notified())
+            .await
+            .expect("stub observed cancellation");
+        runner.release.notify_one();
+        assert_eq!(
+            tokio::time::timeout(DRIVER_TEST_DEADLINE, driver)
+                .await
+                .expect("driver deadline")
+                .expect("driver join"),
+            Err(Error::Flow { reason: FlowRejection::ExecutionChanged })
+        );
+        assert_eq!(runner.effects.load(Ordering::SeqCst), 0);
+        assert_eq!(runner.cleanups.load(Ordering::SeqCst), 1);
+        assert_eq!(stopped.state, FlowExecutionState::Stopped);
+        assert_eq!(
+            store.get_flow_execution(stopped.id).await.expect("stored execution").state,
+            FlowExecutionState::Stopped
+        );
+    }
 }
 
 struct PartialTaskRunner {

@@ -29,6 +29,8 @@ use shared_types::{
     PackageSource, ResolutionState, RunLocalChecksOutcome,
 };
 
+use crate::flow_execution::FlowProgress;
+
 const OWNER: &str = "local-check-runner";
 const TASK: &str = "local-check";
 const WORKER_CAPACITY: usize = 1;
@@ -363,6 +365,29 @@ pub async fn run_local_check_suite_contained(
     checks: Result<Vec<ResolvedLocalCheck>, LocalCheckRunRefusal>,
     guest: Option<&dyn LocalCheckGuest>,
 ) -> Result<RunLocalChecksOutcome, Error> {
+    run_local_check_suite_contained_inner(repo_path, pr_id, head_oid, checks, guest, None).await
+}
+
+pub async fn run_flow_check_suite_contained(
+    repo_path: &str,
+    pr_id: &str,
+    head_oid: &str,
+    checks: Result<Vec<ResolvedLocalCheck>, LocalCheckRunRefusal>,
+    guest: Option<&dyn LocalCheckGuest>,
+    progress: &dyn FlowProgress,
+) -> Result<RunLocalChecksOutcome, Error> {
+    run_local_check_suite_contained_inner(repo_path, pr_id, head_oid, checks, guest, Some(progress))
+        .await
+}
+
+async fn run_local_check_suite_contained_inner(
+    repo_path: &str,
+    pr_id: &str,
+    head_oid: &str,
+    checks: Result<Vec<ResolvedLocalCheck>, LocalCheckRunRefusal>,
+    guest: Option<&dyn LocalCheckGuest>,
+    progress: Option<&dyn FlowProgress>,
+) -> Result<RunLocalChecksOutcome, Error> {
     let Some(guest) = guest else {
         return Ok(RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::VmUnavailable });
     };
@@ -399,6 +424,7 @@ pub async fn run_local_check_suite_contained(
                 None,
                 None,
                 None,
+                progress,
             )
             .await?,
         );
@@ -673,6 +699,7 @@ async fn run_review_check_suite_with_sources_and_gate(
                 None,
                 None,
                 gate,
+                None,
             )
             .await?,
         );
@@ -928,6 +955,7 @@ async fn run_review_linter(
         Some(sources),
         Some((directory, dependencies)),
         gate,
+        None,
     )
     .await?;
     let marker = format!("{LINTER_STARTED_MARKER}\n");
@@ -1004,6 +1032,7 @@ async fn run_one(
     sources: Option<&ReviewDependencySources>,
     dependencies: Option<(&str, ReviewDependencies)>,
     gate: Option<&dyn LocalCheckMutationGate>,
+    progress: Option<&dyn FlowProgress>,
 ) -> Result<LocalCheckResult, Error> {
     let LocalCheckSource { repo_path, head_oid } = source;
     let creation = match gate {
@@ -1035,14 +1064,13 @@ async fn run_one(
         }
     };
     let (result, safe_to_remove) =
-        execute_in_worktree(&definition, program, guest, &worktree, identity).await;
+        execute_in_worktree(&definition, program, guest, &worktree, identity, progress).await;
     if !safe_to_remove {
         std::mem::forget(worktree);
         return result;
     }
-    let executed = result?;
     let cleanup = remove_local_check(gate, worktree).await;
-    finish_local_check(&definition.name, Ok(executed), cleanup)
+    finish_local_check(&definition.name, result, cleanup)
 }
 
 fn finish_local_check(
@@ -1679,6 +1707,7 @@ async fn execute_in_worktree(
     guest: &dyn LocalCheckGuest,
     worktree: &git_engine::LocalCheckWorktree,
     identity: WorktreeDirectoryIdentity,
+    progress: Option<&dyn FlowProgress>,
 ) -> (Result<LocalCheckResult, Error>, bool) {
     let prepared = (|| -> Result<_, Error> {
         let service = Arc::new(
@@ -1748,7 +1777,34 @@ async fn execute_in_worktree(
         excerpt
     });
     let started = Instant::now();
-    let completion = process.wait().await;
+    let completion = if let Some(progress) = progress {
+        tokio::select! {
+            completion = process.wait() => completion,
+            () = progress.cancelled() => {
+                process.cancel();
+                let completion = process.wait().await;
+                let safe_to_remove = match service.snapshot() {
+                    Ok(snapshot) => completion.teardown_confirmed && snapshot.is_empty(),
+                    Err(error) => return (Err(worker_error(error)), false),
+                };
+                if !safe_to_remove {
+                    return (Err(Error::Flow {
+                        reason: shared_errors::FlowRejection::ExecutionUnavailable,
+                    }), false);
+                }
+                if drain.await.is_err() {
+                    return (Err(Error::Flow {
+                        reason: shared_errors::FlowRejection::ExecutionUnavailable,
+                    }), safe_to_remove);
+                }
+                return (Err(Error::Flow {
+                    reason: shared_errors::FlowRejection::ExecutionChanged,
+                }), safe_to_remove);
+            }
+        }
+    } else {
+        process.wait().await
+    };
     let elapsed = started.elapsed();
     let timeout = Duration::from_secs(definition.timeout_secs);
     let safe_to_remove = match service.snapshot() {

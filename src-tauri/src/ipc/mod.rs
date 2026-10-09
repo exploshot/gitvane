@@ -163,6 +163,28 @@ pub async fn list_branches(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn get_changelog(
+    repo_path: String,
+    from_ref: String,
+    to_ref: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<workspace_runtime::changelog::ChangelogReport, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::Changelog { from_ref, to_ref },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_changelog()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn checkout_branch(
     repo_path: String,
     request: CheckoutRequest,

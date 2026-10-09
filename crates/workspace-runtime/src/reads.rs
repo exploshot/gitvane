@@ -196,6 +196,10 @@ pub enum ReadOperation {
         graph: bool,
         oneline: bool,
     },
+    Changelog {
+        from_ref: String,
+        to_ref: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -234,6 +238,7 @@ pub enum ReadResult {
     StashShowConfig(git_engine::StashShowConfig),
     StashShowPatch(String),
     CommitPatch(String),
+    Changelog(crate::changelog::ChangelogReport),
 
     CommitIdentity(Option<CommitIdentity>),
     DestructivePreview(OperationConsequence),
@@ -320,6 +325,7 @@ impl ReadOperation {
             Self::WorkingFile { .. } => "read_working_file",
             Self::GraphPage { .. } => "get_commit_graph_page",
             Self::LogPage { .. } => "get_log_page",
+            Self::Changelog { .. } => "get_changelog",
         }
     }
 
@@ -380,6 +386,7 @@ impl ReadOperation {
             Self::WorkingFile { .. } => GitOperationKind::Read,
             Self::GraphPage { .. } => GitOperationKind::HeavyRead,
             Self::LogPage { .. } => GitOperationKind::HeavyRead,
+            Self::Changelog { .. } => GitOperationKind::HeavyRead,
         }
     }
 }
@@ -434,6 +441,7 @@ impl ReadResult {
         into_diff_context => DiffContext: Vec<DiffLine>,
         into_working_file => WorkingFile: WorkingFileRead,
         into_graph_page => GraphPage: GraphPage,
+        into_changelog => Changelog: crate::changelog::ChangelogReport,
     );
 
     pub fn matches(&self, operation: &ReadOperation) -> bool {
@@ -486,6 +494,7 @@ impl ReadResult {
                 | (Self::StashShowConfig(_), ReadOperation::StashShowConfig { .. })
                 | (Self::StashShowPatch(_), ReadOperation::StashShowPatch { .. })
                 | (Self::CommitPatch(_), ReadOperation::CommitPatch { .. })
+                | (Self::Changelog(_), ReadOperation::Changelog { .. })
                 | (Self::CommitIdentity(_), ReadOperation::CommitIdentity { .. })
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
                 | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
@@ -900,6 +909,9 @@ fn dispatch_read(
         }
         ReadOperation::CommitPatch { commit_oid } => {
             git_engine::create_patch_from_commit(path, &commit_oid).map(ReadResult::CommitPatch)
+        }
+        ReadOperation::Changelog { from_ref, to_ref } => {
+            crate::changelog::build_changelog(path, &from_ref, &to_ref).map(ReadResult::Changelog)
         }
         ReadOperation::DestructivePreview { operation } => {
             git_engine::preview_destructive_operation(path, &operation)

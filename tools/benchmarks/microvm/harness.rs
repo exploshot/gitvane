@@ -2,6 +2,8 @@ use std::fmt;
 #[cfg(target_os = "linux")]
 use std::fs::File;
 use std::future::Future;
+use std::os::unix::fs::FileTypeExt;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -38,6 +40,12 @@ const INVALID_CLOCK: &str = "measurement clock went backwards or overflowed";
 const INVALID_DIGEST: &str = "invalid artifact digest";
 const INVALID_HOST_FACTS: &str = "invalid host facts";
 const MISSING_MILESTONE: &str = "session service did not reach measurement milestone";
+const INVALID_RESOURCES: &str = "host resource observation failed";
+const RESOURCE_RESIDUE: &str = "host resources remain after teardown";
+const NANOS_PER_SECOND: u64 = 1_000_000_000;
+#[cfg(target_os = "linux")]
+const LINUX_RUSAGE_KIB: u64 = 1024;
+const FIRST_CYCLE_LABEL: &str = "first in-process cycle";
 
 #[derive(Debug)]
 pub enum MeasurementError {
@@ -237,6 +245,133 @@ pub struct CycleTimings {
     pub first_output_ns: u64,
     pub stop_ns: u64,
     pub teardown_ns: u64,
+    pub first_output_bytes: usize,
+    pub first_output_bytes_per_second: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+pub struct ResourceSnapshot {
+    pub vmm_pids: Vec<u32>,
+    pub virtiofsd_pids: Vec<u32>,
+    pub mounts: Vec<String>,
+    pub sockets: Vec<String>,
+    pub scratch_dirs: Vec<String>,
+    pub scratch_files: Vec<String>,
+    pub host_peak_rss_bytes: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ResourceCycle {
+    pub before: ResourceSnapshot,
+    pub during: Option<ResourceSnapshot>,
+    pub after: ResourceSnapshot,
+}
+
+pub trait ResourceProbe: Send + Sync {
+    fn snapshot(&self) -> MeasurementResult<ResourceSnapshot>;
+}
+
+pub struct NativeResourceProbe {
+    pub roots: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+impl ResourceProbe for NativeResourceProbe {
+    fn snapshot(&self) -> MeasurementResult<ResourceSnapshot> {
+        let roots = self.roots.lock().map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+        let process_lines = command_output("ps", &["-axo", "pid=,command="])?;
+        let mut snapshot = ResourceSnapshot::default();
+        for line in process_lines.lines() {
+            let mut fields = line.split_whitespace();
+            let pid = fields.next().and_then(|value| value.parse::<u32>().ok());
+            let name = fields
+                .next()
+                .and_then(|value| Path::new(value).file_name())
+                .and_then(|value| value.to_str());
+            if let (Some(pid), Some(name)) = (pid, name) {
+                match name {
+                    "cloud-hypervisor" => snapshot.vmm_pids.push(pid),
+                    "virtiofsd" => snapshot.virtiofsd_pids.push(pid),
+                    _ => {}
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        snapshot.vmm_pids.push(std::process::id());
+        let mounts = command_output("mount", &[])?;
+        for (index, root) in roots.iter().enumerate() {
+            let root_text = root.to_str().ok_or(MeasurementError::Invalid(INVALID_RESOURCES))?;
+            for line in mounts.lines().filter(|line| line.contains(root_text)) {
+                snapshot.mounts.push(line.replace(root_text, &index.to_string()));
+            }
+            for name in ["runtime", "scratch"] {
+                let directory = root.join(name);
+                if directory.exists() {
+                    scan_resources(&directory, root, index, &mut snapshot)?;
+                }
+            }
+        }
+        snapshot.vmm_pids.sort_unstable();
+        snapshot.virtiofsd_pids.sort_unstable();
+        snapshot.mounts.sort_unstable();
+        snapshot.sockets.sort_unstable();
+        snapshot.scratch_dirs.sort_unstable();
+        snapshot.scratch_files.sort_unstable();
+        snapshot.host_peak_rss_bytes = host_peak_rss_bytes()?;
+        Ok(snapshot)
+    }
+}
+
+fn scan_resources(
+    directory: &Path,
+    root: &Path,
+    index: usize,
+    snapshot: &mut ResourceSnapshot,
+) -> MeasurementResult<()> {
+    for entry in
+        std::fs::read_dir(directory).map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?
+    {
+        let entry = entry.map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+        let path = entry.path();
+        let kind = entry.file_type().map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+        let relative =
+            path.strip_prefix(root).map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+        let identifier = format!("{index}/{}", relative.display());
+        if kind.is_socket() {
+            snapshot.sockets.push(identifier);
+        } else if kind.is_dir() {
+            if directory.file_name().is_some_and(|name| name == "scratch") {
+                snapshot.scratch_dirs.push(identifier);
+            }
+            scan_resources(&path, root, index, snapshot)?;
+        } else if kind.is_file() && path.starts_with(root.join("scratch")) {
+            snapshot.scratch_files.push(identifier);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn host_peak_rss_bytes() -> MeasurementResult<u64> {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } != 0 {
+        return Err(MeasurementError::Invalid(INVALID_RESOURCES));
+    }
+    let usage = unsafe { usage.assume_init() };
+    let value =
+        u64::try_from(usage.ru_maxrss).map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+    #[cfg(target_os = "linux")]
+    {
+        value.checked_mul(LINUX_RUSAGE_KIB).ok_or(MeasurementError::Invalid(INVALID_RESOURCES))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Ok(value)
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn host_peak_rss_bytes() -> MeasurementResult<u64> {
+    Err(MeasurementError::Invalid(INVALID_RESOURCES))
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -253,12 +388,15 @@ pub struct MeasurementRecord {
     pub digests: ArtifactDigests,
     pub cycles: Vec<CycleTimings>,
     pub first_cycle_start_ns: u64,
+    pub first_cycle_label: &'static str,
     pub subsequent_start: Option<BootPercentiles>,
     pub residue: Vec<TeardownResidue>,
+    pub resources: Vec<ResourceCycle>,
 }
 
 pub trait SessionCycle: Send {
     fn run(&mut self) -> MeasurementFuture<'_, CycleTimings>;
+    fn in_cycle_snapshot(&self) -> MeasurementResult<Option<ResourceSnapshot>>;
 }
 
 #[derive(Default)]
@@ -353,6 +491,8 @@ struct MeasuredTransport {
     inner: Arc<dyn GuestTransport>,
     marks: SharedMilestones,
     clock: Arc<dyn MeasurementClock>,
+    resource_probe: Arc<Mutex<Option<Arc<dyn ResourceProbe>>>>,
+    in_cycle: Arc<Mutex<Option<ResourceSnapshot>>>,
 }
 
 impl GuestTransport for MeasuredTransport {
@@ -364,6 +504,24 @@ impl GuestTransport for MeasuredTransport {
     ) -> Result<GuestHandshake> {
         let handshake = self.inner.handshake(backend, description, nonce)?;
         mark(Milestone::Handshake, &self.marks, self.clock.as_ref())?;
+        let probe = self
+            .resource_probe
+            .lock()
+            .map_err(|_| Error::MicroVmRefused {
+                stage: MicroVmStage::Handshake,
+                reason: MicroVmRefusal::InsufficientIsolation,
+            })?
+            .clone();
+        if let Some(probe) = probe {
+            let sample = probe.snapshot().map_err(|_| Error::MicroVmRefused {
+                stage: MicroVmStage::Handshake,
+                reason: MicroVmRefusal::InsufficientIsolation,
+            })?;
+            *self.in_cycle.lock().map_err(|_| Error::MicroVmRefused {
+                stage: MicroVmStage::Handshake,
+                reason: MicroVmRefusal::InsufficientIsolation,
+            })? = Some(sample);
+        }
         Ok(handshake)
     }
     fn send(&self, frame: GuestFrame) -> Result<()> {
@@ -403,6 +561,8 @@ pub struct MicroVmCycle {
     services: SessionServices,
     clock: Arc<dyn MeasurementClock>,
     marks: SharedMilestones,
+    resource_probe: Arc<Mutex<Option<Arc<dyn ResourceProbe>>>>,
+    in_cycle: Arc<Mutex<Option<ResourceSnapshot>>>,
 }
 
 impl MicroVmCycle {
@@ -416,6 +576,8 @@ impl MicroVmCycle {
         clock: Arc<dyn MeasurementClock>,
     ) -> Self {
         let marks = Arc::new(Mutex::new(Milestones::default()));
+        let resource_probe = Arc::new(Mutex::new(None));
+        let in_cycle = Arc::new(Mutex::new(None));
         let services = SessionServices::new(
             Arc::new(MeasuredBackend {
                 inner: backend,
@@ -428,14 +590,29 @@ impl MicroVmCycle {
                 inner: transport,
                 marks: Arc::clone(&marks),
                 clock: Arc::clone(&clock),
+                resource_probe: Arc::clone(&resource_probe),
+                in_cycle: Arc::clone(&in_cycle),
             }),
             session_clock,
         );
-        Self { spec: Some(spec), services, clock, marks }
+        Self { spec: Some(spec), services, clock, marks, resource_probe, in_cycle }
+    }
+
+    pub fn with_resource_probe(self, probe: Arc<dyn ResourceProbe>) -> MeasurementResult<Self> {
+        *self.resource_probe.lock().map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))? =
+            Some(probe);
+        Ok(self)
     }
 }
 
 impl SessionCycle for MicroVmCycle {
+    fn in_cycle_snapshot(&self) -> MeasurementResult<Option<ResourceSnapshot>> {
+        self.in_cycle
+            .lock()
+            .map(|sample| sample.clone())
+            .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))
+    }
+
     fn run(&mut self) -> MeasurementFuture<'_, CycleTimings> {
         Box::pin(async {
             let spec =
@@ -449,8 +626,8 @@ impl SessionCycle for MicroVmCycle {
                         .map_err(|_| MeasurementError::Invalid(OUTPUT_WAIT_FAILED))?
                         .ok_or(MeasurementError::Invalid(OUTPUT_WAIT_FAILED))?;
                     match event {
-                        SessionEvent::Stdout { .. } | SessionEvent::Stderr { .. } => {
-                            return Ok(self.clock.now());
+                        SessionEvent::Stdout { bytes, .. } | SessionEvent::Stderr { bytes, .. } => {
+                            return Ok((self.clock.now(), bytes.as_slice().len()));
                         }
                         SessionEvent::Exited { .. } => {
                             return Err(MeasurementError::Invalid(OUTPUT_WAIT_FAILED));
@@ -460,8 +637,8 @@ impl SessionCycle for MicroVmCycle {
                 }
             }
             .await;
-            let first_output = match observed {
-                Ok(time) => time,
+            let (first_output, first_output_bytes) = match observed {
+                Ok(sample) => sample,
                 Err(error) => {
                     let report = session.stop(STOP_GRACE).await?;
                     if !report.residue.is_empty()
@@ -493,12 +670,20 @@ impl SessionCycle for MicroVmCycle {
             let handshake = marks.handshake.ok_or(MeasurementError::Invalid(MISSING_MILESTONE))?;
             let backend_stopped =
                 marks.backend_stopped.ok_or(MeasurementError::Invalid(MISSING_MILESTONE))?;
+            let first_output_ns = elapsed(handshake, first_output)?;
+            let first_output_bytes_per_second = u64::try_from(first_output_bytes)
+                .map_err(|_| MeasurementError::Invalid(INVALID_CLOCK))?
+                .checked_mul(NANOS_PER_SECOND)
+                .and_then(|bytes| bytes.checked_div(first_output_ns))
+                .ok_or(MeasurementError::Invalid(INVALID_CLOCK))?;
             Ok(CycleTimings {
                 preflight_ns: elapsed(start, preflight_end)?,
                 boot_to_handshake_ns: elapsed(preflight_end, handshake)?,
-                first_output_ns: elapsed(handshake, first_output)?,
+                first_output_ns,
                 stop_ns: elapsed(stop_started, backend_stopped)?,
                 teardown_ns: elapsed(backend_stopped, teardown_end)?,
+                first_output_bytes,
+                first_output_bytes_per_second,
             })
         })
     }
@@ -509,6 +694,7 @@ pub struct MeasurementSpec<'a> {
     pub host: &'a dyn HostProbe,
     pub clock: Arc<dyn MeasurementClock>,
     pub digests: ArtifactDigests,
+    pub resource_probe: Option<&'a dyn ResourceProbe>,
     pub cycle_factory:
         &'a dyn Fn(usize, Arc<dyn MeasurementClock>) -> MeasurementResult<Box<dyn SessionCycle>>,
 }
@@ -521,9 +707,29 @@ pub async fn measure_microvm(spec: MeasurementSpec<'_>) -> MeasurementResult<Mea
     host.validate()?;
     spec.digests.validate()?;
     let mut cycles = Vec::with_capacity(spec.cycles);
+    let mut resources = Vec::with_capacity(spec.cycles);
     for index in 0..spec.cycles {
         let mut cycle = (spec.cycle_factory)(index, Arc::clone(&spec.clock))?;
+        let before = spec.resource_probe.map(|probe| probe.snapshot()).transpose()?;
         cycles.push(cycle.run().await?);
+        let during = cycle.in_cycle_snapshot()?;
+        if let Some(probe) = spec.resource_probe {
+            let after = probe.snapshot()?;
+            let before = before.ok_or(MeasurementError::Invalid(INVALID_RESOURCES))?;
+            if added(&before.vmm_pids, &after.vmm_pids)
+                || added(&before.virtiofsd_pids, &after.virtiofsd_pids)
+                || added(&before.mounts, &after.mounts)
+                || added(&before.sockets, &after.sockets)
+                || added(&before.scratch_dirs, &after.scratch_dirs)
+                || added(&before.scratch_files, &after.scratch_files)
+            {
+                return Err(MeasurementError::Invalid(RESOURCE_RESIDUE));
+            }
+            if during.is_none() {
+                return Err(MeasurementError::Invalid(INVALID_RESOURCES));
+            }
+            resources.push(ResourceCycle { before, during, after });
+        }
     }
     let first_cycle_start_ns =
         start_duration(cycles.first().ok_or(MeasurementError::Invalid("missing measured cycle"))?)?;
@@ -545,9 +751,15 @@ pub async fn measure_microvm(spec: MeasurementSpec<'_>) -> MeasurementResult<Mea
         digests: spec.digests,
         cycles,
         first_cycle_start_ns,
+        first_cycle_label: FIRST_CYCLE_LABEL,
         subsequent_start,
         residue: Vec::new(),
+        resources,
     })
+}
+
+fn added<T: PartialEq>(before: &[T], after: &[T]) -> bool {
+    after.iter().any(|item| !before.contains(item))
 }
 
 fn start_duration(cycle: &CycleTimings) -> MeasurementResult<u64> {

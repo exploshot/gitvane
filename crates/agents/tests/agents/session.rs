@@ -4223,6 +4223,42 @@ async fn dropping_start_during_pending_backend_launch_still_cleans_resources() {
 
 use super::measurement_harness;
 
+struct FixedMeasurementProbe;
+
+impl measurement_harness::ResourceProbe for FixedMeasurementProbe {
+    fn snapshot(
+        &self,
+    ) -> measurement_harness::MeasurementResult<measurement_harness::ResourceSnapshot> {
+        Ok(measurement_harness::ResourceSnapshot {
+            vmm_pids: vec![std::process::id()],
+            ..measurement_harness::ResourceSnapshot::default()
+        })
+    }
+}
+
+#[tokio::test]
+async fn measured_cycle_captures_in_cycle_resource_snapshot() {
+    use measurement_harness::{MeasurementClock, MicroVmCycle, MonotonicClock, SessionCycle};
+
+    let fixture = Fixture::new_with_stream(None, 1);
+    let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
+    let mut cycle = MicroVmCycle::new(
+        fixture.spec,
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+        clock,
+    )
+    .with_resource_probe(Arc::new(FixedMeasurementProbe))
+    .expect("resource probe");
+    cycle.run().await.expect("measured cycle");
+    let snapshot = cycle.in_cycle_snapshot().expect("in-cycle snapshot").expect("handshake sample");
+    assert!(!snapshot.vmm_pids.is_empty());
+    assert_eq!(snapshot.vmm_pids, vec![std::process::id()]);
+}
+
 #[tokio::test]
 async fn measured_cycle_uses_public_session_with_fake_services() {
     use measurement_harness::{MeasurementClock, MicroVmCycle, MonotonicClock, SessionCycle};
@@ -4240,6 +4276,8 @@ async fn measured_cycle_uses_public_session_with_fake_services() {
     );
     let timings = cycle.run().await.expect("measured session cycle");
     assert!(timings.boot_to_handshake_ns > 0);
+    assert!(timings.first_output_bytes > 0);
+    assert!(timings.first_output_bytes_per_second > 0);
     assert!(timings.teardown_ns > 0);
     assert_eq!(fixture.records.lock().expect("records").len(), 1);
 }
@@ -4271,7 +4309,7 @@ async fn measured_cycle_rejects_public_session_residue() {
 async fn live_microvm_measurement() {
     use measurement_harness::{
         ArtifactDigests, MeasurementClock, MeasurementResult, MeasurementSpec, MicroVmCycle,
-        MonotonicClock, NativeHostProbe, SessionCycle, measure_microvm,
+        MonotonicClock, NativeHostProbe, NativeResourceProbe, SessionCycle, measure_microvm,
     };
 
     const LIVE_CYCLES: usize = 10;
@@ -4313,6 +4351,8 @@ async fn live_microvm_measurement() {
         sidecar_sha256: sidecar.as_ref().map(|(_, value)| value.clone()),
     };
     let roots = Mutex::new(Vec::<TempDir>::new());
+    let resource_roots = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+    let resource_probe = Arc::new(NativeResourceProbe { roots: Arc::clone(&resource_roots) });
     let factory = |_: usize,
                    clock: Arc<dyn MeasurementClock>|
      -> MeasurementResult<Box<dyn SessionCycle>> {
@@ -4352,22 +4392,28 @@ async fn live_microvm_measurement() {
             REVISION,
         )?;
         let sql = Arc::new(store::open_app_sql_store(root.path())?);
+        resource_roots.lock().expect("resource roots").push(root.path().to_path_buf());
         roots.lock().expect("fixture roots").push(root);
-        Ok(Box::new(MicroVmCycle::new(
-            spec,
-            Arc::new(agents::microvm::session::NativeSessionBackend),
-            Arc::new(agents::microvm::session::SqlSessionRecords::new(sql)),
-            fixture.gateway_service,
-            Arc::new(agents::microvm::session::NativeGuestTransport::new()),
-            Arc::new(agents::microvm::session::SystemSessionClock),
-            clock,
-        )))
+        let probe: Arc<dyn measurement_harness::ResourceProbe> = resource_probe.clone();
+        Ok(Box::new(
+            MicroVmCycle::new(
+                spec,
+                Arc::new(agents::microvm::session::NativeSessionBackend),
+                Arc::new(agents::microvm::session::SqlSessionRecords::new(sql)),
+                fixture.gateway_service,
+                Arc::new(agents::microvm::session::NativeGuestTransport::new()),
+                Arc::new(agents::microvm::session::SystemSessionClock),
+                clock,
+            )
+            .with_resource_probe(probe)?,
+        ))
     };
     let record = measure_microvm(MeasurementSpec {
         cycles: LIVE_CYCLES,
         host: &NativeHostProbe,
         clock: Arc::new(MonotonicClock),
         digests,
+        resource_probe: Some(resource_probe.as_ref()),
         cycle_factory: &factory,
     })
     .await

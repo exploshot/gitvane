@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use harness::{
     ArtifactDigests, HostFacts, HostProbe, MeasurementClock, MeasurementError, MeasurementFuture,
-    MeasurementResult, MeasurementSpec, SessionCycle, measure_microvm,
+    MeasurementResult, MeasurementSpec, NativeResourceProbe, ResourceProbe, ResourceSnapshot,
+    SessionCycle, measure_microvm,
 };
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, TeardownResidue, microvm::ResidueKind};
 
@@ -58,6 +59,10 @@ struct FakeSessionServices {
 }
 
 impl SessionCycle for FakeSessionServices {
+    fn in_cycle_snapshot(&self) -> MeasurementResult<Option<ResourceSnapshot>> {
+        Ok(Some(ResourceSnapshot::default()))
+    }
+
     fn run(&mut self) -> MeasurementFuture<'_, harness::CycleTimings> {
         Box::pin(async {
             let start = self.clock.now();
@@ -78,6 +83,8 @@ impl SessionCycle for FakeSessionServices {
                 first_output_ns: nanos(handshake, output),
                 stop_ns: nanos(output, stopped),
                 teardown_ns: nanos(stopped, teardown),
+                first_output_bytes: 1,
+                first_output_bytes_per_second: 1,
             })
         })
     }
@@ -95,6 +102,119 @@ fn digests() -> ArtifactDigests {
     }
 }
 
+struct FakeResources {
+    snapshots: std::sync::Mutex<std::collections::VecDeque<ResourceSnapshot>>,
+}
+
+impl ResourceProbe for FakeResources {
+    fn snapshot(&self) -> MeasurementResult<ResourceSnapshot> {
+        self.snapshots
+            .lock()
+            .map_err(|_| MeasurementError::Invalid("resource lock"))?
+            .pop_front()
+            .ok_or(MeasurementError::Invalid("missing resource snapshot"))
+    }
+}
+
+#[test]
+fn native_probe_finds_fixture_socket_and_scratch_entries() {
+    let root = tempfile::tempdir().expect("temporary fixture");
+    let runtime = root.path().join("runtime");
+    let scratch = root.path().join("scratch");
+    std::fs::create_dir(&runtime).expect("runtime");
+    std::fs::create_dir(&scratch).expect("scratch");
+    std::fs::create_dir(scratch.join("session")).expect("session scratch");
+    std::fs::write(scratch.join("overlay.img"), b"fixture").expect("scratch file");
+    let _socket =
+        std::os::unix::net::UnixListener::bind(runtime.join("guest.sock")).expect("fixture socket");
+    let probe = NativeResourceProbe {
+        roots: Arc::new(std::sync::Mutex::new(vec![root.path().to_path_buf()])),
+    };
+    let snapshot = probe.snapshot().expect("resource snapshot");
+    assert!(!snapshot.sockets.is_empty());
+    assert!(snapshot.sockets.contains(&"0/runtime/guest.sock".to_owned()));
+    assert!(!snapshot.scratch_dirs.is_empty());
+    assert!(snapshot.scratch_dirs.contains(&"0/scratch/session".to_owned()));
+    assert!(!snapshot.scratch_files.is_empty());
+    assert!(snapshot.scratch_files.contains(&"0/scratch/overlay.img".to_owned()));
+    assert!(snapshot.host_peak_rss_bytes > 0);
+}
+
+#[tokio::test]
+async fn resource_snapshots_and_first_output_sample_are_recorded() {
+    let host = FakeHost { refusal: None };
+    let before = ResourceSnapshot { host_peak_rss_bytes: 100, ..ResourceSnapshot::default() };
+    let after = ResourceSnapshot { host_peak_rss_bytes: 200, ..ResourceSnapshot::default() };
+    let probe =
+        FakeResources { snapshots: std::sync::Mutex::new([before.clone(), after.clone()].into()) };
+    let factory =
+        |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
+            Ok(Box::new(FakeSessionServices { clock, residue: false }))
+        };
+    let record = measure_microvm(MeasurementSpec {
+        cycles: 1,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        resource_probe: Some(&probe),
+        cycle_factory: &factory,
+    })
+    .await
+    .expect("measurement");
+    assert!(record.cycles.len() > 0);
+    assert_eq!(record.cycles[0].first_output_bytes, 1);
+    assert_eq!(record.cycles[0].first_output_bytes_per_second, 1);
+    assert!(record.resources.len() > 0);
+    assert_eq!(record.resources[0].before, before);
+    assert!(record.resources[0].during.is_some());
+    assert_eq!(record.resources[0].after, after);
+}
+
+#[tokio::test]
+async fn new_resource_after_teardown_rejects_record() {
+    let host = FakeHost { refusal: None };
+    let factory =
+        |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
+            Ok(Box::new(FakeSessionServices { clock, residue: false }))
+        };
+    let scenarios = [
+        ResourceSnapshot { vmm_pids: vec![42], ..ResourceSnapshot::default() },
+        ResourceSnapshot { virtiofsd_pids: vec![43], ..ResourceSnapshot::default() },
+        ResourceSnapshot { mounts: vec!["0/mount".to_owned()], ..ResourceSnapshot::default() },
+        ResourceSnapshot {
+            sockets: vec!["0/runtime/guest.sock".to_owned()],
+            ..ResourceSnapshot::default()
+        },
+        ResourceSnapshot {
+            scratch_dirs: vec!["0/scratch/session".to_owned()],
+            ..ResourceSnapshot::default()
+        },
+        ResourceSnapshot {
+            scratch_files: vec!["0/scratch/overlay.img".to_owned()],
+            ..ResourceSnapshot::default()
+        },
+    ];
+    assert!(!scenarios.is_empty());
+    for after in scenarios {
+        let probe = FakeResources {
+            snapshots: std::sync::Mutex::new([ResourceSnapshot::default(), after].into()),
+        };
+        let result = measure_microvm(MeasurementSpec {
+            cycles: 1,
+            host: &host,
+            clock: Arc::new(FakeClock::new()),
+            digests: digests(),
+            resource_probe: Some(&probe),
+            cycle_factory: &factory,
+        })
+        .await;
+        assert!(matches!(
+            result,
+            Err(MeasurementError::Invalid("host resources remain after teardown"))
+        ));
+    }
+}
+
 #[tokio::test]
 async fn positive_cycles_are_recorded_with_injected_clock() {
     let host = FakeHost { refusal: None };
@@ -107,6 +227,7 @@ async fn positive_cycles_are_recorded_with_injected_clock() {
         host: &host,
         clock: Arc::new(FakeClock::new()),
         digests: digests(),
+        resource_probe: None,
         cycle_factory: &factory,
     })
     .await
@@ -114,6 +235,7 @@ async fn positive_cycles_are_recorded_with_injected_clock() {
     assert!(!record.cycles.is_empty());
     assert_eq!(record.cycles.len(), CYCLES);
     assert_eq!(record.first_cycle_start_ns, TICK_NANOS * 2);
+    assert_eq!(record.first_cycle_label, "first in-process cycle");
     let warm = record.subsequent_start.as_ref().expect("warm summary");
     assert!(warm.samples > 0);
     assert_eq!(warm.samples, CYCLES - 1);
@@ -141,6 +263,7 @@ async fn residue_rejects_the_entire_measurement() {
         host: &host,
         clock: Arc::new(FakeClock::new()),
         digests: digests(),
+        resource_probe: None,
         cycle_factory: &factory,
     })
     .await;
@@ -161,6 +284,7 @@ async fn missing_hypervisor_refuses_before_cycle_factory() {
         host: &host,
         clock: Arc::new(FakeClock::new()),
         digests: digests(),
+        resource_probe: None,
         cycle_factory: &factory,
     })
     .await;
@@ -180,6 +304,7 @@ async fn serialized_record_contains_digests_without_secret_or_host_path() {
         host: &host,
         clock: Arc::new(FakeClock::new()),
         digests: digests(),
+        resource_probe: None,
         cycle_factory: &factory,
     })
     .await
@@ -204,6 +329,7 @@ async fn zero_cycles_are_refused() {
         host: &host,
         clock: Arc::new(FakeClock::new()),
         digests: digests(),
+        resource_probe: None,
         cycle_factory: &factory,
     })
     .await;

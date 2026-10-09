@@ -4,6 +4,7 @@ use reqwest::Url;
 use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::pull_request_change_size::ChangeSizeStatus;
+use shared_types::{PullRequestDisplay, PullRequestLabelDisplay, PullRequestReviewerDisplay};
 
 use crate::contract::{
     capability::CapabilityOutcome,
@@ -33,6 +34,7 @@ const INVALID_PAGE_NUMBER: &str = "pagination page number is invalid";
 const MISSING_PAGE_PARAMETER: &str = "pagination page parameter is missing";
 const CROSS_ORIGIN_NEXT_PAGE: &str = "next page link left the configured provider origin";
 const GITLAB_CHANGE_COUNT_CAPPED: &str = "1000+";
+const MAX_SYNC_DESCRIPTION_BYTES: usize = 65_536;
 pub const MAX_GITLAB_DIFF_PAGES: usize = 4;
 pub const MAX_GITLAB_DIFF_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_GITLAB_DIFF_READINESS_RETRIES: u32 = 3;
@@ -632,22 +634,45 @@ pub(crate) fn parse_gitlab_item_for_project(
         },
         Some(_) => return Err(wire::rejected("review_decision")),
     };
-    let labels = match value.get("labels") {
-        None | Some(Value::Null) => Vec::new(),
+    let (labels, label_display) = match value.get("labels") {
+        None | Some(Value::Null) => (Vec::new(), None),
         Some(Value::Array(nodes)) => {
             if nodes.len() > MAX_SYNC_LABELS {
                 return Err(wire::rejected("labels"));
             }
             let mut parsed = Vec::with_capacity(nodes.len());
+            let mut display = Vec::with_capacity(nodes.len());
             for node in nodes {
-                let text = node.as_str().ok_or_else(|| wire::rejected("labels.item"))?;
-                parsed.push(PullRequestLabel::new(text)?);
+                let (name, color) = match node {
+                    Value::String(name) => (name.clone(), None),
+                    Value::Object(_) => {
+                        (wire::text(node, "name")?, wire::optional_text(node, "color")?)
+                    }
+                    _ => return Err(wire::rejected("labels.item")),
+                };
+                parsed.push(PullRequestLabel::new(&name)?);
+                display.push(PullRequestLabelDisplay { name, color });
             }
-            checked_labels(parsed)?
+            (checked_labels(parsed)?, Some(display))
         }
         Some(_) => return Err(wire::rejected("labels")),
     };
     let reviewers = parse_gitlab_reviewers(value)?;
+    let reviewer_display = match value.get("reviewers") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(nodes)) if nodes.len() <= MAX_SYNC_REVIEWERS => Some(
+            nodes
+                .iter()
+                .map(|node| {
+                    Ok(PullRequestReviewerDisplay {
+                        login: wire::text(node, "username")?,
+                        avatar_url: wire::optional_text(node, "avatar_url")?,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?,
+        ),
+        _ => return Err(wire::rejected("reviewers")),
+    };
     let assignees = match value.get("assignees") {
         Some(Value::Array(nodes)) if nodes.len() <= MAX_SYNC_REVIEWERS => Some(
             nodes.iter().map(|node| wire::text(node, "username")).collect::<Result<Vec<_>>>()?,
@@ -736,8 +761,41 @@ pub(crate) fn parse_gitlab_item_for_project(
         review_decision,
         labels,
         reviewers,
-        facts,
+        facts: facts.clone(),
         updated_at,
+        display: PullRequestDisplay {
+            draft: wire::optional_flag(value, "draft")?,
+            head_branch: if source_id == target_id {
+                wire::optional_text(value, "source_branch")?
+            } else {
+                None
+            },
+            base_branch: wire::optional_text(value, "target_branch")?,
+            ci_rollup: facts.ci_status.clone(),
+            ci_success_count: None,
+            ci_failure_count: None,
+            ci_pending_count: None,
+            reviewers: reviewer_display,
+            comment_count: match value.get("user_notes_count") {
+                None | Some(Value::Null) => None,
+                Some(_) => Some(
+                    i64::try_from(wire::count(value, "user_notes_count")?)
+                        .map_err(|_| wire::rejected("user_notes_count"))?,
+                ),
+            },
+            additions: facts.additions,
+            deletions: facts.deletions,
+            changed_file_count: facts.changes_count,
+            labels: label_display,
+            description: match value.get("description") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(raw)) => {
+                    Some(wire::bounded_prose(raw, "description", MAX_SYNC_DESCRIPTION_BYTES)?)
+                }
+                Some(_) => return Err(wire::rejected("description")),
+            },
+            stack_position: None,
+        },
     })
 }
 

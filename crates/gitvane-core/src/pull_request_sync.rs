@@ -140,6 +140,7 @@ pub fn map_observation(item: PullRequestSyncItem) -> Result<PullRequestObservati
         provider_updated_at,
         reviewers,
         facts,
+        display: item.display,
     };
     observation.validated()?;
     Ok(observation)

@@ -1,3 +1,4 @@
+import { PR_DISPLAY_UNAVAILABLE } from '@/constants/pullRequestDashboard'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -41,6 +42,7 @@ function pr(overrides: Partial<NormalizedPullRequest> = {}): NormalizedPullReque
     labels: [],
     reviewDecision: null,
     providerUpdatedAt: 1_699_000_000,
+    display: PR_DISPLAY_UNAVAILABLE,
     ...overrides,
   }
 }
@@ -153,5 +155,26 @@ describe('GcPullRequestList', () => {
     expect(rows).toHaveLength(2)
     expect(rows[0]?.text()).not.toContain('Approved')
     expect(rows[1]?.text()).toContain('Approved')
+  })
+
+  it('shows cached draft, branch names and comment count when available', async () => {
+    const { wrapper, store } = mountList()
+    store.$patch({
+      repository,
+      items: [
+        pr({ id: 'available', display: { ...PR_DISPLAY_UNAVAILABLE, draft: true, headBranch: 'feature/cache', baseBranch: 'main', commentCount: 4 } }),
+        pr({ id: 'unavailable', number: 2 }),
+      ],
+      loadState: 'ready',
+      freshness: { kind: 'fresh', fetchedAt: 1_700_000_000 },
+    })
+    await wrapper.vm.$nextTick()
+    const rows = wrapper.findAll('[data-pr-id]')
+    expect(rows.length).toBe(2)
+    expect(rows[0]?.text()).toContain('feature/cache')
+    expect(rows[0]?.text()).toContain('main')
+    expect(rows[0]?.text()).toContain(PR_DASHBOARD_COPY.draft)
+    expect(rows[0]?.text()).toContain('4 comments')
+    expect(rows[1]?.text()).not.toContain('comments')
   })
 })

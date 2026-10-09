@@ -729,6 +729,8 @@ fn pr_list_forwards_all_four_state_filters_to_cached_listing() {
         provider_updated_at: None,
         reviewers: None,
         facts: Default::default(),
+
+        display: Default::default(),
     })
     .collect();
     assert_eq!(observations.len(), EXPECTED_STATES);

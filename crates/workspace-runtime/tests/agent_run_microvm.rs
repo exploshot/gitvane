@@ -169,7 +169,9 @@ fn mac_external_scratch_decision_accepts_matching_external_device() {
     const INVALID_DEVICE: &str = "/dev/disk9s";
     const EXTERNAL_VALUE: &str = "false";
     const INTERNAL_VALUE: &str = "true";
-    let physical_devices = ["disk9".to_owned(), "disk9s1".to_owned()];
+    let physical_devices: Vec<String> =
+        serde_json::from_str(r#"["disk9","disk9s1"]"#).expect("physical inventory");
+    assert!(!physical_devices.is_empty());
 
     assert!(
         verify_external_scratch_device(
@@ -179,6 +181,7 @@ fn mac_external_scratch_decision_accepts_matching_external_device() {
             MOUNTED_DEVICE,
             EXTERNAL_VALUE,
             &physical_devices,
+            &[],
         )
         .is_ok()
     );
@@ -189,6 +192,7 @@ fn mac_external_scratch_decision_accepts_matching_external_device() {
         MOUNTED_DEVICE,
         EXTERNAL_VALUE,
         &physical_devices,
+        &[],
     ));
     assert_refused(verify_external_scratch_device(
         APP_DEVICE,
@@ -197,6 +201,7 @@ fn mac_external_scratch_decision_accepts_matching_external_device() {
         MOUNTED_DEVICE,
         INTERNAL_VALUE,
         &physical_devices,
+        &[],
     ));
     assert_refused(verify_external_scratch_device(
         APP_DEVICE,
@@ -205,6 +210,7 @@ fn mac_external_scratch_decision_accepts_matching_external_device() {
         OTHER_DEVICE,
         EXTERNAL_VALUE,
         &physical_devices,
+        &[],
     ));
     assert_refused(verify_external_scratch_device(
         APP_DEVICE,
@@ -213,6 +219,7 @@ fn mac_external_scratch_decision_accepts_matching_external_device() {
         INVALID_DEVICE,
         EXTERNAL_VALUE,
         &physical_devices,
+        &[],
     ));
 }
 
@@ -225,7 +232,8 @@ fn mac_disk_image_scratch_is_refused_without_physical_backing_proof() {
     const EXTERNAL_VALUE: &str = "false";
     const APP_DEVICE: u64 = 1;
     const SCRATCH_DEVICE: u64 = 2;
-    let physical_devices = ["disk9".to_owned(), "disk9s1".to_owned()];
+    let physical_devices: Vec<String> =
+        serde_json::from_str(r#"["disk9","disk9s1"]"#).expect("physical inventory");
     assert!(!physical_devices.is_empty());
     assert!(matches!(
         verify_external_scratch_device(
@@ -235,7 +243,154 @@ fn mac_disk_image_scratch_is_refused_without_physical_backing_proof() {
             DISK_IMAGE_DEVICE,
             EXTERNAL_VALUE,
             &physical_devices,
+            &[],
         ),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        })
+    ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_apfs_scratch_requires_matching_external_physical_stores() {
+    use workspace_runtime::agent_run_microvm::verify_external_scratch_device;
+
+    const APP_DEVICE: u64 = 1;
+    const SCRATCH_DEVICE: u64 = 2;
+    const MOUNTED_DEVICE: &str = "/dev/disk42s1";
+    const EXTERNAL_VALUE: &str = "false";
+    let physical_devices: Vec<String> =
+        serde_json::from_str(r#"["disk9","disk9s1"]"#).expect("physical inventory");
+    let physical_stores: Vec<String> = serde_json::from_str(r#"["disk9s1"]"#).expect("APFS stores");
+    assert!(!physical_devices.is_empty());
+    assert!(!physical_stores.is_empty());
+    assert!(
+        verify_external_scratch_device(
+            APP_DEVICE,
+            SCRATCH_DEVICE,
+            MOUNTED_DEVICE,
+            MOUNTED_DEVICE,
+            EXTERNAL_VALUE,
+            &physical_devices,
+            &physical_stores,
+        )
+        .is_ok()
+    );
+    let mixed_stores: Vec<String> =
+        serde_json::from_str(r#"["disk9s1","disk1s1"]"#).expect("mixed APFS stores");
+    assert!(!mixed_stores.is_empty());
+    assert!(matches!(
+        verify_external_scratch_device(
+            APP_DEVICE,
+            SCRATCH_DEVICE,
+            MOUNTED_DEVICE,
+            MOUNTED_DEVICE,
+            EXTERNAL_VALUE,
+            &physical_devices,
+            &mixed_stores,
+        ),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        })
+    ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_bundle_accepts_apfs_external_store_with_mock_diskutil() {
+    use agents::microvm::overlay::ScratchRoot;
+    use std::os::unix::fs::MetadataExt;
+
+    const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+    const CHILD: &str = "GITVANE_APFS_SCRATCH_CHILD";
+    const PHYSICAL_STORE: &str = "disk999s1";
+    const UNRELATED_VOLUME: &str = "disk998s1";
+    const APP_DEVICE_A: u64 = 1;
+    const APP_DEVICE_B: u64 = 2;
+    const EXPECTED_DISKUTIL_CALLS: usize = 3;
+    if std::env::var_os(CHILD).is_none() {
+        let root = tempfile::tempdir().expect("root");
+        let scratch = root.path().canonicalize().expect("root path").join("scratch");
+        fs::create_dir(&scratch).expect("scratch directory");
+        fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700))
+            .expect("scratch permissions");
+        let result = Command::new(std::env::current_exe().expect("test executable"))
+            .arg("mac_bundle_accepts_apfs_external_store_with_mock_diskutil")
+            .arg("--nocapture")
+            .env(SETTING, &scratch)
+            .env(CHILD, "1")
+            .status()
+            .expect("child result");
+        assert!(result.success());
+        return;
+    }
+    let scratch = PathBuf::from(std::env::var_os(SETTING).expect("scratch setting"));
+    let scratch_root = ScratchRoot::new(scratch.clone()).expect("scratch root");
+    let mounted = scratch_root.mounted_device().expect("fstatfs mount source");
+    let mounted_identifier = mounted.strip_prefix("/dev/").expect("device prefix");
+    assert_ne!(mounted_identifier, PHYSICAL_STORE);
+    let scratch_device = fs::metadata(&scratch).expect("scratch metadata").dev();
+    let app_device = if scratch_device == APP_DEVICE_A { APP_DEVICE_B } else { APP_DEVICE_A };
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    fixture(&resource, &app_data);
+    let plist = |body: &str| {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>{body}</dict></plist>"
+        )
+        .into_bytes()
+    };
+    let info = plist(&format!(
+        "<key>Internal</key><false/><key>DeviceNode</key><string>{mounted}</string>"
+    ));
+    let inventory =
+        plist(&format!("<key>AllDisks</key><array><string>{PHYSICAL_STORE}</string></array>"));
+    let apfs = plist(&format!(
+        "<key>Containers</key><array><dict><key>Volumes</key><array><dict><key>DeviceIdentifier</key><string>{mounted_identifier}</string></dict></array><key>PhysicalStores</key><array><dict><key>DeviceIdentifier</key><string>{PHYSICAL_STORE}</string></dict></array></dict></array>"
+    ));
+    let diskutil = resource.join("diskutil");
+    fs::write(diskutil.with_extension("info"), info).expect("diskutil info plist");
+    fs::write(diskutil.with_extension("list"), inventory).expect("diskutil inventory plist");
+    fs::write(diskutil.with_extension("apfs"), apfs).expect("diskutil APFS plist");
+    fs::write(
+        &diskutil,
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> "$0.calls"
+if [ "$1" = "info" ] && [ "$2" = "-plist" ] && [ "$#" -eq 3 ]; then
+    cat "$0.info"
+elif [ "$1" = "list" ] && [ "$2" = "-plist" ] && [ "$3" = "external" ] && [ "$4" = "physical" ] && [ "$#" -eq 4 ]; then
+    cat "$0.list"
+elif [ "$1" = "apfs" ] && [ "$2" = "list" ] && [ "$3" = "-plist" ] && [ "$#" -eq 3 ]; then
+    cat "$0.apfs"
+else
+    exit 1
+fi
+"#,
+    )
+    .expect("mock diskutil");
+    fs::set_permissions(&diskutil, fs::Permissions::from_mode(0o700))
+        .expect("mock diskutil permissions");
+    let bundle =
+        MicroVmBundle::locate_with_diskutil_for_test(&resource, &app_data, app_device, &diskutil)
+            .expect("APFS external bundle");
+    assert_eq!(bundle.scratch_device().expect("bundle device"), scratch_device);
+    let call_log = fs::read_to_string(diskutil.with_extension("calls")).expect("diskutil calls");
+    let calls: Vec<&str> = call_log.lines().collect();
+    assert!(!calls.is_empty());
+    assert_eq!(calls.len(), EXPECTED_DISKUTIL_CALLS);
+    assert_eq!(calls[0], format!("info -plist {mounted}"));
+    assert_eq!(calls[1], "list -plist external physical");
+    assert_eq!(calls[2], "apfs list -plist");
+    let unrelated = plist(&format!(
+        "<key>Containers</key><array><dict><key>Volumes</key><array><dict><key>DeviceIdentifier</key><string>{UNRELATED_VOLUME}</string></dict></array><key>PhysicalStores</key><array><dict><key>DeviceIdentifier</key><string>{PHYSICAL_STORE}</string></dict></array></dict></array>"
+    ));
+    fs::write(diskutil.with_extension("apfs"), unrelated).expect("unrelated APFS plist");
+    assert!(matches!(
+        MicroVmBundle::locate_with_diskutil_for_test(&resource, &app_data, app_device, &diskutil),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::UnsafeWorktree,

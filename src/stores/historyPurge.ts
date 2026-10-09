@@ -38,8 +38,9 @@ function secretLines(value: string): string[] {
   return value.split(/\r?\n/u).filter(line => line.length > 0)
 }
 
-function pathMatcher(path: string): PathMatcher {
+function pathMatcher(path: string, exact: boolean): PathMatcher {
   const bytes = Array.from(new TextEncoder().encode(path))
+  if (exact) return { kind: 'exact', path: bytes }
   if (path.includes('*') || path.includes('?') || path.includes('[')) return { kind: 'glob', pattern: bytes }
   if (path.endsWith('/')) return { kind: 'directory', path: Array.from(new TextEncoder().encode(path.slice(0, -1))) }
   return { kind: 'exact', path: bytes }
@@ -51,6 +52,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   const repoPath = ref<string | null>(null)
   const step = ref<'paths' | 'preview' | 'confirm' | 'result'>('paths')
   const pathsText = ref('')
+  const exactAuditPaths = ref<string[]>([])
   const refsText = ref('')
   const allRefs = ref(true)
   const secretsText = ref('')
@@ -74,6 +76,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     && (allRefs.value || lines(refsText.value).length > 0))
 
   watch([pathsText, refsText, allRefs, secretsText, keepEmpty, addToGitignore], () => {
+    exactAuditPaths.value = exactAuditPaths.value.filter(path => lines(pathsText.value).includes(path))
     if (step.value === 'result') return
     previewReport.value = null
     confirmationName.value = ''
@@ -87,6 +90,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     repoPath.value = path
     busy.value = false
     pathsText.value = initialPaths.join('\n')
+    exactAuditPaths.value = []
     refsText.value = ''
     allRefs.value = true
     secretsText.value = ''
@@ -111,6 +115,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     repoPath.value = null
     busy.value = false
     secretsText.value = ''
+    exactAuditPaths.value = []
     error.value = null
   }
 
@@ -127,11 +132,18 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     const refs: RefScope = allRefs.value ? { kind: 'all' } : { kind: 'explicit', refs: lines(refsText.value) }
     const replaceText: SecretPattern[] = secretLines(secretsText.value).map(secret => ({ kind: 'literal', bytes: Array.from(new TextEncoder().encode(secret)) }))
     return {
-      paths: lines(pathsText.value).map(pathMatcher), refs, replaceText,
+      paths: lines(pathsText.value).map(path => pathMatcher(path, exactAuditPaths.value.includes(path))), refs, replaceText,
       pruneEmpty: keepEmpty.value ? 'keep' : 'drop', dryRun,
       addToGitignore: addToGitignore.value,
       expectedPlanFingerprint: null,
     }
+  }
+
+  function addAuditedPaths(paths: string[]): void {
+    const existing = lines(pathsText.value)
+    const added = paths.filter(path => !existing.includes(path))
+    pathsText.value = [...existing, ...added].join('\n')
+    exactAuditPaths.value = [...new Set([...exactAuditPaths.value, ...paths])]
   }
 
   function newJob(): Promise<JobId> {
@@ -311,6 +323,6 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
 
   return { sessionId, repoPath, step, pathsText, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
     confirmationName, finalizeConfirmed, busy, purgeJob, progress, cancelling, error, previewReport, report, purges, existing,
-    repositoryName, canConfirm, validInput, open, close, request, preview, continueToConfirmation,
+    repositoryName, canConfirm, validInput, open, close, request, addAuditedPaths, preview, continueToConfirmation,
     purge, cancelPurge, undo, finalize, list, openExisting }
 })

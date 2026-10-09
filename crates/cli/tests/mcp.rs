@@ -35,6 +35,24 @@ const HOST_FAILURE_CODE: &str = "runtime_host_unavailable";
 const COLLIDING_PATH: &str = "git-raw-path:747261636b65642e747874";
 
 #[test]
+fn mcp_exposes_repository_history_size_as_a_read_tool() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1700, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    assert_eq!(tools.iter().filter(|tool| tool["name"] == "insights.size").count(), 1);
+    let result = call_tool(&mut server, 1701, "insights.size", json!({}));
+    let data = &result["result"]["structuredContent"]["result"];
+    assert_eq!(data["status"], "ready");
+    let blobs = data["data"]["blobs"].as_array().unwrap();
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
+    assert!(head.len() > 0);
+    assert!(blobs.len() >= head.len());
+    assert_eq!(blobs[0]["path"], common::TRACKED);
+}
+
+#[test]
 fn mcp_advertises_revert_abort_on_conflict() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

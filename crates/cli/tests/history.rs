@@ -22,6 +22,32 @@ const CRLF_REPLACE_TEXT_FILE: &str = "replace-text.txt";
 const EXPECTED_REDACTED_CRLF_BLOBS: u64 = 2;
 
 #[test]
+fn insights_size_json_reports_repository_scoped_blobs() {
+    let fixture = repository();
+    let (exit, reply) = json_in(&fixture.path, ["insights", "size"]);
+    let blobs = reply["result"]["data"]["blobs"].as_array().unwrap();
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
+    assert!(head.len() > 0);
+    assert!(blobs.len() >= head.len());
+    assert_eq!(exit, 0);
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["command"], "insights.size");
+    assert_eq!(reply["result"]["status"], "ready");
+    assert_eq!(blobs[0]["path"], common::TRACKED);
+}
+
+#[test]
+fn insights_size_json_marks_a_missing_repository_unavailable() {
+    let fixture = repository();
+    let missing = fixture.path.join("missing");
+    let (exit, reply) = json_in(&missing, ["insights", "size"]);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["result"]["status"], "unavailable");
+    assert_eq!(reply["result"]["data"]["reason"], "repository");
+}
+
+#[test]
 fn history_confirmation_rejects_oversized_input_after_bounded_read() {
     let input_len = history::CONFIRMATION_MAX_BYTES + 4096;
     let mut input = Cursor::new(vec![b'x'; input_len]);

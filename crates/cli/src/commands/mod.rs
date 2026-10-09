@@ -14,6 +14,7 @@ pub mod feedback;
 pub mod git;
 pub mod graph;
 pub mod history;
+pub mod insights;
 pub mod integrate;
 pub mod issue;
 pub mod job;
@@ -61,6 +62,7 @@ const SUBTREE_ABOUT: &str = "Inspect and manage subtrees";
 const LOG_ABOUT: &str = "Show commit history";
 const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
 const HISTORY_ABOUT: &str = "Purge paths and secrets from repository history";
+const INSIGHTS_ABOUT: &str = "Inspect repository history insights";
 const GRAPH_LIMIT_HELP: &str = "Maximum number of commits in this graph page";
 const GRAPH_CURSOR_HELP: &str = "Continue a previous graph page (SNAPSHOT:POSITION)";
 const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page; enables cursor paging";
@@ -260,6 +262,11 @@ pub enum Command {
     History {
         #[command(subcommand)]
         command: history::HistoryCommand,
+    },
+    #[command(about = INSIGHTS_ABOUT)]
+    Insights {
+        #[command(subcommand)]
+        command: insights::InsightsCommand,
     },
     #[command(about = DIFF_ABOUT)]
     Diff {
@@ -563,6 +570,29 @@ pub(crate) async fn run_with_placement(
         Err(error) if agent_run && error.class() == shared_errors::ErrorClass::Transport => {
             return Err(agent::host_unavailable());
         }
+        Err(error)
+            if matches!(&command, Command::Insights { .. })
+                && (matches!(
+                    error.class(),
+                    shared_errors::ErrorClass::InvalidInput
+                        | shared_errors::ErrorClass::NotFound
+                        | shared_errors::ErrorClass::Unavailable
+                        | shared_errors::ErrorClass::Transport
+                ) || matches!(
+                    &error,
+                    Failure::Local(
+                        shared_errors::Error::Repo { .. }
+                            | shared_errors::Error::Git { .. }
+                            | shared_errors::Error::RepositoryNotInSession { .. }
+                    )
+                )) =>
+        {
+            return insights::unavailable(if global.remote.is_some() {
+                shared_types::repository_insights::HistorySizeUnavailable::RemoteSession
+            } else {
+                shared_types::repository_insights::HistorySizeUnavailable::Repository
+            });
+        }
         Err(error) => return Err(error),
     };
     let output = dispatch(command, &target, global, placement, mcp, host_network_allowed).await;
@@ -630,6 +660,7 @@ async fn dispatch(
             graph::run(target, limit, cursor, solo_ref, hidden_ref, pinned).await
         }
         Command::History { command } => history::run(command, target).await,
+        Command::Insights { command } => insights::run(command, target).await,
         Command::Diff { staged, commit, range, hunks: true, paths, literal_first_path, .. } => {
             diff::hunks(target, staged, commit, range, paths, literal_first_path).await
         }

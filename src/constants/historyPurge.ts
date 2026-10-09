@@ -2,6 +2,15 @@ export const HISTORY_PURGE_COPY = {
   title: 'Remove from history',
   action: 'Remove from history…',
   paths: 'Paths to remove',
+  sizeAudit: 'Find large files in history',
+  sizeAuditTitle: 'Largest history blobs',
+  sizeAuditEmpty: 'No blobs were found in reachable history.',
+  sizeAuditUnavailable: 'History size audit is unavailable for this repository.',
+  sizeAuditEstimate: (bytes: number) => `Listed unique blobs could recover up to ${bytes.toLocaleString()} bytes before compression and retained references.`,
+  sizeAuditRow: (bytes: number, atHead: boolean) => `${bytes.toLocaleString()} bytes · ${atHead ? 'at HEAD' : 'history only'}`,
+  sizeAuditFirst: 'First commit',
+  sizeAuditLast: 'Last commit',
+  sizeAuditApply: 'Add selected paths',
   pathHelp: 'Enter one repository-relative path per line. Globs such as **/.env and *.pem match paths throughout history.',
   refs: 'References',
   allRefs: 'All local branches, tags, stash and notes',
@@ -57,6 +66,15 @@ export const HISTORY_PURGE_COPY = {
 } as const
 
 export const HISTORY_PURGE_STEPS = ['paths', 'preview', 'confirm', 'result'] as const
+export const HISTORY_SIZE_SCHEMA_VERSION = 1
+export const HISTORY_SIZE_RESULT_LIMIT = 20
+export const HISTORY_SIZE_PATH_LIMIT = 4_096
+export const HISTORY_SIZE_OID_HEX_LENGTH = 40
+export const HISTORY_SIZE_SNAPSHOT_HEX_LENGTH = 64
+export const HISTORY_SIZE_CONTROL_MAX_CODE = 31
+export const HISTORY_SIZE_DELETE_CODE = 127
+export const HISTORY_SIZE_UNAVAILABLE_REASONS = ['repository', 'head', 'path', 'scanLimit', 'changed', 'remoteSession'] as const
 export type HistoryPurgeStep = typeof HISTORY_PURGE_STEPS[number]
 export const HISTORY_PURGE_JOB_PREFIX = 'history-purge:'
+export const HISTORY_SIZE_JOB_PREFIX = 'history-size:'
 export const HISTORY_PURGE_POLL_INTERVAL_MS = 250

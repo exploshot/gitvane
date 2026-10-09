@@ -49,6 +49,14 @@ beforeEach(() => {
 })
 
 describe('history purge wizard state', () => {
+  it('keeps audited filenames with glob characters exact through the purge request', () => {
+    const store = useHistoryPurgeStore()
+    store.open(REPO)
+    store.addAuditedPaths(['assets/*.bin'])
+    expect(store.request(true).paths).toEqual([{ kind: 'exact', path: Array.from(new TextEncoder().encode('assets/*.bin')) }])
+    store.pathsText = 'other*.bin'
+    expect(store.request(true).paths).toEqual([{ kind: 'glob', pattern: Array.from(new TextEncoder().encode('other*.bin')) }])
+  })
   it('encodes exact paths, directories, globs and literal secret bytes', () => {
     const store = useHistoryPurgeStore()
     store.open(REPO, ['.env', 'config/', '**/.env'])

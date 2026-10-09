@@ -42,6 +42,8 @@ mod guarded_mutation_execution;
 mod guarded_transport;
 #[path = "../history_registry.rs"]
 mod history_registry;
+#[path = "../history_size.rs"]
+mod history_size;
 #[path = "../indexed_history_contract.rs"]
 mod indexed_history_contract;
 #[path = "../indexed_history_reads.rs"]

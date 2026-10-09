@@ -1,12 +1,17 @@
 use super::{ReadOperation, ReadResult};
 use shared_errors::{Error, Result};
 use shared_types::HistoryIndexStatus;
+use shared_types::repository_insights::{
+    HistorySizeOutcome, LargeHistoryBlob, SIZE_INSIGHT_LIMIT, SIZE_INSIGHT_PATH_BYTES,
+    SIZE_INSIGHT_SCHEMA_VERSION,
+};
 
 const SNAPSHOT_BYTES: usize = 1024;
 const RANGE_COUNT: u32 = 5000;
 const FILTER_REFS: usize = 10_000;
 const REF_BYTES: usize = 4096;
 const REVISION_BYTES: usize = 4096;
+const INSIGHT_SNAPSHOT_BYTES: usize = 64;
 const SHA_LENGTHS: [usize; 2] = [40, 64];
 const REF_PREFIX: &str = "refs/";
 const INVALID_REQUEST: &str = "indexed history request is invalid";
@@ -31,6 +36,46 @@ fn valid_seed_ref(name: &str) -> bool {
     name.len() <= REF_BYTES
         && (name.starts_with(REF_PREFIX) || git_engine::is_canonical_oid(name))
         && !name.chars().any(char::is_control)
+}
+fn history_size(outcome: &HistorySizeOutcome) -> bool {
+    let HistorySizeOutcome::Ready(report) = outcome else {
+        return true;
+    };
+    if report.schema_version != SIZE_INSIGHT_SCHEMA_VERSION
+        || report.snapshot.len() != INSIGHT_SNAPSHOT_BYTES
+        || !sha(&report.snapshot)
+        || report.blobs.len() > SIZE_INSIGHT_LIMIT
+    {
+        return false;
+    }
+    let mut paths = std::collections::BTreeSet::new();
+    let mut oids = std::collections::BTreeSet::new();
+    let mut estimated = 0u64;
+    for blob in &report.blobs {
+        if !history_blob(blob) || !paths.insert((&blob.path, &blob.oid)) {
+            return false;
+        }
+        if oids.insert(&blob.oid) {
+            estimated = estimated.saturating_add(blob.size_bytes);
+        }
+    }
+    report.blobs.windows(2).all(|pair| {
+        pair[0].size_bytes > pair[1].size_bytes
+            || (pair[0].size_bytes == pair[1].size_bytes
+                && (&pair[0].path, &pair[0].oid) <= (&pair[1].path, &pair[1].oid))
+    }) && estimated == report.estimated_reclaimable_bytes
+}
+
+fn history_blob(blob: &LargeHistoryBlob) -> bool {
+    !blob.path.is_empty()
+        && blob.path.len() <= SIZE_INSIGHT_PATH_BYTES
+        && blob.path.trim() == blob.path
+        && !blob.path.chars().any(char::is_control)
+        && !blob.path.contains('\\')
+        && blob.path.split('/').all(|segment| !matches!(segment, "" | "." | ".."))
+        && sha(&blob.oid)
+        && sha(&blob.first_commit)
+        && sha(&blob.last_commit)
 }
 impl ReadOperation {
     pub fn validate_indexed_history(&self) -> Result<()> {
@@ -102,7 +147,8 @@ impl ReadOperation {
             | Self::StashShowPatch { .. }
             | Self::GraphPage { .. }
             | Self::LogPage { .. }
-            | Self::HistoryPurges {} => true,
+            | Self::HistoryPurges {}
+            | Self::HistorySize {} => true,
             Self::ResolveRevision { revision, .. } => {
                 !revision.is_empty()
                     && revision.len() <= REVISION_BYTES
@@ -165,6 +211,7 @@ impl ReadResult {
             (Self::CommitPosition(_), ReadOperation::CommitPosition { .. }) => true,
             (Self::ResolveRevision(oid), ReadOperation::ResolveRevision { .. }) => sha(oid),
             (Self::ResolveMergeBase(oid), ReadOperation::ResolveMergeBase { .. }) => sha(oid),
+            (Self::HistorySize(outcome), ReadOperation::HistorySize {}) => history_size(outcome),
             (
                 Self::Remotes(_)
                 | Self::ResolveRepositoryProviderLink(_)

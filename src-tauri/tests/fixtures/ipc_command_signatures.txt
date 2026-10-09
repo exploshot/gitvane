@@ -299,6 +299,7 @@ async purgeHistory(repoPath: string, request: PurgeRequest, job: JobId) : Promis
 async undoHistoryPurge(repoPath: string, purgeId: string) : Promise<Result<PurgeReport, IpcError>> {
 async finalizeHistoryPurge(repoPath: string, purgeId: string) : Promise<Result<null, IpcError>> {
 async listHistoryPurges(repoPath: string) : Promise<Result<PurgeManifest[], IpcError>> {
+async getHistorySize(repoPath: string, job: JobId) : Promise<Result<HistorySizeOutcome, IpcError>> {
 async previewBranchIntegration(repoPath: string, sourceRef: string) : Promise<Result<BranchIntegrationPreview, IpcError>> {
 async listBranchIntegrationSessions(repoPath: string) : Promise<Result<BranchIntegrationSession[], IpcError>> {
 async listBranchIntegrationMovedCommits(repoPath: string, sourceOid: string, targetOid: string, offset: number, limit: number) : Promise<Result<string[], IpcError>> {

@@ -320,6 +320,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::CommitPosition(_)
             | ReadResult::Stashes(_)
             | ReadResult::HistoryPurges(_)
+            | ReadResult::HistorySize(_)
             | ReadResult::StatusSnapshot(_)
             | ReadResult::RemoteShow(_)
             | ReadResult::CommitPatch(_)

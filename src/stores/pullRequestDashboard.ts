@@ -20,7 +20,6 @@ import type { PrEmptyStateKind, PrFilterPillId, PrSortOptionId } from '@/constan
 import { useToastStore } from '@/stores/toasts'
 import type {
   NormalizedPullRequest,
-  PrPageResponse,
   PrCacheFreshness,
   PrQueryState,
   PrSyncStatus,
@@ -91,29 +90,6 @@ const FILTER_TO_STATE: Record<Exclude<PrFilterPillId, 'all'>, PrQueryState> = {
   open: 'open',
   closed: 'closed',
   merged: 'merged',
-}
-
-async function listFilteredPage(repository: ProviderRepository, filter: PrFilterPillId, page: number): Promise<{ response: PrPageResponse; hasMore: boolean }> {
-  if (filter !== 'all') {
-    const response = await listCachedPullRequests(repository, FILTER_TO_STATE[filter], page, PR_PAGE_SIZE)
-    return { response, hasMore: response.returned === response.limit }
-  }
-  const [open, closed, merged, locked] = await Promise.all([
-    listCachedPullRequests(repository, 'open', page, PR_PAGE_SIZE),
-    listCachedPullRequests(repository, 'closed', page, PR_PAGE_SIZE),
-    listCachedPullRequests(repository, 'merged', page, PR_PAGE_SIZE),
-    listCachedPullRequests(repository, 'locked', page, PR_PAGE_SIZE),
-  ])
-  const pages = [open, closed, merged, locked]
-  const freshness = pages.find(candidate => candidate.freshness.kind === 'stale')?.freshness
-    ?? pages.find(candidate => candidate.freshness.kind === 'offline')?.freshness ?? open.freshness
-  return {
-    response: { ...open, items: pages.flatMap(candidate => candidate.items),
-      returned: pages.reduce((total, candidate) => total + candidate.returned, 0),
-      limit: pages.reduce((total, candidate) => total + candidate.limit, 0),
-      truncated: pages.some(candidate => candidate.truncated), freshness },
-    hasMore: pages.some(candidate => candidate.returned === candidate.limit),
-  }
 }
 
 function mappedSyncFailure(reason: unknown): string {
@@ -302,7 +278,8 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
           return
         }
         if (repository === null) return
-        const { response, hasMore } = await listFilteredPage(repository, this.filter, page)
+        const stateFilter = this.filter === 'all' ? null : FILTER_TO_STATE[this.filter]
+        const response = await listCachedPullRequests(repository, stateFilter, page, PR_PAGE_SIZE)
         if (generation !== this.generation) return
         const wasRateLimited = this.freshness?.kind === 'stale' && this.freshness.reason === 'rateLimited'
         this.items = page === 0 ? response.items : [...this.items, ...response.items]
@@ -328,7 +305,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
           schedule.nextDueAt = schedule.backoffUntil
         }
         this.truncated = response.truncated
-        this.hasMore = hasMore && (page + 1) * response.limit <= PR_LIST_WINDOW_LIMIT
+        this.hasMore = response.returned === response.limit && (page + 1) * response.limit <= PR_LIST_WINDOW_LIMIT
         this.page = page
         this.loadState = 'ready'
         this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, this.displayItems.length - 1))

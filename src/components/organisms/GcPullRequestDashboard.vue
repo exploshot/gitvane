@@ -96,7 +96,7 @@ function freshnessLabel(value: PrCacheFreshness | null): string | null {
       return PR_DASHBOARD_COPY.stale(relativeLong(value.fetchedAt, now.value), reason)
     }
     case 'offline':
-      return null
+      return PR_DASHBOARD_COPY.offline
   }
 }
 
@@ -109,7 +109,7 @@ const syncTooltip = computed(() => {
   return parts.join('\n')
 })
 const syncIndicator = computed(() => syncState.value === 'error' || syncStatus.value === 'failed' || syncUnsupported.value
-  ? 'error' : freshness.value?.kind === 'stale' || syncStatus.value === 'partial' ? 'stale' : 'idle')
+  ? 'error' : freshness.value?.kind === 'stale' || freshness.value?.kind === 'offline' || syncStatus.value === 'partial' ? 'stale' : 'idle')
 const selectedPill = computed(() => activeView.value === null ? filter.value : null)
 </script>
 

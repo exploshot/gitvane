@@ -115,9 +115,14 @@ describe('GcPullRequestDashboard', () => {
     expect(wrapper.findAll('.pr-pill-active')).toHaveLength(1)
   })
 
-  it('loads every cached state when Show all states is selected', async () => {
-    api.listCachedPullRequests.mockImplementation((_repository: ProviderRepository, state: string) => {
-      const items = state === 'closed' ? [pr({ state: 'closed', id: 'closed-pr' })] : []
+  it('loads one unfiltered page when Show all states is selected', async () => {
+    api.listCachedPullRequests.mockImplementation((_repository: ProviderRepository, state: string | null) => {
+      const items = state === null ? [
+        pr({ state: 'open', number: 1 }),
+        pr({ state: 'closed', number: 2 }),
+        pr({ state: 'merged', number: 3 }),
+        pr({ state: 'locked', number: 4 }),
+      ] : []
       return Promise.resolve(page({ items, returned: items.length }))
     })
     const { wrapper, store } = mountDashboard()
@@ -126,12 +131,11 @@ describe('GcPullRequestDashboard', () => {
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
 
     expect(store.filter).toBe('all')
-    expect(store.displayItems.length).toBe(1)
-    expect(store.displayItems[0]?.id).toBe('closed-pr')
+    expect(store.displayItems.length).toBe(4)
+    expect(store.displayItems.map(item => item.state).sort()).toEqual(['open', 'closed', 'merged', 'locked'].sort())
     expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'open', 0, 50)
-    expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'closed', 0, 50)
-    expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'merged', 0, 50)
-    expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'locked', 0, 50)
+    expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, null, 0, 50)
+    expect(api.listCachedPullRequests).toHaveBeenCalledTimes(2)
   })
 
   it('cancels a pending search when a saved view is selected', async () => {
@@ -238,8 +242,24 @@ describe('GcPullRequestDashboard', () => {
     api.listCachedPullRequests.mockResolvedValueOnce(page({ freshness: { kind: 'offline' } }))
     await store.loadPage(0)
     await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-ui="pull-request.sync-indicator"]').exists()).toBe(false)
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(PR_DASHBOARD_COPY.notSynced)
+    expect(wrapper.get('[data-ui="pull-request.sync-indicator"]').classes()).toContain('bg-amber')
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(PR_DASHBOARD_COPY.offline)
+  })
+
+  it('marks offline cached pull requests as unavailable while retaining their rows', async () => {
+    const items = [pr({ number: 1 })]
+    api.listCachedPullRequests.mockResolvedValue(page({ items, returned: items.length, freshness: { kind: 'offline' } }))
+    const { wrapper, store } = mountDashboard()
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    await wrapper.vm.$nextTick()
+
+    expect(store.items.length).toBe(items.length)
+    expect(wrapper.find('[data-pr-id]').exists()).toBe(true)
+    expect(wrapper.get('[data-ui="pull-request.sync-indicator"]').classes()).toContain('bg-amber')
+    await wrapper.get('[data-ui="pull-request.sync"]').trigger('focusin')
+    await flushPromises()
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(PR_DASHBOARD_COPY.offline)
+    expect(document.querySelector('[role="tooltip"]')?.textContent).not.toContain(PR_DASHBOARD_COPY.notSynced)
   })
 
   it('marks unsupported sync on the button and retains the empty state', async () => {

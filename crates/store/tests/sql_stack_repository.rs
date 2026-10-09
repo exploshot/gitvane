@@ -23,14 +23,16 @@ const DISPLAY_NAME: &str = "Phase 4 delivery";
 fn stack_display_name_migration_preserves_existing_rows_and_persists_edits() {
     use diesel_migrations::MigrationHarness;
 
-    const PREVIOUS_MIGRATION: &str = "00000000000094";
-    const DISPLAY_NAME_MIGRATION: &str = "00000000000095";
+    const DISPLAY_NAME_MIGRATION: &str = "00000000000103";
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let mut record = stack(STACK_ID, STACK_REPOSITORY_IDENTITY, Vec::new(), Vec::new());
     store::write_stack(&mut connection, &record).expect("unnamed stack written");
-    crate::sql_support::revert_after(&mut connection, PREVIOUS_MIGRATION);
+    crate::sql_support::revert_after(&mut connection, DISPLAY_NAME_MIGRATION);
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("display name reverted");
+    assert_eq!(reverted.to_string(), DISPLAY_NAME_MIGRATION);
     let reapplied =
         connection.run_next_migration(store::MIGRATIONS).expect("display name migration");
     assert_eq!(reapplied.to_string(), DISPLAY_NAME_MIGRATION);

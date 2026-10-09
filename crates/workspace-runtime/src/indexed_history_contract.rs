@@ -60,6 +60,7 @@ fn valid_message_insights(value: &MessageInsights) -> bool {
             || (value.suggested_type.is_none() && value.suggested_scope.is_none()))
         && value.suggested_scope.as_ref().is_none_or(|scope| value.scopes.contains(scope))
         && (value.ticket_position.is_none() || !value.ticket_keys.is_empty())
+        && value.warnings.is_empty()
         && match &value.availability {
             MessageAvailability::Available => {
                 sampled
@@ -81,6 +82,14 @@ fn valid_message_insights(value: &MessageInsights) -> bool {
         }
 }
 impl ReadOperation {
+    pub fn remote_history_request(&self) -> Result<Self> {
+        self.validate_indexed_history()?;
+        Ok(match self {
+            Self::MessageInsights { .. } => Self::MessageInsights { message: None },
+            operation => operation.clone(),
+        })
+    }
+
     pub fn validate_indexed_history(&self) -> Result<()> {
         let valid = match self {
             Self::MessageInsights { message } => message
@@ -164,6 +173,19 @@ impl ReadOperation {
     }
 }
 impl ReadResult {
+    pub fn settle_remote_history(self, request: &ReadOperation) -> Result<Self> {
+        self.validate_indexed_history(&request.remote_history_request()?)?;
+        Ok(match (self, request) {
+            (Self::MessageInsights(report), ReadOperation::MessageInsights { message }) => {
+                Self::MessageInsights(crate::message_insights::with_message(
+                    report,
+                    message.as_deref(),
+                ))
+            }
+            (result, _) => result,
+        })
+    }
+
     pub fn validate_indexed_history(&self, request: &ReadOperation) -> Result<()> {
         request.validate_indexed_history()?;
         if !self.matches(request) {

@@ -16,7 +16,6 @@ import type { CommitDraftInput, TabId } from '@/stores/workspace'
 
 interface CommitDraftOwner { key: TabId, path: string }
 const TICKET_PREFIX = /^(?:\[[A-Z0-9]{2,12}-[0-9]+\]|\([A-Z0-9]{2,12}-[0-9]+\)|[A-Z0-9]{2,12}-[0-9]+):?[ \t]+/
-const CONVENTIONAL_PREFIX = /^[a-z]+(?:\([A-Za-z0-9_./-]+\))?!?: /
 
 function ticketPrefix(subject: string): string {
   return TICKET_PREFIX.exec(subject)?.[0] ?? ''
@@ -45,8 +44,7 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => insightsLoad
 const suggestion = computed(() => {
   const report = insights.value
   if (report?.availability !== 'available' || !report.conventional || report.suggestedType === null) return null
-  const subject = summary.value.trim()
-  return CONVENTIONAL_PREFIX.test(subject.slice(ticketPrefix(subject).length)) ? null : report.suggestedType
+  return report.suggestedType
 })
 const messageWarnings = computed(() => insights.value?.warnings ?? [])
 function warningText(warning: MessageWarning): string {

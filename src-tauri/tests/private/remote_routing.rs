@@ -28,8 +28,9 @@ use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchRef, CommitNode, DeleteRemoteBranchOutcome,
     DeleteRemoteBranchRequest, DiffFile, DiffFileStatus, DiffFileSummary, DiffTarget, FetchOutcome,
     FetchRequest, HistoryIndexStatus, JobCancellationPoint, JobCancellationReason, JobPhase,
-    PullOutcome, PullPolicy, PullRequest, PushOutcome, PushRequest, RefKind, RefUpdate,
-    RemoteEntry, RepositoryStatus, Signature, Worktree, WorktreeState,
+    MessageAvailability, MessageInsights, MessageUnavailableReason, MessageWarning, PullOutcome,
+    PullPolicy, PullRequest, PushOutcome, PushRequest, RefKind, RefUpdate, RemoteEntry,
+    RepositoryStatus, Signature, Worktree, WorktreeState,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use workspace_runtime::jobs::JobLane;
@@ -72,6 +73,7 @@ const STAGE_COMMAND: &str = "stage_file";
 const GRAPH_COMMAND: &str = "get_commit_graph";
 const WORKTREE_STATE_COMMAND: &str = "get_worktree_state";
 const BACKGROUND_REMOTE_READ_COUNT: usize = 2;
+const MALFORMED_INSIGHT_READ_COUNT: usize = 2;
 const OPEN_PATH: [&str; 12] = [
     "get_commit_index_status",
     "get_repository_change_token",
@@ -150,6 +152,7 @@ struct Script {
     gate: Notify,
     cancelled: AtomicUsize,
     swapped: AtomicBool,
+    poison_suggestion: AtomicBool,
 }
 impl Script {
     fn record(&self, command: &'static str) {
@@ -263,6 +266,24 @@ impl Script {
         cancellation: Cancellation,
     ) -> BackendResult<ReadResult> {
         Ok(match operation {
+            ReadOperation::MessageInsights { message } => {
+                assert_eq!(message, None);
+                let mut report = MessageInsights::unavailable(MessageUnavailableReason::Repository);
+                report.availability = MessageAvailability::Available;
+                report.unavailable_reason = None;
+                report.history_complete = true;
+                report.sampled_commits = 1;
+                report.conventional_percent = 100;
+                report.conventional = true;
+                report.subject_lengths = vec![20];
+                report.subject_limit = Some(50);
+                if self.poison_suggestion.load(Ordering::SeqCst) {
+                    report.suggested_type = Some("feat\nInjected".to_owned());
+                } else {
+                    report.warnings.push(MessageWarning::ExpectedConventional);
+                }
+                ReadResult::MessageInsights(report)
+            }
             ReadOperation::CommitIndexStatus { .. } => {
                 ReadResult::CommitIndexStatus(HistoryIndexStatus {
                     snapshot: SNAPSHOT.to_owned(),
@@ -691,6 +712,22 @@ impl Harness {
             fixture.joined().await;
         }
     }
+}
+
+#[tokio::test]
+async fn desktop_route_rejects_request_derived_remote_guidance() {
+    let harness = Harness::new(1).await;
+    let operation = ReadOperation::MessageInsights { message: Some("plain subject".to_owned()) };
+    let error = read(harness.route(MAIN), &harness.endpoint, operation.clone()).await.unwrap_err();
+    assert_eq!(error, validation_error("indexed history response is invalid"));
+    harness.scripts[0].0.poison_suggestion.store(true, Ordering::SeqCst);
+    let error = read(harness.route(MAIN), &harness.endpoint, operation).await.unwrap_err();
+    assert_eq!(error, validation_error("indexed history response is invalid"));
+    let observed = harness.observed(0);
+    assert!(observed.len() > 0);
+    assert_eq!(observed.len(), MALFORMED_INSIGHT_READ_COUNT);
+    assert_eq!(observed, ["get_message_insights"; MALFORMED_INSIGHT_READ_COUNT]);
+    harness.finish().await;
 }
 
 #[tokio::test]

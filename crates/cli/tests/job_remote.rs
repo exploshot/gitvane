@@ -47,6 +47,8 @@ const LEASE_CAPACITY: usize = 1;
 struct JobHost {
     repository: PathBuf,
     malformed_insights: Arc<AtomicBool>,
+    indexing_insights: Arc<AtomicBool>,
+    no_history_insights: Arc<AtomicBool>,
     disconnect_insights: Arc<AtomicBool>,
     disconnect: Arc<Notify>,
 }
@@ -105,6 +107,22 @@ impl ReadHandler for JobHost {
                 if self.disconnect_insights.load(Ordering::SeqCst) {
                     self.disconnect.notify_one();
                     return std::future::pending().await;
+                }
+                if self.indexing_insights.load(Ordering::SeqCst)
+                    || self.no_history_insights.load(Ordering::SeqCst)
+                {
+                    let mut report =
+                        MessageInsights::unavailable(MessageUnavailableReason::Repository);
+                    report.availability = if self.indexing_insights.load(Ordering::SeqCst) {
+                        MessageAvailability::Indexing
+                    } else {
+                        report.history_complete = true;
+                        MessageAvailability::NoHistory
+                    };
+                    report.unavailable_reason = None;
+                    return Ok(RepositoryResult::Read(
+                        workspace_runtime::reads::ReadResult::MessageInsights(report),
+                    ));
                 }
                 if !self.malformed_insights.load(Ordering::SeqCst) {
                     return Err(Error::RemoteTransport { reason: "session closed during read" });
@@ -190,6 +208,8 @@ async fn remote_job_progress_and_cancel_use_the_daemon_route_and_typed_replies()
     std::fs::write(runtime.join("token"), TOKEN).unwrap();
     let listener = UnixListener::bind(runtime.join("gitvane.sock")).unwrap();
     let malformed_insights = Arc::new(AtomicBool::new(false));
+    let indexing_insights = Arc::new(AtomicBool::new(false));
+    let no_history_insights = Arc::new(AtomicBool::new(false));
     let disconnect_insights = Arc::new(AtomicBool::new(false));
     let disconnect = Arc::new(Notify::new());
     let server = Arc::new(
@@ -197,6 +217,8 @@ async fn remote_job_progress_and_cancel_use_the_daemon_route_and_typed_replies()
             JobHost {
                 repository: fixture.path.clone(),
                 malformed_insights: Arc::clone(&malformed_insights),
+                indexing_insights: Arc::clone(&indexing_insights),
+                no_history_insights: Arc::clone(&no_history_insights),
                 disconnect_insights: Arc::clone(&disconnect_insights),
                 disconnect: Arc::clone(&disconnect),
             },
@@ -316,6 +338,48 @@ async fn remote_job_progress_and_cancel_use_the_daemon_route_and_typed_replies()
     assert!(human.status.success());
     assert!(human.stderr.is_empty());
     assert_eq!(String::from_utf8(human.stdout).unwrap(), "Commit-message guidance unavailable.\n");
+    no_history_insights.store(true, Ordering::SeqCst);
+    let runtime_path = runtime.clone();
+    let no_history = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime_path)
+            .arg("--grant")
+            .arg(LABEL)
+            .args(["insights", "messages"])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(no_history.status.success());
+    assert!(no_history.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(no_history.stdout).unwrap(),
+        "No history: commit-message guidance unavailable.\n"
+    );
+    no_history_insights.store(false, Ordering::SeqCst);
+    indexing_insights.store(true, Ordering::SeqCst);
+    let runtime_path = runtime.clone();
+    let indexing = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime_path)
+            .arg("--grant")
+            .arg(LABEL)
+            .args(["insights", "messages"])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(indexing.status.success());
+    assert!(indexing.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(indexing.stdout).unwrap(),
+        "Indexing: commit-message guidance unavailable.\n"
+    );
+    indexing_insights.store(false, Ordering::SeqCst);
     malformed_insights.store(true, Ordering::SeqCst);
     let runtime_path = runtime.clone();
     let malformed = tokio::task::spawn_blocking(move || {

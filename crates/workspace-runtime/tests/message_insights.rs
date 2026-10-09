@@ -143,3 +143,13 @@ fn staged_test_paths_override_the_repository_type_mode() {
     assert_eq!(report.sampled_commits, nodes.len());
     assert_eq!(report.suggested_type.as_deref(), Some("test"));
 }
+
+#[test]
+fn typed_conventional_subject_suppresses_suggestion_on_local_analysis() {
+    let nodes = vec![node("feat(editor): add composer")];
+    let report = analyze(&nodes, &status(STAGED_PATH), Some("fix(editor): keep draft"));
+    assert!(report.sampled_commits > 0);
+    assert_eq!(report.suggested_type, None);
+    assert_eq!(report.suggested_scope, None);
+    assert!(report.warnings.is_empty());
+}

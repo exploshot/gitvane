@@ -12,6 +12,8 @@ const COMMAND: &str = "insights.messages";
 const INDEX_WAIT: Duration = Duration::from_secs(3);
 const INDEX_POLL: Duration = Duration::from_millis(50);
 const UNAVAILABLE_TEXT: &str = "Commit-message guidance unavailable.\n";
+const INDEXING_TEXT: &str = "Indexing: commit-message guidance unavailable.\n";
+const NO_HISTORY_TEXT: &str = "No history: commit-message guidance unavailable.\n";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum InsightsCommand {
@@ -41,17 +43,18 @@ pub fn unavailable_close(error: shared_errors::Error) -> Result<Output, Failure>
 }
 
 fn render(report: MessageInsights) -> Result<Output, Failure> {
-    let text = if report.availability == MessageAvailability::Unavailable {
-        UNAVAILABLE_TEXT.to_owned()
-    } else {
-        format!(
+    let text = match report.availability {
+        MessageAvailability::Unavailable => UNAVAILABLE_TEXT.to_owned(),
+        MessageAvailability::Indexing => INDEXING_TEXT.to_owned(),
+        MessageAvailability::NoHistory => NO_HISTORY_TEXT.to_owned(),
+        MessageAvailability::Available => format!(
             "Sampled {} commits; {}% conventional; subject limit {:?}; type {:?}; scope {:?}\n",
             report.sampled_commits,
             report.conventional_percent,
             report.subject_limit,
             report.suggested_type,
             report.suggested_scope,
-        )
+        ),
     };
     Output::new(COMMAND, &report, text)
 }

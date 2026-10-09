@@ -213,32 +213,7 @@ pub fn analyze(
     } else {
         None
     };
-    let mut warnings = Vec::new();
-    if let Some(message) = message {
-        let subject = match message.lines().next() {
-            Some(value) => value.trim(),
-            None => "",
-        };
-        if limit.is_some_and(|limit| subject.chars().count() > limit) {
-            warnings.push(MessageWarning::SubjectTooLong);
-        }
-        let (format, ticket) = classified(subject);
-        if uses_conventional && format.is_none() {
-            warnings.push(MessageWarning::ExpectedConventional);
-        }
-        match (ticket_position.as_ref(), ticket.map(|(_, position)| position)) {
-            (Some(TicketPosition::Prefix), Some(TicketPosition::Prefix))
-            | (Some(TicketPosition::Suffix), Some(TicketPosition::Suffix)) => {}
-            (Some(TicketPosition::Prefix), _) => {
-                warnings.push(MessageWarning::ExpectedTicketPrefix)
-            }
-            (Some(TicketPosition::Suffix), _) => {
-                warnings.push(MessageWarning::ExpectedTicketSuffix)
-            }
-            (None, _) => {}
-        }
-    }
-    MessageInsights {
+    let report = MessageInsights {
         availability: if sampled == 0 {
             MessageAvailability::NoHistory
         } else {
@@ -256,6 +231,40 @@ pub fn analyze(
         subject_limit: limit,
         suggested_type,
         suggested_scope,
-        warnings,
+        warnings: Vec::new(),
+    };
+    with_message(report, message)
+}
+
+pub(crate) fn with_message(mut report: MessageInsights, message: Option<&str>) -> MessageInsights {
+    let Some(message) = message else {
+        return report;
+    };
+    let subject = match message.lines().next() {
+        Some(value) => value.trim(),
+        None => "",
+    };
+    let (format, ticket) = classified(subject);
+    if format.is_some() {
+        report.suggested_type = None;
+        report.suggested_scope = None;
     }
+    if report.subject_limit.is_some_and(|limit| subject.chars().count() > limit) {
+        report.warnings.push(MessageWarning::SubjectTooLong);
+    }
+    if report.conventional && format.is_none() {
+        report.warnings.push(MessageWarning::ExpectedConventional);
+    }
+    match (report.ticket_position.as_ref(), ticket.map(|(_, position)| position)) {
+        (Some(TicketPosition::Prefix), Some(TicketPosition::Prefix))
+        | (Some(TicketPosition::Suffix), Some(TicketPosition::Suffix)) => {}
+        (Some(TicketPosition::Prefix), _) => {
+            report.warnings.push(MessageWarning::ExpectedTicketPrefix)
+        }
+        (Some(TicketPosition::Suffix), _) => {
+            report.warnings.push(MessageWarning::ExpectedTicketSuffix)
+        }
+        (None, _) => {}
+    }
+    report
 }

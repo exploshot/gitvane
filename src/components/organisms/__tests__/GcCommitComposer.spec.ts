@@ -181,12 +181,12 @@ describe('GcCommitComposer', () => {
   })
 
   it('does not suggest a second conventional prefix after a colon-delimited ticket', async () => {
-    commands.getMessageInsights.mockResolvedValue({ status: 'ok', data: {
+    commands.getMessageInsights.mockImplementation((_path: string, message: string | null) => Promise.resolve({ status: 'ok', data: {
       availability: 'available', unavailableReason: null, historyComplete: true, sampledCommits: 4, conventionalPercent: 100,
       conventional: true, scopes: ['editor'], ticketKeys: ['NGG'], ticketPosition: 'prefix',
       subjectLengths: [20, 25, 30, 35], subjectLimit: 50,
-      suggestedType: 'feat', suggestedScope: 'editor', warnings: [],
-    } })
+      suggestedType: message?.includes('fix(editor):') ? null : 'feat', suggestedScope: null, warnings: [],
+    } }))
     const { wrapper } = composer()
     await wrapper.get(field('summary')).setValue('[NGG-123]: fix(editor): Keep draft')
     await vi.waitFor(() => expect(commands.getMessageInsights).toHaveBeenCalledWith(REPO, '[NGG-123]: fix(editor): Keep draft'))
@@ -196,12 +196,12 @@ describe('GcCommitComposer', () => {
   })
 
   it('does not offer a suggestion over an existing conventional prefix', async () => {
-    commands.getMessageInsights.mockResolvedValue({ status: 'ok', data: {
+    commands.getMessageInsights.mockImplementation((_path: string, message: string | null) => Promise.resolve({ status: 'ok', data: {
       availability: 'available', unavailableReason: null, historyComplete: true, sampledCommits: 4, conventionalPercent: 100,
       conventional: true, scopes: ['editor'], ticketKeys: ['NGG'], ticketPosition: 'prefix',
       subjectLengths: [20, 25, 30, 35], subjectLimit: 50,
-      suggestedType: 'feat', suggestedScope: 'editor', warnings: [],
-    } })
+      suggestedType: message?.includes('fix(editor):') ? null : 'feat', suggestedScope: null, warnings: [],
+    } }))
     const { wrapper } = composer()
     await wrapper.get(field('summary')).setValue('[NGG-123] fix(editor): Keep draft')
     await vi.waitFor(() => expect(commands.getMessageInsights).toHaveBeenCalledWith(REPO, '[NGG-123] fix(editor): Keep draft'))

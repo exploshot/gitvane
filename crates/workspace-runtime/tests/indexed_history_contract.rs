@@ -85,6 +85,53 @@ fn message_insights_contract_rejects_malformed_remote_suggestions() {
 }
 
 #[test]
+fn message_insights_remote_request_rejects_remote_warnings_and_derives_local_guidance() {
+    let request =
+        ReadOperation::MessageInsights { message: Some("[NGG-1693] plain subject".to_owned()) };
+    let remote_request = request.remote_history_request().unwrap();
+    assert!(matches!(remote_request, ReadOperation::MessageInsights { message: None }));
+    let mut report = MessageInsights::unavailable(MessageUnavailableReason::Repository);
+    report.availability = MessageAvailability::Available;
+    report.unavailable_reason = None;
+    report.history_complete = true;
+    report.sampled_commits = 1;
+    report.conventional_percent = 100;
+    report.conventional = true;
+    report.ticket_keys = vec!["NGG".to_owned()];
+    report.ticket_position = Some(TicketPosition::Prefix);
+    report.subject_lengths = vec![20];
+    report.subject_limit = Some(50);
+    report.suggested_type = Some("feat".to_owned());
+    let mut poisoned = report.clone();
+    poisoned.warnings.push(MessageWarning::ExpectedTicketSuffix);
+    assert!(
+        ReadResult::MessageInsights(poisoned.clone())
+            .validate_indexed_history(&remote_request)
+            .is_err()
+    );
+    assert!(ReadResult::MessageInsights(poisoned).settle_remote_history(&request).is_err());
+    let settled = ReadResult::MessageInsights(report.clone())
+        .settle_remote_history(&request)
+        .unwrap()
+        .into_message_insights()
+        .unwrap();
+    assert!(settled.warnings.len() > 0);
+    assert_eq!(settled.warnings, vec![MessageWarning::ExpectedConventional]);
+    assert_eq!(settled.suggested_type.as_deref(), Some("feat"));
+    let typed = ReadOperation::MessageInsights {
+        message: Some("[NGG-1693]: fix(editor): keep draft".to_owned()),
+    };
+    let settled = ReadResult::MessageInsights(report)
+        .settle_remote_history(&typed)
+        .unwrap()
+        .into_message_insights()
+        .unwrap();
+    assert!(settled.sampled_commits > 0);
+    assert!(settled.warnings.is_empty());
+    assert_eq!(settled.suggested_type, None);
+}
+
+#[test]
 fn message_insights_contract_rejects_inconsistent_report_relationships() {
     const EXPECTED_BASELINES: usize = 5;
     const EXPECTED_EMPTY_STATES: usize = 3;

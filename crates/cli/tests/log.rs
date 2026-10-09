@@ -289,9 +289,11 @@ fn graph_log_near_cap_hidden_refs_reaches_renderer_on_both_cursor_pages() {
                     cursor: cursor.clone(),
                     limit: 1,
                 },
-                &[second.to_string()],
-                &git_engine::LogFilter::default(),
-                true,
+                git_engine::LogPageSelection {
+                    positive_refs: &[second.to_string()],
+                    filter: &git_engine::LogFilter::default(),
+                    graph: true,
+                },
                 git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )

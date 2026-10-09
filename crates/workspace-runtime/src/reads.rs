@@ -74,6 +74,10 @@ pub enum ReadOperation {
         upstream_oid: String,
         head_oid: String,
     },
+    RebaseAvailability {
+        upstream_oid: String,
+        head_oid: String,
+    },
     ParseRebase {
         plan: RebasePlan,
     },
@@ -215,6 +219,7 @@ pub enum ReadResult {
     ConfiguredFetchRefspecs(Vec<String>),
     ConfiguredPullPolicy(Option<shared_types::PullPolicy>),
     BuildRebase(RebasePlan),
+    RebaseAvailability(shared_types::RebaseAvailability),
     ParseRebase(RebasePlan),
     MergeConflicts(Vec<MergeConflict>),
     StructuralMergePaths(Vec<String>),
@@ -283,6 +288,7 @@ impl ReadOperation {
             Self::ConfiguredPullPolicy { .. } => "configured_pull_policy",
             Self::CommitPatch { .. } => "create_patch_from_commit",
             Self::BuildRebase { .. } => "build_rebase_plan",
+            Self::RebaseAvailability { .. } => "get_rebase_availability",
             Self::ParseRebase { .. } => "parse_rebase_plan",
             Self::MergeConflicts { .. } => "get_merge_conflicts",
             Self::StructuralMergePaths { .. } => "structurally_resolved_merge_paths",
@@ -343,6 +349,7 @@ impl ReadOperation {
                 GitOperationKind::Read
             }
             Self::BuildRebase { .. } => GitOperationKind::Read,
+            Self::RebaseAvailability { .. } => GitOperationKind::Read,
             Self::ParseRebase { .. } => GitOperationKind::Read,
             Self::MergeConflicts { .. } => GitOperationKind::Read,
             Self::StructuralMergePaths { .. } => GitOperationKind::Read,
@@ -400,6 +407,7 @@ impl ReadResult {
         into_resolve_repository_provider_link => ResolveRepositoryProviderLink: Vec<RemoteEntry>,
         into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
         into_build_rebase_plan => BuildRebase: RebasePlan,
+        into_rebase_availability => RebaseAvailability: shared_types::RebaseAvailability,
         into_parse_rebase_plan => ParseRebase: RebasePlan,
         into_get_merge_conflicts => MergeConflicts: Vec<MergeConflict>,
         into_structural_merge_paths => StructuralMergePaths: Vec<String>,
@@ -459,6 +467,7 @@ impl ReadResult {
                 | (Self::ConfiguredFetchRefspecs(_), ReadOperation::ConfiguredFetchRefspecs { .. })
                 | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy {})
                 | (Self::BuildRebase(_), ReadOperation::BuildRebase { .. })
+                | (Self::RebaseAvailability(_), ReadOperation::RebaseAvailability { .. })
                 | (Self::ParseRebase(_), ReadOperation::ParseRebase { .. })
                 | (Self::MergeConflicts(_), ReadOperation::MergeConflicts { .. })
                 | (Self::StructuralMergePaths(_), ReadOperation::StructuralMergePaths { .. })
@@ -584,20 +593,31 @@ pub async fn execute_read(
     environment: GitEnvironmentPolicy,
 ) -> Result<ReadResult, Error> {
     let lane = operation.kind().lane();
-    execute_read_in_lane(scope, scheduler, services, path, operation, job, environment, lane).await
+    execute_read_in_lane(
+        scope,
+        scheduler,
+        services,
+        path,
+        LaneReadRequest { operation, job, environment, lane },
+    )
+    .await
 }
 
-#[expect(clippy::too_many_arguments, reason = "the caller states the admission lane")]
+pub struct LaneReadRequest {
+    pub operation: ReadOperation,
+    pub job: Option<JobId>,
+    pub environment: GitEnvironmentPolicy,
+    pub lane: JobLane,
+}
+
 pub async fn execute_read_in_lane(
     scope: Arc<RepositoryScope>,
     scheduler: &GitScheduler,
     services: ReadServices,
     path: PathBuf,
-    operation: ReadOperation,
-    job: Option<JobId>,
-    environment: GitEnvironmentPolicy,
-    lane: JobLane,
+    request: LaneReadRequest,
 ) -> Result<ReadResult, Error> {
+    let LaneReadRequest { operation, job, environment, lane } = request;
     operation.validate_indexed_history()?;
     let admission_scope = Arc::clone(&scope);
     let admitted = scheduler
@@ -646,29 +666,23 @@ where
         authority,
         scheduler,
         services,
-        operation,
-        job,
-        environment,
-        lane,
+        LaneReadRequest { operation, job, environment, lane },
         checkpoint,
     )
     .await
 }
 
-#[expect(clippy::too_many_arguments, reason = "an admitted read carries its lane and checkpoint")]
 pub async fn execute_admitted_read_in_lane<F>(
     authority: ReadAuthority,
     scheduler: &GitScheduler,
     services: ReadServices,
-    operation: ReadOperation,
-    job: Option<JobId>,
-    environment: GitEnvironmentPolicy,
-    lane: JobLane,
+    request: LaneReadRequest,
     checkpoint: F,
 ) -> Result<ReadResult, Error>
 where
     F: Fn() -> Result<(), Error> + Send + Sync + 'static,
 {
+    let LaneReadRequest { operation, job, environment, lane } = request;
     operation.validate_indexed_history()?;
     let common = authority.admission.common().to_path_buf();
     scheduler
@@ -773,6 +787,10 @@ fn dispatch_read(
         ReadOperation::BuildRebase { upstream_oid, head_oid } => {
             git_engine::build_rebase_plan(path, &upstream_oid, &head_oid)
                 .map(ReadResult::BuildRebase)
+        }
+        ReadOperation::RebaseAvailability { upstream_oid, head_oid } => {
+            git_engine::rebase_availability(path, &upstream_oid, &head_oid)
+                .map(ReadResult::RebaseAvailability)
         }
         ReadOperation::ParseRebase { plan } => {
             git_engine::parse_rebase_plan(path, plan).map(ReadResult::ParseRebase)
@@ -998,9 +1016,11 @@ fn dispatch_read(
             let page = log_page(
                 path,
                 &request,
-                &positive_refs,
-                &filter,
-                graph,
+                git_engine::LogPageSelection {
+                    positive_refs: &positive_refs,
+                    filter: &filter,
+                    graph,
+                },
                 pages,
                 environment,
                 checkpoint,
@@ -1088,26 +1108,22 @@ fn graph_page(
     Ok(page)
 }
 
-#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
 fn log_page(
     path: &str,
     request: &GraphPageRequest,
-    positive_refs: &[String],
-    filter: &git_engine::LogFilter,
-    graph: bool,
+    selection: git_engine::LogPageSelection<'_>,
     pages: &Mutex<git_engine::GraphPageStore>,
     environment: GitEnvironmentPolicy,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
+    let git_engine::LogPageSelection { positive_refs, filter, graph } = selection;
     if graph {
         let portable =
             git_engine::GraphPageStore::new_portable(git_engine::GraphPageLimits::default())?;
         return portable.streamed_log_page(
             path,
             request,
-            positive_refs,
-            filter,
-            true,
+            git_engine::LogPageSelection { positive_refs, filter, graph: true },
             environment,
             checkpoint,
         );
@@ -1119,9 +1135,7 @@ fn log_page(
             return pages.streamed_log_page(
                 path,
                 request,
-                positive_refs,
-                filter,
-                graph,
+                git_engine::LogPageSelection { positive_refs, filter, graph },
                 environment,
                 checkpoint,
             );

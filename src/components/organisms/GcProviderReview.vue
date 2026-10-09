@@ -100,6 +100,10 @@ async function confirmDraftSubmitted(): Promise<void> {
   unconfirmedBusy.value = true
   try { await drafts.confirmSubmission(props.id) } finally { unconfirmedBusy.value = false }
 }
+async function reconcileDraftSubmission(): Promise<void> {
+  unconfirmedBusy.value = true
+  try { await drafts.reconcileSubmission(props.id) } finally { unconfirmedBusy.value = false }
+}
 async function reopenDraftSubmission(): Promise<void> {
   unconfirmedBusy.value = true
   try { await drafts.reopenDraft(props.id) } finally { unconfirmedBusy.value = false }
@@ -174,7 +178,10 @@ function updateAction(event: Event): void {
       <p v-if="finishReviewUnavailable" role="alert">{{ finishReviewUnavailable }}</p>
       <div v-if="isUnconfirmed" class="discard-review-confirm" role="alert" :aria-label="draftCopy.unconfirmedTitle">
         <p><strong>{{ draftCopy.unconfirmedTitle }}</strong> {{ draftCopy.unconfirmedBody }}</p>
+        <p v-if="drafts.records[id]?.submitError">{{ drafts.records[id]?.submitError }}</p>
         <div class="discard-review-confirm-actions">
+          <GcButton :disabled="unconfirmedBusy" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton>
+          <GcButton :disabled="unconfirmedBusy" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton>
           <GcButton :disabled="unconfirmedBusy" @click="reopenDraftSubmission">{{ draftCopy.reopenSubmission }}</GcButton>
           <GcButton variant="primary" :disabled="unconfirmedBusy" @click="confirmDraftSubmitted">{{ draftCopy.confirmSubmitted }}</GcButton>
         </div>

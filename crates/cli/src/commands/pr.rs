@@ -797,7 +797,13 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
                     gitvane_core::stack_journal::block_on(linked.sync(&sql, &connection))
                 })
                 .await?;
-            Output::new(SYNC_COMMAND, &result, SYNC_COMPLETE.to_owned())
+            let text = match &result.stale_remote_url {
+                Some(stale) => {
+                    format!("{SYNC_COMPLETE}\n{}", crate::views::pr_stale_remote_url(stale))
+                }
+                None => SYNC_COMPLETE.to_owned(),
+            };
+            Output::new(SYNC_COMMAND, &result, text)
         }
         PrCommand::Link { command } => run_link(command, local, &sql).await,
         PrCommand::StartCheck { remote_ref_name, expected_oid } => {
@@ -1157,8 +1163,7 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
         repository: store::RepositoryRecord,
         provider_repository: store::ProviderRepositoryRecord,
         expected_link: Option<store::RepositoryProviderLinkRecord>,
-        host: String,
-        port: u16,
+        endpoint: gitvane_core::repository_provider_links::ProviderEndpoint,
         updated_at: i64,
     ) -> gitvane_core::repository_provider_links::ReviewFuture<
         'a,
@@ -1205,8 +1210,7 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
                             repository,
                             provider_repository,
                             expected_link,
-                            &host,
-                            port,
+                            &endpoint,
                             updated_at,
                         ),
                     )?;

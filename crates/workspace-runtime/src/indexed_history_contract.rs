@@ -89,6 +89,7 @@ impl ReadOperation {
             | Self::ConfiguredFetchRefspecs { .. }
             | Self::ConfiguredPullPolicy {}
             | Self::BuildRebase { .. }
+            | Self::RebaseAvailability { .. }
             | Self::ParseRebase { .. }
             | Self::MergeConflicts { .. }
             | Self::StructuralMergePaths { .. }
@@ -196,6 +197,7 @@ impl ReadResult {
                 | Self::ResolveRepositoryProviderLink(_)
                 | Self::RemoteShow(_)
                 | Self::BuildRebase(_)
+                | Self::RebaseAvailability(_)
                 | Self::ParseRebase(_)
                 | Self::MergeConflicts(_)
                 | Self::StructuralMergePaths(_)

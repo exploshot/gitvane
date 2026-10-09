@@ -258,6 +258,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
           <GcContextMenu
             v-for="entry in pathedFiles"
             :key="entry.path"
+            :label="entry.path"
             :actions="fileActions(entry.path)"
             @select="chooseFileAction($event, entry.path)"
           >

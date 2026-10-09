@@ -9,14 +9,16 @@ import GcBackgroundTasks from '@/components/molecules/GcBackgroundTasks.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import { SHELL_COPY } from '@/constants/copy'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { reservesMacOsChromeInset } from '@/composables/usePlatform'
 import { keyboardShortcutChord, KEYBOARD_SHORTCUTS_COPY, OPEN_SHORTCUTS_MODAL_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
 
-const { displayRepositoryPath, loadState, status, currentBranch, branchLoadError } = storeToRefs(useRepositoryStore())
-const branchUnavailable = computed(() => loadState.value === 'error' || branchLoadError.value !== null)
+const { displayRepositoryPath, loadState, status, currentBranch, branchLoadError, refreshError } = storeToRefs(useRepositoryStore())
+const branchUnavailable = computed(() => loadState.value === 'error' || branchLoadError.value !== null
+  || (refreshError.value !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(refreshError.value.code)))
 const settings = useSettingsStore()
 const shell = useShellStore()
 const { sessionError, sessionNoticeDismissed } = storeToRefs(settings)

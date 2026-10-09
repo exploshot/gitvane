@@ -3,7 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
 use serde::de::DeserializeOwned;
-use shared_errors::Error;
+use shared_errors::{Error, ErrorClass};
 use shared_types::review_draft_ipc::{SaveReviewDraftRequest, SubmitReviewDraftRequest};
 use workspace_runtime::jobs::MutationInterruption;
 
@@ -30,6 +30,7 @@ const DRAFT_INPUT_CONFLICT: &str =
 const INVALID_SUBMISSION: &str = "review submission payload is invalid";
 const DRAFT_SAVED: &str = "review draft saved";
 const REVIEW_SUBMITTED: &str = "review submission completed";
+const REVIEW_UNCONFIRMED: &str = "review submission is unconfirmed; reconcile or discard the draft";
 const CREATE_COMMAND: &str = "review.create";
 const LIST_COMMAND: &str = "review.list";
 const SHOW_COMMAND: &str = "review.show";
@@ -457,7 +458,12 @@ pub async fn run(
                     ))
                 })
                 .await?;
-            Output::new(SUBMIT_COMMAND, &result, REVIEW_SUBMITTED.to_owned())
+            if result.confirmed {
+                Output::new(SUBMIT_COMMAND, &result, REVIEW_SUBMITTED.to_owned())
+            } else {
+                Ok(Output::new(SUBMIT_COMMAND, &result, REVIEW_UNCONFIRMED.to_owned())?
+                    .with_exit_class(ErrorClass::Conflict))
+            }
         }
         ReviewCommand::Provider { command } => review_provider::run(command, target).await,
         ReviewCommand::Mark { command } => review_mark::run(command).await,

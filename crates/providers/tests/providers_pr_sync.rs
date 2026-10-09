@@ -2474,13 +2474,25 @@ async fn a_gitlab_page_with_a_locked_merge_request_syncs_all_items() {
 }
 
 #[tokio::test]
-async fn a_gitlab_merge_request_list_page_without_diff_refs_has_no_base_oid() {
+async fn a_gitlab_merge_request_list_page_without_diff_refs_takes_base_oid_from_graphql() {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);
     let mut node = make_gitlab_mr_node(900, 7, 42, "MR Title", "opened", Some("author1"), &["bug"]);
     node.as_object_mut().unwrap().remove("diff_refs");
     let items = json!([node]);
-    let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
+    let base_refs = json!({
+        "project": {
+            "fullPath": "octocat/hello-world",
+            "mergeRequests": {
+                "nodes": [{ "iid": "7", "diffRefs": { "baseSha": OID_B } }],
+                "pageInfo": { "hasNextPage": false },
+            },
+        },
+    });
+    let transport = ScriptedTransport::new(vec![
+        gitlab_ok_response(items, None, &[]),
+        graphql_ok_response(base_refs, &[]),
+    ]);
     let clock = TestClock::new();
     let sleeper = TestSleeper::new();
     let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
@@ -2493,8 +2505,77 @@ async fn a_gitlab_merge_request_list_page_without_diff_refs_has_no_base_oid() {
     assert_eq!(population, 1);
     let item = &page.items[0];
     assert_eq!(item.head_oid, OID_A);
-    assert_eq!(item.base_oid, None);
-    transport.assert_exhausted(1);
+    assert_eq!(item.base_oid.as_deref(), Some(OID_B));
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[1].url().path(), "/api/graphql");
+    let body = requests[1].body().and_then(reqwest::Body::as_bytes).unwrap();
+    let body = String::from_utf8_lossy(body);
+    assert!(body.contains("GitLabMergeRequestBaseRefs"));
+    assert!(body.contains("diffRefs"));
+}
+
+#[tokio::test]
+async fn a_gitlab_merge_request_with_no_diff_refs_in_either_response_has_no_base_oid() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut node = make_gitlab_mr_node(900, 7, 42, "MR Title", "opened", Some("author1"), &[]);
+    node.as_object_mut().unwrap().remove("diff_refs");
+    let base_refs = json!({
+        "project": {
+            "fullPath": "octocat/hello-world",
+            "mergeRequests": {
+                "nodes": [{ "iid": "7", "diffRefs": null }],
+                "pageInfo": { "hasNextPage": false },
+            },
+        },
+    });
+    let transport = ScriptedTransport::new(vec![
+        gitlab_ok_response(json!([node]), None, &[]),
+        graphql_ok_response(base_refs, &[]),
+    ]);
+    let adapter =
+        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+
+    let population = page.items.len();
+    assert_eq!(population, 1);
+    assert_eq!(page.items[0].base_oid, None);
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn a_gitlab_base_refs_response_for_another_project_is_refused() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut node = make_gitlab_mr_node(900, 7, 42, "MR Title", "opened", Some("author1"), &[]);
+    node.as_object_mut().unwrap().remove("diff_refs");
+    let base_refs = json!({
+        "project": {
+            "fullPath": "someone/else",
+            "mergeRequests": {
+                "nodes": [{ "iid": "7", "diffRefs": { "baseSha": OID_B } }],
+                "pageInfo": { "hasNextPage": false },
+            },
+        },
+    });
+    let transport = ScriptedTransport::new(vec![
+        gitlab_ok_response(json!([node]), None, &[]),
+        graphql_ok_response(base_refs, &[]),
+    ]);
+    let adapter =
+        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let outcome = adapter.sync_pull_requests(&repo, cursor).await;
+
+    let Err(Error::Validation { reason }) = &outcome else {
+        panic!("expected an identity validation error, got {outcome:?}");
+    };
+    assert!(reason.contains("repository identity changed"), "{reason}");
+    transport.assert_exhausted(2);
 }
 
 #[tokio::test]

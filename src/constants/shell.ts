@@ -1,7 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core'
 
 export type ShellView = 'home' | 'repository' | 'pullRequests' | 'review' | 'agents' | 'settings'
-export type IconName = 'home' | 'repository' | 'pullRequests' | 'agents' | 'search' | 'settings' | 'folder' | 'branch' | 'clone' | 'check' | 'clock' | 'failed' | 'remote' | 'tag' | 'stash' | 'worktree' | 'merge' | 'plus' | 'file' | 'warning' | 'chevron' | 'copy' | 'close' | 'spinner' | 'chevronDown' | 'chevronUp' | 'chevronLeft' | 'chevronRight' | 'chevronsLeft' | 'chevronsRight' | 'x' | 'maximize2' | 'minimize2' | 'panelRightClose' | 'panelRightOpen' | 'messageSquare' | 'messageSquarePlus' | 'zoomIn' | 'zoomOut' | 'scanSearch' | 'layers' | 'filter' | 'filePlus' | 'fileMinus' | 'fileDiff' | 'fileSymlink' | 'eye' | 'eyeOff' | 'checkCheck' | 'circleDot' | 'moreHorizontal' | 'externalLink' | 'keyboard' | 'gripVertical'
+export type IconName = 'home' | 'repository' | 'pullRequests' | 'agents' | 'search' | 'settings' | 'folder' | 'branch' | 'clone' | 'check' | 'clock' | 'failed' | 'remote' | 'tag' | 'stash' | 'worktree' | 'merge' | 'plus' | 'file' | 'warning' | 'chevron' | 'copy' | 'close' | 'spinner' | 'chevronDown' | 'chevronUp' | 'chevronLeft' | 'chevronRight' | 'chevronsLeft' | 'chevronsRight' | 'x' | 'maximize2' | 'minimize2' | 'panelRightClose' | 'panelRightOpen' | 'messageSquare' | 'messageSquarePlus' | 'zoomIn' | 'zoomOut' | 'scanSearch' | 'layers' | 'filter' | 'filePlus' | 'fileMinus' | 'fileDiff' | 'fileSymlink' | 'eye' | 'eyeOff' | 'checkCheck' | 'circleDot' | 'moreHorizontal' | 'externalLink' | 'keyboard' | 'gripVertical' | 'listOrdered' | 'gitCompare'
 export type StatusTone = 'running' | 'passed' | 'failed' | 'draft' | 'neutral'
 
 declare global {
@@ -65,7 +65,7 @@ export const NAVIGATION_RAIL_BASE_TOP_INSET_CLASS = 'pt-gc-10'
 export const MACOS_PLATFORM_TOKENS: readonly string[] = ['darwin', 'macos']
 export const UNKNOWN_HOST_RESERVES_CHROME_INSET = true
 
-export const TOPBAR_DRAG_REGION_CLASSES = 'grow shrink-0 self-stretch min-w-gc-56'
+export const TOPBAR_DRAG_REGION_CLASSES = 'grow shrink self-stretch min-w-0'
 
 export const NAVIGATION_COPY = {
   back: 'Go back',
@@ -94,6 +94,8 @@ export const STATUS_TONES = {
   draft: 'bg-elev2 text-tx3',
   neutral: 'bg-elev2 text-tx2',
 } as const
+
+export const MIN_HIT_TARGET_CLASSES = 'inline-flex h-gc-24 w-gc-24 shrink-0 items-center justify-center'
 
 export const ICON_SIZES = {
   chip: 'h-gc-10 w-gc-10',

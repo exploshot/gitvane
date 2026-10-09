@@ -37,6 +37,13 @@ describe('ipcHarness fixture coverage', () => {
     })
   })
 
+  it('returns a typed cancellation result for clone destination selection', async () => {
+    await expect(buildIpcCommands().pickCloneDestination()).resolves.toEqual({
+      status: 'ok',
+      data: null,
+    })
+  })
+
   it('lets an explicit override replace exactly one command and leaves the rest un-fixtured', async () => {
     const built = buildIpcCommands({
       getFeedbackKinds: async () => ({ status: 'ok', data: [] }),

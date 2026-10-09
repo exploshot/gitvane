@@ -1,3 +1,5 @@
+#[path = "../account_provider_map_shape.rs"]
+mod account_provider_map_shape;
 #[path = "../accounts_issues.rs"]
 mod accounts_issues;
 #[path = "../agent_bus_interaction.rs"]

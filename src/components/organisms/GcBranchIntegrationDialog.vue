@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref, useId, watch } from 'vue'
 
 import GcModal from '@/components/atoms/GcModal.vue'
 import { BRANCH_INTEGRATION_COPY as copy, BRANCH_INTEGRATION_OPERATIONS, branchIntegrationReason } from '@/constants/branchIntegration'
@@ -9,6 +9,7 @@ import type { BranchIntegrationOperation } from '@/types/generated/bindings'
 const emit = defineEmits<{ inspectConflicts: [path: string, sourceWorktreePath: string | null] }>()
 const integration = useBranchIntegrationStore()
 const selected = ref<BranchIntegrationOperation>('merge')
+const operationGroupName = `branch-integration-operation-${useId()}`
 watch(() => integration.choice, () => {
   selected.value = integration.selectedOperation ?? 'merge'
   if (reason(selected.value) !== null) {
@@ -56,7 +57,7 @@ function close(): void {
       </button>
       <div class="mt-gc-8 flex flex-col gap-gc-6" role="radiogroup" :aria-label="copy.title(selected, integration.choice.preview.sourceRef, integration.choice.candidate.targetRef)">
         <label v-for="operation in BRANCH_INTEGRATION_OPERATIONS" :key="operation" class="flex items-center gap-gc-8 px-gc-8 py-gc-6" :data-integration-option="operation">
-          <input v-model="selected" type="radio" :value="operation" :disabled="reason(operation) !== null || integration.pending">
+          <input v-model="selected" type="radio" :name="operationGroupName" :value="operation" :disabled="reason(operation) !== null || integration.pending">
           <span>{{ label(operation) }}</span>
           <span v-if="reason(operation) !== null" :class="operation === 'fastForward' && integration.choice.candidate.blockedReason === null ? 'text-tx2' : 'text-red'" data-integration-disabled-reason>{{ reason(operation) }}</span>
         </label>

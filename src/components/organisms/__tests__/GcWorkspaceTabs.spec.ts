@@ -8,6 +8,7 @@ import { nextTick } from 'vue'
 
 import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
+import { CLOSE_TAB_SHORTCUT, NEW_TAB_SHORTCUT } from '@/constants/keyboardShortcuts'
 import {
   CLASS_SEPARATOR,
   CLOSED_TAB_COUNT_DELTA,
@@ -15,6 +16,7 @@ import {
   PREVIOUS_TAB_OFFSET,
   UNAVAILABLE_TAB_DIM_CLASS,
   WORKSPACE_TAB_COPY,
+  WORKSPACE_TAB_STRIP_CLASSES,
   WORKSPACE_TAB_SURFACE_CLASSES,
 } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
@@ -57,6 +59,7 @@ const MINIMUM_HIT_TARGET_PX = 24
 enableAutoUnmount(afterEach)
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
 })
 
 function setup() {
@@ -116,6 +119,17 @@ function hitTargetPixels(control: DOMWrapper<Element>): { width: number; height:
 }
 
 describe('GcWorkspaceTabs', () => {
+  it('keeps a minimum strip width and scrolls instead of collapsing in a narrow window', () => {
+    const { wrapper } = setup()
+    const strip = wrapper.get('.workspace-tab-strip')
+    const stripClasses = WORKSPACE_TAB_STRIP_CLASSES.split(CLASS_SEPARATOR)
+    expect(stripClasses.some((name) => name.startsWith('min-w-gc-'))).toBe(true)
+    expect(stripClasses).toContain('overflow-x-auto')
+    expect(stripClasses).not.toContain('min-w-0')
+    for (const name of stripClasses) expect(strip.classes()).toContain(name)
+    expect(wrapper.classes()).not.toContain('min-w-0')
+  })
+
   it('renders one member per open tab plus the Dashboard member, in tabs order', () => {
     const { wrapper, workspace } = setup()
     expect(workspace.tabCount).toBeGreaterThan(1)
@@ -587,5 +601,36 @@ describe('GcWorkspaceTabs reorder', () => {
     await closeButton(wrapper, inactive.id).trigger('click')
     await flushPromises()
     expect(workspace.tabCount).toBe(countBefore - CLOSED_TAB_COUNT_DELTA)
+  })
+
+  it('closes the active tab with the close-tab shortcut and ignores it on the dashboard', async () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    const { workspace, shell } = setup()
+    shell.activeView = 'repository'
+    const closing = workspace.activeTabId
+    const countBefore = workspace.tabCount
+    expect(closing).not.toBeNull()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: CLOSE_TAB_SHORTCUT.keys[0], metaKey: true, cancelable: true }))
+    await flushPromises()
+    expect(workspace.tabCount).toBe(countBefore - CLOSED_TAB_COUNT_DELTA)
+    expect(workspace.tabFor(closing!)).toBeNull()
+    shell.activeView = 'home'
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: CLOSE_TAB_SHORTCUT.keys[0], metaKey: true, cancelable: true }))
+    await flushPromises()
+    expect(workspace.tabCount).toBe(countBefore - CLOSED_TAB_COUNT_DELTA)
+  })
+
+  it('opens the repository picker with the new-tab shortcut', async () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    const pinia = createPinia()
+    const workspace = useWorkspaceStore(pinia)
+    mockRepositoryReady(pinia)
+    const openRepository = vi.spyOn(commands, 'openRepository').mockResolvedValue({ status: 'ok', data: { kind: 'local', path: PICKED_REPO } })
+    workspace.openRepositoryTab(FIRST_REPO)
+    mount(GcWorkspaceTabs, { attachTo: document.body, global: { plugins: [pinia] } })
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: NEW_TAB_SHORTCUT.keys[0], metaKey: true, cancelable: true }))
+    await flushPromises()
+    expect(openRepository).toHaveBeenCalledTimes(1)
+    expect(workspace.repositoryTabFor(PICKED_REPO)).not.toBeNull()
   })
 })

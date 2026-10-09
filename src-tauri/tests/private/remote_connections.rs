@@ -25,6 +25,13 @@ const FIXTURE_HOST_GRANT: &str = "fixture-host-grant-one";
 const FIXTURE_CLONE_JOB_ID: &str = "fixture-clone-job-000001";
 const FIXTURE_CLONE_URL: &str = "https://127.0.0.1:1/repo.git";
 const FIXTURE_CLONE_DESTINATION: &str = "/srv/gitvane/fixture-repo";
+const FIXTURE_AUTH_BYTE: u8 = 9;
+const FIXTURE_AUTH_HEX: &str = "09";
+const FIXTURE_AUTH_LENGTH: usize = 32;
+const FIXTURE_CLIENT_NONCE: &str = "fixture-client-nonce";
+const FIXTURE_VERSION: &str = "fixture";
+const FIRST_SEQUENCE: u64 = 1;
+const FIXTURE_GIT_EXIT_CODE: u8 = 1;
 const WIDE_GENERATION: u64 = 9_007_199_254_740_993;
 const FIRST_INVALIDATION_SEQUENCE: &str = "1";
 pub(super) type Collected = Arc<Mutex<Vec<serde_json::Value>>>;
@@ -568,7 +575,7 @@ async fn await_closed_result(
 #[tokio::test]
 async fn only_catalog_endpoints_route_and_unknown_mutation_outcomes_remain_typed() {
     let Fixture { root, handler, server, owned } = Fixture::new().await;
-    let registry = isolated_registry();
+    let (_app_data, registry) = isolated_registry();
     let (owner, emitted) = window();
     let publication = registry.prepare_fixture(&Handle::current(), &owner, owned).await.unwrap();
     let endpoint = publication.session.catalog.repositories()[0].endpoint().to_owned();
@@ -643,7 +650,7 @@ async fn only_catalog_endpoints_route_and_unknown_mutation_outcomes_remain_typed
 
 #[tokio::test]
 async fn remote_command_refuses_local_endpoint() {
-    let registry = isolated_registry();
+    let (_app_data, registry) = isolated_registry();
     let (owner, _emitted) = window();
     let operation = RepositoryOperation::Read(ReadOperation::Branches {});
     let error = registry.request(&owner, "/local/repository", operation).await;
@@ -657,7 +664,7 @@ async fn remote_command_refuses_local_endpoint() {
 #[tokio::test]
 async fn dropping_uncommitted_publication_retires_routes_and_keeps_cleanup_owned() {
     let Fixture { root, server, owned, .. } = Fixture::new().await;
-    let registry = isolated_registry();
+    let (_app_data, registry) = isolated_registry();
     let (owner, events) = window();
     let publication = registry.prepare_fixture(&Handle::current(), &owner, owned).await.unwrap();
     let session = Arc::clone(&publication.session);
@@ -680,7 +687,7 @@ async fn dropping_uncommitted_publication_retires_routes_and_keeps_cleanup_owned
 
 #[tokio::test]
 async fn closed_registry_rejection_publishes_nothing_and_joins_actual_resources() {
-    let registry = isolated_registry();
+    let (_app_data, registry) = isolated_registry();
     registry.shutdown().await.unwrap();
     let Fixture { root, server, owned, .. } = Fixture::new().await;
     let (owner, events) = window();
@@ -701,7 +708,7 @@ async fn closed_registry_rejection_publishes_nothing_and_joins_actual_resources(
 
 #[tokio::test]
 async fn closing_one_window_preserves_other_populated_route_and_bound_disconnect() {
-    let registry = isolated_registry();
+    let (_app_data, registry) = isolated_registry();
     let (owner_a, events_a) = window();
     let (owner_b, events_b) = window();
     let Fixture { root: root_a, server: server_a, owned: owned_a, handler: handler_a } =
@@ -801,7 +808,7 @@ async fn closing_one_window_preserves_other_populated_route_and_bound_disconnect
 #[tokio::test]
 async fn cancelled_shutdown_observer_retains_actual_owned_cleanup_for_retry() {
     let Fixture { root, server, owned, .. } = Fixture::with_held_cleanup(true).await;
-    let registry = Arc::new(isolated_registry());
+    let (_app_data, registry) = isolated_arc_registry();
     let (owner, _) = window();
     let catalog = registry
         .prepare_fixture(&Handle::current(), &owner, owned)
@@ -858,7 +865,7 @@ async fn emission_failure_still_joins_all_actual_cleanup_phases() {
         emit_clone_progress: Arc::new(|_frame| Ok(())),
         outputs: Arc::default(),
     };
-    let registry = isolated_registry();
+    let (_app_data, registry) = isolated_registry();
     registry.prepare_fixture(&Handle::current(), &owner, owned).await.unwrap().commit().unwrap();
     let result = registry.shutdown().await;
     assert!(matches!(
@@ -872,7 +879,7 @@ async fn emission_failure_still_joins_all_actual_cleanup_phases() {
 
 #[tokio::test]
 async fn abandoned_candidates_are_observed_before_capacity_is_reused() {
-    let registry = isolated_registry();
+    let (_app_data, registry) = isolated_registry();
     let (owner, _) = window();
     for _ in 0..=MAX_CONNECTIONS {
         let Fixture { root, server, owned, .. } = Fixture::new().await;
@@ -898,7 +905,7 @@ async fn abandoned_candidates_are_observed_before_capacity_is_reused() {
 #[tokio::test]
 async fn panicked_emitter_retirement_removes_retained_endpoint_bindings() {
     let Fixture { root, server, owned, handler } = Fixture::new().await;
-    let registry = isolated_registry();
+    let (_app_data, registry) = isolated_registry();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = calls.clone();
     let owner = RemoteWindow {
@@ -959,7 +966,7 @@ async fn panicked_emitter_retirement_removes_retained_endpoint_bindings() {
 
 #[tokio::test]
 async fn cancelled_aggregate_observer_preserves_prior_failure_while_later_cleanup_is_held() {
-    let registry = Arc::new(isolated_registry());
+    let (_app_data, registry) = isolated_arc_registry();
     let Fixture { root: root_a, server: server_a, owned: owned_a, .. } = Fixture::new().await;
     let Fixture { root: root_b, server: server_b, owned: owned_b, .. } =
         Fixture::with_held_cleanup(true).await;
@@ -1016,7 +1023,7 @@ async fn tunnel_timeout_and_launcher_exit_both_survive_observed_cleanup() {
         Fixture::configured(false, Some(&holder.root.path().join("control.sock")), 125).await;
     let socket_directory = owned.tunnel.local_socket().parent().unwrap().to_path_buf();
     assert_eq!(std::fs::read(holder.root.path().join("retained")).unwrap(), b"retained");
-    let registry = isolated_registry();
+    let (_app_data, registry) = isolated_registry();
     let (owner, events) = window();
     let catalog = registry
         .prepare_fixture(&Handle::current(), &owner, owned)
@@ -1077,7 +1084,7 @@ async fn tunnel_timeout_and_launcher_exit_both_survive_observed_cleanup() {
 
 #[tokio::test]
 async fn duplicate_authenticated_session_refuses_atomically_and_joins_rejected_resources() {
-    let registry = isolated_registry();
+    let (_app_data, registry) = isolated_registry();
     let (owner, events) = window();
     let Fixture { root, server, owned, handler } = Fixture::new().await;
     let welcome = owned.client.welcome().clone();
@@ -1121,7 +1128,7 @@ async fn duplicate_authenticated_session_refuses_atomically_and_joins_rejected_r
 
 #[tokio::test]
 async fn full_registry_refuses_without_partial_bindings_or_disturbing_populated_routes() {
-    let registry = isolated_registry();
+    let (_app_data, registry) = isolated_registry();
     let (owner, events) = window();
     let mut registered = Vec::new();
     for index in 0..MAX_CONNECTIONS {
@@ -1195,13 +1202,234 @@ struct FixtureOwnedConnection {
     launcher: SshDaemonLauncher,
     expected_version: ProtocolText,
 }
-pub(super) fn isolated_registry() -> RemoteConnections {
-    let directory = tempfile::tempdir().unwrap().keep();
-    RemoteConnections::with_loss_log(Arc::new(RemoteLossLog::at(
-        directory,
+pub(super) fn isolated_registry() -> (tempfile::TempDir, RemoteConnections) {
+    let directory = tempfile::tempdir().unwrap();
+    let registry = RemoteConnections::with_loss_log(Arc::new(RemoteLossLog::at(
+        directory.path().to_path_buf(),
         gitvane_core::remote_loss::DEFAULT_ROTATION,
-    )))
+    )));
+    (directory, registry)
 }
+
+pub(super) fn isolated_arc_registry() -> (tempfile::TempDir, Arc<RemoteConnections>) {
+    let (directory, registry) = isolated_registry();
+    (directory, Arc::new(registry))
+}
+
+#[test]
+fn isolated_registry_removes_its_app_data_after_drop() {
+    let (app_data, registry) = isolated_registry();
+    let path = app_data.path().to_path_buf();
+    assert!(path.is_dir());
+    drop(registry);
+    drop(app_data);
+    assert!(!path.exists());
+}
+
+async fn closeable_peer(
+    fixture: Fixture,
+    response_bytes: Option<usize>,
+) -> (Fixture, std::sync::mpsc::Sender<tokio_tungstenite::tungstenite::Message>) {
+    let Fixture { root, handler, server, mut owned } = fixture;
+    let mut welcome = owned.client.welcome().clone();
+    if let Some(response_bytes) = response_bytes {
+        welcome.response_bytes = response_bytes;
+    }
+    let catalog = owned.client.repository_grants().clone();
+    owned.client.shutdown().await.unwrap();
+    tokio::time::timeout(WAIT, server).await.unwrap().unwrap().unwrap();
+    let (left, right) = std::os::unix::net::UnixStream::pair().unwrap();
+    left.set_read_timeout(Some(WAIT)).unwrap();
+    left.set_write_timeout(Some(WAIT)).unwrap();
+    right.set_nonblocking(true).unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let serving = tokio::task::spawn_blocking(move || {
+        use tokio_tungstenite::tungstenite::{
+            accept_hdr,
+            handshake::server::{Callback, ErrorResponse, Request, Response},
+        };
+        struct FixtureAuthorization;
+        impl Callback for FixtureAuthorization {
+            fn on_request(
+                self,
+                request: &Request,
+                response: Response,
+            ) -> std::result::Result<Response, ErrorResponse> {
+                assert_eq!(
+                    request.headers().get("authorization").unwrap().as_bytes(),
+                    format!("Bearer {}", FIXTURE_AUTH_HEX.repeat(FIXTURE_AUTH_LENGTH)).as_bytes()
+                );
+                Ok(response)
+            }
+        }
+        let mut socket = accept_hdr(left, FixtureAuthorization).unwrap();
+        let hello = socket.read().unwrap().into_text().unwrap();
+        let hello = shared_types::remote_codec::decode_hello(hello.as_bytes()).unwrap();
+        let mut welcome = welcome;
+        welcome.client_nonce = hello.client_nonce.clone();
+        let welcome = shared_types::remote_codec::encode_welcome(&welcome, &hello).unwrap();
+        socket
+            .send(tokio_tungstenite::tungstenite::Message::Text(
+                String::from_utf8(welcome).unwrap().into(),
+            ))
+            .unwrap();
+        socket
+            .send(tokio_tungstenite::tungstenite::Message::Text(
+                serde_json::to_string(&catalog).unwrap().into(),
+            ))
+            .unwrap();
+        let frame = receiver.recv_timeout(WAIT).unwrap();
+        socket.send(frame).unwrap();
+        Ok(())
+    });
+    owned.client = Client::connect_private_stream(
+        tokio::net::UnixStream::from_std(right).unwrap(),
+        &AuthSecret::from_bytes([FIXTURE_AUTH_BYTE; FIXTURE_AUTH_LENGTH]),
+        ClientHello {
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            client_nonce: HandshakeNonce::try_from(FIXTURE_CLIENT_NONCE.to_owned()).unwrap(),
+            client_version: ProtocolText::try_from(FIXTURE_VERSION.to_owned()).unwrap(),
+        },
+        TransportLimits::default(),
+    )
+    .await
+    .unwrap();
+    (Fixture { root, handler, server: serving, owned }, sender)
+}
+
+async fn assert_emitted_loss(
+    frame: impl FnOnce(&Client) -> tokio_tungstenite::tungstenite::Message,
+    expected_limit: &str,
+    response_bytes: Option<usize>,
+) {
+    let (app_data, registry) = isolated_registry();
+    let (owner, events) = window();
+    let (Fixture { root, server, owned, .. }, peer) =
+        closeable_peer(Fixture::new().await, response_bytes).await;
+    assert_eq!(owned.client.repository_grants().repositories.len(), 1);
+    let frame = frame(&owned.client);
+    let catalog = registry
+        .prepare_fixture(&Handle::current(), &owner, owned)
+        .await
+        .unwrap()
+        .commit()
+        .unwrap();
+    assert_eq!(catalog.repositories().len(), 1);
+    peer.send(frame).unwrap();
+    let event = tokio::time::timeout(WAIT, async {
+        loop {
+            let first = events.lock().unwrap().first().cloned();
+            if let Some(event) = first {
+                break event;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!events.lock().unwrap().is_empty());
+    assert_eq!(event["endpoint"], catalog.repositories()[0].endpoint());
+    assert_eq!(event["event"]["reason"], "transportLost");
+    assert_eq!(event["event"]["cause"]["side"], "webSocket");
+    assert_eq!(event["event"]["cause"]["limit"], expected_limit);
+    assert!(event["event"]["cause"]["exitCode"].is_null());
+    let app_data_path = app_data.path().to_path_buf();
+    let path = app_data_path.join(gitvane_core::remote_loss::LOG_FILE_NAME);
+    let written = std::fs::read_to_string(path).unwrap();
+    let lines: Vec<&str> = written.lines().collect();
+    assert_eq!(lines.len(), 1);
+    let record: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(record["sessionId"], catalog.session_id().as_str());
+    assert_eq!(record["cause"], event["event"]["cause"]);
+    assert!(registry.shutdown().await.is_err());
+    await_closed(root.path(), server).await;
+    drop(registry);
+    drop(app_data);
+    assert!(!app_data_path.exists());
+}
+
+#[tokio::test]
+async fn peer_close_emits_and_records_the_classified_loss_cause() {
+    assert_emitted_loss(
+        |_| tokio_tungstenite::tungstenite::Message::Close(None),
+        "peerClosed",
+        None,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn oversized_invalidation_emits_and_records_the_limit_cause() {
+    use shared_types::remote_events::{
+        InvalidationMethod, MAX_INVALIDATION_BYTES, RepositoryInvalidation,
+    };
+    assert_emitted_loss(
+        |client| {
+            let welcome = client.welcome();
+            let invalidation = RepositoryInvalidation {
+                jsonrpc: JsonRpcVersion::V2,
+                protocol_version: REMOTE_PROTOCOL_VERSION,
+                method: InvalidationMethod::RepositoryInvalidated,
+                session_id: welcome.session_id.clone(),
+                incarnation: welcome.incarnation.clone(),
+                grant_id: client.repository_grants().repositories[0].grant_id.clone(),
+                epoch: RequestId::new(FIRST_SEQUENCE).unwrap(),
+                sequence: RequestId::new(FIRST_SEQUENCE).unwrap(),
+                generation: RequestId::new(FIRST_SEQUENCE).unwrap(),
+                kind: InvalidationKind::Changed,
+                head_oid: None,
+                updated_refs: vec![format!("refs/heads/{}", "x".repeat(MAX_INVALIDATION_BYTES))],
+                dirty_worktrees: Vec::new(),
+                timestamp: RequestId::new(FIRST_SEQUENCE).unwrap(),
+            };
+            let text = serde_json::to_string(&invalidation).unwrap();
+            assert!(text.len() > MAX_INVALIDATION_BYTES);
+            tokio_tungstenite::tungstenite::Message::Text(text.into())
+        },
+        "invalidationSize",
+        None,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn oversized_response_emits_and_records_the_frame_size_cause() {
+    use shared_types::remote_protocol::{MIN_FRAME_BYTES, RemoteGitExit};
+
+    assert_emitted_loss(
+        |client| {
+            let welcome = client.welcome();
+            let response = RpcResponse::<RepositoryResult>::Failure(RpcErrorResponse {
+                jsonrpc: JsonRpcVersion::V2,
+                protocol_version: REMOTE_PROTOCOL_VERSION,
+                session_id: welcome.session_id.clone(),
+                incarnation: welcome.incarnation.clone(),
+                id: RequestId::new(FIRST_SEQUENCE).unwrap(),
+                grant_id: client.repository_grants().repositories[0].grant_id.clone(),
+                error: RpcFailure {
+                    code: RpcFailureCode::GitExit,
+                    message: ProtocolText::try_from("fixture failure".to_owned()).unwrap(),
+                    data: None,
+                    git_exit: Some(RemoteGitExit {
+                        exit_code: FIXTURE_GIT_EXIT_CODE,
+                        stdout: "x".repeat(MIN_FRAME_BYTES + 1),
+                        stderr: String::new(),
+                        stdout_truncated: false,
+                        stderr_truncated: false,
+                    }),
+                    typed: None,
+                },
+            });
+            let text = serde_json::to_string(&response).unwrap();
+            assert!(text.len() > MIN_FRAME_BYTES);
+            tokio_tungstenite::tungstenite::Message::Text(text.into())
+        },
+        "frameSize",
+        Some(MIN_FRAME_BYTES),
+    )
+    .await;
+}
+
 pub(super) enum DaemonOwner {
     Prepared(OwnedRemoteDaemon),
     Fixture { launcher: SshDaemonLauncher, expected_version: ProtocolText },
@@ -1525,7 +1753,7 @@ fn fixture_clone_job_id() -> RemoteCloneJobId {
 
 #[tokio::test]
 async fn request_host_dispatches_a_host_clone_start_through_the_sessions_host_grant() {
-    let registry = isolated_registry();
+    let (_app_data, registry) = isolated_registry();
     let (owner, _events) = window();
     let Fixture { root, server, owned, .. } = Fixture::new().await;
     let welcome = owned.client.welcome().clone();
@@ -1547,7 +1775,7 @@ async fn request_host_dispatches_a_host_clone_start_through_the_sessions_host_gr
 
 #[tokio::test]
 async fn request_host_fences_a_clone_reply_after_session_retirement() {
-    let registry = Arc::new(isolated_registry());
+    let (_app_data, registry) = isolated_arc_registry();
     let (owner, _events) = window();
     let fixture = Fixture::new().await;
     let started = Arc::new(tokio::sync::Notify::new());
@@ -1595,7 +1823,7 @@ async fn request_host_fences_a_clone_reply_after_session_retirement() {
 
 #[tokio::test]
 async fn request_host_dispatches_a_host_clone_cancel_through_the_sessions_host_grant() {
-    let registry = isolated_registry();
+    let (_app_data, registry) = isolated_registry();
     let (owner, _events) = window();
     let Fixture { root, server, owned, .. } = Fixture::new().await;
     let welcome = owned.client.welcome().clone();
@@ -1618,7 +1846,7 @@ async fn request_host_dispatches_a_host_clone_cancel_through_the_sessions_host_g
 
 #[tokio::test]
 async fn request_host_rejects_an_unregistered_session_and_incarnation_key() {
-    let registry = isolated_registry();
+    let (_app_data, registry) = isolated_registry();
     let (owner, _events) = window();
     let operation = RepositoryOperation::HostClone(CloneOperation::Cancel(fixture_clone_job_id()));
     let result = registry
@@ -1633,7 +1861,7 @@ async fn request_host_rejects_an_unregistered_session_and_incarnation_key() {
 
 #[tokio::test]
 async fn request_host_rejects_a_window_that_is_not_the_session_owner() {
-    let registry = isolated_registry();
+    let (_app_data, registry) = isolated_registry();
     let (owner, _owner_events) = window();
     let (intruder, _intruder_events) = window();
     let Fixture { root, server, owned, .. } = Fixture::new().await;

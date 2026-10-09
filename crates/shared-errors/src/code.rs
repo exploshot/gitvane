@@ -5,6 +5,8 @@ use crate::{
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
 pub const PROVIDER_FAILURE_CODE: &str = "provider";
+pub const PROVIDER_NOT_FOUND_CODE: &str = "provider_not_found";
+pub const PROVIDER_NOT_FOUND_STATUS: u16 = 404;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorClass {
@@ -229,6 +231,7 @@ define_error_codes! {
     Error::HistoryPurgeMalformedRemoteRef { .. } => "history_purge_malformed_remote_ref", InvalidInput,
     Error::BranchIntegration { .. } => "branch_integration", Refused,
     Error::ReviewPartiallySubmitted { .. } => "review_partially_submitted", Conflict,
+    Error::ReviewDraftCleanupIncomplete { .. } => "review_draft_cleanup_incomplete", Conflict,
     Error::Authentication { .. } => "authentication", Credential,
     Error::Transport { cause: TransportCause::Dns, .. } => "transport_dns", Transport,
     Error::Transport { cause: TransportCause::Unreachable, .. } => "transport_unreachable", Transport,
@@ -248,8 +251,11 @@ define_error_codes! {
     Error::HunkIdStale { .. } => "hunk_id_stale", Conflict,
     Error::RateLimited { .. } => "rate_limited", Transport,
     Error::YouTrackRateLimited { .. } => "youtrack_rate_limited", Transport,
+    Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. } => PROVIDER_NOT_FOUND_CODE, NotFound,
     Error::ProviderResponse { .. } => PROVIDER_RESPONSE_FAILURE_CODE, Transport,
     Error::ProviderRefused { .. } => "provider_refused", Refused,
+    Error::ProviderVersionBelowMinimum { .. } => "provider_version_below_minimum", Refused,
+    Error::ProviderRepositoryIdentityChanged { .. } => "provider_repository_identity_changed", Conflict,
     Error::Provider { .. } => PROVIDER_FAILURE_CODE, Transport,
     Error::WorktreeOccupiedByAgent { .. } => "worktree_occupied_by_agent", Busy,
     Error::RepositoryLeaseHandoffRefused => "repository_lease_handoff_refused", Refused,
@@ -297,6 +303,7 @@ define_error_codes! {
     Error::RebasePlanDuplicateCommit { .. } => "rebase_plan_duplicate_commit", InvalidInput,
     Error::RebasePlanMissingCommit { .. } => "rebase_plan_missing_commit", InvalidInput,
     Error::RebasePlanIllegalReorder { .. } => "rebase_plan_illegal_reorder", InvalidInput,
+    Error::RebaseRangeContainsMerge { .. } => "rebase_range_contains_merge", InvalidInput,
     Error::RebaseConflict { .. } => "rebase_conflict", Conflict,
     Error::MergeConflict { .. } => "merge_conflict", Conflict,
     Error::StackRestackConflict { .. } => "stack_restack_conflict", Conflict,

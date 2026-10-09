@@ -12,6 +12,7 @@ import type { OpenRepositoryPathResult } from '@/composables/useRepositoryNaviga
 
 const commands = vi.hoisted(() => ({
   startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(), startLocalClone: vi.fn(), cancelLocalClone: vi.fn(),
+  pickCloneDestination: vi.fn(),
 }))
 const openPath = vi.hoisted(() => vi.fn())
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -105,6 +106,56 @@ describe('GcCloneModal', () => {
     expect(wrapper.get('[data-ui="clone-modal.local-start"]').attributes('disabled')).toBeDefined()
     await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue(DESTINATION)
     expect(wrapper.get('[data-ui="clone-modal.local-start"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('browses for a clone parent and fills a new repository destination without opening it', async () => {
+    commands.pickCloneDestination.mockResolvedValue({ status: 'ok', data: '/srv/projects' })
+    const { wrapper } = mountModal()
+    ;(wrapper.vm as unknown as { show: () => void }).show()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-ui="clone-modal.local-browse"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
+    await wrapper.get('[data-ui="clone-modal.local-browse"]').trigger('click')
+    await flushPromises()
+    expect(commands.pickCloneDestination).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-ui="clone-modal.local-destination"]').element).toHaveProperty('value', '/srv/projects/repo')
+    expect(openPath).not.toHaveBeenCalled()
+    expect(commands.startLocalClone).not.toHaveBeenCalled()
+  })
+
+  it('names a browsed destination from an SSH clone URL at the filesystem root', async () => {
+    commands.pickCloneDestination.mockResolvedValue({ status: 'ok', data: '/' })
+    const { wrapper } = mountModal()
+    ;(wrapper.vm as unknown as { show: () => void }).show()
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-ui="clone-modal.local-url"]').setValue('git@example.com:org/repo.git')
+    await wrapper.get('[data-ui="clone-modal.local-browse"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="clone-modal.local-destination"]').element).toHaveProperty('value', '/repo')
+  })
+
+  it('keeps the destination and error clear when the clone folder dialog is cancelled', async () => {
+    commands.pickCloneDestination.mockResolvedValue({ status: 'ok', data: null })
+    const { wrapper } = mountModal()
+    ;(wrapper.vm as unknown as { show: () => void }).show()
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
+    await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue(DESTINATION)
+    await wrapper.get('[data-ui="clone-modal.local-browse"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="clone-modal.local-destination"]').element).toHaveProperty('value', DESTINATION)
+    expect(wrapper.find('[data-ui="clone-modal.local-browse-error"]').exists()).toBe(false)
+  })
+
+  it('shows a typed clone folder picker failure inline', async () => {
+    commands.pickCloneDestination.mockResolvedValue({ status: 'error', error: { code: 'repo', message: 'Folder unavailable' } })
+    const { wrapper } = mountModal()
+    ;(wrapper.vm as unknown as { show: () => void }).show()
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
+    await wrapper.get('[data-ui="clone-modal.local-browse"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="clone-modal.local-browse-error"]').text()).toBe('Folder unavailable')
   })
 
   it('starts a local clone from valid form input and shows the running stage', async () => {

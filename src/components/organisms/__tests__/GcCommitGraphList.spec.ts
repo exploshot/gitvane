@@ -638,6 +638,18 @@ describe('GcCommitGraphList', () => {
     expect(wrapper.emitted('select')).toBeUndefined()
   })
 
+  it('exposes one tab stop for the whole history and none on ref triggers', async () => {
+    const commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index))
+    const refs = new Map(commits.map(commit => [commit.sha, [makeBranch(`topic-${commit.sha}`, commit.sha)]]))
+    const wrapper = mountList(commits, refs, true)
+    await nextTick()
+    expect(wrapper.findAllComponents(GcCommitGraphRow).length).toBeGreaterThan(1)
+    const triggers = wrapper.element.querySelectorAll('[data-ref-menu-trigger]')
+    expect(triggers.length).toBeGreaterThan(1)
+    for (const trigger of triggers) expect(trigger.getAttribute('tabindex')).toBe('-1')
+    expect(wrapper.element.querySelectorAll('[tabindex="0"]')).toHaveLength(1)
+  })
+
   it('keeps an unmounted WIP row reachable and inspectable by keyboard', async () => {
     const commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index))
     const wrapper = mountList(commits, undefined, true)

@@ -882,8 +882,10 @@ impl AgentRunner for DirectProcessRunner {
                     &context.task,
                     context.timing,
                     launch,
-                    recorder,
-                    exit_recorder,
+                    crate::process::ProcessRecorders {
+                        identity: Some(recorder),
+                        exit: Some(exit_recorder),
+                    },
                 )
             })
             .await

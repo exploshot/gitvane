@@ -224,7 +224,7 @@ describe('GcPrDiffViewer', () => {
       const wrapper = mount(GcPrDiffViewer, {
         props: { files, selectedPath, reviewTabId: tabId, baseOid: anchorBaseOid, headOid: anchorHeadOid },
       })
-      await wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`).trigger('click')
+      await wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 1, selectedPath)}"]`).trigger('click')
       const textarea = wrapper.get('textarea')
       await textarea.trigger('keydown', { key })
       await textarea.setValue(key)
@@ -574,7 +574,7 @@ describe('GcPrDiffViewer', () => {
     const wrapper = mount(GcPrDiffViewer, {
       props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
     })
-    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`)
+    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 1, 'src/single.ts')}"]`)
     await trigger.trigger('click')
     await wrapper.get('textarea').setValue('nice catch')
     const save = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.addComment).at(-1)!
@@ -600,7 +600,7 @@ describe('GcPrDiffViewer', () => {
     await flushPromises()
     const affordances = wrapper.findAll('.line-comment-affordance')
     expect(affordances).toHaveLength(2)
-    const oldSide = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('old', 1)}"]`)
+    const oldSide = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('old', 1, 'src/a.ts')}"]`)
     const oldSideElement = oldSide.element as HTMLElement
     oldSideElement.focus()
     expect(document.activeElement).toBe(oldSideElement)
@@ -622,7 +622,7 @@ describe('GcPrDiffViewer', () => {
       attachTo: document.body,
       props: { files, selectedPath: 'src/a.ts', reviewTabId: 'tab-1', baseOid: anchorBaseOid, headOid: anchorHeadOid },
     })
-    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`)
+    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 1, 'src/a.ts')}"]`)
     const triggerElement = trigger.element as HTMLElement
     triggerElement.focus()
     await trigger.trigger('click')
@@ -650,7 +650,7 @@ describe('GcPrDiffViewer', () => {
     const wrapper = mount(GcPrDiffViewer, {
       props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
     })
-    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`)
+    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 1, 'src/single.ts')}"]`)
     await trigger.trigger('click')
     await wrapper.get('textarea').setValue('temporary note')
     const save = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.addComment).at(-1)!
@@ -702,7 +702,7 @@ describe('GcPrDiffViewer', () => {
       props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
     })
     await flushPromises()
-    const addButton = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`)
+    const addButton = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 1, 'src/single.ts')}"]`)
     expect(addButton.attributes('disabled')).toBeUndefined()
     await addButton.trigger('click')
     await wrapper.get('textarea').setValue('session-only note')
@@ -742,7 +742,7 @@ describe('GcPrDiffViewer', () => {
     const wrapper = mount(GcPrDiffViewer, {
       props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
     })
-    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`)
+    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 1, 'src/single.ts')}"]`)
     await trigger.trigger('click')
     await wrapper.get('textarea').setValue('nice catch')
     const save = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.addComment).at(-1)!
@@ -776,7 +776,7 @@ describe('GcPrDiffViewer', () => {
     const wrapper = mount(GcPrDiffViewer, {
       props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
     })
-    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`)
+    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 1, 'src/single.ts')}"]`)
     await trigger.trigger('click')
     await wrapper.get('textarea').setValue('nice catch')
     const save = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.addComment).at(-1)!
@@ -796,7 +796,7 @@ describe('GcPrDiffViewer', () => {
     const wrapper = mount(GcPrDiffViewer, {
       props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
     })
-    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`)
+    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 1, 'src/single.ts')}"]`)
     await trigger.trigger('click')
     await wrapper.get('textarea').setValue('first draft')
     const save = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.addComment).at(-1)!
@@ -920,5 +920,37 @@ describe('GcPrDiffViewer', () => {
     expect(tabbable()).toHaveLength(1)
     expect(tabbable()[0]!.attributes('data-file-index')).toBe('0')
     wrapper.unmount()
+  })
+
+  it('NGG-1667 gives gutter comment buttons file-qualified labels and explains a blocked state', async () => {
+    seedDraftRecord('tab-1')
+    const labelsFor = async (selectedPath: string, localAnalysisMode: boolean) => {
+      const wrapper = mount(GcPrDiffViewer, {
+        props: { files, selectedPath, reviewTabId: 'tab-1', baseOid: anchorBaseOid, headOid: anchorHeadOid, localAnalysisMode },
+      })
+      await flushPromises()
+      const buttons = wrapper.findAll('.line-comment-affordance')
+      expect(buttons.length).toBeGreaterThan(0)
+      const result = {
+        labels: buttons.map(button => button.attributes('aria-label')),
+        blocked: buttons.map(button => button.attributes('aria-disabled')),
+        titles: buttons.map(button => button.attributes('title')),
+        disabledAttributes: buttons.map(button => button.attributes('disabled')),
+      }
+      wrapper.unmount()
+      return result
+    }
+    const first = await labelsFor('src/a.ts', false)
+    const second = await labelsFor('src/b.ts', false)
+    const everyLabel = [...first.labels, ...second.labels]
+    expect(new Set(everyLabel).size).toBe(everyLabel.length)
+    first.labels.forEach(label => expect(label).toContain('src/a.ts'))
+    second.labels.forEach(label => expect(label).toContain('src/b.ts'))
+    expect(first.blocked.every(value => value === undefined)).toBe(true)
+
+    const blocked = await labelsFor('src/a.ts', true)
+    expect(blocked.blocked.every(value => value === 'true')).toBe(true)
+    expect(blocked.titles.every(title => title === REVIEW_DRAFT_COPY.localAnalysisTitle)).toBe(true)
+    expect(blocked.disabledAttributes.every(value => value === undefined)).toBe(true)
   })
 })

@@ -34,6 +34,7 @@ export interface ReviewLineComments {
   commentActionsDisabled: ComputedRef<boolean>
   lineKey: (line: DiffLine) => string
   commentLineLabel: (line: DiffLine) => string | undefined
+  commentAffordanceLabel: (path: string, line: DiffLine) => string | undefined
   commentActionTitle: () => string | undefined
   commentsFor: (path: string, line: DiffLine) => readonly PendingLineComment[]
   publishedThreadFor: (path: string, line: DiffLine) => readonly ProviderReviewComment[]
@@ -120,7 +121,13 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
     const lineNumber = resolveLineNumber(line)
     return lineNumber === null ? undefined : draftCopy.addCommentAt(resolveDiffSide(line), lineNumber)
   }
+  function commentAffordanceLabel(path: string, line: DiffLine): string | undefined {
+    const lineNumber = resolveLineNumber(line)
+    return lineNumber === null ? undefined : draftCopy.addCommentInFile(resolveDiffSide(line), lineNumber, path)
+  }
   function commentActionTitle(): string | undefined {
+    if (input.localAnalysisMode()) return draftCopy.localAnalysisTitle
+    if (draftsResolving.value) return draftCopy.resolvingTitle
     return draftLocked.value ? draftCopy.unconfirmedTitle : undefined
   }
   function commentsFor(path: string, line: DiffLine): readonly PendingLineComment[] {
@@ -312,6 +319,7 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
     lineKey,
     commentLineLabel,
     commentActionTitle,
+    commentAffordanceLabel,
     commentsFor,
     publishedThreadFor,
     activeComposerMatches,

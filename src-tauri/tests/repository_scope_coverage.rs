@@ -165,8 +165,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 52;
-const TYPED_READ_COMMANDS: usize = 30;
+const READ_REGISTRY_COMMANDS: usize = 53;
+const TYPED_READ_COMMANDS: usize = 31;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
     "BranchHygiene",
@@ -184,6 +184,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "HistoryPurges",
     "MergeConflicts",
     "ParseRebase",
+    "RebaseAvailability",
     "RebaseRecoveries",
     "Remotes",
     "ResolveRepositoryProviderLink",
@@ -484,7 +485,7 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 34] = [
     "continue_branch_integration_rebase",
     "abort_branch_integration_rebase",
 ];
-const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 22] = [
+const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 23] = [
     "save_workspace_session",
     "load_recent_repositories",
     "replace_recent_repositories",
@@ -496,6 +497,7 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 22] = [
     "sync_pull_requests",
     "save_review_draft",
     "submit_review_draft",
+    "reconcile_review_draft_submission",
     "analyze_pull_request",
     "get_review_analysis_manifest",
     "get_review_analysis_page",

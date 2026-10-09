@@ -11,10 +11,14 @@ use gitvane_core::review_drafts::{
     resolve_planned_review_draft_anchors,
 };
 use providers::contract::time::SystemClock;
-use shared_errors::Error;
-use shared_types::review_draft_ipc::AnchorContextHashRequest;
+use shared_errors::{Error, ErrorClass};
+use shared_types::review_draft_ipc::{
+    AnchorContextHashRequest, ReviewDraftReconciliationStatus, SubmitReviewDraftRequest,
+};
 use workspace_runtime::jobs::MutationInterruption;
 
+use crate::commands::pr::linked_account;
+use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
@@ -24,6 +28,8 @@ use super::review::parse_payload;
 
 const INVALID_ANCHOR_HASH: &str = "review anchor hash request is invalid";
 const INVALID_REVIEW_PATH: &str = "repository path is not UTF-8";
+const INVALID_RECONCILIATION: &str = "review reconciliation payload is invalid";
+const RECONCILE_SUBMISSION_COMMAND: &str = "review.draft.reconcile-submission";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum DraftLifecycleCommand {
@@ -53,6 +59,13 @@ pub enum DraftLifecycleCommand {
     AnchorHash {
         #[arg(long, value_parser = crate::parse_text, help = "JSON payload for this operation")]
         payload: String,
+    },
+    #[command(about = "Check the provider for a stuck review submission and settle the draft")]
+    ReconcileSubmission {
+        #[arg(long, value_parser = crate::parse_text, help = "JSON payload for this operation")]
+        payload: String,
+        #[command(flatten)]
+        token: TokenArgs,
     },
     #[command(about = "Reconcile a review draft with the current revision")]
     Reconcile {
@@ -144,6 +157,32 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                 .to_owned();
             let hash = compute_anchor_context_hash_in_repository(&request)?;
             Output::new("review.draft.anchor-hash", &hash, format!("{}\n", views::sanitize(&hash)))
+        }
+        DraftLifecycleCommand::ReconcileSubmission { payload, token } => {
+            let request: SubmitReviewDraftRequest =
+                parse_payload(&payload, INVALID_RECONCILIATION)?;
+            let linked = linked_account(&sql, local).await?;
+            let connection = linked.connect(token.provider_token(&linked.profile)?)?;
+            let sql = Arc::clone(&sql);
+            let outcome = local
+                .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
+                    context.checkpoint()?;
+                    gitvane_core::stack_journal::block_on(linked.reconcile_draft(
+                        &connection,
+                        &sql,
+                        &common,
+                        request,
+                    ))
+                })
+                .await?;
+            let text = format!("{}\n", views::sanitize(&outcome.detail));
+            let settled = matches!(
+                outcome.status,
+                ReviewDraftReconciliationStatus::Submitted
+                    | ReviewDraftReconciliationStatus::ReturnedToDraft
+            );
+            let output = Output::new(RECONCILE_SUBMISSION_COMMAND, &outcome, text)?;
+            if settled { Ok(output) } else { Ok(output.with_exit_class(ErrorClass::Conflict)) }
         }
         DraftLifecycleCommand::Reconcile { review_draft_id } => {
             let sql = Arc::clone(&sql);

@@ -9,6 +9,7 @@ import {
   FEEDBACK_EMAIL_PATTERN,
   FEEDBACK_LIMITS as limits,
 } from '@/constants/feedback'
+import { MIN_HIT_TARGET_CLASSES } from '@/constants/shell'
 import { commands } from '@/types/generated/bindings'
 import type { FeedbackKind, FeedbackReporter } from '@/types/generated/bindings'
 
@@ -69,7 +70,7 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <button type="button" :title="copy.title" :aria-label="copy.title" class="text-tx2 hover:text-tx focus-visible:outline focus-visible:outline-ac" data-ui="feedback.open" @click="show">
+  <button type="button" :title="copy.title" :aria-label="copy.title" :class="[MIN_HIT_TARGET_CLASSES, 'text-tx2 hover:text-tx focus-visible:outline focus-visible:outline-ac']" data-ui="feedback.open" @click="show">
     <GcIcon name="file" size="utility" />
   </button>
   <GcModal :open="open" :title="copy.title" @close="close">
@@ -86,7 +87,7 @@ async function submit(): Promise<void> {
       <p v-if="loading" role="status">{{ copy.loading }}</p>
       <p v-if="error" role="alert" class="text-red">{{ error }}</p>
       <button v-if="kinds.length === 0 && !loading" type="button" class="text-ac" @click="load">{{ copy.retry }}</button>
-      <button type="submit" :disabled="sending || loading || kinds.length === 0 || !emailValid" class="rounded-gc-6 bg-ac p-gc-8 text-tx disabled:opacity-50">{{ sending ? copy.sending : copy.send }}</button>
+      <button type="submit" :disabled="sending || loading || kinds.length === 0 || !emailValid" class="rounded-gc-6 bg-ac p-gc-8 text-on-accent disabled:opacity-50">{{ sending ? copy.sending : copy.send }}</button>
     </form>
     <button type="button" :disabled="sending" class="mt-gc-12 rounded-gc-6 border border-bd p-gc-6 text-tx2" @click="close">{{ copy.close }}</button>
   </GcModal>

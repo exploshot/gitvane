@@ -125,42 +125,16 @@ impl ReadResult {
             return Err(invalid(INVALID_RESPONSE));
         }
         let valid = match (self, request) {
-            (Self::Coupling(report), ReadOperation::Coupling { paths }) => match report {
-                shared_types::repository_insights::CouplingReport::Unavailable { .. } => true,
-                shared_types::repository_insights::CouplingReport::Ready {
-                    window_commits,
-                    eligible_commits,
-                    observed_paths,
-                    unobserved_paths,
-                    relations,
-                    ..
-                } => {
+            (Self::Coupling(sample), ReadOperation::Coupling { .. }) => match sample {
+                crate::repository_insights::CouplingSample::Unavailable { .. } => true,
+                crate::repository_insights::CouplingSample::Ready { window_commits, commits } => {
                     *window_commits <= git_engine::COUPLING_WINDOW as u32
-                        && eligible_commits <= window_commits
-                        && observed_paths.iter().all(|path| paths.contains(path))
-                        && unobserved_paths.iter().all(|path| paths.contains(path))
-                        && observed_paths
-                            .iter()
-                            .chain(unobserved_paths)
-                            .collect::<std::collections::BTreeSet<_>>()
-                            == paths.iter().collect::<std::collections::BTreeSet<_>>()
-                        && observed_paths.len() + unobserved_paths.len()
-                            == paths.iter().collect::<std::collections::BTreeSet<_>>().len()
-                        && relations.iter().all(|relation| {
-                            crate::repository_insights::valid_selection_path(&relation.path)
-                                && crate::repository_insights::valid_selection_path(
-                                    &relation.companion,
-                                )
-                                && observed_paths.contains(&relation.path)
-                                && crate::repository_insights::relation_score(
-                                    relation.support,
-                                    relation.path_commits,
-                                )
-                                .is_some_and(|score| {
-                                    score >= crate::repository_insights::COUPLING_MIN_SCORE
+                        && commits.len() <= *window_commits as usize
+                        && commits.iter().all(|commit| {
+                            commit.len() <= git_engine::COUPLING_FILE_CAP
+                                && commit.iter().all(|path| {
+                                    crate::repository_insights::valid_selection_path(path)
                                 })
-                                && relation.support
-                                    >= crate::repository_insights::COUPLING_MIN_SUPPORT
                         })
                 }
             },
@@ -261,19 +235,8 @@ impl ReadResult {
         if valid { Ok(()) } else { Err(invalid(INVALID_RESPONSE)) }
     }
 
-    pub fn reconciled_indexed_history(mut self, request: &ReadOperation) -> Result<Self> {
+    pub fn reconciled_indexed_history(self, request: &ReadOperation) -> Result<Self> {
         self.validate_indexed_history(request)?;
-        if let (
-            Self::Coupling(shared_types::repository_insights::CouplingReport::Ready {
-                relations,
-                missing,
-                ..
-            }),
-            ReadOperation::Coupling { paths },
-        ) = (&mut self, request)
-        {
-            *missing = crate::repository_insights::missing_relations(relations, paths);
-        }
         Ok(self)
     }
 }

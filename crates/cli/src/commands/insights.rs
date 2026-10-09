@@ -1,7 +1,7 @@
 use clap::Subcommand;
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output};
 use crate::target::Target;
 
 const COMMAND: &str = "insights.coupling";
@@ -28,10 +28,11 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
                     Ok(result) => result,
                     Err(_) => return unavailable(),
                 };
-            let ReadResult::Coupling(report) = &result else {
-                return Err(result_mismatch(COMMAND));
+            let report = match result.into_coupling(&[path.clone()]) {
+                Ok(report) => report,
+                Err(_) => return unavailable(),
             };
-            let text = match report {
+            let text = match &report {
                 shared_types::repository_insights::CouplingReport::Unavailable { .. } => {
                     UNAVAILABLE.to_owned()
                 }
@@ -59,7 +60,7 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
                     lines.join("\n")
                 }
             };
-            Output::new(COMMAND, report, format!("{text}\n"))
+            Output::new(COMMAND, &report, format!("{text}\n"))
         }
     }
 }

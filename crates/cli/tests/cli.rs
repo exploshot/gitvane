@@ -141,7 +141,7 @@ fn global_options_parse_before_or_after_the_subcommand() {
 }
 
 #[test]
-fn coupling_text_derives_percent_from_wire_counts() {
+fn coupling_text_derives_percent_from_recomputed_counts() {
     const COMPANION: &str = "companion.txt";
     const SHARED_COMMITS: usize = 3;
     let fixture = common::repository();

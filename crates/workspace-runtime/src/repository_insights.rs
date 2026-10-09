@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
 use shared_types::repository_insights::{
     CouplingCommit, CouplingRelation, CouplingReport, CouplingSnapshot, CouplingUnavailableReason,
 };
@@ -8,6 +9,29 @@ pub const COUPLING_MIN_SUPPORT: u32 = 3;
 pub const COUPLING_MIN_SCORE: f64 = 0.6;
 pub const COUPLING_SELECTION_LIMIT: usize = 512;
 pub const COUPLING_PATH_BYTES: usize = 4096;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum CouplingSample {
+    Ready { window_commits: u32, commits: Vec<Vec<String>> },
+    Unavailable { reason: CouplingUnavailableReason },
+}
+
+impl CouplingSample {
+    pub fn report(self, paths: &[String]) -> CouplingReport {
+        match self {
+            Self::Ready { window_commits, commits } => {
+                score_sample(&commits, window_commits, paths)
+            }
+            Self::Unavailable { reason } => CouplingReport::Unavailable { reason },
+        }
+    }
+}
 
 pub fn relation_score(support: u32, path_commits: u32) -> Option<f64> {
     if path_commits == 0 || support > path_commits {
@@ -36,22 +60,18 @@ pub fn missing_relations(
         .collect()
 }
 
-pub fn coupling(
-    repo_path: &str,
-    paths: &[String],
-    cache: Option<&store::StoreHandle>,
-) -> CouplingReport {
+pub fn coupling_sample(repo_path: &str, cache: Option<&store::StoreHandle>) -> CouplingSample {
     let repository = match git_engine::repository_identity(repo_path) {
         Ok(path) => match path.to_str() {
             Some(path) => path.to_owned(),
             None => {
-                return CouplingReport::Unavailable {
+                return CouplingSample::Unavailable {
                     reason: CouplingUnavailableReason::Repository,
                 };
             }
         },
         Err(_) => {
-            return CouplingReport::Unavailable { reason: CouplingUnavailableReason::Repository };
+            return CouplingSample::Unavailable { reason: CouplingUnavailableReason::Repository };
         }
     };
     let cached = match cache
@@ -59,7 +79,7 @@ pub fn coupling(
         .transpose()
     {
         Ok(snapshot) => snapshot.flatten(),
-        Err(_) => return CouplingReport::Unavailable { reason: CouplingUnavailableReason::Cache },
+        Err(_) => return CouplingSample::Unavailable { reason: CouplingUnavailableReason::Cache },
     };
     let since =
         cached.as_ref().map(|snapshot| snapshot.head.as_str()).filter(|head| !head.is_empty());
@@ -67,7 +87,7 @@ pub fn coupling(
     let walk = match git_engine::coupling_commits(repo_path, since) {
         Ok(walk) => walk,
         Err(_) => {
-            return CouplingReport::Unavailable { reason: CouplingUnavailableReason::Repository };
+            return CouplingSample::Unavailable { reason: CouplingUnavailableReason::Repository };
         }
     };
     let head = walk.head.clone();
@@ -84,7 +104,7 @@ pub fn coupling(
             match git_engine::coupling_commits(repo_path, None) {
                 Ok(walk) => walk,
                 Err(_) => {
-                    return CouplingReport::Unavailable {
+                    return CouplingSample::Unavailable {
                         reason: CouplingUnavailableReason::Repository,
                     };
                 }
@@ -97,23 +117,29 @@ pub fn coupling(
     let snapshot = CouplingSnapshot { head, commits };
     if let Some(database) = cache {
         if store::put_coupling_snapshot(database, &repository, &snapshot).is_err() {
-            return CouplingReport::Unavailable { reason: CouplingUnavailableReason::Cache };
+            return CouplingSample::Unavailable { reason: CouplingUnavailableReason::Cache };
         }
     }
-    score(&snapshot.commits, paths)
+    sample(&snapshot.commits)
 }
 
-pub fn score(commits: &[CouplingCommit], paths: &[String]) -> CouplingReport {
+pub fn sample(commits: &[CouplingCommit]) -> CouplingSample {
+    CouplingSample::Ready {
+        window_commits: commits.len() as u32,
+        commits: commits
+            .iter()
+            .filter(|commit| commit.files.len() <= git_engine::COUPLING_FILE_CAP)
+            .map(|commit| commit.files.clone())
+            .collect(),
+    }
+}
+
+fn score_sample(commits: &[Vec<String>], window_commits: u32, paths: &[String]) -> CouplingReport {
     let selected: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
     let mut appearances = BTreeMap::<&str, u32>::new();
     let mut pairs = BTreeMap::<(&str, &str), u32>::new();
-    let mut eligible = 0_u32;
     for commit in commits {
-        if commit.files.len() > git_engine::COUPLING_FILE_CAP {
-            continue;
-        }
-        eligible += 1;
-        let files: BTreeSet<&str> = commit.files.iter().map(String::as_str).collect();
+        let files: BTreeSet<&str> = commit.iter().map(String::as_str).collect();
         for path in &files {
             *appearances.entry(*path).or_default() += 1;
             for companion in &files {
@@ -145,8 +171,8 @@ pub fn score(commits: &[CouplingCommit], paths: &[String]) -> CouplingReport {
     }
     let missing = missing_relations(&relations, paths);
     CouplingReport::Ready {
-        window_commits: commits.len() as u32,
-        eligible_commits: eligible,
+        window_commits,
+        eligible_commits: commits.len() as u32,
         observed_paths: observed_paths.into_iter().map(|path| (*path).to_owned()).collect(),
         unobserved_paths: unobserved_paths.into_iter().map(|path| (*path).to_owned()).collect(),
         relations,

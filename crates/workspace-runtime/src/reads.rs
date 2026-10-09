@@ -204,7 +204,7 @@ pub enum ReadOperation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ReadResult {
-    Coupling(shared_types::repository_insights::CouplingReport),
+    Coupling(crate::repository_insights::CouplingSample),
     CommitIndexStatus(HistoryIndexStatus),
     CommitIndexProgress(HistoryIndexStatus),
     CommitRange(CommitRange),
@@ -392,7 +392,6 @@ impl ReadOperation {
 
 impl ReadResult {
     crate::result_accessors::result_accessors!(RESULT_MISMATCH;
-        into_coupling => Coupling: shared_types::repository_insights::CouplingReport,
         into_commit_index_status => CommitIndexStatus: HistoryIndexStatus,
         into_commit_index_progress => CommitIndexProgress: HistoryIndexStatus,
         into_commit_range => CommitRange: CommitRange,
@@ -442,6 +441,17 @@ impl ReadResult {
         into_working_file => WorkingFile: WorkingFileRead,
         into_graph_page => GraphPage: GraphPage,
     );
+
+    pub fn into_coupling(
+        self,
+        paths: &[String],
+    ) -> Result<shared_types::repository_insights::CouplingReport, Error> {
+        self.validate_indexed_history(&ReadOperation::Coupling { paths: paths.to_vec() })?;
+        match self {
+            Self::Coupling(sample) => Ok(sample.report(paths)),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() }),
+        }
+    }
 
     pub fn matches(&self, operation: &ReadOperation) -> bool {
         matches!(
@@ -718,7 +728,11 @@ fn dispatch_read(
     match operation {
         ReadOperation::Coupling { paths } => {
             let cache = services.graph_cache.as_ref().map(|service| service.database());
-            Ok(ReadResult::Coupling(crate::repository_insights::coupling(path, &paths, cache)))
+            let request = ReadOperation::Coupling { paths };
+            validated(
+                ReadResult::Coupling(crate::repository_insights::coupling_sample(path, cache)),
+                &request,
+            )
         }
         ReadOperation::CommitIndexStatus { seed_filter, retry_failed } => {
             let request =

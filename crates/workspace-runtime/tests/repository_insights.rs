@@ -9,6 +9,14 @@ const SOURCE: &str = "a.txt";
 const COMPANION: &str = "b.txt";
 const LARGE_COMMIT_FILES: usize = git_engine::COUPLING_FILE_CAP + 1;
 
+fn coupling(
+    repo_path: &str,
+    paths: &[String],
+    cache: Option<&store::StoreHandle>,
+) -> CouplingReport {
+    workspace_runtime::repository_insights::coupling_sample(repo_path, cache).report(paths)
+}
+
 fn commit(repo: &Repository, root: &Path, files: &[&str], sequence: usize) {
     let mut index = repo.index().expect("index");
     for name in files {
@@ -40,7 +48,7 @@ fn known_pairs_exclude_large_commits_and_update_incrementally() {
     let cache = store::open_in_memory().expect("cache");
     let path = directory.path().to_str().expect("path");
     let selected = vec![SOURCE.to_owned()];
-    let first = workspace_runtime::repository_insights::coupling(path, &selected, Some(&cache));
+    let first = coupling(path, &selected, Some(&cache));
     let CouplingReport::Ready {
         window_commits,
         eligible_commits,
@@ -70,11 +78,7 @@ fn known_pairs_exclude_large_commits_and_update_incrementally() {
         ),
         Some(0.75)
     );
-    let both = workspace_runtime::repository_insights::coupling(
-        path,
-        &[SOURCE.to_owned(), COMPANION.to_owned()],
-        Some(&cache),
-    );
+    let both = coupling(path, &[SOURCE.to_owned(), COMPANION.to_owned()], Some(&cache));
     let CouplingReport::Ready { relations, missing, .. } = both else {
         panic!("expected selected pair report");
     };
@@ -86,7 +90,7 @@ fn known_pairs_exclude_large_commits_and_update_incrementally() {
         store::get_coupling_snapshot(&cache, repository).expect("snapshot").expect("cached");
     assert_eq!(before.commits.len(), 5);
     commit(&repo, directory.path(), &[SOURCE, COMPANION], 5);
-    let second = workspace_runtime::repository_insights::coupling(path, &selected, Some(&cache));
+    let second = coupling(path, &selected, Some(&cache));
     let CouplingReport::Ready { window_commits, relations, .. } = second else {
         panic!("expected updated coupling report");
     };
@@ -106,7 +110,7 @@ fn known_pairs_exclude_large_commits_and_update_incrementally() {
     assert_eq!(after.commits.len(), 6);
     assert_eq!(after.commits[0].oid, after.head);
     assert_eq!(after.commits[1].oid, before.head);
-    let repeat = workspace_runtime::repository_insights::coupling(path, &selected, Some(&cache));
+    let repeat = coupling(path, &selected, Some(&cache));
     let CouplingReport::Ready { window_commits, .. } = repeat else {
         panic!("expected cached coupling report");
     };
@@ -117,22 +121,15 @@ fn known_pairs_exclude_large_commits_and_update_incrementally() {
 fn unavailable_repository_and_unobserved_path_are_typed() {
     let directory = tempfile::tempdir().expect("directory");
     let missing = directory.path().join("missing");
-    let report = workspace_runtime::repository_insights::coupling(
-        missing.to_str().expect("path"),
-        &[SOURCE.to_owned()],
-        None,
-    );
+    let report = coupling(missing.to_str().expect("path"), &[SOURCE.to_owned()], None);
     assert_eq!(
         report,
         CouplingReport::Unavailable { reason: CouplingUnavailableReason::Repository }
     );
     let repo = Repository::init(directory.path()).expect("repository");
     commit(&repo, directory.path(), &[SOURCE], 1);
-    let report = workspace_runtime::repository_insights::coupling(
-        directory.path().to_str().expect("path"),
-        &["absent.txt".to_owned()],
-        None,
-    );
+    let report =
+        coupling(directory.path().to_str().expect("path"), &["absent.txt".to_owned()], None);
     let CouplingReport::Ready { observed_paths, unobserved_paths, relations, missing, .. } = report
     else {
         panic!("expected path-level unavailability");
@@ -156,17 +153,15 @@ fn copied_unseen_pr_path_preserves_known_companion_warning() {
     std::fs::copy(directory.path().join(COMPANION), directory.path().join(copied))
         .expect("copy unchanged companion");
     let selected = vec![SOURCE.to_owned(), copied.to_owned()];
-    let report = workspace_runtime::repository_insights::coupling(
+    let sample = workspace_runtime::repository_insights::coupling_sample(
         directory.path().to_str().expect("path"),
-        &selected,
         None,
     );
     let request = workspace_runtime::reads::ReadOperation::Coupling { paths: selected.clone() };
-    assert!(
-        workspace_runtime::reads::ReadResult::Coupling(report.clone())
-            .reconciled_indexed_history(&request)
-            .is_ok()
-    );
+    let received = workspace_runtime::reads::ReadResult::Coupling(sample)
+        .reconciled_indexed_history(&request)
+        .expect("valid raw sample");
+    let report = received.into_coupling(&selected).expect("coupling report");
     let CouplingReport::Ready { observed_paths, unobserved_paths, relations, missing, .. } = report
     else {
         panic!("expected mixed path report");
@@ -181,42 +176,6 @@ fn copied_unseen_pr_path_preserves_known_companion_warning() {
 }
 
 #[test]
-fn mixed_path_coverage_rejects_missing_and_overlapping_remote_paths() {
-    let selected = vec![SOURCE.to_owned(), "new.txt".to_owned()];
-    let commits =
-        vec![CouplingCommit { oid: "observed".to_owned(), files: vec![SOURCE.to_owned()] }];
-    let report = workspace_runtime::repository_insights::score(&commits, &selected);
-    let request = workspace_runtime::reads::ReadOperation::Coupling { paths: selected.clone() };
-    assert_eq!(selected.len(), 2);
-    assert_eq!(commits.len(), 1);
-    assert!(
-        workspace_runtime::reads::ReadResult::Coupling(report.clone())
-            .validate_indexed_history(&request)
-            .is_ok()
-    );
-    let mut missing = report.clone();
-    let CouplingReport::Ready { unobserved_paths, .. } = &mut missing else {
-        panic!("expected mixed path report");
-    };
-    unobserved_paths.clear();
-    assert!(
-        workspace_runtime::reads::ReadResult::Coupling(missing)
-            .validate_indexed_history(&request)
-            .is_err()
-    );
-    let mut overlapping = report;
-    let CouplingReport::Ready { observed_paths, .. } = &mut overlapping else {
-        panic!("expected mixed path report");
-    };
-    observed_paths.push(selected[1].clone());
-    assert!(
-        workspace_runtime::reads::ReadResult::Coupling(overlapping)
-            .validate_indexed_history(&request)
-            .is_err()
-    );
-}
-
-#[test]
 fn coupling_read_rejects_paths_outside_the_repository() {
     let request = workspace_runtime::reads::ReadOperation::Coupling {
         paths: vec!["../outside.txt".to_owned()],
@@ -228,141 +187,139 @@ fn coupling_read_rejects_paths_outside_the_repository() {
 }
 
 #[test]
-fn ready_without_relations_requires_observed_selected_paths() {
-    let selected = vec![SOURCE.to_owned()];
-    let commits = vec![CouplingCommit { oid: "observed".to_owned(), files: selected.clone() }];
-    let report = workspace_runtime::repository_insights::score(&commits, &selected);
-    let CouplingReport::Ready {
-        window_commits,
-        eligible_commits,
-        observed_paths,
-        unobserved_paths,
-        relations,
-        missing,
-    } = report.clone()
-    else {
-        panic!("expected ready coupling report");
-    };
-    assert!(window_commits > 0);
-    assert!(eligible_commits > 0);
-    assert!(!selected.is_empty());
-    assert_eq!(observed_paths, selected);
-    assert_eq!(selected.len(), 1);
-    assert!(unobserved_paths.is_empty());
-    assert!(relations.is_empty());
-    assert!(missing.is_empty());
-    let request = workspace_runtime::reads::ReadOperation::Coupling { paths: selected };
-    let mut invalid = report.clone();
-    let CouplingReport::Ready { observed_paths, .. } = &mut invalid else {
-        panic!("expected ready coupling report");
-    };
-    observed_paths.clear();
-    assert!(
-        workspace_runtime::reads::ReadResult::Coupling(invalid)
-            .validate_indexed_history(&request)
-            .is_err()
-    );
-    assert!(
-        workspace_runtime::reads::ReadResult::Coupling(report)
-            .validate_indexed_history(&request)
-            .is_ok()
-    );
-}
+fn remote_coupling_recomputes_poisoned_sample_like_local_computation() {
+    use workspace_runtime::reads::{ReadOperation, ReadResult};
+    use workspace_runtime::repository_insights::{CouplingSample, sample};
 
-#[test]
-fn remote_coupling_missing_is_rebuilt_from_validated_relations() {
     let selected = vec![SOURCE.to_owned()];
-    let commits = (0..3)
+    let mut commits = (0..3)
         .map(|sequence| CouplingCommit {
             oid: sequence.to_string(),
             files: vec![SOURCE.to_owned(), COMPANION.to_owned()],
         })
         .collect::<Vec<_>>();
+    let large_files =
+        (0..LARGE_COMMIT_FILES).map(|index| format!("large-{index}.txt")).collect::<Vec<_>>();
+    assert!(large_files.len() > git_engine::COUPLING_FILE_CAP);
+    commits.push(CouplingCommit { oid: "excluded".to_owned(), files: large_files });
     assert!(commits.len() >= workspace_runtime::repository_insights::COUPLING_MIN_SUPPORT as usize);
-    let local = workspace_runtime::repository_insights::score(&commits, &selected);
-    let CouplingReport::Ready { relations, missing, .. } = &local else {
-        panic!("expected ready coupling report");
+    let local = sample(&commits).report(&selected);
+    let raw = sample(&commits);
+    let CouplingSample::Ready { window_commits, commits: eligible } = &raw else {
+        panic!("expected raw sample");
     };
-    assert_eq!(relations.len(), 1);
-    assert_eq!(missing.len(), 1);
-    let mut wire = serde_json::to_value(workspace_runtime::reads::ReadResult::Coupling(local))
-        .expect("serialize coupling report");
-    wire["data"]["missing"] = serde_json::json!([]);
-    let received: workspace_runtime::reads::ReadResult =
-        serde_json::from_value(wire).expect("deserialize coupling report");
-    let request = workspace_runtime::reads::ReadOperation::Coupling { paths: selected.clone() };
-    let result = received.reconciled_indexed_history(&request).expect("valid remote coupling");
-    let workspace_runtime::reads::ReadResult::Coupling(CouplingReport::Ready {
-        relations,
-        missing,
-        ..
-    }) = result
-    else {
-        panic!("expected ready coupling report");
+    assert_eq!(*window_commits, commits.len() as u32);
+    assert_eq!(eligible.len(), commits.len() - 1);
+    let eligible_count = eligible.len() as u32;
+    let request = ReadOperation::Coupling { paths: selected.clone() };
+    let wire = serde_json::to_value(ReadResult::Coupling(raw)).expect("serialize sample");
+    assert_eq!(wire["data"]["windowCommits"], serde_json::json!(commits.len()));
+    let raw_commits = wire["data"]["commits"].as_array().expect("raw commits");
+    assert_eq!(raw_commits.len(), eligible_count as usize);
+    assert!(raw_commits.iter().all(serde_json::Value::is_array));
+    let fields = ["eligibleCommits", "pathCommits", "support", "relations", "missing"];
+    let absent = fields.iter().filter(|field| wire["data"].get(**field).is_none()).count();
+    assert!(absent >= 5);
+    for field in fields {
+        assert!(wire["data"].get(field).is_none());
+        let mut poisoned = wire.clone();
+        poisoned["data"][field] = serde_json::json!(4);
+        assert!(serde_json::from_value::<ReadResult>(poisoned).is_err());
+    }
+    let received: ReadResult = serde_json::from_value(wire.clone()).expect("deserialize sample");
+    let report = received
+        .reconciled_indexed_history(&request)
+        .expect("raw sample accepted")
+        .into_coupling(&selected)
+        .expect("recomputed report");
+    assert_eq!(report, local);
+    let CouplingReport::Ready { eligible_commits, relations, missing, .. } = report else {
+        panic!("expected recomputed report");
     };
+    assert_eq!(eligible_commits, eligible_count);
     assert_eq!(relations.len(), 1);
+    assert_eq!(relations[0].support, eligible_commits);
+    assert_eq!(relations[0].path_commits, eligible_commits);
     assert_eq!(missing, relations);
 
     let both = vec![SOURCE.to_owned(), COMPANION.to_owned()];
-    let local = workspace_runtime::repository_insights::score(&commits, &both);
-    let CouplingReport::Ready { relations, missing, .. } = &local else {
-        panic!("expected ready coupling report");
-    };
-    assert_eq!(relations.len(), 2);
-    assert!(missing.is_empty());
-    let forged = relations[0].clone();
-    let mut wire = serde_json::to_value(workspace_runtime::reads::ReadResult::Coupling(local))
-        .expect("serialize coupling report");
-    wire["data"]["missing"] =
-        serde_json::to_value(vec![forged.clone()]).expect("serialize forged warning");
-    let received: workspace_runtime::reads::ReadResult =
-        serde_json::from_value(wire).expect("deserialize coupling report");
-    let workspace_runtime::reads::ReadResult::Coupling(CouplingReport::Ready {
-        relations,
-        missing,
-        ..
-    }) = &received
-    else {
-        panic!("expected ready coupling report");
-    };
-    assert_eq!(relations.len(), 2);
-    assert_eq!(missing, &vec![forged]);
-    let request = workspace_runtime::reads::ReadOperation::Coupling { paths: both };
-    let result = received.reconciled_indexed_history(&request).expect("valid remote coupling");
-    let workspace_runtime::reads::ReadResult::Coupling(CouplingReport::Ready {
-        relations,
-        missing,
-        ..
-    }) = result
-    else {
-        panic!("expected ready coupling report");
+    let request = ReadOperation::Coupling { paths: both.clone() };
+    let received: ReadResult = serde_json::from_value(wire).expect("deserialize sample");
+    let report = received
+        .reconciled_indexed_history(&request)
+        .expect("raw sample accepted")
+        .into_coupling(&both)
+        .expect("recomputed report");
+    assert_eq!(report, sample(&commits).report(&both));
+    let CouplingReport::Ready { relations, missing, .. } = report else {
+        panic!("expected recomputed report");
     };
     assert_eq!(relations.len(), 2);
     assert!(missing.is_empty());
 }
 
 #[test]
-fn remote_coupling_cannot_carry_or_infer_an_inconsistent_score() {
+fn remote_coupling_validates_raw_bounds_and_paths() {
+    use workspace_runtime::reads::{ReadOperation, ReadResult};
+    use workspace_runtime::repository_insights::{CouplingSample, sample};
+
     let selected = vec![SOURCE.to_owned()];
-    let commits = (0..3)
-        .map(|sequence| CouplingCommit {
-            oid: sequence.to_string(),
-            files: vec![SOURCE.to_owned(), COMPANION.to_owned()],
+    let request = ReadOperation::Coupling { paths: selected };
+    let commits =
+        vec![CouplingCommit { oid: "observed".to_owned(), files: vec![SOURCE.to_owned()] }];
+    assert!(!commits.is_empty());
+    let valid = sample(&commits);
+    assert!(ReadResult::Coupling(valid.clone()).validate_indexed_history(&request).is_ok());
+    let cases = [
+        CouplingSample::Ready {
+            window_commits: git_engine::COUPLING_WINDOW as u32 + 1,
+            commits: vec![vec![SOURCE.to_owned()]],
+        },
+        CouplingSample::Ready { window_commits: 0, commits: vec![vec![SOURCE.to_owned()]] },
+        CouplingSample::Ready {
+            window_commits: 1,
+            commits: vec![vec!["../outside.txt".to_owned()]],
+        },
+        CouplingSample::Ready {
+            window_commits: 1,
+            commits: vec![(0..LARGE_COMMIT_FILES).map(|index| format!("f-{index}.txt")).collect()],
+        },
+    ];
+    let rejected = cases
+        .into_iter()
+        .filter(|invalid| {
+            ReadResult::Coupling((*invalid).clone()).validate_indexed_history(&request).is_err()
+                && ReadResult::Coupling((*invalid).clone())
+                    .into_coupling(&[SOURCE.to_owned()])
+                    .is_err()
         })
-        .collect::<Vec<_>>();
-    assert!(commits.len() >= workspace_runtime::repository_insights::COUPLING_MIN_SUPPORT as usize);
-    let report = workspace_runtime::repository_insights::score(&commits, &selected);
-    let mut wire = serde_json::to_value(workspace_runtime::reads::ReadResult::Coupling(report))
-        .expect("serialize coupling report");
-    let relations = wire["data"]["relations"].as_array().expect("relations array");
-    assert_eq!(relations.len(), 1);
-    assert!(relations[0].get("score").is_none());
-    let mut with_score = wire.clone();
-    with_score["data"]["relations"][0]["score"] = serde_json::json!(0.9);
-    assert!(serde_json::from_value::<workspace_runtime::reads::ReadResult>(with_score).is_err());
-    wire["data"]["relations"][0]["pathCommits"] = serde_json::json!(100);
-    let received: workspace_runtime::reads::ReadResult =
-        serde_json::from_value(wire).expect("deserialize count-only report");
-    let request = workspace_runtime::reads::ReadOperation::Coupling { paths: selected };
-    assert!(received.reconciled_indexed_history(&request).is_err());
+        .count();
+    assert!(rejected >= 4);
+}
+
+#[test]
+fn remote_coupling_derives_selection_coverage_without_wire_fields() {
+    use workspace_runtime::reads::{ReadOperation, ReadResult};
+    use workspace_runtime::repository_insights::sample;
+
+    let selected = vec![SOURCE.to_owned(), "new.txt".to_owned()];
+    let commits =
+        vec![CouplingCommit { oid: "observed".to_owned(), files: vec![SOURCE.to_owned()] }];
+    assert!(!commits.is_empty());
+    let request = ReadOperation::Coupling { paths: selected.clone() };
+    let wire = ReadResult::Coupling(sample(&commits));
+    let report = wire
+        .reconciled_indexed_history(&request)
+        .expect("valid sample")
+        .into_coupling(&selected)
+        .expect("report");
+    let CouplingReport::Ready { observed_paths, unobserved_paths, relations, missing, .. } = report
+    else {
+        panic!("expected ready report");
+    };
+    assert_eq!(selected.len(), 2);
+    assert_eq!(observed_paths, vec![SOURCE.to_owned()]);
+    assert_eq!(unobserved_paths, vec!["new.txt".to_owned()]);
+    assert!(relations.is_empty());
+    assert!(missing.is_empty());
 }

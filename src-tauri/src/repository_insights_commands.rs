@@ -37,16 +37,17 @@ pub async fn get_repository_coupling(
         graph_pages: None,
         history_index: None,
     };
-    match run_repository_read(
+    let selected = paths.clone();
+    let result = run_repository_read(
         route(&window, &remote, &windows),
         repo_path,
         ReadOperation::Coupling { paths },
         services,
         None,
     )
-    .await
-    {
-        Ok(result) => result.into_coupling().map_err(IpcError::from),
+    .await;
+    match result.and_then(|result| result.into_coupling(&selected).map_err(IpcError::from)) {
+        Ok(report) => Ok(report),
         Err(_) => Ok(CouplingReport::Unavailable { reason: CouplingUnavailableReason::Repository }),
     }
 }

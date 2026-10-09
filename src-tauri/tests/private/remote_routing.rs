@@ -24,7 +24,7 @@ use shared_types::remote_protocol::{
     JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteIncarnationId, RemoteSessionId, RequestId,
     RpcFailure, RpcRequest, RpcTypedFailure, ServerWelcome,
 };
-use shared_types::repository_insights::{CouplingRelation, CouplingReport};
+use shared_types::repository_insights::CouplingReport;
 use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchRef, CommitNode, DeleteRemoteBranchOutcome,
     DeleteRemoteBranchRequest, DiffFile, DiffFileStatus, DiffFileSummary, DiffTarget, FetchOutcome,
@@ -36,6 +36,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize};
 use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
+use workspace_runtime::repository_insights::CouplingSample;
 
 const WAIT: Duration = Duration::from_secs(20);
 const RETRY: Duration = Duration::from_millis(25);
@@ -273,27 +274,22 @@ impl Script {
                 if paths.len() == 1
                     && paths.first().is_some_and(|path| path.as_str() == COUPLING_SOURCE) =>
             {
-                ReadResult::Coupling(CouplingReport::Ready {
+                ReadResult::Coupling(CouplingSample::Ready {
                     window_commits: COUPLING_WINDOW_COMMITS,
-                    eligible_commits: COUPLING_WINDOW_COMMITS,
-                    observed_paths: paths.clone(),
-                    unobserved_paths: Vec::new(),
-                    relations: vec![CouplingRelation {
-                        path: COUPLING_SOURCE.to_owned(),
-                        companion: COUPLING_COMPANION.to_owned(),
-                        support: COUPLING_SUPPORT,
-                        path_commits: COUPLING_WINDOW_COMMITS,
-                    }],
-                    missing: Vec::new(),
+                    commits: (0..COUPLING_WINDOW_COMMITS)
+                        .map(|index| {
+                            if index < COUPLING_SUPPORT {
+                                vec![COUPLING_SOURCE.to_owned(), COUPLING_COMPANION.to_owned()]
+                            } else {
+                                vec![COUPLING_SOURCE.to_owned()]
+                            }
+                        })
+                        .collect(),
                 })
             }
-            ReadOperation::Coupling { .. } => ReadResult::Coupling(CouplingReport::Ready {
-                window_commits: 1,
-                eligible_commits: 1,
-                observed_paths: Vec::new(),
-                unobserved_paths: Vec::new(),
-                relations: Vec::new(),
-                missing: Vec::new(),
+            ReadOperation::Coupling { .. } => ReadResult::Coupling(CouplingSample::Ready {
+                window_commits: 0,
+                commits: vec![vec![CHANGED_FILE.to_owned()]],
             }),
             ReadOperation::CommitIndexStatus { .. } => {
                 ReadResult::CommitIndexStatus(HistoryIndexStatus {
@@ -788,7 +784,7 @@ async fn registered_window_completes_the_initial_remote_open_path() {
 }
 
 #[tokio::test]
-async fn remote_coupling_rejects_ready_without_selected_path_coverage() {
+async fn remote_coupling_rejects_sample_exceeding_window_bound() {
     let harness = Harness::new(1).await;
     let operation = ReadOperation::Coupling { paths: vec![CHANGED_FILE.to_owned()] };
     let error = dispatched(harness.route(MAIN), &harness.endpoint, operation).await.unwrap_err();
@@ -797,13 +793,13 @@ async fn remote_coupling_rejects_ready_without_selected_path_coverage() {
 }
 
 #[tokio::test]
-async fn remote_coupling_rebuilds_suppressed_warning_before_ipc() {
+async fn remote_coupling_computes_warning_from_raw_sample() {
     let harness = Harness::new(1).await;
     let selected = vec![COUPLING_SOURCE.to_owned()];
     let operation = ReadOperation::Coupling { paths: selected.clone() };
     let result = dispatched(harness.route(MAIN), &harness.endpoint, operation).await.unwrap();
-    let ReadResult::Coupling(CouplingReport::Ready { observed_paths, relations, missing, .. }) =
-        result
+    let CouplingReport::Ready { observed_paths, relations, missing, .. } =
+        result.into_coupling(&selected).expect("coupling report")
     else {
         panic!("expected ready coupling report");
     };

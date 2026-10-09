@@ -32,6 +32,11 @@ LARGE_POST_BYTES = 32 * 1024
 
 
 class GuestEgressTests(unittest.TestCase):
+    def bridge_for(self, host):
+        bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+        threading.Thread(target=bridge.read_responses, daemon=True).start()
+        return bridge
+
     def test_incomplete_client_times_out_and_next_client_is_forwarded(self):
         host, remote = socket.socketpair()
         stalled, stalled_peer = socket.socketpair()
@@ -43,18 +48,20 @@ class GuestEgressTests(unittest.TestCase):
             forwarded.append(frame)
             module.write_message(
                 remote,
-                frame[:module.HEADER_BYTES] + struct.pack('>HI', HTTP_OK, 2) + b'ok',
+                frame[:module.HEADER_BYTES] + frame[66:module.HEADER_BYTES] +
+                struct.pack('>HI', HTTP_OK, 2) + b'ok',
             )
 
         with host, remote, stalled, stalled_peer, client, client_peer:
+            bridge = self.bridge_for(host)
             remote.settimeout(1)
             client_peer.settimeout(1)
             worker = threading.Thread(target=answer)
             worker.start()
             stalled_peer.sendall(struct.pack('>I', 8) + b'{')
             with mock.patch.object(module, 'CLIENT_TIMEOUT_SECONDS', SOCKET_TIMEOUT_SECONDS):
-                sequence = module.serve_client(stalled, host, IDENTITY, CAPABILITY, 0)
-                self.assertEqual(sequence, 0)
+                module.serve_client(stalled, bridge)
+                self.assertEqual(bridge.sequence, 0)
                 payload = json.dumps({
                     'account_id': ACCOUNT_ID,
                     'url': f'https://{HOST}/',
@@ -62,10 +69,10 @@ class GuestEgressTests(unittest.TestCase):
                     'body': [],
                 }).encode()
                 module.write_message(client_peer, payload)
-                sequence = module.serve_client(client, host, IDENTITY, CAPABILITY, sequence)
+                module.serve_client(client, bridge)
             worker.join(1)
             self.assertFalse(worker.is_alive())
-            self.assertEqual(sequence, 1)
+            self.assertEqual(bridge.sequence, 1)
             self.assertEqual(len(forwarded), 1)
             self.assertEqual(json.loads(forwarded[0][module.HEADER_BYTES:])['account_id'], ACCOUNT_ID)
             self.assertEqual(module.read_message(client_peer), struct.pack('>HI', HTTP_OK, 2) + b'ok')
@@ -82,17 +89,19 @@ class GuestEgressTests(unittest.TestCase):
         def answer():
             request = module.read_message(remote)
             header = request[:module.HEADER_BYTES - 8]
+            request_id = request[module.HEADER_BYTES - module.REQUEST_ID_BYTES:module.HEADER_BYTES]
             for index, chunk in enumerate(chunks, 1):
                 payload = struct.pack('>HI', HTTP_OK, len(body)) + chunk if index == 1 else chunk
-                module.write_message(remote, header + struct.pack('>Q', index) + payload)
+                module.write_message(remote, header + struct.pack('>Q', index) + request_id + payload)
 
         with host, remote, client, client_peer:
+            bridge = self.bridge_for(host)
             remote.settimeout(1)
             client_peer.settimeout(1)
             worker = threading.Thread(target=answer)
             sequences = []
             server = threading.Thread(target=lambda: sequences.append(
-                module.serve_client(client, host, IDENTITY, CAPABILITY, 0)))
+                module.serve_client(client, bridge)))
             worker.start()
             request = json.dumps({
                 'account_id': ACCOUNT_ID,
@@ -107,7 +116,7 @@ class GuestEgressTests(unittest.TestCase):
             worker.join(1)
             self.assertFalse(server.is_alive())
             self.assertFalse(worker.is_alive())
-            self.assertEqual(sequences, [1])
+            self.assertEqual(sequences, [None])
             self.assertEqual(replies[0][:module.STATUS_BYTES + module.LENGTH_BYTES],
                              struct.pack('>HI', HTTP_OK, LARGE_REPLY_BYTES))
             self.assertEqual(replies[0][module.STATUS_BYTES + module.LENGTH_BYTES:] +
@@ -122,20 +131,21 @@ class GuestEgressTests(unittest.TestCase):
         def answer():
             request = module.read_message(remote)
             header = request[:module.HEADER_BYTES - 8]
-            module.write_message(remote, header + struct.pack('>QHI', 1, HTTP_OK,
+            request_id = request[module.HEADER_BYTES - module.REQUEST_ID_BYTES:module.HEADER_BYTES]
+            module.write_message(remote, header + struct.pack('>Q', 1) + request_id + struct.pack('>HI', HTTP_OK,
                                                                 module.STREAM_LENGTH))
-            module.write_message(remote, header + struct.pack('>Q', 2) +
+            module.write_message(remote, header + struct.pack('>Q', 2) + request_id +
                                  bytes((module.STREAM_DATA,)) + first)
             if release.wait(1):
-                module.write_message(remote, header + struct.pack('>Q', 3) +
+                module.write_message(remote, header + struct.pack('>Q', 3) + request_id +
                                      bytes((module.STREAM_END,)))
 
         with host, remote, client, client_peer:
+            bridge = self.bridge_for(host)
             remote.settimeout(1)
             client_peer.settimeout(1)
             worker = threading.Thread(target=answer)
-            server = threading.Thread(target=lambda: module.serve_client(
-                client, host, IDENTITY, CAPABILITY, 0))
+            server = threading.Thread(target=lambda: module.serve_client(client, bridge))
             worker.start()
             module.write_message(client_peer, json.dumps({
                 'account_id': ACCOUNT_ID,
@@ -155,6 +165,73 @@ class GuestEgressTests(unittest.TestCase):
             self.assertFalse(server.is_alive())
             self.assertFalse(worker.is_alive())
 
+    def test_second_client_completes_while_first_stream_remains_open(self):
+        host, remote = socket.socketpair()
+        first, first_peer = socket.socketpair()
+        second, second_peer = socket.socketpair()
+        first_forwarded = threading.Event()
+        release = threading.Event()
+        event = b'data: one\n\n'
+
+        def answer():
+            first_request = module.read_message(remote)
+            first_id = first_request[66:module.HEADER_BYTES]
+            first_forwarded.set()
+            header = first_request[:66]
+            module.write_message(remote, header + struct.pack('>Q', 1) + first_id +
+                                 struct.pack('>HI', HTTP_OK, module.STREAM_LENGTH))
+            module.write_message(remote, header + struct.pack('>Q', 2) + first_id +
+                                 bytes((module.STREAM_DATA,)) + event)
+            second_request = module.read_message(remote)
+            second_id = second_request[66:module.HEADER_BYTES]
+            module.write_message(remote, header + struct.pack('>Q', 3) + second_id +
+                                 struct.pack('>HI', HTTP_OK, 2) + b'ok')
+            if release.wait(1):
+                module.write_message(remote, header + struct.pack('>Q', 4) + first_id +
+                                     bytes((module.STREAM_END,)))
+
+        with host, remote, first, first_peer, second, second_peer:
+            remote.settimeout(1)
+            first_peer.settimeout(1)
+            second_peer.settimeout(1)
+            payload = json.dumps({
+                'account_id': ACCOUNT_ID,
+                'url': f'https://{HOST}/',
+                'method': 'GET',
+                'body': [],
+            }).encode()
+            module.write_message(first_peer, payload)
+            module.write_message(second_peer, payload)
+            listener = mock.Mock()
+            calls = iter(((first, None), (second, None)))
+
+            def accept():
+                result = next(calls)
+                if result[0] is second and not first_forwarded.wait(1):
+                    raise TimeoutError('first request was not forwarded')
+                return result
+
+            listener.accept.side_effect = accept
+            worker = threading.Thread(target=answer)
+            worker.start()
+            try:
+                with self.assertRaises(StopIteration):
+                    module.serve_local_clients(listener, module.EgressBridge(host, IDENTITY,
+                                                                              CAPABILITY))
+                self.assertEqual(module.read_message(first_peer),
+                                 struct.pack('>HI', HTTP_OK, module.STREAM_LENGTH))
+                self.assertEqual(module.read_message(first_peer),
+                                 bytes((module.STREAM_DATA,)) + event)
+                self.assertEqual(module.read_message(second_peer),
+                                 struct.pack('>HI', HTTP_OK, 2) + b'ok')
+                self.assertFalse(release.is_set())
+                release.set()
+                self.assertEqual(module.read_message(first_peer), bytes((module.STREAM_END,)))
+            finally:
+                release.set()
+                worker.join(1)
+            self.assertFalse(worker.is_alive())
+
     def test_disconnected_stream_client_does_not_end_vsock_service(self):
         host, remote = socket.socketpair()
         client, client_peer = socket.socketpair()
@@ -162,14 +239,16 @@ class GuestEgressTests(unittest.TestCase):
         def answer():
             request = module.read_message(remote)
             header = request[:module.HEADER_BYTES - 8]
-            module.write_message(remote, header + struct.pack('>QHI', 1, HTTP_OK,
+            request_id = request[module.HEADER_BYTES - module.REQUEST_ID_BYTES:module.HEADER_BYTES]
+            module.write_message(remote, header + struct.pack('>Q', 1) + request_id + struct.pack('>HI', HTTP_OK,
                                                                 module.STREAM_LENGTH))
-            module.write_message(remote, header + struct.pack('>Q', 2) +
+            module.write_message(remote, header + struct.pack('>Q', 2) + request_id +
                                  bytes((module.STREAM_DATA,)) + b'data: one\n\n')
-            module.write_message(remote, header + struct.pack('>Q', 3) +
+            module.write_message(remote, header + struct.pack('>Q', 3) + request_id +
                                  bytes((module.STREAM_END,)))
 
         with host, remote, client, client_peer:
+            bridge = self.bridge_for(host)
             remote.settimeout(1)
             worker = threading.Thread(target=answer)
             worker.start()
@@ -180,7 +259,8 @@ class GuestEgressTests(unittest.TestCase):
                 'body': [],
             }).encode())
             client_peer.close()
-            self.assertEqual(module.serve_client(client, host, IDENTITY, CAPABILITY, 0), 1)
+            module.serve_client(client, bridge)
+            self.assertEqual(bridge.sequence, 1)
             worker.join(1)
             self.assertFalse(worker.is_alive())
 

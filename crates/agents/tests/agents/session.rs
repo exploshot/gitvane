@@ -1924,19 +1924,22 @@ impl SessionGateway for StreamingGateway {
         _session: MicroVmSessionId,
         _nonce: [u8; HOST_NONCE_BYTES],
         _revision: u64,
-        _request: GatewayEgressRequest,
+        request: GatewayEgressRequest,
     ) -> GatewayFuture<'_> {
         Box::pin(async move {
-            let stream = self.stream.lock().expect("stream lock").take().expect("stream receiver");
+            let body = if request.url == "https://allowed.example.test/" {
+                GatewayEgressBody::Complete(b"ok".to_vec())
+            } else {
+                let stream =
+                    self.stream.lock().expect("stream lock").take().expect("stream receiver");
+                GatewayEgressBody::Streaming(stream)
+            };
             Ok(GatewayEgressOutcome {
                 decisions: vec![GatewayEgressDecision {
                     host: EgressHost::try_from("allowed.example.test".to_owned())?,
                     verdict: GatewayEgressVerdict::Allowed,
                 }],
-                response: Ok(GatewayEgressResponse {
-                    status: 200,
-                    body: GatewayEgressBody::Streaming(stream),
-                }),
+                response: Ok(GatewayEgressResponse { status: 200, body }),
             })
         })
     }
@@ -3907,15 +3910,16 @@ async fn host_egress_response_is_chunked_into_ordered_guest_frames() {
     assert!(frames.len() >= 3);
     assert!(frames.windows(2).all(|pair| pair[0].0 < pair[1].0));
     let first = &frames[0].1;
-    assert!(first.len() >= 6);
-    assert_eq!(u16::from_be_bytes([first[0], first[1]]), 200);
+    assert!(first.len() >= 14);
+    assert!(frames.iter().all(|(_, payload)| payload[..8] == 1_u64.to_be_bytes()));
+    assert_eq!(u16::from_be_bytes([first[8], first[9]]), 200);
     assert_eq!(
-        u32::from_be_bytes([first[2], first[3], first[4], first[5]]) as usize,
+        u32::from_be_bytes([first[10], first[11], first[12], first[13]]) as usize,
         LARGE_EGRESS_BYTES
     );
-    let mut body = first[6..].to_vec();
+    let mut body = first[14..].to_vec();
     for (_, chunk) in &frames[1..] {
-        body.extend_from_slice(chunk);
+        body.extend_from_slice(&chunk[8..]);
     }
     assert_eq!(body.len(), LARGE_EGRESS_BYTES);
     assert!(body.iter().all(|byte| *byte == b'X'));
@@ -3968,10 +3972,12 @@ async fn host_egress_sends_first_stream_frame_before_completion() {
     .await
     .expect("first stream frame deadline");
     assert_eq!(first_frames.len(), 2);
-    assert_eq!(first_frames[0].1[..2], 200_u16.to_be_bytes());
-    assert_eq!(first_frames[0].1[2..], STREAM_LENGTH.to_be_bytes());
-    assert_eq!(first_frames[1].1[0], STREAM_DATA);
-    assert_eq!(&first_frames[1].1[1..], FIRST_EVENT);
+    assert_eq!(first_frames[0].1[..8], 1_u64.to_be_bytes());
+    assert_eq!(first_frames[0].1[8..10], 200_u16.to_be_bytes());
+    assert_eq!(first_frames[0].1[10..], STREAM_LENGTH.to_be_bytes());
+    assert_eq!(first_frames[1].1[..8], 1_u64.to_be_bytes());
+    assert_eq!(first_frames[1].1[8], STREAM_DATA);
+    assert_eq!(&first_frames[1].1[9..], FIRST_EVENT);
     sender.send(Ok(None)).await.expect("completion");
     let frames = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
@@ -3985,7 +3991,92 @@ async fn host_egress_sends_first_stream_frame_before_completion() {
     .await
     .expect("completion frame deadline");
     assert_eq!(frames.len(), 3);
-    assert_eq!(frames[2].1, vec![STREAM_END]);
+    assert_eq!(frames[2].1, [&1_u64.to_be_bytes()[..], &[STREAM_END]].concat());
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn host_egress_completes_second_request_while_first_stream_is_open() {
+    const FIRST_EVENT: &[u8] = b"data: one\n\n";
+    let payloads = [LARGE_EGRESS_URL, "https://allowed.example.test/"]
+        .into_iter()
+        .map(|url| {
+            serde_json::to_vec(&serde_json::json!({
+                "capability": b"stream capability",
+                "account_id": "101",
+                "url": url,
+                "method": "GET",
+                "body": [],
+            }))
+            .expect("request")
+        })
+        .collect();
+    let mut fixture =
+        Fixture::new_with_egress_payloads(None, 0, OUTPUT_BYTES, Vec::new(), payloads);
+    let (sender, receiver) = mpsc::channel(1);
+    fixture.gateway_service = Arc::new(StreamingGateway { stream: Mutex::new(Some(receiver)) });
+    fixture.services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    sender.send(Ok(Some(FIRST_EVENT.to_vec()))).await.expect("first event");
+    let frames = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let frames = replies.lock().expect("replies").clone();
+            let first = frames
+                .iter()
+                .filter(|(_, payload)| payload.starts_with(&1_u64.to_be_bytes()))
+                .count();
+            let second = frames
+                .iter()
+                .filter(|(_, payload)| payload.starts_with(&2_u64.to_be_bytes()))
+                .count();
+            if first >= 2 && second >= 1 {
+                break frames;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("second response deadline");
+    assert!(frames.len() >= 3);
+    let first: Vec<_> =
+        frames.iter().filter(|(_, payload)| payload.starts_with(&1_u64.to_be_bytes())).collect();
+    let second: Vec<_> =
+        frames.iter().filter(|(_, payload)| payload.starts_with(&2_u64.to_be_bytes())).collect();
+    assert_eq!(first.len(), 2);
+    assert_eq!(second.len(), 1);
+    assert_eq!(
+        &first[0].1[8..],
+        &[&200_u16.to_be_bytes()[..], &u32::MAX.to_be_bytes()[..]].concat()
+    );
+    assert_eq!(&first[1].1[8..], &[&[1_u8][..], FIRST_EVENT].concat());
+    assert_eq!(
+        &second[0].1[8..],
+        &[&200_u16.to_be_bytes()[..], &2_u32.to_be_bytes()[..], b"ok"].concat()
+    );
+    sender.send(Ok(None)).await.expect("completion");
+    let completed = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let frames = replies.lock().expect("replies").clone();
+            if frames
+                .iter()
+                .any(|(_, payload)| payload == &[&1_u64.to_be_bytes()[..], &[0_u8]].concat())
+            {
+                break frames;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("first completion deadline");
+    assert!(completed.len() >= 4);
     session.stop(STOP_GRACE).await.expect("stop");
 }
 

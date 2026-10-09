@@ -77,7 +77,7 @@ const GUEST_MCP_REVOKED_REPLY: &[u8] = b"mcp-revoked:";
 const GUEST_MCP_RESIDUE: &str = "guest-mcp";
 const WORKTREE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const EGRESS_REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
-const MAX_PENDING_EGRESS_REQUESTS: usize = 1;
+const MAX_PENDING_EGRESS_REQUESTS: usize = 8;
 const CONTROL_EXIT: &[u8] = b"exit";
 const CONTROL_CAPABILITY: &[u8] = b"capability:";
 const CONTROL_HELLO: &[u8] = b"hello";
@@ -91,9 +91,11 @@ const PROFILE_SEQUENCE: u64 = OUTPUT_SEQUENCE_START + OUTPUT_SEQUENCE_STEP;
 const PROFILE_RESIDUE: &str = "oauth-profile";
 const EGRESS_STATUS_BYTES: usize = 2;
 const EGRESS_LENGTH_BYTES: usize = 4;
+const EGRESS_REQUEST_ID_BYTES: usize = std::mem::size_of::<u64>();
 const EGRESS_RESPONSE_HEADER_BYTES: usize = EGRESS_STATUS_BYTES + EGRESS_LENGTH_BYTES;
-const EGRESS_RESPONSE_CHUNK_BYTES: usize =
-    shared_types::microvm::MAX_SESSION_EVENT_BYTES - EGRESS_RESPONSE_HEADER_BYTES;
+const EGRESS_RESPONSE_CHUNK_BYTES: usize = shared_types::microvm::MAX_SESSION_EVENT_BYTES
+    - EGRESS_REQUEST_ID_BYTES
+    - EGRESS_RESPONSE_HEADER_BYTES;
 const EGRESS_DENIED_STATUS: u16 = 403;
 const EGRESS_STREAM_LENGTH: u32 = u32::MAX;
 const EGRESS_STREAM_DATA: u8 = 1;
@@ -1163,6 +1165,7 @@ struct SessionInner {
     stopping: AtomicBool,
     terminal_event: AtomicBool,
     event_lock: Mutex<()>,
+    egress_send_lock: Mutex<()>,
     exit: Mutex<Option<GuestExit>>,
     report: Mutex<Option<TeardownReport>>,
     stop_lock: tokio::sync::Mutex<()>,
@@ -1627,6 +1630,7 @@ impl MicroVmSession {
             stopping: AtomicBool::new(false),
             terminal_event: AtomicBool::new(false),
             event_lock: Mutex::new(()),
+            egress_send_lock: Mutex::new(()),
             exit: Mutex::new(None),
             report: Mutex::new(None),
             stop_lock: tokio::sync::Mutex::new(()),
@@ -2111,6 +2115,7 @@ async fn monitor(inner: Arc<SessionInner>) {
 }
 
 async fn accept_egress(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<()> {
+    let request_id = frame.sequence();
     let outcome = match serde_json::from_slice::<GatewayEgressRequest>(frame.payload()) {
         Ok(request) => tokio::time::timeout(
             EGRESS_REQUEST_TIMEOUT,
@@ -2149,14 +2154,19 @@ async fn accept_egress(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<(
                     refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol)
                 })?;
                 let mut chunks = body.chunks(EGRESS_RESPONSE_CHUNK_BYTES);
-                let mut first =
-                    Vec::with_capacity(EGRESS_RESPONSE_HEADER_BYTES + EGRESS_RESPONSE_CHUNK_BYTES);
+                let mut first = Vec::with_capacity(
+                    EGRESS_REQUEST_ID_BYTES
+                        + EGRESS_RESPONSE_HEADER_BYTES
+                        + EGRESS_RESPONSE_CHUNK_BYTES,
+                );
+                first.extend_from_slice(&request_id.to_be_bytes());
                 first.extend_from_slice(&status.to_be_bytes());
                 first.extend_from_slice(&length.to_be_bytes());
                 if let Some(chunk) = chunks.next() {
                     first.extend_from_slice(chunk);
                 }
                 let send = |payload| {
+                    let _guard = lock(&request_inner.egress_send_lock, &id)?;
                     transport.send(GuestFrame::new(
                         GuestChannel::Egress,
                         id.clone(),
@@ -2168,7 +2178,10 @@ async fn accept_egress(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<(
                 };
                 send(first)?;
                 for chunk in chunks {
-                    send(chunk.to_vec())?;
+                    let mut addressed = Vec::with_capacity(EGRESS_REQUEST_ID_BYTES + chunk.len());
+                    addressed.extend_from_slice(&request_id.to_be_bytes());
+                    addressed.extend_from_slice(chunk);
+                    send(addressed)?;
                 }
                 Ok(())
             })
@@ -2179,7 +2192,7 @@ async fn accept_egress(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<(
             let mut first = Vec::with_capacity(EGRESS_RESPONSE_HEADER_BYTES);
             first.extend_from_slice(&status.to_be_bytes());
             first.extend_from_slice(&EGRESS_STREAM_LENGTH.to_be_bytes());
-            send_egress_stream_frame(inner, first).await?;
+            send_egress_stream_frame(inner, request_id, first).await?;
             let mut total = 0_usize;
             let mut stopped = inner.stopped_tx.subscribe();
             loop {
@@ -2200,7 +2213,12 @@ async fn accept_egress(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<(
                         total = match total.checked_add(chunk.len()) {
                             Some(length) if length <= MAX_EGRESS_STREAM_BYTES => length,
                             _ => {
-                                send_egress_stream_frame(inner, vec![EGRESS_STREAM_FAILED]).await?;
+                                send_egress_stream_frame(
+                                    inner,
+                                    request_id,
+                                    vec![EGRESS_STREAM_FAILED],
+                                )
+                                .await?;
                                 break;
                             }
                         };
@@ -2208,15 +2226,17 @@ async fn accept_egress(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<(
                             let mut payload = Vec::with_capacity(part.len() + 1);
                             payload.push(EGRESS_STREAM_DATA);
                             payload.extend_from_slice(part);
-                            send_egress_stream_frame(inner, payload).await?;
+                            send_egress_stream_frame(inner, request_id, payload).await?;
                         }
                     }
                     Some(Ok(None)) => {
-                        send_egress_stream_frame(inner, vec![EGRESS_STREAM_END]).await?;
+                        send_egress_stream_frame(inner, request_id, vec![EGRESS_STREAM_END])
+                            .await?;
                         break;
                     }
                     Some(Ok(Some(_))) | Some(Err(_)) | None => {
-                        send_egress_stream_frame(inner, vec![EGRESS_STREAM_FAILED]).await?;
+                        send_egress_stream_frame(inner, request_id, vec![EGRESS_STREAM_FAILED])
+                            .await?;
                         break;
                     }
                 }
@@ -2226,19 +2246,26 @@ async fn accept_egress(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<(
     }
 }
 
-async fn send_egress_stream_frame(inner: &Arc<SessionInner>, payload: Vec<u8>) -> Result<()> {
+async fn send_egress_stream_frame(
+    inner: &Arc<SessionInner>,
+    request_id: u64,
+    payload: Vec<u8>,
+) -> Result<()> {
     let transport = Arc::clone(&inner.services.transport);
     let id = inner.description.session_id.clone();
-    let nonce = inner.nonce;
-    let sequence = inner.next_sequence()?;
+    let request_inner = Arc::clone(inner);
+    let mut addressed = Vec::with_capacity(EGRESS_REQUEST_ID_BYTES + payload.len());
+    addressed.extend_from_slice(&request_id.to_be_bytes());
+    addressed.extend_from_slice(&payload);
     let failed_id = id.clone();
     tokio::task::spawn_blocking(move || {
+        let _guard = lock(&request_inner.egress_send_lock, &id)?;
         transport.send(GuestFrame::new(
             GuestChannel::Egress,
             id,
-            nonce,
-            sequence,
-            payload,
+            request_inner.nonce,
+            request_inner.next_sequence()?,
+            addressed,
             FrameLimits::default(),
         )?)
     })

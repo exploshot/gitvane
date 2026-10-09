@@ -11,6 +11,7 @@ use dispatch::{
     GitOperationKind, run_git_operation, run_repository_mutation, run_repository_operation,
     run_repository_read, run_repository_read_in_lane, run_repository_transport,
 };
+use shared_types::repository_insights::{ActivityQuery, RepositoryActivity};
 use shared_types::{
     AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest,
     BranchRef, BranchRenameRequest, BranchUpstreamRequest, CheckoutOutcome, CheckoutRequest,
@@ -2300,6 +2301,33 @@ pub async fn get_commit_index_progress(
         GitOperationKind::IndexedRead,
         move |admission| service.progress(&admission, &snapshot),
     )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_repository_activity(
+    repo_path: String,
+    snapshot: String,
+    query: ActivityQuery,
+    history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<RepositoryActivity, IpcError> {
+    workspace_runtime::repository_insights::validate_query(&query)?;
+    if remote_routing::is_remote(&repo_path)? {
+        let operation = ReadOperation::RepositoryActivity { snapshot, query };
+        let target = route(&window, &remote, &windows);
+        return remote_routing::read(target, &repo_path, operation)
+            .await?
+            .into_repository_activity()
+            .map_err(IpcError::from);
+    }
+    let service = Arc::clone(history.inner());
+    dispatch::run_history_query(repo_path, GitOperationKind::IndexedRead, move |admission| {
+        service.activity(&admission, &snapshot, &query)
+    })
     .await
 }
 

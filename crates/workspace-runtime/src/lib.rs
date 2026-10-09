@@ -51,6 +51,7 @@ pub mod review_progress;
 
 pub mod history_index;
 pub mod hunk_id;
+pub mod repository_insights;
 
 #[cfg(unix)]
 pub mod clone_operation;

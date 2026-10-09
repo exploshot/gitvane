@@ -1,6 +1,12 @@
 use super::{ReadOperation, ReadResult};
 use shared_errors::{Error, Result};
 use shared_types::HistoryIndexStatus;
+use shared_types::repository_insights::RepositoryActivity;
+
+const ACTIVITY_DAYS_PER_WEEK: usize = 7;
+const ACTIVITY_HOURS_PER_DAY: usize = 24;
+const ACTIVITY_LARGEST_LIMIT: usize = 20;
+const ACTIVITY_SECONDS_PER_DAY: i64 = 86_400;
 
 const SNAPSHOT_BYTES: usize = 1024;
 const RANGE_COUNT: u32 = 5000;
@@ -55,6 +61,9 @@ impl ReadOperation {
                         .is_none_or(|value| crate::graph_layout::valid_pinned_sha(value))
             }
             Self::CommitPosition { snapshot: value, sha: oid } => snapshot(value) && sha(oid),
+            Self::RepositoryActivity { snapshot: value, query } => {
+                snapshot(value) && crate::repository_insights::validate_query(query).is_ok()
+            }
             Self::ResolveMergeBase { base_sha, head_sha } => sha(base_sha) && sha(head_sha),
             Self::Remotes { .. }
             | Self::ResolveRepositoryProviderLink { .. }
@@ -163,6 +172,72 @@ impl ReadResult {
                     )
             }
             (Self::CommitPosition(_), ReadOperation::CommitPosition { .. }) => true,
+            (
+                Self::RepositoryActivity(RepositoryActivity::Ready {
+                    snapshot: actual,
+                    indexed_count,
+                    calendar,
+                    punch_card,
+                    volume,
+                    largest,
+                    matches,
+                    ..
+                }),
+                ReadOperation::RepositoryActivity { snapshot: requested, query },
+            ) => {
+                actual == requested
+                    && calendar.len() as i64 <= query.through_day - query.from_day + 1
+                    && calendar.windows(2).all(|pair| pair[0].day < pair[1].day)
+                    && calendar.iter().all(|day| {
+                        day.day >= query.from_day && day.day <= query.through_day && day.commits > 0
+                    })
+                    && punch_card.len() == ACTIVITY_DAYS_PER_WEEK * ACTIVITY_HOURS_PER_DAY
+                    && punch_card.iter().all(|cell| {
+                        usize::from(cell.weekday) < ACTIVITY_DAYS_PER_WEEK
+                            && usize::from(cell.hour) < ACTIVITY_HOURS_PER_DAY
+                    })
+                    && punch_card
+                        .iter()
+                        .map(|cell| (cell.weekday, cell.hour))
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        == punch_card.len()
+                    && volume.len() <= calendar.len()
+                    && volume.windows(2).all(|pair| pair[0].start_day < pair[1].start_day)
+                    && largest.len() <= ACTIVITY_LARGEST_LIMIT
+                    && largest.iter().all(|commit| {
+                        sha(&commit.sha)
+                            && commit.timestamp.div_euclid(ACTIVITY_SECONDS_PER_DAY)
+                                >= query.from_day
+                            && commit.timestamp.div_euclid(ACTIVITY_SECONDS_PER_DAY)
+                                <= query.through_day
+                    })
+                    && matches.as_ref().is_none_or(|selection| {
+                        query.selection.as_ref().is_some_and(|request| {
+                            selection.commits.len() <= request.limit as usize
+                                && selection.commits.iter().all(|commit| {
+                                    sha(&commit.sha)
+                                        && commit.timestamp.div_euclid(ACTIVITY_SECONDS_PER_DAY)
+                                            >= request.from_day
+                                        && commit.timestamp.div_euclid(ACTIVITY_SECONDS_PER_DAY)
+                                            <= request.through_day
+                                })
+                        })
+                    })
+                    && query.selection.is_some() == matches.is_some()
+                    && calendar
+                        .iter()
+                        .try_fold(0_u64, |total, day| total.checked_add(day.commits))
+                        .is_some_and(|total| total <= *indexed_count)
+            }
+            (
+                Self::RepositoryActivity(RepositoryActivity::Building),
+                ReadOperation::RepositoryActivity { .. },
+            ) => true,
+            (
+                Self::RepositoryActivity(RepositoryActivity::Unavailable { .. }),
+                ReadOperation::RepositoryActivity { .. },
+            ) => true,
             (Self::ResolveRevision(oid), ReadOperation::ResolveRevision { .. }) => sha(oid),
             (Self::ResolveMergeBase(oid), ReadOperation::ResolveMergeBase { .. }) => sha(oid),
             (

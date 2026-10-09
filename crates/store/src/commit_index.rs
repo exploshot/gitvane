@@ -1518,6 +1518,7 @@ where
             .remove((victim.as_slice(), ""))
             .map_err(failure)?;
         write.open_table(BYTES).map_err(failure)?.remove(victim.as_slice()).map_err(failure)?;
+        crate::repository_activity::evict_repository_activity(&write, &victim)?;
     }
     write.commit().map_err(failure)?;
     Ok(true)

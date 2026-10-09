@@ -41,6 +41,149 @@ fn node(index: usize) -> CommitNode {
 }
 
 #[test]
+fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
+    use shared_types::repository_insights::{ActivityCommit, ActivitySelection};
+
+    const DAY: i64 = 86_400;
+    let db = store::open_in_memory().expect("cache store");
+    let commits = [
+        ActivityCommit {
+            sha: format!("{:040x}", 1),
+            summary: "one".into(),
+            timestamp: DAY + 3_600,
+            additions: 4,
+            deletions: 2,
+        },
+        ActivityCommit {
+            sha: format!("{:040x}", 2),
+            summary: "two".into(),
+            timestamp: DAY + 7_200,
+            additions: 9,
+            deletions: 1,
+        },
+    ];
+    assert_eq!(commits.len(), 2);
+    assert_eq!(
+        store::begin_repository_activity(&db, "repo", "first", 0).expect("begin"),
+        (0, false)
+    );
+    assert_eq!(
+        store::append_repository_activity(&db, "repo", "first", 0, 1, &commits[..1])
+            .expect("first append"),
+        1
+    );
+    assert_eq!(
+        store::append_repository_activity(&db, "repo", "first", 1, 1, &commits[1..])
+            .expect("second append"),
+        2
+    );
+    assert!(store::append_repository_activity(&db, "repo", "first", 1, 1, &commits[1..]).is_err());
+    let members =
+        commits.iter().map(|commit| commit.sha.clone()).collect::<std::collections::HashSet<_>>();
+    assert_eq!(members.len(), commits.len());
+    store::finish_repository_activity(&db, "repo", "first", 2, &members).expect("complete");
+    assert_eq!(
+        store::begin_repository_activity(&db, "repo", "first", 2).expect("resume"),
+        (2, true)
+    );
+    let (coverage, days) = store::get_repository_activity_days(&db, "repo", "first", 1, 1)
+        .expect("read")
+        .expect("cache");
+    assert_eq!(coverage, 2);
+    assert_eq!(days.len(), 1);
+    assert_eq!(days[0].commits, 2);
+    assert_eq!(days[0].hours[1], 1);
+    assert_eq!(days[0].hours[2], 1);
+    assert_eq!(days[0].additions, 13);
+    assert_eq!(days[0].deletions, 3);
+    assert_eq!(days[0].largest.len(), 2);
+    assert_eq!(days[0].largest[0].sha, commits[1].sha);
+    let selection = ActivitySelection {
+        from_day: 1,
+        through_day: 1,
+        weekday: None,
+        hour: Some(2),
+        offset: 0,
+        limit: 1,
+    };
+    let matches = store::get_repository_activity_commits(&db, "repo", "first", &selection)
+        .expect("selection")
+        .expect("cache");
+    assert_eq!(matches.commits.len(), 1);
+    assert_eq!(matches.commits[0].sha, commits[1].sha);
+    assert!(!matches.has_more);
+    assert_eq!(
+        store::begin_repository_activity(&db, "repo", "second", 0).expect("replace"),
+        (0, false)
+    );
+    assert!(
+        store::get_repository_activity_days(&db, "repo", "first", 1, 1)
+            .expect("old read")
+            .is_none()
+    );
+    assert!(
+        store::get_repository_activity_days(&db, "repo", "second", 1, 1)
+            .expect("building read")
+            .is_none()
+    );
+    assert_eq!(
+        store::append_repository_activity(&db, "repo", "second", 0, 1, &[])
+            .expect("reuse old commit"),
+        1
+    );
+    let retained = std::collections::HashSet::from([commits[1].sha.clone()]);
+    assert_eq!(retained.len(), 1);
+    store::finish_repository_activity(&db, "repo", "second", 1, &retained)
+        .expect("reconcile rewrite");
+    let (_, rebuilt) = store::get_repository_activity_days(&db, "repo", "second", 1, 1)
+        .expect("new read")
+        .expect("new cache");
+    assert_eq!(rebuilt.len(), 1);
+    assert_eq!(rebuilt[0].commits, 1);
+    assert_eq!(rebuilt[0].largest[0].sha, commits[1].sha);
+    let cleared = store::get_repository_activity_commits(&db, "repo", "second", &selection)
+        .expect("cleared selection")
+        .expect("new cache");
+    assert_eq!(cleared.commits.len(), 1);
+    let third = ActivityCommit {
+        sha: format!("{:040x}", 3),
+        summary: "third".into(),
+        timestamp: 2 * DAY + 10_800,
+        additions: 5,
+        deletions: 0,
+    };
+    assert_eq!(
+        store::begin_repository_activity(&db, "repo", "third", 0).expect("advance"),
+        (0, false)
+    );
+    let mut old_node = node(2);
+    old_node.committer.timestamp = commits[1].timestamp;
+    let mut new_node = node(3);
+    new_node.committer.timestamp = third.timestamp;
+    let nodes = [old_node, new_node];
+    assert_eq!(nodes.len(), 2);
+    let missing =
+        store::missing_repository_activity(&db, "repo", "third", &nodes).expect("missing");
+    assert_eq!(missing.len(), nodes.len());
+    assert_eq!(missing, [false, true]);
+    assert_eq!(
+        store::append_repository_activity(&db, "repo", "third", 0, nodes.len(), &[third.clone()])
+            .expect("incremental append"),
+        2
+    );
+    let members = std::collections::HashSet::from([commits[1].sha.clone(), third.sha.clone()]);
+    assert_eq!(members.len(), 2);
+    store::finish_repository_activity(&db, "repo", "third", 2, &members)
+        .expect("incremental completion");
+    let (coverage, advanced) = store::get_repository_activity_days(&db, "repo", "third", 1, 2)
+        .expect("advanced read")
+        .expect("advanced cache");
+    assert_eq!(coverage, 2);
+    assert_eq!(advanced.len(), 2);
+    assert_eq!(advanced[0].commits + advanced[1].commits, 2);
+}
+
+#[test]
 fn pending_pinned_ranges_and_pin_eviction_preserve_the_current_layout() {
     use redb::{ReadableTableMetadata, TableDefinition};
     use sha2::Digest;
@@ -304,9 +447,25 @@ fn digest_and_cache_capacity_are_bounded_without_changing_durable_schema() {
     let directory = tempfile::tempdir().expect("directory");
     let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
     for index in 0..store::COMMIT_INDEX_MAX_NAMESPACES {
-        begin_commit_index(&db, &format!("repo-{index}"), "s").expect("bounded namespace");
-        append_indexed_commits(&db, &format!("repo-{index}"), "s", 0, &[node(index as usize)])
+        let repo = format!("repo-{index}");
+        let commit = node(index as usize);
+        begin_commit_index(&db, &repo, "s").expect("bounded namespace");
+        append_indexed_commits(&db, &repo, "s", 0, &[commit.clone()])
             .expect("incomplete population");
+        let activity = shared_types::repository_insights::ActivityCommit {
+            sha: commit.sha.clone(),
+            summary: commit.summary.clone(),
+            timestamp: commit.committer.timestamp,
+            additions: 1,
+            deletions: 0,
+        };
+        store::begin_repository_activity(&db, &repo, "s", 0).expect("activity begin");
+        store::append_repository_activity(&db, &repo, "s", 0, 1, &[activity])
+            .expect("activity append");
+        let membership = std::collections::HashSet::from([commit.sha]);
+        assert_eq!(membership.len(), 1);
+        store::finish_repository_activity(&db, &repo, "s", 1, &membership)
+            .expect("activity complete");
     }
     begin_commit_index(&db, "overflow", "s").expect("incomplete namespace evicted");
     let mut evicted = Vec::new();
@@ -317,6 +476,23 @@ fn digest_and_cache_capacity_are_bounded_without_changing_durable_schema() {
         }
     }
     assert_eq!(evicted.len(), 1);
+    assert!(
+        store::get_repository_activity_days(&db, &evicted[0], "s", 0, 0)
+            .expect("evicted activity")
+            .is_none()
+    );
+    let survivors = (0..store::COMMIT_INDEX_MAX_NAMESPACES)
+        .map(|index| format!("repo-{index}"))
+        .filter(|repo| !evicted.contains(repo))
+        .collect::<Vec<_>>();
+    assert_eq!(survivors.len() as u64, store::COMMIT_INDEX_MAX_NAMESPACES - 1);
+    for repo in survivors {
+        assert!(
+            store::get_repository_activity_days(&db, &repo, "s", 0, 0)
+                .expect("retained activity")
+                .is_some()
+        );
+    }
     assert!(append_indexed_commits(&db, &evicted[0], "s", 1, &[node(1)]).is_err());
     assert!(finish_commit_index(&db, &evicted[0], "s").is_err());
     append_indexed_commits(&db, "overflow", "s", 0, &[node(2)]).expect("new namespace usable");

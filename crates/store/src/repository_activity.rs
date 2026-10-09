@@ -1,0 +1,572 @@
+use std::collections::{BTreeMap, HashSet};
+
+use bincode::Options;
+use redb::{Database, ReadableTable, WriteTransaction};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use shared_errors::Error;
+use shared_types::CommitNode;
+use shared_types::repository_insights::{ActivityCommit, ActivityMatches, ActivitySelection};
+
+use crate::schema::{
+    REPOSITORY_ACTIVITY_COMMITS as COMMITS, REPOSITORY_ACTIVITY_DAYS as DAYS,
+    REPOSITORY_ACTIVITY_META as META,
+};
+
+const OPERATION: &str = "repository_activity";
+const SUBJECT: &str = "repository_activity_v1";
+const MAX_META_BYTES: u64 = 4096;
+const MAX_DAY_BYTES: u64 = 65536;
+const MAX_COMMIT_BYTES: u64 = 4096;
+const MAX_SNAPSHOT_BYTES: usize = 1024;
+const MAX_REPOSITORY_BYTES: usize = 16384;
+const MAX_BATCH: usize = 10000;
+const LARGEST_PER_DAY: usize = 20;
+const SUMMARY_CHARS: usize = 160;
+const HOURS_PER_DAY: usize = 24;
+const SECONDS_PER_HOUR: i64 = 3600;
+const SECONDS_PER_DAY: i64 = 86400;
+const DAY_KEY_BIAS: u64 = 1_u64 << 63;
+const WEEKDAY_EPOCH_OFFSET: i64 = 3;
+const DAYS_PER_WEEK: i64 = 7;
+const MAX_SELECTION_LIMIT: u32 = 200;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ActivityMeta {
+    snapshot: String,
+    indexed_count: u64,
+    cached_count: u64,
+    ready: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActivityCachedDay {
+    pub day: i64,
+    pub commits: u64,
+    pub additions: u64,
+    pub deletions: u64,
+    pub hours: [u64; HOURS_PER_DAY],
+    pub largest: Vec<ActivityCommit>,
+}
+
+fn failure(error: impl std::fmt::Display) -> Error {
+    crate::error::store_err(OPERATION, SUBJECT)(error)
+}
+
+fn key(repository: &str) -> Result<[u8; 32], Error> {
+    if repository.is_empty() || repository.len() > MAX_REPOSITORY_BYTES {
+        return Err(failure("invalid repository identity length"));
+    }
+    Ok(Sha256::digest(repository.as_bytes()).into())
+}
+
+fn validate_snapshot(snapshot: &str) -> Result<(), Error> {
+    if snapshot.is_empty() || snapshot.len() > MAX_SNAPSHOT_BYTES {
+        return Err(failure("invalid activity snapshot length"));
+    }
+    Ok(())
+}
+
+fn encode<T: Serialize>(value: &T, limit: u64) -> Result<Vec<u8>, Error> {
+    bincode::DefaultOptions::new()
+        .with_fixint_encoding()
+        .with_limit(limit)
+        .serialize(value)
+        .map_err(failure)
+}
+
+fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8], limit: u64) -> Result<T, Error> {
+    if bytes.len() as u64 > limit {
+        return Err(failure("activity cache record exceeds decode budget"));
+    }
+    bincode::DefaultOptions::new()
+        .with_fixint_encoding()
+        .with_limit(limit)
+        .reject_trailing_bytes()
+        .deserialize(bytes)
+        .map_err(failure)
+}
+
+fn day_key(day: i64) -> u64 {
+    (day as u64) ^ DAY_KEY_BIAS
+}
+
+fn commit_key(timestamp: i64, sha: &str) -> Vec<u8> {
+    let mut value = Vec::with_capacity(std::mem::size_of::<u64>() + sha.len());
+    value.extend_from_slice(&day_key(timestamp.div_euclid(SECONDS_PER_DAY)).to_be_bytes());
+    value.extend_from_slice(sha.as_bytes());
+    value
+}
+
+fn clear_activity(write: &WriteTransaction, repository_key: &[u8; 32]) -> Result<(), Error> {
+    let mut days = write.open_table(DAYS).map_err(failure)?;
+    let existing = days
+        .range((repository_key.as_slice(), 0)..=(repository_key.as_slice(), u64::MAX))
+        .map_err(failure)?
+        .map(|record| record.map(|(key, _)| key.value().1).map_err(failure))
+        .collect::<Result<Vec<_>, _>>()?;
+    for day in existing {
+        days.remove((repository_key.as_slice(), day)).map_err(failure)?;
+    }
+    let mut commits = write.open_table(COMMITS).map_err(failure)?;
+    let first = [0_u8; std::mem::size_of::<u64>()];
+    let last = [u8::MAX; std::mem::size_of::<u64>() + 1];
+    let existing = commits
+        .range(
+            (repository_key.as_slice(), first.as_slice())
+                ..=(repository_key.as_slice(), last.as_slice()),
+        )
+        .map_err(failure)?
+        .map(|record| record.map(|(key, _)| key.value().1.to_vec()).map_err(failure))
+        .collect::<Result<Vec<_>, _>>()?;
+    for commit in existing {
+        commits.remove((repository_key.as_slice(), commit.as_slice())).map_err(failure)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn evict_repository_activity(
+    write: &WriteTransaction,
+    repository_key: &[u8; 32],
+) -> Result<(), Error> {
+    clear_activity(write, repository_key)?;
+    write.open_table(META).map_err(failure)?.remove(repository_key.as_slice()).map_err(failure)?;
+    Ok(())
+}
+
+fn reset_activity(db: &Database, repository_key: &[u8; 32], snapshot: &str) -> Result<(), Error> {
+    let write = db.begin_write().map_err(failure)?;
+    clear_activity(&write, repository_key)?;
+    write
+        .open_table(META)
+        .map_err(failure)?
+        .insert(
+            repository_key.as_slice(),
+            encode(
+                &ActivityMeta {
+                    snapshot: snapshot.to_owned(),
+                    indexed_count: 0,
+                    cached_count: 0,
+                    ready: false,
+                },
+                MAX_META_BYTES,
+            )?
+            .as_slice(),
+        )
+        .map_err(failure)?;
+    write.commit().map_err(failure)
+}
+
+pub fn begin_repository_activity(
+    db: &Database,
+    repository: &str,
+    snapshot: &str,
+    indexed_count: u64,
+) -> Result<(u64, bool), Error> {
+    let repository_key = key(repository)?;
+    validate_snapshot(snapshot)?;
+    let write = db.begin_write().map_err(failure)?;
+    let coverage;
+    {
+        let mut metadata = write.open_table(META).map_err(failure)?;
+        let previous = metadata
+            .get(repository_key.as_slice())
+            .map_err(failure)?
+            .map(|value| decode::<ActivityMeta>(value.value(), MAX_META_BYTES))
+            .transpose()?;
+        coverage = match previous {
+            Some(previous)
+                if previous.snapshot == snapshot && previous.indexed_count <= indexed_count =>
+            {
+                (previous.indexed_count, previous.ready)
+            }
+            Some(previous) if previous.snapshot != snapshot => {
+                metadata
+                    .insert(
+                        repository_key.as_slice(),
+                        encode(
+                            &ActivityMeta {
+                                snapshot: snapshot.to_owned(),
+                                indexed_count: 0,
+                                cached_count: previous.cached_count,
+                                ready: false,
+                            },
+                            MAX_META_BYTES,
+                        )?
+                        .as_slice(),
+                    )
+                    .map_err(failure)?;
+                (0, false)
+            }
+            _ => {
+                clear_activity(&write, &repository_key)?;
+                metadata
+                    .insert(
+                        repository_key.as_slice(),
+                        encode(
+                            &ActivityMeta {
+                                snapshot: snapshot.to_owned(),
+                                indexed_count: 0,
+                                cached_count: 0,
+                                ready: false,
+                            },
+                            MAX_META_BYTES,
+                        )?
+                        .as_slice(),
+                    )
+                    .map_err(failure)?;
+                (0, false)
+            }
+        };
+    }
+    write.commit().map_err(failure)?;
+    Ok(coverage)
+}
+
+pub fn missing_repository_activity(
+    db: &Database,
+    repository: &str,
+    snapshot: &str,
+    nodes: &[CommitNode],
+) -> Result<Vec<bool>, Error> {
+    let repository_key = key(repository)?;
+    validate_snapshot(snapshot)?;
+    let read = db.begin_read().map_err(failure)?;
+    let metadata = read.open_table(META).map_err(failure)?;
+    let current: ActivityMeta = decode(
+        metadata
+            .get(repository_key.as_slice())
+            .map_err(failure)?
+            .ok_or_else(|| failure("activity cache has not begun"))?
+            .value(),
+        MAX_META_BYTES,
+    )?;
+    if current.snapshot != snapshot {
+        return Err(failure("activity cache snapshot changed"));
+    }
+    let commits = read.open_table(COMMITS).map_err(failure)?;
+    nodes
+        .iter()
+        .map(|node| {
+            let key = commit_key(node.committer.timestamp, &node.sha);
+            Ok(commits.get((repository_key.as_slice(), key.as_slice())).map_err(failure)?.is_none())
+        })
+        .collect()
+}
+
+pub fn append_repository_activity(
+    db: &Database,
+    repository: &str,
+    snapshot: &str,
+    start: u64,
+    span: usize,
+    commits: &[ActivityCommit],
+) -> Result<u64, Error> {
+    let repository_key = key(repository)?;
+    validate_snapshot(snapshot)?;
+    if span == 0 || span > MAX_BATCH || commits.len() > span {
+        return Err(failure("activity batch is outside the supported range"));
+    }
+    let end =
+        start.checked_add(span as u64).ok_or_else(|| failure("activity coverage overflow"))?;
+    let mut grouped = BTreeMap::<i64, Vec<&ActivityCommit>>::new();
+    for commit in commits {
+        grouped.entry(commit.timestamp.div_euclid(SECONDS_PER_DAY)).or_default().push(commit);
+    }
+    let write = db.begin_write().map_err(failure)?;
+    {
+        let mut metadata = write.open_table(META).map_err(failure)?;
+        let mut current: ActivityMeta = decode(
+            metadata
+                .get(repository_key.as_slice())
+                .map_err(failure)?
+                .ok_or_else(|| failure("activity cache has not begun"))?
+                .value(),
+            MAX_META_BYTES,
+        )?;
+        if current.snapshot != snapshot || current.indexed_count != start {
+            return Err(failure("activity append does not follow the current snapshot"));
+        }
+        let mut days = write.open_table(DAYS).map_err(failure)?;
+        for (day, batch) in grouped {
+            let cached = days
+                .get((repository_key.as_slice(), day_key(day)))
+                .map_err(failure)?
+                .map(|value| decode::<ActivityCachedDay>(value.value(), MAX_DAY_BYTES))
+                .transpose()?;
+            let mut cached = match cached {
+                Some(cached) if cached.day == day => cached,
+                Some(_) => return Err(failure("activity cache day key is inconsistent")),
+                None => ActivityCachedDay {
+                    day,
+                    commits: 0,
+                    additions: 0,
+                    deletions: 0,
+                    hours: [0; HOURS_PER_DAY],
+                    largest: Vec::new(),
+                },
+            };
+            for commit in batch {
+                cached.commits = cached
+                    .commits
+                    .checked_add(1)
+                    .ok_or_else(|| failure("activity commit count overflow"))?;
+                cached.additions = cached
+                    .additions
+                    .checked_add(commit.additions)
+                    .ok_or_else(|| failure("activity additions overflow"))?;
+                cached.deletions = cached
+                    .deletions
+                    .checked_add(commit.deletions)
+                    .ok_or_else(|| failure("activity deletions overflow"))?;
+                let hour = commit.timestamp.rem_euclid(SECONDS_PER_DAY) / SECONDS_PER_HOUR;
+                let slot = &mut cached.hours[hour as usize];
+                *slot = slot.checked_add(1).ok_or_else(|| failure("activity hour overflow"))?;
+                let mut candidate = commit.clone();
+                candidate.summary = candidate.summary.chars().take(SUMMARY_CHARS).collect();
+                cached.largest.push(candidate);
+            }
+            cached.largest.sort_by(|left, right| {
+                (u128::from(right.additions) + u128::from(right.deletions))
+                    .cmp(&(u128::from(left.additions) + u128::from(left.deletions)))
+                    .then_with(|| left.sha.cmp(&right.sha))
+            });
+            cached.largest.truncate(LARGEST_PER_DAY);
+            days.insert(
+                (repository_key.as_slice(), day_key(day)),
+                encode(&cached, MAX_DAY_BYTES)?.as_slice(),
+            )
+            .map_err(failure)?;
+        }
+        let mut indexed_commits = write.open_table(COMMITS).map_err(failure)?;
+        for commit in commits {
+            let commit_key = commit_key(commit.timestamp, &commit.sha);
+            if indexed_commits
+                .get((repository_key.as_slice(), commit_key.as_slice()))
+                .map_err(failure)?
+                .is_some()
+            {
+                return Err(failure("activity commit was already cached"));
+            }
+            let mut bounded = commit.clone();
+            bounded.summary = bounded.summary.chars().take(SUMMARY_CHARS).collect();
+            indexed_commits
+                .insert(
+                    (repository_key.as_slice(), commit_key.as_slice()),
+                    encode(&bounded, MAX_COMMIT_BYTES)?.as_slice(),
+                )
+                .map_err(failure)?;
+        }
+        current.indexed_count = end;
+        current.cached_count = current
+            .cached_count
+            .checked_add(commits.len() as u64)
+            .ok_or_else(|| failure("activity cached count overflow"))?;
+        current.ready = false;
+        metadata
+            .insert(repository_key.as_slice(), encode(&current, MAX_META_BYTES)?.as_slice())
+            .map_err(failure)?;
+    }
+    write.commit().map_err(failure)?;
+    Ok(end)
+}
+
+pub fn finish_repository_activity(
+    db: &Database,
+    repository: &str,
+    snapshot: &str,
+    indexed_count: u64,
+    membership: &HashSet<String>,
+) -> Result<(), Error> {
+    let repository_key = key(repository)?;
+    validate_snapshot(snapshot)?;
+    if membership.len() as u64 != indexed_count {
+        return Err(failure("activity membership differs from indexed history"));
+    }
+    let read = db.begin_read().map_err(failure)?;
+    let metadata = read.open_table(META).map_err(failure)?;
+    let current: ActivityMeta = decode(
+        metadata
+            .get(repository_key.as_slice())
+            .map_err(failure)?
+            .ok_or_else(|| failure("activity cache has not begun"))?
+            .value(),
+        MAX_META_BYTES,
+    )?;
+    if current.snapshot != snapshot || current.indexed_count != indexed_count {
+        return Err(failure("activity coverage differs from indexed history"));
+    }
+    let retained = if current.cached_count != indexed_count {
+        let commits = read.open_table(COMMITS).map_err(failure)?;
+        let first = [0_u8; std::mem::size_of::<u64>()];
+        let last = [u8::MAX; std::mem::size_of::<u64>() + 1];
+        let retained = commits
+            .range(
+                (repository_key.as_slice(), first.as_slice())
+                    ..=(repository_key.as_slice(), last.as_slice()),
+            )
+            .map_err(failure)?
+            .map(|record| {
+                record.map_err(failure).and_then(|(_, value)| {
+                    decode::<ActivityCommit>(value.value(), MAX_COMMIT_BYTES)
+                })
+            })
+            .filter_map(|result| match result {
+                Ok(commit) if membership.contains(&commit.sha) => Some(Ok(commit)),
+                Ok(_) => None,
+                Err(error) => Some(Err(error)),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if retained.len() as u64 != indexed_count {
+            return Err(failure("activity cache is missing an indexed commit"));
+        }
+        Some(retained)
+    } else {
+        None
+    };
+    drop(metadata);
+    drop(read);
+    if let Some(retained) = retained {
+        reset_activity(db, &repository_key, snapshot)?;
+        let mut coverage = 0_u64;
+        for chunk in retained.chunks(MAX_BATCH) {
+            coverage =
+                append_repository_activity(db, repository, snapshot, coverage, chunk.len(), chunk)?;
+        }
+        if coverage != indexed_count {
+            return Err(failure("activity cache rebuild coverage is incomplete"));
+        }
+    }
+    let write = db.begin_write().map_err(failure)?;
+    let mut metadata = write.open_table(META).map_err(failure)?;
+    let mut current: ActivityMeta = decode(
+        metadata
+            .get(repository_key.as_slice())
+            .map_err(failure)?
+            .ok_or_else(|| failure("activity cache has not begun"))?
+            .value(),
+        MAX_META_BYTES,
+    )?;
+    if current.snapshot != snapshot
+        || current.indexed_count != indexed_count
+        || current.cached_count != indexed_count
+    {
+        return Err(failure("activity cache completion is inconsistent"));
+    }
+    current.ready = true;
+    metadata
+        .insert(repository_key.as_slice(), encode(&current, MAX_META_BYTES)?.as_slice())
+        .map_err(failure)?;
+    drop(metadata);
+    write.commit().map_err(failure)
+}
+
+pub fn get_repository_activity_days(
+    db: &Database,
+    repository: &str,
+    snapshot: &str,
+    from_day: i64,
+    through_day: i64,
+) -> Result<Option<(u64, Vec<ActivityCachedDay>)>, Error> {
+    let repository_key = key(repository)?;
+    validate_snapshot(snapshot)?;
+    if from_day > through_day {
+        return Err(failure("activity day range is reversed"));
+    }
+    let read = db.begin_read().map_err(failure)?;
+    let metadata = match read.open_table(META) {
+        Ok(table) => table,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),
+        Err(error) => return Err(failure(error)),
+    };
+    let current = metadata
+        .get(repository_key.as_slice())
+        .map_err(failure)?
+        .map(|value| decode::<ActivityMeta>(value.value(), MAX_META_BYTES))
+        .transpose()?;
+    let Some(current) = current.filter(|value| value.snapshot == snapshot && value.ready) else {
+        return Ok(None);
+    };
+    let days = read.open_table(DAYS).map_err(failure)?;
+    let selected = days
+        .range(
+            (repository_key.as_slice(), day_key(from_day))
+                ..=(repository_key.as_slice(), day_key(through_day)),
+        )
+        .map_err(failure)?
+        .map(|record| {
+            record.map_err(failure).and_then(|(_, value)| decode(value.value(), MAX_DAY_BYTES))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Some((current.indexed_count, selected)))
+}
+
+pub fn get_repository_activity_commits(
+    db: &Database,
+    repository: &str,
+    snapshot: &str,
+    selection: &ActivitySelection,
+) -> Result<Option<ActivityMatches>, Error> {
+    let repository_key = key(repository)?;
+    validate_snapshot(snapshot)?;
+    if selection.from_day > selection.through_day
+        || selection.limit == 0
+        || selection.limit > MAX_SELECTION_LIMIT
+        || selection.weekday.is_some_and(|weekday| weekday >= DAYS_PER_WEEK as u8)
+        || selection.hour.is_some_and(|hour| hour as usize >= HOURS_PER_DAY)
+    {
+        return Err(failure("activity selection is invalid"));
+    }
+    let read = db.begin_read().map_err(failure)?;
+    let metadata = match read.open_table(META) {
+        Ok(table) => table,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),
+        Err(error) => return Err(failure(error)),
+    };
+    let current = metadata
+        .get(repository_key.as_slice())
+        .map_err(failure)?
+        .map(|value| decode::<ActivityMeta>(value.value(), MAX_META_BYTES))
+        .transpose()?;
+    if !current.is_some_and(|value| value.snapshot == snapshot && value.ready) {
+        return Ok(None);
+    }
+    let lower = day_key(selection.from_day).to_be_bytes().to_vec();
+    let mut upper = day_key(selection.through_day).to_be_bytes().to_vec();
+    upper.push(u8::MAX);
+    let commits = read.open_table(COMMITS).map_err(failure)?;
+    let records = commits
+        .range(
+            (repository_key.as_slice(), lower.as_slice())
+                ..=(repository_key.as_slice(), upper.as_slice()),
+        )
+        .map_err(failure)?;
+    let mut matches = Vec::new();
+    let mut skipped = 0_u64;
+    let mut has_more = false;
+    for record in records {
+        let (_, value) = record.map_err(failure)?;
+        let commit: ActivityCommit = decode(value.value(), MAX_COMMIT_BYTES)?;
+        let day = commit.timestamp.div_euclid(SECONDS_PER_DAY);
+        if day < selection.from_day || day > selection.through_day {
+            return Err(failure("activity commit is outside its day key"));
+        }
+        let weekday = (day + WEEKDAY_EPOCH_OFFSET).rem_euclid(DAYS_PER_WEEK) as u8;
+        let hour = (commit.timestamp.rem_euclid(SECONDS_PER_DAY) / SECONDS_PER_HOUR) as u8;
+        if selection.weekday.is_some_and(|selected| selected != weekday)
+            || selection.hour.is_some_and(|selected| selected != hour)
+        {
+            continue;
+        }
+        if skipped < selection.offset {
+            skipped += 1;
+            continue;
+        }
+        if matches.len() == selection.limit as usize {
+            has_more = true;
+            break;
+        }
+        matches.push(commit);
+    }
+    Ok(Some(ActivityMatches { commits: matches, has_more }))
+}

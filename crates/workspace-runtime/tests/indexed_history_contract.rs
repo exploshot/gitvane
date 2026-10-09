@@ -3,6 +3,9 @@ use shared_types::remote_protocol::{
     ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
     RequestId, RpcMethod, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
 };
+use shared_types::repository_insights::{
+    ActivityDay, ActivityGrouping, ActivityPunch, ActivityQuery, ActivityVolume, RepositoryActivity,
+};
 use shared_types::{CommitNode, CommitRange, HistoryIndexStatus, Signature};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::remote_codec::ProtocolBinding;
@@ -57,6 +60,98 @@ fn node(number: u32) -> CommitNode {
         body: None,
     }
 }
+
+#[test]
+fn repository_activity_groups_calendar_punch_volume_and_largest_without_contributors() {
+    use shared_types::repository_insights::{
+        ActivityCommit, ActivityGrouping, ActivityQuery, RepositoryActivity,
+    };
+    use store::ActivityCachedDay;
+
+    let first = ActivityCommit {
+        sha: node(1).sha,
+        summary: "first".into(),
+        timestamp: 30 * 86_400 + 3_600,
+        additions: 3,
+        deletions: 2,
+    };
+    let second = ActivityCommit {
+        sha: node(2).sha,
+        summary: "second".into(),
+        timestamp: 31 * 86_400 + 7_200,
+        additions: 9,
+        deletions: 1,
+    };
+    let mut first_hours = [0; 24];
+    first_hours[1] = 1;
+    let mut second_hours = [0; 24];
+    second_hours[2] = 1;
+    let days = [
+        ActivityCachedDay {
+            day: 30,
+            commits: 1,
+            additions: 3,
+            deletions: 2,
+            hours: first_hours,
+            largest: vec![first],
+        },
+        ActivityCachedDay {
+            day: 31,
+            commits: 1,
+            additions: 9,
+            deletions: 1,
+            hours: second_hours,
+            largest: vec![second.clone()],
+        },
+    ];
+    assert_eq!(days.len(), 2);
+    let query = ActivityQuery {
+        from_day: 30,
+        through_day: 31,
+        grouping: ActivityGrouping::Month,
+        selection: None,
+    };
+    let result = workspace_runtime::repository_insights::summarize(
+        "snapshot".into(),
+        2,
+        true,
+        &query,
+        &days,
+        None,
+    )
+    .expect("summary");
+    let RepositoryActivity::Ready { calendar, punch_card, volume, largest, .. } = result else {
+        panic!("expected activity");
+    };
+    assert_eq!(calendar.len(), 2);
+    assert_eq!(punch_card.len(), 7 * 24);
+    assert_eq!(punch_card[5 * 24 + 1].commits, 1);
+    assert_eq!(punch_card[6 * 24 + 2].commits, 1);
+    assert_eq!(volume.len(), 2);
+    assert_eq!(volume[0].start_day, 0);
+    assert_eq!(volume[1].start_day, 31);
+    assert_eq!(largest.len(), 2);
+    assert_eq!(largest[0].sha, second.sha);
+    let wire = serde_json::to_string(&largest).expect("wire");
+    assert!(!wire.contains("author"));
+    let week = ActivityQuery { grouping: ActivityGrouping::Week, ..query };
+    let grouped = workspace_runtime::repository_insights::summarize(
+        "snapshot".into(),
+        2,
+        true,
+        &week,
+        &days,
+        None,
+    )
+    .expect("week");
+    let RepositoryActivity::Ready { volume, .. } = grouped else {
+        panic!("expected week");
+    };
+    assert_eq!(volume.len(), 1);
+    assert_eq!(volume[0].commits, 2);
+    assert_eq!(volume[0].additions, 12);
+    assert_eq!(volume[0].deletions, 3);
+}
 fn cases() -> Vec<(ReadOperation, ReadResult)> {
     let status = HistoryIndexStatus {
         snapshot: "snapshot".into(),
@@ -94,7 +189,59 @@ fn cases() -> Vec<(ReadOperation, ReadResult)> {
             ReadOperation::CommitPosition { snapshot: "snapshot".into(), sha: node(2).sha },
             ReadResult::CommitPosition(Some(1)),
         ),
+        (
+            ReadOperation::RepositoryActivity {
+                snapshot: "snapshot".into(),
+                query: ActivityQuery {
+                    from_day: 0,
+                    through_day: 1,
+                    grouping: ActivityGrouping::Day,
+                    selection: None,
+                },
+            },
+            ReadResult::RepositoryActivity(RepositoryActivity::Ready {
+                snapshot: "snapshot".into(),
+                indexed_count: 2,
+                is_complete: true,
+                calendar: vec![ActivityDay { day: 0, commits: 2, additions: 0, deletions: 0 }],
+                punch_card: (0..7)
+                    .flat_map(|weekday| {
+                        (0..24).map(move |hour| ActivityPunch {
+                            weekday,
+                            hour,
+                            commits: if weekday == 3 && hour == 0 { 2 } else { 0 },
+                        })
+                    })
+                    .collect(),
+                volume: vec![ActivityVolume {
+                    start_day: 0,
+                    commits: 2,
+                    additions: 0,
+                    deletions: 0,
+                }],
+                largest: Vec::new(),
+                matches: None,
+            }),
+        ),
     ]
+}
+
+#[test]
+fn building_activity_remains_a_valid_indexed_read_response() {
+    let request = ReadOperation::RepositoryActivity {
+        snapshot: "snapshot".into(),
+        query: ActivityQuery {
+            from_day: 0,
+            through_day: 1,
+            grouping: ActivityGrouping::Day,
+            selection: None,
+        },
+    };
+    let response = ReadResult::RepositoryActivity(RepositoryActivity::Building);
+    response.validate_indexed_history(&request).expect("building response");
+    let wire = serde_json::to_value(&response).expect("building wire");
+    let decoded: ReadResult = serde_json::from_value(wire).expect("building decode");
+    assert!(matches!(decoded, ReadResult::RepositoryActivity(RepositoryActivity::Building)));
 }
 
 #[test]
@@ -119,7 +266,7 @@ fn commit_index_status_accepts_canonical_commit_seed() {
     assert!(short.validate_indexed_history().is_err());
 }
 #[test]
-fn four_index_operations_round_trip_with_real_populated_payloads_and_decimal_envelope_ids() {
+fn five_index_operations_round_trip_with_real_populated_payloads_and_decimal_envelope_ids() {
     let (hello, welcome) = welcome();
     let codec = ProtocolBinding::from_welcome(&hello, &welcome).unwrap();
     let mut names = std::collections::BTreeSet::new();
@@ -170,18 +317,22 @@ fn four_index_operations_round_trip_with_real_populated_payloads_and_decimal_env
                 assert_eq!(status.total_count, Some(2))
             }
             ReadResult::CommitPosition(position) => assert_eq!(position, Some(1)),
+            ReadResult::RepositoryActivity(RepositoryActivity::Ready { calendar, .. }) => {
+                assert_eq!(calendar.len(), 1)
+            }
             _ => panic!("unexpected operation"),
         }
         observed.push(decoded_operation.command_name());
     }
-    assert_eq!(observed.len(), 4);
+    assert_eq!(observed.len(), 5);
     assert_eq!(
         names,
         std::collections::BTreeSet::from([
             "get_commit_index_status",
             "get_commit_index_progress",
             "get_commit_range",
-            "get_commit_position"
+            "get_commit_position",
+            "get_repository_activity"
         ])
     );
     let pairs = cases();
@@ -196,7 +347,7 @@ fn four_index_operations_round_trip_with_real_populated_payloads_and_decimal_env
                 .map(move |(_, (_, result))| result.validate_indexed_history(operation))
         })
         .collect();
-    assert_eq!(mismatches.len(), 12);
+    assert_eq!(mismatches.len(), 20);
     assert!(mismatches.iter().all(Result::is_err));
 }
 #[test]

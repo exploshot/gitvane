@@ -9,6 +9,9 @@ use std::time::Duration;
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_errors::{Error, Result};
+use shared_types::repository_insights::{
+    ActivityCommit, ActivityQuery, ActivityUnavailableReason, RepositoryActivity,
+};
 use shared_types::{CommitIndexStatus, CommitRange, GraphSeedFilter, HistoryIndexStatus};
 
 const UNKNOWN_TOTAL: u64 = u64::MAX;
@@ -613,11 +616,17 @@ fn index_snapshot(
         ensure_live(&cancel)?;
         Ok(())
     })?;
+    let (mut activity_coverage, activity_ready) =
+        store::begin_repository_activity(&db, &worker_key, &token, initialized.indexed_count)?;
     let preferred_coverage = match preferred_pin.as_deref() {
         Some(pin) => store::get_pinned_layout_coverage(&db, &worker_key, &token, pin)?,
         None => initialized.indexed_count,
     };
-    if initialized.is_complete && preferred_coverage == initialized.indexed_count {
+    if initialized.is_complete
+        && preferred_coverage == initialized.indexed_count
+        && activity_coverage == initialized.indexed_count
+        && activity_ready
+    {
         reclaim_history_tail(&db, &worker_key, &token, admission, context, &cancel)?;
         return Ok(());
     }
@@ -687,6 +696,45 @@ fn index_snapshot(
             } else {
                 None
             };
+            if end > activity_coverage {
+                let offset = activity_coverage.saturating_sub(start) as usize;
+                let fresh = &nodes[offset..];
+                let missing = store::missing_repository_activity(&db, &worker_key, &token, fresh)?;
+                let unseen = fresh
+                    .iter()
+                    .zip(missing)
+                    .filter(|(_, missing)| *missing)
+                    .map(|(node, _)| node.clone())
+                    .collect::<Vec<_>>();
+                let churn = if unseen.is_empty() {
+                    Vec::new()
+                } else {
+                    git_engine::commit_churn(&snapshot, &unseen, || {
+                        context.checkpoint()?;
+                        admission.checkpoint()?;
+                        ensure_live(&cancel)
+                    })?
+                };
+                let activity = unseen
+                    .iter()
+                    .zip(churn)
+                    .map(|(node, (additions, deletions))| ActivityCommit {
+                        sha: node.sha.clone(),
+                        summary: node.summary.clone(),
+                        timestamp: node.committer.timestamp,
+                        additions,
+                        deletions,
+                    })
+                    .collect::<Vec<_>>();
+                activity_coverage = store::append_repository_activity(
+                    &db,
+                    &worker_key,
+                    &token,
+                    start.max(activity_coverage),
+                    fresh.len(),
+                    &activity,
+                )?;
+            }
             if let (Some(pin), Some((pin_rows, pin_edges))) = (preferred_pin.as_deref(), pinned)
                 && end > preferred_coverage
             {
@@ -743,6 +791,13 @@ fn index_snapshot(
     if stored.snapshot != token || stored.indexed_count != streamed_count {
         return Err(invalid("history stream population does not match stored rows"));
     }
+    let membership = worker_membership
+        .lock()
+        .map_err(|_| invalid("history membership lock poisoned"))?
+        .as_ref()
+        .cloned()
+        .ok_or_else(|| invalid("history membership was not captured"))?;
+    store::finish_repository_activity(&db, &worker_key, &token, streamed_count, &membership)?;
     let status = if initialized.is_complete {
         initialized
     } else {
@@ -1172,6 +1227,69 @@ impl HistoryIndexService {
         self.validate(admission)?;
         entry.authority.checkpoint()?;
         Ok(live_status(status, &entry.total))
+    }
+
+    pub fn activity(
+        &self,
+        admission: &HistoryAdmission,
+        snapshot: &str,
+        query: &ActivityQuery,
+    ) -> Result<RepositoryActivity> {
+        crate::repository_insights::validate_query(query)?;
+        let status = self.progress(admission, snapshot)?;
+        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
+        let entry = owned_entry(&entries, admission, admission.repository_key(), snapshot)?;
+        entry.authority.checkpoint()?;
+        let building = entry.worker.as_ref().is_some_and(|worker| !worker.is_finished());
+        let cached = store::get_repository_activity_days(
+            &self.db,
+            &entry.store_key,
+            snapshot,
+            query.from_day,
+            query.through_day,
+        )?;
+        let Some((coverage, days)) = cached else {
+            return Ok(if building {
+                RepositoryActivity::Building
+            } else {
+                RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::Cache }
+            });
+        };
+        if coverage > status.indexed_count {
+            return Ok(if building {
+                RepositoryActivity::Building
+            } else {
+                RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::Cache }
+            });
+        }
+        let matches = query
+            .selection
+            .as_ref()
+            .map(|selection| {
+                store::get_repository_activity_commits(
+                    &self.db,
+                    &entry.store_key,
+                    snapshot,
+                    selection,
+                )
+            })
+            .transpose()?
+            .flatten();
+        if query.selection.is_some() && matches.is_none() {
+            return Ok(if building {
+                RepositoryActivity::Building
+            } else {
+                RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::Cache }
+            });
+        }
+        crate::repository_insights::summarize(
+            status.snapshot,
+            coverage,
+            status.is_complete && coverage == status.indexed_count,
+            query,
+            &days,
+            matches,
+        )
     }
 
     pub fn range(

@@ -278,6 +278,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             ipc::get_commit_graph,
             ipc::get_commit_index_status,
             ipc::get_commit_index_progress,
+            ipc::get_repository_activity,
             ipc::get_commit_range,
             ipc::get_commit_position,
             ipc::get_commit_graph_page,

@@ -4,6 +4,7 @@ import { REBASE_COPY } from '@/constants/rebase'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import type { IconName } from '@/constants/shell'
 import { STACK_COPY } from '@/constants/stacks'
+import { INSIGHTS_COPY } from '@/constants/repositoryInsights'
 import type { DiffLineOrigin } from '@/types/generated/bindings'
 
 export type RefTone = 'head' | 'tracked' | 'untracked' | 'remote' | 'tag' | 'pending'
@@ -74,6 +75,7 @@ export const RELATIVE_TIME_LONGEST_UNIT: RelativeTimeUnit = {
 
 export const REPOSITORY_SURFACES = [
   { id: 'graph', label: 'Commit graph', icon: 'repository' },
+  { id: 'insights', label: INSIGHTS_COPY.heading, icon: 'clock' },
   { id: 'rebase', label: REBASE_COPY.heading, icon: 'listOrdered' },
   { id: 'conflicts', label: CONFLICT_COPY.heading, icon: 'warning' },
   { id: 'compare', label: 'Compare revisions', icon: 'gitCompare' },

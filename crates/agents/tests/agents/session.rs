@@ -16,7 +16,8 @@ use agents::guest_mcp::{
     GuestMcpRun, GuestMcpVm, effective_configuration_digest, prepare_guest_servers,
 };
 use agents::microvm::backend::{
-    BackendDriver, BackendHandle, GuestExitFuture, ShareBinding, VmStream,
+    BackendDriver, BackendHandle, CONSOLE_TAIL_BYTES, ConsoleTail, GuestExitFuture, ShareBinding,
+    VmStream,
 };
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::microvm::protocol::{
@@ -28,7 +29,7 @@ use agents::microvm::session::{
     GatewayEgressVerdict, GatewayFuture, GuestTransport, MicroVmRunner, MicroVmSession,
     MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits, SelectedCliProfile,
     SessionArtifacts, SessionBackend, SessionCapacity, SessionClock, SessionFuture, SessionGateway,
-    SessionRecords, SessionServices, SessionSpec, forward_worker_events,
+    SessionRecords, SessionServices, SessionSpec, clear_idle_read_timeout, forward_worker_events,
     validate_preview_snapshot_mount, validate_worker_mount,
 };
 
@@ -63,6 +64,33 @@ use shared_types::repository_configuration::{
 };
 use store::{MicroVmRecord, NewMicroVmRecord};
 use tempfile::TempDir;
+
+#[test]
+fn console_tail_keeps_only_the_last_bounded_bytes() {
+    let tail = ConsoleTail::new(session_id());
+    tail.record(&vec![b'a'; CONSOLE_TAIL_BYTES]).expect("initial console");
+    tail.record(b"xyz").expect("later console");
+    let snapshot = tail.snapshot().expect("console snapshot");
+    assert_eq!(snapshot.len(), CONSOLE_TAIL_BYTES);
+    assert_eq!(&snapshot[CONSOLE_TAIL_BYTES - 3..], b"xyz");
+    assert!(snapshot[..CONSOLE_TAIL_BYTES - 3].iter().all(|byte| *byte == b'a'));
+}
+
+#[test]
+fn output_stream_remains_readable_after_idle_socket_timeout() {
+    let (mut reader, mut writer) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+    reader.set_read_timeout(Some(Duration::from_millis(20))).expect("initial timeout");
+    clear_idle_read_timeout(&reader, &session_id(), MicroVmStage::Handshake)
+        .expect("clear idle timeout");
+    let sender = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        writer.write_all(b"frame").expect("write after idle period");
+    });
+    let mut bytes = [0_u8; 5];
+    reader.read_exact(&mut bytes).expect("read after idle period");
+    sender.join().expect("writer thread");
+    assert_eq!(&bytes, b"frame");
+}
 
 #[test]
 fn detached_preview_snapshot_mount_refuses_symlink() {
@@ -1652,6 +1680,10 @@ struct FakeDriver {
 }
 
 impl BackendDriver for FakeDriver {
+    fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+        Ok(Some(b"guest startup console".to_vec()))
+    }
+
     fn in_process_vm_active(&self) -> Result<bool> {
         Ok(self.in_process_vm_active.load(Ordering::Acquire))
     }
@@ -4411,6 +4443,30 @@ async fn measured_cycle_captures_in_cycle_resource_snapshot() {
 }
 
 #[tokio::test]
+async fn measured_cycle_captures_console_after_startup_failure() {
+    use measurement_harness::{MeasurementClock, MicroVmCycle, MonotonicClock, SessionCycle};
+
+    let fixture = Fixture::new(Some(Failure::MeasuredIdentityHandshake));
+    let capture = Arc::new(Mutex::new(None));
+    let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
+    let mut cycle = MicroVmCycle::new(
+        fixture.spec,
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+        clock,
+    )
+    .with_console_capture(Arc::clone(&capture));
+    assert!(cycle.run().await.is_err());
+    assert_eq!(
+        capture.lock().expect("console capture").as_deref(),
+        Some(b"guest startup console".as_slice())
+    );
+}
+
+#[tokio::test]
 async fn measured_cycle_reports_owned_in_process_vm_after_clean_stop() {
     use measurement_harness::{MeasurementClock, MicroVmCycle, MonotonicClock, SessionCycle};
 
@@ -4722,15 +4778,24 @@ async fn live_microvm_measurement() {
         rootfs_sha256: required("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
         sidecar_sha256: sidecar.as_ref().map(|(_, value)| value.clone()),
     };
+    let keep_dir = std::env::var_os("NGG_MICROVM_BENCH_KEEP_DIR").map(PathBuf::from);
+    if let Some(directory) = &keep_dir {
+        assert!(directory.is_absolute(), "benchmark keep directory must be absolute");
+        fs::create_dir_all(directory).expect("benchmark keep directory");
+    }
     let roots = Mutex::new(Vec::<TempDir>::new());
+    let consoles: Vec<_> =
+        (0..LIVE_CYCLES).map(|_| Arc::new(Mutex::new(None::<Vec<u8>>))).collect();
     let resource_roots = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
     let resource_probe = Arc::new(NativeResourceProbe { roots: Arc::clone(&resource_roots) });
-    let factory = |_: usize,
+    let factory = |cycle: usize,
                    clock: Arc<dyn MeasurementClock>|
      -> MeasurementResult<Box<dyn SessionCycle>> {
         let fixture = Fixture::new(None);
         let root = fixture._root;
-        let runtime = root.path().join("runtime");
+        let root_path = root.path().to_path_buf();
+        roots.lock().expect("fixture roots").push(root);
+        let runtime = root_path.join("runtime");
         fs::create_dir(&runtime).expect("runtime directory");
         let artifacts = SessionArtifacts::new(
             manifest.clone(),
@@ -4759,17 +4824,17 @@ async fn live_microvm_measurement() {
             description,
             RepositoryLeaseFence::new(FENCE).expect("measurement fence"),
             fixture.worktree,
-            root.path().join("checkout"),
+            root_path.join("checkout"),
             artifacts,
             SessionCapacity::new(fixture.scratch_root, limits),
             REVISION,
         )?;
-        let sql = Arc::new(store::open_app_sql_store(root.path())?);
+        let sql = Arc::new(store::open_app_sql_store(&root_path)?);
         let run_record = AgentRunRecord {
             run: AgentRun {
                 run_id,
                 run_group_id: RunGroupId::new(run_label.clone())?,
-                repository_id: root.path().to_string_lossy().into_owned(),
+                repository_id: root_path.to_string_lossy().into_owned(),
                 worktree_id: None,
                 worktree_path: None,
                 kind: RunKind::LocalTask,
@@ -4802,8 +4867,7 @@ async fn live_microvm_measurement() {
         .join()
         .map_err(|_| measurement_harness::MeasurementError::Invalid("agent run insert thread"))?;
         insert_result?;
-        resource_roots.lock().expect("resource roots").push(root.path().to_path_buf());
-        roots.lock().expect("fixture roots").push(root);
+        resource_roots.lock().expect("resource roots").push(root_path);
         let probe: Arc<dyn measurement_harness::ResourceProbe> = resource_probe.clone();
         Ok(Box::new(
             MicroVmCycle::new(
@@ -4815,10 +4879,11 @@ async fn live_microvm_measurement() {
                 Arc::new(agents::microvm::session::SystemSessionClock),
                 clock,
             )
-            .with_resource_probe(probe)?,
+            .with_resource_probe(probe)?
+            .with_console_capture(Arc::clone(&consoles[cycle])),
         ))
     };
-    let record = measure_microvm(MeasurementSpec {
+    let measurement = measure_microvm(MeasurementSpec {
         cycles: LIVE_CYCLES,
         host: &NativeHostProbe,
         clock: Arc::new(MonotonicClock),
@@ -4826,8 +4891,30 @@ async fn live_microvm_measurement() {
         resource_probe: Some(resource_probe.as_ref()),
         cycle_factory: &factory,
     })
-    .await
-    .expect("live measurement");
+    .await;
+    if let Some(directory) = &keep_dir {
+        for (cycle, root) in roots.lock().expect("fixture roots").iter().enumerate() {
+            let destination = directory.join(format!("fixture-{cycle}"));
+            assert!(!destination.exists(), "benchmark fixture destination already exists");
+            assert!(
+                Command::new("cp")
+                    .arg("-R")
+                    .arg(root.path())
+                    .arg(&destination)
+                    .status()
+                    .expect("copy benchmark fixture")
+                    .success(),
+                "copy benchmark fixture failed"
+            );
+        }
+        for (cycle, console) in consoles.iter().enumerate() {
+            if let Some(bytes) = console.lock().expect("guest console").as_ref() {
+                fs::write(directory.join(format!("console-{cycle}.log")), bytes)
+                    .expect("write guest console");
+            }
+        }
+    }
+    let record = measurement.expect("live measurement");
     fs::create_dir_all(RECORD_DIRECTORY).expect("record directory");
     let destination = Path::new(RECORD_DIRECTORY).join(format!("{run_label}.json"));
     let json = serde_json::to_vec_pretty(&record).expect("serialize record");

@@ -174,8 +174,13 @@ async function syncSourceManifest(id: string): Promise<void> {
         await openPreviewWebview(id, webviewOwner, paths)
       } catch {
         if (epoch === browserEpoch && attachedSessionId === id) {
-          await refreshAdapter(id)
-          if (adapter.value?.status !== 'unavailable') loseBrowser(id)
+          const snapshot = await refreshAdapter(id)
+          if (epoch !== browserEpoch || attachedSessionId !== id) break
+          if (snapshot?.status !== 'unavailable') {
+            loseBrowser(id)
+            break
+          }
+          adapter.value = snapshot
           attachedSourceManifest = manifest
           if (attachedSessionId === id && sourceManifest.value !== manifest) continue
         }
@@ -191,14 +196,16 @@ async function syncSourceManifest(id: string): Promise<void> {
   }
 }
 
-async function refreshAdapter(id: string): Promise<void> {
-  if (attachedSessionId !== id || sessionId.value !== id || !browserReady.value) return
+async function refreshAdapter(id: string): Promise<PreviewAdapterSnapshot | null> {
+  if (attachedSessionId !== id || sessionId.value !== id || !browserReady.value) return null
   const token = ++adapterPollToken
   try {
     const next = await getPreviewAdapter(id)
     if (token === adapterPollToken && attachedSessionId === id && sessionId.value === id && browserReady.value) adapter.value = next
+    return next
   } catch {
     if (token === adapterPollToken && attachedSessionId === id && sessionId.value === id) adapter.value = null
+    return null
   }
 }
 

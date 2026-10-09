@@ -389,6 +389,42 @@ describe('GcPreviewPanel', () => {
     expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeUndefined()
   })
 
+  it('keeps manual preview when a poll supersedes an unavailable manifest read', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    runningSession()
+    measuredSurface()
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'available', adapterName: 'react',
+      adapterVersion: '19.1.1', buildMode: 'developmentClient', capabilities: ['sourceMapping'],
+      instances: [], routeCandidates: [] })
+    const wrapper = mount(GcPreviewPanel, { props: { ...props, changedPaths: ['src/First.jsx'] } })
+    await flushPromises()
+    expect(browser.getPreviewAdapter).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterReady('react', '19.1.1'))
+    const unavailable = { status: 'unavailable', adapterName: null, adapterVersion: null,
+      buildMode: null, capabilities: [], instances: [], routeCandidates: [] }
+    let finishManifestRead: ((value: unknown) => void) | undefined
+    let finishPoll: ((value: unknown) => void) | undefined
+    browser.getPreviewAdapter.mockImplementationOnce(() => new Promise(resolve => { finishManifestRead = resolve }))
+    browser.getPreviewAdapter.mockImplementationOnce(() => new Promise(resolve => { finishPoll = resolve }))
+    browser.openPreviewWebview.mockRejectedValueOnce(new Error('source unavailable'))
+    await wrapper.setProps({ changedPaths: ['src/First.jsx', 'src/Missing.jsx'] })
+    await flushPromises()
+    expect(browser.openPreviewWebview).toHaveBeenCalledTimes(2)
+    expect(browser.getPreviewAdapter).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(PREVIEW_POLL_MS)
+    expect(browser.getPreviewAdapter).toHaveBeenCalledTimes(3)
+    expect(finishManifestRead).toBeDefined()
+    finishManifestRead?.(unavailable)
+    await flushPromises()
+    expect(browser.closePreviewWebview).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterUnavailable)
+    expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeUndefined()
+    expect(finishPoll).toBeDefined()
+    finishPoll?.(unavailable)
+    await flushPromises()
+    expect(browser.closePreviewWebview).not.toHaveBeenCalled()
+  })
+
   it('clears mapped instances and focus when the child viewport fails', async () => {
     runningSession()
     measuredSurface()

@@ -71,6 +71,26 @@ fn latest_comment_contract_accepts_null_author() {
 }
 
 #[test]
+fn tracker_issue_details_round_trip_nullable_provider_fields() {
+    let mut wire = issue_wire();
+    wire["details"] = json!({
+        "description": "Full description\nFourth line",
+        "comments": [{"body":"Reply","author":"alice","createdAtMillis":1_800_000_000_000_i64}],
+        "customFields": [{"name":"Team","values":["Platform"]}],
+        "linkedIssues": [{"source":"youTrack","id":"PROJECT_KEY-240","title":"Dependency","relationship":"blocks","webUrl":null}],
+        "linkedPullRequests": null
+    });
+    let issue: TrackerIssuePreview = serde_json::from_value(wire.clone()).unwrap();
+    let details = issue.details.as_ref().unwrap();
+    assert_eq!(details.comments.as_ref().unwrap().len(), 1);
+    assert_eq!(
+        details.linked_issues.as_ref().unwrap()[0].source,
+        shared_types::IssueSource::YouTrack
+    );
+    assert_eq!(serde_json::to_value(issue).unwrap(), wire);
+}
+
+#[test]
 fn rich_issue_preserves_nullable_fields_multiple_assignees_and_timestamp_precision() {
     let connected = ConnectedIssue {
         id: "PROJECT_KEY-239".to_owned(),

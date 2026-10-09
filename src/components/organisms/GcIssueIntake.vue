@@ -20,7 +20,7 @@ import {
 } from '@/composables/issueErrors'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { ISSUE_OPEN_IN_PROVIDER_SHORTCUT, ISSUE_START_WORK_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
-import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_ROW_HEIGHT_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
+import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_RELATION_SOURCE_IDS, ISSUE_ROW_HEIGHT_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
 import { useProvidersStore } from '@/stores/providers'
@@ -29,11 +29,14 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
-import type { ProviderIssue, ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview, TrackerIssueListFailure } from '@/types/generated/bindings'
+import type { IssueSource, ProviderIssue, ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview, TrackerIssueListFailure } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null }>()
 type State = { kind: 'loading' } | Exclude<RepositoryProviderLink, { kind: 'connected' }> | { kind: 'ready' }
 type Navigation = 'initial' | 'refresh' | 'sync' | 'state' | 'next' | 'previous'
+type VisibleIssue = { kind: 'provider'; key: string; issue: ProviderIssue; source: typeof ISSUE_SOURCE_IDS.github | typeof ISSUE_SOURCE_IDS.gitlab }
+  | { kind: 'tracker'; key: string; issue: TrackerIssuePreview; source: typeof ISSUE_SOURCE_IDS.youtrack }
+type DetailState = { kind: 'idle' } | { kind: 'loading' } | { kind: 'ready'; issue: VisibleIssue } | { kind: 'unavailable' }
 const state = ref<State>({ kind: 'loading' })
 const issues = ref<ProviderIssue[]>([])
 const trackerIssues = ref<TrackerIssuePreview[]>([])
@@ -56,6 +59,10 @@ const issueState = ref<typeof ISSUE_STATE_IDS[keyof typeof ISSUE_STATE_IDS]>(ISS
 const sort = ref<typeof ISSUE_SORT_IDS[keyof typeof ISSUE_SORT_IDS]>(ISSUE_SORT_IDS.updated)
 const search = ref('')
 const selectedKey = ref<string | null>(null)
+let detailRequest = 0
+const detailState = ref<DetailState>({ kind: 'idle' })
+const detailLoading = computed(() => detailState.value.kind === 'loading')
+const detailUnavailable = computed(() => detailState.value.kind === 'unavailable')
 const menuKey = ref<string | null>(null)
 const listElement = ref<HTMLElement | null>(null)
 const lastSyncedAt = ref<number | null>(null)
@@ -75,8 +82,6 @@ const visibleProvider = computed(() => source.value !== ISSUE_SOURCE_IDS.youtrac
 const visibleTracker = computed(() => source.value === ISSUE_SOURCE_IDS.all || source.value === ISSUE_SOURCE_IDS.youtrack
   ? (filter.value === ISSUE_FILTER_IDS.mentioned ? allTrackerIssues.value : trackerIssues.value)
     .filter(issue => filter.value !== ISSUE_FILTER_IDS.mentioned || mentioned.value.has(issue.issueId)) : [])
-type VisibleIssue = { kind: 'provider'; key: string; issue: ProviderIssue; source: typeof ISSUE_SOURCE_IDS.github | typeof ISSUE_SOURCE_IDS.gitlab }
-  | { kind: 'tracker'; key: string; issue: TrackerIssuePreview; source: typeof ISSUE_SOURCE_IDS.youtrack }
 const visibleIssues = computed<VisibleIssue[]>(() => [
   ...visibleProvider.value.map(issue => ({ kind: 'provider' as const, key: `${providerSource.value}:${issue.number}`, issue, source: providerSource.value })),
   ...visibleTracker.value.map(issue => ({ kind: 'tracker' as const, key: `${issue.connectionId}:${issue.issueId}`, issue, source: ISSUE_SOURCE_IDS.youtrack })),
@@ -99,7 +104,17 @@ const displayIssues = computed(() => visibleIssues.value.filter(entry => {
   if (sort.value === ISSUE_SORT_IDS.id) return entryId(left).localeCompare(entryId(right))
   return (entryTime(right) ?? 0) - (entryTime(left) ?? 0) || entryId(right).localeCompare(entryId(left))
 }))
-const selected = computed(() => displayIssues.value.find(entry => entry.key === selectedKey.value) ?? null)
+const selected = computed(() => {
+  const row = displayIssues.value.find(entry => entry.key === selectedKey.value)
+  if (row === undefined) return null
+  const detail = detailState.value
+  return detail.kind === 'ready' && detail.issue.key === row.key ? detail.issue : row
+})
+watch(selectedKey, key => {
+  if (key !== null) return
+  detailRequest += 1
+  detailState.value = { kind: 'idle' }
+})
 const syncedLabel = computed(() => {
   if (lastSyncedAt.value === null) return copy.notSynced
   const age = relativeShort(Math.floor(lastSyncedAt.value / ISSUE_TIME_UNIT_MS), now.value)
@@ -128,6 +143,9 @@ let syncTimer: ReturnType<typeof setTimeout> | undefined
 let nextSyncAt = 0
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => copy.linkLoading })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => detailLoading.value,
+  repoPath: () => props.repoPath, subject: () => copy.details,
+  identityKey: () => selectedKey.value ?? '' })
 
 function clearSyncTimer(): void { if (syncTimer !== undefined) clearTimeout(syncTimer); syncTimer = undefined }
 function scheduleSync(): void {
@@ -161,6 +179,7 @@ function unavailableRepository(): void {
   if (props.repoPath !== null) background.abandonOwner(props.repoPath, ['issues'])
   generation += 1
   providerRequest += 1
+  detailRequest += 1
   trackerRequest += 1
   mentionRequest += 1
   issueLookupRequest += 1
@@ -190,6 +209,7 @@ function unavailableRepository(): void {
   loadError.value = null
   trackerError.value = null
   selectedKey.value = null
+  detailState.value = { kind: 'idle' }
   menuKey.value = null
   state.value = { kind: 'notLinked', reason: 'unavailable' }
 }
@@ -735,7 +755,41 @@ onBeforeUnmount(() => {
   window.removeEventListener('focus', onFocus)
 })
 
-function selectEntry(entry: VisibleIssue): void { selectedKey.value = entry.key; menuKey.value = null }
+function selectEntry(entry: VisibleIssue): void {
+  selectedKey.value = entry.key
+  menuKey.value = null
+  const request = ++detailRequest
+  detailState.value = { kind: 'loading' }
+  void (async () => {
+    try {
+      if (entry.kind === 'provider') {
+        const target = repository
+        if (target === null) { detailState.value = { kind: 'unavailable' }; return }
+        const result = await useProvidersStore().getIssue(target, entry.issue.number)
+        if (request !== detailRequest || selectedKey.value !== entry.key) return
+        if (result.status === 'error' || result.data.number !== entry.issue.number
+          || result.data.source !== entry.issue.source || result.data.webUrl !== entry.issue.webUrl) {
+          detailState.value = { kind: 'unavailable' }
+          return
+        }
+        detailState.value = { kind: 'ready', issue: { ...entry, issue: result.data } }
+      } else {
+        const path = props.repoPath
+        if (path === null) { detailState.value = { kind: 'unavailable' }; return }
+        const result = await commands.getIssueTrackerPreview(path, entry.issue.connectionId, entry.issue.issueId)
+        if (request !== detailRequest || selectedKey.value !== entry.key) return
+        if (result.status === 'error' || result.data.kind !== 'found'
+          || result.data.issue.connectionId !== entry.issue.connectionId || result.data.issue.issueId !== entry.issue.issueId) {
+          detailState.value = { kind: 'unavailable' }
+          return
+        }
+        detailState.value = { kind: 'ready', issue: { ...entry, issue: result.data.issue } }
+      }
+    } catch {
+      if (request === detailRequest && selectedKey.value === entry.key) detailState.value = { kind: 'unavailable' }
+    }
+  })()
+}
 function onRowClick(event: MouseEvent, entry: VisibleIssue): void {
   selectEntry(entry)
   if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
@@ -764,6 +818,9 @@ function entryInitials(entry: VisibleIssue): string {
 function entryStateLabel(entry: VisibleIssue): string {
   return entry.kind === 'tracker' ? entry.issue.state?.name ?? (entry.issue.resolvedAtMillis === null ? copy.allOpen : copy.closed)
     : entry.issue.state
+}
+function sourceLabel(source: IssueSource): string {
+  return source === ISSUE_RELATION_SOURCE_IDS.github ? copy.github : source === ISSUE_RELATION_SOURCE_IDS.gitlab ? copy.gitlab : copy.youtrack
 }
 function linkedBranches(entry: VisibleIssue): string[] {
   const id = entryId(entry)
@@ -903,16 +960,21 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
         </div>
         <aside v-if="selected" class="issue-detail" :aria-label="copy.details">
           <header class="issue-detail-header">
-            <div class="min-w-0 flex-1"><span class="text-gc-11 text-ac2">{{ entryId(selected) }}</span><h2 class="text-gc-15 font-semibold">{{ entryTitle(selected) }}</h2></div>
+            <div class="min-w-0 flex-1"><span class="text-gc-11 text-ac2">{{ entryId(selected) }}</span><h2 class="text-gc-15 font-semibold">{{ detailUnavailable ? copy.unavailableDetails : entryTitle(selected) }}</h2></div>
             <button type="button" :aria-label="copy.dismissDetails" @click="selectedKey = null"><GcIcon name="x" size="utility" /></button>
           </header>
-          <div class="issue-detail-body">
+          <div v-if="detailUnavailable" class="issue-detail-body" role="status">{{ copy.unavailableDetails }}</div>
+          <div v-else class="issue-detail-body">
             <div class="issue-detail-meta"><span>{{ entryStateLabel(selected) }}</span><span>{{ copy[selected.source] }}{{ selected.kind === 'tracker' ? ` · ${trackerHosts.get(selected.issue.connectionId) ?? selected.issue.connectionId}` : '' }}</span></div>
-            <section><h3>{{ copy.description }}</h3><div v-if="selected.kind === 'tracker' && selected.issue.descriptionExcerpt" v-html="renderSafeMarkdown(selected.issue.descriptionExcerpt)" /><div v-else-if="selected.kind === 'provider' && selected.issue.description" v-html="renderSafeMarkdown(selected.issue.description)" /><p v-else>{{ copy.noDescription }}</p></section>
-            <section><h3>{{ copy.comments }}</h3><p>{{ selected.issue.commentCount ?? copy.noComments }}</p></section>
+            <section v-if="!detailLoading"><h3>{{ copy.description }}</h3><div v-if="selected.issue.details?.description" v-html="renderSafeMarkdown(selected.issue.details?.description ?? '')" /><p v-else>{{ copy.noDescription }}</p></section>
+            <section v-if="!detailLoading"><h3>{{ copy.comments }}</h3>
+              <ul v-if="selected.issue.details?.comments?.length" class="space-y-gc-8"><li v-for="(comment, index) in selected.issue.details?.comments ?? []" :key="index"><strong>{{ comment.author ?? copy.unknownAuthor }}</strong> · {{ relativeShort(Math.floor(comment.createdAtMillis / ISSUE_TIME_UNIT_MS), now) }}<div v-html="renderSafeMarkdown(comment.body)" /></li></ul>
+              <p v-else>{{ selected.issue.details?.comments ? copy.emptyComments : copy.noComments }}</p>
+            </section>
+            <section v-if="!detailLoading"><h3>{{ copy.customFields }}</h3><dl v-if="selected.issue.details?.customFields?.length"><div v-for="field in selected.issue.details?.customFields ?? []" :key="field.name"><dt>{{ field.name }}</dt><dd>{{ field.values.join(', ') }}</dd></div></dl><p v-else>{{ selected.issue.details?.customFields ? copy.noCustomFields : copy.unsupportedCustomFields }}</p></section>
             <section><h3>{{ copy.branches }}</h3><ul v-if="linkedBranches(selected).length"><li v-for="branch in linkedBranches(selected)" :key="branch" class="issue-branch"><GcIcon name="branch" size="utility" />{{ branch }}</li></ul><p v-else>{{ copy.noBranches }}</p></section>
-            <section><h3>{{ copy.linkedPullRequests }}</h3><ul v-if="linkedPullRequests(selected).length"><li v-for="pullRequest in linkedPullRequests(selected)" :key="pullRequest.key">{{ pullRequest.label }}</li></ul><p v-else>{{ copy.noLinkedPullRequests }}</p></section>
-            <section v-if="selected.kind === 'tracker' && selected.issue.linkedIssues.length"><h3>{{ copy.linkedIssues }}</h3><ul><li v-for="link in selected.issue.linkedIssues" :key="`${link.linkType}:${link.issueId}`">{{ link.linkType }} · {{ link.issueId }} {{ link.summary }}</li></ul></section>
+            <section v-if="!detailLoading"><h3>{{ copy.linkedPullRequests }}</h3><ul v-if="selected.issue.details?.linkedPullRequests?.length || linkedPullRequests(selected).length"><li v-for="link in selected.issue.details?.linkedPullRequests ?? []" :key="`${link.source}:${link.id}`">{{ sourceLabel(link.source) }} · {{ link.id }} · {{ link.title }}</li><li v-for="pullRequest in linkedPullRequests(selected)" :key="pullRequest.key">{{ pullRequest.label }}</li></ul><p v-else>{{ selected.issue.details?.linkedPullRequests ? copy.noLinkedPullRequests : copy.unsupportedLinkedPullRequests }}</p></section>
+            <section v-if="!detailLoading"><h3>{{ copy.linkedIssues }}</h3><ul v-if="selected.issue.details?.linkedIssues?.length"><li v-for="link in selected.issue.details?.linkedIssues ?? []" :key="`${link.source}:${link.id}`">{{ sourceLabel(link.source) }} · {{ link.relationship }} · {{ link.id }} {{ link.title }}</li></ul><p v-else>{{ selected.issue.details?.linkedIssues ? copy.noLinkedIssues : copy.unsupportedLinkedIssues }}</p></section>
             <div class="issue-detail-actions"><button type="button" :disabled="starting" @click="startEntry(selected)">{{ copy.startWork }}</button><button type="button" :disabled="opening" @click="openEntry(selected)">{{ copy.open }}</button></div>
           </div>
         </aside>

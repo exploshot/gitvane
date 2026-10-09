@@ -1,10 +1,12 @@
 use std::{
+    collections::VecDeque,
     fs::File,
     future::Future,
     io::{Read, Write},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     pin::Pin,
+    sync::Mutex,
     time::Duration,
 };
 
@@ -24,6 +26,37 @@ pub const PREVIEW_PORT: u32 = 1027;
 pub const SHARE_TAG: &str = "gitvane-worktree";
 pub const MAX_SCRATCH_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub(crate) const SHA256_BYTES: usize = 32;
+pub const CONSOLE_TAIL_BYTES: usize = 64 * 1024;
+
+pub struct ConsoleTail {
+    bytes: Mutex<VecDeque<u8>>,
+    session_id: MicroVmSessionId,
+}
+
+impl ConsoleTail {
+    pub fn new(session_id: MicroVmSessionId) -> Self {
+        Self { bytes: Mutex::new(VecDeque::new()), session_id }
+    }
+
+    pub fn record(&self, chunk: &[u8]) -> Result<()> {
+        let mut bytes = self.bytes.lock().map_err(|_| self.failed())?;
+        for byte in chunk {
+            if bytes.len() == CONSOLE_TAIL_BYTES {
+                bytes.pop_front();
+            }
+            bytes.push_back(*byte);
+        }
+        Ok(())
+    }
+
+    pub fn snapshot(&self) -> Result<Vec<u8>> {
+        self.bytes.lock().map(|bytes| bytes.iter().copied().collect()).map_err(|_| self.failed())
+    }
+
+    fn failed(&self) -> Error {
+        Error::MicroVmFailed { stage: MicroVmStage::Stream, session_id: self.session_id.clone() }
+    }
+}
 
 pub struct GuestArtifacts {
     pub kernel: PathBuf,
@@ -373,6 +406,9 @@ pub trait BackendDriver: Send + Sync {
     fn in_process_vm_active(&self) -> Result<bool> {
         Ok(false)
     }
+    fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -406,6 +442,9 @@ impl BackendHandle {
     }
     pub fn share_binding(&self) -> ShareBinding {
         self.inner.share_binding()
+    }
+    pub fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+        self.inner.console_tail()
     }
     pub fn from_driver(inner: Box<dyn BackendDriver>) -> Self {
         Self { inner }

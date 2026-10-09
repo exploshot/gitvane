@@ -13,6 +13,7 @@ DAGGER = ROOT / 'ci/src/guest_image.ts'
 SIDECAR_DAGGER = ROOT / 'ci/src/sidecar_bundle.ts'
 RELAY = ROOT / 'nix/guest-mcp-relay.c'
 TASK_SERVICE = ROOT / 'nix/guest-task-service.c'
+SESSION_BACKEND = ROOT / 'crates/agents/src/microvm/session.rs'
 PREVIEW_PROXY = ROOT / 'nix/guest-preview-proxy.c'
 PREVIEW_BACKEND = ROOT / 'crates/agents/src/microvm/backend.rs'
 PREVIEW_LAUNCHER = ROOT / 'crates/agents/src/microvm/preview.rs'
@@ -22,6 +23,26 @@ WORKFLOW = ROOT / '.github/workflows/guest-image.yml'
 
 
 class GuestImageDefinitionTests(unittest.TestCase):
+    def test_guest_task_transport_uses_built_in_vsock_and_idle_safe_host_readers(self):
+        image = DEFINITION.read_text()
+        task = TASK_SERVICE.read_text()
+        backend = PREVIEW_BACKEND.read_text()
+        session = SESSION_BACKEND.read_text()
+        compact_session = ' '.join(session.split())
+        macos = MACOS_BACKEND.read_text()
+        guest_port = re.findall(r'^#define TASK_PORT (\d+)$', task, re.MULTILINE)
+        host_port = re.findall(r'^pub const RELAY_PORT: u32 = (\d+);$', backend, re.MULTILINE)
+        self.assertEqual(len(guest_port), 1)
+        self.assertEqual(len(host_port), 1)
+        self.assertEqual(guest_port, host_port)
+        self.assertIn('CONFIG_VSOCKETS=y', image)
+        self.assertIn('CONFIG_VIRTIO_VSOCKETS=y', image)
+        self.assertIn('grep -qx "CONFIG_$option=y" ${kernel.configfile}', image)
+        self.assertIn("::once:/bin/gitvane-task-service", image)
+        self.assertIn('console=hvc0 root=/dev/vda ro', macos)
+        self.assertIn('clear_idle_read_timeout(output.as_ref(), &description.session_id, MicroVmStage::Handshake)?;', compact_session)
+        self.assertIn('clear_idle_read_timeout(stream.as_ref(), session, MicroVmStage::Egress)?;', compact_session)
+
     def test_nix_source_mounts_cover_local_flake_references(self):
         required = {'flake.nix', 'flake.lock'}
         pending = [FLAKE]

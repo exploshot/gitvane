@@ -3541,6 +3541,28 @@ fn guest_stream_descriptor(stream: &dyn VmStream) -> Option<RawFd> {
     }
 }
 
+pub fn clear_idle_read_timeout(
+    stream: &dyn VmStream,
+    id: &MicroVmSessionId,
+    stage: MicroVmStage,
+) -> Result<()> {
+    let descriptor = guest_stream_descriptor(stream).ok_or_else(|| failed(stage, id))?;
+    let no_timeout = libc::timeval { tv_sec: 0, tv_usec: 0 };
+    let configured = unsafe {
+        libc::setsockopt(
+            descriptor,
+            libc::SOL_SOCKET,
+            libc::SO_RCVTIMEO,
+            (&raw const no_timeout).cast(),
+            std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+        )
+    };
+    if configured != 0 {
+        return Err(failed(stage, id));
+    }
+    Ok(())
+}
+
 impl GuestTransport for NativeGuestTransport {
     fn handshake(
         &self,
@@ -3588,6 +3610,7 @@ impl GuestTransport for NativeGuestTransport {
             .map_err(|_| failed(MicroVmStage::Handshake, &description.session_id))? =
             Some((description.session_id.clone(), *nonce));
         let mut output = backend.connect_vsock(RELAY_PORT)?;
+        clear_idle_read_timeout(output.as_ref(), &description.session_id, MicroVmStage::Handshake)?;
         let output_tx = self.output_tx.clone();
         std::thread::Builder::new()
             .name(OUTPUT_READER_NAME.to_owned())
@@ -3767,6 +3790,7 @@ impl GuestTransport for NativeGuestTransport {
         stream
             .write_all(&bootstrap.encode(FrameLimits::default())?)
             .map_err(|_| failed(MicroVmStage::Egress, session))?;
+        clear_idle_read_timeout(stream.as_ref(), session, MicroVmStage::Egress)?;
         let mut reader =
             stream.try_clone_stream().map_err(|_| failed(MicroVmStage::Egress, session))?;
         *self.egress.lock().map_err(|_| failed(MicroVmStage::Egress, session))? = Some(stream);

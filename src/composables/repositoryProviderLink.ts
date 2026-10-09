@@ -4,7 +4,7 @@ import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBoot
 import type { NotLinkedReason } from '@/constants/repositoryPullRequestsPanel'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { LinkedProviderRepository } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
 
@@ -14,9 +14,9 @@ export type RepositoryProviderLink =
   | { kind: 'connected'; repository: LinkedProviderRepository; connectionId: string; linkedRemoteId?: string }
   | { kind: 'error'; message: string }
 
-async function connectedLink(linked: LinkedProviderRepository, linkedRemoteId?: string): Promise<RepositoryProviderLink> {
-  await bootstrapProviderAccounts()
-  const match = useProvidersStore().accounts.find(account => account.providerAccountId === linked.providerAccountId)
+async function connectedLink(linked: LinkedProviderRepository, providers: ReturnType<typeof useProvidersStore>, linkedRemoteId?: string): Promise<RepositoryProviderLink> {
+  await bootstrapProviderAccounts(providers)
+  const match = providers.accounts.find(account => account.providerAccountId === linked.providerAccountId)
   if (match === undefined) return { kind: 'notLinked', reason: 'unconnectedAccount' }
   return linkedRemoteId === undefined
     ? { kind: 'connected', repository: linked, connectionId: match.connectionId }
@@ -24,6 +24,7 @@ async function connectedLink(linked: LinkedProviderRepository, linkedRemoteId?: 
 }
 
 async function resolveProviderLink(repoPath: string, allowUnverified: boolean): Promise<RepositoryProviderLink> {
+  const providers = useProvidersStore()
   const outcome = await commands.resolveRepositoryProviderLink(repoPath)
   if (outcome.status === 'error') return { kind: 'error', message: outcome.error.message }
   const resolution = outcome.data.resolution
@@ -39,7 +40,7 @@ async function resolveProviderLink(repoPath: string, allowUnverified: boolean): 
     case 'unverified': {
       const linkedRemoteId = resolution.linkedRemoteId ?? undefined
       return allowUnverified || linkedRemoteId !== undefined
-        ? connectedLink(resolution.repository, linkedRemoteId)
+        ? connectedLink(resolution.repository, providers, linkedRemoteId)
         : { kind: 'notLinked', reason: 'unverifiedCandidate' }
     }
     // see NGG-330 review: both only arise after the same cache confirmation
@@ -48,7 +49,7 @@ async function resolveProviderLink(repoPath: string, allowUnverified: boolean): 
     case 'resolved':
     case 'alreadyLinkedElsewhere':
     case 'providerRepositoryAlreadyLinked':
-      return connectedLink(resolution.repository)
+      return connectedLink(resolution.repository, providers)
   }
 }
 

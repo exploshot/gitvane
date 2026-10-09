@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 
 import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { SshConfigHost } from '@/types/generated/bindings'
 
 export type SshConfigHostsState = 'idle' | 'loading' | 'loaded' | 'error'

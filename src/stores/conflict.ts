@@ -7,7 +7,7 @@ import type { ConflictLoadState, ConflictRow } from '@/composables/useConflicts'
 import { CONFLICT_COPY, EMPTY_COUNT, FIRST_HUNK_INDEX, HUNK_STEP } from '@/constants/conflict'
 import type { ConflictChoiceKind } from '@/constants/conflict'
 import type { TabId } from '@/stores/workspace'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { BranchIntegrationRequest, ConflictResolution, IpcError, MergeConflict, RebasePause } from '@/types/generated/bindings'
 
 interface ConflictAdmission {

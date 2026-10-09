@@ -26,7 +26,7 @@ import {
 import type { DirectResetMode } from '@/constants/historyActions'
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type {
   BranchRef, BranchRemovalRequest, ContextTargetState, DestructiveOperation, IpcError, IpcErrorCode, PatchApplyOutcome, Result,
   TagCreateOutcome,

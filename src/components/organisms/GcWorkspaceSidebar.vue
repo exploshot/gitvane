@@ -89,6 +89,7 @@ const props = withDefaults(defineProps<{
   isStashActionPending?: (index: number) => boolean
   stashActionError?: IpcError | null
   isSaveStashPending?: boolean
+  stashSaveDialogOpen?: boolean
   now: number
 }>(), {
   collapsed: false, managingWorktrees: false, query: '',
@@ -97,7 +98,7 @@ const props = withDefaults(defineProps<{
   subtrees: () => [], subtreeComplete: true, subtreeState: 'idle', subtreeError: null,
   isSubtreePullPending: () => false, subtreeActionError: null, isAddSubtreePending: false,
   stashes: () => [], stashState: 'idle', stashError: null,
-  isStashActionPending: () => false, stashActionError: null, isSaveStashPending: false,
+  isStashActionPending: () => false, stashActionError: null, isSaveStashPending: false, stashSaveDialogOpen: false,
 })
 const { labels: menuLabels, unavailable: menuUnavailable } = CONTEXT_MENU_COPY
 
@@ -109,6 +110,7 @@ const emit = defineEmits<{
   pullSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
   addSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
   saveStash: [message: string, includeUntracked: boolean]
+  closeStashSave: []
   applyStash: [index: number, oid: string]
   popStash: [index: number, oid: string]
   dropStash: [index: number, oid: string]
@@ -204,7 +206,6 @@ const { query: explorerQuery, head, branches, divergence, filteredTags, remotes,
 const scrollBody = ref<HTMLElement | null>(null)
 const treeScrollTop = ref(0)
 const subtreeDialogs = ref<InstanceType<typeof GcSubtreeDialogs> | null>(null)
-const stashSaveOpen = ref(false)
 const stashSaveForm = ref<InstanceType<typeof GcSaveStashForm> | null>(null)
 const pendingSectionReveal = ref<string | null>(null)
 const sessionExpansion = ref<Record<string, boolean>>({})
@@ -572,7 +573,7 @@ function confirmStashDrop(entry: StashEntry): void {
   if (stashDrop.confirm(entry)) emit('dropStash', entry.index, entry.oid)
 }
 function closeStashSave(): void {
-  stashSaveOpen.value = false
+  emit('closeStashSave')
   stashSaveForm.value?.reset()
 }
 function submitStashSave(message: string, includeUntracked: boolean): void {
@@ -761,7 +762,7 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
             <GcExplorerSectionHeader v-if="row.kind === 'section'" :label="SECTION_LABELS[row.section]" :count="row.count" :expanded="row.expanded"
               :toggle-ui="`explorer-${row.section}.toggle`" :tree-item="treeItem(row)" @toggle="toggleRow(row.key)">
               <template v-if="SECTIONS_WITH_ACTIONS.includes(row.section)" #actions>
-                <GcExplorerIconButton v-if="row.section === 'stashes'" :label="STASH_COPY.stashChanges" icon="plus" :disabled="repoPath === null" data-ui="explorer-stashes.save" @click="stashSaveOpen = true" />
+                <GcExplorerIconButton v-if="row.section === 'stashes'" :label="STASH_COPY.stashChanges" icon="plus" :disabled="repoPath === null || isSaveStashPending" data-ui="explorer-stashes.save" @click="shell.openStashSave()" />
                 <GcExplorerIconButton v-else-if="row.section === 'worktrees'" :label="managingWorktrees ? REPOSITORY_SURFACE_COPY.hideWorktrees : REPOSITORY_SURFACE_COPY.manageWorktrees"
                   icon="settings" :disabled="repoPath === null" :aria-expanded="managingWorktrees" data-manage-worktrees data-ui="explorer-manage-worktrees" @click="emit('manageWorktrees')" />
                 <GcExplorerIconButton v-else-if="row.section === 'submodules'" :label="SUBMODULE_COPY.refresh" icon="clone" :disabled="repoPath === null || submoduleState === 'loading'" data-ui="explorer-submodules-refresh" @click="emit('reloadSubmodules')" />
@@ -903,7 +904,7 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
       @update:selected-mainline-index="selectMainline($event)"
       @confirm="confirmRemoval()"
     />
-    <GcModal :open="stashSaveOpen" :title="STASH_COPY.stashChanges" role="dialog" @close="closeStashSave">
+    <GcModal :open="stashSaveDialogOpen" :title="STASH_COPY.stashChanges" role="dialog" @close="closeStashSave">
       <GcSaveStashForm ref="stashSaveForm" namespace="explorer-stashes.save-form" :pending="isSaveStashPending" @submit="submitStashSave" />
     </GcModal>
     <GcSubtreeDialogs ref="subtreeDialogs" :repo-path="repoPath" :subtrees="subtrees" :subtree-state="subtreeState"

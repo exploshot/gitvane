@@ -1,4 +1,4 @@
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import {
   REVIEW_DETAIL_PANE_COPY,
   REVIEW_MARK_LIMITS,

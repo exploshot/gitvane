@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 
-import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
+import { bootstrapProviderAccounts, resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import {
   cachedProviderMapping, invalidateProviderMapping, providerMappingKey, PROVIDER_REPOSITORY_REVALIDATION_TTL_MS,
@@ -15,6 +15,7 @@ import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboar
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
@@ -365,7 +366,9 @@ describe('GcRepositoryPullRequestsPanel', () => {
     setActivePinia(pinia)
     readyRepository(pinia, '/repos/group/project')
     const wrapper = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia], stubs: { GcPullRequestDashboard: true } } })
-    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('resolved'))
+    await vi.advanceTimersByTimeAsync(0)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.attributes('data-pr-panel-state')).toBe('resolved')
     let finish!: (value: Result<MappedProviderRepository, IpcError>) => void
     bindings.mapLinkedProviderRepository.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
 
@@ -418,6 +421,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
     readyRepository(pinia, '/repos/group/project')
     const first = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
     await vi.waitFor(() => expect(first.attributes('data-pr-panel-state')).toBe('resolved'))
+    await flushPromises()
     first.unmount()
     now.mockReturnValue(1_000 + PROVIDER_REPOSITORY_REVALIDATION_TTL_MS)
     let finish!: (value: Result<MappedProviderRepository, IpcError>) => void
@@ -449,6 +453,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
     readyRepository(pinia, '/repos/group/project')
     const first = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
     await vi.waitFor(() => expect(first.attributes('data-pr-panel-state')).toBe('resolved'))
+    await flushPromises()
     first.unmount()
     now.mockReturnValue(1_000 + PROVIDER_REPOSITORY_REVALIDATION_TTL_MS)
     bindings.mapLinkedProviderRepository.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Repository not found (404)' } })
@@ -473,6 +478,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
     readyRepository(pinia, '/repos/group/project')
     const first = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
     await vi.waitFor(() => expect(first.attributes('data-pr-panel-state')).toBe('resolved'))
+    await flushPromises()
     first.unmount()
 
     const second = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
@@ -645,6 +651,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
   })
 
   it('uses exact providerAccountId matching to resolve the correct account among multiple on the same host', async () => {
+    const repoPath = '/repos/group/project'
     const workAccount: ProviderAccountView = {
       connectionId: 'github|account-2', kind: 'gitHub', deployment: 'cloud', accountId: 'account-2',
       login: 'octocat-work', apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'provider_account:2',
@@ -656,7 +663,15 @@ describe('GcRepositoryPullRequestsPanel', () => {
     const items = [pr({ id: 'pr-7', number: 7, title: 'Ship the panel' })]
     api.listCachedPullRequests.mockResolvedValue(page({ items, returned: items.length }))
 
-    const { wrapper } = mountPanel('/repos/group/project')
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    readyRepository(pinia, repoPath)
+    await bootstrapProviderAccounts(useProvidersStore(pinia))
+    expect(useProvidersStore(pinia).accounts).toEqual([account, workAccount])
+    expect(bindings.listProviderAccounts).toHaveBeenCalledTimes(1)
+    const wrapper = mount(GcRepositoryPullRequestsPanel, {
+      props: { repoPath }, global: { plugins: [pinia] },
+    })
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('resolved'))
     expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledWith(workAccount.connectionId, workLinked.providerAccountId, workLinked.fullPath, null)
   })

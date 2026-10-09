@@ -448,6 +448,7 @@ def verify(args):
         print(f'verify: {error}', file=sys.stderr)
         return 1
 
+    raw_cleared = False
     try:
         with tempfile.TemporaryDirectory(prefix='gitvane-gate-source-') as temporary:
             source = Path(temporary) / 'source'
@@ -457,16 +458,21 @@ def verify(args):
             gated.cwd = source
             gated.command = command_with_source(args.command, source)
             gated.live_log = True
+            raw.unlink(missing_ok=True)
+            raw_cleared = True
             status = run(gated)
     except KeyboardInterrupt:
-        summarize_failure(log, raw, retain_raw=True)
+        if raw_cleared and raw.exists():
+            summarize_failure(log, raw, retain_raw=True)
+        else:
+            verdict(log, RED, 'Gate verification interrupted before command output was created')
         raise
     except (OSError, subprocess.CalledProcessError, tarfile.TarError, ValueError) as error:
         verdict(log, RED, f'Cannot export gated revision ({error})')
         print(f'verify: {error}', file=sys.stderr)
         return 1
     if status:
-        if log.exists() and log.read_text().startswith(STALLED):
+        if log.exists() and log.read_bytes().startswith(STALLED.encode()):
             return status
         summarize_failure(log, raw)
         print(RED)

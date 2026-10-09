@@ -307,6 +307,83 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertIn('test_fixture', args.log.read_text())
             self.assertFalse(args.stamp.exists())
 
+    def test_interrupted_export_does_not_summarize_previous_raw_log(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+            previous = b'ERROR: previous_test (fixture.GateTests.previous_test)\n'
+            args.raw.write_bytes(previous)
+            args.stamp.write_text('stale-revision\n')
+
+            def git(*arguments):
+                return '' if arguments[0] == 'status' else 'captured-revision'
+
+            with mock.patch.object(gate, 'git', side_effect=git):
+                with mock.patch.object(gate, 'export_revision', side_effect=KeyboardInterrupt):
+                    with mock.patch.object(gate, 'summarize_failure') as summarize:
+                        with mock.patch.object(gate, 'run') as runner:
+                            with self.assertRaises(KeyboardInterrupt):
+                                gate.verify(args)
+            summarize.assert_not_called()
+            runner.assert_not_called()
+            self.assertEqual(args.raw.read_bytes(), previous)
+            self.assertTrue(args.log.read_text().startswith(gate.RED + '\n'))
+            self.assertNotIn('previous_test', args.log.read_text())
+            self.assertFalse(args.stamp.exists())
+
+    def test_interrupted_run_without_output_does_not_summarize_previous_raw_log(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+            args.raw.write_text('ERROR: previous_test (fixture.GateTests.previous_test)\n')
+
+            def git(*arguments):
+                return '' if arguments[0] == 'status' else 'captured-revision'
+
+            def interrupted(_args):
+                self.assertFalse(args.raw.exists())
+                raise KeyboardInterrupt
+
+            with mock.patch.object(gate, 'git', side_effect=git):
+                with mock.patch.object(gate, 'export_revision'):
+                    with mock.patch.object(gate, 'run', side_effect=interrupted) as runner:
+                        with mock.patch.object(gate, 'summarize_failure') as summarize:
+                            with self.assertRaises(KeyboardInterrupt):
+                                gate.verify(args)
+            runner.assert_called_once()
+            summarize.assert_not_called()
+            self.assertFalse(args.raw.exists())
+            self.assertEqual(args.log.read_text().splitlines(),
+                             [gate.RED, 'Gate verification interrupted before command output was created'])
+            self.assertFalse(args.stamp.exists())
+
+    def test_binary_child_failure_reaches_summary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+            failure = b'ERROR: binary_test (fixture.GateTests.binary_test)\xff\n'
+
+            def git(*arguments):
+                return '' if arguments[0] == 'status' else 'captured-revision'
+
+            def failed(gate_args):
+                gate_args.raw.write_bytes(failure)
+                with gate_args.log.open('ab') as output:
+                    output.write(failure)
+                return 1
+
+            with mock.patch.object(gate, 'git', side_effect=git):
+                with mock.patch.object(gate, 'export_revision'):
+                    with mock.patch.object(gate, 'run', side_effect=failed):
+                        with mock.patch.object(gate, 'summarize_failure') as summarize:
+                            self.assertEqual(gate.verify(args), 1)
+            summarize.assert_called_once_with(args.log, args.raw)
+            self.assertIn(failure, args.log.read_bytes())
+            self.assertFalse(args.stamp.exists())
+
     def test_live_gate_log_keeps_failing_name_before_summary(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

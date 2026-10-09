@@ -71,6 +71,17 @@ class TauriWdioArtifactTests(unittest.TestCase):
         self.assertIn('node --test tools/tauri-wdio/guest-session.test.mjs', macos)
         self.assertIn('node run.mjs', macos)
 
+    def test_macos_preview_bundle_enables_pnpm_for_tauri_build_hook(self):
+        workflow = (ROOT / '.github/workflows/verify.yml').read_text()
+        macos = workflow.split('  macos-preview-wdio:\n', 1)[1].split('\n  verify:', 1)[0]
+        tauri = (ROOT / 'src-tauri/tauri.conf.json').read_text()
+        self.assertIn('"beforeBuildCommand": "pnpm build"', tauri)
+        enable = macos.index('corepack enable pnpm')
+        install = macos.index('corepack pnpm install --frozen-lockfile')
+        build = macos.index('corepack pnpm tauri build --debug --features wdio-webdriver --bundles app')
+        self.assertLess(enable, install)
+        self.assertLess(install, build)
+
 
 if __name__ == '__main__':
     unittest.main()

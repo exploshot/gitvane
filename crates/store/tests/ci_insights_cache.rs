@@ -3,6 +3,9 @@ use shared_types::CiCheckAttempt;
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PRE_CI_SCHEMA_VERSION: u32 = 14;
+const BRANCH_CACHE_SCHEMA_VERSION: u32 = 15;
+const FIRST_PR: u64 = 7;
+const REUSED_BRANCH_PR: u64 = 8;
 
 fn attempt(id: &str, conclusion: &str, completed: i64) -> CiCheckAttempt {
     CiCheckAttempt {
@@ -22,16 +25,89 @@ fn merges_reruns_and_keeps_repository_branches_isolated() {
     let second = vec![attempt("passed", "success", 40)];
     assert_eq!(first.len(), 1);
     assert_eq!(second.len(), 1);
-    store::merge_ci_check_attempts(&database, "repository-a", "main", &first).expect("first");
-    store::merge_ci_check_attempts(&database, "repository-a", "main", &second).expect("second");
-    let main = store::get_ci_check_attempts(&database, "repository-a", "main").expect("main");
+    store::merge_ci_check_attempts(&database, "repository-a", "main", FIRST_PR, &first)
+        .expect("first");
+    store::merge_ci_check_attempts(&database, "repository-a", "main", FIRST_PR, &second)
+        .expect("second");
+    let main =
+        store::get_ci_check_attempts(&database, "repository-a", "main", FIRST_PR).expect("main");
     assert_eq!(main.len(), 2);
     assert_eq!(main[0].id, "failed");
     assert_eq!(main[1].id, "passed");
-    let other = store::get_ci_check_attempts(&database, "repository-a", "feature").expect("other");
+    let other = store::get_ci_check_attempts(&database, "repository-a", "feature", FIRST_PR)
+        .expect("other");
     assert_eq!(other.len(), 0);
-    let other = store::get_ci_check_attempts(&database, "repository-b", "main").expect("other");
+    let other =
+        store::get_ci_check_attempts(&database, "repository-b", "main", FIRST_PR).expect("other");
     assert_eq!(other.len(), 0);
+}
+
+#[test]
+fn reused_branch_does_not_merge_prior_pull_request_checks() {
+    let database = store::open_in_memory().expect("cache");
+    let previous = vec![attempt("old-failure", "failure", 20)];
+    let current = vec![attempt("new-success", "success", 40)];
+    assert_eq!(previous.len(), 1);
+    assert_eq!(current.len(), 1);
+    store::merge_ci_check_attempts(&database, "repository-a", "feature", FIRST_PR, &previous)
+        .expect("previous PR");
+    let current_history = store::merge_ci_check_attempts(
+        &database,
+        "repository-a",
+        "feature",
+        REUSED_BRANCH_PR,
+        &current,
+    )
+    .expect("current PR");
+    assert_eq!(current_history, current);
+    let previous_history =
+        store::get_ci_check_attempts(&database, "repository-a", "feature", FIRST_PR)
+            .expect("previous history");
+    assert_eq!(previous_history, previous);
+}
+
+#[test]
+fn version_fifteen_cache_migration_discards_old_ci_scope_and_preserves_graph_cache() {
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("state.redb");
+    let database = store::open_or_create(&path).expect("cache");
+    let graph_key = store::commit_graph_cache_key("repository-a", &[]);
+    store::put_commit_graph(&database, &graph_key, &[]).expect("graph cache");
+    let previous = vec![attempt("old-failure", "failure", 20)];
+    assert_eq!(previous.len(), 1);
+    store::merge_ci_check_attempts(&database, "repository-a", "feature", FIRST_PR, &previous)
+        .expect("old CI cache");
+    let write = database.begin_write().expect("write");
+    write
+        .open_table(store::META_TABLE)
+        .expect("meta")
+        .insert(store::SCHEMA_VERSION_KEY, BRANCH_CACHE_SCHEMA_VERSION)
+        .expect("version");
+    write.commit().expect("commit");
+    drop(database);
+
+    let database = store::open_or_create(&path).expect("migrate");
+    let read = database.begin_read().expect("read");
+    let ci = read.open_table(store::CI_INSIGHTS_CACHE_TABLE).expect("CI cache");
+    let graph = read.open_table(store::COMMIT_GRAPH_CACHE_TABLE).expect("graph cache");
+    let index = read.open_table(store::CACHE_ENTRY_BYTES_TABLE).expect("retention index");
+    assert_eq!(ci.len().expect("CI rows"), 0);
+    assert_eq!(graph.len().expect("graph rows"), 1);
+    assert_eq!(index.len().expect("retention rows"), 1);
+    drop(index);
+    drop(graph);
+    drop(ci);
+    drop(read);
+    assert!(store::get_commit_graph(&database, &graph_key).expect("graph read").is_some());
+    let rebuilt = store::merge_ci_check_attempts(
+        &database,
+        "repository-a",
+        "feature",
+        REUSED_BRANCH_PR,
+        &previous,
+    )
+    .expect("rebuilt CI cache");
+    assert_eq!(rebuilt, previous);
 }
 
 #[test]

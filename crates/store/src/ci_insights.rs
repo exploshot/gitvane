@@ -16,7 +16,7 @@ const CACHE_KEY_SEPARATOR: u8 = 0;
 const INVALID_CACHE_SCOPE: &str = "CI cache repository or branch is invalid";
 const INVALID_CACHE_RECORD: &str = "CI cache record is invalid";
 
-fn key(repository_id: &str, branch: &str) -> Result<Vec<u8>> {
+fn key(repository_id: &str, branch: &str, number: u64) -> Result<Vec<u8>> {
     if repository_id.is_empty()
         || branch.is_empty()
         || repository_id.as_bytes().contains(&CACHE_KEY_SEPARATOR)
@@ -28,6 +28,8 @@ fn key(repository_id: &str, branch: &str) -> Result<Vec<u8>> {
     digest.update(repository_id.as_bytes());
     digest.update([CACHE_KEY_SEPARATOR]);
     digest.update(branch.as_bytes());
+    digest.update([CACHE_KEY_SEPARATOR]);
+    digest.update(number.to_be_bytes());
     Ok(digest.finalize().to_vec())
 }
 
@@ -35,8 +37,9 @@ pub fn get_ci_check_attempts(
     database: &Database,
     repository_id: &str,
     branch: &str,
+    number: u64,
 ) -> Result<Vec<CiCheckAttempt>> {
-    let key = key(repository_id, branch)?;
+    let key = key(repository_id, branch, number)?;
     let read =
         database.begin_read().map_err(store_err("begin_read", CI_INSIGHTS_CACHE_TABLE.name()))?;
     let table = read
@@ -52,12 +55,13 @@ pub fn merge_ci_check_attempts(
     database: &Database,
     repository_id: &str,
     branch: &str,
+    number: u64,
     incoming: &[CiCheckAttempt],
 ) -> Result<Vec<CiCheckAttempt>> {
     if incoming.len() > CI_INSIGHT_MAX_ATTEMPTS {
         return Err(Error::Validation { reason: INVALID_CACHE_RECORD.to_owned() });
     }
-    let key = key(repository_id, branch)?;
+    let key = key(repository_id, branch, number)?;
     let write =
         database.begin_write().map_err(store_err("begin_write", CI_INSIGHTS_CACHE_TABLE.name()))?;
     let mut attempts = BTreeMap::new();

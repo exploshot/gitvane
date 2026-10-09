@@ -141,6 +141,32 @@ pub(crate) fn put(
     Ok(())
 }
 
+pub(crate) fn clear_kind(transaction: &WriteTransaction, kind: u8) -> Result<(), Error> {
+    let mut index = transaction
+        .open_table(CACHE_ENTRY_BYTES_TABLE)
+        .map_err(store_err("open_index", CACHE_RETENTION_SUBJECT))?;
+    let mut totals = transaction
+        .open_table(CACHE_TOTAL_BYTES_TABLE)
+        .map_err(store_err("open_totals", CACHE_RETENTION_SUBJECT))?;
+    let mut victims = Vec::new();
+    for entry in index.iter().map_err(store_err("index_iter", CACHE_RETENTION_SUBJECT))? {
+        let (key, value) = entry.map_err(store_err("index_entry", CACHE_RETENTION_SUBJECT))?;
+        let key = key.value();
+        if key.len() < INDEX_HEADER_BYTES {
+            return Err(store_err("retention_index_invalid", CACHE_RETENTION_SUBJECT)(
+                "truncated cache index key",
+            ));
+        }
+        if key[REPOSITORY_DIGEST_BYTES] == kind {
+            victims.push((key.to_vec(), value.value()));
+        }
+    }
+    for victim in victims {
+        evict(transaction, &mut index, &mut totals, victim)?;
+    }
+    Ok(())
+}
+
 fn evict(
     transaction: &WriteTransaction,
     index: &mut redb::Table<&[u8], u64>,

@@ -14,6 +14,7 @@ const MAX_CHECK_PAGES: usize = 5;
 const MAX_HISTORY_PAGES: usize = 10;
 const MAX_HISTORY_HEADS: usize = 10;
 const MAX_PIPELINES: usize = 5;
+const STATUS_ATTEMPT_PREFIX: &str = "status:";
 
 fn unavailable(reason: CiInsightsUnavailableReason) -> CiInsights {
     CiInsights::Unavailable { reason }
@@ -28,6 +29,62 @@ fn attempt(check: domain::CheckRun) -> CiCheckAttempt {
         started_at_seconds: check.started_at.map(|value| value.epoch_seconds()),
         completed_at_seconds: check.completed_at.map(|value| value.epoch_seconds()),
     }
+}
+
+fn status_attempt(check: domain::CheckRun) -> CiCheckAttempt {
+    let mut converted = attempt(check);
+    converted.id.insert_str(0, STATUS_ATTEMPT_PREFIX);
+    converted
+}
+
+async fn status_attempts(
+    adapter: &Adapter,
+    repository: &identity::RepositoryIdentity,
+    head_oid: &str,
+) -> Result<Vec<CiCheckAttempt>, CiInsightsUnavailableReason> {
+    let mut attempts = Vec::new();
+    let mut cursor = PageCursor::First;
+    for _ in 0..MAX_CHECK_PAGES {
+        let page = match adapter {
+            Adapter::GitHub(adapter) => adapter.commit_statuses(repository, head_oid, cursor).await,
+            Adapter::GitLab(adapter) => adapter.commit_statuses(repository, head_oid, cursor).await,
+        }
+        .map_err(|_| CiInsightsUnavailableReason::ProviderUnavailable)?;
+        if attempts.len() + page.items.len() > CI_INSIGHT_MAX_ATTEMPTS {
+            return Err(CiInsightsUnavailableReason::HistoryIncomplete);
+        }
+        let next = page.cursor();
+        attempts.extend(page.items.into_iter().map(status_attempt));
+        match next {
+            Some(next) => cursor = next,
+            None => return Ok(attempts),
+        }
+    }
+    Err(CiInsightsUnavailableReason::HistoryIncomplete)
+}
+
+pub async fn head_attempts(
+    adapter: &Adapter,
+    repository: &identity::RepositoryIdentity,
+    request: &domain::ChangeRequest,
+) -> Result<Vec<CiCheckAttempt>, CiInsightsUnavailableReason> {
+    let mut attempts = match adapter {
+        Adapter::GitHub(adapter) => github_attempts(adapter, repository, request).await?,
+        Adapter::GitLab(adapter) => gitlab_attempts(adapter, repository, request).await?,
+    };
+    let statuses = match adapter {
+        Adapter::GitHub(github) => {
+            let source = source_repository(github.scope(), repository, request)
+                .map_err(|_| CiInsightsUnavailableReason::ProviderUnavailable)?;
+            status_attempts(adapter, &source, &request.head_oid).await?
+        }
+        Adapter::GitLab(_) => status_attempts(adapter, repository, &request.head_oid).await?,
+    };
+    if attempts.len() + statuses.len() > CI_INSIGHT_MAX_ATTEMPTS {
+        return Err(CiInsightsUnavailableReason::HistoryIncomplete);
+    }
+    attempts.extend(statuses);
+    Ok(attempts)
 }
 
 pub async fn collect(
@@ -59,11 +116,7 @@ pub async fn collect(
     for head_oid in heads {
         let mut selected = request.clone();
         selected.head_oid = head_oid;
-        let collected = match &concrete.adapter {
-            Adapter::GitHub(adapter) => github_attempts(adapter, &identity, &selected).await,
-            Adapter::GitLab(adapter) => gitlab_attempts(adapter, &identity, &selected).await,
-        };
-        let mut collected = match collected {
+        let mut collected = match head_attempts(&concrete.adapter, &identity, &selected).await {
             Ok(collected) => collected,
             Err(reason) => return unavailable(reason),
         };
@@ -78,7 +131,8 @@ pub async fn collect(
         repository.connection_id,
         repository.remote_id
     );
-    match workspace_runtime::ci_insights::observe(cache, &repository_id, &branch, &attempts) {
+    match workspace_runtime::ci_insights::observe(cache, &repository_id, &branch, number, &attempts)
+    {
         Ok(report) => report,
         Err(_) => unavailable(CiInsightsUnavailableReason::RepositoryUnavailable),
     }

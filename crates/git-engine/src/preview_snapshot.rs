@@ -46,6 +46,10 @@ impl PreviewSnapshot {
             detail: INVALID_REVISION.to_owned(),
         })
     }
+
+    pub fn preserve(self) {
+        let _ = self.directory.keep();
+    }
 }
 
 fn invalid(reason: &'static str) -> Error {

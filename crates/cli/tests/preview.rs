@@ -459,6 +459,42 @@ fn preview_stop_reports_failed_cleanup_retry_with_nonzero_exit() {
 }
 
 #[test]
+fn preview_stop_rejects_stopped_session_with_recorded_vm_residue() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (store, identity, share, generation) =
+        recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    store
+        .advance_preview_session(
+            identity.clone(),
+            generation,
+            PreviewPhase::Stopping,
+            None,
+            Some(shared_types::preview::PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("stopping");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            generation,
+            PreviewPhase::Stopped,
+            None,
+            Some(shared_types::preview::PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("legacy stopped state");
+    let pending = store.list_preview_recovery_vms().expect("VM records");
+    assert_eq!(pending.len(), 1);
+    let (code, outcome) = run(data.path(), &fixture.path, &["stop", VM_SESSION_ID]);
+    assert_ne!(code, 0, "{outcome}");
+    assert_eq!(outcome["result"], json!({"kind":"unavailable","value":"workspace"}));
+    assert!(share.exists());
+    let session = store.get_preview_session(identity).expect("session").expect("record");
+    assert_eq!(session.phase, PreviewPhase::Stopped);
+}
+
+#[test]
 fn preview_failed_session_status_and_logs_exit_nonzero() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");

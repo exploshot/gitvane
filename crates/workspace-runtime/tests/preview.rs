@@ -152,6 +152,67 @@ fn preview_service_does_not_recover_a_live_process_owned_session() {
     );
 }
 
+#[test]
+fn stopped_session_with_vm_record_is_typed_unavailable() {
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let service = PreviewService::new(Arc::clone(&store));
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+    };
+    let session = begin_authorized_session(&store, identity.clone());
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Starting,
+            None,
+            None,
+            false,
+        )
+        .expect("starting");
+    let scratch_root = data.path().join("scratch");
+    store
+        .record_preview_vm(
+            identity.clone(),
+            session.generation,
+            VM_SESSION_ID.to_owned(),
+            scratch_root.join("share").to_str().expect("share").to_owned(),
+            scratch_root.join("scratch.raw").to_str().expect("scratch").to_owned(),
+        )
+        .expect("VM record");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Stopping,
+            None,
+            Some(PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("stopping");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Stopped,
+            None,
+            Some(PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("legacy stopped state");
+    let pending = store.list_preview_recovery_vms().expect("VM records");
+    assert_eq!(pending.len(), 1);
+    let unavailable = PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace);
+    assert_eq!(service.session(identity.clone()).expect("owner status"), unavailable);
+    let peer = PreviewService::peer(Arc::clone(&store));
+    assert_eq!(peer.session(identity.clone()).expect("peer status"), unavailable);
+    assert_eq!(peer.stop_by_session_id(VM_SESSION_ID).expect("peer stop"), unavailable);
+}
+
 #[tokio::test]
 async fn missing_preview_bundle_returns_typed_guest_unavailable() {
     let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
@@ -1090,6 +1151,9 @@ struct FakeLauncher {
     guest: Arc<FakeGuest>,
     launches: Mutex<Vec<PreviewLaunchRecord>>,
     refused: AtomicBool,
+    teardown_after_record: AtomicBool,
+    refuse_recovery: AtomicBool,
+    recovered_with_snapshot: Mutex<Vec<bool>>,
     double_record: AtomicBool,
     record_ownership: AtomicBool,
     gate: Option<Arc<LaunchGate>>,
@@ -1101,6 +1165,9 @@ impl FakeLauncher {
             guest: Arc::new(FakeGuest::new()),
             launches: Mutex::new(Vec::new()),
             refused: AtomicBool::new(false),
+            teardown_after_record: AtomicBool::new(false),
+            refuse_recovery: AtomicBool::new(false),
+            recovered_with_snapshot: Mutex::new(Vec::new()),
             double_record: AtomicBool::new(false),
             record_ownership: AtomicBool::new(false),
             gate: None,
@@ -1129,6 +1196,14 @@ impl PreviewGuestLauncher for FakeLauncher {
                 launched: false,
             };
             record(ownership.clone())?;
+            if self.teardown_after_record.load(Ordering::SeqCst) {
+                std::fs::create_dir(&ownership.share_path).expect("VM share");
+                record(agents::microvm::preview::PreviewVmOwnership {
+                    process_identity: Some("simulated-process".to_owned()),
+                    launched: true,
+                    ..ownership.clone()
+                })?;
+            }
             if self.double_record.load(Ordering::SeqCst) {
                 record(ownership)?;
             }
@@ -1153,7 +1228,39 @@ impl PreviewGuestLauncher for FakeLauncher {
                 reason: REGISTRATION_REFUSED.to_owned(),
             });
         }
+        if self.teardown_after_record.load(Ordering::SeqCst) {
+            return Err(shared_errors::Error::MicroVmTeardown {
+                session_id: shared_errors::MicroVmSessionId::try_from(VM_SESSION_ID.to_owned())
+                    .expect("session id"),
+                residue: vec![shared_errors::TeardownResidue {
+                    kind: shared_errors::microvm::ResidueKind::VmProcess,
+                    identifier: VM_SESSION_ID.to_owned(),
+                }],
+            });
+        }
         Ok(Arc::clone(&self.guest) as Arc<dyn PreviewGuest>)
+    }
+
+    fn recover(
+        &self,
+        ownership: &agents::microvm::preview::PreviewVmOwnership,
+    ) -> shared_errors::Result<()> {
+        if !self.teardown_after_record.load(Ordering::SeqCst) {
+            return agents::microvm::preview::recover_preview_vm(ownership);
+        }
+        self.recovered_with_snapshot
+            .lock()
+            .expect("recovery calls")
+            .push(ownership.share_path.parent().expect("snapshot").exists());
+        if self.refuse_recovery.load(Ordering::SeqCst) {
+            return Err(shared_errors::Error::Validation {
+                reason: REGISTRATION_REFUSED.to_owned(),
+            });
+        }
+        if ownership.share_path.exists() {
+            std::fs::remove_dir_all(&ownership.share_path).expect("remove VM share");
+        }
+        Ok(())
     }
 }
 
@@ -1960,6 +2067,92 @@ async fn peer_retries_failed_snapshot_removal_after_guest_stops() {
     assert!(!snapshot.exists());
     let remaining = store.list_preview_recovery_snapshots().expect("remaining snapshots");
     assert_eq!(remaining.len(), 0);
+}
+
+#[tokio::test]
+async fn launch_teardown_retry_stops_recorded_vm_before_removing_snapshot() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.record_ownership.store(true, Ordering::SeqCst);
+    launcher.teardown_after_record.store(true, Ordering::SeqCst);
+    launcher.refuse_recovery.store(true, Ordering::SeqCst);
+    let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
+    assert_eq!(
+        fixture.service.start(fixture.request.clone()).await.expect("start outcome"),
+        PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest)
+    );
+    let snapshot = launcher.launches.lock().expect("launches")[0]
+        .snapshot_path
+        .parent()
+        .expect("snapshot")
+        .to_path_buf();
+    let share = snapshot.join(format!("gitvane-preview-{VM_SESSION_ID}"));
+    let store = open_app_sql_store(fixture._data.path()).expect("store");
+    let failed = store
+        .get_preview_session(fixture.identity.clone())
+        .expect("stored session")
+        .expect("session");
+    assert_eq!(failed.phase, PreviewPhase::Failed);
+    assert!(failed.cleanup_error);
+    assert!(snapshot.exists());
+    assert!(share.exists());
+    let pending = store.list_preview_recovery_vms().expect("VM records");
+    assert_eq!(pending.len(), 1);
+    let snapshots = store.list_preview_recovery_snapshots().expect("snapshot records");
+    assert_eq!(snapshots.len(), 1);
+
+    launcher.refuse_recovery.store(false, Ordering::SeqCst);
+    let PreviewSessionOutcome::Session(stopped) =
+        fixture.service.stop(fixture.identity.clone(), failed.generation).expect("retry stop")
+    else {
+        panic!("retry unavailable");
+    };
+    assert_eq!(stopped.phase, PreviewPhase::Stopped);
+    assert!(!stopped.cleanup_error);
+    assert_eq!(stopped.guest_running, Some(false));
+    assert_eq!(stopped.snapshot_residue, Some(false));
+    assert!(!share.exists());
+    assert!(!snapshot.exists());
+    let calls = launcher.recovered_with_snapshot.lock().expect("recovery calls");
+    assert!(calls.len() >= 2);
+    assert!(calls.iter().all(|snapshot_was_present| *snapshot_was_present));
+    assert_eq!(store.list_preview_recovery_vms().expect("remaining VMs").len(), 0);
+    assert_eq!(store.list_preview_recovery_snapshots().expect("remaining snapshots").len(), 0);
+}
+
+#[tokio::test]
+async fn launch_teardown_retry_keeps_failed_session_when_vm_stop_fails() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.record_ownership.store(true, Ordering::SeqCst);
+    launcher.teardown_after_record.store(true, Ordering::SeqCst);
+    launcher.refuse_recovery.store(true, Ordering::SeqCst);
+    let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
+    assert_eq!(
+        fixture.service.start(fixture.request.clone()).await.expect("start outcome"),
+        PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest)
+    );
+    let snapshot = launcher.launches.lock().expect("launches")[0]
+        .snapshot_path
+        .parent()
+        .expect("snapshot")
+        .to_path_buf();
+    let store = open_app_sql_store(fixture._data.path()).expect("store");
+    let generation = store
+        .get_preview_session(fixture.identity.clone())
+        .expect("stored session")
+        .expect("session")
+        .generation;
+    let PreviewSessionOutcome::Session(failed) =
+        fixture.service.stop(fixture.identity.clone(), generation).expect("retry stop")
+    else {
+        panic!("retry unavailable");
+    };
+    assert_eq!(failed.phase, PreviewPhase::Failed);
+    assert!(failed.cleanup_error);
+    assert_eq!(failed.guest_running, None);
+    assert_eq!(failed.snapshot_residue, Some(true));
+    assert!(snapshot.exists());
+    assert_eq!(store.list_preview_recovery_vms().expect("remaining VMs").len(), 1);
+    assert_eq!(store.list_preview_recovery_snapshots().expect("remaining snapshots").len(), 1);
 }
 
 #[tokio::test]

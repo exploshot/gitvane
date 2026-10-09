@@ -62,6 +62,10 @@ pub trait PreviewGuestLauncher: Send + Sync {
         request: PreviewLaunchRequest<'_>,
         record: &dyn Fn(PreviewVmOwnership) -> Result<()>,
     ) -> Result<Arc<dyn PreviewGuest>>;
+
+    fn recover(&self, ownership: &PreviewVmOwnership) -> Result<()> {
+        recover_preview_vm(ownership)
+    }
 }
 
 pub struct PreviewLaunchRequest<'a> {

@@ -297,6 +297,114 @@ fn preview_vm_ownership_is_durable_until_reconciled() {
 }
 
 #[test]
+fn preview_recovery_does_not_stop_session_with_vm_residue() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
+    store
+        .set_preview_authorization(identity.clone(), authorization(&configured))
+        .expect("authorization");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Starting,
+            None,
+            None,
+            false,
+        )
+        .expect("starting");
+    store
+        .record_preview_vm(
+            identity.clone(),
+            session.generation,
+            VM_SESSION_ID.to_owned(),
+            directory.path().join("share").to_str().expect("share").to_owned(),
+            directory.path().join("scratch").to_str().expect("scratch").to_owned(),
+        )
+        .expect("VM record");
+    let pending = store.list_preview_recovery_vms().expect("pending VMs");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(store.recover_preview_sessions().expect("recover with VM"), 0);
+    assert_eq!(
+        store.get_preview_session(identity.clone()).expect("session").expect("record").phase,
+        PreviewPhase::Starting
+    );
+    store.clear_preview_vm(identity.clone(), session.generation).expect("clear VM");
+    assert_eq!(store.recover_preview_sessions().expect("recover without VM"), 1);
+    assert_eq!(
+        store.get_preview_session(identity).expect("session").expect("record").phase,
+        PreviewPhase::Stopped
+    );
+}
+
+#[test]
+fn preview_owner_recovery_clears_failure_after_vm_record_is_drained() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
+    store
+        .set_preview_authorization(identity.clone(), authorization(&configured))
+        .expect("authorization");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Starting,
+            None,
+            None,
+            false,
+        )
+        .expect("starting");
+    store
+        .record_preview_vm(
+            identity.clone(),
+            session.generation,
+            VM_SESSION_ID.to_owned(),
+            directory.path().join("share").to_str().expect("share").to_owned(),
+            directory.path().join("scratch").to_str().expect("scratch").to_owned(),
+        )
+        .expect("VM record");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Failed,
+            Some(PreviewFailure::Cleanup),
+            Some(PreviewStopReason::CleanupFailed),
+            true,
+        )
+        .expect("failed cleanup");
+    let owner = "recovery-owner".to_owned();
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), session.generation, None, owner.clone())
+            .expect("claim")
+    );
+    assert!(
+        !store
+            .finish_preview_session_recovery(identity.clone(), session.generation, owner.clone())
+            .expect("blocked recovery")
+    );
+    store.clear_preview_vm(identity.clone(), session.generation).expect("clear VM");
+    assert!(
+        store
+            .finish_preview_session_recovery(identity.clone(), session.generation, owner)
+            .expect("finish recovery")
+    );
+    let settled = store.get_preview_session(identity).expect("session").expect("record");
+    assert_eq!(settled.phase, PreviewPhase::Stopped);
+    assert_eq!(settled.failure, None);
+    assert!(!settled.cleanup_error);
+}
+
+#[test]
 fn preview_session_owner_id_and_bounded_logs_survive_reopen() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");

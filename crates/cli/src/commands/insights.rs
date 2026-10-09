@@ -20,21 +20,34 @@ const INDEX_BUILDING_TEXT: &str = "Repository history is indexing. Retry shortly
 const SNAPSHOT_REPLACED_TEXT: &str = "Repository history changed. Retry shortly.\n";
 const NO_OWNER_GAPS_TEXT: &str = "No uncovered hotspot files.\n";
 const UNKNOWN_INSIGHTS_COMMAND: &str = "unknown repository insights command";
+const REPOSITORY_NOT_FOUND_CODE: &str = "repository_not_found";
+const REPOSITORY_PATH_UNAVAILABLE_CODE: &str = "repository_path_unavailable";
+const REPOSITORY_NOT_IN_SESSION_CODE: &str = "repository_not_in_session";
+const PROVIDER_REPOSITORY_NOT_ADMITTED_CODE: &str = "provider_repository_not_admitted";
 
 pub fn unavailable(reason: String) -> Result<Output, Failure> {
     present(FileHotspots::Unavailable { reason })
 }
 
-fn unavailable_for(command: &str, reason: String) -> Result<Output, Failure> {
+fn unavailable_for(command: &str, error: Failure) -> Result<Output, Failure> {
+    let code = error.code();
+    if code != REPOSITORY_NOT_FOUND_CODE
+        && code != REPOSITORY_PATH_UNAVAILABLE_CODE
+        && code != REPOSITORY_NOT_IN_SESSION_CODE
+        && code != PROVIDER_REPOSITORY_NOT_ADMITTED_CODE
+    {
+        return Err(error);
+    }
+    let reason = error.message();
     match command {
-        OWNERS_COMMAND => present_owners(OwnershipGaps::Unavailable { reason }),
+        OWNERS_COMMAND => present_owners(OwnershipGaps::RepositoryUnavailable { reason }),
         HOTSPOTS_COMMAND => unavailable(reason),
         _ => Err(Error::Validation { reason: UNKNOWN_INSIGHTS_COMMAND.to_owned() }.into()),
     }
 }
 
-pub fn unavailable_command(command: &InsightsCommand, reason: String) -> Result<Output, Failure> {
-    unavailable_for(command.name(), reason)
+pub fn unavailable_command(command: &InsightsCommand, error: Failure) -> Result<Output, Failure> {
+    unavailable_for(command.name(), error)
 }
 
 pub fn present_owners(gaps: OwnershipGaps) -> Result<Output, Failure> {
@@ -92,7 +105,7 @@ pub fn settle(
 ) -> Result<Output, Failure> {
     match (outcome, released) {
         (Ok(output), Ok(())) => Ok(output),
-        (Ok(output), Err(error)) => unavailable_for(output.command, error.to_string()),
+        (Ok(output), Err(error)) => unavailable_for(output.command, error.into()),
         (Err(error), released) => Failure::settle(Err(error), released),
     }
 }
@@ -155,7 +168,7 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
                 match target.indexed_read(ReadOperation::CurrentFileHotspots { since }, None).await
                 {
                     Ok(result) => result,
-                    Err(error) => return unavailable(error.message()),
+                    Err(error) => return unavailable_for(HOTSPOTS_COMMAND, error),
                 };
             let ReadResult::FileHotspots(hotspots) = result else {
                 return Err(result_mismatch(HOTSPOTS_COMMAND));
@@ -166,18 +179,14 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
             let since = window_start(since)?;
             let provider_kind = match ownership_provider_kind(target).await {
                 Ok(kind) => kind,
-                Err(error) => {
-                    return present_owners(OwnershipGaps::Unavailable { reason: error.message() });
-                }
+                Err(error) => return unavailable_for(OWNERS_COMMAND, error),
             };
             let result = match target
                 .indexed_read(ReadOperation::CurrentOwnershipGaps { since, provider_kind }, None)
                 .await
             {
                 Ok(result) => result,
-                Err(error) => {
-                    return present_owners(OwnershipGaps::Unavailable { reason: error.message() });
-                }
+                Err(error) => return unavailable_for(OWNERS_COMMAND, error),
             };
             let ReadResult::OwnershipGaps(gaps) = result else {
                 return Err(result_mismatch(OWNERS_COMMAND));

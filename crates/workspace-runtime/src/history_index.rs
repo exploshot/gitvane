@@ -995,11 +995,7 @@ impl HistoryIndexService {
     ) -> Result<shared_types::repository_insights::OwnershipGaps> {
         let hotspots = match self.current_file_hotspots(repo, admission, since, checkpoint) {
             Ok(hotspots) => hotspots,
-            Err(
-                Error::RepositoryNotFound { .. }
-                | Error::RepositoryPathUnavailable { .. }
-                | Error::Repo { .. },
-            ) => {
+            Err(Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. }) => {
                 return Ok(
                     shared_types::repository_insights::OwnershipGaps::RepositoryUnavailable {
                         reason: crate::ownership_gaps::UNAVAILABLE_REPOSITORY.to_owned(),

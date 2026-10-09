@@ -22,7 +22,7 @@ use ngg::review_draft_commands::compute_anchor_context_hash;
 use providers::contract::identity;
 use providers::oauth::config::{api_origin, web_origin};
 use providers::transport::origin::InstanceOrigin;
-use shared_errors::{Error, RemoteProtocolRefusal};
+use shared_errors::{Error, HistoryIndexRetry, RemoteProtocolRefusal};
 use shared_types::repository_insights::OwnershipGaps;
 use shared_types::{
     AnchorContextHashRequest, DiffSide, ForwardRepositoryLinkResolution,
@@ -157,12 +157,14 @@ async fn ownership_remotes_preflight_reports_removed_repository() {
         .expect("worktree grant");
     std::fs::remove_dir_all(&clone.worktree).expect("remove admitted worktree");
 
-    let result = ngg::ipc::ownership_gaps_remotes_preflight(
+    let error = ngg::ipc::ownership_gaps_remotes_preflight(
         None,
         clone.worktree.to_str().expect("UTF-8 worktree path").to_string(),
     )
     .await
     .expect_err("removed repository must return typed unavailability");
+    let result = ngg::ipc::ownership_gaps_read_error(error)
+        .expect("removed repository must return typed unavailability");
     assert!(matches!(result, OwnershipGaps::RepositoryUnavailable { .. }));
     assert!(ngg::ipc::dispatch::remove_repository_grant(&recorded_identity).expect("remove grant"));
 }
@@ -174,8 +176,18 @@ fn ownership_remotes_preflight_keeps_other_read_failures_scoped_to_ownership() {
         path: None,
         detail: DISCOVERY_FAILURE_DETAIL.to_string(),
     });
-    let result = ngg::ipc::ownership_gaps_preflight_error(error);
-    assert!(matches!(result, OwnershipGaps::Unavailable { .. }));
+    let failure = ngg::ipc::ownership_gaps_read_error(error)
+        .expect_err("repository discovery failure must remain typed");
+    assert_eq!(failure.code, IpcErrorCode::Repo);
+    let error =
+        IpcError::from(Error::RemoteProtocol { reason: RemoteProtocolRefusal::InvalidEnvelope });
+    let failure = ngg::ipc::ownership_gaps_read_error(error)
+        .expect_err("malformed remote response must remain typed");
+    assert_eq!(failure.code, IpcErrorCode::RemoteProtocol);
+    let error = IpcError::from(Error::HistoryIndexRetry { reason: HistoryIndexRetry::WorkersBusy });
+    let failure =
+        ngg::ipc::ownership_gaps_read_error(error).expect_err("busy history must remain typed");
+    assert_eq!(failure.code, IpcErrorCode::Busy);
 }
 
 fn provider_host(raw: &str) -> ProviderHost {

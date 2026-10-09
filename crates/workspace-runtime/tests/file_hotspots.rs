@@ -12,6 +12,7 @@ const COMMIT_TIME: &str = "1700000100 +0000";
 const EXPECTED_COMMITS: usize = 5;
 const EXPECTED_FILES: usize = 3;
 const DIFF_CHECKPOINT_CALL: usize = 3;
+const DIFF_REPOSITORY_REMOVAL_CHECKPOINT: usize = 2;
 
 fn git(path: &Path, args: &[&str]) {
     let output = Command::new("git").arg("-C").arg(path).args(args).output().expect("git ran");
@@ -116,6 +117,10 @@ fn missing_repository_with_no_recent_commits_returns_typed_unavailable_hotspots(
         })
         .expect("typed outcome");
     assert!(matches!(result, FileHotspots::Unavailable { .. }));
+    std::fs::remove_dir_all(path.join(".git")).expect("remove Git metadata");
+    std::fs::write(path.join(".git"), "invalid Git metadata").expect("replace Git metadata");
+    let result = from_indexed_commits(path.to_str().expect("UTF-8 path"), &[], SINCE, &|| Ok(()));
+    assert!(matches!(result, Err(Error::Repo { .. })));
 }
 
 #[test]
@@ -138,6 +143,17 @@ fn cancellation_during_diff_is_propagated() {
     });
     assert!(calls.load(Ordering::SeqCst) >= DIFF_CHECKPOINT_CALL);
     assert!(matches!(result, Err(Error::ReviewAnalysisCancelled)));
+    let calls = AtomicUsize::new(0);
+    let result = from_indexed_commits(repo, &commits, SINCE, &|| {
+        if calls.fetch_add(1, Ordering::SeqCst) + 1 == DIFF_REPOSITORY_REMOVAL_CHECKPOINT {
+            std::fs::remove_dir_all(path.join(".git")).expect("remove Git metadata");
+            std::fs::write(path.join(".git"), "invalid Git metadata")
+                .expect("replace Git metadata");
+        }
+        Ok(())
+    });
+    assert!(calls.load(Ordering::SeqCst) >= DIFF_REPOSITORY_REMOVAL_CHECKPOINT);
+    assert!(matches!(result, Err(Error::Repo { .. })));
 }
 
 #[test]

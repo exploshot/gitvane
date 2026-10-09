@@ -282,6 +282,56 @@ describe('linked review repository ownership without a repository tab', () => {
     expect(wrapper.text()).toContain('src/changed.ts')
   })
 
+  it('drops an ownership read that completes after a newer revision', async () => {
+    const store = useRepositoryStore()
+    store.registerTab('linked-tab')
+    store.$patch({ repoPath: REPO, loadState: 'ready' })
+    const pending: { resolve?: (value: ReturnType<typeof available>) => void } = {}
+    vi.mocked(getOwnershipGaps)
+      .mockImplementationOnce(() => new Promise<ReturnType<typeof available>>(resolve => { pending.resolve = resolve }))
+      .mockResolvedValueOnce(available('src/newer.ts'))
+    const { wrapper } = render()
+    await flushPromises()
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
+    store.refreshRevision += 1
+    await flushPromises()
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('src/newer.ts')
+    if (pending.resolve === undefined) throw new Error('older ownership read was not started')
+    pending.resolve(available('src/older.ts'))
+    await flushPromises()
+    expect(wrapper.text()).toContain('src/newer.ts')
+    expect(wrapper.text()).not.toContain('src/older.ts')
+  })
+
+  it('ignores a retired watcher callback after the replacement watch completes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { wrapper } = render()
+    await flushPromises()
+    const listeners = eventListeners.get('repository-invalidated')
+    expect(listeners?.size).toBeGreaterThan(0)
+    const oldListener = listeners?.values().next().value
+    if (oldListener === undefined) throw new Error('repository watcher was not started')
+    send('repository-invalidated', {
+      subscription: 1, repoPath: REPO, generation: 0, sequence: 1, error: null, unavailableReason: 'missing',
+    })
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+    await flushPromises()
+    expect(mocks.watch).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('available')
+    const replacement = nextSubscription
+    expect(replacement).toBeGreaterThan(1)
+    oldListener({ payload: {
+      subscription: replacement, repoPath: REPO, generation: 0, sequence: 1,
+      error: null, unavailableReason: 'missing',
+    } })
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('available')
+    expect(mocks.watch).toHaveBeenCalledTimes(2)
+  })
+
   it('retries an ownership read error on a watched tab without declaring repository loss', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const store = useRepositoryStore()

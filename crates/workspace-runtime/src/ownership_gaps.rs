@@ -341,12 +341,9 @@ fn read_source(repository_path: &str, provider_kind: ProviderKind) -> Result<Sou
             Ok(WorkingFileRead::Unavailable { .. }) => {
                 return Ok(SourceRead::Unavailable(UNAVAILABLE_CODEOWNERS));
             }
-            Err(
-                Error::RepositoryNotFound { .. }
-                | Error::RepositoryPathUnavailable { .. }
-                | Error::Repo { .. }
-                | Error::Validation { .. },
-            ) => return Ok(SourceRead::RepositoryUnavailable),
+            Err(Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. }) => {
+                return Ok(SourceRead::RepositoryUnavailable);
+            }
             Err(Error::WorkingFile { .. } | Error::WorkingFileUnsupported { .. }) => {
                 return Ok(SourceRead::Unavailable(UNAVAILABLE_CODEOWNERS));
             }
@@ -440,10 +437,17 @@ pub fn from_hotspots(
         FileHotspots::Available { since, files } => (since, files),
         FileHotspots::IndexBuilding => return Ok(OwnershipGaps::IndexBuilding),
         FileHotspots::SnapshotReplaced => return Ok(OwnershipGaps::SnapshotReplaced),
-        FileHotspots::Unavailable { reason } if reason == UNAVAILABLE_REPOSITORY => {
-            return Ok(OwnershipGaps::RepositoryUnavailable { reason });
+        FileHotspots::Unavailable { reason } => {
+            return match git_engine::repository_metadata(repository_path) {
+                Ok(_) => Ok(OwnershipGaps::Unavailable { reason }),
+                Err(Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. }) => {
+                    Ok(OwnershipGaps::RepositoryUnavailable {
+                        reason: UNAVAILABLE_REPOSITORY.to_owned(),
+                    })
+                }
+                Err(error) => Err(error),
+            };
         }
-        FileHotspots::Unavailable { reason } => return Ok(OwnershipGaps::Unavailable { reason }),
     };
     let provider_kind = match provider_kind {
         Some(kind) => kind,

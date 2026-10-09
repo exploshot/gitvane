@@ -645,7 +645,7 @@ where
         }
         Err(error) if insights_command => {
             let Command::Insights { command } = &command else { return Err(error) };
-            return insights::unavailable_command(command, error.message());
+            return insights::unavailable_command(command, error);
         }
         Err(error) => return Err(error),
     };

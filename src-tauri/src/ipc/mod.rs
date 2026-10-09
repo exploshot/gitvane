@@ -2372,13 +2372,7 @@ pub async fn get_ownership_gaps(
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<OwnershipGaps, IpcError> {
-    let unavailable = |reason: &str| OwnershipGaps::RepositoryUnavailable {
-        reason: format!("{OWNERSHIP_GAPS_UNAVAILABLE_PREFIX}{reason}"),
-    };
-    let is_remote = match remote_routing::is_remote(&repo_path) {
-        Ok(is_remote) => is_remote,
-        Err(error) => return Ok(unavailable(&error.to_string())),
-    };
+    let is_remote = remote_routing::is_remote(&repo_path).map_err(IpcError::from)?;
     let remotes = match ownership_gaps_remotes_preflight(
         route(&window, &remote, &windows),
         repo_path.clone(),
@@ -2386,22 +2380,14 @@ pub async fn get_ownership_gaps(
     .await
     {
         Ok(remotes) => remotes,
-        Err(result) => return Ok(result),
+        Err(error) => return ownership_gaps_read_error(error),
     };
-    let provider_kind =
-        match gitvane_core::repository_provider_links::resolve_ownership_provider_kind(
-            sql_store.inner(),
-            &remotes,
-        )
-        .await
-        {
-            Ok(kind) => kind,
-            Err(error) => {
-                return Ok(OwnershipGaps::Unavailable {
-                    reason: format!("{OWNERSHIP_GAPS_UNAVAILABLE_PREFIX}{error}"),
-                });
-            }
-        };
+    let provider_kind = gitvane_core::repository_provider_links::resolve_ownership_provider_kind(
+        sql_store.inner(),
+        &remotes,
+    )
+    .await
+    .map_err(IpcError::from)?;
     if is_remote {
         let target = route(&window, &remote, &windows);
         return match remote_routing::read(
@@ -2411,11 +2397,8 @@ pub async fn get_ownership_gaps(
         )
         .await
         {
-            Ok(result) => match result.into_ownership_gaps() {
-                Ok(gaps) => Ok(gaps),
-                Err(error) => Ok(unavailable(&error.to_string())),
-            },
-            Err(error) => Ok(unavailable(&error.message)),
+            Ok(result) => result.into_ownership_gaps().map_err(IpcError::from),
+            Err(error) => ownership_gaps_read_error(error),
         };
     }
     let query_path = repo_path.clone();
@@ -2432,14 +2415,14 @@ pub async fn get_ownership_gaps(
     .await
     {
         Ok(gaps) => Ok(gaps),
-        Err(error) => Ok(unavailable(&error.message)),
+        Err(error) => ownership_gaps_read_error(error),
     }
 }
 
 pub async fn ownership_gaps_remotes_preflight(
     route: Option<RemoteRoute<'_>>,
     repo_path: String,
-) -> Result<Vec<RemoteEntry>, OwnershipGaps> {
+) -> Result<Vec<RemoteEntry>, IpcError> {
     let result = run_repository_read(
         route,
         repo_path,
@@ -2447,20 +2430,19 @@ pub async fn ownership_gaps_remotes_preflight(
         ReadServices::default(),
         None,
     )
-    .await
-    .map_err(ownership_gaps_preflight_error)?;
-    result.into_resolve_repository_provider_link().map_err(|error| OwnershipGaps::Unavailable {
-        reason: format!("{OWNERSHIP_GAPS_UNAVAILABLE_PREFIX}{error}"),
-    })
+    .await?;
+    result.into_resolve_repository_provider_link().map_err(IpcError::from)
 }
 
-pub fn ownership_gaps_preflight_error(error: IpcError) -> OwnershipGaps {
+pub fn ownership_gaps_read_error(error: IpcError) -> Result<OwnershipGaps, IpcError> {
     let reason = format!("{OWNERSHIP_GAPS_UNAVAILABLE_PREFIX}{}", error.message);
     match error.code {
         IpcErrorCode::RepositoryNotFound
         | IpcErrorCode::RepositoryPathUnavailable
-        | IpcErrorCode::RepositoryNotInSession => OwnershipGaps::RepositoryUnavailable { reason },
-        _ => OwnershipGaps::Unavailable { reason },
+        | IpcErrorCode::RepositoryNotInSession => {
+            Ok(OwnershipGaps::RepositoryUnavailable { reason })
+        }
+        _ => Err(error),
     }
 }
 

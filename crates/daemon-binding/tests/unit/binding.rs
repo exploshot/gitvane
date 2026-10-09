@@ -137,6 +137,22 @@ fn recorded_exit_does_not_hide_worker_failure() {
         .count();
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn nested_advisory_release_timeout_maps_to_retryable_busy_error() {
+    let timeout = WorkerError::ReleaseFailed {
+        cause: Box::new(WorkerError::AdvisoryLockTimedOut),
+        release: Box::new(WorkerError::AdvisoryLockTimedOut),
+    };
+    assert!(matches!(worker_error(timeout), Error::AgentLeaseAdvisoryBusy));
+
+    let other_failure = WorkerError::ReleaseFailed {
+        cause: Box::new(WorkerError::JoinFailed),
+        release: Box::new(WorkerError::Cancelled),
+    };
+    assert!(matches!(worker_error(other_failure), Error::Agent { .. }));
+}
+
 fn leases() -> Arc<agents::LeaseService> {
     Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock::default())).unwrap())
 }

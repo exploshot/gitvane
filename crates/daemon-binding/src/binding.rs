@@ -2219,6 +2219,12 @@ fn worker_error(error: WorkerError) -> Error {
         }
         WorkerError::Operation(error) => error,
         WorkerError::AdvisoryLockTimedOut => Error::AgentLeaseAdvisoryBusy,
+        error @ WorkerError::StoppingFailed { .. } if contains_advisory_lock_timeout(&error) => {
+            Error::AgentLeaseAdvisoryBusy
+        }
+        error @ WorkerError::ReleaseFailed { .. } if contains_advisory_lock_timeout(&error) => {
+            Error::AgentLeaseAdvisoryBusy
+        }
         WorkerError::StoppingFailed { cause, completion }
             if agents::cancellation_refusal(&cause) =>
         {
@@ -2229,6 +2235,19 @@ fn worker_error(error: WorkerError) -> Error {
             operation: WORKER_LAUNCH_OPERATION,
             detail: other.to_string(),
         },
+    }
+}
+
+fn contains_advisory_lock_timeout(error: &WorkerError) -> bool {
+    match error {
+        WorkerError::AdvisoryLockTimedOut => true,
+        WorkerError::StoppingFailed { cause, completion } => {
+            contains_advisory_lock_timeout(cause) || contains_advisory_lock_timeout(completion)
+        }
+        WorkerError::ReleaseFailed { cause, release } => {
+            contains_advisory_lock_timeout(cause) || contains_advisory_lock_timeout(release)
+        }
+        _ => false,
     }
 }
 

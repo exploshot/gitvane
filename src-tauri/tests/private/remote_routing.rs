@@ -744,7 +744,7 @@ async fn desktop_route_analyzes_poisoned_remote_sample_locally() {
     assert_eq!(serde_json::to_value(&report).unwrap(), serde_json::to_value(expected).unwrap());
     assert_eq!(report.suggested_type, None);
     let observed = harness.observed(0);
-    assert!(observed.len() > 0);
+    assert!(!observed.is_empty());
     assert_eq!(observed.len(), SAMPLED_INSIGHT_READ_COUNT);
     assert_eq!(observed, ["get_message_insights"; SAMPLED_INSIGHT_READ_COUNT]);
     harness.finish().await;

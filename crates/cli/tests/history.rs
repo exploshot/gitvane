@@ -27,7 +27,7 @@ fn insights_size_json_reports_repository_scoped_blobs() {
     let (exit, reply) = json_in(&fixture.path, ["insights", "size"]);
     let blobs = reply["result"]["data"]["blobs"].as_array().unwrap();
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
-    assert!(head.len() > 0);
+    assert!(!head.is_empty());
     assert!(blobs.len() >= head.len());
     assert_eq!(exit, 0);
     assert_eq!(reply["status"], "success");

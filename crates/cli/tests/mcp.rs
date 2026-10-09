@@ -47,7 +47,7 @@ fn mcp_exposes_repository_history_size_as_a_read_tool() {
     assert_eq!(data["status"], "ready");
     let blobs = data["data"]["blobs"].as_array().unwrap();
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
-    assert!(head.len() > 0);
+    assert!(!head.is_empty());
     assert!(blobs.len() >= head.len());
     assert_eq!(blobs[0]["path"], common::TRACKED);
 }

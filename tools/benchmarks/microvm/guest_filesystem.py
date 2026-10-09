@@ -51,7 +51,7 @@ def hold():
 
 
 def transfer():
-    source = ROOT / "real-repository-fixture"
+    source = ROOT / "real-repository-fixture" / "published"
     target = ROOT / "transfer-output"
     if not source.is_dir():
         raise AssertionError("real repository fixture missing")

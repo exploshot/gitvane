@@ -7,8 +7,8 @@ import { ref } from 'vue'
 
 import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
 import { useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
-import { DESTRUCTIVE_CONFIRMATION_COPY, MAINLINE_PICKER_MINIMUM, shortOid } from '@/constants/destructiveConfirmation'
-import type { MainlineCandidate } from '@/constants/destructiveConfirmation'
+import { DESTRUCTIVE_CONFIRMATION_COPY, LOCAL_DELETE_COPY, MAINLINE_PICKER_MINIMUM, shortOid } from '@/constants/destructiveConfirmation'
+import type { ConfirmationOperation, MainlineCandidate } from '@/constants/destructiveConfirmation'
 import type { DestructiveOperation, IpcError, OperationConsequence, Result } from '@/types/generated/bindings'
 import { childCommit, commitSha, parentSha, rootCommit } from './repositoryFixtures'
 
@@ -76,7 +76,7 @@ interface Overrides {
   pending?: boolean
 }
 
-function mountConfirmation(operation: DestructiveOperation, overrides: Overrides = {}) {
+function mountConfirmation(operation: ConfirmationOperation, overrides: Overrides = {}) {
   return mount(GcDestructiveConfirmation, {
     props: {
       operation,
@@ -97,6 +97,13 @@ function deferred() {
 }
 
 describe('GcDestructiveConfirmation', () => {
+  it('requires confirmation and warns when a local branch is unmerged', async () => {
+    const wrapper = mountConfirmation({ kind: 'deleteLocalBranch', branchName: BRANCH_NAME, merged: false })
+    expect(wrapper.get('[data-ui="destructive-confirmation.description"]').text()).toBe(LOCAL_DELETE_COPY.description(BRANCH_NAME))
+    expect(wrapper.get('[data-ui="branch-action.unmerged-warning"]').text()).toBe(LOCAL_DELETE_COPY.unmerged(BRANCH_NAME))
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    expect(wrapper.emitted('confirm')).toHaveLength(1)
+  })
   it('covers every generated ConsequenceBlocker variant with its own sentence', () => {
     const generated = generatedKinds('ConsequenceBlocker')
     expect(generated.length).toBeGreaterThanOrEqual(MINIMUM_VARIANTS)

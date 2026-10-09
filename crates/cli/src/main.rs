@@ -55,6 +55,7 @@ async fn run() -> Result<ExitCode, Error> {
         commands::Command::Log {
             limit: None,
             cursor: None,
+            follow: None,
             pickaxe_string: None,
             pickaxe_regex: None,
             ..

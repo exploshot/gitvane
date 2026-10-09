@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "f2a90dd9eb44f3bd41b9aeec4e928e43671e0c9c",
-  "commandCount": 330,
+  "baselineCommit": "666498b65cbd70f6883fc87efd791ffd6829f0a8",
+  "commandCount": 333,
   "commands": [
     "send_bus_message",
     "get_gui_bus_principal",
@@ -174,6 +174,7 @@
     "revert_commit",
     "apply_history_edit",
     "preview_destructive_operation",
+    "inspect_context_target",
     "create_branch",
     "delete_branch",
     "rename_branch",
@@ -210,6 +211,8 @@
     "list_diff_files",
     "resolve_merge_base",
     "get_diff_file",
+    "get_file_history",
+    "get_file_blame",
     "get_diff_file_stats",
     "get_diff_context",
     "read_working_file",
@@ -334,6 +337,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 237397,
-  "sha256": "23546b0dd780d25ce5bd0361623d4b51f9787ed99316702e29b17f4b103ef1b1"
+  "byteLength": 239700,
+  "sha256": "18a8a9f7d4a1b34f0f2eeb3944fbd2df2004041fc3d2bd9b2364ed9c4855f6e6"
 }

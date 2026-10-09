@@ -16,7 +16,7 @@ import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import type { StatusEntry } from '@/types/generated/bindings'
-import { commitRange } from '@/utils/commitSelection'
+import { commitRange, type CommitRangeResult } from '@/utils/commitSelection'
 
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getMergeConflicts: vi.fn(), listBranchIntegrationSessions: vi.fn(),
@@ -29,12 +29,13 @@ const E2E_WINDOW_WORKSPACE_PX = 1188
 const E2E_COMPACT_MARGIN_PX = 64
 const unmerged: StatusEntry = { path: 'story.txt', origPath: null, indexStatus: 'conflicted', worktreeStatus: 'conflicted' }
 const observed: { callback: ResizeObserverCallback; target: Element | null }[] = []
+let indexedRangeResult: CommitRangeResult | Promise<CommitRangeResult> | null = null
 const IndexedGraphStub = defineComponent({
   name: 'GcIndexedCommitGraph',
-  props: ['rangeShas', 'compareSha'],
+  props: ['selectionShas', 'compareSha'],
   emits: ['select', 'commitAction'],
   setup(_, { expose }) {
-    expose({ resolveCommitRange: async (anchor: string, target: string) => commitRange([childCommit.sha, rootCommit.sha], anchor, target) })
+    expose({ resolveCommitRange: async (anchor: string, target: string) => indexedRangeResult ?? commitRange([childCommit.sha, rootCommit.sha], anchor, target) })
     return () => h('div')
   },
 })
@@ -61,6 +62,7 @@ enableAutoUnmount(afterEach)
 beforeEach(() => {
   vi.resetAllMocks()
   observed.length = 0
+  indexedRangeResult = null
   vi.stubGlobal('ResizeObserver', RecordingResizeObserver)
   commands.listBranchIntegrationSessions.mockResolvedValue({ status: 'ok', data: [] })
   commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
@@ -253,32 +255,85 @@ describe('merged repository header', () => {
     expect(wrapper.get('[data-repository-surface="compare"]').attributes('aria-selected')).toBe('true')
   })
 
-  it('gives Shift a highlighted range and Ctrl or Cmd a toggled single partner', async () => {
+  it('keeps Shift ranges and toggles several independent commits with Ctrl or Cmd', async () => {
     const { wrapper, repository } = mountView()
     await flushPromises()
     repository.selectedSha = HEAD_SHA
     await nextTick()
     const graph = wrapper.getComponent(GcIndexedCommitGraph)
-    graph.element.addEventListener('click', () => graph.vm.$emit('select', rootCommit.sha))
+    let targetSha = rootCommit.sha
+    graph.element.addEventListener('click', () => graph.vm.$emit('select', targetSha))
 
     graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
     await flushPromises()
-    const range = graph.props('rangeShas')
+    const range = graph.props('selectionShas')
     expect(range?.size).toBeGreaterThanOrEqual(2)
     expect(range?.has(HEAD_SHA)).toBe(true)
     expect(range?.has(rootCommit.sha)).toBe(true)
 
     graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))
     await nextTick()
-    expect(graph.props('rangeShas')?.size).toBe(0)
+    expect(graph.props('selectionShas')?.size).toBe(1)
     expect(graph.props('compareSha')).toBeNull()
     expect(wrapper.find('[data-ui="repo.history.compare"]').exists()).toBe(false)
 
     graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))
     await nextTick()
-    expect(graph.props('rangeShas')?.size).toBe(0)
+    expect(graph.props('selectionShas')?.size).toBe(2)
     expect(graph.props('compareSha')).toBe(rootCommit.sha)
     expect(wrapper.find('[data-ui="repo.history.compare"]').exists()).toBe(true)
+
+    const thirdSha = 'c'.repeat(40)
+    targetSha = thirdSha
+    graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))
+    await nextTick()
+    expect(graph.props('selectionShas')?.has(thirdSha)).toBe(true)
+    expect(graph.props('selectionShas')?.size).toBe(3)
+    expect(graph.props('compareSha')).toBeNull()
+    expect(wrapper.find('[data-ui="repo.history.compare"]').exists()).toBe(false)
+
+    targetSha = rootCommit.sha
+    graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))
+    await nextTick()
+    expect(graph.props('selectionShas')?.has(rootCommit.sha)).toBe(false)
+    expect(graph.props('selectionShas')?.has(thirdSha)).toBe(true)
+    expect(graph.props('compareSha')).toBe(thirdSha)
+  })
+
+  it('shows a typed unavailable state when an indexed Shift range cannot be resolved', async () => {
+    indexedRangeResult = { status: 'unresolved', reason: 'index-unavailable' }
+    const { wrapper, repository } = mountView()
+    await flushPromises()
+    repository.selectedSha = HEAD_SHA
+    await nextTick()
+    const graph = wrapper.getComponent(GcIndexedCommitGraph)
+    graph.element.addEventListener('click', () => graph.vm.$emit('select', rootCommit.sha))
+    graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    await flushPromises()
+    expect(wrapper.get('[data-ui="history-selection.unavailable"]').attributes('data-reason')).toBe('index-unavailable')
+    expect(graph.props('selectionShas')?.size).toBe(0)
+    expect(wrapper.find('[data-ui="repo.history.compare"]').exists()).toBe(false)
+  })
+
+  it('discards an indexed range result after a newer commit selection', async () => {
+    let resolveRange!: (result: CommitRangeResult) => void
+    indexedRangeResult = new Promise<CommitRangeResult>(resolve => { resolveRange = resolve })
+    const { wrapper, repository } = mountView()
+    await flushPromises()
+    repository.selectedSha = HEAD_SHA
+    await nextTick()
+    const graph = wrapper.getComponent(GcIndexedCommitGraph)
+    let targetSha = rootCommit.sha
+    graph.element.addEventListener('click', () => graph.vm.$emit('select', targetSha))
+    graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    targetSha = 'c'.repeat(40)
+    graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))
+    resolveRange({ status: 'resolved', shas: [HEAD_SHA, rootCommit.sha] })
+    await flushPromises()
+    const selection = graph.props('selectionShas') as ReadonlySet<string>
+    expect(selection.size).toBeGreaterThan(0)
+    expect(selection.has(targetSha)).toBe(true)
+    expect(selection.has(rootCommit.sha)).toBe(false)
   })
 
   it('offers Compare once a second commit is added to the History selection', async () => {
@@ -299,6 +354,23 @@ describe('merged repository header', () => {
     expect(shell.repositorySurface).toBe('compare')
     expect(repository.diffTarget).toEqual({ kind: 'treeToTree', oldSha: rootCommit.sha, newSha: HEAD_SHA })
     expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', { kind: 'treeToTree', oldSha: rootCommit.sha, newSha: HEAD_SHA })
+  })
+
+  it('labels a multi-commit range comparison by its endpoints', async () => {
+    const middleSha = 'c'.repeat(40)
+    indexedRangeResult = { status: 'resolved', shas: [HEAD_SHA, middleSha, rootCommit.sha] }
+    const { wrapper, repository } = mountView()
+    await flushPromises()
+    repository.selectedSha = HEAD_SHA
+    await nextTick()
+    const graph = wrapper.getComponent(GcIndexedCommitGraph)
+    graph.element.addEventListener('click', () => graph.vm.$emit('select', rootCommit.sha))
+    graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    await flushPromises()
+    const selection = graph.props('selectionShas') as ReadonlySet<string>
+    expect(selection.size).toBeGreaterThan(0)
+    expect(selection.has(middleSha)).toBe(true)
+    expect(wrapper.get('[data-ui="repo.history.compare"]').attributes('title')).toBe(REPOSITORY_HEADER_COPY.compareRangeTitle)
   })
 
   it('collapses the actions into an overflow menu below the compact width', async () => {

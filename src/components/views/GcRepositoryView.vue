@@ -46,7 +46,6 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { useDiffFileStats } from '@/composables/useDiffFileStats'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
-import { toggleComparePartner } from '@/utils/commitSelection'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useOpenRepository } from '@/composables/useOpenRepository'
@@ -211,19 +210,28 @@ const modes = useRepositoryModes()
 const rebase = useRebaseStore()
 const operation = useRepositoryOperation()
 const rebaseMode = computed(() => surface.value === REBASE_MODE_SURFACE)
-const compareSha = ref<string | null>(null)
-const rangeShas = ref<ReadonlySet<string>>(new Set())
+const selectedShas = ref<ReadonlySet<string>>(new Set())
+const rangeEnd = ref<string | null>(null)
+const compareSha = computed(() => {
+  if (rangeEnd.value !== null) return rangeEnd.value
+  const [partner, extra] = [...selectedShas.value].filter(sha => sha !== selectedSha.value)
+  return partner !== undefined && extra === undefined ? partner : null
+})
 function clearComparison(): void {
-  compareSha.value = null
-  rangeShas.value = new Set()
+  selectedShas.value = new Set()
+  rangeEnd.value = null
 }
-function toggleCompareSha(sha: string): void {
-  rangeShas.value = new Set()
-  compareSha.value = toggleComparePartner(compareSha.value, sha)
+function toggleCommitSha(sha: string): void {
+  const next = new Set(selectedShas.value)
+  if (selectedSha.value !== null) next.add(selectedSha.value)
+  if (next.has(sha)) next.delete(sha)
+  else next.add(sha)
+  selectedShas.value = next
+  rangeEnd.value = null
 }
 function selectCommitRange(selection: { end: string; shas: readonly string[] }): void {
-  rangeShas.value = new Set(selection.shas)
-  compareSha.value = selection.end
+  selectedShas.value = new Set(selection.shas)
+  rangeEnd.value = selection.end
 }
 watch([() => repository.activeTabId, repoPath, () => repository.loadGeneration], clearComparison)
 watch(selectedSha, clearComparison)
@@ -1147,10 +1155,10 @@ watch(tab, async value => {
               <span aria-hidden="true">⋯</span>
               <template #panel><button type="button" role="menuitem" data-ui="repo.history.purge" class="text-red" @click="historyPurge.open(repoPath, selectedPath === null ? [] : [selectedPath])">{{ HISTORY_PURGE_COPY.action }}</button></template>
             </GcMenuButton>
-            <button v-if="tab === 'history' && compareSha !== null && selectedSha !== null" data-ui="repo.history.compare" :title="REPOSITORY_HEADER_COPY.compareSelectedTitle" @click="compareSelected">{{ REPOSITORY_HEADER_COPY.compareSelected }}</button>
+            <button v-if="tab === 'history' && compareSha !== null && selectedSha !== null" data-ui="repo.history.compare" :title="rangeEnd === null ? REPOSITORY_HEADER_COPY.compareSelectedTitle : REPOSITORY_HEADER_COPY.compareRangeTitle" @click="compareSelected">{{ REPOSITORY_HEADER_COPY.compareSelected }}</button>
             <input v-if="tab === 'history'" v-model="search" type="search" :maxlength="WORKTREE_VIEW_SEARCH_MAX_LENGTH" :aria-label="copy.search" :placeholder="copy.search" :title="copy.searchScope">
           </div>
-          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" :compare-sha="compareSha" :range-shas="rangeShas" @inspect-worktree="inspectWorktree" @extend-selection="toggleCompareSha" @select-range="selectCommitRange" @select="clearComparison(); acceptSelection(); graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
+          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" :compare-sha="compareSha" :selection-shas="selectedShas" @inspect-worktree="inspectWorktree" @toggle-selection="toggleCommitSha" @select-range="selectCommitRange" @select="clearComparison(); acceptSelection(); graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
           <div v-show="tab === 'changes' && !(focused && showDiff)" class="working-changes">
             <GcRepositoryStatusPanel v-model:query="fileQuery" :selected-key="workingRowKey" @select="selectStatusFile" />
           </div>

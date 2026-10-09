@@ -31,7 +31,7 @@ import type { BranchRef, CommitNode } from '@/types/generated/bindings'
 defineOptions({ inheritAttrs: false })
 
 const props = withDefaults(defineProps<{
-  commit: CommitNode; refs: readonly BranchRef[]; selected: boolean; current?: boolean; rangeMember?: boolean; now: number; widths?: GraphColumnWidths
+  commit: CommitNode; refs: readonly BranchRef[]; selected: boolean; current?: boolean; selectionMember?: boolean; now: number; widths?: GraphColumnWidths
   worktreePaths?: readonly string[]; worktreeBranches?: readonly GraphRefWorktree[]; repositoryKey?: string | null
   contextKey?: string | null; activeRefSha?: string | null; pinnedRef?: string | null
   dimmed?: boolean; highlighted?: boolean; hoverOrigin?: boolean; reorderModifierHeld?: boolean
@@ -298,7 +298,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
 </script>
 
 <template>
-  <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" :data-hover-origin="hoverOrigin === true" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" :data-range-member="rangeMember || undefined" :draggable="reorderModifierHeld"
+  <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" :data-hover-origin="hoverOrigin === true" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" :data-selection-member="selectionMember || undefined" :draggable="reorderModifierHeld"
     :actions="commitActions()" :label="commit.summary" :class="[selected ? 'bg-acbg' : highlighted ? 'bg-elev' : 'hover:bg-elev']"
     @open="startPullRequest.check(); rebaseAvailability.check()" @close="startPullRequest.close(); rebaseAvailability.close()"
     class="commit-row graph-hover-row grid items-center border-b text-gc-12"
@@ -341,5 +341,5 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
 <style scoped>
 .commit-row { border-color: color-mix(in srgb, var(--gc-bd2) 45%, transparent); }
 .commit-row[data-selected="true"] { box-shadow: inset var(--gc-size-2) 0 0 var(--gc-ac); }
-.commit-row[data-range-member="true"] { background-color: var(--gc-elev); }
+.commit-row[data-selection-member="true"] { background-color: var(--gc-elev); }
 </style>

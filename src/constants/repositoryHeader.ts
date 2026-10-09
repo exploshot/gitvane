@@ -46,6 +46,7 @@ export const REPOSITORY_HEADER_COPY = {
   overflow: 'Repository actions',
   compareSelected: 'Compare',
   compareSelectedTitle: 'Compare the two selected commits',
+  compareRangeTitle: 'Compare the selected range endpoints',
   rebaseMode: 'Interactive rebase',
   rebaseSummary: (count: number, upstream: string) => `${pluralize(count, 'commit')} onto ${upstream}`,
   rebaseDraft: 'Prepare a plan to apply',

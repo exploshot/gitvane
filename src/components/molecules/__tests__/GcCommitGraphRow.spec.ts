@@ -130,14 +130,14 @@ describe('GcCommitGraphRow', () => {
     expect(button.attributes('aria-pressed')).toBe('false')
   })
 
-  it('marks range membership separately from the active commit', () => {
+  it('marks multi-selection membership separately from the active commit', () => {
     const wrapper = mount(GcCommitGraphRow, {
-      props: { commit: childCommit, refs: [], selected: true, current: false, rangeMember: true, now: FIXTURE_NOW_MS },
+      props: { commit: childCommit, refs: [], selected: true, current: false, selectionMember: true, now: FIXTURE_NOW_MS },
     })
     const button = wrapper.get(`button[${COMMIT_ROW_SELECT_ATTRIBUTE}]`)
     expect(button.attributes('aria-pressed')).toBe('true')
     expect(button.attributes('aria-current')).toBeUndefined()
-    expect(wrapper.get('[data-commit-row]').attributes('data-range-member')).toBe('true')
+    expect(wrapper.get('[data-commit-row]').attributes('data-selection-member')).toBe('true')
   })
 
   it('names the commit button with subject, refs, author, date and short sha', () => {

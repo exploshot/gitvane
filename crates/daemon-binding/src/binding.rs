@@ -537,10 +537,10 @@ struct LaunchAbortGuard {
 
 impl Drop for LaunchAbortGuard {
     fn drop(&mut self) {
-        if self.armed {
-            if let Err(error) = self.abort.cancel() {
-                eprintln!("worker launch cancellation failed: {error}");
-            }
+        if self.armed
+            && let Err(error) = self.abort.cancel()
+        {
+            eprintln!("worker launch cancellation failed: {error}");
         }
     }
 }
@@ -1753,9 +1753,7 @@ impl DaemonReadBinding {
         }
         if let Err(error) = readiness.wait_started(CONTAINED_LAUNCH_ACK_WAIT) {
             abort.cancel()?;
-            if let Err(refusal) = launch_checkpoint(&bound, &abort, &stop) {
-                return Err(refusal);
-            }
+            launch_checkpoint(&bound, &abort, &stop)?;
             return Err(worker_error(error));
         }
         if let Err(error) = launch_checkpoint(&bound, &abort, &stop) {

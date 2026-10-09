@@ -16,6 +16,21 @@ fn tauri_bundle_declares_structural_helper_sidecar() {
 }
 
 #[test]
+fn linux_gui_startup_and_packaged_probe_share_resource_resolution() {
+    let source = include_str!("../src/main.rs");
+    let startup = source
+        .split_once("let tauri_resource_dir =")
+        .expect("GUI resource setup")
+        .1
+        .split_once("let preview_launcher")
+        .expect("preview resource setup")
+        .0;
+    assert!(startup.contains("discover_packaged_resource_directory("));
+    assert!(startup.contains("tauri_resource_dir.as_deref()"));
+    assert!(source.contains("run_packaged_linux_probe()"));
+}
+
+#[test]
 fn unavailable_structural_helper_has_a_dedicated_ipc_code() {
     let error = IpcError::from(Error::StructuralHelperUnavailable {
         path: PathBuf::from(HELPER_EXTERNAL_BIN),

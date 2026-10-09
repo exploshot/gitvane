@@ -28,6 +28,7 @@ const SHARE_IDENTITY_FILE: &str = "share.identity";
 const VIRTIO_SHARE_IDENTITY_FILE: &str = "virtiofsd.share-identity";
 const HELD_SHARE_DIR: &str = "held-share";
 const SHARE_ARG: &str = ".";
+const MISSING_CHILD_PROFILE: &[u8] = b"exec gitvane-missing-child-profile-test";
 const FAKE_PROCESS: &str = r##"#!/bin/sh
 exec python3 - "$@" <<'PY'
 import os, select, socket, sys
@@ -77,15 +78,20 @@ PY
 struct FakeHost {
     calls: Mutex<Vec<&'static str>>,
     fails_at: Option<&'static str>,
+    missing_child_profile: bool,
 }
 
 impl FakeHost {
     fn new() -> Self {
-        Self { calls: Mutex::new(Vec::new()), fails_at: None }
+        Self { calls: Mutex::new(Vec::new()), fails_at: None, missing_child_profile: false }
     }
 
     fn failing(stage: &'static str) -> Self {
-        Self { calls: Mutex::new(Vec::new()), fails_at: Some(stage) }
+        Self { calls: Mutex::new(Vec::new()), fails_at: Some(stage), missing_child_profile: false }
+    }
+
+    fn missing_child_profile() -> Self {
+        Self { calls: Mutex::new(Vec::new()), fails_at: None, missing_child_profile: true }
     }
 }
 
@@ -124,7 +130,10 @@ impl LinuxHost for FakeHost {
         false
     }
     fn require_apparmor_profiles(&self) -> Result<bool> {
-        Ok(false)
+        Ok(self.missing_child_profile)
+    }
+    fn child_profile(&self, profile: &'static [u8]) -> &'static [u8] {
+        if self.missing_child_profile { MISSING_CHILD_PROFILE } else { profile }
     }
 }
 
@@ -283,6 +292,30 @@ fn missing_tampered_and_symlinked_sidecars_are_refused() {
     }
     assert!(executed > 0);
     assert_eq!(executed, 3);
+}
+
+#[test]
+fn missing_required_child_profile_refuses_and_cleans_runtime() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::missing_child_profile();
+    let error = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .err()
+        .expect("missing profile refusal");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation
+        }
+    ));
+    let calls = host.calls.lock().expect("calls");
+    assert!(!calls.is_empty());
+    assert_eq!(calls.as_slice(), &["arch", "kvm", "userns"]);
+    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.root.path().join("virtiofsd.pid").exists());
+    assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
 }
 
 #[test]

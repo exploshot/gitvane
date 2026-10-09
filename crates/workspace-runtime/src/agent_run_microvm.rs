@@ -20,6 +20,24 @@ use std::sync::Arc;
 use std::time::Duration;
 use store::SqlStore;
 
+#[cfg(target_os = "linux")]
+use agents::microvm::{
+    backend::{BackendSpec, DevicePlan, GuestResources, MIN_MEMORY_BYTES, MIN_VCPUS, RELAY_PORT},
+    linux::{LinuxBackend, LinuxSidecars},
+    task_protocol::{GuestTaskProtocol, write_request},
+};
+#[cfg(target_os = "linux")]
+use agents::{GuestTask, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile};
+#[cfg(target_os = "linux")]
+use shared_errors::MicroVmSessionId;
+#[cfg(target_os = "linux")]
+use shared_types::{
+    agent_runtime::AgentRunId,
+    microvm::{GuestExit, SessionEvent},
+};
+#[cfg(target_os = "linux")]
+use std::{ffi::OsString, time::Instant};
+
 const GUEST_DIRECTORY: &str = "guest-image";
 #[cfg(target_os = "linux")]
 const SIDECAR_DIRECTORY: &str = "sidecars";
@@ -43,6 +61,46 @@ const DEFAULT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
 const DEFAULT_SCRATCH_BYTES: u64 = 1024 * 1024 * 1024;
 const DEFAULT_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
 const DEFAULT_RUNTIME: Duration = Duration::from_secs(3600);
+#[cfg(target_os = "linux")]
+const PROBE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
+#[cfg(target_os = "linux")]
+const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(target_os = "linux")]
+const PROBE_STOP_GRACE: Duration = Duration::from_secs(5);
+#[cfg(target_os = "linux")]
+const PROBE_OUTPUT_UPDATES: usize = 8;
+#[cfg(target_os = "linux")]
+const PROBE_SHARE_DIRECTORY: &str = "worktree";
+#[cfg(target_os = "linux")]
+const PROBE_SCRATCH_FILE: &str = "scratch.img";
+#[cfg(target_os = "linux")]
+const PROBE_SHELL: &str = "/bin/sh";
+#[cfg(target_os = "linux")]
+const PROBE_SHELL_COMMAND_ARGUMENT: &str = "-c";
+#[cfg(target_os = "linux")]
+const PROBE_VM_KEY: &str = "vm";
+#[cfg(target_os = "linux")]
+const PROBE_VIRTIO_KEY: &str = "virtiofsd";
+#[cfg(target_os = "linux")]
+const PROBE_PID_KEY: &str = "pid";
+#[cfg(target_os = "linux")]
+const PROBE_COMMAND: &str = "set -- /sys/class/net/*; [ \"$#\" -eq 1 ] && [ \"$1\" = /sys/class/net/lo ] && [ -b /dev/vda ] && [ -b /dev/vdb ] && [ ! -e /dev/vdc ] && [ ! -e /dev/kvm ] && exec /bin/true";
+#[cfg(target_os = "linux")]
+const PROBE_APP_PROFILE: &str = "gitvane (enforce)";
+#[cfg(target_os = "linux")]
+const PROBE_VM_PROFILE: &str = "gitvane-cloud-hypervisor (enforce)";
+#[cfg(target_os = "linux")]
+const PROBE_VIRTIO_PROFILE: &str = "gitvane-virtiofsd (enforce)";
+#[cfg(target_os = "linux")]
+const PROBE_SUCCESS_CODE: i32 = 0;
+
+#[cfg(target_os = "linux")]
+pub struct LinuxProbeReport {
+    pub app_profile: String,
+    pub vm_profile: String,
+    pub virtio_profile: String,
+    pub exit: GuestExit,
+}
 
 pub struct MicroVmBundle {
     architecture: GuestArchitecture,
@@ -53,6 +111,112 @@ pub struct MicroVmBundle {
 }
 
 impl MicroVmBundle {
+    #[cfg(target_os = "linux")]
+    pub fn probe_linux_guest(&self) -> Result<LinuxProbeReport> {
+        let app_profile = probe_profile(std::process::id())?;
+        if app_profile != PROBE_APP_PROFILE {
+            return Err(probe_refused(
+                MicroVmStage::Preflight,
+                MicroVmRefusal::InsufficientIsolation,
+            ));
+        }
+        let root = tempfile::tempdir()
+            .map_err(|_| probe_refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+        let share = root.path().join(PROBE_SHARE_DIRECTORY);
+        fs::create_dir(&share)
+            .map_err(|_| probe_refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+        let scratch = root.path().join(PROBE_SCRATCH_FILE);
+        File::create(&scratch)
+            .and_then(|file| file.set_len(PROBE_SCRATCH_BYTES))
+            .map_err(|_| probe_refused(MicroVmStage::Mount, MicroVmRefusal::DiskLimit))?;
+        let sidecar_dir = self
+            .artifacts
+            .sidecar_directory()
+            .ok_or_else(|| probe_refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
+        let sidecars = LinuxSidecars::resolve(sidecar_dir, self.architecture)?;
+        let session = MicroVmSessionId::try_from(AgentRunId::generate()?.to_hex())?;
+        let spec = BackendSpec::new(
+            session,
+            self.architecture,
+            self.artifacts.preview_artifacts(scratch),
+            share,
+            GuestResources {
+                vcpus: MIN_VCPUS,
+                memory_bytes: MIN_MEMORY_BYTES,
+                scratch_bytes: PROBE_SCRATCH_BYTES,
+            },
+        )?;
+        let plan = DevicePlan::from_spec(&spec)?;
+        let handle = LinuxBackend::start(&plan, &sidecars, self.artifacts.runtime_directory())?;
+        let result = (|| -> Result<LinuxProbeReport> {
+            let identity = handle.recovery_identity()?.ok_or_else(|| {
+                probe_refused(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)
+            })?;
+            let identity: serde_json::Value = serde_json::from_str(&identity).map_err(|_| {
+                probe_refused(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)
+            })?;
+            let vm_profile = probe_child_profile(&identity, PROBE_VM_KEY)?;
+            let virtio_profile = probe_child_profile(&identity, PROBE_VIRTIO_KEY)?;
+            if vm_profile != PROBE_VM_PROFILE || virtio_profile != PROBE_VIRTIO_PROFILE {
+                return Err(probe_refused(
+                    MicroVmStage::Preflight,
+                    MicroVmRefusal::InsufficientIsolation,
+                ));
+            }
+            let profile = WorkerProcessProfile::new(
+                PathBuf::from(PROBE_SHELL),
+                vec![OsString::from(PROBE_SHELL_COMMAND_ARGUMENT), OsString::from(PROBE_COMMAND)],
+                Vec::new(),
+            )
+            .map_err(|_| {
+                probe_refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol)
+            })?;
+            let task = GuestTask::new(WorkerProcessLaunch {
+                profile: Arc::new(profile),
+                input: None,
+                limits: WorkerProcessLimits {
+                    max_runtime: PROBE_TIMEOUT,
+                    termination_grace: PROBE_STOP_GRACE,
+                    drain_deadline: PROBE_STOP_GRACE,
+                    output_updates: PROBE_OUTPUT_UPDATES,
+                },
+            })
+            .map_err(|_| {
+                probe_refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol)
+            })?;
+            let mut stream = handle.connect_vsock(RELAY_PORT)?;
+            write_request(&mut stream, &task)?;
+            let mut protocol = GuestTaskProtocol::new();
+            protocol.acknowledge(&mut stream)?;
+            let deadline = Instant::now() + PROBE_TIMEOUT;
+            let exit = loop {
+                let (event, residue) = protocol.next(&mut stream, deadline)?;
+                if residue {
+                    return Err(probe_refused(
+                        MicroVmStage::Stream,
+                        MicroVmRefusal::InvalidGuestProtocol,
+                    ));
+                }
+                if let SessionEvent::Exited { outcome, .. } = event {
+                    break outcome;
+                }
+            };
+            if exit != (GuestExit::Code { code: PROBE_SUCCESS_CODE }) {
+                return Err(probe_refused(
+                    MicroVmStage::Stream,
+                    MicroVmRefusal::InvalidGuestProtocol,
+                ));
+            }
+            Ok(LinuxProbeReport { app_profile, vm_profile, virtio_profile, exit })
+        })();
+        let stopped = handle.stop(PROBE_STOP_GRACE);
+        match (result, stopped) {
+            (_, Err(error)) => Err(error),
+            (Err(error), Ok(_)) => Err(error),
+            (Ok(report), Ok(_)) => Ok(report),
+        }
+    }
+
     pub fn preview_launcher(&self) -> MicroVmPreviewLauncher {
         MicroVmPreviewLauncher::new(
             self.architecture,
@@ -157,6 +321,29 @@ impl MicroVmBundle {
             services,
         )?))
     }
+}
+
+#[cfg(target_os = "linux")]
+fn probe_refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
+    Error::MicroVmRefused { stage, reason }
+}
+
+#[cfg(target_os = "linux")]
+fn probe_profile(pid: u32) -> Result<String> {
+    fs::read_to_string(format!("/proc/{pid}/attr/current"))
+        .map(|profile| profile.trim_end().to_owned())
+        .map_err(|_| probe_refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))
+}
+
+#[cfg(target_os = "linux")]
+fn probe_child_profile(identity: &serde_json::Value, name: &str) -> Result<String> {
+    let pid = identity
+        .get(name)
+        .and_then(|child| child.get(PROBE_PID_KEY))
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or_else(|| probe_refused(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+    probe_profile(pid)
 }
 
 fn verify_disk(

@@ -179,6 +179,9 @@ pub trait LinuxHost: Send + Sync {
     fn check_user_namespace(&self) -> Result<()>;
     fn enter_user_namespace(&self) -> bool;
     fn require_apparmor_profiles(&self) -> Result<bool>;
+    fn child_profile(&self, profile: &'static [u8]) -> &'static [u8] {
+        profile
+    }
 }
 
 pub struct RealLinuxHost;
@@ -258,7 +261,7 @@ impl LinuxBackend {
             directory,
             state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
         };
-        let result = driver.launch(plan, sidecars, host.enter_user_namespace(), profiles_required);
+        let result = driver.launch(plan, sidecars, host, profiles_required);
         if let Err(error) = result {
             match driver.cleanup(Duration::ZERO, false) {
                 Ok(_) => return Err(error),
@@ -367,7 +370,7 @@ impl LinuxDriver {
         &mut self,
         plan: &DevicePlan,
         sidecars: &LinuxSidecars,
-        namespace: bool,
+        host: &dyn LinuxHost,
         profiles_required: bool,
     ) -> Result<()> {
         let share = plan.share_file();
@@ -389,9 +392,9 @@ impl LinuxDriver {
         prepare_child(
             &mut virtio,
             &[&sidecars.virtiofsd],
-            namespace,
+            host.enter_user_namespace(),
             Some(share),
-            profiles_required.then_some(APPARMOR_VIRTIO),
+            profiles_required.then(|| host.child_profile(APPARMOR_VIRTIO)),
         );
         let child = virtio.spawn().map_err(|_| {
             if profiles_required {
@@ -416,7 +419,7 @@ impl LinuxDriver {
             &[&sidecars.cloud, kernel, base, scratch],
             false,
             None,
-            profiles_required.then_some(APPARMOR_CLOUD),
+            profiles_required.then(|| host.child_profile(APPARMOR_CLOUD)),
         );
         let child = vm.spawn().map_err(|_| {
             if profiles_required {

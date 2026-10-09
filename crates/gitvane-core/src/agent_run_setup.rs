@@ -30,6 +30,28 @@ const MACOS_RESOURCE_DIRECTORY: &str = "Resources";
 const MACOS_APP_RESOURCE_DIRECTORY: &str = "Applications/GitVane.app/Contents/Resources";
 #[cfg(target_os = "linux")]
 const LINUX_RESOURCE_DIRECTORY: &str = "GitVane";
+#[cfg(target_os = "linux")]
+pub const PACKAGED_LINUX_PROBE_ARGUMENT: &str = "--gitvane-packaged-linux-probe";
+
+#[cfg(target_os = "linux")]
+pub fn run_packaged_linux_probe() -> Result<workspace_runtime::agent_run_microvm::LinuxProbeReport>
+{
+    let resource =
+        discover_packaged_resource_directory(None)?.ok_or_else(|| Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::InvalidGuestDigest,
+        })?;
+    let data = tempfile::tempdir().map_err(|_| Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::UnsafeWorktree,
+    })?;
+    let bundle =
+        locate_installed_bundle(&resource, data.path())?.ok_or_else(|| Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::InvalidGuestDigest,
+        })?;
+    bundle.probe_linux_guest()
+}
 
 pub fn guest_image_installed(directory: &Path) -> Result<bool> {
     match std::fs::symlink_metadata(directory.join(GUEST_MANIFEST_PATH)) {

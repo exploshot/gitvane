@@ -75,6 +75,30 @@ fn preview_source_manifest_event_serializes_paths_as_data() {
 }
 
 #[test]
+fn preview_page_load_replays_empty_sources_after_manifest_becomes_unavailable() {
+    let root = tempfile::tempdir().expect("adapter root");
+    fs::create_dir(root.path().join("src")).expect("source directory");
+    fs::write(root.path().join("src/First.vue"), "first").expect("first source");
+    let mut adapter = PreviewAdapterState::new(root.path().to_path_buf());
+    let initial = vec!["src/First.vue".to_owned()];
+    assert!(!initial.is_empty());
+    adapter.source_paths(&initial).expect("initial manifest");
+    let missing = vec!["src/Missing.vue".to_owned()];
+    assert!(!missing.is_empty());
+    assert!(adapter.source_paths(&missing).is_err());
+    adapter.advance_document().expect("navigation");
+    adapter.advance_document().expect("page load start");
+    let script = preview_source_paths_script(adapter.document_source_paths(), true)
+        .expect("page load source event")
+        .expect("page load sends source event");
+    assert!(script.contains("detail:[]"));
+    assert!(!script.contains("src/First.vue"));
+    assert_eq!(adapter.snapshot().status, PreviewAdapterStatus::Unavailable);
+    let source = include_str!("../src/preview_commands.rs");
+    assert!(source.contains("preview_source_paths_script(state.document_source_paths(), true)"));
+}
+
+#[test]
 fn preview_manifest_refresh_acknowledges_old_mount_before_new_handshake() {
     let root = tempfile::tempdir().expect("adapter root");
     fs::create_dir(root.path().join("src")).expect("source directory");

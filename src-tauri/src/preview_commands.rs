@@ -82,7 +82,6 @@ struct PreviewWebview {
     webview: tauri::Webview,
     data_directory: PathBuf,
     adapter: Arc<Mutex<PreviewAdapterState>>,
-    source_paths: Arc<Mutex<Vec<String>>>,
     owner: PreviewWebviewOwner,
 }
 
@@ -463,7 +462,6 @@ pub async fn open_preview_webview(
             adapter.source_paths(&changed_paths).map_err(|_| refused())?
         };
         if let Some(script) = preview_source_paths_script(&source_paths, refresh)? {
-            *entry.source_paths.lock().map_err(|_| failed())? = source_paths.clone();
             entry.webview.eval(script).map_err(|_| failed())?;
         }
         return Ok(());
@@ -496,8 +494,6 @@ pub async fn open_preview_webview(
     let adapter = Arc::new(Mutex::new(adapter_state));
     let adapter_receiver = Arc::clone(&adapter);
     let adapter_loader = Arc::clone(&adapter);
-    let source_paths_state = Arc::new(Mutex::new(source_paths.clone()));
-    let source_loader = Arc::clone(&source_paths_state);
     let navigation_service = Arc::clone(&service);
     let load_service = Arc::clone(&service);
     let navigation_key = key.clone();
@@ -576,10 +572,7 @@ pub async fn open_preview_webview(
                     }
                     PageLoadEvent::Finished => {
                         if matches!(webview.url(), Ok(current) if current == *payload.url()) {
-                            let sources = match source_loader.lock() {
-                                Ok(paths) => preview_source_paths_script(&paths, true),
-                                Err(_) => Err(failed()),
-                            };
+                            let sources = preview_source_paths_script(state.document_source_paths(), true);
                             match sources {
                                 Ok(Some(script)) if webview.eval(script).is_ok()
                                     && webview.eval(preview_adapter_epoch_script(state.document_epoch())).is_ok() => {}
@@ -606,13 +599,7 @@ pub async fn open_preview_webview(
     };
     state.open.insert(
         key.clone(),
-        PreviewWebview {
-            webview,
-            data_directory,
-            adapter,
-            source_paths: source_paths_state,
-            owner: PreviewWebviewOwner::new(owner),
-        },
+        PreviewWebview { webview, data_directory, adapter, owner: PreviewWebviewOwner::new(owner) },
     );
     if !matches!(live_endpoint(&key, &service), Ok(current) if current == expected_endpoint) {
         close_registered(&mut state, &key)?;

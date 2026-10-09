@@ -145,6 +145,7 @@ pub struct PreviewAdapterState {
     instances: BTreeMap<String, (PreviewRenderedInstance, SourceIdentity)>,
     route_sources: Vec<(PreviewSourceLocation, SourceIdentity)>,
     allowed_sources: Option<BTreeSet<String>>,
+    document_sources: Vec<String>,
     unavailable_source: Option<Error>,
     document_epoch: u64,
 }
@@ -162,6 +163,7 @@ impl PreviewAdapterState {
                             | PreviewAdapterStatus::Unavailable
                             | PreviewAdapterStatus::Error
                     );
+                self.document_sources = sources.clone();
                 if refresh {
                     self.allowed_sources = Some(allowed_sources);
                     self.reset();
@@ -170,6 +172,7 @@ impl PreviewAdapterState {
             }
             Err(error) => {
                 self.allowed_sources = None;
+                self.document_sources.clear();
                 self.reset();
                 self.snapshot.status = PreviewAdapterStatus::Unavailable;
                 self.unavailable_source = Some(error.clone());
@@ -214,6 +217,7 @@ impl PreviewAdapterState {
             instances: BTreeMap::new(),
             route_sources: Vec::new(),
             allowed_sources: None,
+            document_sources: Vec::new(),
             unavailable_source: None,
             document_epoch: 0,
         }
@@ -240,6 +244,7 @@ impl PreviewAdapterState {
             instances: BTreeMap::new(),
             route_sources: Vec::new(),
             allowed_sources: None,
+            document_sources: Vec::new(),
             unavailable_source: None,
             document_epoch: 0,
         }
@@ -255,6 +260,10 @@ impl PreviewAdapterState {
         self.document_epoch
     }
 
+    pub fn document_source_paths(&self) -> &[String] {
+        &self.document_sources
+    }
+
     pub fn advance_document(&mut self) -> Result<u64> {
         let next = self.document_epoch.checked_add(1).ok_or_else(invalid)?;
         if next > MAX_JAVASCRIPT_SAFE_INTEGER {
@@ -262,20 +271,27 @@ impl PreviewAdapterState {
             return Err(invalid());
         }
         self.document_epoch = next;
-        self.reset();
+        self.reset_document();
         Ok(self.document_epoch)
     }
 
     pub fn reset(&mut self) {
+        self.unavailable_source = None;
+        self.reset_document();
+    }
+
+    fn reset_document(&mut self) {
         self.instances.clear();
         self.route_sources.clear();
-        self.unavailable_source = None;
         self.snapshot = empty_snapshot(PreviewAdapterStatus::Absent);
         self.ensure_root();
+        if self.unavailable_source.is_some() {
+            self.snapshot.status = PreviewAdapterStatus::Unavailable;
+        }
     }
 
     pub fn invalidate(&mut self) {
-        self.reset();
+        self.reset_document();
         if self.snapshot.status != PreviewAdapterStatus::Unavailable {
             self.snapshot.status = PreviewAdapterStatus::Error;
         }
@@ -295,7 +311,11 @@ impl PreviewAdapterState {
         if !valid {
             self.instances.clear();
             self.route_sources.clear();
-            self.unavailable_source = None;
+            self.document_sources.clear();
+            if self.unavailable_source.is_none() {
+                self.unavailable_source =
+                    Some(Error::RepositoryPathUnavailable { path: self.root.clone() });
+            }
             self.snapshot = empty_snapshot(PreviewAdapterStatus::Unavailable);
         }
         valid
@@ -318,6 +338,7 @@ impl PreviewAdapterState {
         if let Some(error) = stale {
             self.instances.clear();
             self.route_sources.clear();
+            self.document_sources.clear();
             self.snapshot = empty_snapshot(PreviewAdapterStatus::Unavailable);
             self.unavailable_source = Some(error.clone());
             return Err(error);
@@ -379,6 +400,7 @@ impl PreviewAdapterState {
             ) => {
                 self.instances.clear();
                 self.route_sources.clear();
+                self.document_sources.clear();
                 self.snapshot = empty_snapshot(PreviewAdapterStatus::Unavailable);
                 self.unavailable_source = Some(error.clone());
             }

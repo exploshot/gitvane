@@ -12,8 +12,11 @@ import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import GcReviewShortcutSheet from '@/components/organisms/GcReviewShortcutSheet.vue'
+import GcCouplingWarnings from '@/components/molecules/GcCouplingWarnings.vue'
+import { commands } from '@/types/generated/bindings'
 import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
 import { isReviewKeyboardTargetEditable, useReviewKeyboard } from '@/composables/useReviewKeyboard'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { reviewComposerOpen } from '@/composables/useReviewLineComments'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
@@ -30,6 +33,8 @@ import type { DiffFile, ReviewAnchor, ReviewFile, ReviewNodeId, ReviewPriority, 
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { COUPLING_COPY, COUPLING_RENAMED_FILE_KIND } from '@/constants/repositoryCoupling'
+import { couplingFilePaths } from '@/utils/repositoryCoupling'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { BACKGROUND_TASK_PERCENT } from '@/constants/backgroundTasks'
@@ -89,6 +94,43 @@ watch(() => [activeAnalysisOwnerKey.value, analysis.active.phase, analysis.activ
       Math.round(reviewProgressFraction(progress, phase) * BACKGROUND_TASK_PERCENT), BACKGROUND_TASK_PERCENT)
   })
 const localReview = computed(() => localTab.value === null ? null : localPullRequests.reviews[localTab.value.id] ?? null)
+const providerCouplingPath = ref<string | null>(null)
+const providerCouplingPending = ref(false)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => providerCouplingPending.value,
+  subject: () => COUPLING_COPY.working })
+watch(() => [providerTab.value?.review.connectionId, providerTab.value?.review.remoteId] as const,
+  async ([connectionId, remoteId], _, onCleanup) => {
+    providerCouplingPath.value = null
+    providerCouplingPending.value = false
+    if (connectionId === undefined || remoteId === undefined) return
+    let current = true
+    onCleanup(() => { current = false })
+    providerCouplingPending.value = true
+    try {
+      const result = await commands.resolveReviewTabRepository(connectionId, remoteId)
+      if (current && result.status === 'ok') providerCouplingPath.value = result.data.repoPath
+    } catch {
+      if (current) providerCouplingPath.value = null
+    } finally {
+      if (current) providerCouplingPending.value = false
+    }
+  }, { immediate: true })
+const couplingRepoPath = computed(() => localTab.value?.repoPath ?? providerCouplingPath.value ?? record.value?.linkedRepositoryPath ?? null)
+const couplingPaths = computed(() => {
+  if (localTab.value) return couplingFilePaths(localReview.value?.files.map(file => ({
+    path: file.newPath ?? file.oldPath,
+    previousPath: file.oldPath,
+    renamed: file.status === COUPLING_RENAMED_FILE_KIND,
+  })) ?? [])
+  const detail = record.value?.detail
+  if (detail === null || detail === undefined || detail.files.nextCursor !== null
+    || detail.request.changedFiles === null || detail.files.items.length !== detail.request.changedFiles) return []
+  return couplingFilePaths(detail.files.items.map(file => ({
+    path: file.path,
+    previousPath: file.previousPath,
+    renamed: file.kind === COUPLING_RENAMED_FILE_KIND,
+  })))
+})
 watch(() => tab.value?.id, () => { dependencyPaneOpen.value = false; dependencyInsights.clearSelection() })
 watch(() => [analysis.active.analysis, analysis.active.analysis?.files.length, providerTab.value?.review] as const, ([currentAnalysis, , review]) => {
   if (currentAnalysis !== null && review !== undefined) void marks.activate(review, currentAnalysis.scope, currentAnalysis)
@@ -489,6 +531,7 @@ watch(mode, (next) => {
           <GcButton :disabled="localReview.loading" @click="load">{{ REVIEW_TAB_COPY.retry }}</GcButton>
         </GcCard>
         <template v-if="localReview.record">
+          <GcCouplingWarnings :repo-path="couplingRepoPath" :paths="couplingPaths" context="review" />
           <GcReviewHeader
             :local-record="localReview.record"
             :mode="mode"
@@ -520,6 +563,7 @@ watch(mode, (next) => {
         </GcButton>
       </GcCard>
       <template v-if="record.detail">
+        <GcCouplingWarnings :repo-path="couplingRepoPath" :paths="couplingPaths" context="review" />
         <GcReviewHeader
           :detail="record.detail"
           :mode="mode"
@@ -672,6 +716,7 @@ watch(mode, (next) => {
           </GcProviderReview>
           <GcReviewAnalysisPanel
             v-if="showAnalysis && mode === 'files'"
+            :repository-path="record?.linkedRepositoryPath"
             :analysis="analysis.active.analysis"
             :manifest="analysis.active.manifest"
             :page-errors="analysis.active.pageErrors"

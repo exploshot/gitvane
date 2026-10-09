@@ -28,6 +28,8 @@ mod durable_payload_limit;
 mod durable_workspace;
 #[path = "../file_inspection_cache.rs"]
 mod file_inspection_cache;
+#[path = "../graph_insights.rs"]
+mod graph_insights;
 #[path = "../issue_tracker.rs"]
 mod issue_tracker;
 #[path = "../job_sequence_ledger.rs"]

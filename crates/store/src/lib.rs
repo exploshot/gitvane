@@ -25,6 +25,11 @@ mod commit_nodes;
 mod db;
 mod durable;
 mod error;
+mod graph_insights;
+pub use graph_insights::{
+    CachedCommitHeat, GRAPH_INSIGHTS_CACHE_BUDGET_BYTES, GraphDateBins, get_commit_heat,
+    graph_date_map, graph_date_selection, put_commit_heat,
+};
 #[cfg(test)]
 #[path = "../tests/unit/error.rs"]
 mod error_tests;
@@ -36,6 +41,11 @@ pub use pr_flow_insights_cache::{get_pr_flow_insights_cache, put_pr_flow_insight
 mod provider_refresh_lock;
 mod pull_request_inbox_lock;
 mod recovery;
+mod repository_insights;
+pub use repository_insights::{
+    COUPLING_CACHE_MAX_BYTES, CouplingSnapshotCacheWrite, get_coupling_snapshot,
+    put_coupling_snapshot,
+};
 mod redb_sqlite_migration;
 mod repository_activity;
 pub use repository_activity::{

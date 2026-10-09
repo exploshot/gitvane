@@ -6,7 +6,10 @@ use shared_types::{BranchIntegrationPreview, BranchIntegrationRequest, BranchInt
 use shared_types::{
     CommitIdentity, ContextTargetState, DestructiveOperation, OperationConsequence,
 };
-use shared_types::{CommitRange, HistoryIndexStatus, RemoteEntry};
+use shared_types::{
+    CommitRange, GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatRange,
+    HistoryIndexStatus, RemoteEntry,
+};
 use shared_types::{MergeConflict, RebasePause, RebasePlan, RebaseRecoveryListing};
 use shared_types::{
     SubmoduleInspection, SubmoduleListing, Worktree, WorktreeState, WorktreeStateRead,
@@ -44,6 +47,16 @@ const RESULT_MISMATCH: &str = "repository read response does not match its opera
     deny_unknown_fields
 )]
 pub enum ReadOperation {
+    CurrentFileHotspots {
+        since: i64,
+    },
+    FileHotspots {
+        snapshot: String,
+        since: i64,
+    },
+    Coupling {
+        paths: Vec<String>,
+    },
     CommitIndexStatus {
         seed_filter: Option<GraphSeedFilter>,
         retry_failed: bool,
@@ -64,6 +77,20 @@ pub enum ReadOperation {
     RepositoryActivity {
         snapshot: String,
         query: ActivityQuery,
+    },
+    GraphDateMap {
+        snapshot: String,
+    },
+    GraphDateSelection {
+        snapshot: String,
+        from_timestamp: i64,
+        to_timestamp: i64,
+    },
+    GraphHeatRange {
+        snapshot: String,
+        start: u64,
+        count: u32,
+        metric: GraphHeatMetric,
     },
     Remotes {},
     ResolveRepositoryProviderLink {},
@@ -221,11 +248,16 @@ pub enum ReadOperation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ReadResult {
+    FileHotspots(crate::file_hotspots::FileHotspots),
+    Coupling(crate::repository_insights::CouplingSample),
     CommitIndexStatus(HistoryIndexStatus),
     CommitIndexProgress(HistoryIndexStatus),
     CommitRange(CommitRange),
     CommitPosition(Option<u64>),
     RepositoryActivity(RepositoryActivity),
+    GraphDateMap(GraphDateMap),
+    GraphDateSelection(GraphDateSelection),
+    GraphHeatRange(GraphHeatRange),
     Remotes(Vec<RemoteEntry>),
     ResolveRepositoryProviderLink(Vec<RemoteEntry>),
     RemoteShow(git_engine::RemoteShowOutcome),
@@ -291,11 +323,17 @@ impl shared_types::remote_protocol::RpcOperation for ReadOperation {
 impl ReadOperation {
     pub fn command_name(&self) -> &'static str {
         match self {
+            Self::CurrentFileHotspots { .. } => "get_file_hotspots",
+            Self::FileHotspots { .. } => "get_file_hotspots",
+            Self::Coupling { .. } => "get_repository_coupling",
             Self::CommitIndexStatus { .. } => "get_commit_index_status",
             Self::CommitIndexProgress { .. } => "get_commit_index_progress",
             Self::CommitRange { .. } => "get_commit_range",
             Self::CommitPosition { .. } => "get_commit_position",
             Self::RepositoryActivity { .. } => "get_repository_activity",
+            Self::GraphDateMap { .. } => "get_graph_date_map",
+            Self::GraphDateSelection { .. } => "get_graph_date_selection",
+            Self::GraphHeatRange { .. } => "get_graph_heat_range",
             Self::Remotes { .. } => "list_remotes",
             Self::ResolveRepositoryProviderLink { .. } => "resolve_repository_provider_link",
             Self::RemoteShow { .. } => "show_remote",
@@ -353,10 +391,17 @@ impl ReadOperation {
 
     fn kind(&self) -> GitOperationKind {
         match self {
+            Self::CurrentFileHotspots { .. } | Self::FileHotspots { .. } => {
+                GitOperationKind::HeavyRead
+            }
+            Self::Coupling { .. } => GitOperationKind::HeavyRead,
             Self::CommitIndexStatus { .. } | Self::CommitPosition { .. } => GitOperationKind::Read,
             Self::CommitIndexProgress { .. }
             | Self::CommitRange { .. }
-            | Self::RepositoryActivity { .. } => GitOperationKind::IndexedRead,
+            | Self::RepositoryActivity { .. }
+            | Self::GraphDateMap { .. }
+            | Self::GraphDateSelection { .. }
+            | Self::GraphHeatRange { .. } => GitOperationKind::IndexedRead,
             Self::Remotes { .. } | Self::ResolveRepositoryProviderLink { .. } => {
                 GitOperationKind::Read
             }
@@ -416,11 +461,15 @@ impl ReadOperation {
 
 impl ReadResult {
     crate::result_accessors::result_accessors!(RESULT_MISMATCH;
+        into_file_hotspots => FileHotspots: crate::file_hotspots::FileHotspots,
         into_commit_index_status => CommitIndexStatus: HistoryIndexStatus,
         into_commit_index_progress => CommitIndexProgress: HistoryIndexStatus,
         into_commit_range => CommitRange: CommitRange,
         into_commit_position => CommitPosition: Option<u64>,
         into_repository_activity => RepositoryActivity: RepositoryActivity,
+        into_graph_date_map => GraphDateMap: GraphDateMap,
+        into_graph_date_selection => GraphDateSelection: GraphDateSelection,
+        into_graph_heat_range => GraphHeatRange: GraphHeatRange,
         into_list_remotes => Remotes: Vec<RemoteEntry>,
         into_resolve_repository_provider_link => ResolveRepositoryProviderLink: Vec<RemoteEntry>,
         into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
@@ -470,14 +519,34 @@ impl ReadResult {
         into_graph_page => GraphPage: GraphPage,
     );
 
+    pub fn coupling_report(
+        self,
+        paths: &[String],
+    ) -> Result<shared_types::repository_insights::CouplingReport, Error> {
+        if !matches!(&self, Self::Coupling(_)) {
+            return Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() });
+        }
+        self.validate_indexed_history(&ReadOperation::Coupling { paths: paths.to_vec() })?;
+        match self {
+            Self::Coupling(sample) => Ok(sample.report(paths)),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() }),
+        }
+    }
+
     pub fn matches(&self, operation: &ReadOperation) -> bool {
         matches!(
             (self, operation),
-            (Self::CommitIndexStatus(_), ReadOperation::CommitIndexStatus { .. })
+            (Self::FileHotspots(_), ReadOperation::CurrentFileHotspots { .. })
+                | (Self::FileHotspots(_), ReadOperation::FileHotspots { .. })
+                | (Self::CommitIndexStatus(_), ReadOperation::CommitIndexStatus { .. })
+                | (Self::Coupling(_), ReadOperation::Coupling { .. })
                 | (Self::CommitIndexProgress(_), ReadOperation::CommitIndexProgress { .. })
                 | (Self::CommitRange(_), ReadOperation::CommitRange { .. })
                 | (Self::CommitPosition(_), ReadOperation::CommitPosition { .. })
                 | (Self::RepositoryActivity(_), ReadOperation::RepositoryActivity { .. })
+                | (Self::GraphDateMap(_), ReadOperation::GraphDateMap { .. })
+                | (Self::GraphDateSelection(_), ReadOperation::GraphDateSelection { .. })
+                | (Self::GraphHeatRange(_), ReadOperation::GraphHeatRange { .. })
                 | (Self::Remotes(_), ReadOperation::Remotes {})
                 | (
                     Self::ResolveRepositoryProviderLink(_),
@@ -746,6 +815,32 @@ fn dispatch_read(
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<ReadResult, Error> {
     match operation {
+        ReadOperation::CurrentFileHotspots { since } => {
+            let result = history_index(services)?.current_file_hotspots(
+                path,
+                &authority.history_admission()?,
+                since,
+                checkpoint,
+            )?;
+            Ok(ReadResult::FileHotspots(result))
+        }
+        ReadOperation::FileHotspots { snapshot, since } => {
+            let result = history_index(services)?.file_hotspots(
+                &authority.history_admission()?,
+                &snapshot,
+                since,
+                checkpoint,
+            )?;
+            Ok(ReadResult::FileHotspots(result))
+        }
+        ReadOperation::Coupling { paths } => {
+            let cache = services.graph_cache.as_ref().map(|service| service.database());
+            let request = ReadOperation::Coupling { paths };
+            validated(
+                ReadResult::Coupling(crate::repository_insights::coupling_sample(path, cache)?),
+                &request,
+            )
+        }
         ReadOperation::CommitIndexStatus { seed_filter, retry_failed } => {
             let request =
                 ReadOperation::CommitIndexStatus { seed_filter: seed_filter.clone(), retry_failed };
@@ -801,6 +896,39 @@ fn dispatch_read(
                 &query,
             )?;
             validated(ReadResult::RepositoryActivity(activity), &request)
+        }
+        ReadOperation::GraphDateMap { snapshot } => {
+            let request = ReadOperation::GraphDateMap { snapshot: snapshot.clone() };
+            let map = history_index(services)?
+                .graph_date_map(&authority.history_admission()?, &snapshot)?;
+            validated(ReadResult::GraphDateMap(map), &request)
+        }
+        ReadOperation::GraphDateSelection { snapshot, from_timestamp, to_timestamp } => {
+            let request = ReadOperation::GraphDateSelection {
+                snapshot: snapshot.clone(),
+                from_timestamp,
+                to_timestamp,
+            };
+            let selection = history_index(services)?.graph_date_selection(
+                &authority.history_admission()?,
+                &snapshot,
+                from_timestamp,
+                to_timestamp,
+            )?;
+            validated(ReadResult::GraphDateSelection(selection), &request)
+        }
+        ReadOperation::GraphHeatRange { snapshot, start, count, metric } => {
+            let request =
+                ReadOperation::GraphHeatRange { snapshot: snapshot.clone(), start, count, metric };
+            let range = history_index(services)?.graph_heat_range(
+                &authority.history_admission()?,
+                &snapshot,
+                start,
+                count,
+                metric,
+                checkpoint,
+            )?;
+            validated(ReadResult::GraphHeatRange(range), &request)
         }
         ReadOperation::Remotes {} => git_engine::list_remotes(path).map(ReadResult::Remotes),
         ReadOperation::ResolveRepositoryProviderLink {} => {

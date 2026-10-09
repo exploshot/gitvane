@@ -88,6 +88,75 @@ async fn complete_history_reports_activity_building_until_cache_is_ready() {
     service.shutdown().expect("shutdown");
 }
 
+#[tokio::test]
+async fn current_hotspots_report_building_when_index_entries_are_at_capacity() {
+    let root = tempfile::tempdir().expect("repo directory");
+    let path = root.path().canonicalize().expect("canonical repo");
+    git(&path, &["init", "-b", "main"]);
+    git(&path, &["config", "user.name", "Fixture"]);
+    git(&path, &["config", "user.email", "fixture@example.test"]);
+    git(&path, &["commit", "--allow-empty", "-m", "one"]);
+    dispatch::grant_repository_identity(
+        dispatch::repository_identity_from_directory(&path).expect("identity"),
+        &path,
+        dispatch::GrantSource::UserDialog,
+    )
+    .expect("grant");
+    let repo = path.to_str().expect("repo path").to_owned();
+    let admission = dispatch::admit_history(repo.clone()).await.expect("admission");
+    let service = FixtureService::with_progress(
+        Arc::new(store::open_in_memory().expect("store")),
+        Arc::new(|_| {}),
+    );
+    let release = Arc::new(AtomicBool::new(false));
+    {
+        let mut entries = service.entries.lock().expect("entries");
+        for index in 0..MAX_ENTRIES {
+            let worker_release = Arc::clone(&release);
+            let worker = std::thread::spawn(move || {
+                while !worker_release.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+            });
+            let store_key = format!("occupied-{index}");
+            entries.insert(
+                (admission.owner.key().to_owned(), store_key.clone()),
+                Entry {
+                    canonical_repo: path.clone(),
+                    authority: admission.clone(),
+                    repo: repo.clone(),
+                    snapshot: "occupied".to_owned(),
+                    store_key,
+                    cancel: Arc::new(AtomicBool::new(false)),
+                    worker: Some(worker),
+                    total: Arc::new(AtomicU64::new(UNKNOWN_TOTAL)),
+                    failure: Arc::new(Mutex::new(None)),
+                    membership: Arc::new(Mutex::new(None)),
+                    preferred_pin: None,
+                    requested_pin: None,
+                    pin_failure: None,
+                    pin_workers: HashMap::new(),
+                    retired_pin_workers: Vec::new(),
+                    pin_guard: Arc::new(Mutex::new(())),
+                },
+            );
+        }
+        assert_eq!(entries.len(), MAX_ENTRIES);
+        let free_key = (admission.owner.key().to_owned(), "free".to_owned());
+        assert!(matches!(
+            evict_for_capacity(&entries, &free_key),
+            Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::CapacityFull })
+        ));
+    }
+    let outcome = service.current_file_hotspots(&repo, &admission, 0, &|| Ok(()));
+    release.store(true, Ordering::Release);
+    service.shutdown();
+    assert_eq!(
+        outcome.expect("capacity is a typed read"),
+        crate::file_hotspots::FileHotspots::IndexBuilding
+    );
+}
+
 #[test]
 fn cancelled_index_work_is_refused_by_shared_checkpoint() {
     let cancel = AtomicBool::new(false);

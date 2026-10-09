@@ -127,6 +127,8 @@ mod remote_event_bindings;
 mod remote_protocol_error;
 #[path = "../repository_directory.rs"]
 mod repository_directory;
+#[path = "../repository_insights.rs"]
+mod repository_insights;
 #[path = "../repository_path_resolution.rs"]
 mod repository_path_resolution;
 #[path = "../repository_provider_link_commands.rs"]

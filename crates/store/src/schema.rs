@@ -27,6 +27,15 @@ pub const PR_FLOW_INSIGHTS_CACHE_TABLE: TableDefinition<&str, &[u8]> =
 pub const CI_INSIGHTS_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("ci_insights_cache_v1");
 
+pub const COUPLING_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("coupling_cache_v1");
+
+pub const GRAPH_DATE_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("graph_date_cache_v1");
+
+pub const GRAPH_HEAT_CACHE_TABLE: TableDefinition<(&[u8], &str), &[u8]> =
+    TableDefinition::new("graph_heat_cache_v1");
+
 pub const BRANCH_HEALTH_CACHE_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("branch_health_cache_v1");
 
@@ -173,7 +182,7 @@ pub const ACCOUNT_REGISTRY_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("account_registry_v1");
 
 // Tables ensure_schema_version (db.rs) unconditionally opens. See NGG-277.
-pub fn durable_table_registry() -> [&'static str; 15] {
+pub fn durable_table_registry() -> [&'static str; 17] {
     [
         META_TABLE.name(),
         COMMIT_GRAPH_CACHE_TABLE.name(),
@@ -181,6 +190,8 @@ pub fn durable_table_registry() -> [&'static str; 15] {
         APP_SETTINGS_TABLE.name(),
         WORKSPACE_SESSION_TABLE.name(),
         COMMIT_NODE_CACHE_TABLE.name(),
+        GRAPH_DATE_CACHE_TABLE.name(),
+        GRAPH_HEAT_CACHE_TABLE.name(),
         CACHE_ENTRY_BYTES_TABLE.name(),
         CACHE_TOTAL_BYTES_TABLE.name(),
         PROVIDER_PROFILES_TABLE.name(),

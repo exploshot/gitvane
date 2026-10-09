@@ -128,6 +128,7 @@
     "list_local_pull_requests",
     "read_local_pull_request_diff",
     "classify_branch_hygiene",
+    "get_repository_coupling",
     "remove_branch_and_worktree",
     "undo_branch_removal",
     "reply_local_review_thread",
@@ -159,10 +160,14 @@
     "submit_feedback",
     "get_commit_graph",
     "get_commit_index_status",
+    "get_file_hotspots",
     "get_commit_index_progress",
     "get_repository_activity",
     "get_commit_range",
     "get_commit_position",
+    "get_graph_date_map",
+    "get_graph_date_selection",
+    "get_graph_heat_range",
     "get_commit_graph_page",
     "issue_job_sequence",
     "get_job_progress",
@@ -340,6 +345,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 241206,
-  "sha256": "71a158108532cde86729d93638bbe7234ac96b32f181143181af983d47d68dd0"
+  "byteLength": 244493,
+  "sha256": "28b181b67c9e6c53883624ecfc0c6700cf5ad04d14984e6561ce9dc0189f4a17"
 }

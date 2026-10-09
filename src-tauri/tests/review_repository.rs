@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use syn::{FnArg, Item, Type};
 
+const EXPECTED_COMMAND_COUNT: usize = 338;
 mod ipc_registration {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/ipc_registration.rs"));
 }
@@ -43,6 +44,7 @@ fn ipc_inventory_matches_registered_commands() {
     assert_eq!(validation.code, ngg::error::IpcErrorCode::Validation);
     let registrations = ipc_registration::registered_source_commands();
     assert!(registrations.len() >= MINIMUM_COMMAND_POPULATION);
+    assert_eq!(registrations.len(), EXPECTED_COMMAND_COUNT);
     let unique: BTreeSet<_> = registrations.iter().collect();
     assert_eq!(unique.len(), registrations.len());
     for command in [
@@ -52,11 +54,13 @@ fn ipc_inventory_matches_registered_commands() {
         "get_repository_activity",
         "get_repository_pr_insights",
         "get_review_file_diff",
+        "get_file_hotspots",
         "preview_stack_submission",
         "confirm_stack_submission",
         "stack_revision",
         "get_worktree_overlaps",
         "read_stack_branch_summaries",
+        "get_repository_coupling",
         "update_stack",
         "load_recent_repositories",
         "replace_recent_repositories",
@@ -86,6 +90,9 @@ fn ipc_inventory_matches_registered_commands() {
         "get_ci_insights",
         "list_local_agent_reviews",
         "settle_local_agent_suggestion",
+        "get_graph_date_map",
+        "get_graph_date_selection",
+        "get_graph_heat_range",
         "resolve_preview_identity",
         "inspect_context_target",
         "get_file_history",

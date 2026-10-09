@@ -11,6 +11,18 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
+BASELINE_COMMAND_COUNT = 338
+PRIOR_COMMAND_COUNT = 330
+NEW_COMMANDS = (
+    "getRepositoryCoupling",
+    "getFileHotspots",
+    "getGraphDateMap",
+    "getGraphDateSelection",
+    "getGraphHeatRange",
+    "inspectContextTarget",
+    "getFileHistory",
+    "getFileBlame",
+)
 EXISTING_POOL_HISTORY_COMMANDS = (
     "getPoolHistoryRetention",
     "setPoolHistoryRetention",

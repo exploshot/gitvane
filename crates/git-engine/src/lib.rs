@@ -17,6 +17,8 @@ mod commit;
 mod commit_churn;
 pub use commit_churn::commit_churn;
 mod commit_graph;
+mod commit_heat;
+pub use commit_heat::{CommitHeat, commit_heat_batch};
 mod conflicts;
 mod consequences;
 mod credentials;
@@ -52,6 +54,7 @@ mod ref_prefixes;
 mod remote_guard;
 mod remotes;
 mod repository;
+mod repository_insights;
 mod repository_unavailable;
 mod reset;
 mod revert;
@@ -238,6 +241,9 @@ pub use repository::{
 #[cfg(unix)]
 pub use repository::{
     confirm_pinned_directory_path, pinned_directory_path, repository_metadata_with_common_pin,
+};
+pub use repository_insights::{
+    COUPLING_FILE_CAP, COUPLING_WINDOW, CouplingWalk, coupling_commits, coupling_head,
 };
 pub use repository_unavailable::repository_unavailable_reason;
 pub use reset::{reset_branch, reset_hard_consequence};

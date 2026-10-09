@@ -1,8 +1,10 @@
 use crate::commands::pr::linked_account;
 use clap::{Subcommand, ValueEnum};
 use shared_types::provider::ProviderRepository;
+use shared_types::repository_insights::{CouplingReport, CouplingUnavailableReason};
 use shared_types::{CiInsights, CiInsightsUnavailableReason};
 use std::sync::Arc;
+use workspace_runtime::file_hotspots::FileHotspots;
 
 use shared_errors::Error;
 use shared_types::repository_insights::{
@@ -69,6 +71,16 @@ pub enum InsightsCommand {
         through_day: Option<i64>,
         #[arg(long, value_enum, default_value_t = DEFAULT_GROUPING)]
         group_by: GroupBy,
+    },
+    #[command(about = "Rank file churn in indexed repository history")]
+    Hotspots {
+        #[arg(long, help = "Include commits since this Unix timestamp in seconds")]
+        since: Option<i64>,
+    },
+    #[command(about = COUPLING_ABOUT)]
+    Coupling {
+        #[arg(value_name = "PATH", value_parser = crate::parse_text, help = "Repository path to inspect for coupled changes")]
+        path: String,
     },
 }
 
@@ -310,7 +322,7 @@ pub async fn prs(global: &GlobalArgs) -> Result<Output, Failure> {
     Output::new(PRS_COMMAND, &state, text.to_owned())
 }
 
-fn unavailable(reason: CiInsightsUnavailableReason) -> CiInsights {
+fn unavailable_ci(reason: CiInsightsUnavailableReason) -> CiInsights {
     CiInsights::Unavailable { reason }
 }
 
@@ -342,7 +354,7 @@ fn ci_collect_failure(error: Failure) -> Result<Output, Failure> {
         | "transport_repository_not_found"
         | "remote_peer_closed"
         | "remote_transport" => {
-            output(&unavailable(CiInsightsUnavailableReason::RepositoryUnavailable))
+            output(&unavailable_ci(CiInsightsUnavailableReason::RepositoryUnavailable))
         }
         _ => Err(error),
     }
@@ -356,7 +368,7 @@ fn ci_open_failure(error: Failure) -> Result<Output, Failure> {
         | "remote_peer_closed"
         | "remote_transport"
         | "remote_connect" => {
-            output(&unavailable(CiInsightsUnavailableReason::RepositoryUnavailable))
+            output(&unavailable_ci(CiInsightsUnavailableReason::RepositoryUnavailable))
         }
         _ => Err(error),
     }
@@ -376,7 +388,7 @@ async fn collect(number: Option<u64>, target: &Target) -> Result<CiInsights, Fai
                 _ => return Err(result_mismatch(CI_COMMAND)),
             };
             let Some(linked) = linked_remote_account(&sql, &service, &remotes).await? else {
-                return Ok(unavailable(CiInsightsUnavailableReason::ProviderUnavailable));
+                return Ok(unavailable_ci(CiInsightsUnavailableReason::ProviderUnavailable));
             };
             linked
         }
@@ -384,14 +396,14 @@ async fn collect(number: Option<u64>, target: &Target) -> Result<CiInsights, Fai
     let cached = linked.cached_repository(&sql).await?;
     let number = match number {
         Some(number) if number > 0 => number,
-        Some(_) => return Ok(unavailable(CiInsightsUnavailableReason::NoCheckHistory)),
+        Some(_) => return Ok(unavailable_ci(CiInsightsUnavailableReason::NoCheckHistory)),
         None => {
             let status = target.read(ReadOperation::Status {}).await?;
             let ReadResult::Status(status) = status else {
                 return Err(result_mismatch(CI_COMMAND));
             };
             let Some(head) = status.head_sha else {
-                return Ok(unavailable(CiInsightsUnavailableReason::NoCheckHistory));
+                return Ok(unavailable_ci(CiInsightsUnavailableReason::NoCheckHistory));
             };
             let mut selected = None;
             for page in 0..PR_MAX_PAGES {
@@ -414,7 +426,7 @@ async fn collect(number: Option<u64>, target: &Target) -> Result<CiInsights, Fai
                 }
             }
             let Some(selected) = selected else {
-                return Ok(unavailable(CiInsightsUnavailableReason::NoCheckHistory));
+                return Ok(unavailable_ci(CiInsightsUnavailableReason::NoCheckHistory));
             };
             selected
         }
@@ -469,4 +481,151 @@ pub async fn linked_remote_account(
         full_path: cached.full_path,
         linked_remote_id: Some(cached.remote_repository_id),
     }))
+}
+const HOTSPOTS_COMMAND: &str = "insights.hotspots";
+const COUPLING_COMMAND: &str = "insights.coupling";
+const COUPLING_ABOUT: &str = "Show files that usually change with a repository path";
+const COUPLING_READY: &str = "Coupling based on recent commits";
+const COUPLING_UNAVAILABLE: &str = "Coupling unavailable";
+const PERCENT_SCALE: f64 = 100.0;
+const DEFAULT_WINDOW_SECONDS: i64 = 90 * 24 * 60 * 60;
+const SECONDS_OUT_OF_RANGE: &str = "current time is outside the hotspot window range";
+const UNAVAILABLE_PREFIX: &str = "Unavailable: ";
+const INDEX_BUILDING_TEXT: &str = "Repository history is indexing. Retry shortly.\n";
+const SNAPSHOT_REPLACED_TEXT: &str = "Repository history changed. Retry shortly.\n";
+const INVALID_COUPLING_COUNTS: &str = "coupling relation has invalid counts";
+const UNSUPPORTED_INSIGHTS_COMMAND: &str = "unsupported insights command";
+
+pub fn unavailable(reason: String) -> Result<Output, Failure> {
+    present(FileHotspots::Unavailable { reason })
+}
+
+pub fn unavailable_for(command: &InsightsCommand, error: Failure) -> Result<Output, Failure> {
+    match command {
+        InsightsCommand::Hotspots { .. } => unavailable(error.message()),
+        InsightsCommand::Coupling { .. } => unavailable_for_coupling(error),
+        _ => Err(error),
+    }
+}
+
+pub fn present(hotspots: FileHotspots) -> Result<Output, Failure> {
+    let text = match &hotspots {
+        FileHotspots::Available { files, .. } => files
+            .iter()
+            .map(|file| {
+                format!(
+                    "{}\t+{}\t-{}\t{} commits\t{}\n",
+                    file.path, file.insertions, file.deletions, file.commit_count, file.last_touch
+                )
+            })
+            .collect(),
+        FileHotspots::Unavailable { reason } => format!("{UNAVAILABLE_PREFIX}{reason}\n"),
+        FileHotspots::IndexBuilding => INDEX_BUILDING_TEXT.to_owned(),
+        FileHotspots::SnapshotReplaced => SNAPSHOT_REPLACED_TEXT.to_owned(),
+    };
+    Output::new(HOTSPOTS_COMMAND, &hotspots, text)
+}
+
+pub fn settle(
+    outcome: Result<Output, Failure>,
+    released: Result<(), Error>,
+) -> Result<Output, Failure> {
+    match (outcome, released) {
+        (Ok(output), Ok(())) => Ok(output),
+        (Ok(output), Err(_)) if output.command == COUPLING_COMMAND => coupling_unavailable(),
+        (Ok(_), Err(error)) => unavailable(error.to_string()),
+        (Err(error), released) => Failure::settle(Err(error), released),
+    }
+}
+
+pub async fn run_history(command: InsightsCommand, target: &Target) -> Result<Output, Failure> {
+    match command {
+        InsightsCommand::Hotspots { since } => {
+            let since = match since {
+                Some(since) => since,
+                None => {
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| {
+                        Error::Validation { reason: SECONDS_OUT_OF_RANGE.to_owned() }
+                    })?;
+                    let seconds = i64::try_from(now.as_secs()).map_err(|_| Error::Validation {
+                        reason: SECONDS_OUT_OF_RANGE.to_owned(),
+                    })?;
+                    seconds.checked_sub(DEFAULT_WINDOW_SECONDS).ok_or_else(|| {
+                        Error::Validation { reason: SECONDS_OUT_OF_RANGE.to_owned() }
+                    })?
+                }
+            };
+            let result =
+                match target.indexed_read(ReadOperation::CurrentFileHotspots { since }, None).await
+                {
+                    Ok(result) => result,
+                    Err(error) => return unavailable(error.message()),
+                };
+            let ReadResult::FileHotspots(hotspots) = result else {
+                return Err(result_mismatch(HOTSPOTS_COMMAND));
+            };
+            present(hotspots)
+        }
+        InsightsCommand::Coupling { path } => coupling(path, target).await,
+        _ => Err(Error::Validation { reason: UNSUPPORTED_INSIGHTS_COMMAND.to_owned() }.into()),
+    }
+}
+
+async fn coupling(path: String, target: &Target) -> Result<Output, Failure> {
+    let path = target.path_argument(&path)?;
+    let result = target.read(ReadOperation::Coupling { paths: vec![path.clone()] }).await;
+    present_coupling(result, &path)
+}
+
+pub fn present_coupling(
+    result: Result<ReadResult, Failure>,
+    path: &str,
+) -> Result<Output, Failure> {
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => return unavailable_for_coupling(error),
+    };
+    let report = result.coupling_report(&[path.to_owned()])?;
+    let text = match &report {
+        CouplingReport::Unavailable { .. } => COUPLING_UNAVAILABLE.to_owned(),
+        CouplingReport::Ready { unobserved_paths, .. }
+            if unobserved_paths.iter().any(|unobserved| unobserved == path) =>
+        {
+            COUPLING_UNAVAILABLE.to_owned()
+        }
+        CouplingReport::Ready { relations, .. } => {
+            let mut lines = vec![COUPLING_READY.to_owned()];
+            for relation in relations {
+                let score = workspace_runtime::repository_insights::relation_score(
+                    relation.support,
+                    relation.path_commits,
+                )
+                .ok_or_else(|| Error::Validation { reason: INVALID_COUPLING_COUNTS.to_owned() })?;
+                lines.push(format!(
+                    "{}: {:.0}% ({} shared / {} path commits)",
+                    relation.companion,
+                    score * PERCENT_SCALE,
+                    relation.support,
+                    relation.path_commits,
+                ));
+            }
+            lines.join("\n")
+        }
+    };
+    Output::new(COUPLING_COMMAND, &report, format!("{text}\n"))
+}
+
+fn unavailable_for_coupling(error: Failure) -> Result<Output, Failure> {
+    match error {
+        Failure::Local(Error::RepositoryPathUnavailable { .. } | Error::RemoteTransport { .. })
+        | Failure::Remote { code: "repository_path_unavailable" | "remote_transport", .. } => {
+            coupling_unavailable()
+        }
+        error => Err(error),
+    }
+}
+
+fn coupling_unavailable() -> Result<Output, Failure> {
+    let report = CouplingReport::Unavailable { reason: CouplingUnavailableReason::Repository };
+    Output::new(COUPLING_COMMAND, &report, format!("{COUPLING_UNAVAILABLE}\n"))
 }

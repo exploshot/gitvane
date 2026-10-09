@@ -39,8 +39,7 @@ const SCHEMA_VERSION_CACHE_ONLY: u32 = 12;
 const SCHEMA_VERSION_COMMIT_INDEX_V2: u32 = 13;
 const SCHEMA_VERSION_COMMIT_INDEX_LAYOUT: u32 = 14;
 const SCHEMA_VERSION_BRANCH_HEALTH: u32 = 15;
-const SCHEMA_VERSION_GRAPH_INSIGHTS: u32 = 16;
-const SCHEMA_VERSION_COUPLING: u32 = 17;
+const SCHEMA_VERSION_COUPLING: u32 = 16;
 const LIST_TABLES_OPERATION: &str = "list_tables";
 const MISSING_SCHEMA_OPERATION: &str = "missing_schema_version";
 const MISSING_SCHEMA_DETAIL: &str =
@@ -229,17 +228,14 @@ fn migrate(write_txn: &WriteTransaction, from: u32, to: u32) -> Result<(), Error
             }
             SCHEMA_VERSION_BRANCH_HEALTH => {
                 write_txn
+                    .open_table(COUPLING_CACHE_TABLE)
+                    .map_err(store_err("open_table", COUPLING_CACHE_TABLE.name()))?;
+                write_txn
                     .open_table(GRAPH_DATE_CACHE_TABLE)
                     .map_err(store_err("open_table", GRAPH_DATE_CACHE_TABLE.name()))?;
                 write_txn
                     .open_table(GRAPH_HEAT_CACHE_TABLE)
                     .map_err(store_err("open_table", GRAPH_HEAT_CACHE_TABLE.name()))?;
-                SCHEMA_VERSION_GRAPH_INSIGHTS
-            }
-            SCHEMA_VERSION_GRAPH_INSIGHTS => {
-                write_txn
-                    .open_table(COUPLING_CACHE_TABLE)
-                    .map_err(store_err("open_table", COUPLING_CACHE_TABLE.name()))?;
                 SCHEMA_VERSION_COUPLING
             }
             _ => {

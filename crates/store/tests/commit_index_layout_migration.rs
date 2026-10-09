@@ -3,7 +3,6 @@ use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition, Tabl
 const V13: u32 = 13;
 const V15: u32 = 15;
 const V16: u32 = 16;
-const V17: u32 = 17;
 const COUPLING_CACHE_ENTRY_LIMIT: usize = 32;
 const PREVIOUS_COUPLING_CACHE_VERSION: u8 = 1;
 const GUI_CACHE_FILE: &str = "cache-gui.redb";
@@ -18,7 +17,7 @@ const AFFECTED_TABLES: [&str; 7] = [
 ];
 
 #[test]
-fn v15_cache_migrates_through_graph_insights_to_coupling_table() {
+fn v15_cache_migrates_to_rebuildable_coupling_table() {
     let directory = tempfile::tempdir().expect("directory");
     let path = directory.path().join("state.redb");
     let db = Database::create(&path).expect("database");
@@ -37,7 +36,7 @@ fn v15_cache_migrates_through_graph_insights_to_coupling_table() {
     drop(db);
 
     let db = store::open_or_create(&path).expect("migration");
-    assert_eq!(schema_version(&db), V17);
+    assert_eq!(schema_version(&db), V16);
     let read = db.begin_read().expect("read");
     let branch_health = read
         .open_table(TableDefinition::<&str, &[u8]>::new("branch_health_cache_v1"))
@@ -75,50 +74,6 @@ fn v15_cache_migrates_through_graph_insights_to_coupling_table() {
         .open_table(TableDefinition::<&[u8], &[u8]>::new("coupling_cache_v1"))
         .expect("coupling table");
     assert_eq!(table.len().expect("coupling entries"), COUPLING_CACHE_ENTRY_LIMIT as u64);
-}
-
-#[test]
-fn v16_graph_insights_migrate_to_coupling_schema() {
-    let directory = tempfile::tempdir().expect("directory");
-    let path = directory.path().join("state.redb");
-    let db = Database::create(&path).expect("database");
-    let write = db.begin_write().expect("write");
-    write
-        .open_table(store::META_TABLE)
-        .expect("meta")
-        .insert(store::SCHEMA_VERSION_KEY, V16)
-        .expect("version");
-    write
-        .open_table(store::GRAPH_DATE_CACHE_TABLE)
-        .expect("date cache")
-        .insert(b"repository".as_slice(), b"date".as_slice())
-        .expect("date cache row");
-    write
-        .open_table(store::GRAPH_HEAT_CACHE_TABLE)
-        .expect("heat cache")
-        .insert((b"repository".as_slice(), "snapshot"), b"heat".as_slice())
-        .expect("heat cache row");
-    write.commit().expect("commit");
-    drop(db);
-
-    let db = store::open_or_create(&path).expect("migration");
-    assert_eq!(schema_version(&db), V17);
-    let read = db.begin_read().expect("read");
-    let date_cache = read.open_table(store::GRAPH_DATE_CACHE_TABLE).expect("date cache");
-    assert_eq!(
-        date_cache.get(b"repository".as_slice()).expect("date cache row").expect("date").value(),
-        b"date"
-    );
-    drop(date_cache);
-    let heat_cache = read.open_table(store::GRAPH_HEAT_CACHE_TABLE).expect("heat cache");
-    assert_eq!(
-        heat_cache
-            .get((b"repository".as_slice(), "snapshot"))
-            .expect("heat cache row")
-            .expect("heat")
-            .value(),
-        b"heat"
-    );
 }
 
 #[test]
@@ -261,8 +216,8 @@ fn v13_commit_index_cache_is_explicitly_dropped_and_rebuilt() {
         .expect("version")
         .expect("version row")
         .value();
-    assert_eq!(store::SCHEMA_VERSION, V17);
-    assert_eq!(version, V17);
+    assert_eq!(store::SCHEMA_VERSION, V16);
+    assert_eq!(version, V16);
     let durable = read.open_table(store::APP_SETTINGS_TABLE).expect("durable");
     assert_eq!(durable.get("durable").expect("sentinel").expect("retained").value(), b"preserved");
     drop(durable);
@@ -333,7 +288,7 @@ fn v13_gui_cache_reopened_after_adoption_is_migrated() {
     drop(db);
 
     let db = store::open_gui_cache_store(root.path(), &sql).expect("reopen");
-    assert_eq!(schema_version(&db), V17);
+    assert_eq!(schema_version(&db), V16);
     assert_eq!(affected_tables(&db), 0);
 }
 

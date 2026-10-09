@@ -5,7 +5,8 @@ use ngg::preview_commands::{
     PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewSessionKey, PreviewWebviewOwner,
     clamp_preview_bounds, preview_adapter_ack_script, preview_adapter_epoch_script,
     preview_adapter_navigation_payload, preview_focus_script, preview_navigation_allowed,
-    preview_session_is_live, preview_session_key, receive_preview_adapter_navigation,
+    preview_session_is_live, preview_session_key, preview_source_paths_script,
+    receive_preview_adapter_navigation,
 };
 use shared_types::preview::{
     PREVIEW_ADAPTER_PROTOCOL_VERSION, PREVIEW_OID_BYTES, PreviewAdapterStatus, PreviewConnection,
@@ -56,6 +57,18 @@ fn preview_webview_cannot_inherit_main_webview_capabilities() {
     assert!(webview_source.contains(".on_download(|_, _| false)"));
     assert!(webview_source.contains(".bootstrap_url(&key.identity, key.generation)"));
     assert!(webview_source.contains("WebviewUrl::External(bootstrap)"));
+}
+
+#[test]
+fn preview_source_manifest_event_serializes_paths_as_data() {
+    let paths = vec!["src/Later\".jsx".to_owned()];
+    assert!(!paths.is_empty());
+    let script = preview_source_paths_script(&paths).expect("source manifest event");
+    assert!(script.contains("gitvane-preview-sources"));
+    assert!(script.contains(&serde_json::to_string(&paths).expect("JSON paths")));
+    let source = include_str!("../src/preview_commands.rs");
+    assert!(source.contains("sourcePathsEvent"));
+    assert!(source.contains("preview_source_paths_script(&source_paths)"));
 }
 
 fn glob_matches(pattern: &str, value: &str) -> bool {

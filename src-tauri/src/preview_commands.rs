@@ -16,7 +16,7 @@ use specta::Type;
 use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{Manager, State, WebviewUrl};
 use workspace_runtime::preview::PreviewService;
-use workspace_runtime::preview_adapter::PreviewAdapterState;
+use workspace_runtime::preview_adapter::{MAX_REACT_SOURCE_PATHS, PreviewAdapterState};
 
 use crate::error::{IpcError, IpcErrorCode};
 use crate::ipc::dispatch::{GitOperationKind, run_repository_operation};
@@ -38,6 +38,7 @@ const PREVIEW_ADAPTER_GLOBAL: &str = "gitvanePreviewAdapter";
 const PREVIEW_ADAPTER_EPOCH_EVENT: &str = "gitvane-preview-epoch";
 const PREVIEW_ADAPTER_ACK_EVENT: &str = "gitvane-preview-ack";
 const PREVIEW_ADAPTER_FOCUS_EVENT: &str = "gitvane-preview-focus";
+const PREVIEW_ADAPTER_SOURCES_EVENT: &str = "gitvane-preview-sources";
 const MAX_PREVIEW_ADAPTER_PENDING_MESSAGES: usize = 1024;
 const PREVIEW_ADAPTER_URL_OVERHEAD_BYTES: usize = 128;
 const MAX_PREVIEW_ADAPTER_URL_BYTES: usize =
@@ -81,6 +82,7 @@ struct PreviewWebview {
     webview: tauri::Webview,
     data_directory: PathBuf,
     adapter: Arc<Mutex<PreviewAdapterState>>,
+    source_paths: Arc<Mutex<Vec<String>>>,
     owner: PreviewWebviewOwner,
 }
 
@@ -153,6 +155,13 @@ pub fn preview_focus_script(instance_id: String) -> Result<String, IpcError> {
     ))
 }
 
+pub fn preview_source_paths_script(paths: &[String]) -> Result<String, IpcError> {
+    let source_paths = serde_json::to_string(paths).map_err(|_| failed())?;
+    Ok(format!(
+        "window.dispatchEvent(new CustomEvent({PREVIEW_ADAPTER_SOURCES_EVENT:?},{{detail:{source_paths}}}))"
+    ))
+}
+
 fn adapter_bridge_script(
     session_id: &str,
     revision: &str,
@@ -175,6 +184,8 @@ fn adapter_bridge_script(
         "messageLimit": MAX_PREVIEW_ADAPTER_MESSAGE_BYTES,
         "pendingLimit": MAX_PREVIEW_ADAPTER_PENDING_MESSAGES,
         "sourcePaths": source_paths,
+        "sourcePathsEvent": PREVIEW_ADAPTER_SOURCES_EVENT,
+        "sourcePathLimit": MAX_REACT_SOURCE_PATHS,
         "projectRoot": project_root,
         "focusEvent": PREVIEW_ADAPTER_FOCUS_EVENT,
     });
@@ -441,6 +452,12 @@ pub async fn open_preview_webview(
         if !entry.owner.claim(owner) {
             return Err(refused());
         }
+        let source_paths = {
+            let mut adapter = entry.adapter.lock().map_err(|_| failed())?;
+            adapter.source_paths(&changed_paths).map_err(|_| refused())?
+        };
+        *entry.source_paths.lock().map_err(|_| failed())? = source_paths.clone();
+        entry.webview.eval(preview_source_paths_script(&source_paths)?).map_err(|_| failed())?;
         return Ok(());
     }
     let bootstrap = service
@@ -471,6 +488,8 @@ pub async fn open_preview_webview(
     let adapter = Arc::new(Mutex::new(adapter_state));
     let adapter_receiver = Arc::clone(&adapter);
     let adapter_loader = Arc::clone(&adapter);
+    let source_paths_state = Arc::new(Mutex::new(source_paths.clone()));
+    let source_loader = Arc::clone(&source_paths_state);
     let navigation_service = Arc::clone(&service);
     let load_service = Arc::clone(&service);
     let navigation_key = key.clone();
@@ -549,8 +568,14 @@ pub async fn open_preview_webview(
                     }
                     PageLoadEvent::Finished => {
                         if matches!(webview.url(), Ok(current) if current == *payload.url()) {
-                            if webview.eval(preview_adapter_epoch_script(state.document_epoch())).is_err() {
-                                state.invalidate();
+                            let sources = match source_loader.lock() {
+                                Ok(paths) => preview_source_paths_script(&paths),
+                                Err(_) => Err(failed()),
+                            };
+                            match sources {
+                                Ok(script) if webview.eval(script).is_ok()
+                                    && webview.eval(preview_adapter_epoch_script(state.document_epoch())).is_ok() => {}
+                                Ok(_) | Err(_) => state.invalidate(),
                             }
                         }
                     }
@@ -573,7 +598,13 @@ pub async fn open_preview_webview(
     };
     state.open.insert(
         key.clone(),
-        PreviewWebview { webview, data_directory, adapter, owner: PreviewWebviewOwner::new(owner) },
+        PreviewWebview {
+            webview,
+            data_directory,
+            adapter,
+            source_paths: source_paths_state,
+            owner: PreviewWebviewOwner::new(owner),
+        },
     );
     if !matches!(live_endpoint(&key, &service), Ok(current) if current == expected_endpoint) {
         close_registered(&mut state, &key)?;

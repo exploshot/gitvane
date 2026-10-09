@@ -21,6 +21,8 @@ function installReactPreviewAdapter(window, config) {
   let nextRootId = 1
   let reported = null
   let mappingAvailable = false
+  let failed = false
+  let lastRenderer = null
   let active = new Map()
   let overlay = null
   let focusedId = null
@@ -157,6 +159,33 @@ function installReactPreviewAdapter(window, config) {
     }
   }
 
+  const reportError = () => {
+    if (failed) return
+    failed = true
+    bridge.send({ kind: 'error' })
+    mappingAvailable = false
+    active = new Map()
+    overlay?.remove()
+    overlay = null
+    focusedId = null
+  }
+
+  window.addEventListener(config.sourcePathsEvent, (event) => {
+    const paths = event.detail
+    if (!Array.isArray(paths) || paths.length > config.sourcePathLimit
+      || !paths.every(path => typeof path === 'string')) return
+    if (paths.length === config.sourcePaths.length
+      && paths.every((path, index) => path === config.sourcePaths[index])) return
+    bridge.clearPending()
+    config.sourcePaths = [...paths]
+    reported = null
+    if (failed) {
+      bridge.send({ kind: 'error' })
+    } else if (lastRenderer) {
+      try { synchronize(lastRenderer) } catch { reportError() }
+    }
+  })
+
   window.addEventListener(config.focusEvent, (event) => {
     const id = event.detail?.value?.instanceId
     const element = active.get(id)?.element
@@ -186,15 +215,11 @@ function installReactPreviewAdapter(window, config) {
     },
     onCommitFiberRoot(id, root) {
       const renderer = renderers.get(id)
-      if (!renderer) return
+      if (!renderer || failed) return
+      lastRenderer = renderer
       if (root.current?.child) roots.add(root)
       else roots.delete(root)
-      try { synchronize(renderer) } catch {
-        bridge.send({ kind: 'error' })
-        reported = null
-        mappingAvailable = false
-        active = new Map()
-      }
+      try { synchronize(renderer) } catch { reportError() }
     },
     onCommitFiberUnmount() {},
   }

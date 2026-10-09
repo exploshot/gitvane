@@ -8,8 +8,19 @@ const VITE_COUNTER = new URL('./fixtures/preview/react-vite/src/Counter.jsx', im
 const VITE_19_COUNTER = new URL('./fixtures/preview/react-vite-19/src/Counter.jsx', import.meta.url)
 const NEXT_COUNTER = new URL('./fixtures/preview/react-next/src/Counter.jsx', import.meta.url)
 const NEXT_18_COUNTER = new URL('./fixtures/preview/react-next-18/src/Counter.jsx', import.meta.url)
+const MAX_REACT_FIBERS = 10_000
+const MAX_REACT_SOURCE_PATHS = 256
+const REPEATED_COMMITS = 3
 
-function fixture(paths: string[], version: string, next = false, bundleType = 1, projectRoot = '.') {
+type FiberNode = { tag: number; child: FiberNode | null; sibling: null }
+
+function fiberTree(children: number): { current: FiberNode } {
+  let child: FiberNode | null = null
+  for (let index = 0; index < children; index++) child = { tag: 7, child, sibling: null }
+  return { current: { tag: 7, child, sibling: null } }
+}
+
+function fixture(paths: string[], version: string, next = false, bundleType = 1, projectRoot = '.', deferEpoch = false) {
   const listeners = new Map<string, (event: { detail: unknown }) => void>()
   const navigations: string[] = []
   const appended: unknown[] = []
@@ -23,11 +34,12 @@ function fixture(paths: string[], version: string, next = false, bundleType = 1,
   install(page, {
     sessionId: 'session', revision: 'a'.repeat(40), origin: page.location.origin,
     protocolVersion: 1, hostCapabilities: ['sourceMapping', 'focus', 'multipleRoots'],
-    epochEvent: 'epoch', ackEvent: 'ack', focusEvent: 'focus', global: 'gitvanePreviewAdapter',
+    epochEvent: 'epoch', ackEvent: 'ack', focusEvent: 'focus', sourcePathsEvent: 'sources',
+    sourcePathLimit: MAX_REACT_SOURCE_PATHS, global: 'gitvanePreviewAdapter',
     scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
     messageLimit: 8192, pendingLimit: 256, sourcePaths: paths, projectRoot,
   })
-  listeners.get('epoch')?.({ detail: 1 })
+  if (!deferEpoch) listeners.get('epoch')?.({ detail: 1 })
   const hook = Reflect.get(page, '__REACT_DEVTOOLS_GLOBAL_HOOK__') as {
     inject: (renderer: unknown) => number
     onCommitFiberRoot: (id: number, root: unknown) => void
@@ -52,6 +64,59 @@ function hostFiber(fileName: string, previous?: object) {
 }
 
 describe('React preview adapter', () => {
+  it('maps a newly paginated changed source without remounting the preview', () => {
+    const app = fixture(['src/First.jsx'], '19.1.1')
+    const later = hostFiber('/scratch/src/Later.jsx')
+    const root = { current: { child: later } }
+    app.hook.onCommitFiberRoot(app.rendererId, root)
+    const initial = app.messages()
+    expect(initial.length).toBeGreaterThan(0)
+    expect(initial.filter(item => item.message.kind === 'mounted')).toHaveLength(0)
+    app.listeners.get('sources')?.({ detail: ['src/First.jsx', 'src/Later.jsx'] })
+    const messages = app.messages()
+    expect(messages.length).toBeGreaterThan(0)
+    const mounted = messages.filter(item => item.message.kind === 'mounted')
+    expect(mounted.length).toBeGreaterThan(0)
+    expect(mounted[0]?.message.value?.source?.path).toBe('src/Later.jsx')
+    expect(messages.filter(item => item.message.kind === 'error')).toHaveLength(0)
+  })
+
+  it('drops queued mappings when the manifest changes before bridge activation', () => {
+    const app = fixture(['src/First.jsx'], '19.1.1', false, 1, '.', true)
+    app.hook.onCommitFiberRoot(app.rendererId, { current: { child: hostFiber('/scratch/src/First.jsx') } })
+    app.listeners.get('sources')?.({ detail: ['src/Later.jsx'] })
+    app.listeners.get('epoch')?.({ detail: 1 })
+    const messages = app.messages()
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages.filter(item => item.message.kind === 'mounted')).toHaveLength(0)
+    const handshakes = messages.filter(item => item.message.kind === 'handshake')
+    expect(handshakes.length).toBeGreaterThan(0)
+    expect(handshakes).toHaveLength(1)
+    expect(handshakes[0]?.message.value?.capabilities).toEqual([])
+  })
+
+  it('stops scanning and reports one error after a tree exceeds the fiber limit', () => {
+    const app = fixture(['src/Counter.jsx'], '19.1.1')
+    const withinLimit = fiberTree(MAX_REACT_FIBERS - 1)
+    app.hook.onCommitFiberRoot(app.rendererId, withinLimit)
+    const withinMessages = app.messages()
+    expect(withinMessages.length).toBeGreaterThan(0)
+    expect(withinMessages.filter(item => item.message.kind === 'error')).toHaveLength(0)
+    const oversized = fiberTree(MAX_REACT_FIBERS)
+    let visits = 0
+    const firstChild = oversized.current.child
+    Object.defineProperty(oversized.current, 'child', { get: () => { visits++; return firstChild } })
+    app.hook.onCommitFiberRoot(app.rendererId, oversized)
+    const firstScanVisits = visits
+    expect(firstScanVisits).toBeGreaterThan(0)
+    for (let commit = 0; commit < REPEATED_COMMITS; commit++) app.hook.onCommitFiberRoot(app.rendererId, oversized)
+    expect(visits).toBe(firstScanVisits)
+    const messages = app.messages()
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages.filter(item => item.message.kind === 'error')).toHaveLength(1)
+    expect(messages.filter(item => item.message.kind === 'mounted')).toHaveLength(0)
+  })
+
   it('maps changed Vite JSX to multiple mounted regions and keeps instance identity on rerender', () => {
     expect(readFileSync(VITE_COUNTER, 'utf8')).toContain('useState')
     const app = fixture(['src/Counter.jsx'], '18.3.1')

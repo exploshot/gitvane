@@ -151,6 +151,24 @@ pub struct PreviewAdapterState {
 
 impl PreviewAdapterState {
     pub fn source_paths(&mut self, paths: &[String]) -> Result<Vec<String>> {
+        let result = self.validate_source_paths(paths);
+        match result {
+            Ok(sources) => {
+                self.allowed_sources = Some(sources.iter().cloned().collect());
+                self.reset();
+                Ok(sources)
+            }
+            Err(error) => {
+                self.allowed_sources = None;
+                self.reset();
+                self.snapshot.status = PreviewAdapterStatus::Unavailable;
+                self.unavailable_source = Some(error.clone());
+                Err(error)
+            }
+        }
+    }
+
+    fn validate_source_paths(&mut self, paths: &[String]) -> Result<Vec<String>> {
         if !self.ensure_root() {
             return Err(Error::RepositoryPathUnavailable { path: self.root.clone() });
         }
@@ -175,7 +193,6 @@ impl PreviewAdapterState {
                 sources.push(path.clone());
             }
         }
-        self.allowed_sources = Some(sources.iter().cloned().collect());
         Ok(sources)
     }
 

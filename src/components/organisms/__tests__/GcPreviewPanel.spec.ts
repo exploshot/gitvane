@@ -321,6 +321,74 @@ describe('GcPreviewPanel', () => {
     expect(wrapper.find('[data-ui="preview.surface"]').exists()).toBe(true)
   })
 
+  it('refreshes the mounted source manifest when PR pagination adds a changed file', async () => {
+    runningSession()
+    measuredSurface()
+    const source = { instanceId: 'react:2', source: { path: 'src/Later.jsx', line: 7, column: 3,
+      evidence: 'runtimeComponent' }, rootId: 'root:1' }
+    browser.getPreviewAdapter.mockImplementation(() => Promise.resolve({ status: 'available', adapterName: 'react',
+      adapterVersion: '19.1.1', buildMode: 'developmentClient', capabilities: ['sourceMapping', 'focus'],
+      instances: browser.openPreviewWebview.mock.calls.length > 1 ? [source] : [], routeCandidates: [] }))
+    const wrapper = mount(GcPreviewPanel, { props: { ...props,
+      changedPaths: ['src/First.jsx'], selectedPath: 'src/Later.jsx' } })
+    await flushPromises()
+    expect(browser.openPreviewWebview).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterSourceUnsupported)
+    await wrapper.setProps({ changedPaths: ['src/First.jsx', 'src/Later.jsx'] })
+    await flushPromises()
+    expect(browser.openPreviewWebview).toHaveBeenCalledTimes(2)
+    expect(browser.openPreviewWebview).toHaveBeenLastCalledWith(expect.any(String), expect.any(Number),
+      ['src/First.jsx', 'src/Later.jsx'])
+    expect(browser.closePreviewWebview).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain('src/Later.jsx:7:3')
+    await wrapper.setProps({ changedPaths: ['src/First.jsx', 'src/Later.jsx'] })
+    await flushPromises()
+    expect(browser.openPreviewWebview).toHaveBeenCalledTimes(2)
+  })
+
+  it('applies the latest paginated manifest after an earlier update completes', async () => {
+    runningSession()
+    measuredSurface()
+    const wrapper = mount(GcPreviewPanel, { props: { ...props, changedPaths: ['src/First.jsx'] } })
+    await flushPromises()
+    let finishEarlier: (() => void) | undefined
+    browser.openPreviewWebview.mockImplementationOnce(() => new Promise<void>(resolve => { finishEarlier = resolve }))
+    await wrapper.setProps({ changedPaths: ['src/First.jsx', 'src/Second.jsx'] })
+    expect(browser.openPreviewWebview).toHaveBeenCalledTimes(2)
+    await wrapper.setProps({ changedPaths: ['src/First.jsx', 'src/Second.jsx', 'src/Third.jsx'] })
+    expect(browser.openPreviewWebview).toHaveBeenCalledTimes(2)
+    expect(finishEarlier).toBeDefined()
+    finishEarlier?.()
+    await flushPromises()
+    expect(browser.openPreviewWebview).toHaveBeenCalledTimes(3)
+    expect(browser.openPreviewWebview).toHaveBeenLastCalledWith(expect.any(String), expect.any(Number),
+      ['src/First.jsx', 'src/Second.jsx', 'src/Third.jsx'])
+  })
+
+  it('recovers a newer manifest after an unavailable earlier update', async () => {
+    runningSession()
+    measuredSurface()
+    const wrapper = mount(GcPreviewPanel, { props: { ...props, changedPaths: ['src/First.jsx'] } })
+    await flushPromises()
+    let rejectEarlier: (() => void) | undefined
+    browser.openPreviewWebview.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => {
+      rejectEarlier = () => reject(new Error('source unavailable'))
+    }))
+    browser.getPreviewAdapter.mockResolvedValue({ status: 'unavailable', adapterName: null,
+      adapterVersion: null, buildMode: null, capabilities: [], instances: [], routeCandidates: [] })
+    await wrapper.setProps({ changedPaths: ['src/First.jsx', 'src/Missing.jsx'] })
+    await wrapper.setProps({ changedPaths: ['src/First.jsx', 'src/Available.jsx'] })
+    expect(browser.openPreviewWebview).toHaveBeenCalledTimes(2)
+    expect(rejectEarlier).toBeDefined()
+    rejectEarlier?.()
+    await flushPromises()
+    expect(browser.openPreviewWebview).toHaveBeenCalledTimes(3)
+    expect(browser.openPreviewWebview).toHaveBeenLastCalledWith(expect.any(String), expect.any(Number),
+      ['src/First.jsx', 'src/Available.jsx'])
+    expect(browser.closePreviewWebview).not.toHaveBeenCalled()
+    expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeUndefined()
+  })
+
   it('clears mapped instances and focus when the child viewport fails', async () => {
     runningSession()
     measuredSurface()

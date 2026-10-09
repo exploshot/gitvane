@@ -51,6 +51,7 @@ const sessionId = computed(() => {
   if (endpoint.value === null || session === null || session === undefined) return null
   return JSON.stringify({ identity: session.identity, generation: session.generation })
 })
+const sourceManifest = computed(() => JSON.stringify(props.changedPaths ?? []))
 const status = computed(() => {
   const current = state.value
   if (current === null || current.loading) return ''
@@ -69,6 +70,8 @@ let poll: ReturnType<typeof setInterval> | undefined
 let observer: ResizeObserver | undefined
 let viewportTimer: ReturnType<typeof setTimeout> | undefined
 let attachedSessionId: string | null = null
+let attachedSourceManifest: string | null = null
+let sourceSyncing = false
 let browserEpoch = 0
 let adapterPollToken = 0
 let waitingForBounds = false
@@ -138,19 +141,53 @@ async function attachBrowser(id: string, epoch: number): Promise<void> {
   if (epoch !== browserEpoch || sessionId.value !== id || !await updateViewport(id)) return
   if (epoch !== browserEpoch || sessionId.value !== id) return
   try {
-    await openPreviewWebview(id, webviewOwner, props.changedPaths ?? [])
+    const paths = [...(props.changedPaths ?? [])]
+    const manifest = JSON.stringify(paths)
+    await openPreviewWebview(id, webviewOwner, paths)
     if (epoch !== browserEpoch || sessionId.value !== id) {
       await closePreviewWebview(id, webviewOwner)
       return
     }
     attachedSessionId = id
+    attachedSourceManifest = manifest
     browserReady.value = true
     browserUnavailable.value = false
     void refreshAdapter(id)
+    if (sourceManifest.value !== manifest) void syncSourceManifest(id)
   } catch {
     if (epoch === browserEpoch) {
       loseBrowser(id)
     }
+  }
+}
+
+async function syncSourceManifest(id: string): Promise<void> {
+  if (sourceSyncing || attachedSessionId !== id || !browserReady.value) return
+  sourceSyncing = true
+  const epoch = browserEpoch
+  try {
+    while (epoch === browserEpoch && attachedSessionId === id && sessionId.value === id
+      && sourceManifest.value !== attachedSourceManifest) {
+      const paths = [...(props.changedPaths ?? [])]
+      const manifest = JSON.stringify(paths)
+      try {
+        await openPreviewWebview(id, webviewOwner, paths)
+      } catch {
+        if (epoch === browserEpoch && attachedSessionId === id) {
+          await refreshAdapter(id)
+          if (adapter.value?.status !== 'unavailable') loseBrowser(id)
+          attachedSourceManifest = manifest
+          if (attachedSessionId === id && sourceManifest.value !== manifest) continue
+        }
+        break
+      }
+      if (epoch === browserEpoch && attachedSessionId === id) {
+        attachedSourceManifest = manifest
+        await refreshAdapter(id)
+      }
+    }
+  } finally {
+    if (epoch === browserEpoch) sourceSyncing = false
   }
 }
 
@@ -195,6 +232,8 @@ watch(sessionId, (id) => {
   waitingForBounds = false
   const previous = attachedSessionId
   attachedSessionId = null
+  attachedSourceManifest = null
+  sourceSyncing = false
   if (previous !== null) void closePreviewWebview(previous, webviewOwner).catch(() => {
     if (sessionId.value === previous) browserUnavailable.value = true
   })
@@ -202,6 +241,9 @@ watch(sessionId, (id) => {
 }, { immediate: true })
 
 watch(viewport, scheduleViewport)
+watch(sourceManifest, () => {
+  if (attachedSessionId !== null) void syncSourceManifest(attachedSessionId)
+})
 
 onMounted(() => {
   if (typeof ResizeObserver === 'undefined') return
@@ -244,6 +286,7 @@ onUnmounted(() => {
   ++adapterPollToken
   browserReady.value = false
   adapter.value = null
+  attachedSourceManifest = null
   if (poll !== undefined) clearInterval(poll)
   if (viewportTimer !== undefined) clearTimeout(viewportTimer)
   observer?.disconnect()

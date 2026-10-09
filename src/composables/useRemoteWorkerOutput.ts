@@ -4,7 +4,7 @@ import { isWorkerOutput } from '@/composables/remoteWorkerEvents'
 import { WORKER_COPY } from '@/constants/remoteWorkers'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { RemoteWorkerOutputEvent, RemoteWorkerSubscription } from '@/types/generated/bindings'
 
 const MAX_UNACKNOWLEDGED = 64

@@ -33,7 +33,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { AgentRun, AgentRunDetail, AgentRunId, BusPrincipalId } from '@/types/generated/bindings'
 import type { AgentRunAction } from '@/stores/agentRuns'
 

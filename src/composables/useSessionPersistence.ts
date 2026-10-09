@@ -13,7 +13,7 @@ import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { TabId } from '@/stores/workspace'
 import type { WorkspaceSession, WorkspaceTab } from '@/types/generated/bindings'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 
 export const SESSION_READ_MAX_ATTEMPTS = 2
 

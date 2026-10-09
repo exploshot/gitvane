@@ -4,7 +4,7 @@ import { watch } from 'vue'
 import type { Ref } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, REPOSITORY_WATCH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 import type { RepositoryWatchStatus } from '@/stores/repository'

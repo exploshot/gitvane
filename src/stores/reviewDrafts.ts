@@ -7,7 +7,7 @@ import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorConte
 import { parseProviderPatch } from '@/composables/useProviderPatch'
 import { reportReviewRepositoryGrantRecoveries } from '@/composables/reportReviewRepositoryGrantRecoveries'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type {
   DiffSide,
   DraftCommentDto,

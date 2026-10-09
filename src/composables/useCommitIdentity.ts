@@ -3,7 +3,7 @@ import { onScopeDispose, ref, watch } from 'vue'
 import { errorMessage } from '@/utils/ipcError'
 import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { useRepositoryStore } from '@/stores/repository'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { CommitIdentity } from '@/types/generated/bindings'
 
 function isIdentity(value: unknown): value is CommitIdentity {

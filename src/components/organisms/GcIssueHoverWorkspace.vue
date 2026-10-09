@@ -18,7 +18,7 @@ import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { ProviderRepository, TrackerIssuePreview } from '@/types/generated/bindings'
 
 const props = defineProps<{ view: string }>()

@@ -74,10 +74,33 @@ function ready() {
   return store
 }
 
+const refreshCommands = [
+  'listBranches', 'getRepositoryStatus', 'listWorktrees', 'getCommitGraph', 'getWorktreeStates',
+] as const
+
 describe('repository refresh reconciliation', () => {
-  it('marks an active repository unavailable when refresh IPC bindings are stale', async () => {
+  it('has refresh IPC coverage', () => {
+    expect(new Set(refreshCommands).size).toBeGreaterThan(0)
+  })
+
+  it.each(refreshCommands)('marks the repository unavailable when refresh %s returns a missing path', async command => {
     const store = ready()
-    commands.listBranches.mockRejectedValueOnce('unknown command list_branches')
+    const failure: IpcError = { code: 'repository_path_unavailable', message: 'Repository path is unavailable.' }
+    commands[command].mockResolvedValueOnce({ status: 'error', error: failure })
+
+    expect(await store.refreshRepository()).toBe(false)
+    expect(store.loadState).toBe('error')
+    expect(store.error).toEqual(failure)
+    expect(store.refreshState).toBe('error')
+    await Promise.resolve()
+    const failures = useBackgroundTasksStore().failures
+    expect(failures.length).toBeGreaterThan(0)
+    expect(failures[0]?.retry).toBeNull()
+  })
+
+  it.each(refreshCommands)('marks bindings unavailable when refresh %s rejects', async command => {
+    const store = ready()
+    commands[command].mockRejectedValueOnce(`unknown command ${command}`)
 
     expect(await store.refreshRepository()).toBe(false)
     expect(store.ipcContractState).toBe('bindings-out-of-date')

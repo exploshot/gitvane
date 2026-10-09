@@ -18,7 +18,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useStacksStore } from '@/stores/stacks'
 import type { RepositoryLoadState, RepositoryWatchStatusKind } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { IpcError, RemoteRepositoryEvent } from '@/types/generated/bindings'
 
 interface RepositoryChangeToken {

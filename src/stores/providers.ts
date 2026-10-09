@@ -5,7 +5,7 @@ import {
   PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL,
 } from '@/constants/providers'
 import { useToastStore } from '@/stores/toasts'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type {
   ProviderAccountView, ProviderConnectRequest, ProviderAccountUnavailable,
   ProviderKind, ProviderOAuthAvailability, ProviderRepository, ProviderScopeProfile, ProviderSignInState, ProviderSignInStatus,

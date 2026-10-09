@@ -1,5 +1,5 @@
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { ResolveRemoteBranchReviewRequest, ResolveRemoteBranchReviewResolution } from '@/types/generated/bindings'
 
 export class RemoteBranchReviewApiError extends IpcApiError {}

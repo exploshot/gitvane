@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use diesel::prelude::*;
-use shared_errors::{Error, Result};
+use shared_errors::{Error, Result, StackRejection};
 
 use crate::sql::db_models::{
     DbNewStackEdge, DbNewStackNativeChainOverride, DbNewStackNode, DbNewStackProviderBinding,
@@ -38,8 +38,29 @@ pub(crate) struct StackRepository;
 impl StackRepository {
     pub(crate) fn insert_only(conn: &mut SqliteConnection, record: &StackRecord) -> Result<bool> {
         use crate::sql::schema::stack::dsl as stack_dsl;
+        use crate::sql::schema::stack_node::dsl as node_dsl;
 
         record.validated()?;
+        for node in &record.nodes {
+            let owner: Option<String> = node_dsl::stack_node
+                .inner_join(stack_dsl::stack)
+                .filter(stack_dsl::repository_identity.eq(&record.repository_identity))
+                .filter(node_dsl::branch_name.eq(&node.branch_name))
+                .filter(node_dsl::stack_id.ne(&record.id))
+                .select(node_dsl::stack_id)
+                .first(conn)
+                .optional()
+                .map_err(|error| map_backend_error(UPSERT_OPERATION, STACK_NODE_TABLE, error))?;
+            if let Some(owner) = owner {
+                return Err(Error::Stack {
+                    reason: StackRejection::BranchInTwoStacks {
+                        branch_name: node.branch_name.clone(),
+                        stack_id: owner,
+                        other_stack_id: record.id.clone(),
+                    },
+                });
+            }
+        }
         let inserted = diesel::insert_into(stack_dsl::stack)
             .values(DbStack::from_record(record))
             .on_conflict(stack_dsl::id)

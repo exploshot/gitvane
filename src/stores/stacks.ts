@@ -47,6 +47,7 @@ import {
 } from '@/constants/stacks'
 import { STACK_VIEW_COPY, STACK_ROW_PR_STATES, STACK_ROW_REVIEW_STATES, STACK_BRANCH_UNAVAILABLE_REASONS } from '@/constants/stackView'
 import { useRepositoryStore } from '@/stores/repository'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
 import type {
@@ -508,7 +509,8 @@ export const useStacksStore = defineStore('stacks', {
     async createStack(repoPath: string, displayName: string, trunkBranch: string, initialBranch: string): Promise<boolean> {
       const state = this.repoState(repoPath)
       const repository = useRepositoryStore()
-      if (state.createBusy || state.loadState !== 'ready' || repository.repoPath !== repoPath || repository.loadState !== 'ready') return false
+      if (state.createBusy || state.loadState !== 'ready' || repository.repoPath !== repoPath || repository.loadState !== 'ready'
+        || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.createError?.code ?? '')) return false
       state.createBusy = true
       state.createError = null
       try {
@@ -523,16 +525,19 @@ export const useStacksStore = defineStore('stacks', {
           state.createError = malformedPayloadError()
           return false
         }
-        await this.reload(repoPath)
-        if (state.loadState !== 'ready') {
-          state.createError = state.loadError ?? malformedPayloadError()
-          return false
+        try {
+          await this.reload(repoPath)
+        } catch (reason: unknown) {
+          state.loadError = toIpcError(reason, STACK_COPY.ipcFailed)
+          state.loadState = 'error'
         }
-        if (!state.stacks.some((candidate) => candidate.id === result.data.id)) {
-          state.createError = malformedPayloadError()
-          return false
+        if (state.loadState === 'ready') {
+          if (state.stacks.some((candidate) => candidate.id === result.data.id)) this.selectStack(repoPath, result.data.id)
+          else {
+            state.loadError = malformedPayloadError()
+            state.loadState = 'error'
+          }
         }
-        this.selectStack(repoPath, result.data.id)
         return true
       } catch (reason: unknown) {
         state.createError = toIpcError(reason, STACK_COPY.ipcFailed)
@@ -711,6 +716,7 @@ export const useStacksStore = defineStore('stacks', {
         }
         state.stacks = result.data
         state.loadState = 'ready'
+        if (state.createError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.createError.code)) state.createError = null
         if (!result.data.some((stack) => stack.id === state.selectedStackId)) this.selectStack(repoPath, result.data[0]?.id ?? null)
       } catch (reason: unknown) {
         if (this.generations[repoPath] !== generation) return

@@ -1,5 +1,7 @@
 // see NGG-369
 
+use std::sync::Barrier;
+
 use diesel::prelude::*;
 use shared_errors::{Error, StackRejection};
 use store::{
@@ -19,6 +21,8 @@ const SOURCE_REPOSITORY_ID: &str = "fork-1";
 const STACK_TIMESTAMP_INCREMENT: i64 = 1;
 const DISPLAY_NAME: &str = "Phase 4 delivery";
 const ADVANCED_TIP: &str = "03";
+const RACING_STACK_ID: &str = "stack-racing";
+const RACING_CREATE_COUNT: usize = 2;
 
 fn verify_named_stack_create_is_atomic_and_visible_after_reopening_store() {
     let directory = scratch();
@@ -38,6 +42,61 @@ fn verify_named_stack_create_is_atomic_and_visible_after_reopening_store() {
         .expect("reload stacks");
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].display_name.as_deref(), Some(DISPLAY_NAME));
+    assert_eq!(listed[0].nodes.len(), 1);
+    assert_eq!(listed[0].nodes[0].branch_name, "feature");
+}
+
+#[test]
+fn simultaneous_named_stack_creates_reject_duplicate_branch_membership() {
+    let directory = scratch();
+    drop(open_in(directory.path()));
+    let mut first = stack(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("feature", "02")],
+        vec![stack_edge("feature", "main", true)],
+    );
+    first.display_name = Some(DISPLAY_NAME.to_string());
+    let mut second = stack(
+        RACING_STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("feature", "02")],
+        vec![stack_edge("feature", "main", true)],
+    );
+    second.display_name = Some(DISPLAY_NAME.to_string());
+    let barrier = Barrier::new(RACING_CREATE_COUNT);
+    let outcomes = std::thread::scope(|scope| {
+        let first_worker = scope.spawn(|| {
+            let mut connection = open_in(directory.path());
+            barrier.wait();
+            store::create_stack(&mut connection, &first, None)
+        });
+        let second_worker = scope.spawn(|| {
+            let mut connection = open_in(directory.path());
+            barrier.wait();
+            store::create_stack(&mut connection, &second, None)
+        });
+        [
+            first_worker.join().expect("first create completed"),
+            second_worker.join().expect("second create completed"),
+        ]
+    });
+    assert_eq!(outcomes.len(), RACING_CREATE_COUNT);
+    assert_eq!(outcomes.iter().filter(|outcome| matches!(outcome, Ok(true))).count(), 1);
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| matches!(
+                outcome,
+                Err(Error::Stack { reason: StackRejection::BranchInTwoStacks { .. } })
+            ))
+            .count(),
+        1,
+    );
+    let mut reader = open_in(directory.path());
+    let listed = store::list_stacks_for_repository(&mut reader, STACK_REPOSITORY_IDENTITY)
+        .expect("reload stacks");
+    assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].nodes.len(), 1);
     assert_eq!(listed[0].nodes[0].branch_name, "feature");
 }

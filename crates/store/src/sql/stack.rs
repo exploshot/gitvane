@@ -227,7 +227,7 @@ pub fn create_stack(
     unwrap_transaction(
         CREATE_STACK_OPERATION,
         STACK_TABLE,
-        connection.transaction::<bool, SqlTransactionError, _>(|conn| {
+        connection.immediate_transaction::<bool, SqlTransactionError, _>(|conn| {
             if !StackRepository::insert_only(conn, stack)? {
                 return Ok(false);
             }

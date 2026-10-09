@@ -780,6 +780,66 @@ describe('GcStackPanel', () => {
     expect(mockCommands.createStack).not.toHaveBeenCalled()
   })
 
+  it('NGG-1730 renders a typed unavailable state when the repository disappears during creation', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.createStack.mockResolvedValue({
+      status: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' },
+    })
+    const { wrapper, store, toasts } = panel()
+    await flushPromises()
+
+    await wrapper.get('[data-stack-create]').trigger('click')
+    await wrapper.get('[data-stack-create-name]').setValue('Delivery')
+    await wrapper.get('[data-stack-create-save]').trigger('click')
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).createError?.code).toBe('repository_path_unavailable')
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.find('[data-stack-create-form]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-create-error]').exists()).toBe(false)
+    expect(mockCommands.createStack).toHaveBeenCalledTimes(1)
+    expect(toasts.items).toHaveLength(0)
+    expect(await store.createStack(repoPath, 'Delivery', 'main', 'feature/a')).toBe(false)
+    expect(mockCommands.createStack).toHaveBeenCalledTimes(1)
+    await store.reload(repoPath)
+    await flushPromises()
+    expect(store.stateFor(repoPath).createError).toBeNull()
+    expect(wrapper.find('[data-stack-create-form]').exists()).toBe(true)
+  })
+
+  it('NGG-1730 closes a confirmed creation when reloading fails and does not invite a duplicate retry', async () => {
+    const created = linearStackFixture({
+      id: 'created-stack', displayName: 'Delivery',
+      nodes: [stackNode('feature/a', NODE_A_SHA)],
+      edges: [stackEdge('feature/a', 'main', TRUNK_SHA)],
+    })
+    mockCommands.listStacksForRepository
+      .mockResolvedValueOnce(ok([]))
+      .mockResolvedValueOnce(ipcFailure())
+      .mockResolvedValueOnce(ok([created]))
+    mockCommands.createStack.mockResolvedValue(ok(created))
+    const { wrapper, store } = panel()
+    const createAction = vi.spyOn(store, 'createStack')
+    await flushPromises()
+
+    await wrapper.get('[data-stack-create]').trigger('click')
+    await wrapper.get('[data-stack-create-name]').setValue('Delivery')
+    await wrapper.get('[data-stack-create-save]').trigger('click')
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).loadState).toBe('error')
+    expect(store.stateFor(repoPath).createError).toBeNull()
+    expect(createAction).toHaveBeenCalledTimes(1)
+    expect(await createAction.mock.results[0]?.value).toBe(true)
+    await store.reload(repoPath)
+    await flushPromises()
+    expect(store.stateFor(repoPath).loadState).toBe('ready')
+    expect(store.stateFor(repoPath).stacks).toHaveLength(1)
+    expect(store.stateFor(repoPath).stacks).toEqual([created])
+    expect(wrapper.find('[data-stack-create-form]').exists()).toBe(false)
+    expect(mockCommands.createStack).toHaveBeenCalledTimes(1)
+  })
+
   it('NGG-1721 marks a stored trunk-only stack unavailable when its trunk disappears', async () => {
     const stack = linearStackFixture({ nodes: [], edges: [] })
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))

@@ -42,9 +42,9 @@ use shared_types::agent_runtime::{
 use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
 use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
 use shared_types::agent_tooling::{CliSessionId, LimitSignal, ModelField};
-use shared_types::microvm::GuestExit;
 use shared_types::microvm::MicroVmState;
 use shared_types::microvm::SessionDescription;
+use shared_types::microvm::{EgressDenyReason, EgressHost, GuestExit};
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
     EffectiveConfiguration, ResolutionContext, resolve_configuration,
@@ -72,6 +72,9 @@ use crate::repository_scope::RepositoryAdmission;
 
 pub const DEFAULT_RUN_CAPACITY: usize = 4;
 pub const MAX_RETAINED_RUN_OUTPUTS: usize = 16;
+pub const EGRESS_DENIAL_ARTIFACT_KIND: &str = "egress-denied";
+const INVALID_EGRESS_HOST: &str = "<invalid>";
+const EGRESS_EVENT_TRANSITION_RETRIES: usize = 3;
 const FIRST_REVISION: u64 = 0;
 const INBOX_START_SEQUENCE: i64 = 0;
 const FIRST_ATTEMPT: u64 = 0;
@@ -1884,6 +1887,9 @@ impl RunServices {
                             &mut stream,
                             observe_cli_limits,
                             strict_cli_records,
+                            slot.artifact_root
+                                .as_ref()
+                                .map(|root| (Arc::clone(&artifact_store), root.as_path())),
                         )
                         .await
                     }
@@ -1964,7 +1970,10 @@ impl RunServices {
                         return;
                     };
                     let terminal_confirmed = terminal_result.is_ok();
-                    let signals = if terminal_result.is_ok() && entry.account_lease.is_some() {
+                    if terminal_confirmed
+                        && (entry.account_lease.is_some()
+                            || entry.handle.isolation() == IsolationClass::MicroVm)
+                    {
                         loop {
                             let notified = terminal_slot.notify.notified();
                             tokio::pin!(notified);
@@ -1974,6 +1983,8 @@ impl RunServices {
                             }
                             notified.await;
                         }
+                    }
+                    let signals = if terminal_result.is_ok() && entry.account_lease.is_some() {
                         terminal_slot.limit_signals.lock().await.take()
                     } else {
                         None
@@ -4333,9 +4344,64 @@ pub async fn validate_runner_output(
     run_id: AgentRunId,
     stream: &mut RunnerOutputStream,
 ) -> Result<AgentRunOutput> {
-    validate_runner_output_with_limit(run_id, stream, false, false)
+    validate_runner_output_with_limit(run_id, stream, false, false, None)
         .await
         .and_then(|(output, _, _, _)| output)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EgressDenialPayload<'a> {
+    host: &'a str,
+    reason: EgressDenyReason,
+}
+
+pub fn egress_denial_payload(host: &EgressHost, reason: EgressDenyReason) -> Result<Vec<u8>> {
+    let value = host.as_str();
+    let ip = value.trim_start_matches('[').trim_end_matches(']');
+    let valid_domain = value.split('.').all(|label| {
+        !label.is_empty()
+            && label.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+            && label.as_bytes().last().is_some_and(u8::is_ascii_alphanumeric)
+            && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    });
+    if value != INVALID_EGRESS_HOST && ip.parse::<std::net::IpAddr>().is_err() && !valid_domain {
+        return Err(run_error(AgentRunError::InvalidRequest));
+    }
+    serde_json::to_vec(&EgressDenialPayload { host: host.as_str(), reason })
+        .map_err(|_| run_error(AgentRunError::InvalidRequest))
+}
+
+pub async fn record_egress_denial(
+    store: Arc<SqlStore>,
+    root: &Path,
+    run_id: AgentRunId,
+    host: &EgressHost,
+    reason: EgressDenyReason,
+) -> Result<()> {
+    crate::agent_history::AgentHistoryService::new(Arc::clone(&store), root.to_path_buf())
+        .record_artifact(
+            run_id,
+            None,
+            EGRESS_DENIAL_ARTIFACT_KIND.to_owned(),
+            egress_denial_payload(host, reason)?,
+            now_ms()?,
+        )
+        .await?;
+    for _ in 0..EGRESS_EVENT_TRANSITION_RETRIES {
+        let current = store.get_agent_run(run_id).await?;
+        if current.run.state != RunState::Running {
+            return Ok(());
+        }
+        let now = now_ms()?.max(current.run.updated_at_ms);
+        let (next, step) = apply_run_transition(&current, &RunTransition::EgressDenied, now)?;
+        match store.transition_agent_run(run_id, current.run.revision, next, step).await {
+            Ok(_) => return Ok(()),
+            Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }))
 }
 
 fn redact_cli_session_ids(run_id: AgentRunId, text: &str) -> Result<String> {
@@ -4374,6 +4440,7 @@ async fn validate_runner_output_with_limit(
     stream: &mut RunnerOutputStream,
     observe_cli_limits: bool,
     strict_cli_records: bool,
+    egress: Option<(Arc<SqlStore>, &Path)>,
 ) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>, Option<Vec<u8>>)> {
     let mut bytes = Vec::new();
     let mut invalid = false;
@@ -4402,13 +4469,23 @@ async fn validate_runner_output_with_limit(
             RunnerOutputFrame::Control(RunnerControlFrame::OutputFrameLimitExceeded) => {
                 invalid = true
             }
-            RunnerOutputFrame::Control(RunnerControlFrame::EgressDenied { .. }) => invalid = true,
+            RunnerOutputFrame::Control(RunnerControlFrame::EgressDenied { host, reason }) => {
+                if let Some((store, root)) = &egress {
+                    record_egress_denial(Arc::clone(store), root, run_id, &host, reason).await?;
+                }
+                invalid = true;
+            }
             RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed { .. }) => {}
             RunnerOutputFrame::Terminal(status) => break status,
         }
     };
     if invalid {
-        return Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }));
+        return Ok((
+            Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() })),
+            None,
+            None,
+            None,
+        ));
     }
     let terminal = match terminal {
         RunnerLiveness::Exited(RunnerExitEvidence::Process(WorkerOutcome::Exited {

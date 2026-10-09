@@ -12,7 +12,8 @@ use shared_types::agent_runtime::{
     MAX_AGENT_RUN_TEXT_BYTES, RunAttempt, RunKind, RunState, RunTerminal,
 };
 use shared_types::microvm::{
-    EventBytes, GuestExit, MicroVmSessionId, SessionEvent, TeardownReport,
+    EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmSessionId, SessionEvent,
+    TeardownReport,
 };
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -22,7 +23,8 @@ use store::{open_app_sql_store, sql_database_path};
 use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{
-    DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunServices, validate_runner_output,
+    DEFAULT_RUN_CAPACITY, EGRESS_DENIAL_ARTIFACT_KIND, MAX_RETAINED_RUN_OUTPUTS, RunGate,
+    RunServices, egress_denial_payload, record_egress_denial, validate_runner_output,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::{
@@ -59,6 +61,23 @@ const FIRST_RUN_BYTE: u8 = 1;
 const SECOND_RUN_BYTE: u8 = 2;
 const EXIT_CODE: i32 = 0;
 const INITIAL_ATTEMPT: u64 = 1;
+const DENIAL_ARTIFACT_READ_BYTES: u32 = 512;
+
+#[test]
+fn egress_denial_payload_contains_only_validated_host_and_reason() {
+    let host = EgressHost::try_from("api.example.test".to_owned()).expect("host");
+    let payload = egress_denial_payload(&host, EgressDenyReason::HostNotAllowed).expect("payload");
+    let value: serde_json::Value = serde_json::from_slice(&payload).expect("json");
+    let object = value.as_object().expect("record");
+    assert_eq!(object.len(), 2);
+    assert_eq!(object.get("host").and_then(serde_json::Value::as_str), Some("api.example.test"));
+    assert_eq!(object.get("reason").and_then(serde_json::Value::as_str), Some("hostNotAllowed"));
+    assert!(!String::from_utf8(payload).expect("UTF-8").contains("https://"));
+    let credential_host = EgressHost::try_from("user@api.example.test".to_owned()).expect("host");
+    assert!(egress_denial_payload(&credential_host, EgressDenyReason::HostNotAllowed).is_err());
+    let invalid_host = EgressHost::try_from("<invalid>".to_owned()).expect("invalid host marker");
+    assert!(egress_denial_payload(&invalid_host, EgressDenyReason::InvalidRequest).is_ok());
+}
 
 struct RecordingRunner {
     direct: DirectProcessRunner,
@@ -399,6 +418,61 @@ async fn validated_run_output_is_a_durable_verified_artifact() {
             .await
             .expect("verified artifact");
         assert_eq!(chunk.bytes, COMPLETE_OUTPUT.as_bytes());
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn egress_denial_is_visible_in_live_and_replayed_run_history() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = fixture_with_argument(LONG_RUNNING_ARGUMENT).await;
+        let request = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        let running = fixture.services.submit(request.clone()).await.expect("running run");
+        assert_eq!(running.state, RunState::Running);
+        let path = fixture.path.to_str().expect("repository path").to_owned();
+        let initial = fixture.services.events_since(path.clone(), 0).await.expect("initial events");
+        assert!(!initial.is_empty());
+        let before = initial.last().expect("last initial event").sequence;
+        let host = EgressHost::try_from("api.example.test".to_owned()).expect("host");
+        record_egress_denial(
+            Arc::clone(&fixture.store),
+            fixture._scratch.path(),
+            request.run_id,
+            &host,
+            EgressDenyReason::HostNotAllowed,
+        )
+        .await
+        .expect("record denial");
+        let replay = fixture.services.replay_events_since(path, before).await.expect("replay");
+        assert_eq!(replay.events.len(), 1);
+        assert_eq!(replay.events[0].state, RunState::Running);
+        assert_eq!(replay.events[0].revision, running.revision + 1);
+        let detail = fixture
+            .store
+            .get_agent_run_detail(request.run_id, None, None, 10)
+            .await
+            .expect("detail");
+        let denials: Vec<_> = detail
+            .artifacts
+            .iter()
+            .filter(|artifact| artifact.kind == EGRESS_DENIAL_ARTIFACT_KIND)
+            .collect();
+        assert_eq!(denials.len(), 1);
+        let chunk = fixture
+            .store
+            .read_agent_artifact_chunk(
+                fixture._scratch.path(),
+                denials[0].id.clone(),
+                0,
+                DENIAL_ARTIFACT_READ_BYTES,
+            )
+            .await
+            .expect("denial artifact");
+        let value: serde_json::Value = serde_json::from_slice(&chunk.bytes).expect("denial json");
+        assert_eq!(value["host"], "api.example.test");
+        assert_eq!(value["reason"], "hostNotAllowed");
+        fixture.services.cancel(request.run_id, detail.run.revision).await.expect("cancel");
     })
     .await
     .expect("test operation deadline");

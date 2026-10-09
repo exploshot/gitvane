@@ -1078,6 +1078,7 @@ pub enum RunTransition {
         owner_instance_id: String,
     },
     Started(IsolationClass),
+    EgressDenied,
     PauseRequested,
     Paused,
     ResumeQueued,
@@ -1120,6 +1121,7 @@ pub fn apply_run_transition(
             (Preparing, RunStepKind::WorktreeCreate)
         }
         (Preparing, RunTransition::Started(_)) => (Running, RunStepKind::RunnerStart),
+        (Running, RunTransition::EgressDenied) => (Running, RunStepKind::EgressDenied),
         (Running, RunTransition::PauseRequested) => (Pausing, RunStepKind::Pause),
         (Pausing, RunTransition::Paused) => (Paused, RunStepKind::Stop),
         (Paused | Idle, RunTransition::ResumeQueued) => (Queued, RunStepKind::Reconcile),

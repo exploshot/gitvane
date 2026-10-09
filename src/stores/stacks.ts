@@ -508,7 +508,7 @@ export const useStacksStore = defineStore('stacks', {
       state.renameBusy = true
       state.renameError = null
       try {
-        const result = await commands.updateStack(repoPath, { ...stack, displayName })
+        const result = await commands.updateStack(repoPath, stack, displayName)
         if (result.status === 'error') throw result.error
         if (!isStack(result.data) || result.data.id !== stack.id || result.data.displayName !== displayName) throw malformedPayloadError()
         await this.afterMutation(repoPath)
@@ -557,7 +557,7 @@ export const useStacksStore = defineStore('stacks', {
       try {
         const changed: Stack = { ...stack, nodes: stack.nodes.map((candidate) =>
           candidate.branchName === branchName ? { ...candidate, tipOid: observedTip } : candidate) }
-        const result = await commands.updateStack(repoPath, changed)
+        const result = await commands.updateStack(repoPath, changed, null)
         if (result.status === 'error') throw result.error
         if (!isStack(result.data) || result.data.id !== stack.id ||
           result.data.nodes.find((candidate) => candidate.branchName === branchName)?.tipOid !== observedTip) throw malformedPayloadError()

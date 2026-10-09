@@ -28,6 +28,7 @@ const DISCOVER_PROVIDER_ABOUT: &str = "Discover stacks from provider branch link
 const SHOW_ABOUT: &str = "Show a stack and its branches";
 const CREATE_ABOUT: &str = "Create a stack from a JSON payload";
 const UPDATE_ABOUT: &str = "Update a stack from a JSON payload";
+const RENAME_ABOUT: &str = "Rename a stack without replacing its branches or bindings";
 const DELETE_ABOUT: &str = "Delete a stack";
 const RECONCILE_ABOUT: &str = "Reconcile a stack against its current branch tips";
 const SYNC_ABOUT: &str = "Adopt fast-forwarded tips of a stack's branches";
@@ -58,6 +59,7 @@ const CHOICES_JSON_HELP: &str = "Membership choices as a JSON-encoded array";
 
 const CREATE_JSON_HELP: &str = "The stack as a JSON-encoded shared_types::Stack payload";
 const UPDATE_JSON_HELP: &str = "Updated stack as a JSON-encoded shared_types::Stack payload";
+const RENAME_NAME_HELP: &str = "New stack name";
 const TRUNK_BRANCH_HELP: &str = "Trunk branch the discovered stacks are based on";
 const PROVIDER_LINKS_HELP: &str = "Provider branch base links as a JSON-encoded array";
 
@@ -67,6 +69,7 @@ const DISCOVER_PROVIDER_COMMAND: &str = "stack.discover-provider";
 const SHOW_COMMAND: &str = "stack.show";
 const CREATE_COMMAND: &str = "stack.create";
 const UPDATE_COMMAND: &str = "stack.update";
+const RENAME_COMMAND: &str = "stack.rename";
 const DELETE_COMMAND: &str = "stack.delete";
 const RECONCILE_COMMAND: &str = "stack.reconcile";
 const SYNC_COMMAND: &str = "stack.sync";
@@ -223,6 +226,13 @@ pub enum StackCommand {
         stack_id: String,
         #[arg(long, value_name = "JSON", help = UPDATE_JSON_HELP, value_parser = crate::parse_text)]
         payload: String,
+    },
+    #[command(about = RENAME_ABOUT)]
+    Rename {
+        #[arg(help = "Stack to rename", value_parser = crate::parse_text)]
+        stack_id: String,
+        #[arg(long, help = RENAME_NAME_HELP, value_parser = crate::parse_text)]
+        name: String,
     },
     #[command(about = DELETE_ABOUT)]
     Delete {
@@ -450,6 +460,7 @@ enum StackResult {
     Show(Stack),
     Create(Stack),
     Update(Stack),
+    Rename(Stack),
     Delete(()),
     Reconcile(Vec<shared_types::StackReconciliation>),
     Sync(Stack),
@@ -512,6 +523,7 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
         StackCommand::Show { stack_id } => show(local, stack_id).await,
         StackCommand::Create { payload } => create(local, payload).await,
         StackCommand::Update { stack_id, payload } => update(local, stack_id, payload).await,
+        StackCommand::Rename { stack_id, name } => rename(local, stack_id, name).await,
         StackCommand::Delete { stack_id } => delete(local, stack_id).await,
         StackCommand::Reconcile { stack_id } => reconcile(local, stack_id).await,
         StackCommand::Sync { stack_id } => sync(local, stack_id).await,
@@ -728,6 +740,20 @@ async fn update(local: &Local, stack_id: String, payload: String) -> Result<Outp
     let text = views::stack::show(&updated);
     let result = StackResult::Update(updated);
     Output::new(UPDATE_COMMAND, &result, text)
+}
+
+async fn rename(local: &Local, stack_id: String, name: String) -> Result<Output, Failure> {
+    let identity = identity_path(local)?;
+    let store = open_store().await?;
+    let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
+    let updated = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, _job_context| {
+            stack_commands::rename_stack_impl(&STACK_SERVICES, store, stack, name, canonical)
+        })
+        .await?;
+    let text = views::stack::show(&updated);
+    let result = StackResult::Rename(updated);
+    Output::new(RENAME_COMMAND, &result, text)
 }
 
 async fn delete(local: &Local, stack_id: String) -> Result<Output, Failure> {

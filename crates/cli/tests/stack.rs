@@ -324,6 +324,30 @@ fn stack_display_name_has_cli_update_and_view_parity() {
 }
 
 #[test]
+fn stack_rename_uses_the_title_only_path_and_keeps_cli_view_parity() {
+    const DISPLAY_NAME: &str = "Renamed delivery";
+
+    let stacked = stacked_fixture();
+    let (exit, reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "rename", stacked.stack_id.as_str(), "--name", DISPLAY_NAME],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "stack.rename", "rename");
+    assert_eq!(reply["result"]["data"]["displayName"], DISPLAY_NAME);
+
+    let (exit, listed) =
+        json_data(stacked.data_dir.path(), &stacked.fixture.path, &["stack", "list"]);
+    assert_eq!(exit, 0, "{listed}");
+    assert_success(&listed, "stack.list", "list");
+    let rows = listed["result"]["data"].as_array().expect("stack rows");
+    assert!(!rows.is_empty());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["displayName"], DISPLAY_NAME);
+}
+
+#[test]
 fn reconcile_reports_current_stack_branch_tips() {
     let stacked = stacked_fixture();
     let node_ref = format!("refs/heads/{}", stacked.node_branch);

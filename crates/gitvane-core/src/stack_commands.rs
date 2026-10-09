@@ -187,6 +187,7 @@ const STACK_OPERATION_NOT_FOUND: &str = "stack operation is not present in the l
 const STACK_MUTATION_CANCELLED: &str = "cancelled before the stack mutation began writing";
 const CREATE_STACK_COMMAND: &str = "create_stack";
 const UPDATE_STACK_COMMAND: &str = "update_stack";
+const RENAME_STACK_COMMAND: &str = "rename_stack";
 const STACK_TIP_MOVED_AGAIN: &str = "branch tip moved again; refresh the stack before adopting it";
 const STACK_TIP_REWRITTEN: &str =
     "branch tip is not a fast-forward; review history before updating the stack";
@@ -1354,6 +1355,25 @@ pub fn update_stack_impl(
         None => block_on(store.write_stack(record))?,
     }
     Ok(stack)
+}
+
+pub fn rename_stack_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    stack: Stack,
+    display_name: String,
+    canonical: PathBuf,
+) -> shared_errors::Result<Stack> {
+    let repository_identity = restack_workspace(&canonical)?.repository_identity;
+    verify_stack_repository_identity(&stack, &repository_identity, RENAME_STACK_COMMAND)?;
+    let stored = block_on(store.rename_stack(
+        stack.id.as_str().to_owned(),
+        repository_identity,
+        stack.display_name,
+        display_name,
+        now_unix_ms()?,
+    ))?;
+    stack_with_import_to_dto(services, stored)
 }
 
 pub fn delete_stack_impl(

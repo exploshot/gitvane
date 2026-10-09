@@ -20,6 +20,16 @@ const STACK_TIMESTAMP_INCREMENT: i64 = 1;
 const DISPLAY_NAME: &str = "Phase 4 delivery";
 
 #[test]
+fn stack_display_name_migration_is_in_the_embedded_version_inventory() {
+    const DISPLAY_NAME_MIGRATION: &str = "00000000000103";
+
+    let versions = crate::sql_support::expected_migration_versions();
+    assert!(!versions.is_empty());
+    assert_eq!(versions.len(), crate::sql_support::EMBEDDED_MIGRATION_COUNT);
+    assert!(versions.iter().any(|version| version == DISPLAY_NAME_MIGRATION));
+}
+
+#[test]
 fn stack_display_name_migration_preserves_existing_rows_and_persists_edits() {
     use diesel_migrations::MigrationHarness;
 
@@ -55,6 +65,56 @@ fn stack_display_name_migration_preserves_existing_rows_and_persists_edits() {
 
     record.display_name = Some(" ".to_string());
     assert!(matches!(record.validated(), Err(Error::Validation { .. })));
+}
+
+#[test]
+fn stack_rename_preserves_concurrent_nodes_bindings_and_rejects_a_stale_title() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let initial = stack(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("feature", "02")],
+        vec![stack_edge("feature", "main", true)],
+    );
+    store::write_stack(&mut connection, &initial).expect("initial stack written");
+
+    let mut newer = initial.clone();
+    assert_eq!(newer.nodes.len(), 1);
+    newer.nodes[0].tip_oid = seeded_oid("03");
+    newer.nodes[0].provider_binding = Some(binding());
+    newer.updated_at_unix_ms += STACK_TIMESTAMP_INCREMENT;
+    store::write_stack(&mut connection, &newer).expect("concurrent stack edit written");
+
+    let renamed = store::rename_stack(
+        &mut connection,
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        None,
+        DISPLAY_NAME,
+        newer.updated_at_unix_ms + STACK_TIMESTAMP_INCREMENT,
+    )
+    .expect("title-only rename");
+    let mut expected = newer.clone();
+    expected.display_name = Some(DISPLAY_NAME.to_owned());
+    expected.updated_at_unix_ms += STACK_TIMESTAMP_INCREMENT;
+    assert_eq!(renamed.stack, expected);
+    let persisted =
+        store::load_stack_with_import(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+            .expect("renamed stack loaded")
+            .expect("renamed stack present");
+    assert_eq!(persisted.stack, expected);
+
+    let stale = store::rename_stack(
+        &mut connection,
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        None,
+        "Stale title",
+        expected.updated_at_unix_ms + STACK_TIMESTAMP_INCREMENT,
+    )
+    .expect_err("stale title rejected");
+    assert!(matches!(stale, Error::Stack { reason: StackRejection::StackSyncStale { .. } }));
 }
 
 #[test]

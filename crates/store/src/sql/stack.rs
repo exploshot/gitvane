@@ -20,6 +20,7 @@ pub const CREATE_STACK_OPERATION: &str = "create_stack";
 pub const DELETE_STACK_OPERATION: &str = "delete_stack";
 pub const APPLY_STACK_IMPORT_OPERATION: &str = "apply_stack_import";
 pub const REPLACE_STACK_IF_UNCHANGED_OPERATION: &str = "replace_stack_if_unchanged";
+pub const RENAME_STACK_OPERATION: &str = "rename_stack";
 const READ_STACK_REVISION_OPERATION: &str = "read_stack_revision";
 const READ_STACK_REVISION_QUERY: &str = "SELECT COALESCE((SELECT revision FROM stack_revision WHERE repository_identity = ?), 0) AS revision";
 
@@ -335,6 +336,62 @@ pub fn replace_stack_if_unchanged(
                 None => StackRepository::delete_import(conn, &replacement.id)?,
             }
             Ok(())
+        }),
+    )
+}
+
+pub fn rename_stack(
+    connection: &mut SqliteConnection,
+    stack_id: &str,
+    repository_identity: &str,
+    expected_display_name: Option<&str>,
+    display_name: &str,
+    updated_at: i64,
+) -> Result<StackWithImport> {
+    use crate::sql::schema::stack::dsl as stack_dsl;
+
+    unwrap_transaction(
+        RENAME_STACK_OPERATION,
+        STACK_TABLE,
+        connection.immediate_transaction::<StackWithImport, SqlTransactionError, _>(|conn| {
+            let mut current = load_stack_with_import(conn, stack_id, repository_identity)?
+                .ok_or_else(|| Error::RecordNotFound {
+                    table: STACK_TABLE,
+                    detail: format!("{RENAME_STACK_OPERATION}: {stack_id}"),
+                })?;
+            if current.stack.display_name.as_deref() != expected_display_name {
+                return Err(Error::Stack {
+                    reason: StackRejection::StackSyncStale { stack_id: stack_id.to_owned() },
+                }
+                .into());
+            }
+            if StackOperationRepository::has_incomplete_for_stack(
+                conn,
+                stack_id,
+                repository_identity,
+            )? {
+                return Err(Error::Stack {
+                    reason: StackRejection::IncompleteOperationsBlockWrite {
+                        stack_id: stack_id.to_owned(),
+                    },
+                }
+                .into());
+            }
+            current.stack.display_name = Some(display_name.to_owned());
+            current.stack.updated_at_unix_ms = updated_at;
+            current.stack.validated()?;
+            diesel::update(
+                stack_dsl::stack
+                    .find(stack_id)
+                    .filter(stack_dsl::repository_identity.eq(repository_identity)),
+            )
+            .set((
+                stack_dsl::display_name.eq(&current.stack.display_name),
+                stack_dsl::updated_at.eq(updated_at),
+            ))
+            .execute(conn)
+            .map_err(|error| map_backend_error(RENAME_STACK_OPERATION, STACK_TABLE, error))?;
+            Ok(current)
         }),
     )
 }

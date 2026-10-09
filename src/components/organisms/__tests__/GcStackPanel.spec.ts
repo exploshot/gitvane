@@ -625,9 +625,9 @@ describe('GcStackPanel', () => {
   it('NGG-1721 saves an explicit stack title for cards and the main heading', async () => {
     let saved = linearStackFixture()
     mockCommands.listStacksForRepository.mockImplementation(async () => ok([saved]))
-    mockCommands.updateStack.mockImplementation(async (_path: string, changed: Stack) => {
-      saved = changed
-      return ok(changed)
+    mockCommands.updateStack.mockImplementation(async (_path: string, changed: Stack, displayName: string | null) => {
+      saved = { ...changed, displayName }
+      return ok(saved)
     })
     const { wrapper, toasts } = panel(liveTips([saved]))
     await flushPromises()
@@ -642,7 +642,7 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-rename-save]').trigger('click')
     await flushPromises()
 
-    expect(mockCommands.updateStack).toHaveBeenCalledWith(repoPath, expect.objectContaining({ displayName: 'Phase 4 delivery' }))
+    expect(mockCommands.updateStack).toHaveBeenCalledWith(repoPath, expect.objectContaining({ displayName: null }), 'Phase 4 delivery')
     expect(wrapper.get('.sp-title h2').text()).toBe('Phase 4 delivery')
     expect(wrapper.get('.sp-stack-card strong').text()).toBe('Phase 4 delivery')
     expect(wrapper.find('[data-stack-name-error]').exists()).toBe(false)
@@ -656,6 +656,29 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('.sp-title h2').text()).toBe('Phase 4 delivery')
     expect(mockCommands.updateStack.mock.calls.length).toBeGreaterThan(0)
     expect(toasts.items).toHaveLength(0)
+  })
+
+  it('NGG-1721 renames without submitting a concurrently edited stack payload', async () => {
+    let saved = linearStackFixture()
+    mockCommands.listStacksForRepository.mockImplementation(async () => ok([saved]))
+    mockCommands.updateStack.mockImplementation(async (_path: string, cached: Stack, displayName: string | null) => {
+      expect(saved.nodes.length).toBeGreaterThan(0)
+      expect(cached.nodes.length).toBeGreaterThan(0)
+      saved = { ...saved, nodes: [{ ...saved.nodes[0]!, tipOid: NODE_B_SHA }], displayName }
+      expect(cached.nodes[0]?.tipOid).toBe(NODE_A_SHA)
+      return ok(saved)
+    })
+    const { wrapper } = panel(liveTips([saved]))
+    await flushPromises()
+
+    await wrapper.get('[data-stack-rename]').trigger('click')
+    await wrapper.get('[data-stack-name-input]').setValue('Concurrent edit')
+    await wrapper.get('[data-stack-rename-save]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.updateStack).toHaveBeenCalledWith(repoPath, expect.objectContaining({ displayName: null }), 'Concurrent edit')
+    expect(saved.nodes[0]?.tipOid).toBe(NODE_B_SHA)
+    expect(wrapper.get('.sp-title h2').text()).toBe('Concurrent edit')
   })
 
   it('NGG-1721 replaces a trunk-only graph with create and import guidance', async () => {
@@ -732,6 +755,34 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('.sp-lanes').exists()).toBe(false)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
     expect(wrapper.get('.sp-list-head').text()).toContain(STACK_ROW_COPY.unavailable)
+  })
+
+  it('NGG-1721 hides ready cached stacks when repository loading fails', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store, repository, toasts } = panel(liveTips([stack]))
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).loadState).toBe('ready')
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(true)
+    repository.$patch({ loadState: 'loading', error: null })
+    await flushPromises()
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_ROW_COPY.unavailable)
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
+    repository.$patch({ loadState: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' } })
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).loadState).toBe('ready')
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
+    expect(wrapper.find('.sp-title').exists()).toBe(false)
+    expect(wrapper.find('.sp-lanes').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-rename]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-build-preview]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(false)
+    expect(wrapper.find('.sp-inspector').exists()).toBe(false)
+    expect(wrapper.get('.sp-list-head').text()).toContain(STACK_ROW_COPY.unavailable)
+    expect(toasts.items).toHaveLength(0)
   })
 
   it('NGG-1721 keeps restore operations on one row with relative time and expandable branch names', async () => {

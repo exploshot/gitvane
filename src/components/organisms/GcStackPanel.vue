@@ -56,8 +56,14 @@ const stacks = useStacksStore()
 const repository = useRepositoryStore()
 const providers = useProvidersStore()
 const state = computed(() => stacks.stateFor(props.repoPath))
-const stack = computed(() => stacks.selectedStack(props.repoPath))
-const visibleStacks = computed(() => state.value.loadState === 'ready'
+const repositoryReady = computed(() => props.repoPath !== null && repository.repoPath === props.repoPath && repository.loadState === 'ready')
+const repositoryUnavailableCopy = computed(() => {
+  if (props.repoPath === null) return STACK_COPY.idle
+  if (repository.repoPath === props.repoPath && repository.loadState === 'loading') return STACK_ROW_COPY.unavailable
+  return STACK_VIEW_COPY.repositoryUnavailable
+})
+const stack = computed(() => repositoryReady.value ? stacks.selectedStack(props.repoPath) : null)
+const visibleStacks = computed(() => repositoryReady.value && state.value.loadState === 'ready'
   ? state.value.stacks.filter((candidate) => candidate.nodes.length > 0) : [])
 const visibleReconciliationError = ref<IpcError | null>(null)
 watch(() => [props.repoPath, stack.value?.id ?? null,
@@ -685,7 +691,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
 <template>
   <section :aria-label="STACK_COPY.heading" class="sp-shell" :class="{ 'is-trunk-only': stack?.nodes.length === 0 }">
     <aside class="sp-rail">
-      <div class="sp-list-head"><GcSectionLabel :label="STACK_VIEW_COPY.stacks" /><span class="font-mono text-gc-11 text-tx3">{{ state.loadState === 'ready' ? visibleStacks.length : STACK_ROW_COPY.unavailable }}</span></div>
+      <div class="sp-list-head"><GcSectionLabel :label="STACK_VIEW_COPY.stacks" /><span class="font-mono text-gc-11 text-tx3">{{ repositoryReady && state.loadState === 'ready' ? visibleStacks.length : STACK_ROW_COPY.unavailable }}</span></div>
             <nav :aria-label="STACK_LIST_LABEL" data-ui="stacks.list" class="flex flex-col gap-gc-10">
               <GcIsland as="button"
                 v-for="candidate in visibleStacks" :key="candidate.id" type="button"
@@ -699,11 +705,11 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                 <span class="sp-card-meta"><span class="sp-kind">{{ provenanceLabel(candidate) }}</span><span class="sp-kind">{{ shapeLabel(candidate) }}</span><span>{{ STACK_COPY.nodeCount(candidate.nodes.length) }}</span></span>
               </GcIsland>
             </nav>
-      <div v-if="state.loadState === 'ready' && visibleStacks.length === 0" class="sp-list-empty"><GcIcon name="branch" size="card" class="text-ac" /><strong>{{ STACK_VIEW_COPY.noStacks }}</strong><span>{{ STACK_VIEW_COPY.noStacksDetail }}</span></div>
-      <p v-if="state.loadState === 'ready'" class="sp-list-footer">{{ visibleStacks.length === 0 ? STACK_VIEW_COPY.nativeStackCount(0) : STACK_VIEW_COPY.stackListFooter }}</p>
+      <div v-if="repositoryReady && state.loadState === 'ready' && visibleStacks.length === 0" class="sp-list-empty"><GcIcon name="branch" size="card" class="text-ac" /><strong>{{ STACK_VIEW_COPY.noStacks }}</strong><span>{{ STACK_VIEW_COPY.noStacksDetail }}</span></div>
+      <p v-if="repositoryReady && state.loadState === 'ready'" class="sp-list-footer">{{ visibleStacks.length === 0 ? STACK_VIEW_COPY.nativeStackCount(0) : STACK_VIEW_COPY.stackListFooter }}</p>
 
-      <GcStackRecoveryBanner :repo-path="repoPath" @review="showRecoveries = true" />
-            <div v-if="showRecoveries" data-ui="stacks.recoveries" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
+      <GcStackRecoveryBanner v-if="repositoryReady" :repo-path="repoPath" @review="showRecoveries = true" />
+            <div v-if="repositoryReady && showRecoveries" data-ui="stacks.recoveries" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
               <GcSectionLabel :label="STACK_COPY.recoveryBannerHeading" />
               <p v-if="state.recoveryLoadState === 'error'" role="alert" data-stack-recovery-load-error class="text-gc-12 text-red">
                 {{ errorMessage(state.recoveryError) ?? STACK_COPY.recoveryLoadFailed }}
@@ -724,8 +730,8 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
     </aside>
     <main class="sp-main">
       <div id="stack-import-review" />
-      <div v-show="!importReview" class="sp-main-content">
-      <GcEmptyState v-if="repoPath === null" icon="branch" :line="STACK_COPY.idle" data-stack-unavailable />
+      <div v-show="!importReview || !repositoryReady" class="sp-main-content">
+      <GcEmptyState v-if="!repositoryReady" icon="branch" :line="repositoryUnavailableCopy" data-stack-unavailable />
           <p v-else-if="state.loadState === 'error'" role="alert" data-stack-load-error class="text-gc-13 text-red">
             {{ errorMessage(state.loadError) ?? STACK_COPY.loadFailed }}
           </p>
@@ -759,7 +765,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
             data-stack-empty
           />
 
-      <template v-if="repoPath !== null && state.loadState === 'ready' && stack !== null && stack.nodes.length > 0">
+      <template v-if="repositoryReady && state.loadState === 'ready' && stack !== null && stack.nodes.length > 0">
         <GcIsland as="header" class="sp-title"><div class="sp-title-meta">
           <GcSectionLabel :label="STACK_VIEW_COPY.stackOverview" />
           <GcStatusPill data-stack-provenance-badge tone="neutral" :label="provenanceLabel(stack)" />
@@ -993,7 +999,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
 
       </div>
     </main>
-    <aside v-if="repoPath !== null && state.loadState === 'ready' && stack !== null && stack.nodes.length > 0" class="sp-inspector">
+    <aside v-if="repositoryReady && state.loadState === 'ready' && stack !== null && stack.nodes.length > 0" class="sp-inspector">
 
         <GcIsland as="section" class="sp-detail" data-stack-selected-detail>
           <GcSectionLabel :label="STACK_VIEW_COPY.details" />
@@ -1116,7 +1122,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
             </li></ol>
           </GcIsland>
     </aside>
-    <div class="sp-import"><GcStackImportOffer :repo-path="repoPath" review-target="#stack-import-review" :review-open="importReview" @review="importReview = $event" /></div>
+    <div v-if="repositoryReady" class="sp-import"><GcStackImportOffer :repo-path="repoPath" review-target="#stack-import-review" :review-open="importReview" @review="importReview = $event" /></div>
   </section>
 </template>
 

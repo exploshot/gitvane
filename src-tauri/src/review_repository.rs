@@ -47,13 +47,9 @@ impl Drop for PreparationCancellation {
     }
 }
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "the linked admission retains its validated repository binding"
-)]
 pub(crate) enum ResolvedReviewRepository {
     Linked {
-        admission: RepositoryAdmission,
+        admission: Box<RepositoryAdmission>,
         link_identity: ReviewLinkIdentity,
     },
     Managed {
@@ -120,7 +116,7 @@ pub(crate) async fn linked_repository(
     };
     let admission = repository_scope().admit(&path)?;
     Ok(Some(ResolvedReviewRepository::Linked {
-        admission,
+        admission: Box::new(admission),
         link_identity: ReviewLinkIdentity {
             link,
             canonical_git_dir: local.canonical_git_dir.as_str().to_owned(),

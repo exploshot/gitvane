@@ -14,6 +14,7 @@ import { SHELL_COPY } from '@/constants/copy'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { SETTINGS_COPY, SETTINGS_ICON } from '@/constants/settings'
 import {
+  MIN_HIT_TARGET_CLASSES,
   NAVIGATION_RAIL_BASE_TOP_INSET_CLASS,
   NAVIGATION_RAIL_TOP_INSET_CLASS,
   RAIL_DESTINATIONS,
@@ -72,7 +73,7 @@ function navigate(view: ShellView): void {
         :title="SETTINGS_COPY.open"
         :aria-label="SETTINGS_COPY.open"
         :aria-current="activeView === 'settings'"
-        class="text-tx3 hover:text-tx1 focus-visible:outline focus-visible:outline-ac"
+        :class="[MIN_HIT_TARGET_CLASSES, 'text-tx3 hover:text-tx1 focus-visible:outline focus-visible:outline-ac']"
         @click="shell.openSettings()"
       >
         <GcIcon :name="SETTINGS_ICON" size="utility" />

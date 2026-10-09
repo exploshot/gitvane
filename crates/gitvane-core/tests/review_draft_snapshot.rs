@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use gitvane_core::cli_provider::{
     require_draft_comment_for_checkout_impl, require_draft_for_checkout_impl,
 };
-use gitvane_core::provider_adapter::ReviewSubmission;
+use gitvane_core::provider_adapter::{ReviewPresence, ReviewSubmission};
 use gitvane_core::review_drafts::{
     ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture, save_review_draft_impl,
     submit_review_draft_impl,
@@ -100,6 +100,22 @@ impl ReviewDraftProvider for CapturingProvider {
                 detail: "confirmed".to_owned(),
             })
         })
+    }
+
+    fn server_clock_seconds(
+        &self,
+        _repository: ProviderRepository,
+    ) -> ReviewProviderFuture<'_, Option<i64>> {
+        Box::pin(async move { Ok(None) })
+    }
+
+    fn reconcile_review(
+        &self,
+        _repository: ProviderRepository,
+        _submission: ReviewSubmission,
+        _server_started_at: Option<i64>,
+    ) -> ReviewProviderFuture<'_, ReviewPresence> {
+        Box::pin(async move { Ok(ReviewPresence::Undetermined { expected: 0 }) })
     }
 }
 

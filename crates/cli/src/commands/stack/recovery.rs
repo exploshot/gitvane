@@ -677,11 +677,13 @@ pub async fn reparent(local: &Local, args: ReparentArgs) -> Result<Output, Failu
                     canonical: preview_canonical,
                 },
                 preview_path,
-                preview_stack_id,
-                preview_edge,
-                preview_upstream,
-                preview_parent_tip,
-                preview_detection,
+                stack_commands::ReparentStackPlan {
+                    stack_id: preview_stack_id,
+                    edge: preview_edge,
+                    upstream_branch: preview_upstream,
+                    recorded_parent_tip_oid: preview_parent_tip,
+                    detection: preview_detection,
+                },
             )
         })
         .await?;
@@ -708,11 +710,13 @@ pub async fn reparent(local: &Local, args: ReparentArgs) -> Result<Output, Failu
             stack_commands::reparent_stack_onto_merged_upstream_impl(
                 StackExecutionScope { services: &STACK_SERVICES, store, canonical },
                 repo_path,
-                current.stack_id,
-                edge,
-                current.upstream_branch,
-                current.recorded_parent_tip_oid,
-                detection,
+                stack_commands::ReparentStackPlan {
+                    stack_id: current.stack_id,
+                    edge,
+                    upstream_branch: current.upstream_branch,
+                    recorded_parent_tip_oid: current.recorded_parent_tip_oid,
+                    detection,
+                },
                 Some(expected_revision),
             )
         })
@@ -798,19 +802,16 @@ pub async fn restore_backup(
     if !matches!(&current.point.status, shared_types::StackRestorePointStatus::Restorable) {
         return Err(stale());
     }
-    let repo_path = repo_path_string(local)?;
+    repo_path_string(local)?;
     let operation_id = current.point.operation_id.as_str().to_owned();
     let expected_revision = current.store_revision;
     let job = stack_job_id();
     let restored = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
             stack_commands::restore_stack_backup_impl(
-                &STACK_SERVICES,
-                store,
-                repo_path,
+                StackExecutionScope { services: &STACK_SERVICES, store, canonical },
                 operation_id,
                 job,
-                canonical,
                 &job_context,
                 Some(expected_revision),
             )

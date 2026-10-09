@@ -235,7 +235,7 @@ onScopeDispose(() => { generation += 1 })
       </div>
       <div v-show="expanded[group.comparison]" :id="`${groupId}-${group.comparison}`" :ref="element => setViewport(group.comparison, element)" class="changes-files" data-diff-stats-list @scroll="virtualRows[group.comparison].onScroll">
         <div class="changes-virtual-space" :style="{ height: `${virtualRows[group.comparison].totalHeightPx.value}px` }">
-          <GcContextMenu v-for="(row, index) in virtualRows[group.comparison].visibleItems.value" :key="row.path" :actions="fileActions(group.comparison, row.path)" class="changes-virtual-row" :style="{ top: `${(virtualRows[group.comparison].range.value.first + index) * COMMIT_ROW_HEIGHT_PX}px`, height: `${COMMIT_ROW_HEIGHT_PX}px` }" @select="chooseFileAction($event, row.path, group.comparison)">
+          <GcContextMenu v-for="(row, index) in virtualRows[group.comparison].visibleItems.value" :key="row.path" :label="row.path" :actions="fileActions(group.comparison, row.path)" class="changes-virtual-row" :style="{ top: `${(virtualRows[group.comparison].range.value.first + index) * COMMIT_ROW_HEIGHT_PX}px`, height: `${COMMIT_ROW_HEIGHT_PX}px` }" @select="chooseFileAction($event, row.path, group.comparison)">
             <div class="changes-file-action-row" @keydown="onFileShortcut($event, row.path, group.comparison)">
               <GcCommitFileRow :file="row.file" :path="row.path" :stats="group.stats[row.path]" :updating="group.updating?.has(row.path) ?? false" :selected="group.active && row.path === selectedPath" @select="path => emit('select', path, group.comparison)" />
               <button

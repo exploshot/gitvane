@@ -703,8 +703,7 @@ fn log_commit_order_window(
         hidden_refs,
         filter,
         graph,
-        0,
-        count,
+        LogWindow { skip: 0, count },
         environment,
     )
 }
@@ -744,17 +743,21 @@ where
     Ok(oids)
 }
 
-#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
+struct LogWindow {
+    skip: usize,
+    count: usize,
+}
+
 fn log_commit_order_window_at(
     repo: &Repository,
     positive_refs: &[String],
     hidden_refs: &[String],
     filter: &LogFilter,
     graph: bool,
-    skip: usize,
-    count: usize,
+    window: LogWindow,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<Vec<Oid>, Error> {
+    let LogWindow { skip, count } = window;
     let mut options = vec![
         OID_RECORD_FORMAT.to_owned(),
         NO_COMMIT_HEADER_OPTION.to_owned(),
@@ -2808,20 +2811,18 @@ impl GraphPageStore {
         Ok(page)
     }
 
-    #[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
     pub fn streamed_log_page<F>(
         &self,
         repo_path: &str,
         request: &GraphPageRequest,
-        positive_refs: &[String],
-        filter: &LogFilter,
-        graph: bool,
+        selection: LogPageSelection<'_>,
         environment: crate::GitEnvironmentPolicy,
         mut checkpoint: F,
     ) -> Result<GraphPage, Error>
     where
         F: FnMut() -> Result<(), Error>,
     {
+        let LogPageSelection { positive_refs, filter, graph } = selection;
         if !self.portable {
             return Err(invalid("streamed log requires portable cursors"));
         }
@@ -3010,8 +3011,7 @@ impl GraphPageStore {
                 walk.hidden,
                 walk.filter,
                 walk.graph,
-                position.index,
-                count,
+                LogWindow { skip: position.index, count },
                 walk.environment,
             )?,
         };
@@ -3282,15 +3282,7 @@ impl GraphPageStore {
         request: &GraphPageRequest,
         environment: crate::GitEnvironmentPolicy,
     ) -> Result<GraphPage, Error> {
-        self.page_with_mode(
-            repo_path,
-            request,
-            &[],
-            false,
-            false,
-            &LogFilter::default(),
-            environment,
-        )
+        self.page_with_mode(repo_path, request, None, environment)
     }
 
     pub fn log_page(
@@ -3302,20 +3294,30 @@ impl GraphPageStore {
         graph: bool,
         environment: crate::GitEnvironmentPolicy,
     ) -> Result<GraphPage, Error> {
-        self.page_with_mode(repo_path, request, positive_refs, true, graph, log_filter, environment)
+        self.page_with_mode(
+            repo_path,
+            request,
+            Some(LogPageSelection { positive_refs, filter: log_filter, graph }),
+            environment,
+        )
     }
 
-    #[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
     fn page_with_mode(
         &mut self,
         repo_path: &str,
         request: &GraphPageRequest,
-        positive_refs: &[String],
-        log_exclusions: bool,
-        log_graph: bool,
-        log_filter: &LogFilter,
+        selection: Option<LogPageSelection<'_>>,
         environment: crate::GitEnvironmentPolicy,
     ) -> Result<GraphPage, Error> {
+        let log_exclusions = selection.is_some();
+        let default_filter = LogFilter::default();
+        let LogPageSelection { positive_refs, filter: log_filter, graph: log_graph } =
+            match selection {
+                Some(selection) => selection,
+                None => {
+                    LogPageSelection { positive_refs: &[], filter: &default_filter, graph: false }
+                }
+            };
         self.validate_limit(request.limit)?;
         let cursor = request
             .cursor

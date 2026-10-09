@@ -81,7 +81,7 @@ export function reviewAnalysis(draft: ReviewAnalysisDraft): ReviewAnalysis {
 export function appSettings(overrides: Partial<AppSettings> = {}): AppSettings {
   return {
     general: { restoreSessionOnLaunch: false },
-    appearance: { density: 'comfortable' },
+    appearance: { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: 13, contentWidth: 'fluid' },
     reviewOrder: defaultReviewOrderRules(),
     dependencyInsights: defaultDependencyInsightSettings(),
     branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true },

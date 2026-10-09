@@ -289,6 +289,11 @@ impl WorktreeAuthority for RunWorktreeAuthority {
     }
 }
 
+pub struct GuestMcpRun {
+    pub run_id: AgentRunId,
+    pub run_kind: RunKind,
+}
+
 #[derive(Clone)]
 pub struct RunServices {
     scope: Arc<RepositoryScope>,
@@ -2470,17 +2475,16 @@ impl RunServices {
         }
     }
 
-    #[expect(clippy::too_many_arguments, reason = "guest admission states the full run envelope")]
     async fn guest_mcp_admission(
         &self,
-        run_id: AgentRunId,
-        run_kind: RunKind,
+        run: GuestMcpRun,
         repository_identity: &str,
         repository_path: &str,
         run_worktree_path: &Path,
         fence: u64,
         max_runtime: std::time::Duration,
     ) -> Result<Option<GuestMcpAdmission>> {
+        let GuestMcpRun { run_id, run_kind } = run;
         let activations = list_server_activations(self.store.as_ref(), repository_identity)
             .await?
             .into_iter()
@@ -2543,11 +2547,9 @@ impl RunServices {
     }
 
     #[cfg(feature = "test-support")]
-    #[expect(clippy::too_many_arguments, reason = "guest admission states the full run envelope")]
     pub async fn guest_mcp_admission_for_test(
         &self,
-        run_id: AgentRunId,
-        run_kind: RunKind,
+        run: GuestMcpRun,
         repository_identity: &str,
         source_path: &str,
         run_worktree_path: &Path,
@@ -2555,8 +2557,7 @@ impl RunServices {
         max_runtime: std::time::Duration,
     ) -> Result<Option<GuestMcpAdmission>> {
         self.guest_mcp_admission(
-            run_id,
-            run_kind,
+            run,
             repository_identity,
             source_path,
             run_worktree_path,
@@ -2638,8 +2639,7 @@ impl RunServices {
             .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
         let guest_mcp = self
             .guest_mcp_admission(
-                run_id,
-                prepared.run.kind,
+                GuestMcpRun { run_id, run_kind: prepared.run.kind },
                 repository_identity.as_str(),
                 &repository_path,
                 &identity.canonical_path,

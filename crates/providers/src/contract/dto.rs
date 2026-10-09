@@ -167,8 +167,14 @@ pub struct ReviewSummary {
 pub struct ApprovalState {
     pub required: Option<u64>,
     pub granted: u64,
-    pub approvers: Vec<String>,
+    pub approvers: Vec<Approval>,
     pub approved: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Approval {
+    pub username: String,
+    pub approved_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,8 +1,9 @@
 use agents::microvm::session::McpHostChannel;
 use agents::{AccountPool, LeaseService, ModelAccount, SystemAccountPoolClock, SystemLeaseClock};
 use gitvane_core::agent_run_setup::{
-    guest_image_installed, initialize_run_services, locate_installed_bundle,
-    locate_installed_worker_backend, packaged_cli_resource_directory, submit_agent_run,
+    RunServiceIntegrations, guest_image_installed, initialize_run_services,
+    locate_installed_bundle, locate_installed_worker_backend, packaged_cli_resource_directory,
+    submit_agent_run,
 };
 use shared_errors::{
     AgentRunError, ConflictAgentRefusal, Error, GuestImageProbeFailure, MicroVmRefusal,
@@ -300,8 +301,7 @@ async fn desktop_setup_keeps_runs_available_without_vm_and_refuses_conflict_subm
         Arc::new(RepositoryScope::default()),
         GitScheduler::default(),
         leases,
-        Arc::new(TestMcpHost),
-        Some(bus),
+        RunServiceIntegrations { mcp_host: Arc::new(TestMcpHost), bus: Some(bus) },
     )
     .expect("run services");
     assert!(runner.is_none());
@@ -360,8 +360,7 @@ async fn probe_failure_disables_isolation_only_like_the_override_path() {
             Arc::new(RepositoryScope::default()),
             GitScheduler::default(),
             leases,
-            Arc::new(TestMcpHost),
-            Some(bus),
+            RunServiceIntegrations { mcp_host: Arc::new(TestMcpHost), bus: Some(bus) },
         )
         .expect("run services survive an unreadable guest image");
         outcomes.push((runner.is_none(), services.conflict_available()));

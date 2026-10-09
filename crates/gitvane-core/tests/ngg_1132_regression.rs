@@ -1,9 +1,13 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gitvane_core::provider_commands::{
-    ProviderCommandConnection, ProviderCommandSource, ProviderFuture, get_provider_review_impl,
-    load_provider_review_page_impl, map_provider_repository_impl,
+    LinkedRepositoryRequest, ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
+    RENAMED_REPOSITORY_STATUS_CODES, get_provider_review_impl, load_provider_review_page_impl,
+    map_linked_provider_repository_impl, map_linked_repository, map_provider_repository_impl,
+    resolve_repository_by_path_or_remote_id,
 };
+use gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED;
 use gitvane_core::pull_request_sync::{PARTIAL_SYNC_STALL_BOUND_SECONDS, partial_sync_in_progress};
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::dto::{
@@ -14,6 +18,7 @@ use providers::contract::identity::{
     RepositoryIdentity, RepositoryLocator,
 };
 use providers::contract::time::Timestamp;
+use providers::token_scope::TokenWriteAccess;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::{Page, PageCursor};
 use shared_errors::Error;
@@ -21,6 +26,8 @@ use shared_types::provider::{
     ProviderCheckPage, ProviderCommentPage, ProviderFilePage, ProviderIssue, ProviderRepository,
     ProviderReviewReceipt, ProviderReviewSection,
 };
+use store::{RecordId, open_app_sql_store};
+use tempfile::TempDir;
 
 const REQUESTED_NUMBER: u64 = 17;
 const RETURNED_NUMBER: u64 = 18;
@@ -61,6 +68,7 @@ async fn provider_review_detail_rejects_a_different_request_number() {
     );
     let source = FakeSource {
         connection: Arc::new(FakeConnection { scope, repository_path: REQUESTED_REPOSITORY }),
+        registered_account: None,
     };
     let repository = ProviderRepository {
         connection_id: source.connection.scope().id(),
@@ -82,6 +90,7 @@ async fn provider_review_read_rejects_a_repository_changed_by_the_account() {
     let scope = test_scope();
     let source = FakeSource {
         connection: Arc::new(FakeConnection { scope, repository_path: RETURNED_REPOSITORY }),
+        registered_account: None,
     };
     let repository = ProviderRepository {
         connection_id: source.connection.scope().id(),
@@ -102,6 +111,7 @@ async fn provider_repository_lookup_rejects_a_different_repository_path() {
     let scope = test_scope();
     let source = FakeSource {
         connection: Arc::new(FakeConnection { scope, repository_path: RETURNED_REPOSITORY }),
+        registered_account: None,
     };
     let result = map_provider_repository_impl(
         &source,
@@ -120,6 +130,7 @@ async fn review_pagination_rejects_a_different_request_number_with_the_same_head
     let scope = test_scope();
     let source = FakeSource {
         connection: Arc::new(FakeConnection { scope, repository_path: REQUESTED_REPOSITORY }),
+        registered_account: None,
     };
     let repository = ProviderRepository {
         connection_id: source.connection.scope().id(),
@@ -141,6 +152,312 @@ async fn review_pagination_rejects_a_different_request_number_with_the_same_head
         result,
         Err(Error::Validation { reason }) if reason == "Pull request page number is invalid"
     ));
+}
+
+const CACHED_REMOTE_ID: &str = "42";
+const OTHER_REMOTE_ID: &str = "43";
+const STALE_PATH: &str = "example/old-name";
+const CURRENT_PATH: &str = "example/new-name";
+const UNRELATED_STATUS_CODE: u16 = 500;
+const GITLAB_CONNECTION: &str = "gitlab|https://gitlab.example|7";
+
+fn summary_with(path: &str, remote_id: &str) -> RepositorySummary {
+    RepositorySummary {
+        remote_id: RemoteRepositoryId::new(remote_id).unwrap(),
+        full_path: path.to_string(),
+        default_branch: None,
+        is_fork: false,
+        upstream: None,
+        upstream_full_path: None,
+        permissions: RepositoryPermissions::default(),
+        web_url: format!("https://gitlab.example/{path}"),
+    }
+}
+
+fn summary_at(path: &str) -> RepositorySummary {
+    summary_with(path, CACHED_REMOTE_ID)
+}
+
+fn path_miss(status_code: u16) -> Result<RepositorySummary, Error> {
+    Err(Error::ProviderResponse {
+        provider: "gitlab".to_string(),
+        status_code,
+        detail: "moved".to_string(),
+    })
+}
+
+#[tokio::test]
+async fn gitlab_path_miss_with_a_cached_remote_id_resolves_by_id_for_every_renamed_status() {
+    let locator = RepositoryLocator::parse(STALE_PATH).unwrap();
+    let lookups = AtomicUsize::new(0);
+    for status_code in RENAMED_REPOSITORY_STATUS_CODES {
+        let identified = resolve_repository_by_path_or_remote_id(
+            ProviderKind::GitLab,
+            path_miss(status_code),
+            &locator,
+            Some(CACHED_REMOTE_ID),
+            |remote_id| {
+                lookups.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    assert_eq!(remote_id.as_str(), CACHED_REMOTE_ID);
+                    Ok(summary_at(CURRENT_PATH))
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(identified.summary.full_path, CURRENT_PATH);
+        let stale = identified.stale_remote_url.unwrap();
+        assert_eq!(stale.remote_full_path, STALE_PATH);
+        assert_eq!(stale.current_full_path, CURRENT_PATH);
+    }
+    assert!(!RENAMED_REPOSITORY_STATUS_CODES.is_empty());
+    assert_eq!(lookups.load(Ordering::SeqCst), RENAMED_REPOSITORY_STATUS_CODES.len());
+}
+
+#[tokio::test]
+async fn a_provider_other_than_gitlab_never_falls_back_to_the_remote_id() {
+    let locator = RepositoryLocator::parse(STALE_PATH).unwrap();
+    let lookups = AtomicUsize::new(0);
+    for status_code in RENAMED_REPOSITORY_STATUS_CODES {
+        let result = resolve_repository_by_path_or_remote_id(
+            ProviderKind::GitHub,
+            path_miss(status_code),
+            &locator,
+            Some(CACHED_REMOTE_ID),
+            |_| {
+                lookups.fetch_add(1, Ordering::SeqCst);
+                async { Ok(summary_at(CURRENT_PATH)) }
+            },
+        )
+        .await;
+        assert!(
+            matches!(result, Err(Error::ProviderResponse { status_code: code, .. }) if code == status_code)
+        );
+    }
+    assert!(!RENAMED_REPOSITORY_STATUS_CODES.is_empty());
+    assert_eq!(lookups.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn path_miss_without_a_cached_remote_id_keeps_the_original_error() {
+    let locator = RepositoryLocator::parse(STALE_PATH).unwrap();
+    let lookups = AtomicUsize::new(0);
+    let result = resolve_repository_by_path_or_remote_id(
+        ProviderKind::GitLab,
+        path_miss(404),
+        &locator,
+        None,
+        |_| {
+            lookups.fetch_add(1, Ordering::SeqCst);
+            async { Ok(summary_at(CURRENT_PATH)) }
+        },
+    )
+    .await;
+    assert!(matches!(result, Err(Error::ProviderResponse { status_code: 404, .. })));
+    assert_eq!(lookups.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn unrelated_failures_never_fall_back_to_the_remote_id() {
+    let locator = RepositoryLocator::parse(STALE_PATH).unwrap();
+    let lookups = AtomicUsize::new(0);
+    let result = resolve_repository_by_path_or_remote_id(
+        ProviderKind::GitLab,
+        path_miss(UNRELATED_STATUS_CODE),
+        &locator,
+        Some(CACHED_REMOTE_ID),
+        |_| {
+            lookups.fetch_add(1, Ordering::SeqCst);
+            async { Ok(summary_at(CURRENT_PATH)) }
+        },
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::ProviderResponse { status_code: UNRELATED_STATUS_CODE, .. })
+    ));
+    assert_eq!(lookups.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn successful_path_lookup_reports_no_stale_url_and_skips_the_id_lookup() {
+    let locator = RepositoryLocator::parse(CURRENT_PATH).unwrap();
+    let lookups = AtomicUsize::new(0);
+    let identified = resolve_repository_by_path_or_remote_id(
+        ProviderKind::GitLab,
+        Ok(summary_at(CURRENT_PATH)),
+        &locator,
+        Some(CACHED_REMOTE_ID),
+        |_| {
+            lookups.fetch_add(1, Ordering::SeqCst);
+            async { Ok(summary_at(STALE_PATH)) }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(identified.summary.full_path, CURRENT_PATH);
+    assert_eq!(identified.stale_remote_url, None);
+    assert_eq!(lookups.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn id_lookup_naming_the_requested_path_is_no_rename_evidence() {
+    let locator = RepositoryLocator::parse("Example/New-Name").unwrap();
+    let result = resolve_repository_by_path_or_remote_id(
+        ProviderKind::GitLab,
+        path_miss(404),
+        &locator,
+        Some(CACHED_REMOTE_ID),
+        |_| async { Ok(summary_at(CURRENT_PATH)) },
+    )
+    .await;
+    assert!(matches!(result, Err(Error::ProviderResponse { status_code: 404, .. })));
+}
+
+#[tokio::test]
+async fn id_lookup_failure_after_a_path_miss_propagates() {
+    let locator = RepositoryLocator::parse(STALE_PATH).unwrap();
+    let result = resolve_repository_by_path_or_remote_id(
+        ProviderKind::GitLab,
+        path_miss(404),
+        &locator,
+        Some(CACHED_REMOTE_ID),
+        |_| async { path_miss(404) },
+    )
+    .await;
+    assert!(matches!(result, Err(Error::ProviderResponse { status_code: 404, .. })));
+}
+
+#[tokio::test]
+async fn id_lookup_returning_a_different_project_surfaces_the_identity_change() {
+    let locator = RepositoryLocator::parse(STALE_PATH).unwrap();
+    let result = resolve_repository_by_path_or_remote_id(
+        ProviderKind::GitLab,
+        path_miss(404),
+        &locator,
+        Some(CACHED_REMOTE_ID),
+        |_| async { Ok(summary_with(CURRENT_PATH, OTHER_REMOTE_ID)) },
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::ProviderRepositoryIdentityChanged { full_path }) if full_path == CURRENT_PATH
+    ));
+}
+
+#[tokio::test]
+async fn path_lookup_naming_another_project_than_the_cached_one_surfaces_the_identity_change() {
+    let locator = RepositoryLocator::parse(CURRENT_PATH).unwrap();
+    let result = resolve_repository_by_path_or_remote_id(
+        ProviderKind::GitLab,
+        Ok(summary_with(CURRENT_PATH, OTHER_REMOTE_ID)),
+        &locator,
+        Some(CACHED_REMOTE_ID),
+        |_| async { Ok(summary_at(STALE_PATH)) },
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::ProviderRepositoryIdentityChanged { full_path }) if full_path == CURRENT_PATH
+    ));
+}
+
+#[tokio::test]
+async fn mapping_a_renamed_project_returns_the_current_path_and_carries_the_hint() {
+    let locator = RepositoryLocator::parse(STALE_PATH).unwrap();
+    let mapped = map_linked_repository(
+        GITLAB_CONNECTION,
+        ProviderKind::GitLab,
+        &locator,
+        Some(CACHED_REMOTE_ID),
+        path_miss(301),
+        |_| async { Ok(summary_at(CURRENT_PATH)) },
+    )
+    .await
+    .unwrap();
+    assert_eq!(mapped.repository.full_path, CURRENT_PATH);
+    assert_eq!(mapped.repository.remote_id, CACHED_REMOTE_ID);
+    assert_eq!(mapped.repository.web_url, format!("https://gitlab.example/{CURRENT_PATH}"));
+    let stale = mapped.stale_remote_url.unwrap();
+    assert_eq!(stale.remote_full_path, STALE_PATH);
+    assert_eq!(stale.current_full_path, CURRENT_PATH);
+}
+
+#[tokio::test]
+async fn mapping_a_current_project_carries_no_hint() {
+    let locator = RepositoryLocator::parse(CURRENT_PATH).unwrap();
+    let mapped = map_linked_repository(
+        GITLAB_CONNECTION,
+        ProviderKind::GitLab,
+        &locator,
+        Some(CACHED_REMOTE_ID),
+        Ok(summary_at(CURRENT_PATH)),
+        |_| async { path_miss(404) },
+    )
+    .await
+    .unwrap();
+    assert_eq!(mapped.repository.full_path, CURRENT_PATH);
+    assert_eq!(mapped.stale_remote_url, None);
+}
+
+#[tokio::test]
+async fn mapping_a_missing_github_project_never_resolves_the_stored_id() {
+    let locator = RepositoryLocator::parse(STALE_PATH).unwrap();
+    let result = map_linked_repository(
+        GITLAB_CONNECTION,
+        ProviderKind::GitHub,
+        &locator,
+        Some(CACHED_REMOTE_ID),
+        path_miss(404),
+        |_| async { Ok(summary_at(CURRENT_PATH)) },
+    )
+    .await;
+    assert!(matches!(result, Err(Error::ProviderResponse { status_code: 404, .. })));
+}
+
+#[tokio::test]
+async fn linked_mapping_rejects_an_account_that_does_not_belong_to_the_connection() {
+    let root = TempDir::new().unwrap();
+    let sql = open_app_sql_store(root.path()).unwrap();
+    let registered = RecordId::generate().unwrap();
+    let foreign = RecordId::generate().unwrap();
+    let source = FakeSource {
+        connection: Arc::new(FakeConnection {
+            scope: test_scope(),
+            repository_path: REQUESTED_REPOSITORY,
+        }),
+        registered_account: Some(registered.as_str().to_owned()),
+    };
+    let rejected = map_linked_provider_repository_impl(
+        &source,
+        &sql,
+        LinkedRepositoryRequest {
+            connection_id: source.connection.scope().id(),
+            provider_account_id: foreign.as_str().to_owned(),
+            full_path: REQUESTED_REPOSITORY.to_string(),
+            linked_remote_id: None,
+        },
+    )
+    .await;
+    assert!(matches!(
+        rejected,
+        Err(Error::Validation { reason }) if reason == PROVIDER_ACCOUNT_NOT_CONNECTED
+    ));
+    let accepted = map_linked_provider_repository_impl(
+        &source,
+        &sql,
+        LinkedRepositoryRequest {
+            connection_id: source.connection.scope().id(),
+            provider_account_id: registered.as_str().to_owned(),
+            full_path: REQUESTED_REPOSITORY.to_string(),
+            linked_remote_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(accepted.repository.full_path, REQUESTED_REPOSITORY);
+    assert_eq!(accepted.stale_remote_url, None);
 }
 
 fn test_scope() -> AccountScope {
@@ -204,6 +521,10 @@ impl ProviderCommandConnection for FakeConnection {
         false
     }
 
+    fn token_write_access<'a>(&'a self) -> ProviderFuture<'a, TokenWriteAccess> {
+        Box::pin(async { Ok(TokenWriteAccess::Granted) })
+    }
+
     fn repository<'a>(
         &'a self,
         _locator: &'a RepositoryLocator,
@@ -220,6 +541,13 @@ impl ProviderCommandConnection for FakeConnection {
                 web_url: "https://github.com/other/project".to_string(),
             })
         })
+    }
+
+    fn repository_by_remote_id<'a>(
+        &'a self,
+        _remote_id: &'a RemoteRepositoryId,
+    ) -> ProviderFuture<'a, providers::contract::dto::RepositorySummary> {
+        unavailable()
     }
 
     fn issues<'a>(
@@ -295,6 +623,7 @@ impl ProviderCommandConnection for FakeConnection {
 
 struct FakeSource {
     connection: Arc<FakeConnection>,
+    registered_account: Option<String>,
 }
 
 impl ProviderCommandSource for FakeSource {
@@ -326,9 +655,16 @@ impl ProviderCommandSource for FakeSource {
     fn require_registered_account<'a>(
         &'a self,
         _connection_id: &'a str,
-        _account_id: &'a store::RecordId,
+        account_id: &'a store::RecordId,
     ) -> ProviderFuture<'a, ()> {
-        unavailable()
+        let registered = self.registered_account.as_deref() == Some(account_id.as_str());
+        Box::pin(async move {
+            if registered {
+                Ok(())
+            } else {
+                Err(Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_string() })
+            }
+        })
     }
 
     fn submit_review(

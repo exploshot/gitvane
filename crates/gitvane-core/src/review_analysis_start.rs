@@ -60,18 +60,21 @@ struct ReviewTarget {
     pull_request: store::PullRequestRecord,
 }
 
-#[expect(clippy::large_enum_variant, reason = "one prepared repository lives per analysis")]
 enum PreparedRepository {
-    Linked {
-        admission: RepositoryAdmission,
-        scope: Arc<RepositoryScope>,
-        link: store::RepositoryProviderLinkRecord,
-    },
-    Managed {
-        root: git_engine::ManagedReviewRoot,
-        request: git_engine::ManagedReviewRequest,
-        lease: git_engine::ManagedReviewLease,
-    },
+    Linked(Box<PreparedLinkedRepository>),
+    Managed(Box<PreparedManagedRepository>),
+}
+
+struct PreparedLinkedRepository {
+    admission: RepositoryAdmission,
+    scope: Arc<RepositoryScope>,
+    link: store::RepositoryProviderLinkRecord,
+}
+
+struct PreparedManagedRepository {
+    root: git_engine::ManagedReviewRoot,
+    request: git_engine::ManagedReviewRequest,
+    lease: git_engine::ManagedReviewLease,
 }
 
 fn invalid(reason: impl Into<String>) -> Error {
@@ -426,32 +429,44 @@ fn review_capture(
     Ok((capture, comparison))
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "review publication carries captured and live authority"
-)]
+struct ReviewPublication<'a> {
+    review: &'a WorkspaceReview,
+    target: &'a ReviewTarget,
+    captured: &'a CapturedReview,
+    connection: &'a Connection,
+    table: &'a ReviewOrderRuleTable,
+    table_source: &'a ReviewOrderRuleSource,
+    store: &'a Arc<store::SqlStore>,
+    provider: &'a ProviderService,
+    sink: &'a ReviewProgressSink,
+    cancellation: Option<&'a ReviewPrecomputeCancellation>,
+}
+
 async fn publish(
-    review: &WorkspaceReview,
-    target: &ReviewTarget,
-    captured: &CapturedReview,
-    connection: &Connection,
-    table: &ReviewOrderRuleTable,
-    table_source: &ReviewOrderRuleSource,
+    publication: ReviewPublication<'_>,
     repository: PreparedRepository,
-    store: &Arc<store::SqlStore>,
-    provider: &ProviderService,
-    sink: &ReviewProgressSink,
-    cancellation: Option<&ReviewPrecomputeCancellation>,
 ) -> Result<ReviewAnalysisScope, Error> {
+    let ReviewPublication {
+        review,
+        target,
+        captured,
+        connection,
+        table,
+        table_source,
+        store,
+        provider,
+        sink,
+        cancellation,
+    } = publication;
     let expected_link = match &repository {
-        PreparedRepository::Linked { link, .. } => Some(link.clone()),
-        PreparedRepository::Managed { .. } => None,
+        PreparedRepository::Linked(linked) => Some(linked.link.clone()),
+        PreparedRepository::Managed(_) => None,
     };
     let (capture, comparison) = review_capture(
         target,
         connection,
         captured,
-        matches!(&repository, PreparedRepository::Linked { .. }),
+        matches!(&repository, PreparedRepository::Linked(_)),
     )?;
     let mut completed_comparison = comparison.clone();
     let baseline = store.snapshot_review_publication(selector(target)).await?;
@@ -578,7 +593,8 @@ async fn publish(
             Ok((analysis.scope, generation, comparison.reconciliation_digest))
         };
         match repository {
-            PreparedRepository::Linked { admission, scope, .. } => {
+            PreparedRepository::Linked(linked) => {
+                let PreparedLinkedRepository { admission, scope, .. } = *linked;
                 scope.validate_repository_admission(&admission)?;
                 admission.with_binding(|| {
                     let result = analyze(admission.canonical());
@@ -586,7 +602,8 @@ async fn publish(
                     result
                 })
             }
-            PreparedRepository::Managed { root, request, lease } => {
+            PreparedRepository::Managed(managed) => {
+                let PreparedManagedRepository { root, request, lease } = *managed;
                 let _lease = lease;
                 git_engine::managed_review::with_managed_review_repository(
                     &root, &request, false, analyze,
@@ -722,7 +739,8 @@ async fn revalidate_link(
     target: &ReviewTarget,
     store: &store::SqlStore,
 ) -> Result<(), Error> {
-    if let PreparedRepository::Linked { admission, scope, link } = repository {
+    if let PreparedRepository::Linked(linked) = repository {
+        let PreparedLinkedRepository { admission, scope, link } = linked.as_ref();
         scope.validate_repository_admission(admission)?;
         let current = store
             .find_repository_provider_link_by_provider_repository(target.repository.id.clone())
@@ -792,13 +810,21 @@ pub async fn start_review_analysis(
     progress(&sink, ReviewRepositoryPhase::PreparingRepository)?;
     let repository = match (selection, linked) {
         (ReviewInventorySelection::Local { .. }, Some((link, admission))) => {
-            PreparedRepository::Linked { admission, scope: repository_scope, link }
+            PreparedRepository::Linked(Box::new(PreparedLinkedRepository {
+                admission,
+                scope: repository_scope,
+                link,
+            }))
         }
         (ReviewInventorySelection::Provider, _) => {
             let (root, request, lease) =
                 prepare_repository(app_data_dir, &target, &scope, &connection, cancellation)
                     .await?;
-            PreparedRepository::Managed { root, request, lease }
+            PreparedRepository::Managed(Box::new(PreparedManagedRepository {
+                root,
+                request,
+                lease,
+            }))
         }
         (ReviewInventorySelection::Local { .. }, None) => {
             return Err(rejected(ReviewCaptureRejection::LocalRepositoryRequired));
@@ -834,31 +860,36 @@ pub async fn start_review_analysis(
     {
         checkpoint(cancellation)?;
         match repository {
-            PreparedRepository::Managed { root, request, lease } => {
+            PreparedRepository::Managed(managed) => {
+                let PreparedManagedRepository { root, request, lease } = *managed;
                 drop(lease);
                 mark_analyzed(root, request).await?;
             }
-            PreparedRepository::Linked { .. } => {}
+            PreparedRepository::Linked(_) => {}
         }
         progress(&sink, ReviewRepositoryPhase::Complete)?;
         return Ok(manifest);
     }
     let mark_managed = match &repository {
-        PreparedRepository::Managed { root, request, .. } => Some((root.clone(), request.clone())),
-        PreparedRepository::Linked { .. } => None,
+        PreparedRepository::Managed(managed) => {
+            Some((managed.root.clone(), managed.request.clone()))
+        }
+        PreparedRepository::Linked(_) => None,
     };
     let scope = publish(
-        &review,
-        &target,
-        &captured,
-        &connection,
-        table,
-        &table_source,
+        ReviewPublication {
+            review: &review,
+            target: &target,
+            captured: &captured,
+            connection: &connection,
+            table,
+            table_source: &table_source,
+            store,
+            provider,
+            sink: &sink,
+            cancellation,
+        },
         repository,
-        store,
-        provider,
-        &sink,
-        cancellation,
     )
     .await?;
     if let Some((root, request)) = mark_managed {

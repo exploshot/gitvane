@@ -1,8 +1,23 @@
 use shared_types::{
-    ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution,
+    ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution, MappedProviderRepository,
     RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewRequest,
     ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution, WorkspaceReview,
 };
+
+#[test]
+fn mapped_repository_exports_camel_case_stale_remote_url() {
+    let wire = serde_json::json!({
+        "repository": {
+            "connectionId": "connection", "remoteId": "42", "fullPath": "group/current",
+            "webUrl": "https://git.example.test/group/current", "canWrite": true
+        },
+        "staleRemoteUrl": {
+            "remoteFullPath": "group/previous", "currentFullPath": "group/current"
+        }
+    });
+    let mapped: MappedProviderRepository = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(mapped).unwrap(), wire);
+}
 
 #[test]
 fn forward_link_unavailable_is_a_closed_resolution() {

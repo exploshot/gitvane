@@ -34,6 +34,8 @@ const MAX_BRANCH_REF_BYTES: usize = 1024;
 const MAX_WORKTREES: usize = 1024;
 const MAX_MERGE_INDEX_ENTRIES: usize = 200_000;
 const MAX_CONFLICT_PATHS: usize = 256;
+const MAX_REPORTED_DIRTY_PATHS: usize = 32;
+const NON_UTF8_DIRTY_PATH: &str = "dirty path is not UTF-8";
 const MAX_REBASE_COMMITS: usize = 200_000;
 const RANDOM_BYTES: usize = 12;
 const TEMP_PREFIX: &str = ".gitvane-integration-";
@@ -193,15 +195,116 @@ fn checked_out_path<'a>(
         .map(|tree| tree.path.as_str()))
 }
 
-fn clean_worktree(path: &str) -> Result<bool, Error> {
-    let repo = open_repository(path)?;
-    if repo.state() != RepositoryState::Clean {
-        return Ok(false);
-    }
+#[derive(Clone, Copy)]
+enum DirtyScope {
+    Any,
+    OverlappingMerge { source: Oid, target: Oid },
+}
+
+fn paths_overlap(left: &str, right: &str) -> bool {
+    left == right
+        || right.strip_prefix(left).is_some_and(|rest| rest.starts_with('/'))
+        || left.strip_prefix(right).is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn utf8_path(bytes: &[u8]) -> Result<String, Error> {
+    String::from_utf8(bytes.to_vec())
+        .map_err(|_| Error::Validation { reason: NON_UTF8_DIRTY_PATH.to_owned() })
+}
+
+fn dirty_status_paths(repo: &Repository) -> Result<std::collections::BTreeSet<String>, Error> {
     let mut options = StatusOptions::new();
     options.include_untracked(true).recurse_untracked_dirs(true);
     let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(OPERATION, error))?;
-    Ok(statuses.is_empty())
+    let mut paths = std::collections::BTreeSet::new();
+    for entry in statuses.iter() {
+        paths.insert(utf8_path(entry.path_bytes())?);
+        for delta in [entry.head_to_index(), entry.index_to_workdir()].into_iter().flatten() {
+            for file in [delta.old_file(), delta.new_file()] {
+                if let Some(path) = file.path() {
+                    paths.insert(utf8_path(path.as_os_str().as_encoded_bytes())?);
+                }
+            }
+        }
+    }
+    Ok(paths)
+}
+
+fn incoming_merge_paths(
+    repo: &Repository,
+    source: Oid,
+    target: Oid,
+) -> Result<std::collections::BTreeSet<String>, Error> {
+    let base_tree = match repo.merge_base(source, target) {
+        Ok(base) => Some(
+            repo.find_commit(base)
+                .and_then(|commit| commit.tree())
+                .map_err(|error| git_err(OPERATION, error))?,
+        ),
+        Err(error) if error.code() == ErrorCode::NotFound => None,
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    let source_tree = repo
+        .find_commit(source)
+        .and_then(|commit| commit.tree())
+        .map_err(|error| git_err(OPERATION, error))?;
+    let diff = repo
+        .diff_tree_to_tree(base_tree.as_ref(), Some(&source_tree), None)
+        .map_err(|error| git_err(OPERATION, error))?;
+    let mut paths = std::collections::BTreeSet::new();
+    for delta in diff.deltas() {
+        for file in [delta.old_file(), delta.new_file()] {
+            if let Some(path) = file.path() {
+                paths.insert(utf8_path(path.as_os_str().as_encoded_bytes())?);
+            }
+        }
+    }
+    Ok(paths)
+}
+
+fn blocking_dirty_paths(
+    path: &str,
+    scope: DirtyScope,
+) -> Result<Option<(Vec<String>, usize)>, Error> {
+    let repo = open_repository(path)?;
+    if repo.state() != RepositoryState::Clean {
+        return Ok(Some((Vec::new(), 0)));
+    }
+    let dirty = dirty_status_paths(&repo)?;
+    if dirty.is_empty() {
+        return Ok(None);
+    }
+    let blocking: Vec<String> = match scope {
+        DirtyScope::Any => dirty.into_iter().collect(),
+        DirtyScope::OverlappingMerge { source, target } => {
+            let incoming = incoming_merge_paths(&repo, source, target)?;
+            dirty
+                .into_iter()
+                .filter(|dirty_path| {
+                    incoming.iter().any(|incoming_path| paths_overlap(dirty_path, incoming_path))
+                })
+                .collect()
+        }
+    };
+    if blocking.is_empty() {
+        return Ok(None);
+    }
+    let omitted = blocking.len().saturating_sub(MAX_REPORTED_DIRTY_PATHS);
+    Ok(Some((blocking.into_iter().take(MAX_REPORTED_DIRTY_PATHS).collect(), omitted)))
+}
+
+fn staged_paths(repo: &Repository) -> Result<(Vec<String>, usize), Error> {
+    let mut options = StatusOptions::new();
+    options.include_untracked(false);
+    let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(OPERATION, error))?;
+    let mut paths = std::collections::BTreeSet::new();
+    for entry in statuses.iter() {
+        if entry.head_to_index().is_some() {
+            paths.insert(utf8_path(entry.path_bytes())?);
+        }
+    }
+    let omitted = paths.len().saturating_sub(MAX_REPORTED_DIRTY_PATHS);
+    Ok((paths.into_iter().take(MAX_REPORTED_DIRTY_PATHS).collect(), omitted))
 }
 
 fn current_path(repo: &Repository) -> Result<&Path, Error> {
@@ -342,10 +445,12 @@ fn candidate(
                 branch_ref: target_ref.to_owned(),
                 path: path.to_owned(),
             })
-        } else if !clean_worktree(path)? {
-            Some(BranchIntegrationBlockReason::DirtyTarget { path: path.to_owned() })
         } else {
-            None
+            blocking_dirty_paths(
+                path,
+                DirtyScope::OverlappingMerge { source: source_oid, target: target_oid },
+            )?
+            .map(|(paths, omitted)| BranchIntegrationBlockReason::DirtyTarget { paths, omitted })
         }
     } else {
         None
@@ -385,10 +490,8 @@ fn source_worktree_reason(
             path: path.to_owned(),
         }));
     }
-    if !clean_worktree(path)? {
-        return Ok(Some(BranchIntegrationBlockReason::DirtySource { path: path.to_owned() }));
-    }
-    Ok(None)
+    Ok(blocking_dirty_paths(path, DirtyScope::Any)?
+        .map(|(paths, omitted)| BranchIntegrationBlockReason::DirtySource { paths, omitted }))
 }
 
 pub fn preview_branch_integration(
@@ -506,7 +609,12 @@ fn require_candidate(
                     path: path.to_owned(),
                 }));
             }
-            return Err(refusal(BranchIntegrationRejection::DirtyTarget { path: path.to_owned() }));
+            return match candidate.blocked_reason {
+                Some(BranchIntegrationBlockReason::DirtyTarget { paths, omitted }) => {
+                    Err(refusal(BranchIntegrationRejection::DirtyTarget { paths, omitted }))
+                }
+                _ => Err(Error::Validation { reason: INVALID_CANDIDATE_STATE.to_owned() }),
+            };
         }
         return Err(Error::Validation { reason: INVALID_CANDIDATE_STATE.to_owned() });
     }
@@ -522,8 +630,8 @@ fn require_candidate(
                 BranchIntegrationBlockReason::CheckedOutElsewhere { branch_ref, path } => {
                     BranchIntegrationRejection::CheckedOutElsewhere { branch_ref, path }
                 }
-                BranchIntegrationBlockReason::DirtySource { path } => {
-                    BranchIntegrationRejection::DirtySource { path }
+                BranchIntegrationBlockReason::DirtySource { paths, omitted } => {
+                    BranchIntegrationRejection::DirtySource { paths, omitted }
                 }
                 _ => return Err(Error::Validation { reason: INVALID_SOURCE_STATE.to_owned() }),
             }));
@@ -915,7 +1023,15 @@ fn merge(
         let target_path =
             checked_out_path(&list_worktrees(repo_path)?, &request.target_ref)?.map(str::to_owned);
         let (worktree, path, name) = if let Some(path) = target_path {
-            (open_repository(&path)?, PathBuf::from(path), None)
+            let checked_out = open_repository(&path)?;
+            let (staged, omitted) = staged_paths(&checked_out)?;
+            if !staged.is_empty() {
+                return Err(refusal(BranchIntegrationRejection::DirtyTarget {
+                    paths: staged,
+                    omitted,
+                }));
+            }
+            (checked_out, PathBuf::from(path), None)
         } else {
             let (worktree, path, name) = temporary_worktree(repo, &request.target_ref)?;
             (worktree, path, Some(name))
@@ -1346,8 +1462,8 @@ fn require_undo_branch_integration(
                 path: path.to_owned(),
             }));
         }
-        if !clean_worktree(path)? {
-            return Err(refusal(BranchIntegrationRejection::DirtyTarget { path: path.to_owned() }));
+        if let Some((paths, omitted)) = blocking_dirty_paths(path, DirtyScope::Any)? {
+            return Err(refusal(BranchIntegrationRejection::DirtyTarget { paths, omitted }));
         }
     }
     Ok((current, previous))

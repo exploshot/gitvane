@@ -1,5 +1,11 @@
 import { pluralize } from '@/utils/pluralize'
 
+export const REPOSITORY_UNAVAILABLE_COPY: Readonly<Record<string, string>> = {
+  repository_not_in_session: 'Access to this repository has not been granted in this session. Reopen it to continue.',
+  repository_path_unavailable: 'The repository folder is missing or cannot be read. Reopen it, locate it, or remove it from recents.',
+  repository_not_found: 'This folder is no longer a Git repository. Locate the repository or remove it from recents.',
+}
+
 export const REPOSITORY_COPY = {
   pickerFailed: 'Could not open the directory chooser.',
   invalidSelection: 'The directory chooser returned an invalid selection.',
@@ -10,6 +16,7 @@ export const REPOSITORY_COPY = {
   sessionGrantAction: 'Reopen repository',
   unavailableHeading: 'Repository unavailable',
   unavailableDetail: 'The repository was moved, deleted, or can no longer be opened.',
+  reopenRepository: 'Reopen repository',
   locateRepository: 'Locate repository',
   removeUnavailable: 'Remove from recents',
   removeUnavailableFailed: 'Could not remove this repository from recents.',
@@ -65,9 +72,9 @@ export const SHELL_COPY = {
   brand: 'GitVane',
   navigation: 'Main navigation',
   home: 'Home',
-  repository: 'Repo',
-  pullRequests: 'PRs',
-  review: 'PRs',
+  repository: 'Repository',
+  pullRequests: 'Pull requests',
+  review: 'Pull requests',
   agents: 'Agents',
   search: 'Search repos, branches, PRs…',
   shortcut: '⌘K',

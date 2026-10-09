@@ -10,7 +10,7 @@ use shared_types::agent_runtime::{
     WorktreeDisposition,
 };
 use shared_types::agent_tooling::{
-    ToolApprovalScope, ToolCallRecord, ToolDecision, ToolDecisionSource,
+    ToolApprovalScope, ToolCallRecord, ToolCallRecordInput, ToolDecision, ToolDecisionSource,
 };
 use std::process::Command;
 use std::sync::Arc;
@@ -156,17 +156,17 @@ async fn tool_calls_return_typed_denial_audit_for_admitted_run() {
         })
         .await
         .unwrap();
-    let record = ToolCallRecord::new(
+    let record = ToolCallRecord::new(ToolCallRecordInput {
         run_id,
-        AUDIT_FENCE,
-        AUDIT_SEQUENCE,
-        AUDIT_SERVER.to_owned(),
-        AUDIT_TOOL.to_owned(),
-        ToolDecision::Denied { source: ToolDecisionSource::UserApproval },
-        DIGEST.to_owned(),
-        None,
-        AUDIT_ELAPSED_MS,
-    )
+        fence: AUDIT_FENCE,
+        sequence: AUDIT_SEQUENCE,
+        server: AUDIT_SERVER.to_owned(),
+        tool: AUDIT_TOOL.to_owned(),
+        decision: ToolDecision::Denied { source: ToolDecisionSource::UserApproval },
+        argument_sha256: DIGEST.to_owned(),
+        result_sha256: None,
+        elapsed_ms: AUDIT_ELAPSED_MS,
+    })
     .unwrap();
     store::append_tool_call(store.as_ref(), &record).await.unwrap();
     let output = run_with_service(

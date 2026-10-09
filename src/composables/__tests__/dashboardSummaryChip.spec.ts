@@ -24,6 +24,11 @@ describe('pullRequestChip', () => {
       .toEqual({ value: DASHBOARD_SUMMARY_COPY.unknown, detail: DASHBOARD_SUMMARY_COPY.partialCache })
     expect(pullRequestChip({ loaded: 0, available: 0, truncated: false, incomplete: false }).value).toBe('0')
   })
+
+  it('marks a nonzero PR count as a lower bound when an account is unavailable', () => {
+    expect(pullRequestChip({ loaded: 4, available: 4, truncated: false, incomplete: true }))
+      .toEqual({ value: '4+', detail: DASHBOARD_SUMMARY_COPY.partialCache })
+  })
 })
 
 describe('attentionChip', () => {

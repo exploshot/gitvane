@@ -19,6 +19,7 @@ import {
   trackerFailureDetail,
 } from '@/composables/issueErrors'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
+import { ISSUE_OPEN_IN_PROVIDER_SHORTCUT, ISSUE_START_WORK_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_ROW_HEIGHT_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
@@ -800,8 +801,8 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
     }
   } else if (event.key === 'Enter') { event.preventDefault(); selectEntry(entry) }
   else if (event.key === 'Escape') { selectedKey.value = null; menuKey.value = null }
-  else if (event.key.toLowerCase() === 's') { event.preventDefault(); startEntry(entry) }
-  else if (event.key.toLowerCase() === 'o') { event.preventDefault(); openEntry(entry) }
+  else if (matchesKeyboardShortcut(event, ISSUE_START_WORK_SHORTCUT)) { event.preventDefault(); startEntry(entry) }
+  else if (matchesKeyboardShortcut(event, ISSUE_OPEN_IN_PROVIDER_SHORTCUT)) { event.preventDefault(); openEntry(entry) }
 }
 </script>
 

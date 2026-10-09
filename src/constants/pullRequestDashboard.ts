@@ -86,6 +86,8 @@ export const PR_DASHBOARD_COPY = {
   offline: 'Pull request data is offline.',
   offlineDetail: 'This repository has not completed a sync yet. Sync when a connection is available.',
   syncError: 'The last sync failed.',
+  syncErrorFor: (repository: string) => `The last sync of ${repository} failed.`,
+  retrySync: 'Retry sync',
   syncAuthenticationError: 'Sign in again to sync pull requests.',
   syncValidationError: 'The pull request sync could not be completed.',
   syncErrorDetail: 'Retry the sync or check the connected account.',

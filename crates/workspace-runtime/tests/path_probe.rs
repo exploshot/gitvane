@@ -30,3 +30,23 @@ fn canonical_path_resolves_segments_and_missing_path_reports_error() {
     .expect_err("missing path must fail");
     assert_eq!(error.code(), "repo");
 }
+
+#[test]
+fn picked_plain_directory_is_canonical_without_repository_admission() {
+    let directory = tempfile::tempdir().expect("clone parent");
+    let requested = directory.path().join(".");
+    let canonical = workspace_runtime::path_probe::canonicalize_picked_directory(&requested)
+        .expect("plain directory is selectable");
+    assert_eq!(
+        canonical,
+        directory.path().canonicalize().expect("canonical parent").to_str().expect("UTF-8 parent")
+    );
+}
+
+#[test]
+fn picked_file_is_refused_as_clone_parent() {
+    let file = tempfile::NamedTempFile::new().expect("selected file");
+    let error = workspace_runtime::path_probe::canonicalize_picked_directory(file.path())
+        .expect_err("clone parent must be a directory");
+    assert_eq!(error.code(), "validation");
+}

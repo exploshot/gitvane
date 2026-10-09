@@ -15,7 +15,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { CommitDraftInput, TabId } from '@/stores/workspace'
 
 interface CommitDraftOwner { key: TabId, path: string }
-const TICKET_PREFIX = /^(?:\[[A-Z0-9]{2,12}-[0-9]+\]|[A-Z0-9]{2,12}-[0-9]+)[ \t]+/
+const TICKET_PREFIX = /^(?:\[[A-Z0-9]{2,12}-[0-9]+\]|\([A-Z0-9]{2,12}-[0-9]+\)|[A-Z0-9]{2,12}-[0-9]+):?[ \t]+/
 const CONVENTIONAL_PREFIX = /^[a-z]+(?:\([A-Za-z0-9_./-]+\))?!?: /
 
 function ticketPrefix(subject: string): string {

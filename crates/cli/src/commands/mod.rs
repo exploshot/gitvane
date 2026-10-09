@@ -567,6 +567,9 @@ pub(crate) async fn run_with_placement(
     }
     let target = match Target::open_leased(global, lease).await {
         Ok(target) => target,
+        Err(error) if matches!(&command, Command::Insights { .. }) => {
+            return insights::unavailable_open(&error, global);
+        }
         Err(error) if agent_run && error.class() == shared_errors::ErrorClass::Transport => {
             return Err(agent::host_unavailable());
         }

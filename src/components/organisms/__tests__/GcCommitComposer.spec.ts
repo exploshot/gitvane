@@ -114,6 +114,35 @@ describe('GcCommitComposer', () => {
     expect(value(wrapper, 'summary')).toBe('[NGG-123] feat(editor): Fix editor')
   })
 
+  it('preserves a colon-delimited ticket prefix when applying a suggestion', async () => {
+    commands.getMessageInsights.mockResolvedValue({ status: 'ok', data: {
+      availability: 'available', unavailableReason: null, historyComplete: true, sampledCommits: 4, conventionalPercent: 100,
+      conventional: true, scopes: ['editor'], ticketKeys: ['NGG'], ticketPosition: 'prefix',
+      subjectLengths: [20, 25, 30, 35], subjectLimit: 50,
+      suggestedType: 'feat', suggestedScope: 'editor', warnings: [],
+    } })
+    const { wrapper } = composer()
+    await wrapper.get(field('summary')).setValue('[NGG-123]: Fix editor')
+    await vi.waitFor(() => expect(wrapper.find(field('suggestion')).exists()).toBe(true))
+    await wrapper.get(field('suggestion')).find('button').trigger('click')
+    expect(value(wrapper, 'summary')).toBe('[NGG-123]: feat(editor): Fix editor')
+  })
+
+  it('does not suggest a second conventional prefix after a colon-delimited ticket', async () => {
+    commands.getMessageInsights.mockResolvedValue({ status: 'ok', data: {
+      availability: 'available', unavailableReason: null, historyComplete: true, sampledCommits: 4, conventionalPercent: 100,
+      conventional: true, scopes: ['editor'], ticketKeys: ['NGG'], ticketPosition: 'prefix',
+      subjectLengths: [20, 25, 30, 35], subjectLimit: 50,
+      suggestedType: 'feat', suggestedScope: 'editor', warnings: [],
+    } })
+    const { wrapper } = composer()
+    await wrapper.get(field('summary')).setValue('[NGG-123]: fix(editor): Keep draft')
+    await vi.waitFor(() => expect(commands.getMessageInsights).toHaveBeenCalledWith(REPO, '[NGG-123]: fix(editor): Keep draft'))
+    await flushPromises()
+    expect(wrapper.find(field('suggestion')).exists()).toBe(false)
+    expect(value(wrapper, 'summary')).toBe('[NGG-123]: fix(editor): Keep draft')
+  })
+
   it('does not offer a suggestion over an existing conventional prefix', async () => {
     commands.getMessageInsights.mockResolvedValue({ status: 'ok', data: {
       availability: 'available', unavailableReason: null, historyComplete: true, sampledCommits: 4, conventionalPercent: 100,

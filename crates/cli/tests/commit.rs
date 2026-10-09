@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{AUTHOR, EMAIL, gv_in, json_in, repository};
+use common::{AUTHOR, EMAIL, gv, gv_in, json_in, repository};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
@@ -62,6 +62,40 @@ fn insights_messages_json_reports_repository_sample() {
     assert_eq!(reply["result"]["sampledCommits"], 1);
     assert_eq!(reply["result"]["conventionalPercent"], 0);
     assert_eq!(reply["result"]["availability"], "available");
+}
+
+#[test]
+fn insights_messages_missing_repository_returns_typed_unavailable() {
+    let temp = tempfile::tempdir().unwrap();
+    let missing = temp.path().join("deleted");
+    let (exit, reply) = json_in(&missing, ["insights", "messages"]);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["command"], "insights.messages");
+    assert_eq!(reply["result"]["availability"], "unavailable");
+    assert_eq!(reply["result"]["unavailableReason"], "repository");
+    assert_eq!(reply["result"]["sampledCommits"], 0);
+    assert_eq!(reply["result"]["historyComplete"], false);
+}
+
+#[test]
+fn insights_messages_missing_remote_session_returns_typed_unavailable() {
+    let temp = tempfile::tempdir().unwrap();
+    let missing = temp.path().join("deleted-session");
+    let output = gv([
+        OsStr::new("insights"),
+        OsStr::new("messages"),
+        OsStr::new("--remote"),
+        missing.as_os_str(),
+        OsStr::new("--grant"),
+        OsStr::new("main"),
+        OsStr::new("--json"),
+    ]);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["command"], "insights.messages");
+    assert_eq!(reply["result"]["availability"], "unavailable");
+    assert_eq!(reply["result"]["unavailableReason"], "remoteSession");
 }
 
 #[test]

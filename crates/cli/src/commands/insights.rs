@@ -1,3 +1,4 @@
+use crate::GlobalArgs;
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use clap::Subcommand;
@@ -20,23 +21,35 @@ pub enum InsightsCommand {
 
 pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Failure> {
     match command {
-        InsightsCommand::Messages => {
-            let report = read(target, None).await?;
-            let text = if report.availability == MessageAvailability::Unavailable {
-                UNAVAILABLE_TEXT.to_owned()
-            } else {
-                format!(
-                    "Sampled {} commits; {}% conventional; subject limit {:?}; type {:?}; scope {:?}\n",
-                    report.sampled_commits,
-                    report.conventional_percent,
-                    report.subject_limit,
-                    report.suggested_type,
-                    report.suggested_scope,
-                )
-            };
-            Output::new(COMMAND, &report, text)
-        }
+        InsightsCommand::Messages => render(read(target, None).await?),
     }
+}
+
+pub fn unavailable_open(error: &Failure, global: &GlobalArgs) -> Result<Output, Failure> {
+    let report = if error.class() == ErrorClass::InvalidInput && global.repo.is_some() {
+        MessageInsights::unavailable(MessageUnavailableReason::Repository)
+    } else if error.class() == ErrorClass::InvalidInput && global.remote.is_some() {
+        MessageInsights::unavailable(MessageUnavailableReason::RemoteSession)
+    } else {
+        unavailable_message_insights(error)
+    };
+    render(report)
+}
+
+fn render(report: MessageInsights) -> Result<Output, Failure> {
+    let text = if report.availability == MessageAvailability::Unavailable {
+        UNAVAILABLE_TEXT.to_owned()
+    } else {
+        format!(
+            "Sampled {} commits; {}% conventional; subject limit {:?}; type {:?}; scope {:?}\n",
+            report.sampled_commits,
+            report.conventional_percent,
+            report.subject_limit,
+            report.suggested_type,
+            report.suggested_scope,
+        )
+    };
+    Output::new(COMMAND, &report, text)
 }
 
 pub async fn read(target: &Target, message: Option<String>) -> Result<MessageInsights, Failure> {

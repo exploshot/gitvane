@@ -1,11 +1,13 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use shared_errors::{Error, FlowRejection, Result};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage};
+use tokio::sync::watch;
 
 use crate::flow_execution::{self, FlowNodeRunner, FlowProgress};
 use crate::flows;
@@ -26,24 +28,113 @@ pub struct FlowService {
     runner: Arc<dyn FlowNodeRunner>,
 }
 
+struct Driver {
+    cancellation: watch::Sender<bool>,
+    finished: watch::Sender<Option<bool>>,
+    publication: Arc<tokio::sync::Mutex<()>>,
+}
+
+struct DriverGuard {
+    driver: Arc<Driver>,
+    lock: Option<store::FlowExecutionDriverLock>,
+    acknowledged: bool,
+}
+
+impl DriverGuard {
+    fn acknowledge(&mut self, result: &Result<()>) {
+        self.acknowledged = result.is_ok()
+            || matches!(result, Err(Error::Flow { reason: FlowRejection::ExecutionChanged }));
+    }
+}
+
+impl Drop for DriverGuard {
+    fn drop(&mut self) {
+        self.lock.take();
+        self.driver.finished.send_replace(Some(self.acknowledged));
+    }
+}
+
+fn drivers() -> &'static Mutex<HashMap<String, Weak<Driver>>> {
+    static DRIVERS: OnceLock<Mutex<HashMap<String, Weak<Driver>>>> = OnceLock::new();
+    DRIVERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn register_driver(id: &str, lock: store::FlowExecutionDriverLock) -> Result<DriverGuard> {
+    let mut entries =
+        drivers().lock().map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
+    entries.retain(|_, driver| driver.strong_count() > 0);
+    if entries.get(id).and_then(Weak::upgrade).is_some() {
+        return Err(rejected(FlowRejection::ExecutionUnavailable));
+    }
+    let (cancellation, _) = watch::channel(false);
+    let (finished, _) = watch::channel(None);
+    let driver = Arc::new(Driver {
+        cancellation,
+        finished,
+        publication: Arc::new(tokio::sync::Mutex::new(())),
+    });
+    entries.insert(id.to_owned(), Arc::downgrade(&driver));
+    Ok(DriverGuard { driver, lock: Some(lock), acknowledged: false })
+}
+
+fn active_driver(id: &str) -> Result<Option<Arc<Driver>>> {
+    let entries = drivers().lock().map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
+    Ok(entries.get(id).and_then(Weak::upgrade))
+}
+
 struct StoreProgress {
     store: Arc<store::SqlStore>,
     revision: tokio::sync::Mutex<u64>,
+    cancellation: watch::Receiver<bool>,
+    publication: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl StoreProgress {
-    fn new(store: Arc<store::SqlStore>, revision: u64) -> Self {
-        Self { store, revision: tokio::sync::Mutex::new(revision) }
+    fn new(store: Arc<store::SqlStore>, revision: u64, driver: &DriverGuard) -> Self {
+        Self {
+            store,
+            revision: tokio::sync::Mutex::new(revision),
+            cancellation: driver.driver.cancellation.subscribe(),
+            publication: Arc::clone(&driver.driver.publication),
+        }
     }
 }
 
 impl FlowProgress for StoreProgress {
+    fn cancel_requested(&self) -> bool {
+        *self.cancellation.borrow()
+    }
+
+    fn ensure_active(&self) -> Result<()> {
+        if *self.cancellation.borrow() {
+            return Err(rejected(FlowRejection::ExecutionChanged));
+        }
+        Ok(())
+    }
+
+    fn cancelled<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            let mut cancellation = self.cancellation.clone();
+            loop {
+                let requested = *cancellation.borrow_and_update();
+                if requested {
+                    break;
+                }
+                if cancellation.changed().await.is_err() {
+                    break;
+                }
+            }
+        })
+    }
+
     fn persist<'a>(
         &'a self,
         execution: &'a FlowExecution,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move {
             let mut revision = self.revision.lock().await;
+            let _publication = self.publication.lock().await;
+            self.ensure_active()?;
             self.store.update_flow_execution(execution.clone(), *revision).await?;
             *revision = execution.revision;
             Ok(())
@@ -73,21 +164,24 @@ impl FlowService {
             .find(|entry| entry.number == version)
             .ok_or_else(|| rejected(FlowRejection::VersionNotFound))?;
         let id = AgentRunId::generate()?.to_hex();
-        let _driver = self
+        let lock = self
             .store
             .try_lock_flow_execution_driver(&id)?
             .ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
+        let mut driver = register_driver(&id, lock)?;
         let mut execution =
             flow_execution::start(id, version, pinned.definition, package, now_ms()?)?;
         self.store.create_flow_execution(execution.clone()).await?;
-        let progress = StoreProgress::new(Arc::clone(&self.store), execution.revision);
-        flow_execution::drive_with_progress(
+        let progress = StoreProgress::new(Arc::clone(&self.store), execution.revision, &driver);
+        let driven = flow_execution::drive_with_progress(
             self.runner.as_ref(),
             &progress,
             &mut execution,
             now_ms()?,
         )
-        .await?;
+        .await;
+        driver.acknowledge(&driven);
+        driven?;
         Ok(execution)
     }
 
@@ -131,38 +225,44 @@ impl FlowService {
         ) {
             return self.resume(id, expected_revision).await;
         }
-        let _driver = self
+        let lock = self
             .store
             .try_lock_flow_execution_driver(&id)?
             .ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
+        let mut driver = register_driver(&id, lock)?;
         let (mut execution, claimed_revision) = self.claim(id, expected_revision).await?;
         execution.revision = claimed_revision;
-        let progress = StoreProgress::new(Arc::clone(&self.store), claimed_revision);
-        flow_execution::approve_with_progress(
+        let progress = StoreProgress::new(Arc::clone(&self.store), claimed_revision, &driver);
+        let driven = flow_execution::approve_with_progress(
             self.runner.as_ref(),
             &progress,
             &mut execution,
             now_ms()?,
         )
-        .await?;
+        .await;
+        driver.acknowledge(&driven);
+        driven?;
         Ok(execution)
     }
 
     pub async fn reject(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
-        let _driver = self
+        let lock = self
             .store
             .try_lock_flow_execution_driver(&id)?
             .ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
+        let mut driver = register_driver(&id, lock)?;
         let (mut execution, claimed_revision) = self.claim(id, expected_revision).await?;
         execution.revision = claimed_revision;
-        let progress = StoreProgress::new(Arc::clone(&self.store), claimed_revision);
-        flow_execution::reject_with_progress(
+        let progress = StoreProgress::new(Arc::clone(&self.store), claimed_revision, &driver);
+        let driven = flow_execution::reject_with_progress(
             self.runner.as_ref(),
             &progress,
             &mut execution,
             now_ms()?,
         )
-        .await?;
+        .await;
+        driver.acknowledge(&driven);
+        driven?;
         Ok(execution)
     }
 
@@ -171,27 +271,74 @@ impl FlowService {
         if execution.revision != expected_revision {
             return Err(rejected(FlowRejection::ExecutionChanged));
         }
+        if matches!(
+            execution.state,
+            FlowExecutionState::Completed
+                | FlowExecutionState::Rejected
+                | FlowExecutionState::Stopped
+        ) {
+            return Err(rejected(FlowRejection::Checkpoint));
+        }
+        let acknowledged = if let Some(driver) = active_driver(&execution.id)? {
+            let mut finished = driver.finished.subscribe();
+            {
+                let _publication = driver.publication.lock().await;
+                driver.cancellation.send_replace(true);
+            }
+            let acknowledged = loop {
+                let outcome = *finished.borrow_and_update();
+                if let Some(acknowledged) = outcome {
+                    break acknowledged;
+                }
+                finished
+                    .changed()
+                    .await
+                    .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
+            };
+            execution = self.store.get_flow_execution(execution.id.clone()).await?;
+            acknowledged
+        } else {
+            true
+        };
+        let _lock = self
+            .store
+            .try_lock_flow_execution_driver(&execution.id)?
+            .ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
+        let current_revision = execution.revision;
+        if !acknowledged || self.runner.cleanup_stopped(&execution).await.is_err() {
+            if execution.state == FlowExecutionState::Unavailable {
+                return Ok(execution);
+            }
+            flow_execution::unavailable(&mut execution, now_ms()?)?;
+            return self.store.update_flow_execution(execution, current_revision).await;
+        }
+        if execution.state == FlowExecutionState::Unavailable {
+            return Ok(execution);
+        }
         flow_execution::stop(&mut execution, now_ms()?)?;
-        self.store.update_flow_execution(execution, expected_revision).await
+        self.store.update_flow_execution(execution, current_revision).await
     }
 
     pub async fn resume(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
-        let _driver = self
+        let lock = self
             .store
             .try_lock_flow_execution_driver(&id)?
             .ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
+        let mut driver = register_driver(&id, lock)?;
         let mut execution = self.store.get_flow_execution(id).await?;
         if execution.revision != expected_revision {
             return Err(rejected(FlowRejection::ExecutionChanged));
         }
-        let progress = StoreProgress::new(Arc::clone(&self.store), expected_revision);
-        flow_execution::resume_with_progress(
+        let progress = StoreProgress::new(Arc::clone(&self.store), expected_revision, &driver);
+        let driven = flow_execution::resume_with_progress(
             self.runner.as_ref(),
             &progress,
             &mut execution,
             now_ms()?,
         )
-        .await?;
+        .await;
+        driver.acknowledge(&driven);
+        driven?;
         Ok(execution)
     }
 }

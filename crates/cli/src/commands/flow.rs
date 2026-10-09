@@ -144,6 +144,7 @@ impl FlowNodeRunner for UnavailableRunner {
     fn integrate<'a>(
         &'a self,
         _execution: &'a FlowExecution,
+        _progress: &'a dyn FlowProgress,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
         Box::pin(async { Err(flow_error(FlowRejection::ExecutionUnavailable)) })
     }

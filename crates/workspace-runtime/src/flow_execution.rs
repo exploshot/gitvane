@@ -69,10 +69,30 @@ pub trait FlowNodeRunner: Send + Sync {
     fn integrate<'a>(
         &'a self,
         execution: &'a FlowExecution,
+        progress: &'a dyn FlowProgress,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+
+    fn cleanup_stopped<'a>(
+        &'a self,
+        _execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 pub trait FlowProgress: Send + Sync {
+    fn cancel_requested(&self) -> bool {
+        false
+    }
+
+    fn ensure_active(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn cancelled<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(std::future::pending())
+    }
+
     fn persist<'a>(
         &'a self,
         execution: &'a FlowExecution,
@@ -85,6 +105,7 @@ pub trait FlowProgress: Send + Sync {
         local_pull_request_id: String,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move {
+            self.ensure_active()?;
             record_task(execution, run_id, local_pull_request_id)?;
             self.persist(execution).await
         })
@@ -312,6 +333,7 @@ pub async fn drive_with_progress(
         return Err(rejected(FlowRejection::Checkpoint));
     }
     while execution.state == FlowExecutionState::Running {
+        progress.ensure_active()?;
         if execution
             .events
             .iter()
@@ -358,6 +380,13 @@ pub async fn drive_with_progress(
             }
             FlowNodeType::DeliveryCleanup => {
                 let result = runner.execute(&node, execution, progress).await;
+                if progress.cancel_requested() {
+                    return match result {
+                        Err(error) => Err(error),
+                        Ok(_) => progress.ensure_active(),
+                    };
+                }
+                progress.ensure_active()?;
                 if result.is_err() {
                     execution.state = FlowExecutionState::Unavailable;
                     change_node(execution, FlowNodeState::Failed, None, now_ms)?;
@@ -367,7 +396,15 @@ pub async fn drive_with_progress(
                 }
             }
             _ => {
-                let result = match runner.execute(&node, execution, progress).await {
+                let attempted = runner.execute(&node, execution, progress).await;
+                if progress.cancel_requested() {
+                    return match attempted {
+                        Err(error) => Err(error),
+                        Ok(_) => progress.ensure_active(),
+                    };
+                }
+                progress.ensure_active()?;
+                let result = match attempted {
                     Ok(result) => result,
                     Err(_) => {
                         execution.state = FlowExecutionState::Unavailable;
@@ -440,7 +477,16 @@ pub async fn approve_with_progress(
             drive_with_progress(runner, progress, execution, now_ms).await
         }
         FlowExecutionState::WaitingDelivery => {
-            if runner.integrate(execution).await.is_err() {
+            progress.ensure_active()?;
+            let integrated = runner.integrate(execution, progress).await;
+            if progress.cancel_requested() {
+                return match integrated {
+                    Err(error) => Err(error),
+                    Ok(()) => progress.ensure_active(),
+                };
+            }
+            progress.ensure_active()?;
+            if integrated.is_err() {
                 execution.state = FlowExecutionState::Unavailable;
                 change_node(execution, FlowNodeState::Failed, None, now_ms)?;
                 progress.persist(execution).await?;
@@ -500,6 +546,20 @@ pub fn stop(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
     change_node(execution, FlowNodeState::Failed, None, now_ms)
 }
 
+pub fn unavailable(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
+    if execution.state == FlowExecutionState::Unavailable {
+        return Ok(());
+    }
+    if matches!(
+        execution.state,
+        FlowExecutionState::Completed | FlowExecutionState::Rejected | FlowExecutionState::Stopped
+    ) {
+        return Err(rejected(FlowRejection::Checkpoint));
+    }
+    execution.state = FlowExecutionState::Unavailable;
+    change_node(execution, FlowNodeState::Failed, None, now_ms)
+}
+
 pub fn interrupt(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
     if execution.state != FlowExecutionState::Running {
         return Err(rejected(FlowRejection::Checkpoint));
@@ -551,7 +611,16 @@ pub async fn resume_with_progress(
     execution.updated_at_ms = now_ms;
     progress.persist(execution).await?;
     if approved_delivery {
-        if runner.integrate(execution).await.is_err() {
+        progress.ensure_active()?;
+        let integrated = runner.integrate(execution, progress).await;
+        if progress.cancel_requested() {
+            return match integrated {
+                Err(error) => Err(error),
+                Ok(()) => progress.ensure_active(),
+            };
+        }
+        progress.ensure_active()?;
+        if integrated.is_err() {
             execution.state = FlowExecutionState::Unavailable;
             change_node(execution, FlowNodeState::Failed, None, now_ms)?;
             progress.persist(execution).await?;

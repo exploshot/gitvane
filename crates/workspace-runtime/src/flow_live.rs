@@ -57,8 +57,44 @@ impl LiveFlowRunner {
         Self { runs, store, guest }
     }
 
-    async fn wait_for_author(&self, run_id: AgentRunId) -> Result<()> {
-        tokio::time::timeout(RUN_WAIT, async {
+    async fn cancel_author(&self, run_id: AgentRunId) -> Result<()> {
+        let run = self.runs.get(run_id).await?;
+        match (run.state, run.disposition) {
+            (RunState::Completed, WorktreeDisposition::CleanRemovable) => {
+                self.runs.remove_completed_author_worktree(run_id).await?;
+            }
+            (RunState::Completed, WorktreeDisposition::Removed)
+            | (RunState::Cancelled, WorktreeDisposition::Removed) => {}
+            (RunState::Completed, _) => return Err(unavailable()),
+            _ => {
+                let cancelled = self.runs.cancel(run_id, run.revision).await?;
+                if cancelled.state != RunState::Cancelled
+                    || !matches!(
+                        cancelled.disposition,
+                        WorktreeDisposition::None | WorktreeDisposition::Removed
+                    )
+                {
+                    return Err(unavailable());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn ensure_author_active(
+        &self,
+        run_id: AgentRunId,
+        progress: &dyn FlowProgress,
+    ) -> Result<()> {
+        if let Err(error) = progress.ensure_active() {
+            self.cancel_author(run_id).await?;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    async fn wait_for_author(&self, run_id: AgentRunId, progress: &dyn FlowProgress) -> Result<()> {
+        let waiting = tokio::time::timeout(RUN_WAIT, async {
             loop {
                 let run = self.runs.get(run_id).await?;
                 match run.state {
@@ -69,9 +105,14 @@ impl LiveFlowRunner {
                     _ => tokio::time::sleep(RUN_POLL).await,
                 }
             }
-        })
-        .await
-        .map_err(|_| unavailable())?
+        });
+        tokio::select! {
+            result = waiting => result.map_err(|_| unavailable())?,
+            () = progress.cancelled() => {
+                self.cancel_author(run_id).await?;
+                Err(Error::Flow { reason: FlowRejection::ExecutionChanged })
+            }
+        }
     }
 
     fn run_request(
@@ -99,7 +140,11 @@ impl LiveFlowRunner {
         )
     }
 
-    async fn plan(&self, execution: &FlowExecution) -> Result<FlowNodeResult> {
+    async fn plan(
+        &self,
+        execution: &FlowExecution,
+        progress: &dyn FlowProgress,
+    ) -> Result<FlowNodeResult> {
         let mut result = FlowNodeResult::new("completed");
         if let Some(plan) = &execution.package.plan {
             result.plan = Some(plan.clone());
@@ -113,8 +158,10 @@ impl LiveFlowRunner {
             DEFAULT_PROVIDER,
         )?;
         let run_id = request.run_id;
+        progress.ensure_active()?;
         let output =
             LocalReviewer::review(self.runs.as_ref(), request).await?.ok_or_else(unavailable)?;
+        progress.ensure_active()?;
         let plan = output
             .lines()
             .map(|line| line.trim().trim_start_matches(['-', '*']).trim().to_owned())
@@ -227,6 +274,7 @@ impl LiveFlowRunner {
             .cloned();
         let result = FlowNodeResult::new("completed");
         for index in completed..execution.plan.len() {
+            progress.ensure_active()?;
             let task = execution.plan.get(index).ok_or_else(unavailable)?;
             let prior = previous.get(index);
             let task_ref = match prior {
@@ -250,8 +298,11 @@ impl LiveFlowRunner {
                 self.run_request(execution, RunKind::Author, task_ref, prompt, provider)?;
             let run_id = request.run_id;
             self.runs.submit_external(request).await?;
-            self.wait_for_author(run_id).await?;
+            let waited = self.wait_for_author(run_id, progress).await;
+            self.ensure_author_active(run_id, progress).await?;
+            waited?;
             let artifact = self.runs.get_author_artifact(run_id).await?;
+            self.ensure_author_active(run_id, progress).await?;
             let local_pull_request_id = match artifact {
                 RuntimeAuthorArtifact::New { id, title, base_oid, head_oid } => {
                     let request = git_engine::CreateLocalPullRequestRequest {
@@ -290,15 +341,24 @@ impl LiveFlowRunner {
                 }
                 RuntimeAuthorArtifact::Unavailable { .. } => return Err(unavailable()),
             };
-            progress.record_task(execution, run_id.to_hex(), local_pull_request_id).await?;
+            self.ensure_author_active(run_id, progress).await?;
+            let recorded =
+                progress.record_task(execution, run_id.to_hex(), local_pull_request_id).await;
+            self.ensure_author_active(run_id, progress).await?;
+            recorded?;
         }
         Ok(result)
     }
 
-    async fn review(&self, execution: &FlowExecution) -> Result<FlowNodeResult> {
+    async fn review(
+        &self,
+        execution: &FlowExecution,
+        progress: &dyn FlowProgress,
+    ) -> Result<FlowNodeResult> {
         let mut result = FlowNodeResult::new(REVIEW_VERDICT_ACCEPTED);
         let mut feedback = Vec::new();
         for pull_request in self.pull_requests(execution).await? {
+            progress.ensure_active()?;
             let request = StartLocalAgentReviewRequest {
                 repository_path: execution.package.repository_path.clone(),
                 local_pull_request_id: LocalPullRequestId::new(pull_request.id.as_str()),
@@ -320,12 +380,17 @@ impl LiveFlowRunner {
         Ok(result)
     }
 
-    async fn gate(&self, execution: &FlowExecution) -> Result<FlowNodeResult> {
+    async fn gate(
+        &self,
+        execution: &FlowExecution,
+        progress: &dyn FlowProgress,
+    ) -> Result<FlowNodeResult> {
         let mut result = FlowNodeResult::new("passed");
         let path = Path::new(&execution.package.repository_path);
         let common = git_engine::repository_identity(&execution.package.repository_path)?;
         let mut gates = Vec::new();
         for pull_request in self.pull_requests(execution).await? {
+            progress.ensure_active()?;
             let request = RunLocalChecksRequest {
                 repository_path: execution.package.repository_path.clone(),
                 id: LocalPullRequestId::new(pull_request.id.as_str()),
@@ -356,7 +421,11 @@ impl LiveFlowRunner {
         Ok(result)
     }
 
-    async fn integrate_pull_requests(&self, execution: &FlowExecution) -> Result<()> {
+    async fn integrate_pull_requests(
+        &self,
+        execution: &FlowExecution,
+        progress: &dyn FlowProgress,
+    ) -> Result<()> {
         let path = Path::new(&execution.package.repository_path);
         let common = git_engine::repository_identity(&execution.package.repository_path)?;
         let pull_requests = self.pull_requests(execution).await?;
@@ -380,6 +449,7 @@ impl LiveFlowRunner {
             return Err(unavailable());
         }
         for pull_request in pull_requests {
+            progress.ensure_active()?;
             if pull_request.state == git_engine::LocalPullRequestState::Merged {
                 continue;
             }
@@ -392,13 +462,14 @@ impl LiveFlowRunner {
                 target_branch: execution.package.target_branch.clone(),
                 squash_message: None,
             };
-            match local_review_quality::merge_on_target(
+            match local_review_quality::merge_on_target_with_checkpoint(
                 path,
                 &common,
                 self.store.as_ref(),
                 request,
                 &target_oid,
                 git_engine::GitEnvironmentPolicy::ScrubInherited,
+                || progress.ensure_active(),
             )
             .await?
             {
@@ -407,6 +478,7 @@ impl LiveFlowRunner {
                 }
                 MergeLocalPullRequestOutcome::Refused { .. } => return Err(unavailable()),
             }
+            progress.ensure_active()?;
         }
         Ok(())
     }
@@ -436,15 +508,16 @@ impl FlowNodeRunner for LiveFlowRunner {
         progress: &'a dyn FlowProgress,
     ) -> Pin<Box<dyn Future<Output = Result<FlowNodeResult>> + Send + 'a>> {
         Box::pin(async move {
+            progress.ensure_active()?;
             match node.kind {
-                FlowNodeType::AgentsPlan => self.plan(execution).await,
+                FlowNodeType::AgentsPlan => self.plan(execution, progress).await,
                 FlowNodeType::AgentsRun => self.run_authors(node, execution, progress).await,
-                FlowNodeType::AgentsReview => self.review(execution).await,
+                FlowNodeType::AgentsReview => self.review(execution, progress).await,
                 FlowNodeType::DeliveryHarvest => {
                     self.pull_requests(execution).await?;
                     Ok(FlowNodeResult::new("completed"))
                 }
-                FlowNodeType::DeliveryIntegrate => self.gate(execution).await,
+                FlowNodeType::DeliveryIntegrate => self.gate(execution, progress).await,
                 FlowNodeType::DeliveryCleanup => self.cleanup(execution).await,
                 _ => Err(unavailable()),
             }
@@ -454,7 +527,15 @@ impl FlowNodeRunner for LiveFlowRunner {
     fn integrate<'a>(
         &'a self,
         execution: &'a FlowExecution,
+        progress: &'a dyn FlowProgress,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
-        Box::pin(async move { self.integrate_pull_requests(execution).await })
+        Box::pin(async move { self.integrate_pull_requests(execution, progress).await })
+    }
+
+    fn cleanup_stopped<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move { self.cleanup(execution).await.map(|_| ()) })
     }
 }

@@ -459,7 +459,7 @@ pub async fn merge(
     request: MergeLocalPullRequestRequest,
     environment: git_engine::GitEnvironmentPolicy,
 ) -> Result<MergeLocalPullRequestOutcome> {
-    merge_with_target(path, common, store, request, None, environment).await
+    merge_with_target(path, common, store, request, None, environment, || Ok(())).await
 }
 
 pub async fn merge_on_target(
@@ -470,7 +470,37 @@ pub async fn merge_on_target(
     expected_target_oid: &str,
     environment: git_engine::GitEnvironmentPolicy,
 ) -> Result<MergeLocalPullRequestOutcome> {
-    merge_with_target(path, common, store, request, Some(expected_target_oid), environment).await
+    merge_on_target_with_checkpoint(
+        path,
+        common,
+        store,
+        request,
+        expected_target_oid,
+        environment,
+        || Ok(()),
+    )
+    .await
+}
+
+pub async fn merge_on_target_with_checkpoint(
+    path: &Path,
+    common: &Path,
+    store: &store::SqlStore,
+    request: MergeLocalPullRequestRequest,
+    expected_target_oid: &str,
+    environment: git_engine::GitEnvironmentPolicy,
+    checkpoint: impl Fn() -> Result<()>,
+) -> Result<MergeLocalPullRequestOutcome> {
+    merge_with_target(
+        path,
+        common,
+        store,
+        request,
+        Some(expected_target_oid),
+        environment,
+        checkpoint,
+    )
+    .await
 }
 
 async fn merge_with_target(
@@ -480,6 +510,7 @@ async fn merge_with_target(
     request: MergeLocalPullRequestRequest,
     expected_target_oid: Option<&str>,
     environment: git_engine::GitEnvironmentPolicy,
+    checkpoint: impl Fn() -> Result<()>,
 ) -> Result<MergeLocalPullRequestOutcome> {
     let worktree = path_str(path)?;
     let common = path_str(common)?;
@@ -508,13 +539,15 @@ async fn merge_with_target(
             });
         }
     };
-    let outcome = crate::mutations::merge_local_pull_request_mutation_on_target(
+    checkpoint()?;
+    let outcome = crate::mutations::merge_local_pull_request_mutation_on_target_with_checkpoint(
         worktree,
         request,
         expected_target_oid,
         checks,
         unresolved,
         environment,
+        checkpoint,
     )?;
     if matches!(&outcome, MergeLocalPullRequestOutcome::Merged { .. }) {
         let projection_result = match git_engine::open_local_pull_request(worktree, &id) {

@@ -11,10 +11,12 @@ use git_engine::{
     MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, OpenLocalPullRequestOutcome,
     SetLocalReviewThreadResolutionRequest, create_local_pull_request, create_local_review_thread,
     merge_local_pull_request, merge_local_pull_request_on_target,
-    merge_local_pull_request_with_rendezvous, open_local_pull_request,
-    set_local_review_thread_resolution, unresolved_local_review_thread_count,
+    merge_local_pull_request_on_target_with_rendezvous, merge_local_pull_request_with_rendezvous,
+    open_local_pull_request, set_local_review_thread_resolution,
+    unresolved_local_review_thread_count,
 };
 use git2::{Oid, Repository, Signature, Time, WorktreeAddOptions};
+use shared_errors::{Error, FlowRejection};
 use shared_types::DiffSide;
 use tempfile::TempDir;
 
@@ -687,6 +689,30 @@ fn independent_task_pull_requests_merge_in_order_after_partial_delivery_retry() 
         let content = fixture.repository.find_blob(entry.id()).expect("delivered blob");
         assert_eq!(content.content(), expected.as_bytes());
     }
+}
+
+#[test]
+fn cancelled_on_target_merge_keeps_target_and_pull_request_open() {
+    let fixture = Fixture::linear();
+    let target = fixture.target_oid();
+    let revision = fixture.revision_oid();
+    let result = merge_local_pull_request_on_target_with_rendezvous(
+        fixture.path(),
+        &fixture.request(LocalMergeStrategy::Merge),
+        &target.to_string(),
+        &green_gate(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || Err(Error::Flow { reason: FlowRejection::ExecutionChanged }),
+    );
+    assert!(matches!(result, Err(Error::Flow { reason: FlowRejection::ExecutionChanged })));
+    assert_unchanged(&fixture, target, &revision);
+    let OpenLocalPullRequestOutcome::Found(pull_request) =
+        open_local_pull_request(fixture.path(), &fixture.id())
+            .expect("open cancelled pull request")
+    else {
+        panic!("cancelled pull request missing");
+    };
+    assert_eq!(pull_request.state, git_engine::LocalPullRequestState::Open);
 }
 
 #[test]

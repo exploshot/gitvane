@@ -133,13 +133,34 @@ pub fn merge_local_pull_request_on_target(
     gate: &LocalMergeGate,
     environment: GitEnvironmentPolicy,
 ) -> Result<MergeLocalPullRequestOutcome, Error> {
-    merge_local_pull_request_at_target(
+    merge_local_pull_request_on_target_with_rendezvous(
         repo_path,
         request,
         expected_target_oid,
         gate,
         environment,
         || Ok(()),
+    )
+}
+
+pub fn merge_local_pull_request_on_target_with_rendezvous<F>(
+    repo_path: &str,
+    request: &MergeLocalPullRequestRequest,
+    expected_target_oid: &str,
+    gate: &LocalMergeGate,
+    environment: GitEnvironmentPolicy,
+    rendezvous: F,
+) -> Result<MergeLocalPullRequestOutcome, Error>
+where
+    F: FnOnce() -> Result<(), Error>,
+{
+    merge_local_pull_request_at_target(
+        repo_path,
+        request,
+        expected_target_oid,
+        gate,
+        environment,
+        rendezvous,
     )
 }
 

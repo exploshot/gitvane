@@ -2,6 +2,7 @@ use crate::common;
 
 use clap::{Parser, error::ErrorKind};
 use common::{assert_failure, gv};
+use gitvane_cli::commands;
 use gitvane_cli::commands::insights::{self, InsightsCommand};
 use gitvane_cli::commands::worktree::WorktreeCommand;
 use gitvane_cli::{Cli, Command, GlobalArgs};
@@ -98,6 +99,34 @@ fn hotspots_shutdown_failure_does_not_report_available_files() {
 
     assert_eq!(output.result["state"], "unavailable");
     assert!(!output.text.contains("src/request.ts"));
+}
+
+#[tokio::test]
+async fn hotspots_dispatch_keeps_shutdown_failure_typed_unavailable() {
+    let fixture = common::repository();
+    let global = GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() };
+    let shutdown = shared_errors::Error::Repo {
+        operation: "remote_shutdown",
+        path: None,
+        detail: "connection reset".to_owned(),
+    };
+
+    let output = commands::run_with_close(
+        Command::Insights { command: InsightsCommand::Hotspots { since: Some(0) } },
+        &global,
+        |target| async move {
+            target.close().await.expect("fixture shutdown");
+            Err(shutdown)
+        },
+    )
+    .await
+    .expect("typed unavailable output");
+
+    assert_eq!(output.command, "insights.hotspots");
+    assert_eq!(output.result["state"], "unavailable");
+    assert!(output.result["reason"].as_str().expect("reason").contains("connection reset"));
+    assert!(!output.text.contains(common::TRACKED));
+    assert_eq!(output.exit_code(), 0);
 }
 
 #[test]

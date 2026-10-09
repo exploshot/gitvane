@@ -51,6 +51,7 @@ use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
 use shared_types::GraphCursor;
+use std::future::Future;
 use std::sync::Arc;
 use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
@@ -481,13 +482,26 @@ pub async fn stream_log_json(
 }
 
 pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
-    run_with_placement(
+    run_with_close(command, global, Target::close).await
+}
+
+pub async fn run_with_close<Close, Closed>(
+    command: Command,
+    global: &GlobalArgs,
+    close: Close,
+) -> Result<Output, Failure>
+where
+    Close: FnOnce(Target) -> Closed,
+    Closed: Future<Output = Result<(), shared_errors::Error>>,
+{
+    run_with_placement_and_close(
         command,
         global,
         git_engine::WorktreePlacement::UserChosenPath,
         None,
         false,
         false,
+        close,
     )
     .await
 }
@@ -500,6 +514,31 @@ pub(crate) async fn run_with_placement(
     mcp: bool,
     host_network_allowed: bool,
 ) -> Result<Output, Failure> {
+    run_with_placement_and_close(
+        command,
+        global,
+        placement,
+        lease,
+        mcp,
+        host_network_allowed,
+        Target::close,
+    )
+    .await
+}
+
+async fn run_with_placement_and_close<Close, Closed>(
+    command: Command,
+    global: &GlobalArgs,
+    placement: git_engine::WorktreePlacement,
+    lease: Option<Arc<RepositoryLeaseHandoff>>,
+    mcp: bool,
+    host_network_allowed: bool,
+    close: Close,
+) -> Result<Output, Failure>
+where
+    Close: FnOnce(Target) -> Closed,
+    Closed: Future<Output = Result<(), shared_errors::Error>>,
+{
     if matches!(&command, Command::Mcp { .. }) {
         return Err(
             shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into()
@@ -577,7 +616,7 @@ pub(crate) async fn run_with_placement(
         Err(error) => return Err(error),
     };
     let output = dispatch(command, &target, global, placement, mcp, host_network_allowed).await;
-    let closed = target.close().await;
+    let closed = close(target).await;
     if insights_command {
         insights::settle(output, closed)
     } else {

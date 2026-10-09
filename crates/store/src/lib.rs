@@ -16,6 +16,8 @@ pub use commit_index::{
 
 mod account_registry;
 mod authorized_repository;
+mod branch_health_cache;
+pub use branch_health_cache::{get_branch_health_cache, put_branch_health_cache};
 mod cache_compaction;
 mod cache_retention;
 mod cache_roles;

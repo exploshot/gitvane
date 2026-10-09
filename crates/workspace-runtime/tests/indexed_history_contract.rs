@@ -4,7 +4,8 @@ use shared_types::remote_protocol::{
     RequestId, RpcMethod, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
 };
 use shared_types::{
-    CommitNode, CommitRange, HistoryIndexStatus, MessageAvailability, MessageWarning, Signature,
+    CommitNode, CommitRange, ContextTargetState, HistoryIndexStatus, MessageAvailability,
+    MessageWarning, Signature,
 };
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::remote_codec::ProtocolBinding;
@@ -287,6 +288,23 @@ fn commit_index_status_accepts_canonical_commit_seed() {
         retry_failed: false,
     };
     assert!(short.validate_indexed_history().is_err());
+}
+#[test]
+fn context_target_request_and_response_pass_remote_read_validation() {
+    let operation =
+        ReadOperation::ContextTarget { commit_oid: node(1).sha, branch_name: Some("main".into()) };
+    let result = ReadResult::ContextTarget(ContextTargetState {
+        rewrite_reachable: true,
+        interactive_rebase_range: false,
+        replay_blocked: false,
+        has_parent: false,
+        has_older_neighbor: false,
+        branch_merged: Some(true),
+        branch_checked_out: Some(false),
+    });
+    operation.validate_indexed_history().unwrap();
+    result.validate_indexed_history(&operation).unwrap();
+    assert!(result.validate_indexed_history(&ReadOperation::CommitIdentity {}).is_err());
 }
 #[test]
 fn four_index_operations_round_trip_with_real_populated_payloads_and_decimal_envelope_ids() {

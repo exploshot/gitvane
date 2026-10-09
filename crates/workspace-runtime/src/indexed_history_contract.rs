@@ -15,10 +15,21 @@ const SUBJECT_BYTES: usize = 16_384;
 const STAGED_PATHS: usize = 10_000;
 const STAGED_PATH_BYTES: usize = 4096;
 const INSIGHT_SNAPSHOT_BYTES: usize = 64;
+const FILE_PATH_BYTES: usize = 4096;
 const SHA_LENGTHS: [usize; 2] = [40, 64];
 const REF_PREFIX: &str = "refs/";
 const INVALID_REQUEST: &str = "indexed history request is invalid";
 const INVALID_RESPONSE: &str = "indexed history response is invalid";
+
+fn file_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= FILE_PATH_BYTES
+        && !path.starts_with('/')
+        && !path.chars().any(char::is_control)
+        && path
+            .split('/')
+            .all(|component| !component.is_empty() && component != "." && component != "..")
+}
 
 fn invalid(reason: &'static str) -> Error {
     Error::Validation { reason: reason.to_owned() }
@@ -116,6 +127,27 @@ impl ReadOperation {
             }
             Self::CommitPosition { snapshot: value, sha: oid } => snapshot(value) && sha(oid),
             Self::ResolveMergeBase { base_sha, head_sha } => sha(base_sha) && sha(head_sha),
+            Self::BranchHygiene { stale_after_days, .. } => {
+                (crate::branch_hygiene::MIN_STALE_AFTER_DAYS
+                    ..=crate::branch_hygiene::MAX_STALE_AFTER_DAYS)
+                    .contains(stale_after_days)
+            }
+            Self::FileHistory { path, revision } => {
+                file_path(path)
+                    && revision.as_ref().is_none_or(|value| {
+                        !value.is_empty()
+                            && value.len() <= REVISION_BYTES
+                            && !value.chars().any(char::is_control)
+                    })
+            }
+            Self::FileBlame { path, revision } => {
+                file_path(path)
+                    && revision.as_ref().is_none_or(|value| {
+                        !value.is_empty()
+                            && value.len() <= REVISION_BYTES
+                            && !value.chars().any(char::is_control)
+                    })
+            }
             Self::Remotes { .. }
             | Self::ResolveRepositoryProviderLink { .. }
             | Self::RemoteShow { .. }
@@ -133,7 +165,6 @@ impl ReadOperation {
             | Self::BranchIntegrationSessions {}
             | Self::BranchIntegrationMovedCommits { .. }
             | Self::BranchIntegrationConflicts { .. }
-            | Self::BranchHygiene { .. }
             | Self::Worktrees { .. }
             | Self::WorktreeState { .. }
             | Self::WorktreeStates { .. }
@@ -143,6 +174,7 @@ impl ReadOperation {
             | Self::CommitIdentity { .. }
             | Self::CommitPatch { .. }
             | Self::DestructivePreview { .. }
+            | Self::ContextTarget { .. }
             | Self::CommitGraph { .. }
             | Self::Branches { .. }
             | Self::Tags { .. }
@@ -275,6 +307,7 @@ impl ReadResult {
                 | Self::CommitIdentity(_)
                 | Self::CommitPatch(_)
                 | Self::DestructivePreview(_)
+                | Self::ContextTarget(_)
                 | Self::CommitGraph(_)
                 | Self::Branches(_)
                 | Self::Tags(_)
@@ -288,6 +321,8 @@ impl ReadResult {
                 | Self::DiffPath(_)
                 | Self::DiffContext(_)
                 | Self::WorkingFile(_)
+                | Self::FileHistory(_)
+                | Self::FileBlame(_)
                 | Self::Stashes(_)
                 | Self::StashShowConfig(_)
                 | Self::StashShowPatch(_)

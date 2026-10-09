@@ -4,8 +4,11 @@ const V13: u32 = 13;
 const V14: u32 = 14;
 const V15: u32 = 15;
 const V16: u32 = 16;
+const V17: u32 = 17;
 const AGENT_STATS_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("agent_run_stats_cache_v2");
+const BRANCH_HEALTH_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("branch_health_cache_v1");
 const GUI_CACHE_FILE: &str = "cache-gui.redb";
 const AFFECTED_TABLES: [&str; 7] = [
     "commit_index_v2",
@@ -87,8 +90,8 @@ fn v13_commit_index_cache_is_explicitly_dropped_and_rebuilt() {
         .expect("version")
         .expect("version row")
         .value();
-    assert_eq!(store::SCHEMA_VERSION, V16);
-    assert_eq!(version, V16);
+    assert_eq!(store::SCHEMA_VERSION, V17);
+    assert_eq!(version, V17);
     let durable = read.open_table(store::APP_SETTINGS_TABLE).expect("durable");
     assert_eq!(durable.get("durable").expect("sentinel").expect("retained").value(), b"preserved");
     drop(durable);
@@ -159,12 +162,12 @@ fn v13_gui_cache_reopened_after_adoption_is_migrated() {
     drop(db);
 
     let db = store::open_gui_cache_store(root.path(), &sql).expect("reopen");
-    assert_eq!(schema_version(&db), V16);
+    assert_eq!(schema_version(&db), V17);
     assert_eq!(affected_tables(&db), 0);
 }
 
 #[test]
-fn v14_cache_migrates_through_history_size_to_agent_stats_table() {
+fn v14_cache_migrates_through_branch_health_and_history_size_to_agent_stats_table() {
     let directory = tempfile::tempdir().expect("directory");
     let path = directory.path().join("state.redb");
     let db = Database::create(&path).expect("db");
@@ -178,13 +181,13 @@ fn v14_cache_migrates_through_history_size_to_agent_stats_table() {
     drop(db);
 
     let migrated = store::open_or_create(&path).expect("migrate");
-    assert_eq!(schema_version(&migrated), V16);
+    assert_eq!(schema_version(&migrated), V17);
     let read = migrated.begin_read().expect("read");
     let _table = read.open_table(AGENT_STATS_TABLE).expect("agent stats cache");
 }
 
 #[test]
-fn v15_history_size_cache_is_preserved_when_agent_stats_cache_is_added() {
+fn v15_branch_health_cache_is_preserved_when_later_caches_are_added() {
     let directory = tempfile::tempdir().expect("directory");
     let path = directory.path().join("state.redb");
     let db = Database::create(&path).expect("db");
@@ -193,6 +196,39 @@ fn v15_history_size_cache_is_preserved_when_agent_stats_cache_is_added() {
         .open_table(store::META_TABLE)
         .expect("meta")
         .insert(store::SCHEMA_VERSION_KEY, V15)
+        .expect("version");
+    write
+        .open_table(BRANCH_HEALTH_TABLE)
+        .expect("branch health cache")
+        .insert("/repository", b"retained".as_slice())
+        .expect("branch health row");
+    write.commit().expect("commit");
+    drop(db);
+
+    let migrated = store::open_or_create(&path).expect("migrate");
+    assert_eq!(schema_version(&migrated), V17);
+    let read = migrated.begin_read().expect("read");
+    let branch_health = read.open_table(BRANCH_HEALTH_TABLE).expect("branch health cache");
+    assert_eq!(
+        branch_health.get("/repository").expect("branch health row").expect("preserved").value(),
+        b"retained"
+    );
+    let history = read.open_table(store::HISTORY_SIZE_CACHE_TABLE).expect("history cache");
+    assert_eq!(history.len().expect("history rows"), 0);
+    let stats = read.open_table(AGENT_STATS_TABLE).expect("agent stats cache");
+    assert_eq!(stats.len().expect("stats rows"), 0);
+}
+
+#[test]
+fn v16_history_size_cache_is_preserved_when_agent_stats_cache_is_added() {
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("state.redb");
+    let db = Database::create(&path).expect("db");
+    let write = db.begin_write().expect("write");
+    write
+        .open_table(store::META_TABLE)
+        .expect("meta")
+        .insert(store::SCHEMA_VERSION_KEY, V16)
         .expect("version");
     write
         .open_table(store::HISTORY_SIZE_CACHE_TABLE)
@@ -208,7 +244,7 @@ fn v15_history_size_cache_is_preserved_when_agent_stats_cache_is_added() {
     drop(db);
 
     let migrated = store::open_or_create(&path).expect("migrate");
-    assert_eq!(schema_version(&migrated), V16);
+    assert_eq!(schema_version(&migrated), V17);
     let read = migrated.begin_read().expect("read");
     let cache = read.open_table(AGENT_STATS_TABLE).expect("new cache");
     assert_eq!(cache.len().expect("cache rows"), 0);

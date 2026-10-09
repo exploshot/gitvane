@@ -165,8 +165,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 54;
-const TYPED_READ_COMMANDS: usize = 32;
+const READ_REGISTRY_COMMANDS: usize = 57;
+const TYPED_READ_COMMANDS: usize = 35;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
     "BranchHygiene",
@@ -175,11 +175,14 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "CommitGraph",
     "CommitIdentity",
     "CommitPatch",
+    "ContextTarget",
     "DestructivePreview",
     "DiffContext",
     "DiffFile",
     "DiffFiles",
     "DiffStats",
+    "FileBlame",
+    "FileHistory",
     "GraphPage",
     "HistoryPurges",
     "MergeConflicts",
@@ -567,7 +570,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 145] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 147] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -593,7 +596,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 145] = [
     ("../crates/workspace-runtime/src/workdir_files.rs", "bound_workdir_file"),
     // see NGG-974
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "use"),
-    ("../crates/workspace-runtime/src/branch_hygiene.rs", "classify"),
+    ("../crates/workspace-runtime/src/branch_hygiene.rs", "classify_with_cache"),
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "cleanup_decision"),
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "execute_cleanup"),
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "remove"),
@@ -739,6 +742,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 145] = [
     // see NGG-854
     ("../crates/workspace-runtime/src/reads.rs", "dispatch_read"),
     ("../crates/workspace-runtime/src/reads.rs", "log_page"),
+    ("../crates/workspace-runtime/src/file_inspection.rs", "history"),
+    ("../crates/workspace-runtime/src/file_inspection.rs", "blame"),
     // see NGG-561
     ("../crates/workspace-runtime/src/indexed_history_contract.rs", "valid_seed_ref"),
     ("../crates/workspace-runtime/src/mutations.rs", "use"),

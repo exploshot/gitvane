@@ -53,6 +53,16 @@ export const CONTEXT_MENU_COPY = {
     rebaseRangeContainsMerge: (mergeSha: string) =>
       `Interactive rebase cannot replay merge commit ${mergeSha}. Choose a commit above the merge.`,
     revertRootCommit: 'A root commit has no parent line of development to revert onto.',
+    targetInspecting: 'Checking this commit against the current branch.',
+    targetUnavailable: 'The current branch and commit could not be checked.',
+    targetChanged: 'The repository or commit changed. Open the menu again.',
+    rewriteOutsideHead: 'This commit is not reachable from the current checked-out branch.',
+    rewriteRoot: 'A root commit cannot be replayed by the history editor.',
+    moveWithoutOlderNeighbor: 'There is no older commit to move past.',
+    branchDeleteCheckedOut: 'A checked-out branch cannot be deleted here.',
+    branchDeleteWorktreeUnavailable: 'Worktree occupancy could not be checked for this branch.',
+    interactiveRebaseEmptyRange: 'The selected commit has no commits after it to replay.',
+    interactiveRebaseMerge: 'The replay range contains a merge commit.',
     deleteFile: (path: string) => `Deleting ${path} is not available from this menu yet.`,
   },
   labels: {

@@ -3,7 +3,9 @@ use shared_types::SubtreeListing;
 use shared_types::history_purge::{PurgeManifest, RefScope};
 use shared_types::repository_insights::HistorySizeOutcome;
 use shared_types::{BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession};
-use shared_types::{CommitIdentity, DestructiveOperation, OperationConsequence};
+use shared_types::{
+    CommitIdentity, ContextTargetState, DestructiveOperation, OperationConsequence,
+};
 use shared_types::{CommitRange, HistoryIndexStatus, RemoteEntry};
 use shared_types::{MergeConflict, RebasePause, RebasePlan, RebaseRecoveryListing};
 use shared_types::{
@@ -17,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{
     BranchRef, CommitNode, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
-    DiffTarget, GraphPage, GraphPageRequest, GraphSeedFilter, JobId, RepositoryStatus,
-    WorkingFileRead,
+    DiffTarget, FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphSeedFilter, JobId,
+    RepositoryStatus, WorkingFileRead,
 };
 
 use crate::graph_cache::GraphCacheService;
@@ -143,6 +145,10 @@ pub enum ReadOperation {
     DestructivePreview {
         operation: DestructiveOperation,
     },
+    ContextTarget {
+        commit_oid: String,
+        branch_name: Option<String>,
+    },
 
     CommitGraph {
         seed_filter: Option<GraphSeedFilter>,
@@ -150,6 +156,7 @@ pub enum ReadOperation {
     Branches {},
     BranchHygiene {
         base_ref: String,
+        stale_after_days: u32,
     },
     Tags {},
     ResolveRevision {
@@ -194,6 +201,14 @@ pub enum ReadOperation {
     },
     WorkingFile {
         path: String,
+    },
+    FileHistory {
+        path: String,
+        revision: Option<String>,
+    },
+    FileBlame {
+        path: String,
+        revision: Option<String>,
     },
     GraphPage {
         request: GraphPageRequest,
@@ -250,6 +265,7 @@ pub enum ReadResult {
 
     CommitIdentity(Option<CommitIdentity>),
     DestructivePreview(OperationConsequence),
+    ContextTarget(ContextTargetState),
 
     CommitGraph(Arc<Vec<CommitNode>>),
     Branches(Vec<BranchRef>),
@@ -267,6 +283,8 @@ pub enum ReadResult {
     DiffPath(Vec<DiffFile>),
     DiffContext(Vec<DiffLine>),
     WorkingFile(WorkingFileRead),
+    FileHistory(Vec<FileHistoryEntry>),
+    FileBlame(FileBlame),
     GraphPage(GraphPage),
     LogPage { page: GraphPage, text: Option<String> },
 }
@@ -316,6 +334,7 @@ impl ReadOperation {
             Self::StashShowPatch { .. } => "stash_show_patch",
             Self::CommitIdentity { .. } => "get_commit_identity",
             Self::DestructivePreview { .. } => "preview_destructive_operation",
+            Self::ContextTarget { .. } => "inspect_context_target",
             Self::CommitGraph { .. } => "get_commit_graph",
             Self::Branches { .. } => "list_branches",
             Self::BranchHygiene { .. } => "classify_branch_hygiene",
@@ -333,6 +352,8 @@ impl ReadOperation {
             Self::DiffPath { .. } => "get_diff_path",
             Self::DiffContext { .. } => "get_diff_context",
             Self::WorkingFile { .. } => "read_working_file",
+            Self::FileHistory { .. } => "get_file_history",
+            Self::FileBlame { .. } => "get_file_blame",
             Self::GraphPage { .. } => "get_commit_graph_page",
             Self::LogPage { .. } => "get_log_page",
         }
@@ -380,6 +401,7 @@ impl ReadOperation {
             Self::CommitPatch { .. } => GitOperationKind::HeavyRead,
             Self::CommitIdentity { .. } => GitOperationKind::Read,
             Self::DestructivePreview { .. } => GitOperationKind::Read,
+            Self::ContextTarget { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::HeavyRead,
             Self::Branches { .. } => GitOperationKind::Read,
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
@@ -397,6 +419,7 @@ impl ReadOperation {
             Self::DiffPath { .. } => GitOperationKind::HeavyRead,
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
             Self::WorkingFile { .. } => GitOperationKind::Read,
+            Self::FileHistory { .. } | Self::FileBlame { .. } => GitOperationKind::HeavyRead,
             Self::GraphPage { .. } => GitOperationKind::HeavyRead,
             Self::LogPage { .. } => GitOperationKind::HeavyRead,
         }
@@ -439,6 +462,7 @@ impl ReadResult {
         into_create_patch_from_commit => CommitPatch: String,
         into_get_commit_identity => CommitIdentity: Option<CommitIdentity>,
         into_preview_destructive_operation => DestructivePreview: OperationConsequence,
+        into_context_target => ContextTarget: ContextTargetState,
         into_commit_graph => CommitGraph: Arc<Vec<CommitNode>>,
         into_branches => Branches: Vec<BranchRef>,
         into_branch_hygiene => BranchHygiene: shared_types::BranchHygieneReport,
@@ -454,6 +478,8 @@ impl ReadResult {
         into_diff_path => DiffPath: Vec<DiffFile>,
         into_diff_context => DiffContext: Vec<DiffLine>,
         into_working_file => WorkingFile: WorkingFileRead,
+        into_file_history => FileHistory: Vec<FileHistoryEntry>,
+        into_file_blame => FileBlame: FileBlame,
         into_graph_page => GraphPage: GraphPage,
     );
 
@@ -512,6 +538,7 @@ impl ReadResult {
                 | (Self::CommitPatch(_), ReadOperation::CommitPatch { .. })
                 | (Self::CommitIdentity(_), ReadOperation::CommitIdentity { .. })
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
+                | (Self::ContextTarget(_), ReadOperation::ContextTarget { .. })
                 | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
                 | (Self::Branches(_), ReadOperation::Branches { .. })
                 | (Self::BranchHygiene(_), ReadOperation::BranchHygiene { .. })
@@ -529,6 +556,8 @@ impl ReadResult {
                 | (Self::DiffPath(_), ReadOperation::DiffPath { .. })
                 | (Self::DiffContext(_), ReadOperation::DiffContext { .. })
                 | (Self::WorkingFile(_), ReadOperation::WorkingFile { .. })
+                | (Self::FileHistory(_), ReadOperation::FileHistory { .. })
+                | (Self::FileBlame(_), ReadOperation::FileBlame { .. })
                 | (Self::GraphPage(_), ReadOperation::GraphPage { .. })
                 | (Self::LogPage { .. }, ReadOperation::LogPage { .. })
         )
@@ -956,6 +985,10 @@ fn dispatch_read(
             git_engine::preview_destructive_operation(path, &operation)
                 .map(ReadResult::DestructivePreview)
         }
+        ReadOperation::ContextTarget { commit_oid, branch_name } => {
+            git_engine::inspect_context_target(path, &commit_oid, branch_name.as_deref())
+                .map(ReadResult::ContextTarget)
+        }
 
         ReadOperation::CommitGraph { seed_filter } => {
             let cache = services
@@ -967,8 +1000,21 @@ fn dispatch_read(
             Ok(ReadResult::CommitGraph(cache.load(&snapshot)?))
         }
         ReadOperation::Branches {} => Ok(ReadResult::Branches(git_engine::list_branches(path)?)),
-        ReadOperation::BranchHygiene { base_ref } => {
-            Ok(ReadResult::BranchHygiene(crate::branch_hygiene::classify(path, &base_ref)?))
+        ReadOperation::BranchHygiene { base_ref, stale_after_days } => {
+            let indexed_nodes = match &services.history_index {
+                Some(index) => index.complete_nodes(
+                    &authority.history_admission()?,
+                    crate::branch_hygiene::MAX_INDEXED_HEALTH_NODES,
+                )?,
+                None => None,
+            };
+            Ok(ReadResult::BranchHygiene(crate::branch_hygiene::classify_with_cache(
+                path,
+                &base_ref,
+                stale_after_days,
+                services.graph_cache.as_ref().map(|cache| cache.database()),
+                indexed_nodes.as_deref(),
+            )?))
         }
         ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path, environment)?)),
         ReadOperation::ResolveRevision { revision } => {
@@ -1017,6 +1063,24 @@ fn dispatch_read(
         ReadOperation::WorkingFile { path: file } => {
             Ok(ReadResult::WorkingFile(git_engine::read_working_file(path, &file)?))
         }
+        ReadOperation::FileHistory { path: file, revision } => {
+            let history_admission = services
+                .history_index
+                .as_ref()
+                .map(|_| authority.history_admission())
+                .transpose()?;
+            Ok(ReadResult::FileHistory(crate::file_inspection::history(
+                path,
+                &file,
+                revision.as_deref(),
+                services.history_index.as_deref(),
+                history_admission.as_ref(),
+                checkpoint,
+            )?))
+        }
+        ReadOperation::FileBlame { path: file, revision } => Ok(ReadResult::FileBlame(
+            crate::file_inspection::blame(path, &file, revision.as_deref(), checkpoint)?,
+        )),
         ReadOperation::GraphPage { request } => {
             let pages = services
                 .graph_pages

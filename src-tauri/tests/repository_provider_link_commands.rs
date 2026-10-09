@@ -23,6 +23,7 @@ use providers::contract::identity;
 use providers::oauth::config::{api_origin, web_origin};
 use providers::transport::origin::InstanceOrigin;
 use shared_errors::{Error, RemoteProtocolRefusal};
+use shared_types::repository_insights::OwnershipGaps;
 use shared_types::{
     AnchorContextHashRequest, DiffSide, ForwardRepositoryLinkResolution,
     ReverseRepositoryLinkResolution,
@@ -145,6 +146,36 @@ async fn vanished_local_repository_discovery_returns_unavailable() {
         .expect("vanished repository is unavailable");
     assert_eq!(outcome.resolution, ForwardRepositoryLinkResolution::Unavailable);
     assert!(ngg::ipc::dispatch::remove_repository_grant(&recorded_identity).expect("remove grant"));
+}
+
+#[tokio::test]
+async fn ownership_remotes_preflight_reports_removed_repository() {
+    let clone = local_clone(CLONE_NAME);
+    let identity = repository_identity_from_directory(&clone.worktree).expect("worktree identity");
+    let recorded_identity = identity.as_str().to_string();
+    grant_repository_to_scope(identity, &clone.worktree, GrantSource::UserDialog)
+        .expect("worktree grant");
+    std::fs::remove_dir_all(&clone.worktree).expect("remove admitted worktree");
+
+    let result = ngg::ipc::ownership_gaps_remotes_preflight(
+        None,
+        clone.worktree.to_str().expect("UTF-8 worktree path").to_string(),
+    )
+    .await
+    .expect_err("removed repository must return typed unavailability");
+    assert!(matches!(result, OwnershipGaps::RepositoryUnavailable { .. }));
+    assert!(ngg::ipc::dispatch::remove_repository_grant(&recorded_identity).expect("remove grant"));
+}
+
+#[test]
+fn ownership_remotes_preflight_keeps_other_read_failures_scoped_to_ownership() {
+    let error = IpcError::from(Error::Repo {
+        operation: DISCOVERY_OPERATION,
+        path: None,
+        detail: DISCOVERY_FAILURE_DETAIL.to_string(),
+    });
+    let result = ngg::ipc::ownership_gaps_preflight_error(error);
+    assert!(matches!(result, OwnershipGaps::Unavailable { .. }));
 }
 
 fn provider_host(raw: &str) -> ProviderHost {

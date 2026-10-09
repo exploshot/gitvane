@@ -35,7 +35,7 @@ use tauri_plugin_dialog::DialogExt;
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 
-use crate::error::IpcError;
+use crate::error::{IpcError, IpcErrorCode};
 use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::routing::{self as remote_routing, RemoteRoute};
 use crate::remote_connections::service::RemoteConnectionService;
@@ -2379,20 +2379,14 @@ pub async fn get_ownership_gaps(
         Ok(is_remote) => is_remote,
         Err(error) => return Ok(unavailable(&error.to_string())),
     };
-    let remotes = match run_repository_read(
+    let remotes = match ownership_gaps_remotes_preflight(
         route(&window, &remote, &windows),
         repo_path.clone(),
-        ReadOperation::ResolveRepositoryProviderLink {},
-        ReadServices::default(),
-        None,
     )
     .await
     {
-        Ok(result) => match result.into_resolve_repository_provider_link() {
-            Ok(remotes) => remotes,
-            Err(error) => return Ok(unavailable(&error.to_string())),
-        },
-        Err(error) => return Ok(unavailable(&error.message)),
+        Ok(remotes) => remotes,
+        Err(result) => return Ok(result),
     };
     let provider_kind =
         match gitvane_core::repository_provider_links::resolve_ownership_provider_kind(
@@ -2439,6 +2433,34 @@ pub async fn get_ownership_gaps(
     {
         Ok(gaps) => Ok(gaps),
         Err(error) => Ok(unavailable(&error.message)),
+    }
+}
+
+pub async fn ownership_gaps_remotes_preflight(
+    route: Option<RemoteRoute<'_>>,
+    repo_path: String,
+) -> Result<Vec<RemoteEntry>, OwnershipGaps> {
+    let result = run_repository_read(
+        route,
+        repo_path,
+        ReadOperation::ResolveRepositoryProviderLink {},
+        ReadServices::default(),
+        None,
+    )
+    .await
+    .map_err(ownership_gaps_preflight_error)?;
+    result.into_resolve_repository_provider_link().map_err(|error| OwnershipGaps::Unavailable {
+        reason: format!("{OWNERSHIP_GAPS_UNAVAILABLE_PREFIX}{error}"),
+    })
+}
+
+pub fn ownership_gaps_preflight_error(error: IpcError) -> OwnershipGaps {
+    let reason = format!("{OWNERSHIP_GAPS_UNAVAILABLE_PREFIX}{}", error.message);
+    match error.code {
+        IpcErrorCode::RepositoryNotFound
+        | IpcErrorCode::RepositoryPathUnavailable
+        | IpcErrorCode::RepositoryNotInSession => OwnershipGaps::RepositoryUnavailable { reason },
+        _ => OwnershipGaps::Unavailable { reason },
     }
 }
 

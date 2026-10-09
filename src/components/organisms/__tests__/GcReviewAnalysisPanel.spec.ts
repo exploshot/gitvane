@@ -281,11 +281,12 @@ describe('GcReviewAnalysisPanel', () => {
     expect(request).toHaveBeenCalledTimes(1)
   })
 
-  it('clears hotspot data when a periodic ownership read loses its session', async () => {
+  it('keeps hotspot badges and retries when a periodic ownership read loses its session', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     vi.mocked(getOwnershipGaps)
       .mockResolvedValueOnce({ state: 'available', since: 0, codeownersPath: 'CODEOWNERS', files: [], directories: [] })
       .mockRejectedValueOnce(new Error('session closed'))
+      .mockResolvedValueOnce({ state: 'available', since: 0, codeownersPath: 'CODEOWNERS', files: [], directories: [] })
     const request = vi.spyOn(commands, 'getFileHotspots').mockResolvedValue({
       status: 'ok', data: { state: 'available', since: 0, files: [{
         path: 'src/request.ts', insertions: 19, deletions: 7,
@@ -302,8 +303,15 @@ describe('GcReviewAnalysisPanel', () => {
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
     await flushPromises()
 
-    expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
-    expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(true)
+    expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(true)
+    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').exists()).toBe(true)
+    expect(request).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    await flushPromises()
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(3)
+    expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(true)
+    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').exists()).toBe(false)
     expect(request).toHaveBeenCalledTimes(1)
   })
 

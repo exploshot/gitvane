@@ -43,7 +43,10 @@ function render(path = ref<string | null>(REPO)) {
   const wrapper = mount(defineComponent({
     setup() {
       const ownership = useOwnershipGaps(() => path.value)
-      return () => h('div', { 'data-state': ownership.result.value?.state ?? 'loading' },
+      return () => h('div', {
+        'data-state': ownership.result.value?.state ?? 'loading',
+        'data-repository-available': String(ownership.repositoryAvailable.value),
+      },
         h(GcOwnershipGaps, { result: ownership.result.value, freshness: ownership.freshness.value }))
     },
   }))
@@ -277,6 +280,49 @@ describe('linked review repository ownership without a repository tab', () => {
     await flushPromises()
     expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain('src/changed.ts')
+  })
+
+  it('retries an ownership read error on a watched tab without declaring repository loss', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const store = useRepositoryStore()
+    store.registerTab('linked-tab')
+    store.$patch({ repoPath: REPO, loadState: 'ready' })
+    vi.mocked(getOwnershipGaps)
+      .mockResolvedValueOnce({ state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable })
+      .mockResolvedValueOnce(available('src/recovered.ts'))
+    const { wrapper } = render()
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('readError')
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs - 1)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+    expect(wrapper.attributes('data-state')).toBe('available')
+    expect(wrapper.text()).toContain('src/recovered.ts')
+  })
+
+  it('keeps a missing path unavailable when its recovery ownership read fails', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.mocked(getOwnershipGaps)
+      .mockResolvedValueOnce(available('src/original.ts'))
+      .mockResolvedValueOnce({ state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable })
+      .mockResolvedValueOnce(available('src/returned.ts'))
+    const { wrapper } = render()
+    await flushPromises()
+    send('repository-invalidated', {
+      subscription: 1, repoPath: REPO, generation: 0, sequence: 1, error: null, unavailableReason: 'missing',
+    })
+    await flushPromises()
+    expect(wrapper.attributes('data-repository-available')).toBe('false')
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('readError')
+    expect(wrapper.attributes('data-repository-available')).toBe('false')
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    await flushPromises()
+    expect(wrapper.attributes('data-repository-available')).toBe('true')
+    expect(wrapper.text()).toContain('src/returned.ts')
   })
 
   it('keeps tab coverage visible with a budget reason when its native watch falls back to polling', async () => {

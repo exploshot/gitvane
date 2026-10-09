@@ -19,6 +19,7 @@ export type OwnershipGaps =
   | { state: 'snapshotReplaced' }
   | { state: 'unavailable'; reason: string }
   | { state: 'repositoryUnavailable'; reason: string }
+  | { state: 'readError'; reason: string }
 
 function fields(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -55,7 +56,7 @@ export async function getOwnershipGaps(repoPath: string, since: number): Promise
     const result = await invoke<unknown>('get_ownership_gaps', { repoPath, since })
     if (ownershipGaps(result)) return result
   } catch {
-    return { state: 'repositoryUnavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
+    return { state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
   }
-  return { state: 'repositoryUnavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
+  return { state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
 }

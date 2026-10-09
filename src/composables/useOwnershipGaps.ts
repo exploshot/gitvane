@@ -109,20 +109,19 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
       try {
         const response = await getOwnershipGaps(path, since)
         if (currentRequest !== request) return
-        if (recoveringPath && response.state !== 'repositoryUnavailable') {
+        if (recoveringPath && response.state !== 'repositoryUnavailable' && response.state !== 'readError') {
           pathAvailability.value = 'available'
         }
         result.value = response
         const delay = response.state === 'indexBuilding' || response.state === 'snapshotReplaced'
           ? REVIEW_HOTSPOT_INDEX_POLL_MS
-          : standalone || recoveringPath || listenerFailed ? REPOSITORY_REFRESH.intervalMs : null
+          : standalone || recoveringPath || listenerFailed || response.state === 'readError'
+            ? REPOSITORY_REFRESH.intervalMs : null
         if (delay !== null) timer = setTimeout(() => { timer = null; void read() }, delay)
       } catch {
         if (currentRequest === request) {
-          result.value = { state: 'repositoryUnavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
-          if (standalone || recoveringPath || listenerFailed) {
-            timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)
-          }
+          result.value = { state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
+          timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)
         }
       }
     }

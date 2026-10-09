@@ -42,8 +42,6 @@ async function resolveProviderLink(repoPath: string, allowUnverified: boolean): 
     ? { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
     : { kind: 'error', message: outcome.error.message }
   const providers = useProvidersStore()
-  const outcome = await commands.resolveRepositoryProviderLink(repoPath)
-  if (outcome.status === 'error') return { kind: 'error', message: outcome.error.message }
   const resolution = outcome.data.resolution
   switch (resolution.kind) {
     case 'unavailable': return { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }

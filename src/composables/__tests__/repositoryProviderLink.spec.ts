@@ -151,11 +151,14 @@ describe('useRepositoryProviderAccount', () => {
   })
 
   it('reports typed unavailable while keeping account lookup idle for a lost session', async () => {
-    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'unavailable' })))
+    bindings.resolveRepositoryProviderLink
+      .mockResolvedValueOnce(ok(outcome({ kind: 'unavailable' })))
+      .mockRejectedValueOnce(new Error('second lookup should not run'))
     const { accountId, failure } = setup('remote://session/grant')
     await flushPromises()
     expect(accountId.value).toBeNull()
     expect(failure.value).toBe(REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable)
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(1)
     expect(bindings.listProviderAccounts).not.toHaveBeenCalled()
   })
 

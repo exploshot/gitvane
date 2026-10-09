@@ -1884,9 +1884,10 @@ async fn revoked_grant_cancels_its_worker_and_still_delivers_one_terminal() -> T
     assert_eq!(daemon.ready().await?, lease);
     assert_eq!(daemon.leases.snapshot()?.len(), 1);
     assert_eq!(daemon.binding.active_workers(&daemon.session())?, 1);
-    assert!(daemon.binding.revoke_grant(&daemon.session(), &agent).await?);
+    assert!(timeout(WAIT, daemon.binding.revoke_grant(&daemon.session(), &agent)).await??);
     let frames = daemon.until_terminal(&lease).await?;
     assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].sequence().value(), 2);
     let outcome = outcome(&frames)?;
     assert_ne!(outcome, WorkerOutcome::Exited { code: 0 });
     assert_ne!(outcome, WorkerOutcome::LaunchFailed {});
@@ -2294,6 +2295,38 @@ async fn revoking_grant_before_launch_response_drains_worker() -> TestResult {
         Ok::<(), Error>(())
     })
     .await??;
+    assert!(leases.snapshot()?.is_empty());
+    binding.close_session(&welcome.session_id).unwrap();
+    timeout(WAIT, binding.shutdown_and_drain()).await??;
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn acknowledged_launch_revoked_before_forwarder_poll_delivers_terminal() -> TestResult {
+    let repository = repository()?;
+    let marker_dir = tempfile::tempdir()?;
+    let (binding, leases) = binding(&repository, marker_dir.path())?;
+    let welcome = welcome("session-acknowledged-revoke")?;
+    binding.session_opened(&welcome)?;
+    let grant = agent_grant(&binding, &welcome)?;
+    let mut frames = binding.take_worker_output(&welcome)?.ok_or("missing worker output")?;
+    let launching = request(
+        &welcome,
+        grant.clone(),
+        1,
+        launch(SLEEPER, "task-acknowledged-revoke", "acknowledged")?,
+    )?;
+    let lease = match binding.execute(launching, Cancellation::default()).await? {
+        RepositoryResult::WorkerControl(WorkerControlResult::Launched { lease_id, .. }) => lease_id,
+        other => return Err(format!("unexpected launch result {other:?}").into()),
+    };
+    assert_eq!(leases.snapshot()?.len(), 1);
+    binding.response_delivered(&welcome.session_id, RequestId::new(1)?, true)?;
+    assert!(binding.revoke_grant(&welcome.session_id, &grant).await?);
+    let terminal = timeout(WAIT, frames.next()).await??;
+    assert_eq!(terminal.lease_id(), &lease);
+    assert_eq!(terminal.sequence().value(), 1);
+    assert!(terminal.update().is_terminal());
     assert!(leases.snapshot()?.is_empty());
     binding.close_session(&welcome.session_id).unwrap();
     timeout(WAIT, binding.shutdown_and_drain()).await??;

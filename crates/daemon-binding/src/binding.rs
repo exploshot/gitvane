@@ -1890,8 +1890,8 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
     let sink = bound.session.worker_output.clone();
     let activated = tokio::select! {
         biased;
-        _ = cancelled.cancelled() => false,
         result = activation => result.is_ok(),
+        _ = cancelled.cancelled() => false,
     };
     if !activated {
         process.cancel();
@@ -1907,7 +1907,6 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
             _ = cancelled.cancelled(), if !cancellation_observed => {
                 cancellation_observed = true;
                 process.cancel();
-                stream = None;
                 continue;
             }
             _ = lease_check.tick() => {
@@ -1961,10 +1960,6 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
                 }
             }
         };
-        if cancellation_observed {
-            stream = None;
-            continue;
-        }
         if sent.is_err() {
             process.cancel();
             stream = None;

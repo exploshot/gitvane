@@ -51,6 +51,7 @@ import * as worktreeLoadCache from '@/utils/worktreeLoadCache'
 import type { DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
+  getGuiBusPrincipal: vi.fn().mockResolvedValue({ status: 'ok', data: 'gui-human' }),
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
   getCommitIndexStatus: vi.fn(), getCommitIdentity: vi.fn(), canonicalizeRepositoryPath: vi.fn(),
   listBranchIntegrationSessions: vi.fn(),

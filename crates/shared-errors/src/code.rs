@@ -270,6 +270,7 @@ define_error_codes! {
     Error::Validation { .. } => "validation", InvalidInput,
     Error::PreviewDraftStale => "preview_draft_stale", Conflict,
     Error::PreviewProposalStale => "preview_proposal_stale", Conflict,
+    Error::HistoryIndexRetry { .. } => "history_index_retry", Busy,
     Error::ProviderResponseField { .. } => "provider_response_field", Transport,
     Error::RevisionNotFound { .. } => "revision_not_found", NotFound,
     Error::RevisionInvalid { .. } => "revision_invalid", InvalidInput,

@@ -50,6 +50,7 @@ const TOKEN_BYTES: usize = 32;
 const NONCE_BYTES: usize = 16;
 const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const CURRENT_DIRECTORY_OPERATION: &str = "cli_current_directory";
+const REPOSITORY_SELECTION_OPERATION: &str = "cli_repository_selection";
 const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
 const DAEMON_UNREACHABLE: &str = "gitvane-daemon runtime directory is unreachable";
 const NONCE_OPERATION: &str = "cli_handshake_nonce";
@@ -332,8 +333,10 @@ impl Target {
         match self {
             Self::Local(local) => local.read(operation).await,
             Self::Remote(remote) => {
-                match remote.request(RepositoryOperation::Read(operation)).await? {
-                    RepositoryResult::Read(result) => Ok(result),
+                match remote.request(RepositoryOperation::Read(operation.clone())).await? {
+                    RepositoryResult::Read(result) => {
+                        Ok(result.reconciled_indexed_history(&operation)?)
+                    }
                     _ => Err(result_mismatch(READ_COMMAND)),
                 }
             }
@@ -649,9 +652,7 @@ fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf, PathBu
     })?;
     match &global.repo {
         Some(path) => {
-            let selected = path
-                .canonicalize()
-                .map_err(|_| Error::RepositoryPathUnavailable { path: path.clone() })?;
+            let selected = canonicalized_repository_path(path, path.canonicalize())?;
             let root = git_engine::discover_repository_root(&selected, false)?;
             Ok((root, selected, current))
         }
@@ -662,6 +663,23 @@ fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf, PathBu
             Ok((root, invocation, current))
         }
     }
+}
+
+pub fn canonicalized_repository_path(
+    path: &Path,
+    canonical: std::io::Result<PathBuf>,
+) -> Result<PathBuf, Failure> {
+    canonical.map_err(|error| match error.kind() {
+        ErrorKind::NotFound | ErrorKind::NotADirectory => {
+            Error::RepositoryPathUnavailable { path: path.to_path_buf() }.into()
+        }
+        _ => Error::Repo {
+            operation: REPOSITORY_SELECTION_OPERATION,
+            path: Some(path.to_path_buf()),
+            detail: error.to_string(),
+        }
+        .into(),
+    })
 }
 
 impl Local {
@@ -677,8 +695,8 @@ impl Local {
         honor_repository_environment: bool,
         lease: Option<Arc<RepositoryLeaseHandoff>>,
     ) -> Result<Self, Failure> {
-        let canonical = std::fs::canonicalize(&repository)
-            .map_err(|_| Error::RepositoryPathUnavailable { path: repository.clone() })?;
+        let canonical =
+            canonicalized_repository_path(&repository, std::fs::canonicalize(&repository))?;
         git_engine::configure_repository_selection(&canonical, honor_repository_environment)?;
         let identity = repository_identity_from_directory(&canonical)?;
         let scope = Arc::new(RepositoryScope::default());
@@ -896,9 +914,29 @@ impl Local {
             let completed = self.wait_history(&started.snapshot).await?;
             return Ok(ReadResult::CommitIndexStatus(completed));
         }
+        if matches!(&operation, ReadOperation::CurrentFileHotspots { .. }) {
+            loop {
+                let result = self.read(operation.clone()).await?;
+                if matches!(
+                    &result,
+                    ReadResult::FileHotspots(
+                        workspace_runtime::file_hotspots::FileHotspots::IndexBuilding
+                            | workspace_runtime::file_hotspots::FileHotspots::SnapshotReplaced
+                    )
+                ) {
+                    tokio::time::sleep(HISTORY_PROGRESS_POLL).await;
+                    continue;
+                }
+                return Ok(result);
+            }
+        }
         let snapshot = match &operation {
             ReadOperation::CommitRange { snapshot, .. }
-            | ReadOperation::CommitPosition { snapshot, .. } => snapshot,
+            | ReadOperation::CommitPosition { snapshot, .. }
+            | ReadOperation::FileHotspots { snapshot, .. }
+            | ReadOperation::GraphDateMap { snapshot }
+            | ReadOperation::GraphDateSelection { snapshot, .. }
+            | ReadOperation::GraphHeatRange { snapshot, .. } => snapshot,
             _ => return Err(result_mismatch(READ_COMMAND)),
         };
         let started = self

@@ -78,6 +78,6 @@ fn explicit_missing_repository_refuses_bus_request() {
     assert!(!output.status.success());
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(reply["status"], "failure");
-    assert_eq!(reply["code"], "validation");
+    assert_eq!(reply["code"], "repository_path_unavailable");
     assert!(!store::sql_database_path(directory.path()).exists());
 }

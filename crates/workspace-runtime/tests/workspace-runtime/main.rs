@@ -34,12 +34,16 @@ mod conflict_agent;
 mod credential_settlement;
 #[path = "../dependency_boundary.rs"]
 mod dependency_boundary;
+#[path = "../file_hotspots.rs"]
+mod file_hotspots;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
 #[path = "../flows.rs"]
 mod flows;
 #[path = "../graph_cache.rs"]
 mod graph_cache;
+#[path = "../graph_insights_contract.rs"]
+mod graph_insights_contract;
 #[path = "../common/guarded_mutation_execution.rs"]
 mod guarded_mutation_execution;
 #[path = "../guarded_transport.rs"]
@@ -100,6 +104,8 @@ mod remote_transport_contract;
 mod remote_watch;
 #[path = "../repository_admission_worktrees.rs"]
 mod repository_admission_worktrees;
+#[path = "../repository_insights.rs"]
+mod repository_insights;
 #[path = "../repository_lease_admin.rs"]
 mod repository_lease_admin;
 #[path = "../repository_leases.rs"]

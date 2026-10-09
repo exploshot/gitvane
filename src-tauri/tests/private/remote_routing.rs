@@ -739,7 +739,7 @@ async fn remote_hotspot_read_preserves_the_typed_replacement_state() {
     let observed = harness.observed(0);
     assert!(!observed.is_empty());
     assert_eq!(observed, ["get_file_hotspots"]);
-    harness.joined().await;
+    harness.finish().await;
 }
 
 #[tokio::test]

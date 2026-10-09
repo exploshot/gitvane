@@ -69,7 +69,7 @@ fn hotspots_cli_preserves_transient_read_states() {
         (workspace_runtime::file_hotspots::FileHotspots::IndexBuilding, "indexing"),
         (workspace_runtime::file_hotspots::FileHotspots::SnapshotReplaced, "changed"),
     ];
-    assert!(cases.len() > 0);
+    assert!(!cases.is_empty());
     for (state, text) in cases {
         let output = insights::present(state).expect("typed hotspot output");
         assert_eq!(output.command, "insights.hotspots");

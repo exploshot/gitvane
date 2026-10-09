@@ -3,14 +3,27 @@ use std::{fs, path::PathBuf};
 use ngg::error::IpcErrorCode;
 use ngg::preview_commands::{
     PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewSessionKey, PreviewWebviewOwner,
-    clamp_preview_bounds, preview_navigation_allowed, preview_route_url, preview_session_is_live,
-    preview_session_key,
+    clamp_preview_bounds, preview_navigation_allowed, preview_route_probe_availability,
+    preview_route_url, preview_session_is_live, preview_session_key,
 };
 use shared_types::preview::{PreviewConnection, PreviewIdentity, PreviewPhase, PreviewSession};
 
 const CAPABILITY_DIRECTORY: &str = "capabilities";
 const CAPABILITY_FILE_COUNT: usize = 2;
 const MAIN_WEBVIEW: &str = "main";
+
+#[test]
+fn preview_route_probe_preserves_typed_failures() {
+    let error = preview_route_probe_availability(Err(shared_errors::Error::Validation {
+        reason: "route probe failed".to_owned(),
+    }))
+    .expect_err("route probe error");
+    assert_eq!(error.code, IpcErrorCode::Validation);
+    assert_eq!(
+        preview_route_probe_availability(Ok(None)).expect_err("missing live session").code,
+        IpcErrorCode::Refused
+    );
+}
 
 fn capability_files() -> Vec<PathBuf> {
     let mut directories = vec![PathBuf::from(CAPABILITY_DIRECTORY)];

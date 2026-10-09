@@ -104,6 +104,23 @@ describe('GcPreviewComparisonPanel', () => {
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
 
+  it('keeps a stopped predecessor in the retry set while a newer start is unconfirmed', async () => {
+    store.records[headId] = { session: { phase: 'stopped', guestRunning: false, generation: 1 },
+      startPendingConfirmation: true }
+    store.stop.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+
+    await wrapper.vm.closeComparison()
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(store.stop).toHaveBeenCalledWith(headId)
+    expect(wrapper.find('[data-ui="preview.stop-required"]').exists()).toBe(true)
+
+    await wrapper.get('[data-ui="preview.retry-stop"]').trigger('click')
+    await flushPromises()
+    expect(store.stop).toHaveBeenCalledTimes(2)
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
   it('keeps an unavailable polled guest in the stop set until retry confirms it', async () => {
     store.records[baseId] = { session: { phase: 'failed', guestRunning: null, generation: 1 },
       unavailable: 'workspace', stopPendingConfirmation: true }

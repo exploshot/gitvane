@@ -27,8 +27,9 @@ const settings = { identity, proposal: { image: 'sha256:fixture' }, localAuthori
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => { resolve = done })
-  return { promise, resolve }
+  let reject!: (reason: Error) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
 
 function session(generation: number): PreviewSession {
@@ -287,6 +288,61 @@ describe('preview store', () => {
     expect(store.records[TAB]?.session).toBeNull()
     started.resolve({ kind: 'unavailable', value: 'repository' })
     await pendingStart
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(2) })
+    api.stopPreview.mockResolvedValueOnce({ kind: 'session', value: {
+      ...session(2), phase: 'stopped', guestRunning: false,
+    } })
+    expect(await store.stop(TAB)).toBe(true)
+    expect(api.stopPreview).toHaveBeenCalledWith(identity, 2)
+  })
+
+  it('rechecks a stopped prior generation after a lookup settles during a refused start', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    store.records[TAB]!.session = { ...session(1), phase: 'stopped', guestRunning: false }
+    const started = deferred<{ kind: 'unavailable'; value: 'repository' }>()
+    api.startPreview.mockReturnValueOnce(started.promise)
+    const pendingStart = store.start(TAB, REPOSITORY)
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: {
+      ...session(1), phase: 'stopped', guestRunning: false,
+    } })
+    await store.refresh(TAB)
+    started.resolve({ kind: 'unavailable', value: 'repository' })
+    await pendingStart
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(2) })
+    api.stopPreview.mockResolvedValueOnce({ kind: 'session', value: {
+      ...session(2), phase: 'stopped', guestRunning: false,
+    } })
+    expect(await store.stop(TAB)).toBe(true)
+    expect(api.getPreviewSession).toHaveBeenCalledTimes(3)
+    expect(api.stopPreview).toHaveBeenCalledWith(identity, 2)
+    expect(api.stopPreview).not.toHaveBeenCalledWith(identity, 1)
+  })
+
+  it('keeps an uncertain start retryable while lookups still report its stopped predecessor', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    store.records[TAB]!.session = { ...session(1), phase: 'stopped', guestRunning: false }
+    const started = deferred<{ kind: 'session'; value: PreviewSession }>()
+    api.startPreview.mockReturnValueOnce(started.promise)
+    const pendingStart = store.start(TAB, REPOSITORY)
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: {
+      ...session(1), phase: 'stopped', guestRunning: false,
+    } })
+    await store.refresh(TAB)
+    started.reject(new Error('start response lost'))
+    await pendingStart
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: {
+      ...session(1), phase: 'stopped', guestRunning: false,
+    } })
+    expect(await store.stop(TAB)).toBe(false)
+    expect(store.records[TAB]?.startPendingConfirmation).toBe(true)
+    expect(api.stopPreview).not.toHaveBeenCalled()
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: {
+      ...session(1), phase: 'stopped', guestRunning: false,
+    } })
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, NEXT_REVISION)
+    expect(store.records[TAB]?.revision).toBe(REVISION)
     api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(2) })
     api.stopPreview.mockResolvedValueOnce({ kind: 'session', value: {
       ...session(2), phase: 'stopped', guestRunning: false,

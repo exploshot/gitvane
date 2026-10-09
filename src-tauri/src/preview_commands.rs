@@ -153,6 +153,12 @@ pub fn preview_route_url(endpoint: &tauri::Url, path: &str) -> Result<tauri::Url
     Ok(requested)
 }
 
+pub fn preview_route_probe_availability(
+    result: shared_errors::Result<Option<u16>>,
+) -> Result<PreviewRouteAvailability, IpcError> {
+    result?.map(providers::preview_route::preview_route_status).ok_or_else(refused)
+}
+
 pub fn clamp_preview_bounds(
     bounds: PreviewBounds,
     window_width: f64,
@@ -402,11 +408,11 @@ pub async fn navigate_preview(
     };
     if let PreviewNavigation::Route { path } = &direction {
         let requested = preview_route_url(&endpoint, path)?;
-        let availability = match service.probe_route(&key.identity, key.generation, path) {
-            Ok(Some(status)) => providers::preview_route::preview_route_status(status),
-            Ok(None) => return Err(refused()),
-            Err(_) => PreviewRouteAvailability::Unavailable,
-        };
+        let availability = preview_route_probe_availability(service.probe_route(
+            &key.identity,
+            key.generation,
+            path,
+        ))?;
         if live_endpoint(&key, &service)? != endpoint {
             return Err(refused());
         }

@@ -120,7 +120,7 @@ pub fn coupling_sample_at_head(
     };
     let snapshot = CouplingSnapshot { head, commits };
     if let Some(database) = cache {
-        store::put_coupling_snapshot(database, &repository, &snapshot)?;
+        let _cache_write = store::put_coupling_snapshot(database, &repository, &snapshot)?;
     }
     Ok(sample(&snapshot.commits))
 }

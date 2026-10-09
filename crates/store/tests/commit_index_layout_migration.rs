@@ -114,7 +114,7 @@ fn previous_coupling_cache_version_is_rebuilt() {
 fn large_coupling_snapshot_is_cached() {
     const COMMITS: usize = 500;
     const FILES_PER_COMMIT: usize = 64;
-    const PATH_BYTES: usize = 80;
+    const PATH_BYTES: usize = 200;
 
     let db = store::open_in_memory().expect("database");
     let snapshot = shared_types::repository_insights::CouplingSnapshot {
@@ -134,12 +134,16 @@ fn large_coupling_snapshot_is_cached() {
     let commit_population = snapshot.commits.len();
     assert!(commit_population > 0);
     assert_eq!(commit_population, COMMITS);
+    let path_population: usize = snapshot.commits.iter().map(|commit| commit.files.len()).sum();
+    assert!(path_population > 0);
+    assert_eq!(path_population, COMMITS * FILES_PER_COMMIT);
+    let serialized_size = serde_json::to_vec(&snapshot).expect("serialize snapshot").len();
+    assert!(serialized_size > store::COUPLING_CACHE_MAX_BYTES);
 
-    store::put_coupling_snapshot(&db, "large-repo", &snapshot).expect("write large snapshot");
-    assert_eq!(
-        store::get_coupling_snapshot(&db, "large-repo").expect("read large snapshot"),
-        Some(snapshot)
-    );
+    let outcome = store::put_coupling_snapshot(&db, "large-repo", &snapshot)
+        .expect("skip oversized snapshot");
+    assert_eq!(outcome, store::CouplingSnapshotCacheWrite::SkippedOversize);
+    assert_eq!(store::get_coupling_snapshot(&db, "large-repo").expect("read large snapshot"), None);
 }
 
 #[test]

@@ -9,8 +9,14 @@ use crate::schema::COUPLING_CACHE_TABLE;
 
 const CACHE_VERSION: u8 = 2;
 const CACHE_KEY_BYTES: usize = 32;
-const MAX_CACHE_BYTES: usize = 4 * 1024 * 1024;
+pub const COUPLING_CACHE_MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_CACHE_ENTRIES: u64 = 32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CouplingSnapshotCacheWrite {
+    Cached,
+    SkippedOversize,
+}
 
 fn key(repository: &str) -> [u8; CACHE_KEY_BYTES] {
     let digest = Sha256::digest(repository.as_bytes());
@@ -35,7 +41,7 @@ pub fn get_coupling_snapshot(
         return Ok(None);
     };
     let bytes = value.value();
-    if bytes.len() > MAX_CACHE_BYTES || bytes.first() != Some(&CACHE_VERSION) {
+    if bytes.len() > COUPLING_CACHE_MAX_BYTES || bytes.first() != Some(&CACHE_VERSION) {
         return Ok(None);
     }
     match serde_json::from_slice(&bytes[1..]) {
@@ -48,17 +54,13 @@ pub fn put_coupling_snapshot(
     database: &StoreHandle,
     repository: &str,
     snapshot: &CouplingSnapshot,
-) -> Result<(), Error> {
+) -> Result<CouplingSnapshotCacheWrite, Error> {
     let mut bytes = vec![CACHE_VERSION];
     bytes.extend(
         serde_json::to_vec(snapshot).map_err(store_err("encode", COUPLING_CACHE_TABLE.name()))?,
     );
-    if bytes.len() > MAX_CACHE_BYTES {
-        return Err(Error::Store {
-            operation: "cache_size",
-            table: COUPLING_CACHE_TABLE.name().to_owned(),
-            detail: "coupling cache exceeds its byte limit".to_owned(),
-        });
+    if bytes.len() > COUPLING_CACHE_MAX_BYTES {
+        return Ok(CouplingSnapshotCacheWrite::SkippedOversize);
     }
     let transaction =
         database.begin_write().map_err(store_err("begin_write", COUPLING_CACHE_TABLE.name()))?;
@@ -91,5 +93,6 @@ pub fn put_coupling_snapshot(
                 .map_err(store_err("evict", COUPLING_CACHE_TABLE.name()))?;
         }
     }
-    transaction.commit().map_err(store_err("commit", COUPLING_CACHE_TABLE.name()))
+    transaction.commit().map_err(store_err("commit", COUPLING_CACHE_TABLE.name()))?;
+    Ok(CouplingSnapshotCacheWrite::Cached)
 }

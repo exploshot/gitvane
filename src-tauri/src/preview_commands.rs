@@ -58,13 +58,39 @@ pub struct PreviewWebviews {
 
 #[derive(Default)]
 struct PreviewWebviewState {
-    pending: BTreeMap<PreviewSessionKey, PreviewBounds>,
+    pending: BTreeMap<PreviewSessionKey, (u64, PreviewBounds)>,
     open: BTreeMap<PreviewSessionKey, PreviewWebview>,
 }
 
 struct PreviewWebview {
     webview: tauri::Webview,
     data_directory: PathBuf,
+    owner: PreviewWebviewOwner,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreviewWebviewOwner(u64);
+
+impl PreviewWebviewOwner {
+    pub fn new(generation: u64) -> Self {
+        Self(generation)
+    }
+
+    pub fn can_claim(self, generation: u64) -> bool {
+        generation >= self.0
+    }
+
+    pub fn claim(&mut self, generation: u64) -> bool {
+        if !self.can_claim(generation) {
+            return false;
+        }
+        self.0 = generation;
+        true
+    }
+
+    pub fn owns(self, generation: u64) -> bool {
+        self.0 == generation
+    }
 }
 
 impl Default for PreviewWebviews {
@@ -231,6 +257,7 @@ fn label() -> Result<String, IpcError> {
 pub async fn set_preview_viewport(
     session_id: String,
     bounds: PreviewBounds,
+    owner: u64,
     app: tauri::AppHandle,
     service: State<'_, Arc<PreviewService>>,
     webviews: State<'_, PreviewWebviews>,
@@ -243,7 +270,13 @@ pub async fn set_preview_viewport(
     }
     let bounds = window_bounds(&app, bounds)?;
     let mut state = webviews.inner.lock().map_err(|_| failed())?;
-    if let Some(entry) = state.open.get(&key) {
+    if state.pending.get(&key).is_some_and(|(current, _)| owner < *current) {
+        return Err(refused());
+    }
+    if let Some(entry) = state.open.get_mut(&key) {
+        if !entry.owner.can_claim(owner) {
+            return Err(refused());
+        }
         entry
             .webview
             .set_bounds(tauri::Rect {
@@ -251,8 +284,9 @@ pub async fn set_preview_viewport(
                 size: tauri::Size::Logical(tauri::LogicalSize::new(bounds.width, bounds.height)),
             })
             .map_err(|_| failed())?;
+        entry.owner.claim(owner);
     }
-    state.pending.insert(key, bounds);
+    state.pending.insert(key, (owner, bounds));
     Ok(())
 }
 
@@ -260,6 +294,7 @@ pub async fn set_preview_viewport(
 #[specta::specta]
 pub async fn open_preview_webview(
     session_id: String,
+    owner: u64,
     app: tauri::AppHandle,
     service: State<'_, Arc<PreviewService>>,
     webviews: State<'_, PreviewWebviews>,
@@ -269,7 +304,13 @@ pub async fn open_preview_webview(
     let expected_endpoint = endpoint.clone();
     let window = main_window(&app)?;
     let mut state = webviews.inner.lock().map_err(|_| failed())?;
-    if state.open.contains_key(&key) {
+    if state.pending.get(&key).is_none_or(|(current, _)| *current != owner) {
+        return Err(refused());
+    }
+    if let Some(entry) = state.open.get_mut(&key) {
+        if !entry.owner.claim(owner) {
+            return Err(refused());
+        }
         return Ok(());
     }
     let bootstrap = service
@@ -281,7 +322,7 @@ pub async fn open_preview_webview(
     if !preview_navigation_allowed(&endpoint, &bootstrap) {
         return Err(refused());
     }
-    let bounds = state.pending.get(&key).copied().ok_or_else(refused)?;
+    let bounds = state.pending.get(&key).map(|(_, bounds)| *bounds).ok_or_else(refused)?;
     let label = label()?;
     let data_directory = app
         .path()
@@ -309,7 +350,10 @@ pub async fn open_preview_webview(
             return Err(failed());
         }
     };
-    state.open.insert(key.clone(), PreviewWebview { webview, data_directory });
+    state.open.insert(
+        key.clone(),
+        PreviewWebview { webview, data_directory, owner: PreviewWebviewOwner::new(owner) },
+    );
     if !matches!(live_endpoint(&key, &service), Ok(current) if current == expected_endpoint) {
         close_registered(&mut state, &key)?;
         return Err(refused());
@@ -345,12 +389,18 @@ pub async fn navigate_preview(
 #[specta::specta]
 pub async fn close_preview_webview(
     session_id: String,
+    owner: u64,
     service: State<'_, Arc<PreviewService>>,
     webviews: State<'_, PreviewWebviews>,
 ) -> Result<(), IpcError> {
     let key = preview_session_key(&session_id)?;
     let live = live_endpoint(&key, &service);
     let mut state = webviews.inner.lock().map_err(|_| failed())?;
+    if state.open.get(&key).is_some_and(|entry| !entry.owner.owns(owner))
+        || state.pending.get(&key).is_some_and(|(current, _)| *current != owner)
+    {
+        return Ok(());
+    }
     if close_registered(&mut state, &key)? { live.map(|_| ()) } else { Err(refused()) }
 }
 

@@ -1775,6 +1775,14 @@ async fn refused_guest_stop_reports_running_guest_and_snapshot_residue() {
     assert_eq!(residue.guest_running, Some(false));
     assert_eq!(residue.snapshot_residue, Some(true));
     assert!(snapshot.exists());
+    let PreviewSessionOutcome::Session(polled) =
+        fixture.service.session(fixture.identity.clone()).expect("poll after residue")
+    else {
+        panic!("poll unavailable");
+    };
+    assert_eq!(polled.guest_running, Some(false));
+    assert_eq!(polled.snapshot_residue, Some(true));
+    assert_eq!(polled.phase, PreviewPhase::Failed);
     launcher.guest.state.lock().expect("guest").refuse_stop = false;
     fixture.service.stop(fixture.identity, generation).expect("retry stop");
     assert!(!snapshot.exists());

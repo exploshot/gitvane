@@ -1,9 +1,48 @@
 use crate::common;
 
 use common::commit_all;
-use git_engine::{MAX_BLOB_TEXT_BYTES, RevisionBlobSource};
+use git_engine::{MAX_BLOB_TEXT_BYTES, RevisionBlobSource, export_preview_configuration_file};
 use git2::Repository;
 use shared_errors::Error;
+use shared_types::preview::{PreviewExportOutcome, PreviewRejection};
+
+#[test]
+fn preview_export_creates_only_a_new_checked_in_path() {
+    let (directory, _) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
+    let repository_path = directory.path().to_str().expect("path");
+    assert_eq!(
+        export_preview_configuration_file(repository_path, "schema_version: 1\n").expect("export"),
+        PreviewExportOutcome::Exported
+    );
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join(".gitvane/preview.yaml"))
+            .expect("exported file"),
+        "schema_version: 1\n"
+    );
+    assert_eq!(
+        export_preview_configuration_file(repository_path, "changed\n").expect("second export"),
+        PreviewExportOutcome::Rejected(PreviewRejection::ExportExists)
+    );
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join(".gitvane/preview.yaml"))
+            .expect("unchanged file"),
+        "schema_version: 1\n"
+    );
+}
+
+#[test]
+fn preview_export_rejects_a_symlinked_configuration_directory() {
+    let (directory, _) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
+    let outside = tempfile::tempdir().expect("outside");
+    std::os::unix::fs::symlink(outside.path(), directory.path().join(".gitvane")).expect("symlink");
+    let result = export_preview_configuration_file(
+        directory.path().to_str().expect("path"),
+        "schema_version: 1\n",
+    )
+    .expect("export result");
+    assert_eq!(result, PreviewExportOutcome::Rejected(PreviewRejection::InvalidPath));
+    assert!(!outside.path().join("preview.yaml").exists());
+}
 
 const TEXT_PATH: &str = "notes/alpha.txt";
 const MISSING_PATH: &str = "notes/missing.txt";

@@ -15,10 +15,10 @@ use shared_errors::{Error, MicroVmSessionId, Result};
 use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
-    PreviewFailure, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
-    PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession, PreviewSessionOutcome,
-    PreviewSettings, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
-    PreviewUnavailable, StartPreviewRequest, resolve_preview_proposal,
+    PreviewConfigurationOutcome, PreviewFailure, PreviewIdentity, PreviewIdentityOutcome,
+    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession,
+    PreviewSessionOutcome, PreviewSettings, PreviewStartAuthorization, PreviewStartOutcome,
+    PreviewStopReason, PreviewUnavailable, StartPreviewRequest, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::{LocalDirectoryPath, RecordId, SqlStore};
@@ -428,12 +428,54 @@ impl PreviewService {
         self.store.put_preview_layers(identity, layers, proposal)
     }
 
+    pub fn configuration_source(
+        &self,
+        repository_path: &str,
+        identity: &PreviewIdentity,
+        context: &ResolutionContext,
+        detection_only: bool,
+    ) -> PreviewConfigurationOutcome {
+        if identity.validate().is_err() {
+            return PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Revision);
+        }
+        crate::preview_configuration::preview_configuration(
+            repository_path,
+            &identity.revision,
+            context,
+            &|toolchain| self.launcher.managed_image(toolchain),
+            detection_only,
+        )
+    }
+
+    pub async fn configuration_context(
+        &self,
+        repository_path: &str,
+        identity: &PreviewIdentity,
+    ) -> std::result::Result<ResolutionContext, PreviewUnavailable> {
+        let request = StartPreviewRequest {
+            repository_path: repository_path.to_owned(),
+            identity: identity.clone(),
+        };
+        request.validate().map_err(|_| PreviewUnavailable::Repository)?;
+        self.check_source(&request).await
+    }
+
     pub fn authorize(
         &self,
         identity: PreviewIdentity,
         authorization: PreviewLocalAuthorization,
     ) -> Result<()> {
         self.store.set_preview_authorization(identity, authorization)
+    }
+
+    pub fn approve(&self, identity: PreviewIdentity) -> Result<()> {
+        let settings = self.store.get_preview_settings(identity.clone())?.ok_or_else(invalid)?;
+        let authorization = PreviewLocalAuthorization {
+            proposal_sha256: settings.proposal.digest().map_err(|_| invalid())?,
+            secret_refs: Vec::new(),
+            allowed_requirements: Vec::new(),
+        };
+        self.authorize(identity, authorization)
     }
 
     pub fn settings(&self, identity: PreviewIdentity) -> Result<Option<PreviewSettings>> {

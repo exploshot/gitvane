@@ -13,6 +13,7 @@ pub const MAX_PREVIEW_ID_BYTES: usize = 256;
 pub const MAX_PREVIEW_PATH_BYTES: usize = 1024;
 pub const MAX_PREVIEW_SOURCE_PATH_BYTES: usize = 4096;
 pub const MAX_PREVIEW_COMMAND_BYTES: usize = 4096;
+pub const MAX_PREVIEW_CONFIG_BYTES: usize = 64 * 1024;
 pub const MAX_PREVIEW_ARGUMENTS: usize = 64;
 pub const MAX_PREVIEW_REQUIREMENTS: usize = 32;
 pub const MAX_PREVIEW_ROUTE_BYTES: usize = 512;
@@ -53,6 +54,7 @@ pub enum PreviewRejection {
     InvalidRevision,
     InvalidPath,
     InvalidImage,
+    MissingImage,
     InvalidCommand,
     InvalidPort,
     InvalidRoute,
@@ -60,6 +62,11 @@ pub enum PreviewRejection {
     Unauthorized,
     StaleRevision,
     InvalidTransition,
+    InvalidConfiguration,
+    ConfigurationTooLarge,
+    NoProjectDetected,
+    ProjectRootUnavailable,
+    ExportExists,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
@@ -227,6 +234,38 @@ pub struct PreviewProposal {
 pub struct PreviewProposalLayer {
     pub scope: ConfigurationScope,
     pub proposal: PreviewProposal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewConfigurationSource {
+    File,
+    Detected,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewConfigurationDraft {
+    pub source: PreviewConfigurationSource,
+    pub context: ResolutionContext,
+    pub layers: Vec<PreviewProposalLayer>,
+    pub proposal: PreviewProposal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewConfigurationOutcome {
+    Draft(PreviewConfigurationDraft),
+    Rejected(PreviewRejection),
+    Unavailable(PreviewUnavailable),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewExportOutcome {
+    Exported,
+    Rejected(PreviewRejection),
+    Unavailable(PreviewUnavailable),
 }
 
 pub fn resolve_preview_proposal(
@@ -397,6 +436,7 @@ impl StartPreviewRequest {
 #[serde(rename_all = "camelCase")]
 pub enum PreviewUnavailable {
     Repository,
+    ProjectRoot,
     PullRequest,
     Revision,
     Configuration,

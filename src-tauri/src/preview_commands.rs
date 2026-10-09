@@ -4,9 +4,10 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use shared_types::preview::{
-    PreviewConnection, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
-    PreviewPhase, PreviewProposalLayer, PreviewSession, PreviewSessionOutcome,
-    PreviewSettingsOutcome, PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
+    PreviewConfigurationOutcome, PreviewConnection, PreviewExportOutcome, PreviewIdentity,
+    PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
+    PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettingsOutcome,
+    PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use specta::Type;
@@ -417,12 +418,72 @@ pub async fn save_preview_proposal(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn read_preview_configuration_source(
+    repository_path: String,
+    identity: PreviewIdentity,
+    detection_only: bool,
+    service: State<'_, Arc<PreviewService>>,
+) -> Result<PreviewConfigurationOutcome, IpcError> {
+    let context = match service.configuration_context(&repository_path, &identity).await {
+        Ok(context) => context,
+        Err(reason) => return Ok(PreviewConfigurationOutcome::Unavailable(reason)),
+    };
+    let path = repository_path.clone();
+    let service = Arc::clone(&service);
+    match run_repository_operation(repository_path, GitOperationKind::Read, move || {
+        Ok(service.configuration_source(&path, &identity, &context, detection_only))
+    })
+    .await
+    {
+        Ok(outcome) => Ok(outcome),
+        Err(_) => Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository)),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn export_preview_configuration(proposal: PreviewProposal) -> Result<String, IpcError> {
+    workspace_runtime::preview_configuration::export_preview_yaml(&proposal).map_err(|_| refused())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn write_preview_configuration(
+    repository_path: String,
+    proposal: PreviewProposal,
+) -> Result<PreviewExportOutcome, IpcError> {
+    let yaml = match workspace_runtime::preview_configuration::export_preview_yaml(&proposal) {
+        Ok(yaml) => yaml,
+        Err(rejection) => return Ok(PreviewExportOutcome::Rejected(rejection)),
+    };
+    let path = repository_path.clone();
+    match run_repository_operation(repository_path, GitOperationKind::Mutation, move || {
+        git_engine::export_preview_configuration_file(&path, &yaml)
+    })
+    .await
+    {
+        Ok(outcome) => Ok(outcome),
+        Err(_) => Ok(PreviewExportOutcome::Unavailable(PreviewUnavailable::Repository)),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn authorize_preview_configuration(
     identity: PreviewIdentity,
     authorization: PreviewLocalAuthorization,
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<(), IpcError> {
     service.authorize(identity, authorization).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn approve_preview_configuration(
+    identity: PreviewIdentity,
+    service: State<'_, Arc<PreviewService>>,
+) -> Result<(), IpcError> {
+    service.approve(identity).map_err(IpcError::from)
 }
 
 #[tauri::command]

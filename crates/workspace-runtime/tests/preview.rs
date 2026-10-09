@@ -30,6 +30,46 @@ const SCRATCH_DIRECTORY_MODE: u32 = 0o700;
 const STOP_QUEUED_OUTPUT: &[u8] = b"queued preview output";
 const STOP_FINAL_OUTPUT: &[u8] = b"final preview output";
 
+#[test]
+fn local_approval_is_bound_to_the_current_proposal_digest() {
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let service = PreviewService::new(Arc::clone(&store));
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: "a".repeat(PREVIEW_OID_BYTES),
+    };
+    let first = proposal();
+    put_proposal(&store, identity.clone(), first.clone()).expect("first proposal");
+    assert!(
+        service
+            .settings(identity.clone())
+            .expect("settings")
+            .expect("proposal")
+            .local_authorization
+            .is_none()
+    );
+    service.approve(identity.clone()).expect("approve");
+    let approved = service.settings(identity.clone()).expect("settings").expect("proposal");
+    assert_eq!(
+        approved.local_authorization.expect("authorization").proposal_sha256,
+        first.digest().expect("digest")
+    );
+    let mut changed = first;
+    changed.start.args.push("dev".to_owned());
+    put_proposal(&store, identity.clone(), changed).expect("changed proposal");
+    assert!(
+        service
+            .settings(identity)
+            .expect("settings")
+            .expect("proposal")
+            .local_authorization
+            .is_none()
+    );
+}
+
 fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {
     let file = root.join("web/index.html");
     std::fs::create_dir_all(file.parent().expect("parent")).expect("web directory");

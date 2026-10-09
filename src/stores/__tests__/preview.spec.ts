@@ -7,6 +7,11 @@ import type { PreviewIdentity, PreviewSession, PreviewSettings } from '@/types/g
 const api = vi.hoisted(() => ({
   resolvePreviewIdentity: vi.fn(),
   getPreviewConfiguration: vi.fn(),
+  readPreviewConfigurationSource: vi.fn(),
+  savePreviewProposal: vi.fn(),
+  approvePreviewConfiguration: vi.fn(),
+  exportPreviewConfiguration: vi.fn(),
+  writePreviewConfiguration: vi.fn(),
   getPreviewSession: vi.fn(),
   startPreview: vi.fn(),
   stopPreview: vi.fn(),
@@ -42,12 +47,100 @@ beforeEach(() => {
   vi.resetAllMocks()
   api.resolvePreviewIdentity.mockResolvedValue({ kind: 'identity', value: identity })
   api.getPreviewConfiguration.mockResolvedValue({ kind: 'settings', value: settings })
+  api.readPreviewConfigurationSource.mockResolvedValue({ kind: 'draft', value: { source: 'detected', context: { branchName: null, worktreeIdentity: null }, layers: [], proposal: settings.proposal } })
+  api.savePreviewProposal.mockResolvedValue(undefined)
+  api.approvePreviewConfiguration.mockResolvedValue(undefined)
+  api.exportPreviewConfiguration.mockResolvedValue('schema_version: 1\n')
+  api.writePreviewConfiguration.mockResolvedValue({ kind: 'exported' })
   api.getPreviewSession.mockResolvedValue({ kind: 'unavailable', value: 'session' })
   api.startPreview.mockResolvedValue({ kind: 'session', value: session(1) })
   api.stopPreview.mockResolvedValue({ kind: 'session', value: { ...session(1), phase: 'stopped' } })
 })
 
 describe('preview store', () => {
+  it('loads a detected revision draft without starting or approving it', async () => {
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'unavailable', value: 'configuration' })
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: { ...settings, localAuthorization: null } })
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    expect(api.readPreviewConfigurationSource).toHaveBeenCalledWith(REPOSITORY, identity)
+    expect(api.savePreviewProposal).toHaveBeenCalledOnce()
+    expect(api.approvePreviewConfiguration).not.toHaveBeenCalled()
+    expect(api.startPreview).not.toHaveBeenCalled()
+    expect(store.records[TAB]?.source).toBe('detected')
+    expect(store.records[TAB]?.unavailable).toBeNull()
+  })
+
+  it('shows a malformed checked-in file as a rejection', async () => {
+    api.readPreviewConfigurationSource.mockResolvedValueOnce({ kind: 'rejected', value: 'invalidConfiguration' })
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    expect(store.records[TAB]?.rejection).toBe('invalidConfiguration')
+    expect(api.savePreviewProposal).not.toHaveBeenCalled()
+  })
+
+  it('shows a missing project root as unavailable', async () => {
+    api.readPreviewConfigurationSource.mockResolvedValueOnce({ kind: 'unavailable', value: 'projectRoot' })
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    expect(store.records[TAB]?.unavailable).toBe('projectRoot')
+    expect(api.getPreviewConfiguration).not.toHaveBeenCalled()
+  })
+
+  it('rejects an empty detection result without saving a proposal', async () => {
+    api.readPreviewConfigurationSource.mockResolvedValueOnce({ kind: 'rejected', value: 'noProjectDetected' })
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    expect(store.records[TAB]?.rejection).toBe('noProjectDetected')
+    expect(api.savePreviewProposal).not.toHaveBeenCalled()
+  })
+
+  it('saves a local edit and approves the stored digest only on reviewer action', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    store.records[TAB]!.draftText = JSON.stringify({ ...settings.proposal, projectRoot: 'web' })
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
+      ...settings, proposal: { ...settings.proposal, projectRoot: 'web' }, localAuthorization: null,
+    } })
+    await store.saveDetectedDraft(TAB)
+    expect(api.savePreviewProposal).toHaveBeenCalledWith(identity,
+      [{ scope: { kind: 'repository' }, proposal: { ...settings.proposal, projectRoot: 'web' } }],
+      { branchName: null, worktreeIdentity: null })
+    expect(api.approvePreviewConfiguration).not.toHaveBeenCalled()
+    await store.approve(TAB)
+    expect(api.approvePreviewConfiguration).toHaveBeenCalledWith(identity)
+  })
+
+  it('exports a detected draft into a new repository configuration file', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    expect(await store.exportDraft(TAB, REPOSITORY)).toBe('schema_version: 1\n')
+    expect(api.writePreviewConfiguration).toHaveBeenCalledWith(REPOSITORY, settings.proposal)
+    expect(api.approvePreviewConfiguration).not.toHaveBeenCalled()
+  })
+
+  it('reports an existing configuration file without replacing it', async () => {
+    api.writePreviewConfiguration.mockResolvedValueOnce({ kind: 'rejected', value: 'exportExists' })
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    expect(await store.exportDraft(TAB, REPOSITORY)).toBeNull()
+    expect(store.records[TAB]?.rejection).toBe('exportExists')
+  })
+
+  it('requires fresh approval when the review head changes', async () => {
+    const nextIdentity = { ...identity, revision: NEXT_REVISION }
+    api.resolvePreviewIdentity.mockResolvedValueOnce({ kind: 'identity', value: nextIdentity })
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'unavailable', value: 'configuration' })
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
+      ...settings, identity: nextIdentity, localAuthorization: null,
+    } })
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, NEXT_REVISION)
+    expect(store.records[TAB]?.settings?.localAuthorization).toBeNull()
+    await store.start(TAB, REPOSITORY)
+    expect(api.startPreview).not.toHaveBeenCalled()
+  })
+
   it('loads configuration without executing until the reviewer starts preview', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)

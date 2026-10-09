@@ -133,6 +133,13 @@ fn clap_help_and_version_are_successful_display_requests() {
 }
 
 #[test]
+fn preview_configuration_commands_are_parsed() {
+    assert!(Cli::try_parse_from(["gv", "preview", "config", "show", "pull_request:1"]).is_ok());
+    assert!(Cli::try_parse_from(["gv", "preview", "config", "detect", "pull_request:1"]).is_ok());
+    assert!(Cli::try_parse_from(["gv", "preview", "config", "approve", "pull_request:1"]).is_ok());
+}
+
+#[test]
 fn binary_refusals_carry_stable_codes_classes_and_exit_codes() {
     let temp = tempfile::tempdir().unwrap();
     let missing = temp.path().join("missing");

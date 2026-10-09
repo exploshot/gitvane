@@ -20,6 +20,16 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; resize: [width: number] }>()
 const store = usePreviewStore()
 const state = computed(() => store.records[props.tabId] ?? null)
+const editor = computed({
+  get: () => state.value?.draftText ?? '',
+  set: (value: string) => { if (state.value !== null) state.value.draftText = value },
+})
+const unsavedDraft = computed(() => {
+  const current = state.value
+  return current !== null && current.source === 'detected' && current.settings !== null
+    && current.draftText !== JSON.stringify(current.settings.proposal, null, 2)
+})
+const exportText = ref<string | null>(null)
 const closeButton = ref<InstanceType<typeof GcButton> | null>(null)
 const viewport = ref<'desktop' | 'tablet' | 'mobile'>('desktop')
 const panel = ref<HTMLElement | null>(null)
@@ -52,6 +62,7 @@ const status = computed(() => {
   if (current === null || current.loading) return ''
   if (current.error !== null) return current.error
   if (current.unavailable !== null) return copy.unavailableReason(current.unavailable)
+  if (current.rejection != null) return copy.rejection(current.rejection)
   if (current.session?.phase === 'failed') return copy.failure(current.session.failure ?? 'unknown')
   if (current.session?.phase === 'stopped') return copy.stopped
   if (active.value && endpoint.value !== null) return copy.running
@@ -180,7 +191,7 @@ function keyResize(event: KeyboardEvent): void {
 }
 
 watch(() => [props.tabId, props.repositoryPath, props.pullRequestId, props.revision] as const,
-  () => { void store.open(props.tabId, props.repositoryPath, props.pullRequestId, props.revision) }, { immediate: true })
+  () => { exportText.value = null; void store.open(props.tabId, props.repositoryPath, props.pullRequestId, props.revision) }, { immediate: true })
 
 poll = setInterval(() => { void store.refresh(props.tabId) }, PREVIEW_POLL_MS)
 onUnmounted(() => {
@@ -209,6 +220,10 @@ function retry(): void {
 
 function start(): void {
   if (props.repositoryPath !== null) void store.start(props.tabId, props.repositoryPath)
+}
+
+async function exportDraft(): Promise<void> {
+  if (props.repositoryPath !== null) exportText.value = await store.exportDraft(props.tabId, props.repositoryPath)
 }
 
 function navigate(direction: PreviewNavigation): void {
@@ -242,13 +257,24 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <p v-if="stale">{{ copy.stale }}</p>
       <p v-else-if="state?.identity">{{ copy.current }}</p>
       <p v-if="state?.settings?.localAuthorization">{{ copy.configuration }} <code>{{ state.settings.localAuthorization.proposalSha256 }}</code></p>
+      <p v-if="state?.source">{{ copy.source }} {{ state.source === 'file' ? copy.sourceFile : copy.sourceDetected }}</p>
       <p v-if="state?.settings">{{ copy.image }} <code>{{ state.settings.proposal.image }}</code></p>
       <p v-if="state?.settings">{{ copy.toolchain }} <code>{{ state.settings.proposal.toolchain }}</code></p>
       <p v-if="state?.settings">{{ copy.projectRoot }} <code>{{ state.settings.proposal.projectRoot }}</code></p>
       <p v-if="state?.identity">{{ copy.identity }} <code>{{ state.identity.repositoryIdentity }}</code></p>
     </div>
+    <div v-if="state?.source === 'detected' && state.settings" class="preview-draft">
+      <label :for="`preview-draft-${tabId}`">{{ copy.draft }}</label>
+      <textarea :id="`preview-draft-${tabId}`" v-model="editor" data-ui="preview.draft" spellcheck="false" />
+      <p v-if="unsavedDraft">{{ copy.unsavedDraft }}</p>
+      <GcButton data-ui="preview.save-draft" @click="store.saveDetectedDraft(tabId)">{{ copy.saveDraft }}</GcButton>
+      <GcButton data-ui="preview.export-draft" :disabled="unsavedDraft || repositoryPath === null" @click="exportDraft">{{ copy.exportDraft }}</GcButton>
+      <p v-if="exportText !== null">{{ copy.exported }}</p>
+      <textarea v-if="exportText !== null" :aria-label="copy.exportName" :value="exportText" readonly />
+    </div>
     <div class="preview-controls">
-      <GcButton v-if="!active" data-ui="preview.start" :disabled="state?.starting || state?.loading || state?.settings?.localAuthorization == null || !state?.settings?.proposal.capabilities.browser || stale"
+      <GcButton v-if="state?.settings && !state.settings.localAuthorization" data-ui="preview.approve" :disabled="state.loading || stale || unsavedDraft" @click="store.approve(tabId)">{{ copy.approve }}</GcButton>
+      <GcButton v-if="!active" data-ui="preview.start" :disabled="state?.starting || state?.loading || state?.settings?.localAuthorization == null || !state?.settings?.proposal.capabilities.browser || stale || unsavedDraft"
         @click="start">{{ copy.start }}</GcButton>
       <GcButton v-if="active || state?.starting" :disabled="state?.stopping" @click="store.stop(tabId)">{{ copy.stop }}</GcButton>
       <GcButton :disabled="state?.loading || state?.starting" @click="retry">{{ copy.retry }}</GcButton>
@@ -286,6 +312,8 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
 .preview-header h2 { flex: 1; font-weight: 650; }
 .preview-meta { padding: var(--gc-size-8); overflow-wrap: anywhere; border-bottom: 1px solid var(--gc-bd); }
 .preview-meta p { margin-bottom: var(--gc-size-4); }
+.preview-draft { display: grid; gap: var(--gc-size-8); padding: var(--gc-size-8); border-bottom: 1px solid var(--gc-bd); }
+.preview-draft textarea { width: 100%; min-height: var(--gc-size-96); resize: vertical; }
 .preview-browser-controls { flex-wrap: wrap; }
 .preview-browser-controls input { min-width: 0; flex: 1; }
 .preview-surface { flex: 1; display: grid; place-content: center; padding: var(--gc-size-16); text-align: center; }

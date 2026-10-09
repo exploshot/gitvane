@@ -42,6 +42,7 @@ mod overlap;
 mod patch;
 mod path_identity;
 mod pre_push_hook;
+mod preview_configuration_export;
 mod preview_snapshot;
 mod pull;
 mod rebase;
@@ -197,6 +198,7 @@ pub use overlap::{
 };
 pub use patch::{MAX_PATCH_BYTES, apply_patch, create_patch_from_commit};
 pub use path_identity::{is_raw_path_identity, literal_path_identity};
+pub use preview_configuration_export::export_preview_configuration_file;
 pub use preview_snapshot::{
     PREVIEW_SNAPSHOT_ROOT, PreviewSnapshot, materialize_preview_revision,
     materialize_preview_revision_with_record, recover_preview_snapshot,

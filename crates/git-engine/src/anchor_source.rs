@@ -130,6 +130,41 @@ pub enum RevisionTreeListingTruncation {
 }
 
 impl RevisionBlobReader<'_> {
+    pub fn path_entry_exists(&self, repo_relative_path: &str) -> Result<bool, Error> {
+        let relative_path = repository_relative_path(repo_relative_path)?;
+        match self.tree.get_path(relative_path) {
+            Ok(_) => Ok(true),
+            Err(error)
+                if matches!(
+                    error.code(),
+                    git2::ErrorCode::NotFound | git2::ErrorCode::InvalidSpec
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(git_err("anchor_source_path_entry", error)),
+        }
+    }
+
+    pub fn directory_exists(&self, repo_relative_path: &str) -> Result<bool, Error> {
+        if repo_relative_path == "." {
+            return Ok(true);
+        }
+        let relative_path = repository_relative_path(repo_relative_path)?;
+        match self.tree.get_path(relative_path) {
+            Ok(entry) => Ok(entry.kind() == Some(ObjectType::Tree)),
+            Err(error)
+                if matches!(
+                    error.code(),
+                    git2::ErrorCode::NotFound | git2::ErrorCode::InvalidSpec
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(git_err("anchor_source_directory", error)),
+        }
+    }
+
     pub fn read_blob_text(&self, repo_relative_path: &str) -> Result<Option<String>, Error> {
         let relative_path = repository_relative_path(repo_relative_path)?;
         let entry = match self.tree.get_path(relative_path) {

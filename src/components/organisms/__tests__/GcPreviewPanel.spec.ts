@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
 import { PREVIEW_COPY, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_DEFAULT_WIDTH_PX, PREVIEW_RESIZE_STEP_PX, PREVIEW_VIEWPORT_THROTTLE_MS } from '@/constants/preview'
 
-const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn() }))
+const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn(), saveDetectedDraft: vi.fn(), approve: vi.fn(), exportDraft: vi.fn() }))
 const browser = vi.hoisted(() => ({
     owner: 0,
     nextPreviewWebviewOwner: vi.fn(),
@@ -47,6 +47,48 @@ function measuredSurface(): void {
 }
 
 describe('GcPreviewPanel', () => {
+  it('shows checked-in configuration rejection without offering approval', () => {
+    preview.records.review = { loading: false, error: null, unavailable: null, rejection: 'invalidConfiguration', settings: null, session: null, staleRevision: null }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe(PREVIEW_COPY.rejection('invalidConfiguration'))
+    expect(wrapper.find('[data-ui="preview.approve"]').exists()).toBe(false)
+  })
+
+  it('shows a detected draft editor and approval as separate actions', async () => {
+    const proposal = { capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' }
+    preview.records.review = { loading: false, error: null, unavailable: null, rejection: null, source: 'detected',
+      identity: { repositoryIdentity: 'directory:1:2' }, draftText: JSON.stringify(proposal, null, 2),
+      settings: { localAuthorization: null, proposal },
+      session: null, staleRevision: null }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.text()).toContain(PREVIEW_COPY.sourceDetected)
+    expect(wrapper.find('[data-ui="preview.draft"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="preview.save-draft"]').trigger('click')
+    expect(preview.saveDetectedDraft).toHaveBeenCalledWith(props.tabId)
+    expect(preview.approve).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="preview.approve"]').trigger('click')
+    expect(preview.approve).toHaveBeenCalledWith(props.tabId)
+  })
+
+  it('keeps approval and execution disabled while detected edits are unsaved', () => {
+    preview.records.review = { loading: false, error: null, unavailable: null, rejection: null, source: 'detected',
+      identity: { repositoryIdentity: 'directory:1:2' }, draftText: '{"projectRoot":"web"}',
+      settings: { localAuthorization: null, proposal: { capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' } },
+      session: null, staleRevision: null }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.get('[data-ui="preview.approve"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="preview.start"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="preview.export-draft"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('shows local authorization as the next step for an unapproved draft', () => {
+    preview.records.review = { loading: false, error: null, unavailable: null, rejection: null,
+      source: 'file', settings: { localAuthorization: null, proposal: { capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' } },
+      session: null, staleRevision: null }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe(PREVIEW_COPY.authorization)
+  })
+
   it('keeps transient preparation progress out of the panel', () => {
     preview.records.review = { loading: true, session: null, staleRevision: null }
     const wrapper = mount(GcPreviewPanel, { props })

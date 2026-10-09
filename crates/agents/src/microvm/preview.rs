@@ -44,6 +44,7 @@ const SINGLE_LINK: u64 = 1;
 const PREVIEW_SHARE_PREFIX: &str = "gitvane-preview-";
 const COPY_DIRECTORY_MODE: u32 = 0o700;
 const COPY_FILE_MODE_BITS: u32 = 0o777;
+const MANAGED_PREVIEW_TOOLCHAINS: [&str; 3] = ["node", "python", "rust"];
 
 pub trait PreviewGuest: Send + Sync {
     fn stop(&self) -> PreviewGuestStop;
@@ -60,6 +61,10 @@ pub enum PreviewGuestStop {
 }
 
 pub trait PreviewGuestLauncher: Send + Sync {
+    fn managed_image(&self, _toolchain: &str) -> Option<String> {
+        None
+    }
+
     fn launch(
         &self,
         request: PreviewLaunchRequest<'_>,
@@ -203,6 +208,21 @@ impl MicroVmPreviewLauncher {
 }
 
 impl PreviewGuestLauncher for MicroVmPreviewLauncher {
+    fn managed_image(&self, toolchain: &str) -> Option<String> {
+        if !MANAGED_PREVIEW_TOOLCHAINS.contains(&toolchain) {
+            return None;
+        }
+        self.config.as_ref().ok().map(|config| {
+            let digest = config
+                .artifacts
+                .image_digest()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>();
+            format!("sha256:{digest}")
+        })
+    }
+
     fn launch(
         &self,
         request: PreviewLaunchRequest<'_>,

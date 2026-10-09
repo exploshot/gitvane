@@ -262,6 +262,7 @@ class GuestProfileControlTests(unittest.TestCase):
         self.assertIn('greeting.extend_from_slice(mount_identity.sha256.as_bytes())', handshake)
         self.assertIn('CONTROL_OUTPUT_REGISTRATION.to_vec()', handshake)
         self.assertIn('write_all(&output_registration.encode(FrameLimits::default())?)', handshake)
+        self.assertIn('read_output_ready_bounded(output.as_mut(), &description.session_id, nonce)?;', handshake)
         self.assertIn('const CONTROL_HELLO: &[u8] = b"hello:";', host)
         self.assertIn('#define PROFILE_HELLO "hello:"', HEADER.read_text())
         with tempfile.TemporaryDirectory() as directory:
@@ -377,10 +378,12 @@ class GuestProfileControlTests(unittest.TestCase):
                                 reply = self.read_socket_frame(control)
                                 self.assertEqual(reply[74:], b'oauth-installed:codex')
                                 self.assertEqual((root / 'codex/auth.json').read_bytes(), CREDENTIAL)
-                                self.assertEqual(
-                                    self.read_socket_frame(output)[74:],
-                                    b'gitvane-service: session ready\n',
-                                )
+                                ready = self.read_socket_frame(output)
+                                self.assertEqual(ready[:2], bytes((PROTOCOL_VERSION, OUTPUT_CHANNEL)))
+                                self.assertEqual(ready[2:66], SESSION + NONCE)
+                                self.assertEqual(struct.unpack('>Q', ready[66:74])[0], HELLO_SEQUENCE)
+                                self.assertEqual(ready[74:], b'gitvane-service: session ready\n')
+                                self.assertGreater(len(ready[74:]), 1)
                                 control.sendall(record(frame(b'oauth-revoke:codex', REVOKE_SEQUENCE)))
                                 reply = self.read_socket_frame(control)
                                 self.assertEqual(reply[74:], b'oauth-revoked:codex')

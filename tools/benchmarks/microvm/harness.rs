@@ -45,6 +45,8 @@ const GUEST_IO_MODE: u32 = 0o644;
 const GUEST_IO_CONTENT_BYTE: u8 = b'Z';
 const GUEST_TRUE_PROGRAM: &str = "/bin/true";
 const GUEST_PYTHON_PROGRAM: &str = "/bin/python3";
+const GUEST_FIRST_OUTPUT_SCRIPT: &str = "import sys; sys.stdout.write('x')";
+const GUEST_FIRST_OUTPUT_BYTES: &[u8] = b"x";
 const GUEST_WORKTREE_PATH: &str = "/worktree";
 const GUEST_IO_DIRECTORY_PREFIX: &str = "ngg-microvm-bench-";
 const GUEST_IO_FILE: &str = "ngg-microvm-bench-payload";
@@ -53,7 +55,7 @@ const GUEST_PHASE_FAILED: &str = "guest command phase failed";
 const GUEST_IO_INVALID: &str = "guest VirtioFS sample is incomplete or invalid";
 const HOST_IO_INVALID: &str = "host worktree file differs from guest sample";
 const STOP_GRACE: Duration = Duration::from_secs(5);
-const OUTPUT_WAIT_FAILED: &str = "first output deadline or stream closed";
+const OUTPUT_WAIT_FAILED: &str = "first guest task output deadline or stream closed";
 const INVALID_CLOCK: &str = "measurement clock went backwards or overflowed";
 const INVALID_DIGEST: &str = "invalid artifact digest";
 const INVALID_HOST_FACTS: &str = "invalid host facts";
@@ -835,41 +837,35 @@ impl SessionCycle for MicroVmCycle {
                 let start = self.clock.now();
                 let (session, mut events) =
                     MicroVmSession::start(spec, self.services.clone()).await?;
-                let observed = async {
-                    loop {
-                        let event = tokio::time::timeout(FIRST_OUTPUT_DEADLINE, events.recv())
-                            .await
-                            .map_err(|_| MeasurementError::Invalid(OUTPUT_WAIT_FAILED))?
-                            .ok_or(MeasurementError::Invalid(OUTPUT_WAIT_FAILED))?;
-                        match event {
-                            SessionEvent::Stdout { bytes, .. }
-                            | SessionEvent::Stderr { bytes, .. } => {
-                                return Ok((self.clock.now(), bytes.as_slice().len()));
-                            }
-                            SessionEvent::Exited { .. } => {
-                                return Err(MeasurementError::Invalid(OUTPUT_WAIT_FAILED));
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                .await;
-                let (first_output, first_output_bytes) = match observed {
-                    Ok(sample) => sample,
-                    Err(error) => {
-                        let report = session.stop(STOP_GRACE).await?;
-                        if !report.residue.is_empty()
-                            || !report.guest_stopped
-                            || !report.sidecars_reaped
-                            || !report.mounts_released
-                            || !report.overlay_removed
-                        {
-                            return Err(MeasurementError::Residue(report.residue));
-                        }
-                        return Err(error);
-                    }
-                };
                 let guest_phase = async {
+                    let first = tokio::time::timeout(
+                        FIRST_OUTPUT_DEADLINE,
+                        session.run_guest_task(&guest_task(
+                            GUEST_PYTHON_PROGRAM,
+                            &["-c", GUEST_FIRST_OUTPUT_SCRIPT],
+                        )?),
+                    )
+                    .await
+                    .map_err(|_| MeasurementError::Invalid(OUTPUT_WAIT_FAILED))??;
+                    let first_output = self.clock.now();
+                    if first.exit_code != 0
+                        || first.stdout.as_slice() != GUEST_FIRST_OUTPUT_BYTES
+                        || !first.stderr.is_empty()
+                    {
+                        return Err(MeasurementError::Invalid(OUTPUT_WAIT_FAILED));
+                    }
+                    while let Ok(event) = events.try_recv() {
+                        if matches!(
+                            event,
+                            SessionEvent::Stdout { .. }
+                                | SessionEvent::Stderr { .. }
+                                | SessionEvent::OutputTruncated { .. }
+                                | SessionEvent::OutputFrameLimitExceeded { .. }
+                                | SessionEvent::Exited { .. }
+                        ) {
+                            return Err(MeasurementError::Invalid(OUTPUT_WAIT_FAILED));
+                        }
+                    }
                     let true_result =
                         session.run_guest_task(&guest_task(GUEST_TRUE_PROGRAM, &[])?).await?;
                     if true_result.exit_code != 0 {
@@ -922,24 +918,25 @@ impl SessionCycle for MicroVmCycle {
                     {
                         return Err(MeasurementError::Invalid(HOST_IO_INVALID));
                     }
-                    Ok((true_result.exit_code, sample))
+                    Ok((first_output, first.stdout.len(), true_result.exit_code, sample))
                 }
                 .await;
-                let (guest_true_exit_code, virtiofs) = match guest_phase {
-                    Ok(sample) => sample,
-                    Err(error) => {
-                        let report = session.stop(STOP_GRACE).await?;
-                        if !report.residue.is_empty()
-                            || !report.guest_stopped
-                            || !report.sidecars_reaped
-                            || !report.mounts_released
-                            || !report.overlay_removed
-                        {
-                            return Err(MeasurementError::Residue(report.residue));
+                let (first_output, first_output_bytes, guest_true_exit_code, virtiofs) =
+                    match guest_phase {
+                        Ok(sample) => sample,
+                        Err(error) => {
+                            let report = session.stop(STOP_GRACE).await?;
+                            if !report.residue.is_empty()
+                                || !report.guest_stopped
+                                || !report.sidecars_reaped
+                                || !report.mounts_released
+                                || !report.overlay_removed
+                            {
+                                return Err(MeasurementError::Residue(report.residue));
+                            }
+                            return Err(error);
                         }
-                        return Err(error);
-                    }
-                };
+                    };
                 let stop_started = self.clock.now();
                 let report = session.stop(STOP_GRACE).await?;
                 let teardown_end = self.clock.now();

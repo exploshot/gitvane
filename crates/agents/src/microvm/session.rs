@@ -89,6 +89,7 @@ const CONTROL_EXIT: &[u8] = b"exit";
 const CONTROL_CAPABILITY: &[u8] = b"capability:";
 const CONTROL_HELLO: &[u8] = b"hello:";
 const CONTROL_OUTPUT_REGISTRATION: &[u8] = b"output";
+const OUTPUT_READY_MESSAGE: &[u8] = b"gitvane-service: session ready\n";
 const CONTROL_STDIN_CLOSED: &[u8] = b"stdin-closed";
 const CONTROL_PROFILE_INSTALL: &[u8] = b"oauth-install:";
 const CONTROL_PROFILE_INSTALLED: &[u8] = b"oauth-installed:";
@@ -379,6 +380,23 @@ pub fn read_handshake_frame_bounded(
     let mut reader = DeadlineVmReader { stream, descriptor, deadline };
     GuestFrame::read_from(&mut reader, FrameLimits::default())
         .map_err(|_| refused(MicroVmStage::Handshake, MicroVmRefusal::InvalidGuestProtocol))
+}
+
+pub fn read_output_ready_bounded(
+    stream: &mut dyn VmStream,
+    id: &MicroVmSessionId,
+    nonce: &[u8; HOST_NONCE_BYTES],
+) -> Result<()> {
+    let frame = read_handshake_frame_bounded(stream, id, CLI_ACK_DEADLINE)?;
+    if frame.channel() != GuestChannel::Stdio(StdioChannel::Stdout)
+        || frame.session_id() != id
+        || frame.nonce() != nonce
+        || frame.sequence() != OUTPUT_SEQUENCE_STEP
+        || frame.payload() != OUTPUT_READY_MESSAGE
+    {
+        return Err(refused(MicroVmStage::Handshake, MicroVmRefusal::InvalidGuestProtocol));
+    }
+    Ok(())
 }
 
 pub fn forward_worker_events(
@@ -4174,6 +4192,7 @@ impl GuestTransport for NativeGuestTransport {
         output
             .write_all(&output_registration.encode(FrameLimits::default())?)
             .map_err(|_| failed(MicroVmStage::Handshake, &description.session_id))?;
+        read_output_ready_bounded(output.as_mut(), &description.session_id, nonce)?;
         clear_idle_read_timeout(output.as_ref(), &description.session_id, MicroVmStage::Handshake)?;
         let output_tx = self.output_tx.clone();
         std::thread::Builder::new()

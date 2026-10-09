@@ -53,6 +53,21 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('session_challenge(frame + 2, PROFILE_WORKTREE_ROOT, share_challenge)', service)
         self.assertIn('send_output_ready(channel, bytes, read_deadline_ms)', service)
         self.assertIn('SESSION_READY_MESSAGE', service)
+        session = SESSION_BACKEND.read_text()
+        handshake = session.split('impl GuestTransport for NativeGuestTransport', 1)[1]
+        registration = handshake.split('let output_registration = GuestFrame::new(', 1)[1]
+        self.assertLess(
+            registration.index('read_output_ready_bounded(output.as_mut(), &description.session_id, nonce)?;'),
+            registration.index('let output_tx = self.output_tx.clone();'),
+        )
+        acknowledgement = session.split('pub fn read_output_ready_bounded(', 1)[1].split('\n}\n', 1)[0]
+        for check in (
+            'GuestChannel::Stdio(StdioChannel::Stdout)', 'frame.session_id() != id',
+            'frame.nonce() != nonce', 'frame.sequence() != OUTPUT_SEQUENCE_STEP',
+            'frame.payload() != OUTPUT_READY_MESSAGE',
+        ):
+            self.assertIn(check, acknowledgement)
+        self.assertEqual(service.count('send_output_ready(channel, bytes, read_deadline_ms)'), 1)
 
     def test_session_mount_report_rejects_wrong_tag_point_and_filesystem(self):
         source = TASK_SERVICE.read_text()

@@ -30,8 +30,8 @@ use agents::microvm::session::{
     MicroVmSession, MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits, SelectedCliProfile,
     SessionArtifacts, SessionBackend, SessionCapacity, SessionClock, SessionFuture, SessionGateway,
     SessionRecords, SessionServices, SessionSpec, clear_idle_read_timeout, connect_session_stream,
-    forward_worker_events, read_handshake_frame_bounded, validate_preview_snapshot_mount,
-    validate_worker_mount,
+    forward_worker_events, read_handshake_frame_bounded, read_output_ready_bounded,
+    validate_preview_snapshot_mount, validate_worker_mount,
 };
 
 #[cfg(target_os = "macos")]
@@ -127,6 +127,83 @@ fn native_handshake_reader_rejects_task_protocol_ack() {
     let result = read_handshake_frame_bounded(&mut host, &session_id(), Duration::from_millis(100));
     assert!(matches!(
         result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Handshake,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        })
+    ));
+}
+
+#[test]
+fn output_registration_ready_is_consumed_before_budgeted_stdout() {
+    const READY: &[u8] = b"gitvane-service: session ready\n";
+    const OUTPUT_BUDGET: usize = 1;
+    let (mut host, mut guest) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+    let id = session_id();
+    let nonce = [7_u8; HOST_NONCE_BYTES];
+    let ready = GuestFrame::new(
+        GuestChannel::Stdio(StdioChannel::Stdout),
+        id.clone(),
+        nonce,
+        1,
+        READY.to_vec(),
+        agents::microvm::protocol::FrameLimits::default(),
+    )
+    .expect("ready frame");
+    let stdout = GuestFrame::new(
+        GuestChannel::Stdio(StdioChannel::Stdout),
+        id.clone(),
+        nonce,
+        2,
+        b"x".to_vec(),
+        agents::microvm::protocol::FrameLimits::default(),
+    )
+    .expect("agent output frame");
+    guest
+        .write_all(
+            &ready.encode(agents::microvm::protocol::FrameLimits::default()).expect("encode ready"),
+        )
+        .expect("write ready");
+    guest
+        .write_all(
+            &stdout
+                .encode(agents::microvm::protocol::FrameLimits::default())
+                .expect("encode output"),
+        )
+        .expect("write output");
+    read_output_ready_bounded(&mut host, &id, &nonce).expect("consume readiness");
+    let recorded =
+        GuestFrame::read_from(&mut host, agents::microvm::protocol::FrameLimits::default())
+            .expect("read agent output");
+    assert_eq!(recorded.channel(), GuestChannel::Stdio(StdioChannel::Stdout));
+    assert_eq!(recorded.payload(), b"x");
+    assert_ne!(recorded.payload(), READY);
+    assert_eq!(recorded.payload().len(), OUTPUT_BUDGET);
+}
+
+#[test]
+fn output_registration_rejects_unexpected_acknowledgement() {
+    let (mut host, mut guest) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+    let id = session_id();
+    let nonce = [7_u8; HOST_NONCE_BYTES];
+    let frame = GuestFrame::new(
+        GuestChannel::Stdio(StdioChannel::Stderr),
+        id.clone(),
+        nonce,
+        1,
+        b"gitvane-service: session ready\n".to_vec(),
+        agents::microvm::protocol::FrameLimits::default(),
+    )
+    .expect("invalid readiness frame");
+    guest
+        .write_all(
+            &frame
+                .encode(agents::microvm::protocol::FrameLimits::default())
+                .expect("encode invalid frame"),
+        )
+        .expect("write invalid frame");
+    assert!(matches!(
+        read_output_ready_bounded(&mut host, &id, &nonce),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Handshake,
             reason: MicroVmRefusal::InvalidGuestProtocol,

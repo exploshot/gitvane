@@ -162,7 +162,8 @@ its timings cover the real VM backend and guest transport, not provider egress.
 Each cycle starts a new session against the same immutable guest artifacts.
 `preflight_ns` starts at the public session call and ends when the backend
 launch begins; `boot_to_handshake_ns` ends when the guest handshake returns;
-`first_output_ns` ends at the first received stdout or stderr event; `stop_ns`
+`first_output_ns` ends when a one-byte guest task completes and its stdout is
+received; `stop_ns`
 starts at the public stop call and ends when the backend stop returns; and
 `teardown_ns` ends when the public stop returns its complete report. The first
 cycle is labeled `first in-process cycle`; later cycles are warm with respect
@@ -171,9 +172,9 @@ snapshots before launch, at handshake and after teardown record session-scoped
 Linux VMM and virtiofsd PIDs, macOS in-process VM activity, fixture mounts,
 sockets, scratch directories and files, and the host process peak RSS. A new
 resource or a still-active macOS VM after teardown
-rejects the record. `first_output_bytes_per_second` is a first-chunk output
+rejects the record. `first_output_bytes_per_second` is a one-byte task output
 sample, not sustained guest or VirtioFS throughput. The handshake resource
-probe runs before event receipt, so first-output
+probe runs before the task, so first-output
 latency and its bytes/s sample include probe time. Start percentiles stop at
 the handshake mark and exclude that probe.
 

@@ -476,6 +476,7 @@ pub struct DaemonReadBinding {
     transport_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
     agent_runs: Option<Arc<RunServices>>,
     conflict_host: Option<(Arc<RunServices>, Arc<SqlStore>)>,
+    preview_mapping_store: Option<Arc<SqlStore>>,
 }
 
 struct JobOwner {
@@ -651,6 +652,7 @@ impl DaemonReadBinding {
             transport_credentials: None,
             agent_runs: None,
             conflict_host: None,
+            preview_mapping_store: None,
         }
     }
 
@@ -674,6 +676,11 @@ impl DaemonReadBinding {
 
     pub fn with_conflict_host(mut self, services: Arc<RunServices>, store: Arc<SqlStore>) -> Self {
         self.conflict_host = Some((services, store));
+        self
+    }
+
+    pub fn with_preview_mapping_store(mut self, store: Arc<SqlStore>) -> Self {
+        self.preview_mapping_store = Some(store);
         self
     }
 
@@ -2153,6 +2160,22 @@ impl ReadHandler for DaemonReadBinding {
             cancellation: cancellation.clone(),
         };
         let request = match request.params {
+            RepositoryOperation::PreviewMapping => {
+                return self.scope.with_valid_admission(&grant.admission, || {
+                    operation_guard.checkpoint()?;
+                    stop.checkpoint()?;
+                    let outcome = match self.preview_mapping_store.as_ref() {
+                        Some(store) => workspace_runtime::preview_mapping::read_repository(
+                            store,
+                            grant.admission.local(),
+                        ),
+                        None => shared_types::preview::PreviewMappingOutcome::Unavailable(
+                            shared_types::preview::PreviewMappingUnavailable::Storage,
+                        ),
+                    };
+                    Ok(RepositoryResult::PreviewMapping(outcome))
+                });
+            }
             RepositoryOperation::JobProgress(job) => {
                 return self.scope.with_valid_admission(&grant.admission, || {
                     operation_guard.checkpoint()?;
@@ -2337,6 +2360,7 @@ impl ReadHandler for DaemonReadBinding {
                 }
                 RepositoryOperation::HostClone(_)
                 | RepositoryOperation::LiveControl(_)
+                | RepositoryOperation::PreviewMapping
                 | RepositoryOperation::JobProgress(_)
                 | RepositoryOperation::JobCancel(_)
                 | RepositoryOperation::LeaseControl(_)

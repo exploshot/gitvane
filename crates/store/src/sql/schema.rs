@@ -33,6 +33,19 @@ diesel::table! {
 }
 
 diesel::table! {
+    preview_mapping (repository_identity, provider_repository_id, pull_request_id, revision) {
+        repository_identity -> Text,
+        provider_repository_id -> Text,
+        pull_request_id -> Text,
+        revision -> Text,
+        generation -> BigInt,
+        source_prefix -> Text,
+        adapter_json -> Text,
+        changed_paths_json -> Text,
+    }
+}
+
+diesel::table! {
     preview_vm_ownership (repository_identity, provider_repository_id, pull_request_id, revision) {
         repository_identity -> Text,
         provider_repository_id -> Text,
@@ -1151,6 +1164,7 @@ diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 diesel::allow_tables_to_appear_in_same_query!(
     preview_settings,
     preview_sessions,
+    preview_mapping,
     preview_vm_ownership,
     repository_configuration_legacy_keys,
     mcp_approval_scope,

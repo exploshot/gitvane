@@ -15,10 +15,10 @@ use shared_errors::{Error, MicroVmSessionId, Result};
 use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
-    PreviewFailure, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
-    PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession, PreviewSessionOutcome,
-    PreviewSettings, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
-    PreviewUnavailable, StartPreviewRequest, resolve_preview_proposal,
+    PreviewAdapterSnapshot, PreviewFailure, PreviewIdentity, PreviewIdentityOutcome,
+    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession,
+    PreviewSessionOutcome, PreviewSettings, PreviewStartAuthorization, PreviewStartOutcome,
+    PreviewStopReason, PreviewUnavailable, StartPreviewRequest, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::{LocalDirectoryPath, RecordId, SqlStore};
@@ -164,6 +164,29 @@ enum PreviewWorkspace {
 }
 
 impl PreviewService {
+    pub fn publish_adapter(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+        adapter: PreviewAdapterSnapshot,
+        changed_paths: Option<Vec<String>>,
+    ) -> Result<Option<PreviewAdapterSnapshot>> {
+        let Some(source) = self.live_adapter_source(&identity, generation)? else {
+            return Ok(None);
+        };
+        if !crate::preview_mapping::publish(
+            &self.store,
+            identity.clone(),
+            generation,
+            source.source_prefix,
+            adapter,
+            changed_paths,
+        )? {
+            return Ok(None);
+        }
+        crate::preview_mapping::read_session_adapter(&self.store, &identity, generation)
+    }
+
     fn reconcile_vm_record(
         &self,
         identity: &PreviewIdentity,

@@ -314,6 +314,7 @@ describe('GcPreviewPanel', () => {
       ], routeCandidates: [] })
     const wrapper = mount(GcPreviewPanel, { props: { ...props, changedPaths: ['src/App.vue', 'src/Server.vue'] } })
     await flushPromises()
+    expect(browser.getPreviewAdapter).toHaveBeenCalledWith(expect.any(String), ['src/App.vue', 'src/Server.vue'])
     const adapter = wrapper.get('[data-ui="preview.adapter"]')
     expect(adapter.attributes('data-mapping-status')).toBe('available')
     expect(adapter.findAll('li').length).toBeGreaterThan(0)

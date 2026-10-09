@@ -9,6 +9,7 @@ use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use shared_errors::{Error, RemoteProtocolRefusal};
 use shared_types::agent_runtime::AgentRun;
 use shared_types::parse_repository_endpoint;
+use shared_types::preview::{PreviewMappingOutcome, PreviewMappingUnavailable};
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RpcResponse,
@@ -166,6 +167,37 @@ impl PathDisplay {
 }
 
 impl Target {
+    pub async fn preview_mapping(&self) -> PreviewMappingOutcome {
+        match self {
+            Self::Local(local) => {
+                let data_dir = match data_dir::app_data_dir() {
+                    Ok(data_dir) => data_dir,
+                    Err(_) => {
+                        return PreviewMappingOutcome::Unavailable(
+                            PreviewMappingUnavailable::Storage,
+                        );
+                    }
+                };
+                let store = match store::open_peer_sql_store(&data_dir) {
+                    Ok(store) => store,
+                    Err(_) => {
+                        return PreviewMappingOutcome::Unavailable(
+                            PreviewMappingUnavailable::Storage,
+                        );
+                    }
+                };
+                workspace_runtime::preview_mapping::read_repository(&store, local.path())
+            }
+            Self::Remote(remote) => match remote.request(RepositoryOperation::PreviewMapping).await
+            {
+                Ok(RepositoryResult::PreviewMapping(outcome)) => outcome,
+                Ok(_) | Err(_) => {
+                    PreviewMappingOutcome::Unavailable(PreviewMappingUnavailable::RemoteSession)
+                }
+            },
+        }
+    }
+
     pub async fn open(global: &GlobalArgs) -> Result<Self, Failure> {
         Self::open_leased(global, None).await
     }

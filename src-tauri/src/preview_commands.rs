@@ -607,6 +607,7 @@ pub async fn navigate_preview(
 #[specta::specta]
 pub async fn get_preview_adapter(
     session_id: String,
+    changed_paths: Option<Vec<String>>,
     service: State<'_, Arc<PreviewService>>,
     webviews: State<'_, PreviewWebviews>,
 ) -> Result<PreviewAdapterSnapshot, IpcError> {
@@ -616,7 +617,12 @@ pub async fn get_preview_adapter(
     }
     let state = webviews.inner.lock().map_err(|_| failed())?;
     let Some(entry) = state.open.get(&key) else { return Ok(unavailable_adapter()) };
-    Ok(entry.adapter.lock().map_err(|_| failed())?.snapshot())
+    let adapter = entry.adapter.lock().map_err(|_| failed())?.snapshot();
+    drop(state);
+    match service.publish_adapter(key.identity, key.generation, adapter, changed_paths) {
+        Ok(Some(snapshot)) => Ok(snapshot),
+        Ok(None) | Err(_) => Ok(unavailable_adapter()),
+    }
 }
 
 #[tauri::command]

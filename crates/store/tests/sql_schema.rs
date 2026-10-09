@@ -14,10 +14,10 @@ use store::sql_schema::{
     mcp_approval_boundaries, mcp_approval_policy_digests, mcp_approval_scope,
     mcp_server_activations, mcp_tool_approvals, microvm_residue, microvm_sessions,
     model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
-    pool_history_retention_settings, pr_inbox_last_used_filter, preview_sessions, preview_settings,
-    preview_vm_ownership, provider_account, provider_account_team, provider_account_team_refresh,
-    provider_repository, pull_request, pull_request_cache_revision, pull_request_inbox_entry,
-    pull_request_inbox_state, pull_request_review_comparison,
+    pool_history_retention_settings, pr_inbox_last_used_filter, preview_mapping, preview_sessions,
+    preview_settings, preview_vm_ownership, provider_account, provider_account_team,
+    provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
+    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
     pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
     recent_repository, recent_repository_import, repository, repository_configuration_legacy_keys,
     repository_provider_link, review_analysis, review_analysis_chunk,
@@ -1474,6 +1474,23 @@ fn every_declared_column_survives_the_applied_migrations() {
             )>(&mut connection)
             .expect("preview session projection");
     assert!(preview_session_rows.is_empty());
+    covered += 1;
+
+    let _: Vec<(String, String, String, String, i64, String, String, String)> =
+        preview_mapping::table
+            .select((
+                preview_mapping::repository_identity,
+                preview_mapping::provider_repository_id,
+                preview_mapping::pull_request_id,
+                preview_mapping::revision,
+                preview_mapping::generation,
+                preview_mapping::source_prefix,
+                preview_mapping::adapter_json,
+                preview_mapping::changed_paths_json,
+            ))
+            .limit(ZERO_ROWS)
+            .load(&mut connection)
+            .expect("preview mapping projection");
     covered += 1;
 
     let preview_vm_rows = preview_vm_ownership::table

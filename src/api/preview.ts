@@ -72,8 +72,8 @@ export async function closePreviewWebview(sessionId: string, owner: number): Pro
   await unwrapIpc(await commands.closePreviewWebview(sessionId, owner), PreviewApiError)
 }
 
-export async function getPreviewAdapter(sessionId: string): Promise<PreviewAdapterSnapshot> {
-  return unwrapIpc(await commands.getPreviewAdapter(sessionId), PreviewApiError)
+export async function getPreviewAdapter(sessionId: string, changedPaths: string[] | null): Promise<PreviewAdapterSnapshot> {
+  return unwrapIpc(await commands.getPreviewAdapter(sessionId, changedPaths), PreviewApiError)
 }
 
 export async function focusPreviewInstance(sessionId: string, instanceId: string): Promise<void> {

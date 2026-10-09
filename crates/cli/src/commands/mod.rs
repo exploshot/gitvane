@@ -21,6 +21,7 @@ pub mod lease;
 pub mod log;
 pub mod merge;
 pub mod pr;
+pub mod preview;
 pub mod rebase;
 pub mod remote;
 pub mod remote_host;
@@ -109,6 +110,7 @@ const LOG_STREAM_SELECTION_ERROR: &str = "streaming requires a complete log sele
 const GRAPH_SUBCOMMAND_OPTIONS_ERROR: &str =
     "graph page options cannot be used with graph subcommands";
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
+const PREVIEW_ABOUT: &str = "Inspect live preview source mappings";
 const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
 const ACCOUNT_ABOUT: &str = "Manage provider accounts and OAuth availability";
 const AGENT_ABOUT: &str = "Inspect agent runs, messaging, tooling, conflicts and worktree leases";
@@ -177,6 +179,11 @@ pub enum Command {
     Pr {
         #[command(subcommand)]
         command: pr::PrCommand,
+    },
+    #[command(about = PREVIEW_ABOUT)]
+    Preview {
+        #[command(subcommand)]
+        command: preview::PreviewCommand,
     },
     #[command(about = REVIEW_ABOUT)]
     Review {
@@ -560,6 +567,16 @@ pub(crate) async fn run_with_placement(
     }
     let target = match Target::open_leased(global, lease).await {
         Ok(target) => target,
+        Err(_) if matches!(&command, Command::Preview { .. }) => {
+            let reason = if global.remote.is_some() {
+                shared_types::preview::PreviewMappingUnavailable::RemoteSession
+            } else {
+                shared_types::preview::PreviewMappingUnavailable::Repository
+            };
+            return preview::output(shared_types::preview::PreviewMappingOutcome::Unavailable(
+                reason,
+            ));
+        }
         Err(error) if agent_run && error.class() == shared_errors::ErrorClass::Transport => {
             return Err(agent::host_unavailable());
         }
@@ -592,6 +609,7 @@ async fn dispatch(
         Command::Job { command } => job::run(command, target).await,
         Command::Repo { command } => repo::run(command, target).await,
         Command::Pr { command } => pr::run(command, target).await,
+        Command::Preview { command } => preview::run(command, target).await,
         Command::Review { command } => review::run(command, target, global).await,
         Command::Git { command } => git::run(command, target, mcp).await,
         Command::Schema => schema::run(),

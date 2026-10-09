@@ -105,7 +105,8 @@ async fn fixture() -> Fixture {
         vec![(ProtocolText::try_from(LABEL.to_owned()).unwrap(), admission)],
     )
     .unwrap()
-    .with_agent_runs(Arc::clone(&services));
+    .with_agent_runs(Arc::clone(&services))
+    .with_preview_mapping_store(Arc::clone(&store));
     let server = Arc::new(
         RemoteServer::new(
             binding,
@@ -153,6 +154,34 @@ async fn call_bare(fixture: &Fixture, arguments: &[String]) -> serde_json::Value
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn daemon_preview_mapping_read_returns_a_typed_unavailable_session() {
+    let fixture = fixture().await;
+    let runtime = fixture.runtime.path().to_path_buf();
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_gv"))
+            .args([
+                "--remote",
+                runtime.to_str().expect("runtime path"),
+                "--grant",
+                LABEL,
+                "preview",
+                "mapping",
+                "--json",
+            ])
+            .output()
+            .expect("remote preview CLI")
+    })
+    .await
+    .expect("remote preview join");
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let result: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("remote preview response");
+    assert_eq!(result["result"], serde_json::json!({"kind": "unavailable", "value": "session"}));
+    fixture.server.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]

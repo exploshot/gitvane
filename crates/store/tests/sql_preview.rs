@@ -19,6 +19,7 @@ const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 const SECRET_VALUE: &str = "not-a-persisted-secret";
 const PREVIEW_CONFIGURATION_MIGRATION: &str = "00000000000095";
 const PREVIEW_RUNNING_MIGRATION: &str = "00000000000099";
+const PREVIEW_MAPPING_MIGRATION: &str = "00000000000100";
 const PREVIEW_RUNNING_REPOSITORY: &str = "preview-running";
 const PREVIEW_READY_REPOSITORY: &str = "preview-ready";
 const PREVIEW_RUNNING_WORKTREE: &str = "/tmp/preview-running-worktree";
@@ -89,6 +90,9 @@ fn running_phase_migration_rollback_preserves_sessions_as_starting() {
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert mapping migration");
+    assert_eq!(reverted.to_string(), PREVIEW_MAPPING_MIGRATION);
     let reverted =
         connection.revert_last_migration(store::MIGRATIONS).expect("revert migration 104");
     assert_eq!(reverted.to_string(), PREVIEW_RUNNING_MIGRATION);

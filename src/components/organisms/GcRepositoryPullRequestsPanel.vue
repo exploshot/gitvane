@@ -121,7 +121,7 @@ async function load(repoPath: string | null): Promise<void> {
 
 watch(() => [props.repoPath, repository.repoPath, repository.loadState, repository.refreshState,
   repository.refreshError?.code, repository.activeTabId, repository.loadGeneration, remoteSignature()] as const,
-() => { void load(props.repoPath) }, { immediate: true, flush: 'sync' })
+([repoPath]) => { void load(repoPath) }, { immediate: true, flush: 'post' })
 watch(providerMappingInvalidationRevision, () => {
   if (props.repoPath !== null) void load(props.repoPath)
 })

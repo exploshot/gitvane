@@ -1,6 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
 
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
@@ -239,6 +240,57 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(1)
     finish(ok(outcome({ kind: 'resolved', repository: linked })))
     await vi.waitFor(() => expect(second.attributes('data-pr-panel-state')).toBe('resolved'))
+    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(2)
+  })
+
+  it('preserves both warm mappings across mounted repository tab switches', async () => {
+    const firstPath = '/repos/group/project'
+    const secondPath = '/repos/group/another-project'
+    const secondLink = { ...linked, fullPath: 'group/another-project' }
+    const secondRepository = { ...providerRepository, remoteId: '43', fullPath: secondLink.fullPath,
+      webUrl: 'https://github.com/group/another-project' }
+    bindings.resolveRepositoryProviderLink.mockImplementation(async (path: string) => ok(outcome({
+      kind: 'resolved', repository: path === firstPath ? linked : secondLink,
+    })))
+    bindings.mapLinkedProviderRepository.mockImplementation(async (
+      _connectionId: string, _providerAccountId: string, fullPath: string,
+    ) => ok({ repository: fullPath === linked.fullPath ? providerRepository : secondRepository }))
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    readyRepository(pinia, firstPath)
+    const repository = useRepositoryStore(pinia)
+    expect(repository.registerTab('tab-2')).toBe(true)
+    const Host = defineComponent({
+      setup() { return () => h(GcRepositoryPullRequestsPanel, { repoPath: repository.repoPath }) },
+    })
+    const wrapper = mount(Host, { global: { plugins: [pinia], stubs: { GcPullRequestDashboard: true } } })
+    const panel = () => wrapper.findComponent(GcRepositoryPullRequestsPanel)
+    await vi.waitFor(() => expect(panel().findComponent(GcPullRequestDashboard).props('repository')).toEqual(providerRepository))
+
+    expect(repository.activateTab('tab-2')).toBe(true)
+    repository.$patch({ repoPath: secondPath, loadState: 'ready', loadGeneration: 1 })
+    await wrapper.vm.$nextTick()
+    await vi.waitFor(() => expect(panel().findComponent(GcPullRequestDashboard).props('repository')).toEqual(secondRepository))
+    expect(cachedProviderMapping(firstPath, JSON.stringify([firstPath, 'tab-1', 1]))).not.toBeNull()
+    expect(cachedProviderMapping(secondPath, JSON.stringify([secondPath, 'tab-2', 1]))).not.toBeNull()
+    const firstSwitchPaths = bindings.resolveRepositoryProviderLink.mock.calls.map(([path]) => path)
+    expect(firstSwitchPaths.length).toBeGreaterThan(0)
+    expect(firstSwitchPaths).toEqual([firstPath, secondPath])
+    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(2)
+
+    expect(repository.activateTab('tab-1')).toBe(true)
+    await wrapper.vm.$nextTick()
+    expect(panel().findComponent(GcPullRequestDashboard).props('repository')).toEqual(providerRepository)
+    await flushPromises()
+    expect(cachedProviderMapping(secondPath, JSON.stringify([secondPath, 'tab-2', 1]))).not.toBeNull()
+
+    expect(repository.activateTab('tab-2')).toBe(true)
+    await wrapper.vm.$nextTick()
+    expect(panel().findComponent(GcPullRequestDashboard).props('repository')).toEqual(secondRepository)
+    await flushPromises()
+    const linkPaths = bindings.resolveRepositoryProviderLink.mock.calls.map(([path]) => path)
+    expect(linkPaths.length).toBeGreaterThan(0)
+    expect(linkPaths).toEqual([firstPath, secondPath, firstPath, secondPath])
     expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(2)
   })
 

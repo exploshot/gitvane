@@ -58,6 +58,23 @@ pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
 
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewSourceUnavailableReason {
+    NotFound,
+    PermissionDenied,
+    Other,
+}
+
+impl std::fmt::Display for PreviewSourceUnavailableReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::NotFound => "not found",
+            Self::PermissionDenied => "permission denied",
+            Self::Other => "unavailable",
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushRejection {
     pub ref_name: String,
@@ -461,6 +478,9 @@ pub enum Error {
 
     #[error("repository path '{}' is no longer available", path.display())]
     RepositoryPathUnavailable { path: PathBuf },
+
+    #[error("preview source path '{}' is unavailable: {reason}", path.display())]
+    PreviewSourceUnavailable { path: PathBuf, reason: PreviewSourceUnavailableReason },
 
     #[error("access to '{path}' refused: inside the git directory")]
     GitDirectoryAccessRefused { path: String },

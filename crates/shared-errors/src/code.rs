@@ -331,7 +331,7 @@ define_error_codes! {
     Error::RepositoryNotInSession { .. } => "repository_not_in_session", Refused,
     Error::ProviderRepositoryNotAdmitted { .. } => "provider_repository_not_admitted", Refused,
     Error::ProviderAccountInUse { .. } => "provider_account_in_use", Busy,
-    Error::RepositoryPathUnavailable { .. } => "repository_path_unavailable", NotFound,
+    Error::RepositoryPathUnavailable { .. } | Error::PreviewSourceUnavailable { .. } => "repository_path_unavailable", NotFound,
     Error::GitDirectoryAccessRefused { .. } => "git_directory_access_refused", Refused,
     Error::NonRegularFileAccessRefused { .. } => "non_regular_file_access_refused", Refused,
     Error::ExecutableFileAccessRefused { .. } => "executable_file_access_refused", Refused,

@@ -3,7 +3,7 @@ use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use shared_errors::{Error, Result};
+use shared_errors::{Error, PreviewSourceUnavailableReason, Result};
 use shared_types::preview::{
     MAX_PREVIEW_ADAPTER_INSTANCES, MAX_PREVIEW_ADAPTER_MESSAGE_BYTES, MAX_PREVIEW_ADAPTER_ROUTES,
     MAX_PREVIEW_ID_BYTES, PREVIEW_ADAPTER_HOST_CAPABILITIES, PREVIEW_ADAPTER_PROTOCOL_VERSION,
@@ -39,11 +39,12 @@ fn valid_id(value: &str) -> bool {
 }
 
 fn source_io_error(path: &Path, error: std::io::Error) -> Error {
-    if error.kind() == ErrorKind::NotFound {
-        Error::RepositoryPathUnavailable { path: path.to_path_buf() }
-    } else {
-        invalid()
-    }
+    let reason = match error.kind() {
+        ErrorKind::NotFound => PreviewSourceUnavailableReason::NotFound,
+        ErrorKind::PermissionDenied => PreviewSourceUnavailableReason::PermissionDenied,
+        _ => PreviewSourceUnavailableReason::Other,
+    };
+    Error::PreviewSourceUnavailable { path: path.to_path_buf(), reason }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -136,7 +137,7 @@ pub struct PreviewAdapterState {
     snapshot: PreviewAdapterSnapshot,
     instances: BTreeMap<String, (PreviewRenderedInstance, SourceIdentity)>,
     route_sources: Vec<(PreviewSourceLocation, SourceIdentity)>,
-    unavailable_source: Option<PathBuf>,
+    unavailable_source: Option<Error>,
     document_epoch: u64,
 }
 
@@ -241,16 +242,19 @@ impl PreviewAdapterState {
             .values()
             .map(|(instance, identity)| (&instance.source, identity))
             .chain(self.route_sources.iter().map(|(source, identity)| (source, identity)))
-            .find(|(source, expected)| {
-                !source_identity(&root.path, source).is_ok_and(|current| current == **expected)
-            })
-            .map(|(source, _)| root.path.join(&source.path));
-        if let Some(path) = stale {
+            .find_map(|(source, expected)| match source_identity(&root.path, source) {
+                Ok(current) if current == *expected => None,
+                Err(error @ Error::PreviewSourceUnavailable { .. }) => Some(error),
+                Ok(_) | Err(_) => {
+                    Some(Error::RepositoryPathUnavailable { path: root.path.join(&source.path) })
+                }
+            });
+        if let Some(error) = stale {
             self.instances.clear();
             self.route_sources.clear();
             self.snapshot = empty_snapshot(PreviewAdapterStatus::Unavailable);
-            self.unavailable_source = Some(path.clone());
-            return Err(Error::RepositoryPathUnavailable { path });
+            self.unavailable_source = Some(error.clone());
+            return Err(error);
         }
         Ok(())
     }
@@ -260,8 +264,8 @@ impl PreviewAdapterState {
             return Err(Error::RepositoryPathUnavailable { path: self.root.clone() });
         }
         self.ensure_sources()?;
-        if let Some(path) = &self.unavailable_source {
-            return Err(Error::RepositoryPathUnavailable { path: path.clone() });
+        if let Some(error) = &self.unavailable_source {
+            return Err(error.clone());
         }
         if self.snapshot.status == PreviewAdapterStatus::Available
             && self.snapshot.capabilities.contains(&PreviewAdapterCapability::Focus)
@@ -293,16 +297,19 @@ impl PreviewAdapterState {
         if !self.ensure_root() {
             return Err(Error::RepositoryPathUnavailable { path: self.root.clone() });
         }
-        if let Some(path) = &self.unavailable_source {
-            return Err(Error::RepositoryPathUnavailable { path: path.clone() });
+        if let Some(error) = &self.unavailable_source {
+            return Err(error.clone());
         }
         let result = self.validate_and_apply(raw, session_id, revision);
         match &result {
-            Err(Error::RepositoryPathUnavailable { path }) => {
+            Err(
+                error @ (Error::RepositoryPathUnavailable { .. }
+                | Error::PreviewSourceUnavailable { .. }),
+            ) => {
                 self.instances.clear();
                 self.route_sources.clear();
                 self.snapshot = empty_snapshot(PreviewAdapterStatus::Unavailable);
-                self.unavailable_source = Some(path.clone());
+                self.unavailable_source = Some(error.clone());
             }
             Err(_) => self.invalidate(),
             Ok(()) => {}

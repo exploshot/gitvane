@@ -41,6 +41,8 @@ const BAD_REQUEST_RESPONSE: &[u8] =
     b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const BAD_GATEWAY_RESPONSE: &[u8] =
     b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+const CAPACITY_RESPONSE: &[u8] =
+    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
 fn failure() -> Error {
     Error::MicroVmRefused {
@@ -65,6 +67,17 @@ enum ClientState {
     Open,
     HalfClosed,
     Closed,
+}
+
+enum AdmissionOutcome {
+    Accepted,
+    Evicted,
+    Rejected(AdmissionRejection),
+}
+
+enum AdmissionRejection {
+    Disconnected,
+    Capacity,
 }
 
 #[derive(Clone, Copy)]
@@ -312,28 +325,33 @@ fn admit_authenticated_connection(
     connections: &Mutex<BTreeMap<usize, ConnectionSlot>>,
     id: usize,
     client: &TcpStream,
-) -> Result<()> {
+) -> Result<AdmissionOutcome> {
     if connections.lock().map_err(|_| failure())?.len() > MAX_CONNECTIONS {
         thread::sleep(ADMISSION_DISCONNECT_SETTLE);
     }
     let mut connections = connections.lock().map_err(|_| failure())?;
     let state = client_socket_state(client)?;
     if state == ClientState::Closed {
-        return Err(failure());
+        return Ok(AdmissionOutcome::Rejected(AdmissionRejection::Disconnected));
     }
-    if connections.len() > MAX_CONNECTIONS {
+    let outcome = if connections.len() > MAX_CONNECTIONS {
         let oldest = connections
             .iter()
             .filter(|(candidate, slot)| **candidate != id && slot.established)
             .min_by_key(|(candidate, slot)| (slot.last_activity, **candidate))
-            .map(|(candidate, _)| *candidate)
-            .ok_or_else(failure)?;
+            .map(|(candidate, _)| *candidate);
+        let Some(oldest) = oldest else {
+            return Ok(AdmissionOutcome::Rejected(AdmissionRejection::Capacity));
+        };
         let slot = connections.remove(&oldest).ok_or_else(failure)?;
         let _ = slot.stream.shutdown(Shutdown::Both);
-    }
+        AdmissionOutcome::Evicted
+    } else {
+        AdmissionOutcome::Accepted
+    };
     let slot = connections.get_mut(&id).ok_or_else(failure)?;
     slot.last_activity = Instant::now();
-    Ok(())
+    Ok(outcome)
 }
 
 fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Option<Duration>) -> Result<()> {
@@ -847,6 +865,7 @@ fn forward(
     );
     let response_result = (|| -> Result<()> {
         let mut informational_heads = 0;
+        let mut response_heads = String::new();
         loop {
             let response_head = match read_head(&mut guest_reader, |stream, remaining| {
                 set_guest_read_timeout(&**stream, Some(remaining))
@@ -887,10 +906,20 @@ fn forward(
                 }
             }
             response.push_str(&format!("Content-Security-Policy: {csp}\r\n\r\n"));
-            client.write_all(response.as_bytes()).map_err(|_| failure())?;
+            response_heads.push_str(&response);
             if !informational {
-                admit_authenticated_connection(connections, id, &client)?;
+                match admit_authenticated_connection(connections, id, &client)? {
+                    AdmissionOutcome::Accepted | AdmissionOutcome::Evicted => {}
+                    AdmissionOutcome::Rejected(AdmissionRejection::Disconnected) => {
+                        return Err(failure());
+                    }
+                    AdmissionOutcome::Rejected(AdmissionRejection::Capacity) => {
+                        client.write_all(CAPACITY_RESPONSE).map_err(|_| failure())?;
+                        return Err(failure());
+                    }
+                }
                 record_activity(connections, id, true)?;
+                client.write_all(response_heads.as_bytes()).map_err(|_| failure())?;
                 break;
             }
         }

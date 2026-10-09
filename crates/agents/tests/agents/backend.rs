@@ -51,6 +51,8 @@ const PREVIEW_TEST_DISCONNECT_BOUND: Duration = Duration::from_secs(2);
 const PREVIEW_TEST_LIVE_EVENT_DELAY: Duration = Duration::from_millis(1500);
 const PREVIEW_TEST_GUEST_PORT: u16 = 3000;
 const PREVIEW_TEST_OK_STATUS: u16 = 200;
+const PREVIEW_TEST_CAPACITY_RESPONSE: &[u8] =
+    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 static PREVIEW_TEST_RESET_LINGER: libc::linger = libc::linger { l_onoff: 1, l_linger: 0 };
 
 fn arch() -> GuestArchitecture {
@@ -727,6 +729,44 @@ struct PreviewDelayedHeadDriver {
     replacement_finished: Arc<AtomicBool>,
 }
 
+struct PreviewPendingHeadDriver {
+    pending: Arc<AtomicUsize>,
+    release: Arc<AtomicBool>,
+}
+
+impl BackendDriver for PreviewPendingHeadDriver {
+    fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
+        Ok(GuestExit::Code { code: 0 })
+    }
+
+    fn wait(&self) -> GuestExitFuture<'_> {
+        Box::pin(async { Ok(GuestExit::Code { code: 0 }) })
+    }
+
+    fn connect_vsock(&self, _port: u32) -> shared_errors::Result<Box<dyn VmStream>> {
+        let (host, mut guest) = std::os::unix::net::UnixStream::pair().expect("guest pair");
+        let pending = Arc::clone(&self.pending);
+        let release = Arc::clone(&self.release);
+        std::thread::spawn(move || {
+            let head = preview_guest_head(&mut guest);
+            if head.starts_with("GET /pending ") {
+                pending.fetch_add(1, Ordering::AcqRel);
+                let deadline = std::time::Instant::now() + PREVIEW_TEST_DISCONNECT_BOUND;
+                while !release.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+                    std::thread::sleep(PREVIEW_TEST_IDLE_POLL_INTERVAL);
+                }
+                return;
+            }
+            guest
+                .write_all(
+                    b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+                )
+                .expect("guest response heads");
+        });
+        Ok(Box::new(host))
+    }
+}
+
 impl BackendDriver for PreviewDelayedHeadDriver {
     fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
         Ok(GuestExit::Code { code: 0 })
@@ -1217,6 +1257,44 @@ fn preview_forwarding_reclaims_fully_closed_client_slot_at_capacity() {
     }
     assert_eq!(idle_closed.load(Ordering::Acquire), 1);
     drop(replacement);
+}
+
+#[test]
+fn preview_forwarding_rejects_seventeenth_pending_client_before_guest_headers() {
+    let pending = Arc::new(AtomicUsize::new(0));
+    let release = Arc::new(AtomicBool::new(false));
+    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewPendingHeadDriver {
+        pending: Arc::clone(&pending),
+        release: Arc::clone(&release),
+    })));
+    let forwarder = PreviewForwarder::start(backend, PREVIEW_TEST_GUEST_PORT).expect("forwarder");
+    let address: SocketAddr =
+        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
+    let route = forwarder.bootstrap_url().expect("bootstrap URL");
+    let cookie = preview_cookie(&preview_request(
+        address,
+        route.strip_prefix(&forwarder.endpoint()).expect("bootstrap route"),
+        "",
+    ));
+    let mut clients = Vec::with_capacity(PREVIEW_TEST_MAX_CONNECTIONS);
+    for _ in 0..PREVIEW_TEST_MAX_CONNECTIONS {
+        let mut client = TcpStream::connect(address).expect("pending client");
+        write!(client, "GET /pending HTTP/1.1\r\nHost: 127.0.0.1\r\n{cookie}\r\n")
+            .expect("pending request");
+        clients.push(client);
+    }
+    assert_eq!(clients.len(), PREVIEW_TEST_MAX_CONNECTIONS);
+    let deadline = std::time::Instant::now() + PREVIEW_TEST_DISCONNECT_BOUND;
+    while pending.load(Ordering::Acquire) < PREVIEW_TEST_MAX_CONNECTIONS
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(PREVIEW_TEST_IDLE_POLL_INTERVAL);
+    }
+    assert_eq!(pending.load(Ordering::Acquire), PREVIEW_TEST_MAX_CONNECTIONS);
+    let response = preview_request(address, "/replacement", &cookie);
+    assert_eq!(response, PREVIEW_TEST_CAPACITY_RESPONSE);
+    release.store(true, Ordering::Release);
+    drop(clients);
 }
 
 #[test]

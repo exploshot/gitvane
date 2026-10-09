@@ -5,6 +5,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use git2::{Repository, Signature};
+use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::preview::{
     PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewFailure,
     PreviewIdentity, PreviewIdentityOutcome, PreviewPhase, PreviewProposal, PreviewProposalLayer,
@@ -174,7 +175,7 @@ fn preview_adapter_tracks_multiple_mounts_unmounts_and_reuse() {
     assert!(state.can_focus("first").is_err());
     assert!(matches!(
         state.accept_raw(&reused, ADAPTER_SESSION_ID, ADAPTER_REVISION),
-        Err(shared_errors::Error::RepositoryPathUnavailable { .. })
+        Err(Error::RepositoryPathUnavailable { .. })
     ));
     assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
     std::fs::create_dir(root.path()).expect("replacement snapshot root");
@@ -184,7 +185,7 @@ fn preview_adapter_tracks_multiple_mounts_unmounts_and_reuse() {
             ADAPTER_SESSION_ID,
             ADAPTER_REVISION,
         ),
-        Err(shared_errors::Error::RepositoryPathUnavailable { .. })
+        Err(Error::RepositoryPathUnavailable { .. })
     ));
     assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
 }
@@ -239,7 +240,10 @@ fn preview_adapter_rejects_traversal_unknown_sources_and_unnegotiated_roots() {
     }));
     assert!(matches!(
         missing_state.accept_raw(&missing_mount, ADAPTER_SESSION_ID, ADAPTER_REVISION),
-        Err(shared_errors::Error::RepositoryPathUnavailable { .. })
+        Err(Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::NotFound,
+            ..
+        })
     ));
     assert_eq!(missing_state.snapshot().status, PreviewAdapterStatus::Unavailable);
     let mut state = PreviewAdapterState::new(root.path().to_path_buf());
@@ -250,6 +254,109 @@ fn preview_adapter_rejects_traversal_unknown_sources_and_unnegotiated_roots() {
     instance["rootId"] = serde_json::json!("portal-root");
     let mounted = adapter_wire(serde_json::json!({"kind":"mounted", "value":instance}));
     assert!(state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).is_err());
+}
+
+#[test]
+fn preview_adapter_missing_nested_source_directory_reports_not_found() {
+    let root = adapter_root();
+    let missing = root.path().join("src/missing/App.vue");
+    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
+    state
+        .accept_raw(&adapter_handshake(&["sourceMapping"]), ADAPTER_SESSION_ID, ADAPTER_REVISION)
+        .expect("handshake");
+    let mounted = adapter_wire(serde_json::json!({
+        "kind":"mounted", "value":adapter_instance("missing", "src/missing/App.vue")
+    }));
+    assert!(matches!(
+        state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION),
+        Err(Error::PreviewSourceUnavailable {
+            path,
+            reason: PreviewSourceUnavailableReason::NotFound
+        }) if path == missing
+    ));
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
+}
+
+#[test]
+fn preview_adapter_source_parent_that_is_a_file_reports_unavailable() {
+    let root = adapter_root();
+    let path = root.path().join("src/App.vue/Child.vue");
+    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
+    state
+        .accept_raw(&adapter_handshake(&["sourceMapping"]), ADAPTER_SESSION_ID, ADAPTER_REVISION)
+        .expect("handshake");
+    let mounted = adapter_wire(serde_json::json!({
+        "kind":"mounted", "value":adapter_instance("child", "src/App.vue/Child.vue")
+    }));
+    assert!(matches!(
+        state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION),
+        Err(Error::PreviewSourceUnavailable {
+            path: unavailable,
+            reason: PreviewSourceUnavailableReason::Other
+        }) if unavailable == path
+    ));
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
+}
+
+#[test]
+fn preview_adapter_inaccessible_nested_source_directory_reports_permission_denied() {
+    let root = adapter_root();
+    let inaccessible = root.path().join("src/inaccessible");
+    std::fs::create_dir(&inaccessible).expect("inaccessible directory");
+    std::fs::write(inaccessible.join("App.vue"), "component").expect("nested source");
+    let mounted = adapter_wire(serde_json::json!({
+        "kind":"mounted", "value":adapter_instance("inaccessible", "src/inaccessible/App.vue")
+    }));
+    let mut mounted_state = PreviewAdapterState::new(root.path().to_path_buf());
+    mounted_state
+        .accept_raw(
+            &adapter_handshake(&["sourceMapping", "focus"]),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION,
+        )
+        .expect("mounted source handshake");
+    mounted_state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("mount");
+    std::fs::set_permissions(&inaccessible, std::fs::Permissions::from_mode(0o000))
+        .expect("deny source traversal");
+    if inaccessible.join("App.vue").canonicalize().is_ok() {
+        assert_eq!(unsafe { libc::geteuid() }, 0);
+        std::fs::set_permissions(&inaccessible, std::fs::Permissions::from_mode(0o700))
+            .expect("restore source directory");
+        return;
+    }
+    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
+    state
+        .accept_raw(
+            &adapter_handshake(&["sourceMapping", "routes"]),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION,
+        )
+        .expect("handshake");
+    assert!(matches!(
+        mounted_state.can_focus("inaccessible"),
+        Err(Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::PermissionDenied,
+            ..
+        })
+    ));
+    assert_eq!(mounted_state.snapshot().status, PreviewAdapterStatus::Unavailable);
+    assert!(matches!(
+        state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION),
+        Err(Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::PermissionDenied,
+            ..
+        })
+    ));
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
+    assert!(matches!(
+        state.can_focus("inaccessible"),
+        Err(Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::PermissionDenied,
+            ..
+        })
+    ));
+    std::fs::set_permissions(&inaccessible, std::fs::Permissions::from_mode(0o700))
+        .expect("restore source directory");
 }
 
 #[test]
@@ -366,13 +473,19 @@ fn preview_adapter_removed_source_becomes_unavailable_on_read_and_focus() {
     std::fs::remove_file(root.path().join("src/App.vue")).expect("remove source");
     assert!(matches!(
         state.can_focus("first"),
-        Err(shared_errors::Error::RepositoryPathUnavailable { .. })
+        Err(Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::NotFound,
+            ..
+        })
     ));
     assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
     assert!(state.snapshot().instances.is_empty());
     assert!(matches!(
         state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION),
-        Err(shared_errors::Error::RepositoryPathUnavailable { .. })
+        Err(Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::NotFound,
+            ..
+        })
     ));
     assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
 }

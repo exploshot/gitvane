@@ -31,6 +31,7 @@ function installPreviewAdapterBridge(window, config) {
   }
   const send = (message) => {
     if (failed || window.location.origin !== config.origin) return
+    if (message.kind === 'handshake') pending.length = 0
     const instanceId = message?.value?.instanceId
     if (typeof instanceId === 'string'
       && (message.kind === 'mounted' || message.kind === 'reused' || message.kind === 'unmounted')) {

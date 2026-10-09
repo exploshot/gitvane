@@ -7,6 +7,8 @@ const install = new Function('window', 'config', `${source}\nreturn installPrevi
 const vueSource = readFileSync(new URL('../../../../crates/workspace-runtime/src/vue_preview_adapter.js', import.meta.url), 'utf8')
 const installVue = new Function('window', 'config', `${vueSource}\ninstallVuePreviewAdapter(window, config)`)
 const BRIDGE_INSTANCE_LIMIT = 256
+const BRIDGE_MESSAGE_LIMIT = 8192
+const BRIDGE_DOCUMENT_EPOCH = 1
 
 describe('preview adapter bridge', () => {
   it('delivers a queued handshake and several mounts after each host acknowledgement', () => {
@@ -81,6 +83,58 @@ describe('preview adapter bridge', () => {
     expect(new Set(mounted.map((message) => message.value?.instanceId)).size).toBe(BRIDGE_INSTANCE_LIMIT)
     expect(received.some((message) => message.kind === 'error')).toBe(false)
     expect(navigations).toHaveLength(BRIDGE_INSTANCE_LIMIT + 1)
+  })
+
+  it('delivers every Vue mount when metadata times out before initialization and the epoch arrives later', () => {
+    const listeners = new Map<string, (event: { detail: number }) => void>()
+    const navigations: string[] = []
+    const metadataTimers: Array<() => void> = []
+    const page = {
+      location: { origin: 'http://127.0.0.1:45678', assign: (url: string) => { navigations.push(url) } },
+      addEventListener: (name: string, listener: (event: { detail: number }) => void) => { listeners.set(name, listener) },
+      setTimeout: (callback: () => void) => { metadataTimers.push(callback); return metadataTimers.length },
+      clearTimeout: () => { metadataTimers.length = 0 },
+      __VUE_HMR_RUNTIME__: {},
+    }
+    const config = {
+      sessionId: 'session', revision: 'revision', origin: page.location.origin,
+      protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, hostCapabilities: ['sourceMapping'],
+      epochEvent: 'epoch', ackEvent: 'ack', global: 'gitvanePreviewAdapter',
+      scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
+      messageLimit: BRIDGE_MESSAGE_LIMIT, pendingLimit: BRIDGE_INSTANCE_LIMIT,
+      sourcePrefix: '', revisionFiles: ['src/Card.vue'],
+    }
+    expect(install(page, config)).toBe(true)
+    installVue(page, config)
+    expect(metadataTimers.length).toBeGreaterThan(0)
+    metadataTimers[0]?.()
+    const hook = Reflect.get(page, '__VUE_DEVTOOLS_GLOBAL_HOOK__') as { emit: (event: string, ...args: unknown[]) => void }
+    const app = {}
+    hook.emit('app:init', app, '3.4.0')
+    const instances = Array.from({ length: BRIDGE_INSTANCE_LIMIT }, (_, uid) => ({
+      uid, type: { __file: '/scratch/src/Card.vue' },
+    }))
+    for (const instance of instances) hook.emit('component:added', app, instance.uid, undefined, instance)
+    expect(navigations).toHaveLength(0)
+    listeners.get('epoch')?.({ detail: BRIDGE_DOCUMENT_EPOCH })
+    const received: Array<{ kind: string; value?: { instanceId?: string; buildMode?: string } }> = []
+    for (let index = 0; index <= instances.length; index++) {
+      expect(navigations).toHaveLength(index + 1)
+      const payload = JSON.parse(new URL(navigations[index] ?? '').searchParams.get('payload') ?? '')
+      received.push(payload.message)
+      listeners.get('ack')?.({ detail: BRIDGE_DOCUMENT_EPOCH })
+    }
+    expect(received.length).toBeGreaterThan(0)
+    const handshakes = received.filter(message => message.kind === 'handshake')
+    expect(handshakes.length).toBeGreaterThan(0)
+    expect(handshakes).toHaveLength(1)
+    expect(handshakes[0]?.value?.buildMode).toBe('developmentClient')
+    const mounted = received.filter(message => message.kind === 'mounted')
+    expect(mounted.length).toBeGreaterThan(0)
+    expect(mounted).toHaveLength(instances.length)
+    expect(new Set(mounted.map(message => message.value?.instanceId)).size).toBe(instances.length)
+    expect(received.some(message => message.kind === 'error')).toBe(false)
+    expect(navigations).toHaveLength(instances.length + 1)
   })
 
   it('keeps 256 Vue mounts and a repeated UID update before the epoch', () => {

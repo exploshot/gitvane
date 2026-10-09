@@ -1209,7 +1209,10 @@ fn begin_on_connection(
         Some(prior)
             if prior.session.phase == PreviewPhase::Failed
                 && !prior.session.cleanup_error
-                && prior.owner_process_identity.is_none() =>
+                && prior
+                    .owner_process_identity
+                    .as_deref()
+                    .is_none_or(|owner| Some(owner) == owner_process_identity.as_deref()) =>
         {
             let residue: Option<RestartResidueRow> = diesel::sql_query(
                 "SELECT generation AS _generation FROM preview_sessions WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND (worktree_name IS NOT NULL OR snapshot_path IS NOT NULL OR EXISTS (SELECT 1 FROM preview_vm_ownership AS vm WHERE vm.repository_identity = preview_sessions.repository_identity AND vm.provider_repository_id = preview_sessions.provider_repository_id AND vm.pull_request_id = preview_sessions.pull_request_id AND vm.revision = preview_sessions.revision AND vm.generation = preview_sessions.generation))",

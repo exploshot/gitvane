@@ -2414,6 +2414,33 @@ async fn launch_refusal_fails_session_and_removes_snapshot() {
 }
 
 #[tokio::test]
+async fn clean_guest_failure_can_restart_in_same_preview_service() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.refused.store(true, Ordering::SeqCst);
+    let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
+    let first = fixture.service.start(fixture.request.clone()).await.expect("first start");
+    assert_eq!(first, PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest));
+    let failed = fixture
+        .store
+        .get_durable_preview_session(fixture.identity.clone())
+        .expect("failed session")
+        .expect("record");
+    assert_eq!(failed.session.phase, PreviewPhase::Failed);
+    assert_eq!(failed.session.failure, Some(PreviewFailure::Start));
+    assert!(!failed.session.cleanup_error);
+    let owner = agents::current_process_identity_json().expect("current owner");
+    assert_eq!(failed.owner_process_identity.as_deref(), Some(owner.as_str()));
+    launcher.refused.store(false, Ordering::SeqCst);
+    let retry = fixture.service.start(fixture.request).await.expect("retry start");
+    let PreviewStartOutcome::Session(running) = retry else {
+        panic!("clean failed session did not restart");
+    };
+    assert_eq!(running.phase, PreviewPhase::Running);
+    assert_eq!(running.generation, failed.session.generation + 1);
+    fixture.service.stop(fixture.identity, running.generation).expect("stop retry");
+}
+
+#[tokio::test]
 async fn guest_exit_before_running_fails_and_removes_snapshot() {
     let launcher = Arc::new(FakeLauncher::new());
     launcher.guest.state.lock().expect("guest").exited = true;

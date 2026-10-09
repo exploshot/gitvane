@@ -33,6 +33,8 @@ const UNTRUSTED_ENDPOINT: &str = "http://example.invalid:32001";
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const VM_PROVIDER_ID: &str = "11111111111111111111111111111111";
 const VM_PULL_ID: &str = "22222222222222222222222222222222";
+const CURRENT_PREVIEW_OWNER: &str = "current-preview-owner";
+const OTHER_PREVIEW_OWNER: &str = "other-preview-owner";
 const LARGE_LAYER_POPULATION: usize = 40;
 const LARGE_LAYER_ARGUMENT_BYTES: usize = 2048;
 
@@ -630,6 +632,97 @@ fn preview_recovery_preserves_unowned_failure_and_allows_restart_without_residue
     assert_eq!(restarted.generation, session.generation + 1);
     assert_eq!(restarted.phase, PreviewPhase::Preparing);
     assert_eq!(restarted.failure, None);
+}
+
+#[test]
+fn clean_failed_preview_restarts_for_same_owner_only_after_residue_is_cleared() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("aa"));
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity(
+        "directory:1:2",
+        &PROVIDER_REPOSITORY_ID_SEED
+            .repeat(store::RECORD_ID_LENGTH / PROVIDER_REPOSITORY_ID_SEED.len()),
+        &PULL_REQUEST_ID_SEED.repeat(store::RECORD_ID_LENGTH / PULL_REQUEST_ID_SEED.len()),
+    );
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
+    store
+        .set_preview_authorization(identity.clone(), authorization(&configured))
+        .expect("authorization");
+    let owner = CURRENT_PREVIEW_OWNER.to_owned();
+    let session = store
+        .begin_preview_session_for_pull_request_with_owner(identity.clone(), Some(owner.clone()))
+        .expect("begin")
+        .expect("matching head");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Failed,
+            Some(PreviewFailure::Workspace),
+            None,
+            false,
+        )
+        .expect("failed preparation");
+    assert!(store.begin_preview_session(identity.clone()).is_err());
+    assert!(
+        store
+            .begin_preview_session_for_pull_request_with_owner(
+                identity.clone(),
+                Some(OTHER_PREVIEW_OWNER.to_owned()),
+            )
+            .is_err()
+    );
+    let restarted = store
+        .begin_preview_session_for_pull_request_with_owner(identity.clone(), Some(owner.clone()))
+        .expect("restart")
+        .expect("matching head");
+    assert_eq!(restarted.generation, session.generation + 1);
+    assert_eq!(restarted.phase, PreviewPhase::Preparing);
+    assert_eq!(restarted.failure, None);
+    assert_eq!(
+        store
+            .get_durable_preview_session(identity.clone())
+            .expect("durable session")
+            .expect("record")
+            .owner_process_identity
+            .as_deref(),
+        Some(CURRENT_PREVIEW_OWNER)
+    );
+    store
+        .record_preview_snapshot(
+            identity.clone(),
+            restarted.generation,
+            directory.path().join("snapshot").to_str().expect("snapshot path").to_owned(),
+        )
+        .expect("snapshot record");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            restarted.generation,
+            PreviewPhase::Failed,
+            Some(PreviewFailure::Workspace),
+            None,
+            false,
+        )
+        .expect("failed with residue");
+    assert!(
+        store
+            .begin_preview_session_for_pull_request_with_owner(
+                identity.clone(),
+                Some(owner.clone())
+            )
+            .is_err()
+    );
+    store.clear_preview_snapshot(identity.clone(), restarted.generation).expect("clear snapshot");
+    let clean = store
+        .begin_preview_session_for_pull_request_with_owner(identity, Some(owner))
+        .expect("restart after cleanup")
+        .expect("matching head");
+    assert_eq!(clean.generation, restarted.generation + 1);
 }
 
 #[test]

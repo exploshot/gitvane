@@ -50,6 +50,21 @@ fn provider_account_mismatch_maps_to_credential_without_losing_diagnostic() {
 }
 
 #[test]
+fn agent_lease_and_remote_grant_errors_keep_distinct_ipc_codes() {
+    let cases = [
+        (Error::AgentLeaseAdvisoryBusy, IpcErrorCode::AgentLeaseAdvisoryBusy),
+        (Error::AgentLeaseAdvisoryInvalidFile, IpcErrorCode::AgentLeaseAdvisoryInvalidFile),
+        (Error::RemoteGrantRevoked, IpcErrorCode::RemoteGrantRevoked),
+    ];
+
+    for (error, expected) in cases {
+        let ipc = IpcError::from(&error);
+        assert_eq!(ipc.code, expected);
+        assert_eq!(serde_json::to_value(expected).unwrap().as_str(), Some(error.code()));
+    }
+}
+
+#[test]
 fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
     let cases = [
         (AgentRunError::InvalidRequest, IpcErrorCode::AgentRunInvalidRequest),

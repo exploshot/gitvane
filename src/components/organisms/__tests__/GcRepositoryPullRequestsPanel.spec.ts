@@ -177,7 +177,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(wrapper.text()).toContain(message)
   })
 
-  it('opens the review tab with the resolved scope when a row is clicked', async () => {
+  it('previews a selected row before opening its review with the resolved scope', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
     bindings.mapLinkedProviderRepository.mockResolvedValue(ok({ repository: providerRepository }))
     const items = [pr({ id: 'pr-7', number: 7, title: 'Ship the panel' })]
@@ -193,6 +193,9 @@ describe('GcRepositoryPullRequestsPanel', () => {
     const navigateSpy = vi.spyOn(shell, 'navigate')
 
     await wrapper.get('[data-pr-id="pr-7"]').trigger('click')
+    expect(wrapper.get('[data-ui="pull-request-preview"]').text()).toContain('Ship the panel')
+    expect(openReviewTabSpy).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="pull-request-preview.open-review"]').trigger('click')
 
     expect(openReviewTabSpy).toHaveBeenCalledWith(
       { connectionId: providerRepository.connectionId, remoteId: providerRepository.remoteId, fullPath: providerRepository.fullPath, number: 7 },

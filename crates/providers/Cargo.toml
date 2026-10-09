@@ -19,6 +19,7 @@ tempfile = { workspace = true }
 image = { workspace = true }
 git-engine = { workspace = true }
 shared-errors = { workspace = true }
+store = { workspace = true }
 keyring = { workspace = true }
 rustix = { workspace = true, features = ["process"] }
 shared-types = { workspace = true }

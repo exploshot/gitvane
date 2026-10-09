@@ -1,7 +1,11 @@
 use std::collections::VecDeque;
+use std::fs::{self, OpenOptions};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use tokio::sync::Notify;
 
@@ -51,6 +55,27 @@ const SECRET: &str = "fixture-token-never-live";
 const CREATED: &str = "2026-09-06T12:00:00Z";
 const QUOTED_TITLE_NEXT_LINK: &str =
     "<https://gitlab.test/api/v4/projects?page=2>; rel=\"next\"; title=\"older, newer\"";
+const REVIEW_CHILD_ROLE_ENV: &str = "GITVANE_REVIEW_LOCK_TEST_ROLE";
+const REVIEW_CHILD_DIRECTORY_ENV: &str = "GITVANE_REVIEW_LOCK_TEST_DIRECTORY";
+const REVIEW_CHILD_TEST_NAME: &str = "provider_contracts::gitlab_review_submission_process_child";
+const REVIEW_CHILD_WAIT: Duration = Duration::from_secs(10);
+const REVIEW_SECOND_CHECK_WINDOW: Duration = Duration::from_secs(1);
+const REVIEW_FILE_POLL: Duration = Duration::from_millis(10);
+const REVIEW_FIRST: &str = "first";
+const REVIEW_SECOND: &str = "second";
+const REVIEW_FIRST_NOTE_ID: u64 = 1;
+const REVIEW_SECOND_NOTE_ID: u64 = 2;
+const REVIEW_ACCOUNT_ID: &str = "1";
+const REVIEW_REQUEST_NUMBER: u64 = 7;
+const REVIEW_MOCK_LOCK_FILE: &str = "mock-stage.lock";
+const REVIEW_STAGED_FILE: &str = "staged";
+const REVIEW_STORE_LOCK_PREFIX: &str = "gitlab-review-";
+const REVIEW_STORE_LOCK_SUFFIX: &str = ".lock";
+
+fn review_lock_dir() -> &'static Path {
+    static DIRECTORY: OnceLock<tempfile::TempDir> = OnceLock::new();
+    DIRECTORY.get_or_init(|| tempfile::tempdir().unwrap()).path()
+}
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
@@ -2136,7 +2161,13 @@ async fn gitlab_inline_draft_note_keeps_the_diff_version_and_renamed_paths_throu
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let outcome = adapter
-        .publish_review_notes(&identity(&scope), 7, HEAD, vec![gitlab_renamed_inline_note()])
+        .publish_review_notes(
+            review_lock_dir(),
+            &identity(&scope),
+            7,
+            HEAD,
+            vec![gitlab_renamed_inline_note()],
+        )
         .await
         .unwrap();
     assert!(matches!(outcome, WriteOutcome::Confirmed(())));
@@ -2215,13 +2246,20 @@ async fn same_account_review_submissions_serialize_before_the_draft_check() {
     let second_repository = identity(&scope);
     let first_task = tokio::spawn(async move {
         first
-            .publish_review_notes(&first_repository, 7, HEAD, vec![GitlabDraftNote::body("first")?])
+            .publish_review_notes(
+                review_lock_dir(),
+                &first_repository,
+                7,
+                HEAD,
+                vec![GitlabDraftNote::body("first")?],
+            )
             .await
     });
     transport.first_stage_entered.notified().await;
     let second_task = tokio::spawn(async move {
         second
             .publish_review_notes(
+                review_lock_dir(),
                 &second_repository,
                 7,
                 HEAD,
@@ -2240,6 +2278,236 @@ async fn same_account_review_submissions_serialize_before_the_draft_check() {
     assert_eq!(transport.published.load(Ordering::SeqCst), 2);
 }
 
+fn review_event_path(directory: &Path, event: &str, role: &str) -> PathBuf {
+    directory.join(format!("{event}-{role}"))
+}
+
+fn wait_for_review_file(path: &Path, limit: Duration) -> bool {
+    let deadline = Instant::now() + limit;
+    while Instant::now() < deadline {
+        if path.exists() {
+            return true;
+        }
+        thread::sleep(REVIEW_FILE_POLL);
+    }
+    path.exists()
+}
+
+fn with_review_stage_state<T>(directory: &Path, action: impl FnOnce(&Path) -> T) -> T {
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join(REVIEW_MOCK_LOCK_FILE))
+        .unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).unwrap();
+    action(&directory.join(REVIEW_STAGED_FILE))
+}
+
+fn assert_review_store_lock_contended(directory: &Path) {
+    let locks = fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+                name.starts_with(REVIEW_STORE_LOCK_PREFIX)
+                    && name.ends_with(REVIEW_STORE_LOCK_SUFFIX)
+            })
+        })
+        .collect::<Vec<_>>();
+    assert!(!locks.is_empty());
+    assert_eq!(locks.len(), 1);
+    let lock = OpenOptions::new().read(true).write(true).open(&locks[0]).unwrap();
+    assert_eq!(
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive),
+        Err(rustix::io::Errno::WOULDBLOCK),
+    );
+}
+
+struct ProcessReviewTransport {
+    directory: PathBuf,
+    role: String,
+    merge: Value,
+}
+
+impl HttpTransport for ProcessReviewTransport {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            let path = request.url().path();
+            if request.method() == Method::GET && path.ends_with("/draft_notes") {
+                fs::write(review_event_path(&self.directory, "checked", &self.role), "").unwrap();
+                if self.role == REVIEW_FIRST {
+                    assert!(wait_for_review_file(
+                        &review_event_path(&self.directory, "release", REVIEW_FIRST),
+                        REVIEW_CHILD_WAIT,
+                    ));
+                }
+                return response(json!([]));
+            }
+            if request.method() == Method::POST && path.ends_with("/draft_notes") {
+                let body: Value =
+                    serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+                assert_eq!(body["note"], self.role);
+                with_review_stage_state(&self.directory, |staged_path| {
+                    let mut staged = fs::read_to_string(staged_path).unwrap_or_default();
+                    staged.push_str(&self.role);
+                    staged.push('\n');
+                    fs::write(staged_path, staged).unwrap();
+                });
+                fs::write(review_event_path(&self.directory, "staged", &self.role), "").unwrap();
+                if self.role == REVIEW_FIRST
+                    && review_event_path(&self.directory, "checked", REVIEW_SECOND).exists()
+                {
+                    assert!(wait_for_review_file(
+                        &review_event_path(&self.directory, "staged", REVIEW_SECOND),
+                        REVIEW_CHILD_WAIT,
+                    ));
+                }
+                if self.role == REVIEW_SECOND {
+                    assert!(wait_for_review_file(
+                        &review_event_path(&self.directory, "staged", REVIEW_FIRST),
+                        REVIEW_CHILD_WAIT,
+                    ));
+                }
+                let id = if self.role == REVIEW_FIRST {
+                    REVIEW_FIRST_NOTE_ID
+                } else {
+                    REVIEW_SECOND_NOTE_ID
+                };
+                return response(json!({"id": id}));
+            }
+            if request.method() == Method::GET && path.ends_with("/merge_requests/7") {
+                return response(self.merge.clone());
+            }
+            if request.method() == Method::GET && path.ends_with("/repository/branches/topic") {
+                return response(gitlab_branch(HEAD));
+            }
+            if request.method() == Method::POST && path.ends_with("/bulk_publish") {
+                with_review_stage_state(&self.directory, |staged_path| {
+                    let staged = fs::read_to_string(staged_path).unwrap_or_default();
+                    fs::write(staged_path, "").unwrap();
+                    fs::write(review_event_path(&self.directory, "published", &self.role), staged)
+                        .unwrap();
+                });
+                return text_response(StatusCode::NO_CONTENT, "");
+            }
+            panic!("unexpected review request: {} {path}", request.method());
+        })
+    }
+}
+
+#[tokio::test]
+async fn gitlab_review_submission_process_child() {
+    let Ok(role) = std::env::var(REVIEW_CHILD_ROLE_ENV) else {
+        return;
+    };
+    let directory = PathBuf::from(std::env::var(REVIEW_CHILD_DIRECTORY_ENV).unwrap());
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, REVIEW_ACCOUNT_ID);
+    let transport = Arc::new(ProcessReviewTransport {
+        directory: directory.clone(),
+        role: role.clone(),
+        merge: same_project_gitlab_merge(scope.instance()),
+    });
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport)).unwrap();
+    if role == REVIEW_SECOND {
+        assert_review_store_lock_contended(&directory);
+        fs::write(review_event_path(&directory, "lock-contended", &role), "").unwrap();
+    }
+    let repository = identity(&scope);
+    let outcome = adapter
+        .publish_review_notes(
+            &directory,
+            &repository,
+            REVIEW_REQUEST_NUMBER,
+            HEAD,
+            vec![GitlabDraftNote::body(&role).unwrap()],
+        )
+        .await
+        .unwrap();
+    assert!(matches!(outcome, WriteOutcome::Confirmed(())));
+    assert_eq!(
+        fs::read_to_string(review_event_path(&directory, "published", &role)).unwrap(),
+        format!("{role}\n")
+    );
+}
+
+#[test]
+fn separate_process_review_submissions_publish_only_their_own_batches() {
+    let directory = tempfile::tempdir().unwrap();
+    let executable = std::env::current_exe().unwrap();
+    let first = Command::new(&executable)
+        .args(["--exact", REVIEW_CHILD_TEST_NAME, "--nocapture"])
+        .env(REVIEW_CHILD_ROLE_ENV, REVIEW_FIRST)
+        .env(REVIEW_CHILD_DIRECTORY_ENV, directory.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    assert!(wait_for_review_file(
+        &review_event_path(directory.path(), "checked", REVIEW_FIRST),
+        REVIEW_CHILD_WAIT,
+    ));
+    let second = Command::new(&executable)
+        .args(["--exact", REVIEW_CHILD_TEST_NAME, "--nocapture"])
+        .env(REVIEW_CHILD_ROLE_ENV, REVIEW_SECOND)
+        .env(REVIEW_CHILD_DIRECTORY_ENV, directory.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let lock_contended = wait_for_review_file(
+        &review_event_path(directory.path(), "lock-contended", REVIEW_SECOND),
+        REVIEW_CHILD_WAIT,
+    );
+    let second_checked_early = lock_contended
+        && wait_for_review_file(
+            &review_event_path(directory.path(), "checked", REVIEW_SECOND),
+            REVIEW_SECOND_CHECK_WINDOW,
+        );
+    fs::write(review_event_path(directory.path(), "release", REVIEW_FIRST), "").unwrap();
+    let first_output = first.wait_with_output().unwrap();
+    let second_output = second.wait_with_output().unwrap();
+    assert!(
+        lock_contended,
+        "second process did not observe lock contention: {}",
+        String::from_utf8_lossy(&second_output.stderr)
+    );
+    assert!(!second_checked_early, "second process checked drafts before the first published");
+    assert!(first_output.status.success(), "{}", String::from_utf8_lossy(&first_output.stdout));
+    assert!(second_output.status.success(), "{}", String::from_utf8_lossy(&second_output.stdout));
+    assert_eq!(
+        fs::read_to_string(review_event_path(directory.path(), "published", REVIEW_FIRST)).unwrap(),
+        format!("{REVIEW_FIRST}\n")
+    );
+    assert_eq!(
+        fs::read_to_string(review_event_path(directory.path(), "published", REVIEW_SECOND))
+            .unwrap(),
+        format!("{REVIEW_SECOND}\n")
+    );
+}
+
+#[tokio::test]
+async fn gitlab_review_submission_refuses_an_unavailable_lock_path_before_provider_requests() {
+    let directory = tempfile::tempdir().unwrap();
+    let unavailable = directory.path().join("unavailable");
+    fs::write(&unavailable, "not a directory").unwrap();
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, REVIEW_ACCOUNT_ID);
+    let transport = ScriptedTransport::new(vec![]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let result = adapter
+        .publish_review_notes(
+            &unavailable,
+            &identity(&scope),
+            REVIEW_REQUEST_NUMBER,
+            HEAD,
+            vec![GitlabDraftNote::body(REVIEW_FIRST).unwrap()],
+        )
+        .await;
+    assert!(matches!(result, Err(Error::Store { .. })), "{result:?}");
+    assert!(transport.requests.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn gitlab_fork_review_head_comes_from_the_merge_request_not_the_unreadable_fork() {
     let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
@@ -2251,7 +2519,13 @@ async fn gitlab_fork_review_head_comes_from_the_merge_request_not_the_unreadable
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let outcome = adapter
-        .publish_review_notes(&identity(&scope), 7, HEAD, vec![gitlab_renamed_inline_note()])
+        .publish_review_notes(
+            review_lock_dir(),
+            &identity(&scope),
+            7,
+            HEAD,
+            vec![gitlab_renamed_inline_note()],
+        )
         .await
         .unwrap();
     assert!(matches!(outcome, WriteOutcome::Confirmed(())));
@@ -2274,7 +2548,13 @@ async fn gitlab_fork_review_refuses_a_merge_request_head_that_moved() {
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let refused = adapter
-        .publish_review_notes(&identity(&scope), 7, HEAD, vec![gitlab_renamed_inline_note()])
+        .publish_review_notes(
+            review_lock_dir(),
+            &identity(&scope),
+            7,
+            HEAD,
+            vec![gitlab_renamed_inline_note()],
+        )
         .await;
     assert!(matches!(refused, Err(Error::Validation { .. })), "{refused:?}");
     transport.assert_exhausted(4);
@@ -2295,7 +2575,13 @@ async fn gitlab_failed_stage_deletes_its_created_draft_through_a_204_response() 
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let refused = adapter
-        .publish_review_notes(&identity(&scope), 7, HEAD, vec![gitlab_renamed_inline_note()])
+        .publish_review_notes(
+            review_lock_dir(),
+            &identity(&scope),
+            7,
+            HEAD,
+            vec![gitlab_renamed_inline_note()],
+        )
         .await;
     assert!(matches!(refused, Err(Error::Validation { .. })), "{refused:?}");
     transport.assert_exhausted(5);
@@ -2321,7 +2607,13 @@ async fn failed_review_cleanup_ignores_a_second_clients_pending_note() {
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let refused = adapter
-        .publish_review_notes(&identity(&scope), 7, HEAD, vec![gitlab_renamed_inline_note()])
+        .publish_review_notes(
+            review_lock_dir(),
+            &identity(&scope),
+            7,
+            HEAD,
+            vec![gitlab_renamed_inline_note()],
+        )
         .await;
     assert!(matches!(refused, Err(Error::Validation { .. })), "{refused:?}");
     transport.assert_exhausted(5);
@@ -2356,7 +2648,8 @@ async fn unattributed_created_note_returns_typed_partial_cleanup_and_deletes_onl
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let notes = vec![gitlab_renamed_inline_note(), gitlab_renamed_inline_note()];
-    let refused = adapter.publish_review_notes(&identity(&scope), 7, HEAD, notes).await;
+    let refused =
+        adapter.publish_review_notes(review_lock_dir(), &identity(&scope), 7, HEAD, notes).await;
     assert!(matches!(refused, Err(Error::ReviewDraftCleanupIncomplete { .. })), "{refused:?}");
     transport.assert_exhausted(4);
     let requests = transport.requests.lock().unwrap();

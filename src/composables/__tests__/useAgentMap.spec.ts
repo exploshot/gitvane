@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest'
+import { deriveAgentMap } from '@/composables/useAgentMap'
+import { AGENT_MAP_COPY, AGENT_MAP_LAYOUT } from '@/constants/agentRuns'
+import { agentRun } from '@/tests/support/agentRunFixtures'
+
+describe('deriveAgentMap', () => {
+  it('keeps a single orchestrator node and no edges for zero runs', () => {
+    const graph = deriveAgentMap([])
+    expect(graph.nodes.length).toBeGreaterThan(0)
+    expect(graph.nodes).toHaveLength(1)
+    expect(graph.nodes[0]?.label).toBe(AGENT_MAP_COPY.orchestrator)
+    expect(graph.edges).toHaveLength(0)
+  })
+
+  it('links one run directly to the orchestrator without a worktree node', () => {
+    const run = agentRun({ worktreePath: '/work/agent', worktreeId: 'agent' })
+    const graph = deriveAgentMap([run])
+    expect(graph.nodes.length).toBeGreaterThan(0)
+    expect(graph.edges.length).toBeGreaterThan(0)
+    expect(graph.nodes).toHaveLength(2)
+    expect(graph.edges).toHaveLength(1)
+    expect(graph.edges[0]).toMatchObject({ from: AGENT_MAP_LAYOUT.rootId,
+      to: `${AGENT_MAP_LAYOUT.runPrefix}${run.runId}`, label: AGENT_MAP_COPY.ticketUnavailable })
+    expect(graph.nodes.some(node => node.label.includes('/work/agent'))).toBe(false)
+    expect(graph.nodes[1]?.subtitle).toContain(run.state)
+  })
+
+  it('uses the stored run display name on the map', () => {
+    const run = agentRun({ displayName: 'Review auth changes' })
+    const graph = deriveAgentMap([run])
+    expect(graph.nodes.length).toBeGreaterThan(0)
+    expect(graph.nodes[1]?.label).toBe('Review auth changes')
+  })
+
+  it('orders three mixed runs as Running, Awaiting review, Queued', () => {
+    const queued = agentRun({ runId: '00000000000000000000000000000001', state: 'queued' })
+    const reviewing = agentRun({ runId: '00000000000000000000000000000002', state: 'completed' })
+    const running = agentRun({ runId: '00000000000000000000000000000003', state: 'running' })
+    const graph = deriveAgentMap([queued, reviewing, running])
+    expect(graph.nodes.length).toBeGreaterThan(0)
+    expect(graph.edges.length).toBeGreaterThan(0)
+    expect(graph.nodes.slice(1).map(node => node.id)).toEqual([
+      `${AGENT_MAP_LAYOUT.runPrefix}${running.runId}`,
+      `${AGENT_MAP_LAYOUT.runPrefix}${reviewing.runId}`,
+      `${AGENT_MAP_LAYOUT.runPrefix}${queued.runId}`,
+    ])
+    expect(graph.nodes.slice(1).map(node => node.state)).toEqual(['running', 'done', 'queued'])
+    expect(graph.edges).toHaveLength(3)
+    expect(graph.nodes.slice(1).map(node => node.y)).toEqual([
+      AGENT_MAP_LAYOUT.rootY,
+      AGENT_MAP_LAYOUT.rootY + AGENT_MAP_LAYOUT.rowGap,
+      AGENT_MAP_LAYOUT.rootY + AGENT_MAP_LAYOUT.rowGap * 2,
+    ])
+  })
+
+  it('places a typed flow execution between its run and the orchestrator', () => {
+    const run = agentRun()
+    const graph = deriveAgentMap([run], [{ id: 'flow-one', label: 'Review flow', state: 'running', runIds: [run.runId] }])
+    expect(graph.nodes.length).toBeGreaterThan(0)
+    expect(graph.edges.length).toBeGreaterThan(0)
+    expect(graph.nodes).toHaveLength(3)
+    expect(graph.edges.map(edge => `${edge.from}->${edge.to}`)).toEqual([
+      'orchestrator->flow:flow-one',
+      `flow:flow-one->run:${run.runId}`,
+    ])
+  })
+})

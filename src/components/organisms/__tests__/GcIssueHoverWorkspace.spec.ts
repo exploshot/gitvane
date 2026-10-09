@@ -406,7 +406,8 @@ it('shows GitHub issue chips in a PR title and opens their provider hovercard', 
   } }, unrecognizedRemotes: [], unconnectedHosts: [] } })
   ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: repository })
   ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: { number: 973, id: '973', title: 'Fix issue', author: 'author',
-    state: 'closed', assignee: 'reviewer', assignees: ['reviewer'], labels: [], source: 'gitHub', webUrl: 'https://github.com/owner/repo/issues/973' } })
+    state: 'closed', assignee: 'reviewer', assignees: ['reviewer'], labels: [], source: 'gitHub', webUrl: 'https://github.com/owner/repo/issues/973',
+    updatedAtMillis: null, description: null, commentCount: null } })
   const workspace = useWorkspaceStore()
   workspace.tabs.push({ id: 'review', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true,
     review: { connectionId: 'github', remoteId: '1', fullPath: 'owner/repo', number: 1 } })
@@ -443,7 +444,8 @@ it('resolves a PR issue through its connected account with no repository tab', a
   ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
   ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: repository })
   ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: { number: 973, id: '973', title: 'PR repository issue', author: 'author',
-    state: 'open', assignee: 'reviewer', assignees: ['reviewer'], labels: [], source: 'gitHub', webUrl: 'https://github.com/owner/repo/issues/973' } })
+    state: 'open', assignee: 'reviewer', assignees: ['reviewer'], labels: [], source: 'gitHub', webUrl: 'https://github.com/owner/repo/issues/973',
+    updatedAtMillis: null, description: null, commentCount: null } })
   ipc.openProviderIssueInBrowser.mockResolvedValue({ status: 'ok', data: null })
   const workspace = useWorkspaceStore()
   workspace.tabs = [{ id: 'review', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true,

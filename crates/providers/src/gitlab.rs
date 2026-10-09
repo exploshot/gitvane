@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, OnceLock, Weak};
 
 use serde_json::{Value, json};
@@ -75,6 +76,8 @@ const GITLAB_DRAFT_ID_UNATTRIBUTED: &str =
     "a GitLab draft note could not be attributed to this submission";
 const GITLAB_NO_DRAFT_NOTES: &str = "a GitLab review submission needs at least one note";
 const GITLAB_DRAFT_PAGE_LIMIT: &str = "GitLab draft notes exceed the page limit";
+const GITLAB_REVIEW_LOCK_OPERATION: &str = "gitlab_review_lock";
+const GITLAB_REVIEW_LOCK_SUBJECT: &str = "gitlab_review_submissions";
 
 type ReviewLockKey = (AccountScope, RemoteRepositoryId, u64);
 type ReviewLockRegistry = tokio::sync::Mutex<HashMap<ReviewLockKey, Weak<tokio::sync::Mutex<()>>>>;
@@ -710,6 +713,7 @@ impl GitlabAdapter {
     // see NGG-1643
     pub async fn publish_review_notes(
         &self,
+        app_data_dir: &Path,
         repository: &RepositoryIdentity,
         number: u64,
         expected_head: &str,
@@ -733,6 +737,18 @@ impl GitlabAdapter {
             }
         };
         let _guard = lock.lock().await;
+        let app_data_dir = app_data_dir.to_path_buf();
+        let account = self.scope().id();
+        let remote_id = repository.remote_id().as_str().to_owned();
+        let _process_guard = tokio::task::spawn_blocking(move || {
+            store::acquire_gitlab_review_lock(&app_data_dir, &account, &remote_id, number)
+        })
+        .await
+        .map_err(|error| Error::Store {
+            operation: GITLAB_REVIEW_LOCK_OPERATION,
+            table: GITLAB_REVIEW_LOCK_SUBJECT.to_owned(),
+            detail: error.to_string(),
+        })??;
         if !self.pending_draft_note_ids(repository, number).await?.is_empty() {
             return Err(Error::Validation { reason: GITLAB_DRAFT_NOTES_PENDING.to_owned() });
         }

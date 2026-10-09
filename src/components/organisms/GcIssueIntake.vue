@@ -4,7 +4,9 @@ import GcCard from '@/components/atoms/GcCard.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcIssueTrackerAvatar from '@/components/atoms/GcIssueTrackerAvatar.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcIssueFields from '@/components/molecules/GcIssueFields.vue'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { relativeShort } from '@/composables/useRelativeTime'
@@ -61,8 +63,8 @@ const search = ref('')
 const selectedKey = ref<string | null>(null)
 let detailRequest = 0
 const detailState = ref<DetailState>({ kind: 'idle' })
-const detailLoading = computed(() => detailState.value.kind === 'loading')
-const detailUnavailable = computed(() => detailState.value.kind === 'unavailable')
+type TrackerDetail = { kind: 'idle' } | { kind: 'loading' } | { kind: 'ready'; issue: TrackerIssuePreview } | { kind: 'unavailable'; reason: string }
+const trackerDetail = ref<TrackerDetail>({ kind: 'idle' })
 const menuKey = ref<string | null>(null)
 const listElement = ref<HTMLElement | null>(null)
 const lastSyncedAt = ref<number | null>(null)
@@ -104,22 +106,60 @@ const displayIssues = computed(() => visibleIssues.value.filter(entry => {
   if (sort.value === ISSUE_SORT_IDS.id) return entryId(left).localeCompare(entryId(right))
   return (entryTime(right) ?? 0) - (entryTime(left) ?? 0) || entryId(right).localeCompare(entryId(left))
 }))
+const selectedRow = computed(() => displayIssues.value.find(entry => entry.key === selectedKey.value) ?? null)
 const selected = computed(() => {
-  const row = displayIssues.value.find(entry => entry.key === selectedKey.value)
-  if (row === undefined) return null
+  const row = selectedRow.value
+  if (row === null) return null
+  if (row.kind === 'tracker') return trackerDetail.value.kind === 'ready' ? { ...row, issue: trackerDetail.value.issue } : row
   const detail = detailState.value
-  return detail.kind === 'ready' && detail.issue.key === row.key ? detail.issue : row
+  return detail.kind === 'ready' && detail.issue.kind === 'provider' && detail.issue.key === row.key ? detail.issue : row
 })
+const detailLoading = computed(() => selectedRow.value?.kind === 'tracker' ? trackerDetail.value.kind === 'loading' : detailState.value.kind === 'loading')
+const detailUnavailable = computed(() => selectedRow.value?.kind === 'tracker' ? trackerDetail.value.kind === 'unavailable' : detailState.value.kind === 'unavailable')
 watch(selectedKey, key => {
   if (key !== null) return
   detailRequest += 1
   detailState.value = { kind: 'idle' }
+  trackerDetail.value = { kind: 'idle' }
 })
+async function loadTrackerDetail(): Promise<void> {
+  const entry = selectedRow.value
+  if (entry?.kind !== 'tracker') return
+  const path = props.repoPath
+  const request = ++detailRequest
+  trackerDetail.value = { kind: 'loading' }
+  if (path === null) { trackerDetail.value = { kind: 'unavailable', reason: copy.unavailable }; return }
+  try {
+    const result = await commands.getIssueTrackerPreview(path, entry.issue.connectionId, entry.issue.issueId)
+    if (request !== detailRequest || path !== props.repoPath || selectedRow.value?.key !== entry.key) return
+    if (result.status === 'error') {
+      if (isUnavailableRepositoryError(result.error)) { unavailableRepository(); return }
+      trackerDetail.value = { kind: 'unavailable', reason: copy.connectionUnavailable }
+      return
+    }
+    const outcome = result.data
+    const identity = outcome.kind === 'found' ? outcome.issue : outcome
+    if (identity.connectionId !== entry.issue.connectionId || identity.issueId !== entry.issue.issueId) {
+      trackerDetail.value = { kind: 'unavailable', reason: copy.invalidResponse }
+    } else if (outcome.kind === 'found') trackerDetail.value = { kind: 'ready', issue: outcome.issue }
+    else trackerDetail.value = { kind: 'unavailable', reason: outcome.kind === 'notFound' ? copy.issueNotFound
+      : outcome.kind === 'signInRequired' ? copy.signInRequired : trackerFailureDetail(outcome.reason) }
+  } catch (error) {
+    if (request === detailRequest && path === props.repoPath && selectedRow.value?.key === entry.key) {
+      if (isUnavailableRepositoryError(error)) { unavailableRepository(); return }
+      trackerDetail.value = { kind: 'unavailable', reason: copy.connectionUnavailable }
+    }
+  }
+}
+watch([selectedKey, () => props.repoPath, () => selectedRow.value?.issue], () => { void loadTrackerDetail() }, { flush: 'sync' })
 const syncedLabel = computed(() => {
   if (lastSyncedAt.value === null) return copy.notSynced
   const age = relativeShort(Math.floor(lastSyncedAt.value / ISSUE_TIME_UNIT_MS), now.value)
   return loadError.value !== null || trackerError.value !== null ? copy.partialSync(age) : copy.synced(age)
 })
+const syncTooltip = computed(() => [syncedLabel.value, loadError.value, trackerError.value].filter(value => value !== null).join('\n'))
+const syncIndicator = computed(() => loadError.value !== null || trackerError.value !== null ? 'error'
+  : lastSyncedAt.value !== null && now.value - lastSyncedAt.value >= ISSUE_SYNC_INTERVAL_MS ? 'stale' : 'idle')
 const hasTrackerPages = computed(() => [...trackerOffsets.value.values()].some(offset => offset !== null))
 const nextCursor = ref<string | null>(null)
 const cursor = ref<string | null>(null)
@@ -144,8 +184,9 @@ let nextSyncAt = 0
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => copy.linkLoading })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => detailLoading.value,
-  repoPath: () => props.repoPath, subject: () => copy.details,
-  identityKey: () => selectedKey.value ?? '' })
+  repoPath: () => props.repoPath, subject: () => selectedRow.value?.kind === 'tracker' ? copy.detailLoading : copy.details,
+  identityKey: () => JSON.stringify([props.repoPath, selectedKey.value, detailRequest]),
+  failure: () => selectedRow.value?.kind === 'tracker' && trackerDetail.value.kind === 'unavailable' ? trackerDetail.value.reason : null })
 
 function clearSyncTimer(): void { if (syncTimer !== undefined) clearTimeout(syncTimer); syncTimer = undefined }
 function scheduleSync(): void {
@@ -746,6 +787,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   active = false
+  detailRequest += 1
   generation += 1
   trackerRequest += 1
   mentionRequest += 1
@@ -758,35 +800,31 @@ onBeforeUnmount(() => {
 function selectEntry(entry: VisibleIssue): void {
   selectedKey.value = entry.key
   menuKey.value = null
+  if (entry.kind === 'tracker') return
   const request = ++detailRequest
   detailState.value = { kind: 'loading' }
   void (async () => {
     try {
-      if (entry.kind === 'provider') {
-        const target = repository
-        if (target === null) { detailState.value = { kind: 'unavailable' }; return }
-        const result = await useProvidersStore().getIssue(target, entry.issue.number)
-        if (request !== detailRequest || selectedKey.value !== entry.key) return
-        if (result.status === 'error' || result.data.number !== entry.issue.number
-          || result.data.source !== entry.issue.source || result.data.webUrl !== entry.issue.webUrl) {
-          detailState.value = { kind: 'unavailable' }
-          return
-        }
-        detailState.value = { kind: 'ready', issue: { ...entry, issue: result.data } }
-      } else {
-        const path = props.repoPath
-        if (path === null) { detailState.value = { kind: 'unavailable' }; return }
-        const result = await commands.getIssueTrackerPreview(path, entry.issue.connectionId, entry.issue.issueId)
-        if (request !== detailRequest || selectedKey.value !== entry.key) return
-        if (result.status === 'error' || result.data.kind !== 'found'
-          || result.data.issue.connectionId !== entry.issue.connectionId || result.data.issue.issueId !== entry.issue.issueId) {
-          detailState.value = { kind: 'unavailable' }
-          return
-        }
-        detailState.value = { kind: 'ready', issue: { ...entry, issue: result.data.issue } }
+      const target = repository
+      if (target === null) { detailState.value = { kind: 'unavailable' }; return }
+      const result = await useProvidersStore().getIssue(target, entry.issue.number)
+      if (request !== detailRequest || selectedKey.value !== entry.key) return
+      if (result.status === 'error') {
+        if (isUnavailableRepositoryError(result.error)) { unavailableRepository(); return }
+        detailState.value = { kind: 'unavailable' }
+        return
       }
-    } catch {
-      if (request === detailRequest && selectedKey.value === entry.key) detailState.value = { kind: 'unavailable' }
+      if (result.data.number !== entry.issue.number
+        || result.data.source !== entry.issue.source || result.data.webUrl !== entry.issue.webUrl) {
+        detailState.value = { kind: 'unavailable' }
+        return
+      }
+      detailState.value = { kind: 'ready', issue: { ...entry, issue: result.data } }
+    } catch (error) {
+      if (request === detailRequest && selectedKey.value === entry.key) {
+        if (isUnavailableRepositoryError(error)) { unavailableRepository(); return }
+        detailState.value = { kind: 'unavailable' }
+      }
     }
   })()
 }
@@ -899,11 +937,13 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
         </select>
       </label>
       <div class="issue-sync">
-        <span data-ui="issues.synced" class="text-gc-11 text-tx3">{{ syncedLabel }}</span>
-        <button v-if="repoPath !== null" data-ui="issues.refresh" type="button" class="issue-sync-button" :disabled="loading || trackerLoading" @click="refresh()">
-          <GcIcon name="spinner" size="control" :class="loading || trackerLoading ? 'issue-spin' : ''" />
-          {{ copy.refresh }}
-        </button>
+        <GcTooltip v-if="repoPath !== null" v-slot="{ describedBy }" :text="syncTooltip">
+          <button data-ui="issues.refresh" type="button" class="issue-sync-button" :disabled="loading || trackerLoading" :aria-busy="loading || trackerLoading" :aria-describedby="describedBy" @click="refresh()">
+            <GcIcon v-if="loading || trackerLoading" name="spinner" size="control" class="issue-spin" />
+            <span v-else-if="syncIndicator !== 'idle'" data-ui="issues.sync-indicator" class="issue-sync-dot" :class="syncIndicator === 'error' ? 'bg-red' : 'bg-amber'" />
+            {{ copy.refresh }}
+          </button>
+        </GcTooltip>
       </div>
     </GcWorkspaceToolbar>
     <div class="issue-content">
@@ -963,13 +1003,17 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
             <div class="min-w-0 flex-1"><span class="text-gc-11 text-ac2">{{ entryId(selected) }}</span><h2 class="text-gc-15 font-semibold">{{ detailUnavailable ? copy.unavailableDetails : entryTitle(selected) }}</h2></div>
             <button type="button" :aria-label="copy.dismissDetails" @click="selectedKey = null"><GcIcon name="x" size="utility" /></button>
           </header>
-          <div v-if="detailUnavailable" class="issue-detail-body" role="status">{{ copy.unavailableDetails }}</div>
+          <div v-if="detailUnavailable" class="issue-detail-body" :role="selected.kind === 'tracker' ? 'alert' : 'status'">
+            <p>{{ selected.kind === 'tracker' && trackerDetail.kind === 'unavailable' ? `${copy.detailUnavailable} · ${trackerDetail.reason}` : copy.unavailableDetails }}</p>
+            <button type="button" @click="selected.kind === 'tracker' ? loadTrackerDetail() : selectEntry(selected)">{{ copy.retryDetail }}</button>
+          </div>
           <div v-else class="issue-detail-body">
             <div class="issue-detail-meta"><span>{{ entryStateLabel(selected) }}</span><span>{{ copy[selected.source] }}{{ selected.kind === 'tracker' ? ` · ${trackerHosts.get(selected.issue.connectionId) ?? selected.issue.connectionId}` : '' }}</span></div>
-            <section v-if="!detailLoading"><h3>{{ copy.description }}</h3><div v-if="selected.issue.details?.description" v-html="renderSafeMarkdown(selected.issue.details?.description ?? '')" /><p v-else>{{ copy.noDescription }}</p></section>
+            <GcIssueFields v-if="!detailLoading" :issue="selected.issue" />
+            <section v-if="!detailLoading"><h3>{{ copy.description }}</h3><div v-if="selected.issue.details?.description" data-issue-description v-html="renderSafeMarkdown(selected.issue.details.description)" /><div v-else-if="selected.kind === 'tracker' && selected.issue.descriptionExcerpt" data-issue-description v-html="renderSafeMarkdown(selected.issue.descriptionExcerpt)" /><div v-else-if="selected.kind === 'provider' && selected.issue.description" data-issue-description v-html="renderSafeMarkdown(selected.issue.description)" /><p v-else>{{ copy.noDescription }}</p><p v-if="selected.kind === 'tracker' && !selected.issue.details?.description && selected.issue.descriptionExcerpt">{{ copy.descriptionExcerpt }}</p></section>
             <section v-if="!detailLoading"><h3>{{ copy.comments }}</h3>
               <ul v-if="selected.issue.details?.comments?.length" class="space-y-gc-8"><li v-for="(comment, index) in selected.issue.details?.comments ?? []" :key="index"><strong>{{ comment.author ?? copy.unknownAuthor }}</strong> · {{ relativeShort(Math.floor(comment.createdAtMillis / ISSUE_TIME_UNIT_MS), now) }}<div v-html="renderSafeMarkdown(comment.body)" /></li></ul>
-              <p v-else>{{ selected.issue.details?.comments ? copy.emptyComments : copy.noComments }}</p>
+              <p v-else>{{ selected.issue.details?.comments ? copy.noComments : selected.issue.commentCount === 0 ? copy.noComments : copy.commentsUnsupported }}</p>
             </section>
             <section v-if="!detailLoading"><h3>{{ copy.customFields }}</h3><dl v-if="selected.issue.details?.customFields?.length"><div v-for="field in selected.issue.details?.customFields ?? []" :key="field.name"><dt>{{ field.name }}</dt><dd>{{ field.values.join(', ') }}</dd></div></dl><p v-else>{{ selected.issue.details?.customFields ? copy.noCustomFields : copy.unsupportedCustomFields }}</p></section>
             <section><h3>{{ copy.branches }}</h3><ul v-if="linkedBranches(selected).length"><li v-for="branch in linkedBranches(selected)" :key="branch" class="issue-branch"><GcIcon name="branch" size="utility" />{{ branch }}</li></ul><p v-else>{{ copy.noBranches }}</p></section>
@@ -1036,6 +1080,7 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
 .issue-shortcuts { padding: 0 12px; color: var(--gc-tx3); font-size: 11px; }
 button:disabled { opacity: .5; }
 .issue-spin { animation: issue-spin 1s linear infinite; }
+.issue-sync-dot { width: var(--gc-size-6); height: var(--gc-size-6); border-radius: var(--gc-round); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @keyframes issue-spin { to { transform: rotate(360deg); } }
 </style>

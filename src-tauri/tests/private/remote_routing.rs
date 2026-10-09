@@ -1653,6 +1653,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("repository_lease_handoff_refused", IpcErrorCode::RepositoryLeaseHandoffRefused),
         ("agent_lease_not_found", IpcErrorCode::AgentLeaseNotFound),
         ("remote_transport", IpcErrorCode::Transport),
+        ("remote_peer_closed", IpcErrorCode::Transport),
         ("remote_connect", IpcErrorCode::RemoteConnect),
         ("remote_connect_invalid_intent", IpcErrorCode::RemoteConnect),
         ("remote_connect_input_too_large", IpcErrorCode::RemoteConnect),
@@ -1837,6 +1838,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("structural_helper_cleanup", IpcErrorCode::StructuralHelperCleanup),
     ];
     assert!(!cases.is_empty());
+    assert!(!shared_errors::ERROR_CODES.is_empty());
     assert!(cases.len() >= shared_errors::ERROR_CODES.len());
     assert_eq!(cases.len(), shared_errors::ERROR_CODES.len());
     for code in shared_errors::ERROR_CODES {
@@ -2243,6 +2245,14 @@ fn lost_transport_replies_settle_as_unknown_outcomes() {
     let refused = transport_reply(Err(invalid), &operation);
     assert!(matches!(refused, Err(Error::Validation { .. })));
     assert!(matches!(transport_settlement(&refused), TransportSettlement::Failed(_)));
+}
+
+#[test]
+fn peer_close_during_transport_reports_unknown_outcome() {
+    let operation = RepositoryOperation::Transport(pull(PullPolicy::Rebase));
+    let reply = transport_reply(Err(Error::RemotePeerClosed), &operation);
+    assert!(matches!(reply, Ok(TransportReply::OutcomeUnknown)));
+    assert!(matches!(transport_settlement(&reply), TransportSettlement::OutcomeUnknown));
 }
 
 #[test]

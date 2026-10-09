@@ -36,12 +36,39 @@ export const AGENT_RAIL_GROUPS = ['running', 'waiting', 'failed', 'blocked', 'qu
 export const AGENT_WORKSPACE_SURFACES = ['workbench', 'map', 'metrics', 'flows'] as const
 export type AgentWorkspaceSurface = typeof AGENT_WORKSPACE_SURFACES[number]
 export const AGENT_DETAIL_TABS = ['overview', 'timeline', 'events', 'messages', 'tools'] as const
-export const AGENT_CONSOLE_TABS = ['output', 'comments', 'raw'] as const
-export const AGENT_MAP_NODE_GAP = { top: 48, repoX: 32, runX: 620, worktreeX: 330, row: 144, nodeWidth: 260, nodeCenterY: 60, canvasWidth: 960 } as const
-export const AGENT_MAP_ZOOM_MIN = 0.5
-export const AGENT_MAP_ZOOM_MAX = 1.5
-export const AGENT_MAP_ZOOM_STEP = 0.1
 export const AGENT_RUN_SHORT_ID_LENGTH = 8
+export const AGENT_CONSOLE_TABS = ['output', 'commands', 'raw'] as const
+export const AGENT_MAP_LAYOUT = {
+  rootId: 'orchestrator', runPrefix: 'run:', flowPrefix: 'flow:', outputPort: 'out',
+  rootX: 48, rootY: 64, flowX: 292, runX: 292, groupedRunX: 536,
+  rowGap: 116, shortId: AGENT_RUN_SHORT_ID_LENGTH, runningOrder: 0, reviewOrder: 1, queuedOrder: 2,
+} as const
+export const AGENT_MAP_COPY = {
+  orchestrator: 'Internal orchestrator',
+  orchestratorSubtitle: 'orchestrator · repository',
+  orchestratorIcon: 'agents',
+  runIcon: 'agent',
+  flowIcon: 'flow',
+  flowExecution: 'Flow execution',
+  output: 'Runs',
+  providerUnavailable: 'Provider unavailable',
+  ticketUnavailable: 'Ticket unavailable',
+  currentStep: 'Current step',
+  latestEvent: 'Latest event',
+  latestLoadedEvent: 'Latest loaded event',
+  worktree: 'Worktree',
+  unavailableWorktree: 'Worktree unavailable',
+  running: 'Running',
+  awaitingReview: 'Awaiting review',
+  queued: 'Queued',
+  emptyTitle: 'Give your agents a direction',
+  emptyDetail: 'Start an agent task or build a flow to see work move across the map.',
+  startFlow: 'Start a flow',
+  leaseHolder: 'Lease holder',
+  noLease: 'No lease reported',
+  noActivity: 'No recorded activity',
+  selectNode: 'Select an agent to inspect its activity.',
+} as const
 export const AGENT_METRICS_DAY_LIMIT = 7
 export const AGENT_DATE_KEY_LENGTH = 10
 
@@ -57,7 +84,7 @@ export const AGENT_WORKBENCH_COPY = {
   runKinds: { localTask: 'Local task', author: 'Agent as author', reviewer: 'Review', conflict: 'Conflict resolution' },
   runTitle: (kind: string, shortId: string) => `${kind} · ${shortId}`,
   detailTabs: { overview: 'Overview', timeline: 'Timeline', events: 'All events', messages: 'Messages', tools: 'Tools & audit' },
-  consoleTabs: { output: 'Output', comments: 'Comments', raw: 'Raw log' },
+  consoleTabs: { output: 'Output', commands: 'Commands', raw: 'Raw log' },
   provider: 'Provider',
   ticket: 'Ticket / task',
   role: 'Role',
@@ -75,11 +102,10 @@ export const AGENT_WORKBENCH_COPY = {
   noWorktree: 'No available worktree',
   worktreeOpenFailed: 'The worktree could not be opened.',
   viewFlow: 'View flow execution',
-  logLoading: 'Loading recorded log.',
   logUnavailable: 'Recorded log unavailable for this run.',
   logPartial: 'Recorded log is incomplete while more history is available.',
   noRecordedLines: 'No recorded log lines.',
-  commentsUnlinked: 'Messages are available in the Messages tab. They are not linked to a run.',
+  commandsUnavailable: 'Recorded commands unavailable for this run.',
   noMatchingLines: 'No matching lines.',
   filterLog: 'Filter recorded lines',
   source: 'Recorded log',
@@ -87,12 +113,8 @@ export const AGENT_WORKBENCH_COPY = {
   ownership: 'Worktree ownership',
   ownershipEmpty: 'No worktrees reported.',
   mapTitle: 'Orchestration map',
-  mapInstructions: 'Drag the canvas to pan. Use the controls to zoom.',
-  mapInspector: 'Run inspector',
+  mapInspector: 'Agent inspector',
   openWorkbench: 'Open in Workbench',
-  zoomIn: 'Zoom in',
-  zoomOut: 'Zoom out',
-  resetMap: 'Reset map',
   metricsTitle: 'Execution health',
   whereWorkRan: 'Where work ran',
   throughput: 'Run throughput',

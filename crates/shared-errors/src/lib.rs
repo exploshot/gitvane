@@ -202,6 +202,8 @@ pub enum Error {
     AgentLeaseNotFound { lease_id: String },
     #[error("remote transport refused: {reason}")]
     RemoteTransport { reason: &'static str },
+    #[error("remote peer closed the connection")]
+    RemotePeerClosed,
     #[error("{message}")]
     RemoteConnection { message: String },
     #[error("{message}")]

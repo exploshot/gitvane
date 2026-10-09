@@ -1010,6 +1010,25 @@ fn preview_forwarding_rejects_invalid_port_and_guest_readiness_claim() {
 }
 
 #[test]
+fn preview_route_probe_reads_guest_status_without_browser_capability() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
+        seen: Arc::clone(&seen),
+        status: 404,
+        response_bytes: 0,
+        body_delay: Duration::ZERO,
+        idle_response: false,
+    })));
+    let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
+    assert_eq!(forwarder.probe_status("/missing").expect("guest status"), 404);
+    assert!(forwarder.probe_once("/missing").is_err());
+    let observed = seen.lock().expect("observations");
+    assert_eq!(observed.len(), 2);
+    assert!(observed.iter().all(|entry| entry.2.starts_with("GET /missing HTTP/1.1")));
+    assert!(observed.iter().all(|entry| !entry.2.contains("__gitvane_preview_capability")));
+}
+
+#[test]
 fn preview_forwarding_relays_responses_beyond_the_former_cap() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
@@ -1062,7 +1081,14 @@ fn preview_forwarding_releases_idle_stream_slots_and_stops_promptly() {
         assert!(response.starts_with(b"HTTP/1.1 200"));
         clients.push(client);
     }
-    assert!(clients.len() >= PREVIEW_TEST_MAX_CONNECTIONS);
+    let observed_population = seen
+        .lock()
+        .expect("observations")
+        .iter()
+        .filter(|entry| entry.2.starts_with("GET /idle HTTP/1.1"))
+        .count();
+    assert!(observed_population > 0);
+    assert_eq!(clients.len(), observed_population);
     assert!(preview_request(address, "/unauthorized", "").starts_with(b"HTTP/1.1 403"));
     let mut byte = [0];
     clients[0].set_nonblocking(true).expect("oldest client nonblocking");

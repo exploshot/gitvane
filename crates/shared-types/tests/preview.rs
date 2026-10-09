@@ -1,9 +1,10 @@
 use shared_types::preview::{
     MAX_PREVIEW_COMMAND_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand,
     PreviewConnection, PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
-    PreviewProposalLayer, PreviewReadiness, PreviewRejection, PreviewRequirement, PreviewSession,
-    PreviewSettings, PreviewStartAuthorization, PreviewStopReason, StartPreviewRequest,
-    resolve_preview_proposal,
+    PreviewProposalLayer, PreviewReadiness, PreviewRejection, PreviewRequirement,
+    PreviewRouteAvailability, PreviewSession, PreviewSessionOutcome, PreviewSettings,
+    PreviewStartAuthorization, PreviewStopReason, StartPreviewRequest, preview_revision_is_current,
+    resolve_preview_proposal, validate_preview_route,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 
@@ -65,6 +66,37 @@ fn preview_identity_isolated_by_repository_pr_and_revision() {
         identities.len()
     );
     assert_eq!(first.require_revision(OTHER_REVISION), Err(PreviewRejection::StaleRevision));
+}
+
+#[test]
+fn preview_revision_accepts_only_the_current_pr_base_or_head() {
+    assert!(preview_revision_is_current(REVISION, REVISION, Some(OTHER_REVISION)));
+    assert!(preview_revision_is_current(OTHER_REVISION, REVISION, Some(OTHER_REVISION)));
+    assert!(!preview_revision_is_current(OTHER_REVISION, REVISION, None));
+    assert!(!preview_revision_is_current(REVISION, OTHER_REVISION, None));
+}
+
+#[test]
+fn preview_route_rejects_cross_origin_and_ambiguous_paths() {
+    assert_eq!(validate_preview_route("/component"), Ok(()));
+    assert_eq!(validate_preview_route("//external.invalid"), Err(PreviewRejection::InvalidRoute));
+    assert_eq!(validate_preview_route("/../private"), Err(PreviewRejection::InvalidRoute));
+    assert_eq!(validate_preview_route("/page?token=secret"), Err(PreviewRejection::InvalidRoute));
+}
+
+#[test]
+fn preview_route_probe_not_found_has_an_advisory_wire_variant() {
+    let value = serde_json::to_value(PreviewRouteAvailability::NotFoundByProbe)
+        .expect("serialize route availability");
+    assert_eq!(value, serde_json::json!("notFoundByProbe"));
+}
+
+#[test]
+fn absent_preview_session_has_a_distinct_wire_state() {
+    let value = serde_json::to_value(PreviewSessionOutcome::Absent).expect("serialize outcome");
+    assert_eq!(value, serde_json::json!({ "kind": "absent" }));
+    let decoded = serde_json::from_value::<PreviewSessionOutcome>(value).expect("decode outcome");
+    assert_eq!(decoded, PreviewSessionOutcome::Absent);
 }
 
 #[test]

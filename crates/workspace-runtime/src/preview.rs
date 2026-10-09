@@ -19,7 +19,7 @@ use shared_types::preview::{
     PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession,
     PreviewSessionOutcome, PreviewSettings, PreviewSettingsOutcome, PreviewStartAuthorization,
     PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
-    resolve_preview_proposal,
+    preview_revision_is_current, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::{LocalDirectoryPath, RecordId, SqlStore};
@@ -639,6 +639,10 @@ impl PreviewService {
         self.store.set_preview_authorization(identity, authorization)
     }
 
+    pub fn revoke_authorization(&self, identity: PreviewIdentity) -> Result<()> {
+        self.store.revoke_preview_authorization(identity)
+    }
+
     pub fn settings(&self, identity: PreviewIdentity) -> Result<Option<PreviewSettings>> {
         self.store.get_preview_settings(identity)
     }
@@ -694,7 +698,11 @@ impl PreviewService {
         if pull_request.provider_repository_id != link.provider_repository_id {
             return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest);
         }
-        if pull_request.head_oid.as_str() != revision {
+        if !preview_revision_is_current(
+            revision,
+            pull_request.head_oid.as_str(),
+            pull_request.base_oid.as_ref().map(|oid| oid.as_str()),
+        ) {
             return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Revision);
         }
         let identity = PreviewIdentity {
@@ -775,6 +783,27 @@ impl PreviewService {
         }
     }
 
+    pub fn probe_route(
+        &self,
+        identity: &PreviewIdentity,
+        generation: u64,
+        route: &str,
+    ) -> Result<Option<u16>> {
+        let PreviewSessionOutcome::Session(session) = self.session(identity.clone())? else {
+            return Ok(None);
+        };
+        if session.generation != generation
+            || !matches!(session.phase, PreviewPhase::Running | PreviewPhase::Ready)
+        {
+            return Ok(None);
+        }
+        let live = self.live.lock().map_err(|_| state_error())?;
+        match live.get(identity) {
+            Some(PreviewWorkspace::Live { guest, .. }) => guest.probe_route(route).map(Some),
+            _ => Ok(None),
+        }
+    }
+
     fn poll_session(
         &self,
         identity: PreviewIdentity,
@@ -790,7 +819,17 @@ impl PreviewService {
         let record = match self.store.get_durable_preview_session(identity.clone()) {
             Ok(Some(record)) => record,
             Ok(None) => {
-                return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session));
+                let live = match self.live.lock() {
+                    Ok(live) => live,
+                    Err(_) => {
+                        return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage));
+                    }
+                };
+                return Ok(if live.contains_key(&identity) {
+                    PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session)
+                } else {
+                    PreviewSessionOutcome::Absent
+                });
             }
             Err(_) => return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage)),
         };
@@ -994,7 +1033,11 @@ impl PreviewService {
         if pull_request.provider_repository_id != link.provider_repository_id {
             return Err(PreviewUnavailable::PullRequest);
         }
-        if pull_request.head_oid.as_str() != request.identity.revision {
+        if !preview_revision_is_current(
+            &request.identity.revision,
+            pull_request.head_oid.as_str(),
+            pull_request.base_oid.as_ref().map(|oid| oid.as_str()),
+        ) {
             return Err(PreviewUnavailable::Revision);
         }
         Ok(ResolutionContext {
@@ -1137,9 +1180,12 @@ impl PreviewService {
         let latest = self.store.find_pull_request(pull_request_id).await;
         match latest {
             Ok(Some(pull_request))
-                if pull_request.head_oid.as_str() == session.identity.revision
-                    && pull_request.provider_repository_id.as_str()
-                        == session.identity.provider_repository_id => {}
+                if preview_revision_is_current(
+                    &session.identity.revision,
+                    pull_request.head_oid.as_str(),
+                    pull_request.base_oid.as_ref().map(|oid| oid.as_str()),
+                ) && pull_request.provider_repository_id.as_str()
+                    == session.identity.provider_repository_id => {}
             Ok(_) => {
                 self.discard_preparation(session, workspace, PreviewStopReason::Superseded)?;
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Revision));

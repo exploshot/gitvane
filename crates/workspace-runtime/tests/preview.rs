@@ -1,6 +1,6 @@
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -36,6 +36,8 @@ const BLOCKED_SNAPSHOT_MODE: u32 = 0o000;
 const RESTORED_SNAPSHOT_MODE: u32 = 0o700;
 const DEAD_PROCESS_IDENTITY: &str = "{\"pid\":4294967295,\"start_time\":1,\"boot_id\":\"absent\"}";
 const PREVIEW_TEST_ENDPOINT: &str = "http://127.0.0.1:3000";
+const HTTP_PROBE_OK: u16 = 200;
+const HTTP_PROBE_NOT_FOUND: u16 = 404;
 
 fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {
     let file = root.join("web/index.html");
@@ -1032,7 +1034,7 @@ async fn preview_identity_tracks_the_current_revision_and_scoped_proposal() {
         state: store::PullRequestState::Open,
         head_oid: store::CommitOid::parse(&revision.to_string()).expect("head oid"),
         fetched_at: 1,
-        base_oid: None,
+        base_oid: Some(store::CommitOid::parse(&"b".repeat(PREVIEW_OID_BYTES)).expect("base oid")),
         author: None,
         labels: None,
         review_decision: None,
@@ -1062,6 +1064,13 @@ async fn preview_identity_tracks_the_current_revision_and_scoped_proposal() {
     );
     assert_eq!(
         service.resolve_identity(&common, pull_id.as_str(), &"b".repeat(PREVIEW_OID_BYTES)).await,
+        PreviewIdentityOutcome::Identity(PreviewIdentity {
+            revision: "b".repeat(PREVIEW_OID_BYTES),
+            ..identity.clone()
+        })
+    );
+    assert_eq!(
+        service.resolve_identity(&common, pull_id.as_str(), &"c".repeat(PREVIEW_OID_BYTES)).await,
         PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Revision)
     );
     let first_context = shared_types::repository_configuration::ResolutionContext {
@@ -1125,12 +1134,14 @@ struct FakeGuestState {
 struct FakeGuest {
     state: Mutex<FakeGuestState>,
     endpoint_available: AtomicBool,
+    probe_status: AtomicU16,
 }
 
 impl FakeGuest {
     fn new() -> Self {
         Self {
             endpoint_available: AtomicBool::new(true),
+            probe_status: AtomicU16::new(HTTP_PROBE_OK),
             state: Mutex::new(FakeGuestState {
                 stopped: 0,
                 refuse_stop: false,
@@ -1150,6 +1161,10 @@ impl PreviewGuest for FakeGuest {
 
     fn bootstrap_url(&self) -> shared_errors::Result<Option<String>> {
         Ok(None)
+    }
+
+    fn probe_route(&self, _route: &str) -> shared_errors::Result<u16> {
+        Ok(self.probe_status.load(Ordering::SeqCst))
     }
 
     fn stop(&self) -> PreviewGuestStop {
@@ -1494,6 +1509,38 @@ fn launch_fixture_with_proposal(
     LaunchFixture { _repository: directory, _data: data, store, service, identity, request }
 }
 
+#[test]
+fn configured_preview_without_session_reports_absent() {
+    let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
+    let outcome = fixture.service.session(fixture.identity).expect("session lookup");
+    assert_eq!(outcome, PreviewSessionOutcome::Absent);
+}
+
+#[test]
+fn preparation_without_session_record_changes_absent_to_unavailable() {
+    let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
+    let before =
+        fixture.service.session(fixture.identity.clone()).expect("session before preparation");
+    assert_eq!(before, PreviewSessionOutcome::Absent);
+    let session = PreviewSession {
+        identity: fixture.identity.clone(),
+        generation: 1,
+        phase: PreviewPhase::Preparing,
+        connection: shared_types::preview::PreviewConnection::Disconnected,
+        failure: None,
+        stop_reason: None,
+        cleanup_error: false,
+        endpoint: None,
+        logs: Vec::new(),
+        dropped_log_bytes: 0,
+        guest_running: None,
+        snapshot_residue: None,
+    };
+    fixture.service.register_preparing_for_test(&session).expect("register preparation");
+    let outcome = fixture.service.session(fixture.identity).expect("session lookup");
+    assert_eq!(outcome, PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session));
+}
+
 async fn running_fixture(
     launcher: Arc<FakeLauncher>,
     clock: Arc<FakeClock>,
@@ -1506,6 +1553,43 @@ async fn running_fixture(
     assert_eq!(session.phase, PreviewPhase::Running);
     assert_eq!(session.endpoint.as_deref(), Some("http://127.0.0.1:3000"));
     (fixture, session.generation)
+}
+
+#[tokio::test]
+async fn preview_route_probe_uses_only_the_live_session_generation() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let (fixture, generation) = running_fixture(launcher, Arc::new(FakeClock::new())).await;
+    assert_eq!(
+        fixture.service.probe_route(&fixture.identity, generation, "/private").expect("probe"),
+        Some(HTTP_PROBE_OK)
+    );
+    assert_eq!(
+        fixture
+            .service
+            .probe_route(&fixture.identity, generation + 1, "/private")
+            .expect("stale probe"),
+        None
+    );
+    fixture.service.stop(fixture.identity.clone(), generation).expect("stop");
+    assert_eq!(
+        fixture
+            .service
+            .probe_route(&fixture.identity, generation, "/private")
+            .expect("stopped probe"),
+        None
+    );
+}
+
+#[tokio::test]
+async fn preview_route_probe_preserves_unauthenticated_404_for_advisory_navigation() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let guest = Arc::clone(&launcher.guest);
+    let (fixture, generation) = running_fixture(launcher, Arc::new(FakeClock::new())).await;
+    guest.probe_status.store(HTTP_PROBE_NOT_FOUND, Ordering::SeqCst);
+    assert_eq!(
+        fixture.service.probe_route(&fixture.identity, generation, "/signed-in").expect("probe"),
+        Some(HTTP_PROBE_NOT_FOUND)
+    );
 }
 
 #[tokio::test]

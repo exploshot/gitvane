@@ -15,8 +15,10 @@ use crate::sql_support::{
 };
 
 const REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const AFTER_REVISION: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECRET_VALUE: &str = "not-a-persisted-secret";
+const REPLACEMENT_SECRET_REF: &str = "keychain:replacement";
 const PREVIEW_CONFIGURATION_MIGRATION: &str = "00000000000095";
 const PREVIEW_STOP_REQUEST_MIGRATION: &str = "00000000000101";
 const CONFIRMED_STOP_AT: u64 = 1_700_000_000_000;
@@ -1099,6 +1101,74 @@ fn proposal_update_revokes_local_authorization_and_invalid_input_is_not_saved() 
 }
 
 #[test]
+fn copied_preview_authorization_can_be_revoked_and_replaced() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let before = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    let mut after = before.clone();
+    after.revision = AFTER_REVISION.to_owned();
+    let proposal = proposal();
+    put_proposal(&store, before.clone(), proposal.clone()).expect("before proposal");
+    put_proposal(&store, after.clone(), proposal.clone()).expect("after proposal");
+    let original = authorization(&proposal);
+    store.set_preview_authorization(before.clone(), original.clone()).expect("authorize before");
+    assert!(
+        store
+            .get_preview_settings(after)
+            .expect("load after")
+            .expect("after settings")
+            .local_authorization
+            .is_none()
+    );
+
+    put_proposal(&store, before.clone(), proposal.clone()).expect("copy matching proposal");
+    assert_eq!(
+        store
+            .get_preview_settings(before.clone())
+            .expect("load before")
+            .expect("before settings")
+            .local_authorization,
+        Some(original.clone())
+    );
+    store.revoke_preview_authorization(before.clone()).expect("revoke before");
+    assert!(
+        store
+            .get_preview_settings(before.clone())
+            .expect("load revoked")
+            .expect("revoked settings")
+            .local_authorization
+            .is_none()
+    );
+    assert!(store.begin_preview_session(before.clone()).is_err());
+
+    let mut replacement = original.clone();
+    replacement.secret_refs =
+        vec![REPLACEMENT_SECRET_REF.to_owned().try_into().expect("reference")];
+    store.set_preview_authorization(before.clone(), replacement.clone()).expect("replace approval");
+    assert_eq!(
+        store
+            .get_preview_settings(before.clone())
+            .expect("load replacement")
+            .expect("settings")
+            .local_authorization,
+        Some(replacement)
+    );
+
+    let mut changed = proposal;
+    changed.start.args.push("changed".to_owned());
+    put_proposal(&store, before.clone(), changed).expect("change proposal");
+    assert!(store.set_preview_authorization(before.clone(), original).is_err());
+    assert!(
+        store
+            .get_preview_settings(before)
+            .expect("load changed")
+            .expect("changed settings")
+            .local_authorization
+            .is_none()
+    );
+}
+
+#[test]
 fn persisted_preview_rows_contain_references_but_no_secret_or_guest_token() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
@@ -1202,4 +1272,35 @@ fn revised_pull_request_head_refuses_old_preview_revision() {
     advanced.fetched_at += 1;
     store::upsert_pull_request(&mut connection, &advanced).expect("new head");
     assert!(store.begin_preview_session_for_pull_request(identity).expect("stale check").is_none());
+}
+
+#[test]
+fn current_base_opens_independently_and_removed_base_is_refused() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("aa"));
+    let mut pull = pull_request(&seeded_oid("aa"));
+    pull.base_oid = Some(seeded_oid("bb"));
+    pull.fetched_at += 1;
+    store::upsert_pull_request(&mut connection, &pull).expect("base revision");
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut base = identity(
+        "directory:1:2",
+        &PROVIDER_REPOSITORY_ID_SEED
+            .repeat(store::RECORD_ID_LENGTH / PROVIDER_REPOSITORY_ID_SEED.len()),
+        &PULL_REQUEST_ID_SEED.repeat(store::RECORD_ID_LENGTH / PULL_REQUEST_ID_SEED.len()),
+    );
+    base.revision = seeded_oid("bb").as_str().to_owned();
+    let head = PreviewIdentity { revision: seeded_oid("aa").as_str().to_owned(), ..base.clone() };
+    let base_session = store.begin_preview_session_for_pull_request(base.clone()).expect("base");
+    let head_session = store.begin_preview_session_for_pull_request(head).expect("head");
+    assert!(base_session.is_some());
+    assert!(head_session.is_some());
+    let mut connection = open_in(directory.path());
+    pull.base_oid = None;
+    pull.fetched_at += 1;
+    store::upsert_pull_request(&mut connection, &pull).expect("removed base");
+    drop(connection);
+    assert!(store.begin_preview_session_for_pull_request(base).expect("stale base").is_none());
 }

@@ -1,4 +1,6 @@
-const EXPECTED_COMMAND_COUNT: usize = 330;
+const EXPECTED_COMMAND_COUNT: usize = 331;
+const EXPECTED_SET_PREVIEW_VIEWPORT_SIGNATURE_COUNT: usize = 1;
+const SET_PREVIEW_VIEWPORT_SIGNATURE: &str = "async setPreviewViewport(sessionId: string, bounds: PreviewBounds | null, owner: number) : Promise<Result<null, IpcError>> {";
 const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;
 const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {";
 const EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT: usize = 3;
@@ -18,6 +20,19 @@ fn list_bus_inbox_fixture_uses_conversation_page() {
         signatures.into_iter().filter(|line| line.starts_with("async listBusInbox(")).collect();
     assert_eq!(inbox.len(), EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT);
     assert_eq!(inbox, [LIST_BUS_INBOX_SIGNATURE]);
+}
+
+#[test]
+fn preview_viewport_fixture_accepts_hidden_webviews() {
+    let signatures: Vec<&str> =
+        include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
+    assert_eq!(signatures.len(), EXPECTED_COMMAND_COUNT);
+    let viewport: Vec<&str> = signatures
+        .into_iter()
+        .filter(|line| line.starts_with("async setPreviewViewport("))
+        .collect();
+    assert_eq!(viewport.len(), EXPECTED_SET_PREVIEW_VIEWPORT_SIGNATURE_COUNT);
+    assert_eq!(viewport, [SET_PREVIEW_VIEWPORT_SIGNATURE]);
 }
 
 #[test]

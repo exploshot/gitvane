@@ -113,6 +113,10 @@ impl PreviewIdentity {
     }
 }
 
+pub fn preview_revision_is_current(revision: &str, head: &str, base: Option<&str>) -> bool {
+    revision == head || base == Some(revision)
+}
+
 pub fn validate_preview_path(value: &str) -> Result<(), PreviewRejection> {
     if value == "." {
         return Ok(());
@@ -131,6 +135,18 @@ pub fn validate_preview_path(value: &str) -> Result<(), PreviewRejection> {
         })
     {
         return Err(PreviewRejection::InvalidPath);
+    }
+    Ok(())
+}
+
+pub fn validate_preview_route(route: &str) -> Result<(), PreviewRejection> {
+    if !route.starts_with('/')
+        || route.len() > MAX_PREVIEW_ROUTE_BYTES
+        || route.contains("..")
+        || route.starts_with("//")
+        || route.bytes().any(|byte| byte.is_ascii_control() || b"\\?#%@".contains(&byte))
+    {
+        return Err(PreviewRejection::InvalidRoute);
     }
     Ok(())
 }
@@ -189,15 +205,7 @@ impl PreviewReadiness {
         if self.port == 0 {
             return Err(PreviewRejection::InvalidPort);
         }
-        if !self.route.starts_with('/')
-            || self.route.len() > MAX_PREVIEW_ROUTE_BYTES
-            || self.route.contains("..")
-            || self.route.starts_with("//")
-            || self.route.bytes().any(|byte| byte.is_ascii_control() || b"\\?#%@".contains(&byte))
-        {
-            return Err(PreviewRejection::InvalidRoute);
-        }
-        Ok(())
+        validate_preview_route(&self.route)
     }
 }
 
@@ -415,6 +423,15 @@ pub enum PreviewUnavailable {
     Storage,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewRouteAvailability {
+    Available,
+    NotFoundByProbe,
+    Unknown,
+    Unavailable,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum PreviewStartOutcome {
@@ -440,6 +457,7 @@ pub enum PreviewIdentityOutcome {
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum PreviewSessionOutcome {
     Session(PreviewSession),
+    Absent,
     Unavailable(PreviewUnavailable),
 }
 

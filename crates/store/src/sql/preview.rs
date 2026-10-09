@@ -180,9 +180,11 @@ struct SessionRow {
 }
 
 #[derive(QueryableByName)]
-struct HeadRow {
+struct PreviewRevisionsRow {
     #[diesel(sql_type = Text)]
     head_oid: String,
+    #[diesel(sql_type = Nullable<Text>)]
+    base_oid: Option<String>,
 }
 
 #[derive(QueryableByName)]
@@ -483,6 +485,29 @@ impl SqlStore {
         })
     }
 
+    pub fn revoke_preview_authorization(&self, identity: PreviewIdentity) -> Result<()> {
+        valid_identity(&identity)?;
+        self.call_blocking(move |connection| {
+            write_transaction(connection, SETTINGS_OPERATION, SETTINGS_TABLE, |connection| {
+                let settings = load_settings(connection, &identity)?.ok_or_else(invalid_input)?;
+                let changed = diesel::sql_query(
+                    "UPDATE preview_settings SET local_authorization_json = NULL WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND proposal_json = ?",
+                )
+                .bind::<Text, _>(&identity.repository_identity)
+                .bind::<Text, _>(&identity.provider_repository_id)
+                .bind::<Text, _>(&identity.pull_request_id)
+                .bind::<Text, _>(&identity.revision)
+                .bind::<Text, _>(encode(&settings.proposal)?)
+                .execute(connection)
+                .map_err(|error| sql_error(SETTINGS_OPERATION, SETTINGS_TABLE, error))?;
+                if changed != EXPECTED_ROWS {
+                    return Err(invalid_input());
+                }
+                Ok(())
+            })
+        })
+    }
+
     pub fn get_preview_settings(
         &self,
         identity: PreviewIdentity,
@@ -630,15 +655,21 @@ impl SqlStore {
         valid_identity(&identity)?;
         self.call_blocking(move |connection| {
             write_transaction(connection, SESSION_OPERATION, SESSIONS_TABLE, |connection| {
-                let head: Option<HeadRow> = diesel::sql_query(
-                    "SELECT head_oid FROM pull_request WHERE id = ? AND provider_repository_id = ?",
+                let revisions: Option<PreviewRevisionsRow> = diesel::sql_query(
+                    "SELECT head_oid, base_oid FROM pull_request WHERE id = ? AND provider_repository_id = ?",
                 )
                 .bind::<Text, _>(&identity.pull_request_id)
                 .bind::<Text, _>(&identity.provider_repository_id)
                 .get_result(connection)
                 .optional()
                 .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
-                if !head.is_some_and(|head| head.head_oid == identity.revision) {
+                if !revisions.is_some_and(|revisions| {
+                    shared_types::preview::preview_revision_is_current(
+                        &identity.revision,
+                        &revisions.head_oid,
+                        revisions.base_oid.as_deref(),
+                    )
+                }) {
                     return Ok(None);
                 }
                 begin_on_connection(connection, identity, owner_process_identity).map(Some)

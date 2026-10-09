@@ -307,6 +307,8 @@ impl PullRequestRepository {
         if advance_cache_revision
             && previous.as_ref().is_none_or(|stored| {
                 stored.provider_updated_at != record.provider_updated_at
+                    || stored.state != record.state
+                    || stored.fetched_at != record.fetched_at
                     || stored.provider_repository_id != record.provider_repository_id
                     || stored.assignees_json != assignees_json
                     || stored.ci_status != ci_status

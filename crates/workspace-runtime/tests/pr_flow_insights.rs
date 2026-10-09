@@ -123,3 +123,29 @@ pub(crate) fn assert_oversized_diff_is_counted_as_large_without_line_totals() {
     assert_eq!(insights.large_pull_requests, 1);
     assert_eq!(insights.large_share_percent, Some(100));
 }
+
+#[test]
+fn locked_merge_requests_count_as_open_for_flow_metrics() {
+    let records = vec![record(
+        1,
+        PullRequestState::Locked,
+        PullRequestFacts {
+            created_at: Some(100),
+            additions: Some(500),
+            deletions: Some(10),
+            ..Default::default()
+        },
+    )];
+    assert!(!records.is_empty());
+    let insights = compute(REPOSITORY_ID, &records).unwrap();
+    assert_eq!(insights.pull_requests, records.len() as u64);
+    assert_eq!(
+        insights.merged_pull_requests + insights.closed_pull_requests + insights.open_pull_requests,
+        insights.pull_requests
+    );
+    assert_eq!(insights.open_pull_requests, 1);
+    assert_eq!(insights.time_open.count, 1);
+    assert_eq!(insights.time_open.median_seconds, Some(400));
+    assert_eq!(insights.open_large_pull_requests, 1);
+    assert!(insights.suggest_split_into_stack);
+}

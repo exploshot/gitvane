@@ -93,11 +93,11 @@ pub fn compute(
         }
         record.validated()?;
         as_of = as_of.max(record.fetched_at);
+        let is_open = matches!(record.state, PullRequestState::Open | PullRequestState::Locked);
         match record.state {
             PullRequestState::Merged => merged += 1,
             PullRequestState::Closed => closed += 1,
-            PullRequestState::Open => open += 1,
-            PullRequestState::Locked => {}
+            PullRequestState::Open | PullRequestState::Locked => open += 1,
         }
         if let Some(created) = record.facts.created_at {
             if let Some(reviewed) = record.facts.first_review_at {
@@ -106,11 +106,7 @@ pub fn compute(
                         reason: INVALID_FLOW_FACTS.to_owned(),
                     })?);
             }
-            let end = if record.state == PullRequestState::Open {
-                Some(record.fetched_at)
-            } else {
-                record.facts.closed_at
-            };
+            let end = if is_open { Some(record.fetched_at) } else { record.facts.closed_at };
             if let Some(end) = end.filter(|end| *end >= created) {
                 open_times
                     .push(u64::try_from(end - created).map_err(|_| Error::Validation {
@@ -137,7 +133,7 @@ pub fn compute(
                     .checked_add(rounds)
                     .ok_or_else(|| Error::Validation { reason: INVALID_FLOW_FACTS.to_owned() })?;
             }
-            if band == PrSizeBand::Large && record.state == PullRequestState::Open {
+            if band == PrSizeBand::Large && is_open {
                 open_large += 1;
             }
         }

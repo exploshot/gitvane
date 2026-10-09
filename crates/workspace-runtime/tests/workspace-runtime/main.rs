@@ -32,12 +32,10 @@ mod clone_operation_poison;
 mod conflict_agent;
 #[path = "../credential_settlement.rs"]
 mod credential_settlement;
-#[path = "../file_hotspots.rs"]
-mod file_hotspots;
-#[path = "../ownership_gaps.rs"]
-mod ownership_gaps;
 #[path = "../dependency_boundary.rs"]
 mod dependency_boundary;
+#[path = "../file_hotspots.rs"]
+mod file_hotspots;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
 #[path = "../graph_cache.rs"]
@@ -78,6 +76,8 @@ mod operational_settings;
 mod overlap;
 #[path = "../overlap_coalescing.rs"]
 mod overlap_coalescing;
+#[path = "../ownership_gaps.rs"]
+mod ownership_gaps;
 #[path = "../path_probe.rs"]
 mod path_probe;
 #[path = "../preview.rs"]

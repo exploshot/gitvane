@@ -1,4 +1,4 @@
-use redb::{Database, ReadableTable, TableHandle};
+use redb::Database;
 
 const PREVIOUS_SCHEMA: u32 = 14;
 

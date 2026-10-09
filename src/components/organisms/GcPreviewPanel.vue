@@ -41,6 +41,8 @@ const logs = computed(() => {
   return new TextDecoder().decode(new Uint8Array(bytes)).slice(-PREVIEW_LOG_CHAR_LIMIT)
 })
 const active = computed(() => state.value?.session?.phase === 'running' || state.value?.session?.phase === 'ready')
+const needsStop = computed(() => active.value || state.value?.session?.phase === 'stopping'
+  || state.value?.session?.guestRunning === true || state.value?.stopPendingConfirmation === true)
 const endpoint = computed(() => {
   const current = state.value
   const session = current?.session
@@ -180,7 +182,9 @@ watch(() => props.browserVisible, async visible => {
   if (id === null) return
   if (visible === false) {
     if (attachedSessionId === id) {
-      try { await setPreviewViewport(id, null, webviewOwner) } catch { browserUnavailable.value = true }
+      try { await setPreviewViewport(id, null, webviewOwner) } catch {
+        if (sessionId.value === id) browserUnavailable.value = true
+      }
     }
     return
   }
@@ -324,9 +328,9 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <p v-if="state?.identity">{{ copy.identity }} <code>{{ state.identity.repositoryIdentity }}</code></p>
     </div>
     <div class="preview-controls">
-      <GcButton v-if="!active" data-ui="preview.start" :disabled="state?.starting || state?.loading || state?.settings?.localAuthorization == null || !state?.settings?.proposal.capabilities.browser || stale || startAllowed === false"
+      <GcButton v-if="!needsStop" data-ui="preview.start" :disabled="state?.starting || state?.loading || state?.settings?.localAuthorization == null || !state?.settings?.proposal.capabilities.browser || stale || startAllowed === false"
         @click="start">{{ copy.start }}</GcButton>
-      <GcButton v-if="active || state?.starting" :disabled="state?.stopping" @click="store.stop(tabId)">{{ copy.stop }}</GcButton>
+      <GcButton v-if="needsStop || state?.starting" :disabled="state?.stopping" @click="store.stop(tabId)">{{ copy.stop }}</GcButton>
       <GcButton :disabled="state?.loading || state?.starting" @click="retry">{{ copy.retry }}</GcButton>
     </div>
     <div class="preview-browser-controls" role="group" :aria-label="copy.title">

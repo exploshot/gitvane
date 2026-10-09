@@ -65,6 +65,21 @@ describe('GcPreviewPanel', () => {
     expect(wrapper.emitted('resize')?.[0]).toEqual([PREVIEW_PANEL_DEFAULT_WIDTH_PX + PREVIEW_RESIZE_STEP_PX])
   })
 
+  it('offers stop retry for an unconfirmed guest even when its phase is stopped', async () => {
+    runningSession()
+    const record = preview.records.review as { stopPendingConfirmation?: boolean;
+      session: { phase: string; guestRunning?: boolean | null } }
+    record.session.phase = 'stopped'
+    record.session.guestRunning = null
+    record.stopPendingConfirmation = true
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.find('[data-ui="preview.start"]').exists()).toBe(false)
+    const stopButton = wrapper.findAll('button').find(button => button.text() === PREVIEW_COPY.stop)
+    expect(stopButton).toBeDefined()
+    await stopButton?.trigger('click')
+    expect(preview.stop).toHaveBeenCalledWith(props.tabId)
+  })
+
   it('disables browser execution when the configuration does not support it', () => {
     preview.records.review = { key: 'review', revision: REVISION, identity: null, session: null,
       staleRevision: null, unavailable: null, error: null, loading: false, starting: false, stopping: false,
@@ -219,6 +234,26 @@ describe('GcPreviewPanel', () => {
       { x: 50, y: 100, width: 500, height: 300 }, owner)
     expect(browser.openPreviewWebview).toHaveBeenCalledTimes(1)
     expect(browser.closePreviewWebview).not.toHaveBeenCalled()
+  })
+
+  it('drops a late hidden viewport failure after a newer guest generation loads', async () => {
+    runningSession()
+    preview.records = reactive(preview.records)
+    measuredSurface()
+    const wrapper = mount(GcPreviewPanel, { props: { ...props, browserVisible: true } })
+    await flushPromises()
+    let failHide: ((error: Error) => void) | undefined
+    browser.setPreviewViewport.mockReturnValueOnce(new Promise<void>((_resolve, reject) => {
+      failHide = reject
+    }))
+    await wrapper.setProps({ browserVisible: false })
+    expect(failHide).toBeDefined()
+    const record = preview.records.review as { session: { generation: number } }
+    record.session.generation += 1
+    await flushPromises()
+    failHide?.(new Error('old viewport failed'))
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).not.toContain(PREVIEW_COPY.browserUnavailable)
   })
 
   it('keeps a hidden pending preview closed after a late viewport update', async () => {

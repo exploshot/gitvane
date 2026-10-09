@@ -2113,11 +2113,14 @@ async fn removed_linked_worktree_reports_typed_unavailable_for_stack_binding_and
         Failure::Local(Error::RepositoryPathUnavailable { path }) if path == linked
     ));
 
-    let listing = stack::run(StackCommand::List, &linked_target).await.unwrap_err();
-    assert!(matches!(
-        listing,
-        Failure::Local(Error::RepositoryPathUnavailable { path }) if path == linked
-    ));
+    let saved = store::open_app_sql_store(stacked.data_dir.path()).unwrap();
+    let listing = stack::list_with_store(linked_target.local().unwrap(), &saved).await.unwrap();
+    let stacks = listing.result["data"]["stacks"].as_array().unwrap();
+    assert!(!stacks.is_empty());
+    assert_eq!(stacks.len(), 1);
+    assert_eq!(stacks[0]["id"], stacked.stack_id);
+    assert_eq!(listing.result["data"]["discoveryState"], "repositoryUnavailable");
+    assert!(listing.text.contains("Repository unavailable"));
 }
 
 #[test]

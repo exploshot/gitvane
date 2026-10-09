@@ -104,6 +104,57 @@ describe('GcPreviewComparisonPanel', () => {
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
 
+  it('keeps an unavailable polled guest in the stop set until retry confirms it', async () => {
+    store.records[baseId] = { session: { phase: 'failed', guestRunning: null, generation: 1 },
+      unavailable: 'workspace', stopPendingConfirmation: true }
+    store.stop.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+
+    await wrapper.vm.closeComparison()
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(store.stop).toHaveBeenCalledWith(baseId)
+    expect(wrapper.find('[data-ui="preview.retry-stop"]').exists()).toBe(true)
+
+    await wrapper.get('[data-ui="preview.retry-stop"]').trigger('click')
+    await flushPromises()
+    expect(store.stop).toHaveBeenCalledTimes(2)
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('waits for an opening session lookup before confirming comparison close', async () => {
+    store.records[baseId] = { identity: { revision: BASE }, session: null, unavailable: null,
+      loading: true, sessionLookups: 1 }
+    store.stop.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+
+    await wrapper.vm.closeComparison()
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(store.stop).toHaveBeenCalledWith(baseId)
+
+    store.records[baseId] = { identity: { revision: BASE }, session: { phase: 'running', guestRunning: true },
+      unavailable: null, loading: false, sessionLookups: 0 }
+    await wrapper.get('[data-ui="preview.retry-stop"]').trigger('click')
+    await flushPromises()
+    expect(store.stop).toHaveBeenCalledTimes(2)
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('closes after an opening session lookup confirms absence', async () => {
+    store.records[baseId] = { identity: { revision: BASE }, session: null, unavailable: null,
+      loading: true, sessionLookups: 1 }
+    store.stop.mockResolvedValueOnce(false)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+
+    await wrapper.vm.closeComparison()
+    expect(wrapper.emitted('close')).toBeUndefined()
+    store.records[baseId] = { identity: { revision: BASE }, session: null, unavailable: null,
+      loading: false, sessionLookups: 0 }
+    await wrapper.get('[data-ui="preview.retry-stop"]').trigger('click')
+    await flushPromises()
+    expect(store.stop).toHaveBeenCalledTimes(1)
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
   it('keeps the old revision pair when a guest refuses to stop', async () => {
     store.records[baseId] = { session: { phase: 'running', guestRunning: true } }
     store.stop.mockResolvedValueOnce(false)
@@ -214,6 +265,27 @@ describe('GcPreviewComparisonPanel', () => {
     expect(api.authorizePreviewConfiguration).toHaveBeenCalledWith(identity, localAuthorization)
     expect(store.open).toHaveBeenCalledWith(baseId, props.repositoryPath, props.pullRequestId, BASE, true)
     expect(wrapper.get('[data-ui="preview.configuration-source"]').text()).toContain(HEAD)
+  })
+
+  it('drops a late configuration copy after the review pair changes', async () => {
+    const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
+      pullRequestId: props.pullRequestId, revision: BASE }
+    const proposal = { image: 'sha256:fixture', toolchain: 'fixture', requirements: [] }
+    store.records[baseId] = { identity, settings: null }
+    store.records[headId] = { settings: { proposal,
+      localAuthorization: { proposalSha256: 'digest', secretRefs: [], allowedRequirements: [] } } }
+    let finishSave: (() => void) | undefined
+    api.savePreviewProposal.mockReturnValueOnce(new Promise<void>(resolve => { finishSave = resolve }))
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+
+    await wrapper.get('[data-ui="preview.copy-configuration"]').trigger('click')
+    expect(finishSave).toBeDefined()
+    await wrapper.setProps({ headRevision: NEXT_HEAD })
+    finishSave?.()
+    await flushPromises()
+    expect(api.authorizePreviewConfiguration).not.toHaveBeenCalled()
+    expect(store.open).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-ui="preview.configuration-source"]').exists()).toBe(false)
   })
 
   it('confirms before replacing an outdated Before configuration and authorization', async () => {

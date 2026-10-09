@@ -18,9 +18,11 @@ export interface PreviewState {
   loading: boolean
   sessionLookups: number
   sessionLookupGeneration: number
+  stopPendingConfirmation: boolean
   starting: boolean
   stopping: boolean
   cancelRequested: boolean
+  queuedOpen: { repositoryPath: string | null; pullRequestId: string | null; revision: string; force: boolean } | null
 }
 
 function identityMatches(left: PreviewIdentity, right: PreviewIdentity): boolean {
@@ -41,12 +43,23 @@ export const usePreviewStore = defineStore('preview', () => {
     const key = JSON.stringify([repositoryPath, pullRequestId, revision])
     const prior = records.value[tabId]
     if (prior?.key === key && !force) return
+    if (prior?.starting) {
+      prior.queuedOpen = { repositoryPath, pullRequestId, revision, force }
+      await stop(tabId)
+      return
+    }
+    if (prior?.stopping) return
+    if (prior?.session !== null && prior?.session !== undefined
+      && (prior.stopPendingConfirmation || prior.session.guestRunning !== false)) {
+      if (!await stop(tabId)) return
+    }
+    if (records.value[tabId] !== prior) return
     const state = reactive<PreviewState>({
       key, revision, identity: null, settings: null, session: null,
       staleRevision: force ? null : prior?.session?.identity.revision ?? prior?.staleRevision ?? null,
       unavailable: null, unavailableFromSessionLookup: false, error: null, loading: false,
-      sessionLookups: 0, sessionLookupGeneration: 0,
-      starting: false, stopping: false, cancelRequested: false,
+      sessionLookups: 0, sessionLookupGeneration: 0, stopPendingConfirmation: false,
+      starting: false, stopping: false, cancelRequested: false, queuedOpen: null,
     })
     records.value[tabId] = state
     if (repositoryPath === null) { state.unavailable = 'repository'; return }
@@ -96,21 +109,24 @@ export const usePreviewStore = defineStore('preview', () => {
         || (generation !== null && outcome.value.generation < generation))) return
       if (outcome.kind === 'session') {
         state.session = outcome.value
+        if (outcome.value.phase === 'stopped' && outcome.value.guestRunning === false) {
+          state.stopPendingConfirmation = false
+        }
         state.unavailable = null
         state.unavailableFromSessionLookup = false
       } else if (outcome.kind === 'absent') {
-        state.session = null
-        state.unavailable = null
-        state.unavailableFromSessionLookup = false
+        if (!state.stopPendingConfirmation) {
+          state.session = null
+          state.unavailable = null
+          state.unavailableFromSessionLookup = false
+        }
       } else {
-        state.session = null
         state.unavailable = outcome.value
         state.unavailableFromSessionLookup = true
       }
     } catch {
       if (current(tabId, state) && state.session === observed && state.sessionLookupGeneration === lookupGeneration
         && (state.unavailable === null || state.unavailableFromSessionLookup)) {
-        state.session = null
         state.unavailable = 'session'
         state.unavailableFromSessionLookup = true
       }
@@ -122,7 +138,9 @@ export const usePreviewStore = defineStore('preview', () => {
   async function start(tabId: string, repositoryPath: string): Promise<void> {
     const state = records.value[tabId]
     const identity = state?.identity
-    if (state === undefined || identity === null || state.settings?.localAuthorization === null || state.starting) return
+    if (state === undefined || identity === null || state.settings?.localAuthorization === null
+      || state.starting || state.stopping || state.stopPendingConfirmation
+      || (state.session !== null && state.session.guestRunning !== false)) return
     state.starting = true
     state.error = null
     state.unavailable = null
@@ -153,6 +171,7 @@ export const usePreviewStore = defineStore('preview', () => {
         return
       }
       state.session = result.value
+      state.stopPendingConfirmation = false
       state.unavailable = null
       state.unavailableFromSessionLookup = false
       if (state.cancelRequested) {
@@ -163,11 +182,16 @@ export const usePreviewStore = defineStore('preview', () => {
     } catch {
       if (current(tabId, state)) {
         state.unavailable = 'session'
-        state.unavailableFromSessionLookup = false
+        state.unavailableFromSessionLookup = true
         tasks.fail(taskId, PREVIEW_COPY.error, null)
       } else tasks.abandon(taskId)
     } finally {
-      if (current(tabId, state)) state.starting = false
+      if (current(tabId, state)) {
+        state.starting = false
+        const queued = state.queuedOpen
+        state.queuedOpen = null
+        if (queued !== null) await open(tabId, queued.repositoryPath, queued.pullRequestId, queued.revision, queued.force)
+      }
     }
   }
 
@@ -177,29 +201,40 @@ export const usePreviewStore = defineStore('preview', () => {
     if (state.starting) { state.cancelRequested = true; return false }
     const identity = state.identity
     const generation = state.session?.generation
+    if (generation === undefined && !state.loading && state.sessionLookups === 0
+      && state.unavailable !== null && !state.unavailableFromSessionLookup) return true
     if (identity === null || generation === undefined || state.stopping) return false
     state.stopping = true
+    state.stopPendingConfirmation = true
+    ++state.sessionLookupGeneration
     try {
       const outcome = await stopPreview(identity, generation)
       if (!current(tabId, state) || state.identity !== identity || state.session?.generation !== generation) return false
       if (outcome.kind === 'session' && identityMatches(outcome.value.identity, identity)
         && outcome.value.generation === generation) {
         state.session = outcome.value
-        return outcome.value.phase === 'stopped' && outcome.value.guestRunning === false
+        if (outcome.value.phase === 'stopped' && outcome.value.guestRunning === false) {
+          state.stopPendingConfirmation = false
+          state.unavailable = null
+          state.unavailableFromSessionLookup = false
+          return true
+        }
+        return false
       }
-      state.session = null
       state.unavailable = outcome.kind === 'unavailable' ? outcome.value : 'session'
       state.unavailableFromSessionLookup = false
       return false
     } catch {
       if (current(tabId, state) && state.session?.generation === generation) {
-        state.session = null
         state.unavailable = 'session'
         state.unavailableFromSessionLookup = false
       }
       return false
     } finally {
-      if (current(tabId, state)) state.stopping = false
+      if (current(tabId, state)) {
+        ++state.sessionLookupGeneration
+        state.stopping = false
+      }
     }
   }
 

@@ -434,6 +434,64 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).discoveryCandidates).toEqual([])
   })
 
+  it('drops a late adoption response after a newer stack listing completes', async () => {
+    const candidate = diamondStackFixture()
+    let finishAdoption: ((value: { status: 'ok'; data: Stack }) => void) | undefined
+    mockCommands.listStacksForRepository.mockResolvedValueOnce(ok({
+      stacks: [], candidates: [{ stack: candidate, overlappingStackIds: [] }], rejected: [],
+    })).mockResolvedValueOnce(listing([]))
+    mockCommands.adoptStackCandidate.mockReturnValueOnce(new Promise<{ status: 'ok'; data: Stack }>(resolve => {
+      finishAdoption = resolve
+    }))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    expect(store.stateFor(repoPath).discoveryCandidates).toHaveLength(1)
+    const pending = store.adoptCandidate(repoPath, candidate.id, null)
+    await store.load(repoPath)
+    expect(finishAdoption).toBeDefined()
+    finishAdoption?.(ok(candidate))
+    expect(await pending).toBe(false)
+    expect(mockCommands.listStacksForRepository).toHaveBeenCalledTimes(2)
+    expect(store.selectedStack(repoPath)).toBeNull()
+  })
+
+  it('drops a late adoption reload after a newer stack listing completes', async () => {
+    const candidate = diamondStackFixture()
+    let finishReload: ((value: ReturnType<typeof listing>) => void) | undefined
+    mockCommands.listStacksForRepository.mockResolvedValueOnce(ok({
+      stacks: [], candidates: [{ stack: candidate, overlappingStackIds: [] }], rejected: [],
+    })).mockReturnValueOnce(new Promise<ReturnType<typeof listing>>(resolve => { finishReload = resolve }))
+      .mockResolvedValueOnce(listing([]))
+    mockCommands.adoptStackCandidate.mockResolvedValue(ok(candidate))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    expect(store.stateFor(repoPath).discoveryCandidates).toHaveLength(1)
+    const pending = store.adoptCandidate(repoPath, candidate.id, null)
+    await vi.waitFor(() => expect(mockCommands.listStacksForRepository).toHaveBeenCalledTimes(2))
+    await store.load(repoPath)
+    expect(finishReload).toBeDefined()
+    finishReload?.(listing([candidate]))
+    expect(await pending).toBe(false)
+    expect(mockCommands.listStacksForRepository).toHaveBeenCalledTimes(3)
+    expect(store.selectedStack(repoPath)).toBeNull()
+  })
+
+  it('does not report adoption complete until the adopted stack appears in the listing', async () => {
+    const candidate = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValueOnce(ok({
+      stacks: [], candidates: [{ stack: candidate, overlappingStackIds: [] }], rejected: [],
+    })).mockResolvedValueOnce(listing([]))
+    mockCommands.adoptStackCandidate.mockResolvedValue(ok(candidate))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    expect(store.stateFor(repoPath).discoveryCandidates).toHaveLength(1)
+    expect(await store.adoptCandidate(repoPath, candidate.id, null)).toBe(false)
+    expect(store.selectedStack(repoPath)).toBeNull()
+  })
+
   it('surfaces a typed load error without mutating state', async () => {
     mockCommands.listStacksForRepository.mockResolvedValue(err('boom'))
     const store = useStacksStore()

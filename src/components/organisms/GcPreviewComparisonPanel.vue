@@ -60,7 +60,9 @@ const maxActive = availableMemory !== undefined
 const onDemand = maxActive === PREVIEW_COMPARISON_ON_DEMAND_SESSIONS
 
 function active(state: typeof baseState.value): boolean {
-  return state?.starting === true || state?.stopping === true || state?.session?.guestRunning === true
+  return state?.loading === true || (state?.sessionLookups ?? 0) > 0
+    || state?.starting === true || state?.stopping === true || state?.stopPendingConfirmation === true
+    || state?.session?.guestRunning === true
     || state?.session?.phase === 'running' || state?.session?.phase === 'ready'
     || state?.session?.phase === 'stopping'
 }
@@ -88,6 +90,10 @@ async function stopBoth(): Promise<boolean> {
   const sides = identicalRevisions.value
     ? [[headId.value, headState.value] as const]
     : [[baseId.value, baseState.value] as const, [headId.value, headState.value] as const]
+  for (const [id, state] of sides) {
+    if (pendingStops.has(id) && state?.identity != null && state.session === null
+      && state.unavailable === null && !active(state)) pendingStops.delete(id)
+  }
   const targets = sides.filter(([id, state]) => active(state) || pendingStops.has(id))
   const results = await Promise.allSettled(targets.map(([id]) => store.stop(id)))
   results.forEach((result, index) => {
@@ -116,9 +122,10 @@ async function refreshPair(): Promise<void> {
   if (closing.value) return
   stopError.value = false
   if (!(await stopBoth())) {
-    stopError.value = true
+    if (!closing.value) stopError.value = true
     return
   }
+  if (closing.value) return
   pair.value = { tabId: props.tabId, repositoryPath: props.repositoryPath,
     pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision }
   copiedFrom.value = null
@@ -145,6 +152,8 @@ function requestCopyConfiguration(): void {
 async function copyConfiguration(): Promise<void> {
   const identity = baseState.value?.identity
   const source = headState.value?.settings
+  const requestedPair = pair.value
+  const currentCopy = () => !stale.value && !closing.value && pair.value === requestedPair
   if (identity === undefined || identity === null || source === undefined || source === null
     || stale.value || copying.value || beforeSessionBlocked.value || copySettingsMatch.value) return
   confirmingOverwrite.value = false
@@ -156,6 +165,7 @@ async function copyConfiguration(): Promise<void> {
   try {
     if (active(baseState.value)) {
       const stopped = await store.stop(baseId.value)
+      if (!currentCopy()) return
       if (!stopped || active(baseState.value) || beforeSessionBlocked.value) {
         configurationError.value = copy.copyConfigurationFailed
         return
@@ -163,14 +173,17 @@ async function copyConfiguration(): Promise<void> {
     }
     if (beforeSessionBlocked.value) { configurationError.value = copy.copyConfigurationFailed; return }
     await savePreviewProposal(identity, layers, context)
+    if (!currentCopy()) return
     if (beforeSessionBlocked.value || active(baseState.value)) {
       configurationError.value = copy.copyConfigurationFailed
       return
     }
     if (source.localAuthorization === null) await revokePreviewAuthorization(identity)
     else await authorizePreviewConfiguration(identity, source.localAuthorization)
+    if (!currentCopy()) return
     await store.open(baseId.value, pair.value.repositoryPath, pair.value.pullRequestId,
       identity.revision, true)
+    if (!currentCopy()) return
     const refreshed = baseState.value
     if (refreshed === null || refreshed.identity === null || refreshed.settings === null
       || refreshed.error !== null
@@ -186,7 +199,7 @@ async function copyConfiguration(): Promise<void> {
     }
     copiedFrom.value = pair.value.headRevision
   } catch {
-    configurationError.value = copy.copyConfigurationFailed
+    if (currentCopy()) configurationError.value = copy.copyConfigurationFailed
   } finally {
     copying.value = false
   }

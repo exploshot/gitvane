@@ -7,6 +7,7 @@ use shared_types::{
 };
 
 const UNRELATED_REASON: &str = "unrelated";
+const INVALID_REPOSITORY_PATH: &str = "";
 
 struct UnusedAncestry;
 
@@ -61,6 +62,15 @@ async fn missing_repository_returns_stack_listing_with_typed_discovery_unavailab
     .unwrap();
 
     assert_eq!(listing.discovery_state, StackDiscoveryState::RepositoryUnavailable);
+}
+
+#[test]
+fn invalid_repository_path_retains_validation_error_during_stack_discovery() {
+    let result = gitvane_core::stack_commands::discover_stack_listing(
+        INVALID_REPOSITORY_PATH,
+        INVALID_REPOSITORY_PATH,
+    );
+    assert!(matches!(result, Err(Error::Validation { .. })));
 }
 
 #[tokio::test]

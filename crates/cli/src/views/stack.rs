@@ -55,6 +55,7 @@ pub fn overlaps(report: &WorktreeOverlapReport) -> String {
 
 const LIST_TITLE: &str = "Stacks";
 const LIST_HEADERS: [&str; 3] = ["ID", "TRUNK", "NODES"];
+const LIST_REPOSITORY_UNAVAILABLE: &str = "Repository unavailable; showing saved stacks.\n";
 
 pub fn list(stacks: &[Stack]) -> String {
     let rows = stacks
@@ -68,6 +69,10 @@ pub fn list(stacks: &[Stack]) -> String {
         })
         .collect();
     render_table(LIST_TITLE, LIST_HEADERS, rows)
+}
+
+pub fn list_unavailable() -> &'static str {
+    LIST_REPOSITORY_UNAVAILABLE
 }
 
 const CANDIDATE_TITLE: &str = "Discovered candidates";

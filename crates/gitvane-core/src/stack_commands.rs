@@ -1733,7 +1733,7 @@ pub fn discover_stack_listing(
             repository.discover_local_stacks_auto(repository_identity)?,
             StackDiscoveryState::Available,
         ),
-        Err(_error) if std::fs::metadata(discovery_path).is_err() => (
+        Err(Error::RepositoryPathUnavailable { .. }) => (
             git_engine::StackDiscovery { stacks: Vec::new(), rejected: Vec::new() },
             StackDiscoveryState::RepositoryUnavailable,
         ),

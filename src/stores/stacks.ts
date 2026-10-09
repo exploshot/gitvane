@@ -640,17 +640,23 @@ export const useStacksStore = defineStore('stacks', {
           : candidate.overlappingStackIds.length === 1 && candidate.overlappingStackIds[0] === intoStackId))) return false
       state.adoptionBusy = true
       state.adoptionError = null
+      const observedGeneration = this.generations[repoPath]
       try {
         const result = await commands.adoptStackCandidate(repoPath, candidateId, intoStackId)
+        if (this.generations[repoPath] !== observedGeneration) return false
         if (result.status === 'error') {
           state.adoptionError = result.error
           return false
         }
-        await this.load(repoPath)
-        if (state.loadState !== 'ready') return false
+        const reloading = this.load(repoPath)
+        const reloadGeneration = this.generations[repoPath]
+        await reloading
+        if (this.generations[repoPath] !== reloadGeneration || state.loadState !== 'ready'
+          || !state.stacks.some(stack => stack.id === result.data.id)) return false
         this.selectStack(repoPath, result.data.id)
         return true
       } catch (reason: unknown) {
+        if (this.generations[repoPath] !== observedGeneration) return false
         state.adoptionError = toIpcError(reason, STACK_COPY.ipcFailed)
         return false
       } finally {

@@ -13,10 +13,10 @@ use gitvane_core::stack_provider_binding::StackProviderBindPreview;
 use gitvane_core::stack_submission::{SubmissionConnection, SubmissionProvider};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    JobId, ProviderRepositoryKey, Stack, StackId, StackOperation, StackOperationKind,
-    StackOperationState, StackPauseReason, StackPreview, StackRestorePoint, StackStepAction,
-    StackStepState, StackSubmissionOutcome, StackSubmissionPreview, StackSubmissionPreviewRequest,
-    StackSubmissionReceipt,
+    JobId, ProviderRepositoryKey, Stack, StackDiscoveryState, StackId, StackOperation,
+    StackOperationKind, StackOperationState, StackPauseReason, StackPreview, StackRestorePoint,
+    StackStepAction, StackStepState, StackSubmissionOutcome, StackSubmissionPreview,
+    StackSubmissionPreviewRequest, StackSubmissionReceipt,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -458,6 +458,8 @@ enum StackResult {
         stacks: Vec<Stack>,
         candidates: Vec<shared_types::StackDiscoveryCandidate>,
         rejected: Vec<shared_types::StackDiscoveryRejection>,
+        #[serde(rename = "discoveryState")]
+        discovery_state: StackDiscoveryState,
     },
     Adopt(Stack),
     Discover {
@@ -703,17 +705,38 @@ async fn open_store() -> Result<Arc<store::SqlStore>, Failure> {
 }
 
 async fn list(local: &Local) -> Result<Output, Failure> {
-    let identity = identity_path(local)?;
-    let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
-    let listing = stack_commands::list_stacks_for_repository_impl(
-        &STACK_SERVICES,
-        &store,
-        identity,
-        repo_path,
-    )
-    .await?;
+    list_with_store(local, &store).await
+}
+
+pub async fn list_with_store(local: &Local, store: &store::SqlStore) -> Result<Output, Failure> {
+    let repo_path = repo_path_string(local)?;
+    let listing = match identity_path(local) {
+        Ok(identity) => {
+            stack_commands::list_stacks_for_repository_impl(
+                &STACK_SERVICES,
+                &store,
+                identity,
+                repo_path,
+            )
+            .await?
+        }
+        Err(error @ Failure::Local(Error::RepositoryPathUnavailable { .. })) => {
+            let identity = local.scope().granted_common_for_path(local.path())?.ok_or(error)?;
+            stack_commands::list_stacks_from_discovery_impl(
+                &STACK_SERVICES,
+                &store,
+                identity,
+                stack_commands::unavailable_stack_discovery(),
+            )
+            .await?
+        }
+        Err(error) => return Err(error),
+    };
     let mut text = views::stack::list(&listing.stacks);
+    if listing.discovery_state == StackDiscoveryState::RepositoryUnavailable {
+        text.push_str(views::stack::list_unavailable());
+    }
     if !listing.candidates.is_empty() {
         text.push_str(&views::stack::list_candidates(&listing.candidates));
     }
@@ -724,6 +747,7 @@ async fn list(local: &Local) -> Result<Output, Failure> {
         stacks: listing.stacks,
         candidates: listing.candidates,
         rejected: listing.rejected,
+        discovery_state: listing.discovery_state,
     };
     Output::new(LIST_COMMAND, &result, text)
 }

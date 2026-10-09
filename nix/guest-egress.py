@@ -9,6 +9,7 @@ import threading
 import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import urlsplit
 
 PORT = 1026
@@ -37,7 +38,16 @@ BITS_PER_BYTE = 8
 MAX_BODY = 512 * 1024
 MAX_RESPONSE_BODY = 64 * 1024 * 1024
 CLIENT_TIMEOUT_SECONDS = 2
-HOST_TIMEOUT_SECONDS = 185
+EGRESS_TIMEOUTS = json.loads(Path(__file__).with_name("egress-timeouts.json").read_text())
+FIRST_REPLY_TIMEOUT_SECONDS = EGRESS_TIMEOUTS["first_reply_seconds"]
+INTER_CHUNK_TIMEOUT_SECONDS = EGRESS_TIMEOUTS["inter_chunk_seconds"]
+TOTAL_TIMEOUT_SECONDS = EGRESS_TIMEOUTS["total_seconds"]
+ALLOWED_CHUNK_COUNT = EGRESS_TIMEOUTS["allowed_chunk_count"]
+if INTER_CHUNK_TIMEOUT_SECONDS <= 0 or ALLOWED_CHUNK_COUNT <= 1 \
+        or FIRST_REPLY_TIMEOUT_SECONDS <= INTER_CHUNK_TIMEOUT_SECONDS + TOTAL_TIMEOUT_SECONDS \
+        or TOTAL_TIMEOUT_SECONDS != INTER_CHUNK_TIMEOUT_SECONDS * (ALLOWED_CHUNK_COUNT - 1):
+    raise ValueError("invalid egress timeout contract")
+GUEST_INTER_CHUNK_TIMEOUT_SECONDS = FIRST_REPLY_TIMEOUT_SECONDS - TOTAL_TIMEOUT_SECONDS
 MAX_PENDING_REQUESTS = 8
 MAX_QUEUED_REPLY_FRAMES = 64
 CLIENT_POLL_SECONDS = 0.1
@@ -119,8 +129,8 @@ class ReplyMailbox:
                 self.failure = ValueError("egress host unavailable")
             self.condition.notify_all()
 
-    def receive(self, client=None):
-        deadline = time.monotonic() + HOST_TIMEOUT_SECONDS
+    def receive(self, client=None, timeout=FIRST_REPLY_TIMEOUT_SECONDS):
+        deadline = time.monotonic() + timeout
         while True:
             with self.condition:
                 if self.failure is not None:
@@ -243,18 +253,20 @@ def serve_client(client, bridge):
     except (OSError, ValueError, json.JSONDecodeError):
         return
     sequence, mailbox = bridge.submit(encoded)
-    client.settimeout(HOST_TIMEOUT_SECONDS)
+    client.settimeout(FIRST_REPLY_TIMEOUT_SECONDS)
     remaining = None
     streaming = False
     streamed = 0
     completed = False
     try:
         while remaining is None or streaming or remaining > 0:
-            chunk = mailbox.receive(client)
+            chunk = mailbox.receive(client, FIRST_REPLY_TIMEOUT_SECONDS if remaining is None
+                                    else GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
             if remaining is None:
                 if len(chunk) < STATUS_BYTES + LENGTH_BYTES:
                     raise ValueError("invalid egress response")
                 remaining = struct.unpack(">I", chunk[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
+                client.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
                 streaming = remaining == STREAM_LENGTH
                 if not streaming and remaining > MAX_RESPONSE_BODY:
                     raise ValueError("egress response too large")
@@ -346,10 +358,11 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             self.send_error(HTTP_REQUEST_TOO_LARGE)
             return
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
-            channel.settimeout(HOST_TIMEOUT_SECONDS)
+            channel.settimeout(FIRST_REPLY_TIMEOUT_SECONDS)
             channel.connect(SOCKET_PATH)
             write_message(channel, payload)
             reply = read_message(channel)
+            channel.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
             if len(reply) < STATUS_BYTES + LENGTH_BYTES:
                 raise ValueError("invalid egress response")
             status = struct.unpack(">H", reply[:STATUS_BYTES])[0]
@@ -450,8 +463,9 @@ def serve_vsock():
             os.chmod(SOCKET_PATH, 0o600)
             local.listen(MAX_PENDING_REQUESTS)
             with listener.accept()[0] as host:
-                host.settimeout(HOST_TIMEOUT_SECONDS)
+                host.settimeout(FIRST_REPLY_TIMEOUT_SECONDS)
                 bootstrap = read_message(host)
+                host.settimeout(None)
                 if len(bootstrap) < HEADER_BYTES:
                     raise ValueError("invalid egress bootstrap")
                 if bootstrap[0] != PROTOCOL_VERSION or bootstrap[1] != CONTROL_CHANNEL:
@@ -476,10 +490,11 @@ def request():
     if len(payload) > MAX_PAYLOAD:
         return 2
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
-        channel.settimeout(HOST_TIMEOUT_SECONDS)
+        channel.settimeout(FIRST_REPLY_TIMEOUT_SECONDS)
         channel.connect(SOCKET_PATH)
         write_message(channel, payload)
         reply = read_message(channel)
+        channel.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
         if len(reply) < STATUS_BYTES + LENGTH_BYTES:
             return 1
         status = struct.unpack(">H", reply[:STATUS_BYTES])[0]

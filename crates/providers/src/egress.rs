@@ -14,6 +14,7 @@ use reqwest::{
     header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION},
     redirect::Policy,
 };
+use serde::Deserialize;
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId as ModelAccountId, AccountRegistry, AccountToolKind,
@@ -59,7 +60,6 @@ const PACKAGE_HOSTS: &[&str] = &[
     "pypi.org",
     "files.pythonhosted.org",
 ];
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const STREAM_CHANNEL_CAPACITY: usize = 1;
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 const EVENT_STREAM_CONTENT_TYPE: &str = "text/event-stream";
@@ -83,6 +83,33 @@ const NON_GLOBAL_V4_NETWORKS: &[(Ipv4Addr, u8)] = &[
     (Ipv4Addr::new(203, 0, 113, 0), 24),
     (Ipv4Addr::new(240, 0, 0, 0), 4),
 ];
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EgressTimeoutContract {
+    pub first_reply_seconds: u64,
+    pub inter_chunk_seconds: u64,
+    pub total_seconds: u64,
+    pub allowed_chunk_count: u64,
+}
+
+pub fn egress_timeout_contract() -> Result<EgressTimeoutContract> {
+    let contract: EgressTimeoutContract =
+        serde_json::from_str(include_str!("../../../nix/egress-timeouts.json"))
+            .map_err(|_| refused())?;
+    let body_chunk_count = contract.allowed_chunk_count.checked_sub(1).ok_or_else(refused)?;
+    let body_budget =
+        contract.inter_chunk_seconds.checked_mul(body_chunk_count).ok_or_else(refused)?;
+    let first_reply_budget =
+        contract.inter_chunk_seconds.checked_add(contract.total_seconds).ok_or_else(refused)?;
+    if contract.inter_chunk_seconds == 0
+        || contract.total_seconds != body_budget
+        || contract.first_reply_seconds <= first_reply_budget
+    {
+        return Err(refused());
+    }
+    Ok(contract)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EgressMethod {
@@ -228,11 +255,13 @@ impl HttpTransport for PinnedHttpsTransport {
         authorization: Option<(HeaderName, HeaderValue)>,
     ) -> HttpFuture<'a> {
         Box::pin(async move {
+            let timeouts = egress_timeout_contract()?;
+            let inter_chunk_timeout = Duration::from_secs(timeouts.inter_chunk_seconds);
             let client = reqwest::Client::builder()
                 .https_only(true)
                 .no_proxy()
                 .redirect(Policy::none())
-                .connect_timeout(REQUEST_TIMEOUT)
+                .connect_timeout(inter_chunk_timeout)
                 .resolve(destination.tls_host(), destination.address())
                 .build()
                 .map_err(|_| refused())?;
@@ -266,16 +295,23 @@ impl HttpTransport for PinnedHttpsTransport {
                 let value = HeaderValue::try_from(value.as_str()).map_err(|_| refused())?;
                 builder = builder.header(name, value);
             }
-            let response = tokio::time::timeout(REQUEST_TIMEOUT, builder.send())
+            let response = tokio::time::timeout(inter_chunk_timeout, builder.send())
                 .await
                 .map_err(|_| refused())?
                 .map_err(|_| refused())?;
-            receive_upstream_response(response).await
+            receive_upstream_response_with_contract(response, timeouts).await
         })
     }
 }
 
-pub async fn receive_upstream_response(mut response: reqwest::Response) -> Result<HttpResponse> {
+pub async fn receive_upstream_response(response: reqwest::Response) -> Result<HttpResponse> {
+    receive_upstream_response_with_contract(response, egress_timeout_contract()?).await
+}
+
+async fn receive_upstream_response_with_contract(
+    mut response: reqwest::Response,
+    timeouts: EgressTimeoutContract,
+) -> Result<HttpResponse> {
     let status = response.status().as_u16();
     let location = response
         .headers()
@@ -302,10 +338,11 @@ pub async fn receive_upstream_response(mut response: reqwest::Response) -> Resul
         == Some(true);
     if streaming {
         let (sender, receiver) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+        let inter_chunk_timeout = Duration::from_secs(timeouts.inter_chunk_seconds);
         tokio::spawn(async move {
             let mut total = 0_usize;
             loop {
-                let chunk = tokio::time::timeout(REQUEST_TIMEOUT, response.chunk()).await;
+                let chunk = tokio::time::timeout(inter_chunk_timeout, response.chunk()).await;
                 let chunk = match chunk {
                     Ok(Ok(Some(chunk))) => chunk,
                     Ok(Ok(None)) => break,
@@ -331,18 +368,26 @@ pub async fn receive_upstream_response(mut response: reqwest::Response) -> Resul
         });
         return Ok(HttpResponse { status, location, body: EgressBody::Streaming(receiver) });
     }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = tokio::time::timeout(REQUEST_TIMEOUT, response.chunk())
+    let bytes = tokio::time::timeout(Duration::from_secs(timeouts.total_seconds), async {
+        let mut bytes = Vec::new();
+        while let Some(chunk) = tokio::time::timeout(
+            Duration::from_secs(timeouts.inter_chunk_seconds),
+            response.chunk(),
+        )
         .await
         .map_err(|_| refused())?
         .map_err(|_| refused())?
-    {
-        let length = bytes.len().checked_add(chunk.len()).ok_or_else(refused)?;
-        if length > MAX_RESPONSE_BYTES {
-            return Err(refused());
+        {
+            let length = bytes.len().checked_add(chunk.len()).ok_or_else(refused)?;
+            if length > MAX_RESPONSE_BYTES {
+                return Err(refused());
+            }
+            bytes.extend_from_slice(&chunk);
         }
-        bytes.extend_from_slice(&chunk);
-    }
+        Ok(bytes)
+    })
+    .await
+    .map_err(|_| refused())??;
     Ok(HttpResponse { status, location, body: EgressBody::Complete(bytes) })
 }
 

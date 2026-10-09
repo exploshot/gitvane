@@ -10,7 +10,8 @@ use providers::egress::{
     AllowedHost, Connector, CredentialAttachment, EgressBody, EgressDecision, EgressMethod,
     EgressPolicy, EgressProxy, EgressRefusal, EgressRequest, EgressService, Gateway, HttpFuture,
     HttpResponse, HttpTransport, MAX_EGRESS_EVENTS, NoCredentials, PinnedDestination,
-    PinnedHttpsTransport, ProfileCredentials, Resolver, receive_upstream_response,
+    PinnedHttpsTransport, ProfileCredentials, Resolver, egress_timeout_contract,
+    receive_upstream_response,
 };
 use providers::model_lanes::{ModelKeychain, ModelSecret};
 use reqwest::{
@@ -43,6 +44,25 @@ const PACKAGE_HOST: &str = "registry.npmjs.org";
 const LARGE_POST_BYTES: usize = 32 * 1024;
 const TEST_MODEL_HANDLE: &str = "keychain:egress-test";
 const TEST_MODEL_SECRET: &[u8] = b"controlled-test-secret";
+
+#[test]
+fn guest_first_reply_budget_exceeds_host_header_and_body_budget() {
+    let contract = egress_timeout_contract().expect("timeout contract");
+    let guest: serde_json::Value =
+        serde_json::from_str(include_str!("../../../nix/egress-timeouts.json"))
+            .expect("guest timeout contract");
+    assert_eq!(guest["first_reply_seconds"], contract.first_reply_seconds);
+    assert_eq!(guest["inter_chunk_seconds"], contract.inter_chunk_seconds);
+    assert_eq!(guest["total_seconds"], contract.total_seconds);
+    assert_eq!(guest["allowed_chunk_count"], contract.allowed_chunk_count);
+    assert_eq!(
+        contract.total_seconds,
+        contract.inter_chunk_seconds * (contract.allowed_chunk_count - 1)
+    );
+    assert!(
+        contract.first_reply_seconds > contract.inter_chunk_seconds * contract.allowed_chunk_count
+    );
+}
 
 struct TestModelKeychain;
 

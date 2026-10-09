@@ -33,9 +33,43 @@ LARGE_REPLY_BYTES = 128 * 1024
 REPLY_CHUNK_BYTES = 64 * 1024 - module.STATUS_BYTES - module.LENGTH_BYTES
 LARGE_POST_BYTES = 32 * 1024
 SLOW_READ_DELAY_SECONDS = 0.02
+UPSTREAM_CHUNK_HEADROOM_SECONDS = 1
 
 
 class GuestEgressTests(unittest.TestCase):
+    def test_guest_first_reply_covers_host_chunk_budget(self):
+        contract = json.loads(MODULE_PATH.with_name('egress-timeouts.json').read_text())
+        image = MODULE_PATH.with_name('agent-guest-image.nix').read_text()
+        self.assertIn('cp ${./egress-timeouts.json} root/etc/gitvane/egress-timeouts.json',
+                      image)
+        self.assertEqual(module.FIRST_REPLY_TIMEOUT_SECONDS, contract['first_reply_seconds'])
+        self.assertEqual(module.INTER_CHUNK_TIMEOUT_SECONDS, contract['inter_chunk_seconds'])
+        self.assertGreaterEqual(module.FIRST_REPLY_TIMEOUT_SECONDS,
+                                module.INTER_CHUNK_TIMEOUT_SECONDS *
+                                contract['allowed_chunk_count'])
+        self.assertGreater(module.FIRST_REPLY_TIMEOUT_SECONDS,
+                           module.INTER_CHUNK_TIMEOUT_SECONDS +
+                           contract['total_seconds'])
+        self.assertGreater(module.GUEST_INTER_CHUNK_TIMEOUT_SECONDS,
+                           module.INTER_CHUNK_TIMEOUT_SECONDS)
+
+    def test_late_first_reply_survives_two_upstream_chunk_waits(self):
+        mailbox = module.ReplyMailbox()
+        elapsed = module.INTER_CHUNK_TIMEOUT_SECONDS * 2 - UPSTREAM_CHUNK_HEADROOM_SECONDS
+        self.assertGreater(elapsed, module.GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
+        waits = 0
+
+        def deliver_after_two_waits(_timeout):
+            nonlocal waits
+            waits += 1
+            if waits == 2:
+                mailbox.frames.append(b'complete')
+
+        with mock.patch.object(module.time, 'monotonic', side_effect=[0, 0, elapsed]), \
+                mock.patch.object(mailbox.condition, 'wait', side_effect=deliver_after_two_waits):
+            self.assertEqual(mailbox.receive(), b'complete')
+        self.assertEqual(waits, 2)
+
     def bridge_for(self, host):
         bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
         threading.Thread(target=bridge.read_responses, daemon=True).start()
@@ -183,7 +217,7 @@ class GuestEgressTests(unittest.TestCase):
             }).encode())
             worker = threading.Thread(target=module.serve_client, args=(client, bridge))
             remote.settimeout(ROUTING_DEADLINE_SECONDS)
-            with mock.patch.object(module, 'HOST_TIMEOUT_SECONDS', SOCKET_TIMEOUT_SECONDS):
+            with mock.patch.object(module, 'FIRST_REPLY_TIMEOUT_SECONDS', SOCKET_TIMEOUT_SECONDS):
                 worker.start()
                 request = module.read_message(remote)
                 cancel = module.read_message(remote)

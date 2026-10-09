@@ -68,6 +68,7 @@ const versionYaml = ref<Record<number, string>>({})
 const choices = ref<Record<string, string>>({})
 const simulation = ref<FlowSimulation | null>(null)
 const executionList = ref<ExecutionListState>({ phase: 'loading' })
+const openedExecution = ref<FlowExecution | null>(null)
 const selectedExecutionId = ref<string | null>(null)
 const packageTitle = ref('')
 const packageBrief = ref('')
@@ -100,7 +101,8 @@ const currentEvent = computed(() => simulationEvents.value[simulationStep.value]
 const availableExecutions = computed(() => executionList.value.phase === 'available' ? executionList.value.executions : [])
 const latestExecution = computed(() => executionList.value.phase === 'available'
   ? executionList.value.executions[0] ?? null : null)
-const selectedExecution = computed(() => availableExecutions.value.find(item => item.id === selectedExecutionId.value) ?? null)
+const selectedExecution = computed(() => availableExecutions.value.find(item => item.id === selectedExecutionId.value)
+  ?? (openedExecution.value?.id === selectedExecutionId.value ? openedExecution.value : null))
 const selectedExecutionNode = computed(() => selectedExecution.value?.nodes.find(node => node.nodeId === selectedNodeId.value) ?? null)
 const selectedExecutionEvents = computed(() => selectedExecution.value?.events.filter(event => event.nodeId === selectedNodeId.value) ?? [])
 function canResumeExecution(execution: FlowExecution): boolean {
@@ -256,6 +258,7 @@ async function openFlow(id: string): Promise<void> {
     if (generation !== selectionGeneration) return
     record.value = loaded
     executionList.value = { phase: 'loading' }
+    openedExecution.value = null
     selectedExecutionId.value = null
     try {
       const loaded = await listFlowExecutions(id)
@@ -295,6 +298,7 @@ function back(): void {
   record.value = null
   draft.value = null
   executionList.value = { phase: 'loading' }
+  openedExecution.value = null
   selectedExecutionId.value = null
   operationError.value = null
   tab.value = 'overview'
@@ -317,6 +321,7 @@ async function refreshExecutions(flowId: string): Promise<void> {
   } catch {
     if (record.value?.summary.id === flowId) {
       executionList.value = { phase: 'unavailable', reason: FLOW_COPY.executionUnavailable }
+      openedExecution.value = null
       selectedExecutionId.value = null
     }
   }
@@ -752,15 +757,21 @@ onMounted(() => {
       if (linked === null) return
       await openFlow(linked.flowId)
       if (record.value?.summary.id !== linked.flowId) return
-      executionList.value = {
-        phase: 'available',
-        executions: availableExecutions.value.some(execution => execution.id === linked.id)
-          ? availableExecutions.value : [linked, ...availableExecutions.value],
+      if (executionList.value.phase === 'available') {
+        const executions = executionList.value.executions
+        executionList.value = {
+          phase: 'available',
+          executions: executions.some(execution => execution.id === linked.id)
+            ? executions : [linked, ...executions],
+        }
+      } else {
+        openedExecution.value = linked
       }
       selectedExecutionId.value = linked.id
       tab.value = 'runs'
     } catch {
       executionList.value = { phase: 'unavailable', reason: FLOW_COPY.executionUnavailable }
+      openedExecution.value = null
       selectedExecutionId.value = null
     }
   })()
@@ -772,8 +783,9 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
   <GcIsland class="flows-view" data-ui="agent-workspace.flows">
     <section v-if="showRun && runId && selectedExecution === null && (record === null || tab === 'runs')" class="flows-page flows-run" data-ui="flow.selected-run">
       <h3>{{ FLOW_COPY.selectedRun }} · {{ runId }}</h3>
-      <p>{{ FLOW_COPY.runUnlinked }}</p>
+      <p v-if="executionList.phase !== 'unavailable'">{{ FLOW_COPY.runUnlinked }}</p>
       <GcEmptyState v-if="runUnavailable" icon="warning" :line="FLOW_COPY.runUnavailable" />
+      <GcEmptyState v-else-if="executionList.phase === 'unavailable'" icon="warning" :line="executionList.reason" />
       <template v-else-if="recordedRun">
         <p>{{ FLOW_COPY.runState }} · {{ recordedRun.run.state }}</p>
         <h4>{{ FLOW_COPY.executionPath }}</h4>
@@ -867,9 +879,10 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
       <div v-else-if="tab === 'runs'" class="flows-page">
         <h3>{{ FLOW_COPY.executions }}</h3>
         <GcEmptyState v-if="executionList.phase === 'unavailable'" icon="warning" :line="executionList.reason" />
-        <GcEmptyState v-else-if="availableExecutions.length === 0" icon="agents" :line="FLOW_COPY.noExecution" />
-        <div v-else class="flows-executions" data-ui="flow.executions">
-          <nav class="flows-execution-list">
+        <GcEmptyState v-else-if="availableExecutions.length === 0 && selectedExecution === null" icon="agents" :line="FLOW_COPY.noExecution" />
+        <div v-if="availableExecutions.length > 0 || selectedExecution !== null" class="flows-executions"
+          :class="{ 'flows-executions--opened': executionList.phase !== 'available' }" data-ui="flow.executions">
+          <nav v-if="executionList.phase === 'available'" class="flows-execution-list">
             <button v-for="execution in availableExecutions" :key="execution.id" type="button" :data-execution="execution.id"
               :aria-current="selectedExecutionId === execution.id ? 'true' : undefined" @click="openExecution(execution.id)">
               {{ execution.id }} · {{ FLOW_COPY.version }} {{ execution.version }} · {{ execution.state }}
@@ -1037,6 +1050,7 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
 .flows-dialog label { flex: 1; }
 .flows-dialog textarea { min-height: var(--gc-size-120); }
 .flows-executions { display: grid; grid-template-columns: var(--gc-size-150) minmax(0, 1fr) var(--gc-size-280); min-height: var(--gc-size-300); height: calc(100% - var(--gc-size-48)); border: var(--gc-size-1) solid var(--gc-bd); }
+.flows-executions--opened { grid-template-columns: minmax(0, 1fr) var(--gc-size-280); }
 .flows-execution-list, .flows-execution-panel { overflow: auto; border-right: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8); }
 .flows-execution-list button { display: block; width: 100%; padding: var(--gc-size-8); text-align: left; overflow-wrap: anywhere; }
 .flows-execution-list button[aria-current="true"] { color: var(--gc-ac2); background: var(--gc-acbg); }

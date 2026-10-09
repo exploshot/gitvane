@@ -135,6 +135,32 @@ describe('GcFlowsView', () => {
     expect(wrapper.find('[data-ui="flow.execution-canvas"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="flow.selected-run"]').exists()).toBe(false)
   })
+
+  it('keeps a linked execution separate from unavailable history and drops it after a failed refresh', async () => {
+    mocks.getFlowExecutionForRun.mockResolvedValue(executionFixture())
+    mocks.listFlowExecutions.mockRejectedValue(new Error('repository unavailable'))
+    mocks.approveFlowExecution.mockResolvedValue(executionFixture())
+    const wrapper = mount(GcFlowsView, { props: {
+      runId: 'run-1', runDetail: null, runHistoryPhase: 'ready', showRun: true,
+    } })
+    await flushPromises()
+    expect(mocks.getFlowExecutionForRun).toHaveBeenCalledWith('run-1')
+    expect(wrapper.get('[data-ui="flow.tab.runs"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.text()).toContain('Execution history unavailable.')
+    expect(wrapper.find('[data-execution]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="flow.latest-execution"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="flow.execution-canvas"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="flow.selected-run"]').exists()).toBe(false)
+    await wrapper.get('[data-node="worker"]').trigger('click')
+    await wrapper.get('[data-ui="flow.checkpoint-approve"]').trigger('click')
+    await flushPromises()
+    expect(mocks.approveFlowExecution).toHaveBeenCalledWith('execution-1', 4)
+    expect(wrapper.find('[data-ui="flow.execution-canvas"]').exists()).toBe(false)
+    expect(wrapper.find('[data-execution]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Execution history unavailable.')
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).not.toContain('no recorded flow link')
+  })
+
   it('draws pinned execution overlays, edge counts and clicked node data', async () => {
     const saved = fixture()
     saved.versions = [{ number: 1, definition: saved.draft }]

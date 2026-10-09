@@ -120,7 +120,7 @@ fn repository_activity_groups_calendar_punch_volume_and_largest_without_contribu
         None,
     )
     .expect("summary");
-    let RepositoryActivity::Available { calendar, punch_card, volume, largest, .. } = result else {
+    let RepositoryActivity::Ready { calendar, punch_card, volume, largest, .. } = result else {
         panic!("expected activity");
     };
     assert_eq!(calendar.len(), 2);
@@ -144,7 +144,7 @@ fn repository_activity_groups_calendar_punch_volume_and_largest_without_contribu
         None,
     )
     .expect("week");
-    let RepositoryActivity::Available { volume, .. } = grouped else {
+    let RepositoryActivity::Ready { volume, .. } = grouped else {
         panic!("expected week");
     };
     assert_eq!(volume.len(), 1);
@@ -199,7 +199,7 @@ fn cases() -> Vec<(ReadOperation, ReadResult)> {
                     selection: None,
                 },
             },
-            ReadResult::RepositoryActivity(RepositoryActivity::Available {
+            ReadResult::RepositoryActivity(RepositoryActivity::Ready {
                 snapshot: "snapshot".into(),
                 indexed_count: 2,
                 is_complete: true,
@@ -224,6 +224,24 @@ fn cases() -> Vec<(ReadOperation, ReadResult)> {
             }),
         ),
     ]
+}
+
+#[test]
+fn building_activity_remains_a_valid_indexed_read_response() {
+    let request = ReadOperation::RepositoryActivity {
+        snapshot: "snapshot".into(),
+        query: ActivityQuery {
+            from_day: 0,
+            through_day: 1,
+            grouping: ActivityGrouping::Day,
+            selection: None,
+        },
+    };
+    let response = ReadResult::RepositoryActivity(RepositoryActivity::Building);
+    response.validate_indexed_history(&request).expect("building response");
+    let wire = serde_json::to_value(&response).expect("building wire");
+    let decoded: ReadResult = serde_json::from_value(wire).expect("building decode");
+    assert!(matches!(decoded, ReadResult::RepositoryActivity(RepositoryActivity::Building)));
 }
 
 #[test]
@@ -299,7 +317,7 @@ fn five_index_operations_round_trip_with_real_populated_payloads_and_decimal_env
                 assert_eq!(status.total_count, Some(2))
             }
             ReadResult::CommitPosition(position) => assert_eq!(position, Some(1)),
-            ReadResult::RepositoryActivity(RepositoryActivity::Available { calendar, .. }) => {
+            ReadResult::RepositoryActivity(RepositoryActivity::Ready { calendar, .. }) => {
                 assert_eq!(calendar.len(), 1)
             }
             _ => panic!("unexpected operation"),

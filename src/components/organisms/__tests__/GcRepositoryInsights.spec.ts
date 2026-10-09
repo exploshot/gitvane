@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vue'
 import {
-  INSIGHTS_DAY_MS, INSIGHTS_HOURS, INSIGHTS_MINUTES_PER_HOUR,
+  INSIGHTS_DAY_MS, INSIGHTS_HOURS, INSIGHTS_MINUTES_PER_HOUR, INSIGHTS_POLL_MS,
+  INSIGHTS_SHORT_SHA_LENGTH,
   INSIGHTS_SECONDS_PER_MINUTE, INSIGHTS_WEEKDAYS,
 } from '@/constants/repositoryInsights'
 
@@ -21,7 +22,7 @@ const commit = { sha, summary: 'A repository commit',
 function activity(selection: unknown = null) {
   const weekday = (today + 3) % INSIGHTS_WEEKDAYS.length
   return {
-    state: 'available', snapshot: 'snapshot', indexedCount: 1, isComplete: true,
+    state: 'ready', snapshot: 'snapshot', indexedCount: 1, isComplete: true,
     calendar: [{ day: today, commits: 1, additions: 7, deletions: 2 }],
     punchCard: Array.from({ length: INSIGHTS_WEEKDAYS.length * INSIGHTS_HOURS }, (_, index) => ({
       weekday: Math.floor(index / INSIGHTS_HOURS), hour: index % INSIGHTS_HOURS,
@@ -39,12 +40,57 @@ beforeEach(() => {
   commands.getRepositoryActivity.mockImplementation((_repo: string, _snapshot: string, query: { selection: unknown }) =>
     Promise.resolve({ status: 'ok', data: activity(query.selection) }))
 })
+afterEach(() => { vi.useRealTimers() })
 
 function mountInsights(repoPath: string | null = '/repo') {
   return mount(GcRepositoryInsights, { props: { repoPath }, global: { plugins: [createPinia()] } })
 }
 
 describe('repository insights', () => {
+  it('polls activity building after history is complete and renders the ready cache', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    commands.getCommitIndexProgress.mockResolvedValue({ status: 'ok', data: {
+      snapshot: 'snapshot', indexedCount: 1, isComplete: true, totalCount: 1,
+    } })
+    commands.getRepositoryActivity
+      .mockResolvedValueOnce({ status: 'ok', data: { state: 'building' } })
+      .mockResolvedValue({ status: 'ok', data: activity() })
+    const wrapper = mountInsights()
+    await flushPromises()
+    expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(INSIGHTS_POLL_MS)
+    await flushPromises()
+    expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('section[aria-label="Contribution calendar"] button:not(:disabled)').length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('drops older range and selection replies after newer queries finish', async () => {
+    const wrapper = mountInsights()
+    await flushPromises()
+    const pending: Array<(value: unknown) => void> = []
+    commands.getRepositoryActivity.mockImplementation(() => new Promise<unknown>(resolve => { pending.push(resolve) }))
+    await wrapper.get('[data-ui="insights.from"]').setValue(String(today - 1))
+    await wrapper.get('[data-ui="insights.from"]').setValue(String(today))
+    expect(pending.length).toBe(2)
+    pending[1]?.({ status: 'ok', data: activity() })
+    await flushPromises()
+    pending[0]?.({ status: 'ok', data: { state: 'unavailable', reason: 'cache' } })
+    await flushPromises()
+    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
+    await wrapper.get('section[aria-label="Contribution calendar"] button:not(:disabled)').trigger('click')
+    await wrapper.get('section[aria-label="Commit times (UTC)"] button:not(:disabled)').trigger('click')
+    expect(pending.length).toBe(4)
+    pending[3]?.({ status: 'ok', data: activity(true) })
+    await flushPromises()
+    pending[2]?.({ status: 'ok', data: {
+      ...activity(true), matches: { commits: [{ ...commit, sha: 'b'.repeat(sha.length) }], hasMore: false },
+    } })
+    await flushPromises()
+    expect(wrapper.findAll('[data-ui="insights.matches"] button').length).toBe(1)
+    expect(wrapper.get('[data-ui="insights.matches"] button').text()).toContain(sha.slice(0, INSIGHTS_SHORT_SHA_LENGTH))
+  })
+
   it('renders a typed unavailable state once when the repository disappears', async () => {
     commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: { code: 'repository_not_found', message: 'gone' } })
     const wrapper = mountInsights()

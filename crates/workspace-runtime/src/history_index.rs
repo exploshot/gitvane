@@ -1240,6 +1240,7 @@ impl HistoryIndexService {
         let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
         let entry = owned_entry(&entries, admission, admission.repository_key(), snapshot)?;
         entry.authority.checkpoint()?;
+        let building = entry.worker.as_ref().is_some_and(|worker| !worker.is_finished());
         let cached = store::get_repository_activity_days(
             &self.db,
             &entry.store_key,
@@ -1248,13 +1249,17 @@ impl HistoryIndexService {
             query.through_day,
         )?;
         let Some((coverage, days)) = cached else {
-            return Ok(RepositoryActivity::Unavailable {
-                reason: ActivityUnavailableReason::Cache,
+            return Ok(if building {
+                RepositoryActivity::Building
+            } else {
+                RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::Cache }
             });
         };
         if coverage > status.indexed_count {
-            return Ok(RepositoryActivity::Unavailable {
-                reason: ActivityUnavailableReason::Cache,
+            return Ok(if building {
+                RepositoryActivity::Building
+            } else {
+                RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::Cache }
             });
         }
         let matches = query
@@ -1271,8 +1276,10 @@ impl HistoryIndexService {
             .transpose()?
             .flatten();
         if query.selection.is_some() && matches.is_none() {
-            return Ok(RepositoryActivity::Unavailable {
-                reason: ActivityUnavailableReason::Cache,
+            return Ok(if building {
+                RepositoryActivity::Building
+            } else {
+                RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::Cache }
             });
         }
         crate::repository_insights::summarize(

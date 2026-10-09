@@ -2,10 +2,12 @@ use crate::common;
 
 use clap::Parser;
 use common::{AUTHOR, EMAIL, assert_failure, gv_in, json_in};
+use gitvane_cli::commands::insights::wait_for_activity;
 use gitvane_cli::reply::EXIT_UNAVAILABLE;
 use gitvane_cli::target::Local;
 use gitvane_cli::{Cli, Command, GlobalArgs, Target};
 use gitvane_core::conflict_host::{HostClient, HostServices, start as start_conflict_host};
+use shared_types::repository_insights::{ActivityUnavailableReason, RepositoryActivity};
 use shared_types::{CommitNode, GraphLayoutEdge, GraphLayoutRow, GraphSeedFilter, Signature};
 use std::path::Path;
 use std::process::Command as ProcessCommand;
@@ -41,13 +43,40 @@ fn insights_activity_json_matches_the_indexed_repository_projection() {
     assert_eq!(exit, 0, "{reply}");
     assert_eq!(reply["command"], "insights.activity");
     let result = &reply["result"];
-    assert_eq!(result["state"], "available");
+    assert_eq!(result["state"], "ready");
     let calendar = result["calendar"].as_array().expect("calendar");
     assert!(calendar.len() >= 1);
     assert_eq!(result["punchCard"].as_array().expect("punch card").len(), 7 * 24);
     assert!(result["volume"].as_array().expect("volume").len() >= 1);
     assert!(result["largest"].as_array().expect("largest").len() >= 1);
     assert!(!result.to_string().contains("author"));
+}
+
+#[tokio::test]
+async fn insights_waits_for_activity_readiness_after_history_completion() {
+    let mut responses = std::collections::VecDeque::from([
+        RepositoryActivity::Building,
+        RepositoryActivity::Ready {
+            snapshot: "snapshot".into(),
+            indexed_count: 1,
+            is_complete: true,
+            calendar: Vec::new(),
+            punch_card: Vec::new(),
+            volume: Vec::new(),
+            largest: Vec::new(),
+            matches: None,
+        },
+        RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::Cache },
+    ]);
+    let mut calls = 0;
+    let result = wait_for_activity(|| {
+        calls += 1;
+        std::future::ready(Ok(responses.pop_front().expect("queued response")))
+    })
+    .await
+    .expect("ready activity");
+    assert!(matches!(result, RepositoryActivity::Ready { is_complete: true, .. }));
+    assert_eq!(calls, 2);
 }
 
 fn merge_graph_repository() -> (common::Fixture, git2::Oid, git2::Oid, git2::Oid) {

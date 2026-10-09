@@ -29,12 +29,14 @@ const loading = ref(false)
 const indexComplete = ref(false)
 const snapshot = ref<string | null>(null)
 let generation = 0
+let requestSerial = 0
 let timer: ReturnType<typeof setTimeout> | null = null
 
-useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value || !indexComplete.value && snapshot.value !== null,
+useBackgroundStatusTask({ kind: 'component-progress', active: () => activity.value?.state !== 'unavailable'
+  && (loading.value || activity.value?.state === 'building' || !indexComplete.value && snapshot.value !== null),
   repoPath: () => props.repoPath, subject: () => copy.loading })
 
-const available = computed(() => activity.value?.state === 'available' ? activity.value : null)
+const available = computed(() => activity.value?.state === 'ready' ? activity.value : null)
 const calendarCounts = computed(() => new Map(available.value?.calendar.map(day => [day.day, day.commits]) ?? []))
 const calendarDays = computed(() => Array.from({ length: throughDay.value - fromDay.value + 1 }, (_, index) => {
   const day = fromDay.value + index
@@ -56,7 +58,9 @@ function heat(count: number, peak: number): string {
   return INSIGHTS_HEAT_CLASSES[level] ?? INSIGHTS_HEAT_CLASSES[0]
 }
 function unavailable(): void {
+  clearTimer()
   activity.value = { state: 'unavailable', reason: 'repository' }
+  loading.value = false
   snapshot.value = null
   indexComplete.value = true
   selected.value = null
@@ -70,25 +74,34 @@ function clearTimer(): void {
 function query(): ActivityQuery {
   return { fromDay: fromDay.value, throughDay: throughDay.value, grouping: grouping.value, selection: selected.value }
 }
+function identity(owner: number, repo: string, token: string, request: ActivityQuery): string {
+  return JSON.stringify([owner, repo, token, request])
+}
 async function load(owner: number, append = false): Promise<void> {
   const repo = props.repoPath
   const token = snapshot.value
   if (repo === null || token === null) return
+  const request = query()
+  const serial = ++requestSerial
+  const current = identity(owner, repo, token, request)
+  const isCurrent = () => serial === requestSerial && props.repoPath !== null && snapshot.value !== null
+    && current === identity(generation, props.repoPath, snapshot.value, query())
   loading.value = true
   try {
-    const result = await commands.getRepositoryActivity(repo, token, query())
-    if (owner !== generation || token !== snapshot.value) return
+    const result = await commands.getRepositoryActivity(repo, token, request)
+    if (!isCurrent()) return
     if (result.status === 'error') { unavailable(); return }
-    if (result.data.state === 'unavailable' && result.data.reason === 'cache' && !indexComplete.value) return
     activity.value = result.data
-    if (result.data.state === 'available' && selected.value !== null && result.data.matches !== null) {
+    if (result.data.state === 'unavailable') clearTimer()
+    if (result.data.state === 'building') schedule(owner, token)
+    if (result.data.state === 'ready' && request.selection !== null && result.data.matches !== null) {
       matching.value = append ? [...matching.value, ...result.data.matches.commits] : result.data.matches.commits
       hasMore.value = result.data.matches.hasMore
     }
   } catch {
-    if (owner === generation) unavailable()
+    if (isCurrent()) unavailable()
   } finally {
-    if (owner === generation) loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 function schedule(owner: number, token: string): void {
@@ -103,7 +116,8 @@ async function poll(owner: number, token: string): Promise<void> {
     if (result.status === 'error' || result.data.snapshot !== token) { unavailable(); return }
     indexComplete.value = result.data.isComplete
     await load(owner)
-    if (owner === generation && !indexComplete.value && snapshot.value === token) schedule(owner, token)
+    if (owner === generation && snapshot.value === token && activity.value?.state !== 'unavailable'
+      && (!indexComplete.value || activity.value?.state === 'building')) schedule(owner, token)
   } catch {
     if (owner === generation) unavailable()
   }
@@ -126,7 +140,8 @@ async function start(repo: string | null): Promise<void> {
     snapshot.value = result.data.snapshot
     indexComplete.value = result.data.isComplete
     await load(owner)
-    if (owner === generation && !indexComplete.value && snapshot.value !== null) schedule(owner, snapshot.value)
+    if (owner === generation && snapshot.value !== null && activity.value?.state !== 'unavailable'
+      && (!indexComplete.value || activity.value?.state === 'building')) schedule(owner, snapshot.value)
   } catch {
     if (owner === generation) unavailable()
   } finally {
@@ -162,6 +177,7 @@ function more(): void {
 
 watch(() => props.repoPath, repo => { void start(repo) }, { immediate: true })
 watch([fromDay, throughDay, grouping], () => {
+  activity.value = null
   selected.value = null
   matching.value = []
   hasMore.value = false

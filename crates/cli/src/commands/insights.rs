@@ -1,6 +1,7 @@
 use clap::{Subcommand, ValueEnum};
 use shared_errors::Error;
 use shared_types::repository_insights::{ActivityGrouping, ActivityQuery, RepositoryActivity};
+use std::future::Future;
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -47,6 +48,20 @@ pub enum InsightsCommand {
     },
 }
 
+pub async fn wait_for_activity<F, FutureRead>(mut read: F) -> Result<RepositoryActivity, Failure>
+where
+    F: FnMut() -> FutureRead,
+    FutureRead: Future<Output = Result<RepositoryActivity, Failure>>,
+{
+    loop {
+        let activity = read().await?;
+        if !matches!(activity, RepositoryActivity::Building) {
+            return Ok(activity);
+        }
+        tokio::time::sleep(ACTIVITY_PROGRESS_POLL).await;
+    }
+}
+
 pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Failure> {
     let InsightsCommand::Activity { from_day, through_day, group_by } = command;
     let today = SystemTime::now()
@@ -89,15 +104,23 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
             tokio::time::sleep(ACTIVITY_PROGRESS_POLL).await;
         }
     }
-    let read =
-        target.read(ReadOperation::RepositoryActivity { snapshot: status.snapshot, query }).await?;
-    let ReadResult::RepositoryActivity(activity) = read else {
-        return Err(result_mismatch(COMMAND));
-    };
+    let activity = wait_for_activity(|| {
+        let snapshot = status.snapshot.clone();
+        let query = query.clone();
+        async move {
+            let read = target.read(ReadOperation::RepositoryActivity { snapshot, query }).await?;
+            let ReadResult::RepositoryActivity(activity) = read else {
+                return Err(result_mismatch(COMMAND));
+            };
+            Ok(activity)
+        }
+    })
+    .await?;
     let text = match &activity {
-        RepositoryActivity::Available { calendar, indexed_count, .. } => {
+        RepositoryActivity::Ready { calendar, indexed_count, .. } => {
             format!("{indexed_count} commits indexed across {} active days\n", calendar.len())
         }
+        RepositoryActivity::Building => return Err(result_mismatch(COMMAND)),
         RepositoryActivity::Unavailable { .. } => UNAVAILABLE.to_owned(),
     };
     Output::new(COMMAND, &activity, text)

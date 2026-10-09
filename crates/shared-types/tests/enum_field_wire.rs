@@ -17,9 +17,9 @@ fn round_trip<T: DeserializeOwned + Serialize>(value: Value) {
 }
 
 #[test]
-fn repository_activity_available_uses_camel_case_fields_and_repository_scope() {
+fn repository_activity_ready_uses_camel_case_fields_and_repository_scope() {
     let wire = json!({
-        "state": "available", "snapshot": "snapshot", "indexedCount": 1,
+        "state": "ready", "snapshot": "snapshot", "indexedCount": 1,
         "isComplete": true, "calendar": [], "punchCard": [], "volume": [],
         "largest": [], "matches": null
     });
@@ -28,6 +28,18 @@ fn repository_activity_available_uses_camel_case_fields_and_repository_scope() {
     assert!(fields.len() >= 8);
     assert!(!fields.contains_key("contributors"));
     assert!(!fields.contains_key("indexed_count"));
+}
+
+#[test]
+fn repository_activity_building_is_distinct_from_unavailable_and_ready() {
+    for state in ["building", "unavailable"] {
+        let wire = if state == "building" {
+            json!({ "state": state })
+        } else {
+            json!({ "state": state, "reason": "cache" })
+        };
+        round_trip::<RepositoryActivity>(wire);
+    }
 }
 
 #[test]

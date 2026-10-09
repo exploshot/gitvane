@@ -75,7 +75,7 @@ pub struct ActivityVolume {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Type)]
 #[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum RepositoryActivity {
-    Available {
+    Ready {
         snapshot: String,
         #[serde(rename = "indexedCount")]
         indexed_count: u64,
@@ -88,6 +88,7 @@ pub enum RepositoryActivity {
         largest: Vec<ActivityCommit>,
         matches: Option<ActivityMatches>,
     },
+    Building,
     Unavailable {
         reason: ActivityUnavailableReason,
     },

@@ -169,7 +169,7 @@ pub fn summarize(
             })
         })
         .collect();
-    Ok(RepositoryActivity::Available {
+    Ok(RepositoryActivity::Ready {
         snapshot,
         indexed_count,
         is_complete,

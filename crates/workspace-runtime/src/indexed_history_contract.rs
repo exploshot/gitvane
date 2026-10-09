@@ -173,7 +173,7 @@ impl ReadResult {
             }
             (Self::CommitPosition(_), ReadOperation::CommitPosition { .. }) => true,
             (
-                Self::RepositoryActivity(RepositoryActivity::Available {
+                Self::RepositoryActivity(RepositoryActivity::Ready {
                     snapshot: actual,
                     indexed_count,
                     calendar,
@@ -230,6 +230,10 @@ impl ReadResult {
                         .try_fold(0_u64, |total, day| total.checked_add(day.commits))
                         .is_some_and(|total| total <= *indexed_count)
             }
+            (
+                Self::RepositoryActivity(RepositoryActivity::Building),
+                ReadOperation::RepositoryActivity { .. },
+            ) => true,
             (
                 Self::RepositoryActivity(RepositoryActivity::Unavailable { .. }),
                 ReadOperation::RepositoryActivity { .. },

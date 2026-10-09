@@ -1477,21 +1477,21 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(preview_session_rows.is_empty());
     covered += 1;
 
-    let _: Vec<(String, String, String, String, i64, String, String, String)> =
-        preview_mapping::table
-            .select((
-                preview_mapping::repository_identity,
-                preview_mapping::provider_repository_id,
-                preview_mapping::pull_request_id,
-                preview_mapping::revision,
-                preview_mapping::generation,
-                preview_mapping::source_prefix,
-                preview_mapping::adapter_json,
-                preview_mapping::changed_paths_json,
-            ))
-            .limit(ZERO_ROWS)
-            .load(&mut connection)
-            .expect("preview mapping projection");
+    type PreviewMappingRow = (String, String, String, String, i64, String, String, String);
+    let _: Vec<PreviewMappingRow> = preview_mapping::table
+        .select((
+            preview_mapping::repository_identity,
+            preview_mapping::provider_repository_id,
+            preview_mapping::pull_request_id,
+            preview_mapping::revision,
+            preview_mapping::generation,
+            preview_mapping::source_prefix,
+            preview_mapping::adapter_json,
+            preview_mapping::changed_paths_json,
+        ))
+        .limit(ZERO_ROWS)
+        .load(&mut connection)
+        .expect("preview mapping projection");
     covered += 1;
 
     let preview_vm_rows = preview_vm_ownership::table

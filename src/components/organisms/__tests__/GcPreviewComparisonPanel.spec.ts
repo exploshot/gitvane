@@ -142,6 +142,26 @@ describe('GcPreviewComparisonPanel', () => {
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
 
+  it('keeps a failed stop retryable when a late lookup reports an idle session', async () => {
+    store.records[baseId] = { identity: { revision: BASE }, session: null,
+      unavailable: 'session', unavailableFromSessionLookup: true,
+      startPendingConfirmation: true, loading: false, sessionLookups: 0 }
+    store.stop.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+
+    await wrapper.vm.closeComparison()
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    store.records[baseId] = { identity: { revision: BASE }, session: null,
+      unavailable: null, unavailableFromSessionLookup: false,
+      startPendingConfirmation: false, loading: false, sessionLookups: 0 }
+    await wrapper.get('[data-ui="preview.retry-stop"]').trigger('click')
+    await flushPromises()
+    expect(store.stop).toHaveBeenCalledTimes(2)
+    expect(store.stop).toHaveBeenLastCalledWith(baseId)
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
   it('blocks close after an unavailable opening lookup until the guest is stopped', async () => {
     store.records[baseId] = { identity: { revision: BASE }, session: null,
       unavailable: 'storage', unavailableFromSessionLookup: true,

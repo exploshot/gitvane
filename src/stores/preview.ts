@@ -156,6 +156,7 @@ export const usePreviewStore = defineStore('preview', () => {
     state.unavailable = null
     state.unavailableFromSessionLookup = false
     state.cancelRequested = false
+    ++state.sessionLookupGeneration
     const tasks = useBackgroundTasksStore()
     const taskId = tasks.begin({ kind: 'preview', repoPath: repositoryPath, identityKey: state.key,
       cancel: () => { state.cancelRequested = true } })
@@ -201,6 +202,7 @@ export const usePreviewStore = defineStore('preview', () => {
       } else tasks.abandon(taskId)
     } finally {
       if (current(tabId, state)) {
+        ++state.sessionLookupGeneration
         state.starting = false
         const queued = state.queuedOpen
         state.queuedOpen = null
@@ -216,6 +218,7 @@ export const usePreviewStore = defineStore('preview', () => {
     if (state.session === null && (state.startPendingConfirmation || state.unavailableFromSessionLookup)) {
       await refresh(tabId)
       if (!current(tabId, state) || state.startPendingConfirmation || state.unavailableFromSessionLookup) return false
+      if (state.session === null && !state.stopPendingConfirmation) return true
     }
     const identity = state.identity
     const generation = state.session?.generation

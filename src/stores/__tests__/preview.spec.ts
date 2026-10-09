@@ -161,6 +161,157 @@ describe('preview store', () => {
     expect(store.records[TAB]?.unavailable).toBe('storage')
   })
 
+  it('drops an absent lookup started before a typed start refusal and stops the recovered guest', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const older = deferred<{ kind: 'absent' }>()
+    api.getPreviewSession.mockReturnValueOnce(older.promise)
+    const pending = store.refresh(TAB)
+    api.startPreview.mockResolvedValueOnce({ kind: 'unavailable', value: 'repository' })
+    await store.start(TAB, REPOSITORY)
+    older.resolve({ kind: 'absent' })
+    await pending
+    expect(store.records[TAB]?.startPendingConfirmation).toBe(true)
+    expect(store.records[TAB]?.unavailable).toBe('repository')
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(1) })
+    expect(await store.stop(TAB)).toBe(true)
+    expect(api.stopPreview).toHaveBeenCalledWith(identity, 1)
+  })
+
+  it('drops an absent lookup started before a rejected start and stops the recovered guest', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const older = deferred<{ kind: 'absent' }>()
+    api.getPreviewSession.mockReturnValueOnce(older.promise)
+    const pending = store.refresh(TAB)
+    api.startPreview.mockRejectedValueOnce(new Error('start response lost'))
+    await store.start(TAB, REPOSITORY)
+    older.resolve({ kind: 'absent' })
+    await pending
+    expect(store.records[TAB]?.startPendingConfirmation).toBe(true)
+    expect(store.records[TAB]?.unavailable).toBe('session')
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(1) })
+    expect(await store.stop(TAB)).toBe(true)
+    expect(api.stopPreview).toHaveBeenCalledWith(identity, 1)
+  })
+
+  it('keeps the opening lookup from clearing an unconfirmed rejected start', async () => {
+    const opening = deferred<{ kind: 'absent' }>()
+    api.getPreviewSession.mockReturnValueOnce(opening.promise)
+    const store = usePreviewStore()
+    const pendingOpen = store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    await vi.waitFor(() => expect(api.getPreviewSession).toHaveBeenCalledTimes(1))
+    api.startPreview.mockRejectedValueOnce(new Error('start response lost'))
+    await store.start(TAB, REPOSITORY)
+    opening.resolve({ kind: 'absent' })
+    await pendingOpen
+    expect(store.records[TAB]?.startPendingConfirmation).toBe(true)
+    expect(store.records[TAB]?.unavailable).toBe('session')
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(1) })
+    expect(await store.stop(TAB)).toBe(true)
+    expect(api.stopPreview).toHaveBeenCalledWith(identity, 1)
+  })
+
+  it('closes after fresh absence confirmation while an older opening lookup is pending', async () => {
+    const opening = deferred<{ kind: 'session'; value: PreviewSession }>()
+    api.getPreviewSession.mockReturnValueOnce(opening.promise)
+    const store = usePreviewStore()
+    const pendingOpen = store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    await vi.waitFor(() => expect(api.getPreviewSession).toHaveBeenCalledTimes(1))
+    api.startPreview.mockRejectedValueOnce(new Error('start response lost'))
+    await store.start(TAB, REPOSITORY)
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'absent' })
+    expect(await store.stop(TAB)).toBe(true)
+    expect(store.records[TAB]?.startPendingConfirmation).toBe(false)
+    expect(api.getPreviewSession).toHaveBeenCalledTimes(2)
+    opening.resolve({ kind: 'session', value: session(1) })
+    await pendingOpen
+    expect(store.records[TAB]?.session).toBeNull()
+  })
+
+  it('drops an absent lookup started before a mismatched start response', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const older = deferred<{ kind: 'absent' }>()
+    api.getPreviewSession.mockReturnValueOnce(older.promise)
+    const pending = store.refresh(TAB)
+    api.startPreview.mockResolvedValueOnce({ kind: 'session', value: {
+      ...session(1), identity: { ...identity, revision: NEXT_REVISION },
+    } })
+    await store.start(TAB, REPOSITORY)
+    older.resolve({ kind: 'absent' })
+    await pending
+    expect(store.records[TAB]?.startPendingConfirmation).toBe(true)
+    expect(store.records[TAB]?.unavailable).toBe('session')
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(2) })
+    api.stopPreview.mockResolvedValueOnce({ kind: 'session', value: {
+      ...session(2), phase: 'stopped', guestRunning: false,
+    } })
+    expect(await store.stop(TAB)).toBe(true)
+    expect(api.stopPreview).toHaveBeenCalledWith(identity, 2)
+  })
+
+  it('drops a session lookup started before a rejected start and stops the newer guest', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const older = deferred<{ kind: 'session'; value: PreviewSession }>()
+    api.getPreviewSession.mockReturnValueOnce(older.promise)
+    const pending = store.refresh(TAB)
+    api.startPreview.mockRejectedValueOnce(new Error('start response lost'))
+    await store.start(TAB, REPOSITORY)
+    older.resolve({ kind: 'session', value: session(1) })
+    await pending
+    expect(store.records[TAB]?.startPendingConfirmation).toBe(true)
+    expect(store.records[TAB]?.session).toBeNull()
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(2) })
+    api.stopPreview.mockResolvedValueOnce({ kind: 'session', value: {
+      ...session(2), phase: 'stopped', guestRunning: false,
+    } })
+    expect(await store.stop(TAB)).toBe(true)
+    expect(api.stopPreview).toHaveBeenCalledWith(identity, 2)
+    expect(api.stopPreview.mock.calls.length).toBeGreaterThan(0)
+    expect(api.stopPreview).not.toHaveBeenCalledWith(identity, 1)
+  })
+
+  it('drops an older session lookup that settles while a newer start is pending', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const older = deferred<{ kind: 'session'; value: PreviewSession }>()
+    api.getPreviewSession.mockReturnValueOnce(older.promise)
+    const pendingLookup = store.refresh(TAB)
+    const started = deferred<{ kind: 'unavailable'; value: 'repository' }>()
+    api.startPreview.mockReturnValueOnce(started.promise)
+    const pendingStart = store.start(TAB, REPOSITORY)
+    older.resolve({ kind: 'session', value: session(1) })
+    await pendingLookup
+    expect(store.records[TAB]?.session).toBeNull()
+    started.resolve({ kind: 'unavailable', value: 'repository' })
+    await pendingStart
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(2) })
+    api.stopPreview.mockResolvedValueOnce({ kind: 'session', value: {
+      ...session(2), phase: 'stopped', guestRunning: false,
+    } })
+    expect(await store.stop(TAB)).toBe(true)
+    expect(api.stopPreview).toHaveBeenCalledWith(identity, 2)
+  })
+
+  it('drops an unavailable lookup started before a rejected start', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const older = deferred<{ kind: 'unavailable'; value: 'storage' }>()
+    api.getPreviewSession.mockReturnValueOnce(older.promise)
+    const pending = store.refresh(TAB)
+    api.startPreview.mockRejectedValueOnce(new Error('start response lost'))
+    await store.start(TAB, REPOSITORY)
+    older.resolve({ kind: 'unavailable', value: 'storage' })
+    await pending
+    expect(store.records[TAB]?.startPendingConfirmation).toBe(true)
+    expect(store.records[TAB]?.unavailable).toBe('session')
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(1) })
+    expect(await store.stop(TAB)).toBe(true)
+    expect(api.stopPreview).toHaveBeenCalledWith(identity, 1)
+  })
+
   it('loads configuration without executing until the reviewer starts preview', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)

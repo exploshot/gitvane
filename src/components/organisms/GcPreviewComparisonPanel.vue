@@ -92,10 +92,6 @@ async function stopBoth(): Promise<boolean> {
   const sides = identicalRevisions.value
     ? [[headId.value, headState.value] as const]
     : [[baseId.value, baseState.value] as const, [headId.value, headState.value] as const]
-  for (const [id, state] of sides) {
-    if (pendingStops.has(id) && state?.identity != null && state.session === null
-      && state.unavailable === null && !active(state)) pendingStops.delete(id)
-  }
   const targets = sides.filter(([id, state]) => active(state) || pendingStops.has(id))
   const results = await Promise.allSettled(targets.map(([id]) => store.stop(id)))
   results.forEach((result, index) => {

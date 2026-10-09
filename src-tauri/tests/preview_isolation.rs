@@ -65,6 +65,10 @@ fn preview_webview_adapter_uses_running_guest_launch_source() {
         source.split("pub async fn open_preview_webview(").nth(1).expect("preview webview command");
     let opening = opening.split("#[tauri::command]").next().expect("preview webview body");
     assert!(opening.contains("service.live_adapter_source(&key.identity, key.generation)"));
+    assert!(opening.contains("PreviewAdapterState::for_revision("));
+    assert!(opening.contains("source.revision_files.clone()"));
+    assert!(opening.contains("&revision_files"));
+    assert!(source.contains("\"revisionFiles\": revision_files"));
     assert!(!opening.contains("service.settings(key.identity.clone())"));
 }
 

@@ -23,7 +23,11 @@ function fixture(sourcePrefix = '', nuxt = false) {
     clearTimeout,
     gitvanePreviewAdapter: { protocolVersion: 1, send(message: unknown) { sent.push(message) } },
   }
-  install(page, { origin: ORIGIN, sourcePrefix })
+  install(page, {
+    origin: ORIGIN,
+    sourcePrefix,
+    revisionFiles: ['src/Card.vue', 'pages/index.vue'].map(path => `${sourcePrefix}${path}`),
+  })
   const hook = Reflect.get(page, '__VUE_DEVTOOLS_GLOBAL_HOOK__') as { emit: (event: string, ...args: unknown[]) => void }
   return { page, sent, listeners, hook, Element }
 }
@@ -85,6 +89,35 @@ describe('Vue preview adapter', () => {
     expect(messages(sent, 'handshake')).toHaveLength(1)
   })
 
+  it('ignores more than the mount limit of off revision SFCs before and after app initialization', () => {
+    vi.useFakeTimers()
+    const { sent, hook, Element } = fixture()
+    const app = {}
+    let generated = 0
+    for (let uid = 1; uid <= ADAPTER_INSTANCE_LIMIT + 1; uid++) {
+      hook.emit('component:added', app, uid, undefined, {
+        uid, type: { __file: `/scratch/src/Generated-${uid}.vue` }, subTree: { el: new Element() },
+      })
+      generated++
+    }
+    hook.emit('app:init', app, '3.4.0')
+    for (let uid = ADAPTER_INSTANCE_LIMIT + 2; uid <= ADAPTER_INSTANCE_LIMIT * 2 + 2; uid++) {
+      hook.emit('component:added', app, uid, undefined, {
+        uid, type: { __file: `/scratch/src/Generated-${uid}.vue` }, subTree: { el: new Element() },
+      })
+      generated++
+    }
+    expect(generated).toBeGreaterThan(ADAPTER_INSTANCE_LIMIT)
+    hook.emit('component:added', app, generated + 1, undefined, {
+      uid: generated + 1, type: { __file: '/scratch/src/Card.vue' }, subTree: { el: new Element() },
+    })
+    expect(sent.length).toBeGreaterThan(0)
+    expect(messages(sent, 'error')).toHaveLength(0)
+    const mounted = messages(sent, 'mounted')
+    expect(mounted).toHaveLength(1)
+    expect(mounted[0]?.value.source.path).toBe('src/Card.vue')
+  })
+
   it('updates and unmounts tracked instances without changing the application context', () => {
     vi.useFakeTimers()
     const { sent, hook, Element } = fixture()
@@ -99,6 +132,23 @@ describe('Vue preview adapter', () => {
     expect(messages(sent, 'reused')).toHaveLength(1)
     expect(messages(sent, 'unmounted')).toHaveLength(1)
     expect(app.store.count).toBe(7)
+  })
+
+  it('unmounts a tracked instance when its update moves outside the revision', () => {
+    vi.useFakeTimers()
+    const { sent, hook, Element } = fixture()
+    const app = {}
+    hook.emit('app:init', app, '3.4.0')
+    hook.emit('component:added', app, 3, undefined, {
+      uid: 3, type: { __file: '/scratch/src/Card.vue' }, subTree: { el: new Element() },
+    })
+    hook.emit('component:updated', app, 3, undefined, {
+      uid: 3, type: { __file: '/scratch/src/Generated.vue' }, subTree: { el: new Element() },
+    })
+    expect(sent.length).toBeGreaterThan(0)
+    expect(messages(sent, 'mounted')).toHaveLength(1)
+    expect(messages(sent, 'unmounted')).toHaveLength(1)
+    expect(messages(sent, 'reused')).toHaveLength(0)
   })
 
   it('keeps identical component ids separate across application roots', () => {

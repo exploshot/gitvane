@@ -27,15 +27,21 @@ const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const PRIVATE_FILE_MODE: u32 = 0o600;
 const PRIVATE_EXECUTABLE_MODE: u32 = 0o700;
 const LFS_POINTER_PREFIX: &[u8] = b"version https://git-lfs.github.com/spec/v1\n";
+const VUE_SOURCE_EXTENSION: &str = "vue";
 
 #[must_use]
 pub struct PreviewSnapshot {
     directory: TempDir,
+    vue_sources: Vec<String>,
 }
 
 impl PreviewSnapshot {
     pub fn path(&self) -> &Path {
         self.directory.path()
+    }
+
+    pub fn vue_sources(&self) -> &[String] {
+        &self.vue_sources
     }
 
     pub fn remove(self) -> Result<(), Error> {
@@ -99,13 +105,22 @@ pub fn materialize_preview_revision_with_record(
         return Err(cleanup_failed_materialization(directory, error));
     }
     let mut budget = MaterializationBudget { files: 0, bytes: 0 };
-    if let Err(error) = write_tree(&repository, &tree, directory.path(), 0, &mut budget) {
+    let mut vue_sources = Vec::new();
+    if let Err(error) = write_tree(
+        &repository,
+        &tree,
+        directory.path(),
+        directory.path(),
+        0,
+        &mut budget,
+        &mut vue_sources,
+    ) {
         return Err(cleanup_failed_materialization(directory, error));
     }
     if budget.files == 0 {
         return Err(cleanup_failed_materialization(directory, invalid(UNSUPPORTED_CONTENT)));
     }
-    Ok(PreviewSnapshot { directory })
+    Ok(PreviewSnapshot { directory, vue_sources })
 }
 
 fn cleanup_failed_materialization(directory: TempDir, error: Error) -> Error {
@@ -131,9 +146,11 @@ struct MaterializationBudget {
 fn write_tree(
     repository: &Repository,
     tree: &Tree<'_>,
+    root: &Path,
     destination: &Path,
     depth: usize,
     budget: &mut MaterializationBudget,
+    vue_sources: &mut Vec<String>,
 ) -> Result<(), Error> {
     if depth > MAX_TREE_DEPTH {
         return Err(invalid(SNAPSHOT_LIMIT));
@@ -156,7 +173,7 @@ fn write_tree(
                 let child = repository
                     .find_tree(entry.id())
                     .map_err(|error| git_err(MATERIALIZE_OPERATION, error))?;
-                write_tree(repository, &child, &target, depth + 1, budget)?;
+                write_tree(repository, &child, root, &target, depth + 1, budget, vue_sources)?;
             }
             (Some(ObjectType::Blob), FILE_MODE | EXECUTABLE_MODE) => {
                 let blob = repository
@@ -186,6 +203,14 @@ fn write_tree(
                     PRIVATE_FILE_MODE
                 };
                 file.set_permissions(fs::Permissions::from_mode(mode)).map_err(|_| io_error())?;
+                if target.extension().and_then(|extension| extension.to_str())
+                    == Some(VUE_SOURCE_EXTENSION)
+                {
+                    let relative = target.strip_prefix(root).map_err(|_| io_error())?;
+                    if let Some(source) = relative.to_str() {
+                        vue_sources.push(source.to_owned());
+                    }
+                }
             }
             _ => return Err(invalid(UNSUPPORTED_CONTENT)),
         }

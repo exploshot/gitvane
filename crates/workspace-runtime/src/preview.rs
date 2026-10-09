@@ -141,6 +141,12 @@ pub struct PreviewService {
     logs: Arc<Mutex<BTreeMap<PreviewIdentity, PreviewLogs>>>,
 }
 
+pub struct PreviewAdapterSource {
+    pub root: PathBuf,
+    pub source_prefix: String,
+    pub revision_files: Vec<String>,
+}
+
 enum PreviewWorkspace {
     Preparing {
         cancelled: bool,
@@ -507,7 +513,7 @@ impl PreviewService {
         &self,
         identity: &PreviewIdentity,
         generation: u64,
-    ) -> Result<Option<(PathBuf, String)>> {
+    ) -> Result<Option<PreviewAdapterSource>> {
         let live = self.live.lock().map_err(|_| state_error())?;
         let Some(PreviewWorkspace::Live { snapshot, project_root, .. }) = live.get(identity) else {
             return Ok(None);
@@ -520,7 +526,17 @@ impl PreviewService {
         }
         let source_prefix =
             if project_root == "." { String::new() } else { format!("{project_root}/") };
-        Ok(Some((snapshot.path().to_path_buf(), source_prefix)))
+        let revision_files = snapshot
+            .vue_sources()
+            .iter()
+            .filter(|path| path.starts_with(&source_prefix))
+            .cloned()
+            .collect();
+        Ok(Some(PreviewAdapterSource {
+            root: snapshot.path().to_path_buf(),
+            source_prefix,
+            revision_files,
+        }))
     }
 
     pub fn bootstrap_url(

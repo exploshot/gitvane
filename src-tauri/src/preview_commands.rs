@@ -158,6 +158,7 @@ fn adapter_bridge_script(
     revision: &str,
     endpoint: &tauri::Url,
     source_prefix: Option<&str>,
+    revision_files: &[String],
 ) -> Result<String, IpcError> {
     let config = serde_json::json!({
         "sessionId": session_id,
@@ -174,6 +175,7 @@ fn adapter_bridge_script(
         "messageLimit": MAX_PREVIEW_ADAPTER_MESSAGE_BYTES,
         "pendingLimit": MAX_PREVIEW_ADAPTER_PENDING_MESSAGES,
         "sourcePrefix": source_prefix,
+        "revisionFiles": revision_files,
     });
     Ok(format!(
         "{}\n{}\nif(installPreviewAdapterBridge(window,{config})){{try{{installVuePreviewAdapter(window,{config})}}catch{{window.gitvanePreviewAdapter.send({{kind:'error'}})}}}}",
@@ -449,10 +451,14 @@ pub async fn open_preview_webview(
         return Err(refused());
     }
     let bounds = state.pending.get(&key).map(|(_, bounds)| *bounds).ok_or_else(refused)?;
-    let (adapter_state, source_prefix) =
+    let (adapter_state, source_prefix, revision_files) =
         match service.live_adapter_source(&key.identity, key.generation) {
-            Ok(Some((root, prefix))) => (PreviewAdapterState::new(root), Some(prefix)),
-            Ok(None) | Err(_) => (PreviewAdapterState::unavailable(), None),
+            Ok(Some(source)) => {
+                let adapter =
+                    PreviewAdapterState::for_revision(source.root, source.revision_files.clone());
+                (adapter, Some(source.source_prefix), source.revision_files)
+            }
+            Ok(None) | Err(_) => (PreviewAdapterState::unavailable(), None, Vec::new()),
         };
     let adapter = Arc::new(Mutex::new(adapter_state));
     let adapter_receiver = Arc::clone(&adapter);
@@ -467,6 +473,7 @@ pub async fn open_preview_webview(
         &key.identity.revision,
         &endpoint,
         source_prefix.as_deref(),
+        &revision_files,
     )?;
     let label = label()?;
     let adapter_label = label.clone();

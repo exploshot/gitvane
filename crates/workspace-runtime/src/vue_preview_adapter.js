@@ -1,6 +1,7 @@
 function installVuePreviewAdapter(window, config) {
   const bridge = window.gitvanePreviewAdapter
-  if (!bridge || window.location.origin !== config.origin || typeof config.sourcePrefix !== 'string') return
+  if (!bridge || window.location.origin !== config.origin || typeof config.sourcePrefix !== 'string'
+    || !Array.isArray(config.revisionFiles)) return
   const ADAPTER_NAME = 'vue'
   const ADAPTER_VERSION = '1.0'
   const MIN_VUE_MINOR = 4
@@ -13,6 +14,7 @@ function installVuePreviewAdapter(window, config) {
   const GUEST_ROOT = '/scratch/'
   const FOCUS_EVENT = 'gitvane-preview-focus'
   const SOURCE_CAPABILITIES = ['sourceMapping', 'focus', 'multipleRoots']
+  const revisionFiles = new Set(config.revisionFiles)
   const roots = new Map()
   const mounted = new Map()
   const pendingEvents = new Map()
@@ -43,7 +45,7 @@ function installVuePreviewAdapter(window, config) {
     const relative = absolute ? file.slice(GUEST_ROOT.length) : file
     if (!validPath(relative) || relative.split('/').includes('node_modules')) return null
     const path = `${config.sourcePrefix}${relative}`
-    return validPath(path) ? path : null
+    return validPath(path) && revisionFiles.has(path) ? path : null
   }
 
   const sourceInstance = (instance, rootId) => {
@@ -88,7 +90,11 @@ function installVuePreviewAdapter(window, config) {
 
   const onComponent = (app, uid, instance) => {
     if (failed) return
-    if (sourcePath(instance?.type?.__file) === null) return
+    if (uid !== instance?.uid) return
+    if (sourcePath(instance?.type?.__file) === null) {
+      onRemoved(app, uid)
+      return
+    }
     const rootId = roots.get(app)
     if (rootId === undefined) {
       const pending = pendingEvents.get(app) ?? new Map()
@@ -102,7 +108,6 @@ function installVuePreviewAdapter(window, config) {
       pendingEvents.set(app, pending)
       return
     }
-    if (uid !== instance?.uid) return
     const record = sourceInstance(instance, rootId)
     if (record === null) return
     if (!available) {

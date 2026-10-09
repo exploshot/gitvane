@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -86,19 +86,22 @@ fn source_identity(root: &Path, source: &PreviewSourceLocation) -> Result<Source
     })
 }
 
-fn validate_instance(
-    root: &Path,
+fn validate_instance_shape(
     capabilities: &[PreviewAdapterCapability],
     instance: &PreviewRenderedInstance,
-) -> Result<SourceIdentity> {
+) -> Result<()> {
     if !valid_id(&instance.instance_id)
         || instance.root_id.as_deref().is_some_and(|id| {
             !capabilities.contains(&PreviewAdapterCapability::MultipleRoots) || !valid_id(id)
         })
+        || validate_preview_path(&instance.source.path).is_err()
+        || instance.source.path == "."
+        || instance.source.line == 0
+        || instance.source.column == 0
     {
         return Err(invalid());
     }
-    source_identity(root, &instance.source)
+    Ok(())
 }
 
 fn validate_routes(
@@ -138,6 +141,7 @@ struct SnapshotRoot {
 pub struct PreviewAdapterState {
     root: PathBuf,
     expected_root: Option<SnapshotRoot>,
+    revision_sources: Option<BTreeSet<String>>,
     snapshot: PreviewAdapterSnapshot,
     instances: BTreeMap<String, (PreviewRenderedInstance, SourceIdentity)>,
     route_sources: Vec<(PreviewSourceLocation, SourceIdentity)>,
@@ -150,6 +154,7 @@ impl PreviewAdapterState {
         Self {
             root: PathBuf::new(),
             expected_root: None,
+            revision_sources: None,
             snapshot: empty_snapshot(PreviewAdapterStatus::Unavailable),
             instances: BTreeMap::new(),
             route_sources: Vec::new(),
@@ -159,6 +164,14 @@ impl PreviewAdapterState {
     }
 
     pub fn new(root: PathBuf) -> Self {
+        Self::with_revision_sources(root, None)
+    }
+
+    pub fn for_revision(root: PathBuf, sources: Vec<String>) -> Self {
+        Self::with_revision_sources(root, Some(sources.into_iter().collect()))
+    }
+
+    fn with_revision_sources(root: PathBuf, revision_sources: Option<BTreeSet<String>>) -> Self {
         let expected_root = root.canonicalize().ok().and_then(|path| {
             let metadata = path.metadata().ok()?;
             metadata.is_dir().then_some(SnapshotRoot {
@@ -175,6 +188,7 @@ impl PreviewAdapterState {
         Self {
             root,
             expected_root,
+            revision_sources,
             snapshot: empty_snapshot(status),
             instances: BTreeMap::new(),
             route_sources: Vec::new(),
@@ -286,15 +300,18 @@ impl PreviewAdapterState {
             return Err(invalid());
         }
         let root = self.expected_root.as_ref().ok_or_else(invalid)?;
-        let tracked = self.instances.contains_key(&instance.instance_id);
-        let identity = match validate_instance(&root.path, &self.snapshot.capabilities, &instance) {
-            Ok(identity) => identity,
-            Err(Error::PreviewSourceUnavailable {
-                reason: PreviewSourceUnavailableReason::NotFound,
-                ..
-            }) if !tracked => return Ok(()),
-            Err(error) => return Err(error),
-        };
+        validate_instance_shape(&self.snapshot.capabilities, &instance)?;
+        if self
+            .revision_sources
+            .as_ref()
+            .is_some_and(|sources| !sources.contains(&instance.source.path))
+        {
+            self.instances.remove(&instance.instance_id);
+            self.snapshot.instances =
+                self.instances.values().map(|(instance, _)| instance.clone()).collect();
+            return Ok(());
+        }
+        let identity = source_identity(&root.path, &instance.source)?;
         let mounted = self.instances.contains_key(&instance.instance_id);
         if mounted != reuse || !mounted && self.instances.len() >= MAX_PREVIEW_ADAPTER_INSTANCES {
             return Err(invalid());

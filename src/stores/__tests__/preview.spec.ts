@@ -44,7 +44,7 @@ beforeEach(() => {
   api.getPreviewConfiguration.mockResolvedValue({ kind: 'settings', value: settings })
   api.getPreviewSession.mockResolvedValue({ kind: 'unavailable', value: 'session' })
   api.startPreview.mockResolvedValue({ kind: 'session', value: session(1) })
-  api.stopPreview.mockResolvedValue({ kind: 'session', value: { ...session(1), phase: 'stopped' } })
+  api.stopPreview.mockResolvedValue({ kind: 'session', value: { ...session(1), phase: 'stopped', guestRunning: false } })
 })
 
 describe('preview store', () => {
@@ -122,10 +122,62 @@ describe('preview store', () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
     const pending = store.start(TAB, REPOSITORY)
-    await store.stop(TAB)
+    expect(await store.stop(TAB)).toBe(false)
     started.resolve({ kind: 'session', value: session(1) })
     await pending
     expect(api.stopPreview).toHaveBeenCalledWith(identity, 1)
     expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  })
+
+  it('confirms a stopped guest before allowing approval changes', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    store.records[TAB]!.session = session(1)
+    expect(await store.stop(TAB)).toBe(true)
+    expect(api.stopPreview).toHaveBeenCalledWith(identity, 1)
+    expect(store.records[TAB]?.session?.phase).toBe('stopped')
+  })
+
+  it('rejects a stop that leaves the guest running', async () => {
+    api.stopPreview.mockResolvedValueOnce({ kind: 'session', value: {
+      ...session(1), phase: 'failed', guestRunning: true, snapshotResidue: true,
+    } })
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    store.records[TAB]!.session = session(1)
+    expect(await store.stop(TAB)).toBe(false)
+    expect(store.records[TAB]?.session?.guestRunning).toBe(true)
+  })
+
+  it('rejects a nonterminal stop result', async () => {
+    api.stopPreview.mockResolvedValueOnce({ kind: 'session', value: {
+      ...session(1), phase: 'stopping', guestRunning: false,
+    } })
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    store.records[TAB]!.session = session(1)
+    expect(await store.stop(TAB)).toBe(false)
+    expect(store.records[TAB]?.session?.phase).toBe('stopping')
+  })
+
+  it('requires an explicit guest stop confirmation', async () => {
+    api.stopPreview.mockResolvedValueOnce({ kind: 'session', value: {
+      ...session(1), phase: 'stopped', guestRunning: null,
+    } })
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    store.records[TAB]!.session = session(1)
+    expect(await store.stop(TAB)).toBe(false)
+    expect(store.records[TAB]?.session?.phase).toBe('stopped')
+  })
+
+  it('preserves a typed unavailable stop result', async () => {
+    api.stopPreview.mockResolvedValueOnce({ kind: 'unavailable', value: 'workspace' })
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    store.records[TAB]!.session = session(1)
+    expect(await store.stop(TAB)).toBe(false)
+    expect(store.records[TAB]?.session).toBeNull()
+    expect(store.records[TAB]?.unavailable).toBe('workspace')
   })
 })

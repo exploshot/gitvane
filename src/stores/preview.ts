@@ -137,25 +137,31 @@ export const usePreviewStore = defineStore('preview', () => {
     }
   }
 
-  async function stop(tabId: string): Promise<void> {
+  async function stop(tabId: string): Promise<boolean> {
     const state = records.value[tabId]
-    if (state === undefined) return
-    if (state.starting) { state.cancelRequested = true; return }
+    if (state === undefined) return false
+    if (state.starting) { state.cancelRequested = true; return false }
     const identity = state.identity
     const generation = state.session?.generation
-    if (identity === null || generation === undefined || state.stopping) return
+    if (identity === null || generation === undefined || state.stopping) return false
     state.stopping = true
     try {
       const outcome = await stopPreview(identity, generation)
-      if (!current(tabId, state) || state.identity !== identity || state.session?.generation !== generation) return
+      if (!current(tabId, state) || state.identity !== identity || state.session?.generation !== generation) return false
       if (outcome.kind === 'session' && identityMatches(outcome.value.identity, identity)
-        && outcome.value.generation === generation) state.session = outcome.value
-      else { state.session = null; state.unavailable = 'session' }
+        && outcome.value.generation === generation) {
+        state.session = outcome.value
+        return outcome.value.phase === 'stopped' && outcome.value.guestRunning === false
+      }
+      state.session = null
+      state.unavailable = outcome.kind === 'unavailable' ? outcome.value : 'session'
+      return false
     } catch {
       if (current(tabId, state) && state.session?.generation === generation) {
         state.session = null
         state.unavailable = 'session'
       }
+      return false
     } finally {
       if (current(tabId, state)) state.stopping = false
     }

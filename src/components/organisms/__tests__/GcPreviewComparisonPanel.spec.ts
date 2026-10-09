@@ -36,8 +36,12 @@ enableAutoUnmount(afterEach)
 beforeEach(() => {
   vi.resetAllMocks()
   store.records = reactive({})
-  store.stop.mockResolvedValue(undefined)
-  store.open.mockResolvedValue(undefined)
+  store.stop.mockResolvedValue(true)
+  store.open.mockImplementation(async (id: string) => {
+    const before = store.records[id] as Record<string, unknown>
+    const after = store.records[headId] as { settings: unknown }
+    store.records[id] = { ...before, settings: after.settings, unavailable: 'session', error: null }
+  })
   api.savePreviewProposal.mockResolvedValue(undefined)
   api.authorizePreviewConfiguration.mockResolvedValue(undefined)
   api.revokePreviewAuthorization.mockResolvedValue(undefined)
@@ -186,10 +190,153 @@ describe('GcPreviewComparisonPanel', () => {
       [{ scope: { kind: 'repository' }, proposal }], { branchName: null, worktreeIdentity: null })
     expect(api.revokePreviewAuthorization).toHaveBeenCalledWith(identity)
     expect(api.authorizePreviewConfiguration).not.toHaveBeenCalled()
-    expect(api.savePreviewProposal.mock.invocationCallOrder[0]).toBeLessThan(
-      api.revokePreviewAuthorization.mock.invocationCallOrder[0] ?? 0)
+    expect(api.savePreviewProposal).toHaveBeenCalledTimes(1)
+    expect(api.revokePreviewAuthorization).toHaveBeenCalledTimes(1)
+    expect(api.savePreviewProposal.mock.invocationCallOrder[0]!).toBeLessThan(
+      api.revokePreviewAuthorization.mock.invocationCallOrder[0]!)
     expect(store.open).toHaveBeenCalledWith(baseId, props.repositoryPath, props.pullRequestId, BASE, true)
     expect(wrapper.get('[data-ui="preview.configuration-source"]').text()).toContain(HEAD)
+  })
+
+  it('stops a running Before session before revoking its approval', async () => {
+    const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
+      pullRequestId: props.pullRequestId, revision: BASE }
+    const proposal = { image: 'sha256:same', toolchain: 'same', requirements: [] }
+    const localAuthorization = { proposalSha256: 'digest', secretRefs: [], allowedRequirements: [] }
+    store.records[baseId] = { identity, settings: { proposal, localAuthorization },
+      session: { phase: 'running' }, starting: false }
+    store.records[headId] = { settings: { proposal, localAuthorization: null } }
+    store.stop.mockImplementationOnce(async (id: string) => {
+      const before = store.records[id] as Record<string, unknown>
+      store.records[id] = { ...before, session: { phase: 'stopped' } }
+      return true
+    })
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    await wrapper.get('[data-ui="preview.copy-configuration"]').trigger('click')
+    await wrapper.get('[data-ui="preview.confirm-overwrite"]').trigger('click')
+    await flushPromises()
+    expect(store.stop).toHaveBeenCalledTimes(1)
+    expect(store.stop).toHaveBeenCalledWith(baseId)
+    expect(api.savePreviewProposal).toHaveBeenCalledTimes(1)
+    expect(api.revokePreviewAuthorization).toHaveBeenCalledTimes(1)
+    expect(store.stop.mock.invocationCallOrder[0]!).toBeLessThan(
+      api.savePreviewProposal.mock.invocationCallOrder[0]!)
+    expect(store.stop.mock.invocationCallOrder[0]!).toBeLessThan(
+      api.revokePreviewAuthorization.mock.invocationCallOrder[0]!)
+    expect(store.open).toHaveBeenCalledWith(baseId, props.repositoryPath, props.pullRequestId, BASE, true)
+    expect(store.records[baseId]).toMatchObject({ session: { phase: 'stopped' } })
+    expect(wrapper.get('[data-ui="preview.configuration-source"]').text()).toContain(HEAD)
+  })
+
+  it('keeps approval when a running Before session cannot be stopped', async () => {
+    const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
+      pullRequestId: props.pullRequestId, revision: BASE }
+    const proposal = { image: 'sha256:same', toolchain: 'same', requirements: [] }
+    store.records[baseId] = { identity, settings: { proposal,
+      localAuthorization: { proposalSha256: 'digest', secretRefs: [], allowedRequirements: [] } },
+    session: { phase: 'running' }, starting: false }
+    store.records[headId] = { settings: { proposal, localAuthorization: null } }
+    store.stop.mockResolvedValueOnce(false)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    await wrapper.get('[data-ui="preview.copy-configuration"]').trigger('click')
+    await wrapper.get('[data-ui="preview.confirm-overwrite"]').trigger('click')
+    await flushPromises()
+    expect(store.stop).toHaveBeenCalledWith(baseId)
+    expect(api.savePreviewProposal).not.toHaveBeenCalled()
+    expect(api.revokePreviewAuthorization).not.toHaveBeenCalled()
+    expect(store.open).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-ui="preview.configuration-source"]').exists()).toBe(false)
+    expect(wrapper.get('[role="status"]').text()).toBe(PREVIEW_COPY.copyConfigurationFailed)
+  })
+
+  it.each([
+    { phase: 'stopping', guestRunning: false },
+    { phase: 'failed', guestRunning: true },
+  ])('keeps approval while Before is $phase and cannot be stopped', async ({ phase, guestRunning }) => {
+    const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
+      pullRequestId: props.pullRequestId, revision: BASE }
+    const proposal = { image: 'sha256:same', toolchain: 'same', requirements: [] }
+    store.records[baseId] = { identity, settings: { proposal,
+      localAuthorization: { proposalSha256: 'digest', secretRefs: [], allowedRequirements: [] } },
+    session: { phase, guestRunning }, starting: false }
+    store.records[headId] = { settings: { proposal, localAuthorization: null } }
+    store.stop.mockResolvedValueOnce(false)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    await wrapper.get('[data-ui="preview.copy-configuration"]').trigger('click')
+    await wrapper.get('[data-ui="preview.confirm-overwrite"]').trigger('click')
+    await flushPromises()
+    expect(store.stop).toHaveBeenCalledWith(baseId)
+    expect(api.savePreviewProposal).not.toHaveBeenCalled()
+    expect(api.revokePreviewAuthorization).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-ui="preview.configuration-source"]').exists()).toBe(false)
+  })
+
+  it('blocks a new Before start while stopping it for a copy', async () => {
+    const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
+      pullRequestId: props.pullRequestId, revision: BASE }
+    const proposal = { image: 'sha256:same', toolchain: 'same', requirements: [] }
+    store.records[baseId] = { identity, settings: { proposal,
+      localAuthorization: { proposalSha256: 'digest', secretRefs: [], allowedRequirements: [] } },
+    session: { phase: 'running' }, starting: false }
+    store.records[headId] = { settings: { proposal, localAuthorization: null } }
+    let finishStop!: (stopped: boolean) => void
+    store.stop.mockReturnValueOnce(new Promise<boolean>(resolve => { finishStop = resolve }))
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    await wrapper.get('[data-ui="preview.copy-configuration"]').trigger('click')
+    await wrapper.get('[data-ui="preview.confirm-overwrite"]').trigger('click')
+    expect(wrapper.findAllComponents(GcPreviewPanel)).toHaveLength(2)
+    expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.props('startAllowed')).toBe(false)
+    expect(api.savePreviewProposal).not.toHaveBeenCalled()
+    finishStop(false)
+    await flushPromises()
+    expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.props('startAllowed')).toBe(true)
+  })
+
+  it('does not report a copy when Before becomes unavailable during reload', async () => {
+    const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
+      pullRequestId: props.pullRequestId, revision: BASE }
+    const proposal = { image: 'sha256:same', toolchain: 'same', requirements: [] }
+    store.records[baseId] = { identity, settings: { proposal,
+      localAuthorization: { proposalSha256: 'digest', secretRefs: [], allowedRequirements: [] } } }
+    store.records[headId] = { settings: { proposal, localAuthorization: null } }
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    await wrapper.get('[data-ui="preview.copy-configuration"]').trigger('click')
+    await wrapper.get('[data-ui="preview.confirm-overwrite"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.configuration-source"]').text()).toContain(HEAD)
+    const replacement = { image: 'sha256:replacement', toolchain: 'replacement', requirements: [] }
+    store.records[headId] = { settings: { proposal: replacement, localAuthorization: null } }
+    await flushPromises()
+    store.open.mockImplementationOnce(async (id: string) => {
+      store.records[id] = { identity: null, settings: null, session: null, unavailable: 'repository', error: null }
+    })
+    await wrapper.get('[data-ui="preview.copy-configuration"]').trigger('click')
+    await wrapper.get('[data-ui="preview.confirm-overwrite"]').trigger('click')
+    await flushPromises()
+    expect(api.revokePreviewAuthorization).toHaveBeenCalledWith(identity)
+    expect(store.records[baseId]).toMatchObject({ unavailable: 'repository', settings: null })
+    expect(wrapper.find('[data-ui="preview.configuration-source"]').exists()).toBe(false)
+    expect(wrapper.get('[role="status"]').text()).toBe(PREVIEW_COPY.copyConfigurationFailed)
+  })
+
+  it('does not report a copy when Before reloads an outdated configuration', async () => {
+    const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
+      pullRequestId: props.pullRequestId, revision: BASE }
+    const oldProposal = { image: 'sha256:old', toolchain: 'old', requirements: [] }
+    const proposal = { image: 'sha256:new', toolchain: 'new', requirements: [] }
+    store.records[baseId] = { identity, settings: { proposal: oldProposal, localAuthorization: null } }
+    store.records[headId] = { settings: { proposal, localAuthorization: null } }
+    store.open.mockImplementationOnce(async (id: string) => {
+      store.records[id] = { identity, settings: { proposal: oldProposal, localAuthorization: null },
+        session: null, unavailable: 'session', error: null }
+    })
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    await wrapper.get('[data-ui="preview.copy-configuration"]').trigger('click')
+    await wrapper.get('[data-ui="preview.confirm-overwrite"]').trigger('click')
+    await flushPromises()
+    expect(store.open).toHaveBeenCalledWith(baseId, props.repositoryPath, props.pullRequestId, BASE, true)
+    expect(wrapper.find('[data-ui="preview.configuration-source"]').exists()).toBe(false)
+    expect(wrapper.get('[role="status"]').text()).toBe(PREVIEW_COPY.copyConfigurationFailed)
   })
 
   it('shows matching configuration with different local approval', () => {

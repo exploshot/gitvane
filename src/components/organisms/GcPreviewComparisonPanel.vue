@@ -54,11 +54,14 @@ const maxActive = availableMemory !== undefined
 const onDemand = maxActive === PREVIEW_COMPARISON_ON_DEMAND_SESSIONS
 
 function active(state: typeof baseState.value): boolean {
-  return state?.starting === true || state?.session?.phase === 'running' || state?.session?.phase === 'ready'
+  return state?.starting === true || state?.stopping === true || state?.session?.guestRunning === true
+    || state?.session?.phase === 'running' || state?.session?.phase === 'ready'
+    || state?.session?.phase === 'stopping'
 }
 
 function canStart(side: 'base' | 'head'): boolean {
   if (stale.value || closing.value) return false
+  if (side === 'base' && copying.value) return false
   if (!onDemand) return true
   return !active(side === 'base' ? headState.value : baseState.value)
 }
@@ -120,15 +123,36 @@ async function copyConfiguration(): Promise<void> {
     || stale.value || copying.value || copySettingsMatch.value) return
   confirmingOverwrite.value = false
   copying.value = true
+  copiedFrom.value = null
   configurationError.value = null
   const layers: PreviewProposalLayer[] = [{ scope: { kind: 'repository' }, proposal: source.proposal }]
   const context: ResolutionContext = { branchName: null, worktreeIdentity: null }
   try {
+    if (active(baseState.value)) {
+      const stopped = await store.stop(baseId.value)
+      if (!stopped || active(baseState.value)) {
+        configurationError.value = copy.copyConfigurationFailed
+        return
+      }
+    }
     await savePreviewProposal(identity, layers, context)
     if (source.localAuthorization === null) await revokePreviewAuthorization(identity)
     else await authorizePreviewConfiguration(identity, source.localAuthorization)
     await store.open(baseId.value, pair.value.repositoryPath, pair.value.pullRequestId,
-      pair.value.baseRevision ?? '', true)
+      identity.revision, true)
+    const refreshed = baseState.value
+    if (refreshed === null || refreshed.identity === null || refreshed.settings === null
+      || refreshed.error !== null
+      || (refreshed.unavailable !== null && refreshed.unavailable !== 'session')
+      || refreshed.identity.repositoryIdentity !== identity.repositoryIdentity
+      || refreshed.identity.providerRepositoryId !== identity.providerRepositoryId
+      || refreshed.identity.pullRequestId !== identity.pullRequestId
+      || refreshed.identity.revision !== identity.revision
+      || JSON.stringify(refreshed.settings.proposal) !== JSON.stringify(source.proposal)
+      || JSON.stringify(refreshed.settings.localAuthorization) !== JSON.stringify(source.localAuthorization)) {
+      configurationError.value = copy.copyConfigurationFailed
+      return
+    }
     copiedFrom.value = pair.value.headRevision
   } catch {
     configurationError.value = copy.copyConfigurationFailed

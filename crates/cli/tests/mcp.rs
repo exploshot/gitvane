@@ -33,7 +33,38 @@ const LATE_PREVIEW_TARGET: &str = "refs/heads/zz-late-target";
 const PREVIEW_TARGET_LIMIT: usize = 1024;
 const HOST_FAILURE_CODE: &str = "runtime_host_unavailable";
 const COLLIDING_PATH: &str = "git-raw-path:747261636b65642e747874";
+const OWNERS_GITHUB_REMOTE: &str = "https://github.com/team/project.git";
+const OWNERS_REMOTE_NAME: &str = "origin";
+const RENAME_REQUEST_ID: i32 = 1684;
+const RENAME_ISSUE_NUMBER: u64 = 7;
+const INVALID_PARAMS_CODE: i64 = -32602;
 
+#[test]
+fn mcp_advertises_and_runs_repository_owner_coverage() {
+    let fixture = common::repository();
+    fixture.repo.remote(OWNERS_REMOTE_NAME, OWNERS_GITHUB_REMOTE).expect("GitHub remote");
+    let mut server = Server::start_with_data_dir(&fixture.path, fixture.temp.path());
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1703, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("MCP tools");
+    assert!(!tools.is_empty());
+    let owners = tools.iter().filter(|tool| tool["name"] == "insights.owners").collect::<Vec<_>>();
+    assert_eq!(owners.len(), 1);
+    let result = call_tool(&mut server, 1704, "insights.owners", json!({"since": 0}));
+    assert_eq!(result["result"]["structuredContent"]["result"]["state"], "available");
+    assert_eq!(result["result"]["structuredContent"]["command"], "insights.owners");
+}
+
+#[test]
+fn mcp_repository_owner_coverage_reports_unknown_without_a_remote() {
+    let fixture = common::repository();
+    let mut server = Server::start_with_data_dir(&fixture.path, fixture.temp.path());
+    let result = call_tool(&mut server, 1705, "insights.owners", json!({"since": 0}));
+    assert_eq!(result["result"]["structuredContent"]["result"]["state"], "unavailable");
+    assert_eq!(
+        result["result"]["structuredContent"]["result"]["reason"],
+        "ownership syntax unknown"
+    );
+}
 #[test]
 fn mcp_advertises_revert_abort_on_conflict() {
     let fixture = common::repository();
@@ -1969,6 +2000,34 @@ fn mcp_provider_reads_refuse_token_env_and_expose_only_saved_credentials() {
 }
 
 #[test]
+fn mcp_provider_reads_do_not_accept_a_project_id_outside_the_admitted_repository() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut server = Server::start_remote(temp.path(), "admitted-repository");
+    let listed =
+        server.send(&json!({"jsonrpc": "2.0", "id": RENAME_REQUEST_ID, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    let mut checked = 0;
+    for (name, mut arguments) in [
+        ("account.provider.map", json!({"connection_id": "account", "full_path": "team/repo"})),
+        ("issue.provider.list", json!({"connection_id": "account", "repository": "team/repo"})),
+        (
+            "issue.provider.show",
+            json!({"connection_id": "account", "repository": "team/repo", "number": RENAME_ISSUE_NUMBER}),
+        ),
+    ] {
+        let matches = tools.iter().filter(|tool| tool["name"] == name).collect::<Vec<_>>();
+        assert_eq!(matches.len(), 1, "{name}");
+        assert!(matches[0]["inputSchema"]["properties"]["remote_id"].is_null(), "{name}");
+        arguments["remote_id"] = json!("42");
+        let refused = call_tool(&mut server, RENAME_REQUEST_ID, name, arguments);
+        assert_eq!(refused["error"]["code"], INVALID_PARAMS_CODE, "{refused}");
+        checked += 1;
+    }
+    assert!(checked > 0);
+}
+
+#[test]
 fn mcp_asset_reply_refuses_oversize_without_truncating_base64() {
     let small_base64 = "AQID";
     let small = Output::new(
@@ -2513,7 +2572,7 @@ fn positional_array_limits_include_separator_and_other_options() {
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 97, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
-    let log_options = ["limit", "cursor", "graph", "author", "since", "until", "oneline"];
+    let log_options = ["limit", "cursor", "graph", "author", "since", "until", "oneline", "follow"];
     let log = Cli::command().find_subcommand("log").unwrap().clone();
     let actual_options: BTreeSet<_> = log
         .get_arguments()

@@ -16,6 +16,78 @@ const TICK_NANOS: u64 = 7;
 const SHA256_HEX_BYTES: usize = 64;
 const SECRET: &str = "private-token";
 const HOST_PATH: &str = "/private/agent/checkout";
+const IO_BYTES: usize = 1024 * 1024;
+const NANOS_PER_SECOND: u64 = 1_000_000_000;
+
+#[test]
+fn guest_io_sample_records_both_throughputs_and_guest_monotonic_times() {
+    let sample = harness::guest_io_sample(harness::GuestIoTimes {
+        write_start_ns: 10,
+        write_end_ns: 20,
+        read_start_ns: 30,
+        read_end_ns: 50,
+        bytes: IO_BYTES,
+    })
+    .expect("complete guest sample");
+    assert_eq!(sample.write_start_ns, 10);
+    assert_eq!(sample.write_end_ns, 20);
+    assert_eq!(sample.read_start_ns, 30);
+    assert_eq!(sample.read_end_ns, 50);
+    assert_eq!(sample.bytes, IO_BYTES);
+    assert_eq!(sample.write_bytes_per_second, IO_BYTES as u64 * NANOS_PER_SECOND / 10);
+    assert_eq!(sample.read_bytes_per_second, IO_BYTES as u64 * NANOS_PER_SECOND / 20);
+}
+
+#[test]
+fn guest_io_sample_rejects_incomplete_or_reversed_phase() {
+    let cases = [
+        harness::GuestIoTimes {
+            write_start_ns: 1,
+            write_end_ns: 1,
+            read_start_ns: 2,
+            read_end_ns: 3,
+            bytes: IO_BYTES,
+        },
+        harness::GuestIoTimes {
+            write_start_ns: 1,
+            write_end_ns: 2,
+            read_start_ns: 1,
+            read_end_ns: 3,
+            bytes: IO_BYTES,
+        },
+        harness::GuestIoTimes {
+            write_start_ns: 1,
+            write_end_ns: 2,
+            read_start_ns: 2,
+            read_end_ns: 2,
+            bytes: IO_BYTES,
+        },
+        harness::GuestIoTimes {
+            write_start_ns: 1,
+            write_end_ns: 2,
+            read_start_ns: 2,
+            read_end_ns: 3,
+            bytes: IO_BYTES - 1,
+        },
+    ];
+    let valid = harness::guest_io_sample(harness::GuestIoTimes {
+        write_start_ns: 1,
+        write_end_ns: 2,
+        read_start_ns: 2,
+        read_end_ns: 3,
+        bytes: IO_BYTES,
+    })
+    .expect("measured phases");
+    let measured_phases = [valid.write_bytes_per_second, valid.read_bytes_per_second]
+        .into_iter()
+        .filter(|throughput| *throughput > 0)
+        .count();
+    assert!(measured_phases >= 2);
+    assert!(cases.len() > measured_phases);
+    for case in cases {
+        assert!(matches!(harness::guest_io_sample(case), Err(MeasurementError::Invalid(_))));
+    }
+}
 
 struct FakeClock {
     start: Instant,
@@ -90,6 +162,16 @@ impl SessionCycle for FakeSessionServices {
                 teardown_ns: nanos(stopped, teardown),
                 first_output_bytes: 1,
                 first_output_bytes_per_second: 1,
+                guest_true_exit_code: 0,
+                virtiofs: harness::GuestIoSample {
+                    write_start_ns: 1,
+                    write_end_ns: 2,
+                    read_start_ns: 2,
+                    read_end_ns: 3,
+                    bytes: IO_BYTES,
+                    write_bytes_per_second: IO_BYTES as u64 * NANOS_PER_SECOND,
+                    read_bytes_per_second: IO_BYTES as u64 * NANOS_PER_SECOND,
+                },
             })
         })
     }
@@ -242,6 +324,8 @@ async fn resource_snapshots_and_first_output_sample_are_recorded() {
     assert!(record.cycles.len() > 0);
     assert_eq!(record.cycles[0].first_output_bytes, 1);
     assert_eq!(record.cycles[0].first_output_bytes_per_second, 1);
+    assert_eq!(record.cycles[0].guest_true_exit_code, 0);
+    assert_eq!(record.cycles[0].virtiofs.bytes, IO_BYTES);
     assert!(record.resources.len() > 0);
     assert_eq!(record.resources[0].before, before);
     assert!(record.resources[0].during.is_some());
@@ -416,6 +500,8 @@ async fn serialized_record_contains_digests_without_secret_or_host_path() {
     assert!(!record.cycles.is_empty());
     let json = serde_json::to_string(&record).expect("serialize");
     assert!(json.contains(&"a".repeat(SHA256_HEX_BYTES)));
+    assert!(json.contains("\"virtiofs\""));
+    assert!(json.contains("\"guest_true_exit_code\""));
     assert!(!json.contains(SECRET));
     assert!(!json.contains(HOST_PATH));
     assert!(!json.contains("/"));
@@ -451,6 +537,8 @@ fn measurement_error_reports_payloads() {
     assert!(session.to_string().contains("KVM unavailable"));
     let invalid = MeasurementError::Invalid("invalid fixture");
     assert!(invalid.to_string().contains("invalid fixture"));
+    let guest_exit = MeasurementError::GuestExit { command: "/bin/true", code: 7 };
+    assert!(guest_exit.to_string().contains("/bin/true exited with code 7"));
     let residue = MeasurementError::Residue(vec![TeardownResidue {
         kind: ResidueKind::Mount,
         identifier: HOST_PATH.to_owned(),

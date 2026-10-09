@@ -672,6 +672,7 @@ watch(mode, (next) => {
           </GcProviderReview>
           <GcReviewAnalysisPanel
             v-if="showAnalysis && mode === 'files'"
+            :repository-path="record?.linkedRepositoryPath"
             :analysis="analysis.active.analysis"
             :manifest="analysis.active.manifest"
             :page-errors="analysis.active.pageErrors"

@@ -19,17 +19,36 @@ const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const EXECUTABLE_LOCATION_FAILED: &str = "locate executable for packaged resources";
 const ISOLATION_UNAVAILABLE: &str = "agent run isolation unavailable";
 #[cfg(target_os = "macos")]
-const HOME_ENV: &str = "HOME";
-#[cfg(target_os = "linux")]
-const APPDIR_ENV: &str = "APPDIR";
-#[cfg(target_os = "macos")]
 const MACOS_EXECUTABLE_DIRECTORY: &str = "MacOS";
 #[cfg(target_os = "macos")]
 const MACOS_RESOURCE_DIRECTORY: &str = "Resources";
-#[cfg(target_os = "macos")]
-const MACOS_APP_RESOURCE_DIRECTORY: &str = "Applications/GitVane.app/Contents/Resources";
 #[cfg(target_os = "linux")]
 const LINUX_RESOURCE_DIRECTORY: &str = "GitVane";
+#[cfg(target_os = "linux")]
+const LINUX_LIB_DIRECTORY: &str = "../lib";
+#[cfg(target_os = "linux")]
+pub const PACKAGED_LINUX_PROBE_ARGUMENT: &str = "--gitvane-packaged-linux-probe";
+
+#[cfg(target_os = "linux")]
+pub fn run_packaged_linux_probe(
+    executable: &Path,
+) -> Result<workspace_runtime::agent_run_microvm::LinuxProbeReport> {
+    let resource =
+        packaged_gui_resource_directory(executable)?.ok_or_else(|| Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::InvalidGuestDigest,
+        })?;
+    let data = tempfile::tempdir().map_err(|_| Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::UnsafeWorktree,
+    })?;
+    let bundle =
+        locate_installed_bundle(&resource, data.path())?.ok_or_else(|| Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::InvalidGuestDigest,
+        })?;
+    bundle.probe_linux_guest()
+}
 
 pub fn guest_image_installed(directory: &Path) -> Result<bool> {
     match std::fs::symlink_metadata(directory.join(GUEST_MANIFEST_PATH)) {
@@ -61,105 +80,61 @@ pub fn locate_installed_worker_backend(
         .transpose()
 }
 
-pub fn discover_packaged_resource_directory(
-    gui_resources: Option<&Path>,
-) -> Result<Option<PathBuf>> {
-    let override_directory = std::env::var_os(RESOURCE_DIRECTORY_ENV)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from);
-    let executable = if override_directory.is_some() {
-        PathBuf::new()
-    } else {
-        std::env::current_exe().map_err(|error| Error::Ipc {
-            detail: format!("{EXECUTABLE_LOCATION_FAILED}: {error}"),
-        })?
-    };
-    #[cfg(target_os = "linux")]
-    let appdir = std::env::var_os(APPDIR_ENV).map(PathBuf::from);
-    #[cfg(not(target_os = "linux"))]
-    let appdir: Option<PathBuf> = None;
-    #[cfg(target_os = "macos")]
-    let home = std::env::var_os(HOME_ENV).map(PathBuf::from);
-    #[cfg(not(target_os = "macos"))]
-    let home: Option<PathBuf> = None;
-    packaged_cli_resource_directory(
-        &executable,
-        override_directory.as_deref(),
-        appdir.as_deref(),
-        home.as_deref(),
-        gui_resources,
-    )
+pub fn discover_packaged_resource_directory() -> Result<Option<PathBuf>> {
+    let executable = std::env::current_exe()
+        .map_err(|error| Error::Ipc { detail: format!("{EXECUTABLE_LOCATION_FAILED}: {error}") })?;
+    packaged_cli_resource_directory(&executable)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn first_installed(candidates: impl IntoIterator<Item = PathBuf>) -> Result<Option<PathBuf>> {
-    for directory in candidates {
-        if guest_image_installed(&directory)? {
-            return Ok(Some(directory));
-        }
+pub fn discover_daemon_resource_directory() -> Result<Option<PathBuf>> {
+    match std::env::var_os(RESOURCE_DIRECTORY_ENV).filter(|value| !value.is_empty()) {
+        Some(directory) => Ok(Some(PathBuf::from(directory))),
+        None => discover_packaged_resource_directory(),
     }
-    Ok(None)
 }
 
-pub fn packaged_cli_resource_directory(
-    executable: &Path,
-    override_directory: Option<&Path>,
-    appdir: Option<&Path>,
-    home: Option<&Path>,
-    gui_resources: Option<&Path>,
-) -> Result<Option<PathBuf>> {
-    if let Some(directory) = override_directory {
-        return Ok(Some(directory.to_path_buf()));
-    }
-    let Some(executable_directory) = executable.parent() else {
+#[cfg(target_os = "linux")]
+pub fn discover_packaged_gui_resource_directory() -> Result<Option<PathBuf>> {
+    let executable = std::env::current_exe()
+        .map_err(|error| Error::Ipc { detail: format!("{EXECUTABLE_LOCATION_FAILED}: {error}") })?;
+    packaged_gui_resource_directory(&executable)
+}
+
+#[cfg(target_os = "linux")]
+pub fn packaged_gui_resource_directory(executable: &Path) -> Result<Option<PathBuf>> {
+    let Some(directory) = executable
+        .parent()
+        .filter(|directory| directory.is_absolute())
+        .map(|directory| directory.join(LINUX_LIB_DIRECTORY).join(LINUX_RESOURCE_DIRECTORY))
+    else {
         return Ok(None);
     };
+    if guest_image_installed(&directory)? { Ok(Some(directory)) } else { Ok(None) }
+}
+
+pub fn packaged_cli_resource_directory(executable: &Path) -> Result<Option<PathBuf>> {
     #[cfg(target_os = "macos")]
     {
-        let _ = appdir;
-        let adjacent = (executable_directory.file_name()
-            == Some(std::ffi::OsStr::new(MACOS_EXECUTABLE_DIRECTORY)))
-        .then(|| {
-            executable_directory.parent().map(|contents| contents.join(MACOS_RESOURCE_DIRECTORY))
-        })
-        .flatten();
-        let user_installation = home
-            .filter(|path| path.is_absolute())
-            .map(|path| path.join(MACOS_APP_RESOURCE_DIRECTORY));
-        let system_installation = Path::new("/").join(MACOS_APP_RESOURCE_DIRECTORY);
-        first_installed(
-            [
-                adjacent,
-                gui_resources.filter(|path| path.is_absolute()).map(Path::to_path_buf),
-                user_installation,
-                Some(system_installation),
-            ]
-            .into_iter()
-            .flatten(),
-        )
+        let adjacent = executable
+            .parent()
+            .filter(|directory| directory.is_absolute())
+            .filter(|directory| {
+                directory.file_name() == Some(std::ffi::OsStr::new(MACOS_EXECUTABLE_DIRECTORY))
+            })
+            .and_then(|directory| directory.parent())
+            .map(|contents| contents.join(MACOS_RESOURCE_DIRECTORY));
+        match adjacent {
+            Some(directory) if guest_image_installed(&directory)? => Ok(Some(directory)),
+            _ => Ok(None),
+        }
     }
     #[cfg(target_os = "linux")]
     {
-        let _ = home;
-        let adjacent = executable_directory.join("../lib").join(LINUX_RESOURCE_DIRECTORY);
-        let app_image = appdir
-            .filter(|root| root.is_absolute())
-            .map(|root| root.join("usr/lib").join(LINUX_RESOURCE_DIRECTORY));
-        let installed = Path::new("/usr/lib").join(LINUX_RESOURCE_DIRECTORY);
-        first_installed(
-            [
-                Some(adjacent),
-                app_image,
-                gui_resources.filter(|path| path.is_absolute()).map(Path::to_path_buf),
-                Some(installed),
-            ]
-            .into_iter()
-            .flatten(),
-        )
+        packaged_gui_resource_directory(executable)
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
-        let _ = (executable_directory, appdir, home, gui_resources);
+        let _ = executable;
         Ok(None)
     }
 }

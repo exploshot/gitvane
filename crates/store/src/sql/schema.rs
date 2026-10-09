@@ -632,6 +632,7 @@ diesel::table! {
         remote_repository_id -> Text,
         display_name -> Text,
         full_path -> Text,
+        superseded -> Bool,
     }
 }
 

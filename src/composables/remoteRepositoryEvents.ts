@@ -5,6 +5,12 @@ import {
 import type { RemoteRepositoryEvent } from '@/types/generated/bindings'
 
 export const REMOTE_EVENT_NAME = 'remote-repository-event'
+export type RemoteAvailabilityStatus = 'connected' | 'invalidated' | 'reconnecting' | 'disconnected'
+
+export function remoteInvalidationAllowed(status: RemoteAvailabilityStatus): boolean {
+  return status === 'connected' || status === 'invalidated'
+}
+
 export const REMOTE_REFRESH_COPY = {
   disconnected: 'Remote repository connection closed.',
   unavailable: 'Remote repository notifications unavailable.',

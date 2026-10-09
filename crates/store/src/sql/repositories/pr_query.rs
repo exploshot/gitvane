@@ -99,6 +99,7 @@ impl PrQueryRepository {
         let query_limit = PULL_REQUEST_LIST_LIMIT + 1;
         let mut query = pull_request_dsl::pull_request
             .inner_join(provider_repository_dsl::provider_repository)
+            .filter(super::provider_repository::active_provider_repository())
             .filter(predicate)
             .into_boxed();
 

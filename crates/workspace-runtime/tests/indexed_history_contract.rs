@@ -1,10 +1,152 @@
+use shared_types::provider::ProviderKind;
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, JsonRpcVersion, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
     ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
     RequestId, RpcMethod, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
 };
-use shared_types::{CommitNode, CommitRange, HistoryIndexStatus, Signature};
+use shared_types::repository_insights::{OwnershipGapDirectory, OwnershipGapFile, OwnershipGaps};
+use shared_types::{CommitNode, CommitRange, ContextTargetState, HistoryIndexStatus, Signature};
+use workspace_runtime::file_hotspots::{FileHotspot, FileHotspots};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
+
+const CURRENT_HOTSPOT_SINCE: i64 = 42;
+const MISMATCHED_HOTSPOT_SINCE: i64 = CURRENT_HOTSPOT_SINCE + 1;
+
+#[test]
+fn owner_gap_read_rejects_misleading_directories_and_duplicate_files() {
+    let request = ReadOperation::CurrentOwnershipGaps {
+        since: CURRENT_HOTSPOT_SINCE,
+        provider_kind: Some(ProviderKind::GitHub),
+    };
+    let file = OwnershipGapFile {
+        path: "src/hotspot.rs".to_owned(),
+        commit_count: 2,
+        insertions: 10,
+        deletions: 0,
+    };
+    let directory = OwnershipGapDirectory { path: "src/".to_owned(), uncovered_hotspot_files: 1 };
+    let valid = ReadResult::OwnershipGaps(OwnershipGaps::Available {
+        since: CURRENT_HOTSPOT_SINCE,
+        codeowners_path: Some("CODEOWNERS".to_owned()),
+        files: vec![file.clone()],
+        directories: vec![directory.clone()],
+    });
+    let ReadResult::OwnershipGaps(OwnershipGaps::Available { files, .. }) = &valid else {
+        panic!("owner gaps fixture unavailable");
+    };
+    assert!(!files.is_empty());
+    assert!(valid.validate_indexed_history(&request).is_ok());
+    let unknown_provider =
+        ReadOperation::CurrentOwnershipGaps { since: CURRENT_HOTSPOT_SINCE, provider_kind: None };
+    assert!(valid.validate_indexed_history(&unknown_provider).is_err());
+    let foreign_path = ReadResult::OwnershipGaps(OwnershipGaps::Available {
+        since: CURRENT_HOTSPOT_SINCE,
+        codeowners_path: Some(".gitlab/CODEOWNERS".to_owned()),
+        files: vec![file.clone()],
+        directories: vec![directory.clone()],
+    });
+    assert!(foreign_path.validate_indexed_history(&request).is_err());
+    let misleading = ReadResult::OwnershipGaps(OwnershipGaps::Available {
+        since: CURRENT_HOTSPOT_SINCE,
+        codeowners_path: Some("CODEOWNERS".to_owned()),
+        files: vec![file.clone()],
+        directories: vec![OwnershipGapDirectory { path: "other/".to_owned(), ..directory }],
+    });
+    assert!(misleading.validate_indexed_history(&request).is_err());
+    let duplicate = ReadResult::OwnershipGaps(OwnershipGaps::Available {
+        since: CURRENT_HOTSPOT_SINCE,
+        codeowners_path: None,
+        files: vec![file.clone(), file],
+        directories: vec![OwnershipGapDirectory {
+            path: "src/".to_owned(),
+            uncovered_hotspot_files: 2,
+        }],
+    });
+    assert!(duplicate.validate_indexed_history(&request).is_err());
+}
+
+#[test]
+fn hotspot_read_rejects_mismatched_window_and_duplicate_paths() {
+    let request = ReadOperation::FileHotspots { snapshot: "snapshot".to_owned(), since: 1 };
+    let file = FileHotspot {
+        path: "src/file.rs".to_owned(),
+        insertions: 10,
+        deletions: 0,
+        commit_count: 2,
+        last_touch: 2,
+        hotspot: true,
+    };
+    let files = vec![file.clone()];
+    assert!(files.len() >= 1);
+    let valid = ReadResult::FileHotspots(FileHotspots::Available { since: 1, files });
+    assert!(valid.validate_indexed_history(&request).is_ok());
+    let mismatch =
+        ReadResult::FileHotspots(FileHotspots::Available { since: 2, files: vec![file.clone()] });
+    assert!(mismatch.validate_indexed_history(&request).is_err());
+    let duplicates = ReadResult::FileHotspots(FileHotspots::Available {
+        since: 1,
+        files: vec![file.clone(), file],
+    });
+    assert!(duplicates.validate_indexed_history(&request).is_err());
+    let misleading = ReadResult::FileHotspots(FileHotspots::Available {
+        since: 1,
+        files: vec![FileHotspot {
+            path: "src/other.rs".to_owned(),
+            insertions: 10,
+            deletions: 0,
+            commit_count: 2,
+            last_touch: 2,
+            hotspot: false,
+        }],
+    });
+    assert!(misleading.validate_indexed_history(&request).is_err());
+    let control =
+        ReadResult::FileHotspots(FileHotspots::Unavailable { reason: "\u{1b}[31m".to_owned() });
+    assert!(control.validate_indexed_history(&request).is_err());
+    let states = [
+        (FileHotspots::IndexBuilding, "indexBuilding"),
+        (FileHotspots::SnapshotReplaced, "snapshotReplaced"),
+    ];
+    assert!(!states.is_empty());
+    for (state, wire_state) in states {
+        let json = serde_json::to_value(&state).expect("transient state serializes");
+        assert_eq!(json["state"], wire_state);
+        let transient = ReadResult::FileHotspots(state);
+        assert!(transient.validate_indexed_history(&request).is_ok());
+    }
+}
+
+#[test]
+fn current_hotspot_read_round_trips_and_validates_transient_states() {
+    let operation = ReadOperation::CurrentFileHotspots { since: CURRENT_HOTSPOT_SINCE };
+    let encoded = serde_json::to_value(&operation).expect("current hotspot request serializes");
+    assert_eq!(encoded["operation"], "currentFileHotspots");
+    assert_eq!(encoded["parameters"]["since"], CURRENT_HOTSPOT_SINCE);
+    let decoded: ReadOperation =
+        serde_json::from_value(encoded).expect("current hotspot request deserializes");
+    assert!(matches!(
+        &decoded,
+        ReadOperation::CurrentFileHotspots { since: CURRENT_HOTSPOT_SINCE }
+    ));
+    assert!(
+        ReadResult::FileHotspots(FileHotspots::SnapshotReplaced)
+            .validate_indexed_history(&decoded)
+            .is_ok()
+    );
+    assert!(
+        ReadResult::FileHotspots(FileHotspots::IndexBuilding)
+            .validate_indexed_history(&decoded)
+            .is_ok()
+    );
+    assert!(
+        ReadResult::FileHotspots(FileHotspots::Available {
+            since: MISMATCHED_HOTSPOT_SINCE,
+            files: Vec::new(),
+        })
+        .validate_indexed_history(&decoded)
+        .is_err()
+    );
+}
 use workspace_runtime::remote_codec::ProtocolBinding;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
@@ -117,6 +259,23 @@ fn commit_index_status_accepts_canonical_commit_seed() {
         retry_failed: false,
     };
     assert!(short.validate_indexed_history().is_err());
+}
+#[test]
+fn context_target_request_and_response_pass_remote_read_validation() {
+    let operation =
+        ReadOperation::ContextTarget { commit_oid: node(1).sha, branch_name: Some("main".into()) };
+    let result = ReadResult::ContextTarget(ContextTargetState {
+        rewrite_reachable: true,
+        interactive_rebase_range: false,
+        replay_blocked: false,
+        has_parent: false,
+        has_older_neighbor: false,
+        branch_merged: Some(true),
+        branch_checked_out: Some(false),
+    });
+    operation.validate_indexed_history().unwrap();
+    result.validate_indexed_history(&operation).unwrap();
+    assert!(result.validate_indexed_history(&ReadOperation::CommitIdentity {}).is_err());
 }
 #[test]
 fn four_index_operations_round_trip_with_real_populated_payloads_and_decimal_envelope_ids() {

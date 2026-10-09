@@ -6,23 +6,33 @@ use shared_errors::{Error, Result};
 use crate::sql::db_models::DbProviderRepository;
 use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::limits::PROVIDER_REPOSITORY_LIST_LIMIT;
-use crate::sql::records::{ProviderRepositoryListing, ProviderRepositoryRecord};
+use crate::sql::records::{
+    ProviderRepositoryHistoryRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
+};
 use crate::sql::tables::PROVIDER_REPOSITORY_TABLE;
 use crate::sql::types::RecordId;
 
 const UPSERT_OPERATION: &str = "provider_repository_upsert";
 const LIST_OPERATION: &str = "provider_repository_list";
 const FIND_OPERATION: &str = "provider_repository_find";
+const FIND_HISTORY_OPERATION: &str = "provider_repository_find_history";
 const FIND_BY_FULL_PATH_OPERATION: &str = "provider_repository_find_by_full_path";
 const FIND_BY_ACCOUNTS_AND_FULL_PATH_OPERATION: &str =
     "provider_repository_find_by_accounts_and_full_path";
+const SUPERSEDE_OPERATION: &str = "provider_repository_supersede";
 const RENAME_TARGET_NOT_FOUND: &str = "provider repository to rename is not recorded";
+const SUPERSEDE_TARGET_NOT_FOUND: &str = "provider repository to supersede is not active";
 const KEY_OWNED_ELSEWHERE: &str =
     "provider repository natural key is already recorded against another record";
 const FULL_PATH_OWNED_ELSEWHERE: &str =
     "provider repository full path is already recorded against another record";
 const PAGE_LIMIT_UNREPRESENTABLE: &str = "provider repository page limit is unrepresentable";
 const FULL_PATH_NOCASE_COMPARISON: &str = "provider_repository.full_path COLLATE NOCASE = ";
+const ACTIVE_PROVIDER_REPOSITORY_SQL: &str = "provider_repository.superseded = 0";
+
+pub(crate) fn active_provider_repository() -> diesel::expression::SqlLiteral<Bool> {
+    sql::<Bool>(ACTIVE_PROVIDER_REPOSITORY_SQL)
+}
 
 pub(crate) struct ProviderRepositoryRepository;
 
@@ -34,7 +44,21 @@ impl ProviderRepositoryRepository {
         use crate::sql::schema::provider_repository::dsl as provider_repository_dsl;
 
         record.validated()?;
+        let prior_superseded: Option<bool> = provider_repository_dsl::provider_repository
+            .find(&record.id)
+            .select(provider_repository_dsl::superseded)
+            .first(conn)
+            .optional()
+            .map_err(|error| {
+                map_backend_error(UPSERT_OPERATION, PROVIDER_REPOSITORY_TABLE, error)
+            })?;
+        if prior_superseded == Some(true) {
+            return Err(Error::ProviderRepositoryIdentityChanged {
+                full_path: record.full_path.clone(),
+            });
+        }
         let owner: Option<RecordId> = provider_repository_dsl::provider_repository
+            .filter(active_provider_repository())
             .filter(provider_repository_dsl::provider_account_id.eq(&record.provider_account_id))
             .filter(provider_repository_dsl::remote_repository_id.eq(&record.remote_repository_id))
             .select(provider_repository_dsl::id)
@@ -53,6 +77,7 @@ impl ProviderRepositoryRepository {
         }
 
         let full_path_owners: Vec<RecordId> = provider_repository_dsl::provider_repository
+            .filter(active_provider_repository())
             .filter(provider_repository_dsl::provider_account_id.eq(&record.provider_account_id))
             .filter(sql::<Bool>(FULL_PATH_NOCASE_COMPARISON).bind::<Text, _>(&record.full_path))
             .select(provider_repository_dsl::id)
@@ -115,6 +140,28 @@ impl ProviderRepositoryRepository {
         Ok(renamed)
     }
 
+    pub(crate) fn supersede(conn: &mut SqliteConnection, id: &RecordId) -> Result<()> {
+        use crate::sql::schema::provider_repository::dsl as provider_repository_dsl;
+
+        let updated = diesel::update(
+            provider_repository_dsl::provider_repository
+                .filter(provider_repository_dsl::id.eq(id))
+                .filter(active_provider_repository()),
+        )
+        .set(provider_repository_dsl::superseded.eq(true))
+        .execute(conn)
+        .map_err(|error| {
+            map_backend_error(SUPERSEDE_OPERATION, PROVIDER_REPOSITORY_TABLE, error)
+        })?;
+        if updated == 0 {
+            return Err(Error::RecordNotFound {
+                table: PROVIDER_REPOSITORY_TABLE,
+                detail: SUPERSEDE_TARGET_NOT_FOUND.to_owned(),
+            });
+        }
+        Ok(())
+    }
+
     pub(crate) fn list_for_account(
         conn: &mut SqliteConnection,
         provider_account_id: &RecordId,
@@ -124,6 +171,7 @@ impl ProviderRepositoryRepository {
         let page_rows = usize::try_from(PROVIDER_REPOSITORY_LIST_LIMIT)
             .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_owned() })?;
         let mut rows: Vec<DbProviderRepository> = provider_repository_dsl::provider_repository
+            .filter(active_provider_repository())
             .filter(provider_repository_dsl::provider_account_id.eq(provider_account_id))
             .select(DbProviderRepository::as_select())
             .order(provider_repository_dsl::display_name.asc())
@@ -148,6 +196,7 @@ impl ProviderRepositoryRepository {
         use crate::sql::schema::provider_repository::dsl as provider_repository_dsl;
 
         let mut rows: Vec<DbProviderRepository> = provider_repository_dsl::provider_repository
+            .filter(active_provider_repository())
             .filter(provider_repository_dsl::provider_account_id.eq(provider_account_id))
             .filter(sql::<Bool>(FULL_PATH_NOCASE_COMPARISON).bind::<Text, _>(full_path))
             .select(DbProviderRepository::as_select())
@@ -174,6 +223,7 @@ impl ProviderRepositoryRepository {
             return Ok(Vec::new());
         }
         let rows: Vec<DbProviderRepository> = provider_repository_dsl::provider_repository
+            .filter(active_provider_repository())
             .filter(provider_repository_dsl::provider_account_id.eq_any(provider_account_ids))
             .filter(sql::<Bool>(FULL_PATH_NOCASE_COMPARISON).bind::<Text, _>(full_path))
             .select(DbProviderRepository::as_select())
@@ -196,11 +246,32 @@ impl ProviderRepositoryRepository {
 
         let row: Option<DbProviderRepository> = provider_repository_dsl::provider_repository
             .find(id)
+            .filter(active_provider_repository())
             .select(DbProviderRepository::as_select())
             .first(conn)
             .optional()
             .map_err(|error| map_backend_error(FIND_OPERATION, PROVIDER_REPOSITORY_TABLE, error))?;
         Ok(row.map(DbProviderRepository::into_record))
+    }
+
+    pub(crate) fn find_history(
+        conn: &mut SqliteConnection,
+        id: &RecordId,
+    ) -> Result<Option<ProviderRepositoryHistoryRecord>> {
+        use crate::sql::schema::provider_repository::dsl as provider_repository_dsl;
+
+        let row: Option<DbProviderRepository> = provider_repository_dsl::provider_repository
+            .find(id)
+            .select(DbProviderRepository::as_select())
+            .first(conn)
+            .optional()
+            .map_err(|error| {
+                map_backend_error(FIND_HISTORY_OPERATION, PROVIDER_REPOSITORY_TABLE, error)
+            })?;
+        Ok(row.map(|row| ProviderRepositoryHistoryRecord {
+            superseded: row.superseded,
+            repository: row.into_record(),
+        }))
     }
 
     pub(crate) fn find_by_account_and_remote_repository_id(
@@ -212,6 +283,7 @@ impl ProviderRepositoryRepository {
 
         const FIND_BY_REMOTE_ID_OPERATION: &str = "provider_repository_find_by_remote_id";
         let row: Option<DbProviderRepository> = provider_repository_dsl::provider_repository
+            .filter(active_provider_repository())
             .filter(provider_repository_dsl::provider_account_id.eq(provider_account_id))
             .filter(provider_repository_dsl::remote_repository_id.eq(remote_repository_id))
             .select(DbProviderRepository::as_select())

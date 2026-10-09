@@ -164,7 +164,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('root/sbin/init', source)
         self.assertIn('ln -s /init root/sbin/init', source)
         self.assertIn('root/etc/inittab', source)
-        self.assertIn('root/bin/true', source)
+        self.assertIn('"path":"/bin/true","package":"busybox"', (ROOT / 'nix/guest-commands.json').read_text())
         self.assertIn('rootfs.img', source)
         self.assertIn('gzip -n -9 -c rootfs.img > rootfs.img.gz', source)
         self.assertNotIn('stagedBytes', source)
@@ -216,8 +216,8 @@ class GuestImageDefinitionTests(unittest.TestCase):
 
     def test_dagger_build_uses_native_engine_architecture(self):
         source = DAGGER.read_text()
-        self.assertIn("withExec(['uname', '-m'])", source)
-        self.assertIn('selectGuestArchitecture(requestedArch, engineMachine)', source)
+        self.assertNotIn("withExec(['uname', '-m'])", source)
+        self.assertIn('selectGuestArchitecture(requestedArch, await dag.defaultPlatform())', source)
         self.assertIn('nix build --no-link --print-out-paths', source)
         self.assertIn('nix build --rebuild --no-link', source)
         self.assertIn('guest-image-report-python = pkgs.python3;', FLAKE.read_text())

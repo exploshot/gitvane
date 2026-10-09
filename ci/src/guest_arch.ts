@@ -1,6 +1,6 @@
 export const GUEST_ARCHITECTURES = {
-  'x86_64-linux': 'x86_64',
-  'aarch64-linux': 'aarch64',
+  'x86_64-linux': 'linux/amd64',
+  'aarch64-linux': 'linux/arm64',
 } as const
 
 export type GuestArchitecture = keyof typeof GUEST_ARCHITECTURES
@@ -12,11 +12,11 @@ export class GuestArchitectureRefusal extends Error {
   }
 }
 
-export function selectGuestArchitecture(requested: string, engineMachine: string): GuestArchitecture {
+export function selectGuestArchitecture(requested: string, enginePlatform: string): GuestArchitecture {
   const host = Object.entries(GUEST_ARCHITECTURES)
-    .find(([, machine]) => machine === engineMachine)?.[0] as GuestArchitecture | undefined
+    .find(([, platform]) => platform === enginePlatform)?.[0] as GuestArchitecture | undefined
   if (host === undefined) {
-    throw new GuestArchitectureRefusal(`unsupported engine architecture: ${engineMachine}`)
+    throw new GuestArchitectureRefusal(`unsupported engine platform: ${enginePlatform}`)
   }
   if (requested !== '' && !(requested in GUEST_ARCHITECTURES)) {
     throw new GuestArchitectureRefusal(`unsupported guest architecture: ${requested}`)

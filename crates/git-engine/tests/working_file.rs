@@ -27,6 +27,31 @@ const MINIMUM_UNAVAILABLE_SUBJECTS: usize = 4;
 const MINIMUM_SCOPE_REPLAYS: usize = 4;
 const OTHER_BLOB_OID: &str = "0000000000000000000000000000000000000001";
 const LINKED_BRANCH: &str = "linked";
+const BENCH_FILE: &str = "bench-payload";
+const BENCH_BYTES: usize = 1024 * 1024;
+const BENCH_MODE: u32 = 0o644;
+
+#[test]
+fn inspect_working_file_reads_untracked_bytes_mode_and_mtime() {
+    let fixture = Fixture::new("inspect-benchmark-payload");
+    let path = fixture.repo_dir.join(BENCH_FILE);
+    let before = std::time::SystemTime::now();
+    std::fs::write(&path, vec![b'Z'; BENCH_BYTES]).expect("write payload");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(BENCH_MODE))
+        .expect("set payload mode");
+    let after = std::time::SystemTime::now();
+    let inspected =
+        git_engine::inspect_working_file(fixture.repo_path(), BENCH_FILE).expect("inspect payload");
+    assert_eq!(inspected.bytes.len(), BENCH_BYTES);
+    assert!(inspected.bytes.iter().all(|byte| *byte == b'Z'));
+    assert_eq!(inspected.mode, BENCH_MODE);
+    assert!(inspected.modified >= before);
+    assert!(inspected.modified <= after);
+    assert!(git_engine::inspect_working_file(fixture.repo_path(), "../outside").is_err());
+    std::os::unix::fs::symlink(&path, fixture.repo_dir.join("payload-link"))
+        .expect("create payload symlink");
+    assert!(git_engine::inspect_working_file(fixture.repo_path(), "payload-link").is_err());
+}
 
 struct Fixture {
     root: PathBuf,

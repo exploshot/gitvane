@@ -14,6 +14,8 @@ pub use commit_index::{
 
 mod account_registry;
 mod authorized_repository;
+mod branch_health_cache;
+pub use branch_health_cache::{get_branch_health_cache, put_branch_health_cache};
 mod cache_compaction;
 mod cache_retention;
 mod cache_roles;
@@ -27,6 +29,7 @@ mod error;
 mod error_tests;
 mod gitlab_review_lock;
 mod job_sequence_ledger;
+mod ownership_gaps;
 mod provider_profiles;
 mod provider_refresh_lock;
 mod pull_request_inbox_lock;
@@ -102,6 +105,7 @@ pub use commit_graph::{
 pub use commit_nodes::{
     get_cached_commit_nodes, get_repository_cached_commit_nodes, put_cached_commit_nodes,
 };
+pub use ownership_gaps::{get_ownership_gaps, put_ownership_gaps};
 pub use db::{StoreHandle, open_for_durable_migration, open_in_memory, open_or_create};
 pub use durable::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, get_app_settings,
@@ -123,6 +127,7 @@ pub use schema::{
     APP_SETTINGS_CURRENT_KEY, APP_SETTINGS_TABLE, AUTHORIZED_REPOSITORY_TABLE,
     CACHE_ENTRY_BYTES_TABLE, CACHE_IDENTITY_TABLE, CACHE_TOTAL_BYTES_TABLE,
     COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, META_TABLE, SCHEMA_VERSION,
+    OWNERSHIP_GAPS_CACHE_TABLE,
     SCHEMA_VERSION_KEY, STORE_FILE_NAME, WORKSPACE_SESSION_CURRENT_SLOT, WORKSPACE_SESSION_TABLE,
     WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key, durable_table_registry,
     worktree_view_state_key,
@@ -238,10 +243,10 @@ pub use sql::{
     PULL_REQUEST_REVIEWER_TABLE, PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE,
     PrInboxLastUsedFilterRecord, PresetSeedOutcome, ProviderAccountRecord,
     ProviderAccountRegistration, ProviderAccountTeamRefresh, ProviderHost,
-    ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestCacheCursor,
-    PullRequestCacheRegistration, PullRequestCacheSnapshot, PullRequestCacheTarget,
-    PullRequestCacheTargetCursor, PullRequestCacheTargets, PullRequestFacts,
-    PullRequestInboxBucket, PullRequestInboxListing, PullRequestInboxObservation,
+    ProviderRepositoryHistoryRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
+    PullRequestCacheCursor, PullRequestCacheRegistration, PullRequestCacheSnapshot,
+    PullRequestCacheTarget, PullRequestCacheTargetCursor, PullRequestCacheTargets,
+    PullRequestFacts, PullRequestInboxBucket, PullRequestInboxListing, PullRequestInboxObservation,
     PullRequestInboxPageOutcome, PullRequestInboxPollClaim, PullRequestInboxRow,
     PullRequestInboxState, PullRequestInboxStatus, PullRequestInboxSweep,
     PullRequestInboxSweepFinish, PullRequestInboxSweepOutcome, PullRequestObservation,
@@ -283,7 +288,7 @@ pub use sql::{
     find_provider_account_by_natural_key, find_provider_account_team_refresh,
     find_provider_accounts_by_host, find_provider_repositories_by_accounts_and_full_path,
     find_provider_repository, find_provider_repository_by_full_path,
-    find_provider_repository_by_remote_id, find_pull_request,
+    find_provider_repository_by_remote_id, find_provider_repository_history, find_pull_request,
     find_pull_request_by_provider_repository_and_number, find_pull_request_sync_state,
     find_repository, find_repository_by_canonical_git_dir,
     find_repository_provider_link_by_local_repository,
@@ -315,11 +320,11 @@ pub use sql::{
     save_review_analysis, save_review_draft, seed_default_presets, seed_default_presets_once,
     set_pr_inbox_last_used_filter, set_review_density, set_review_node_expanded,
     set_review_nodes_expanded, sidecar_path, snapshot_review_publication, sql_database_path,
-    transition_review_draft_state, unsupported_predicate, unsupported_predicate_error,
-    upsert_conditional_validator, upsert_local_pull_request_projection,
-    upsert_local_pull_request_projection_if_unchanged, upsert_provider_account,
-    upsert_pull_request, upsert_saved_pr_inbox_filter, upsert_saved_pr_view,
-    upsert_saved_pr_view_for_account, upsert_worktree, validate_body_field,
+    supersede_provider_repository_path, transition_review_draft_state, unsupported_predicate,
+    unsupported_predicate_error, upsert_conditional_validator,
+    upsert_local_pull_request_projection, upsert_local_pull_request_projection_if_unchanged,
+    upsert_provider_account, upsert_pull_request, upsert_saved_pr_inbox_filter,
+    upsert_saved_pr_view, upsert_saved_pr_view_for_account, upsert_worktree, validate_body_field,
     validate_local_check_definition, validate_supported, validate_text_field,
 };
 pub use sql::{

@@ -5,6 +5,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use gitvane_core::provider_service::ProviderService;
+use gitvane_core::repository_provider_links::resolve_ownership_provider_kind;
 use gitvane_core::repository_provider_links::{
     LocalRepositoryIdResolution, RemoteBranchReviewProviderTarget,
     check_start_pull_request_for_local, resolve_local_repository_id,
@@ -17,6 +18,7 @@ use gitvane_core::repository_provider_links::{
     checked_repository_link_discovery, discover_admitted_repository_link,
 };
 use shared_errors::{Error, PullRequestStartRejection};
+use shared_types::provider::ProviderKind;
 use shared_types::provider::ProviderRepository;
 use shared_types::{
     RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewRequest,
@@ -41,6 +43,169 @@ const REMOTE_NAME: &str = "origin";
 const FOREIGN_REMOTE_URL: &str = "https://github.com/foreign/checkout.git";
 #[cfg(unix)]
 const REPLACEMENT_WAIT: Duration = Duration::from_secs(5);
+const GITLAB_REMOTE_URL: &str = "https://gitlab.com/team/project.git";
+const GITLAB_ORIGIN: &str = "https://gitlab.com";
+const GITLAB_REPOSITORY_PATH: &str = "team/project";
+const GITLAB_REMOTE_ID: &str = "gitlab-project";
+const UNKNOWN_REMOTE_URL: &str = "https://code.example.test/team/project.git";
+const CUSTOM_GITLAB_REMOTE_URL: &str = "https://gitlab.corp.test/team/project.git";
+const CREDENTIAL_REFERENCE: &str =
+    "keychain:owner-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+#[tokio::test]
+async fn ownership_provider_kind_uses_resolved_cloud_remote_host() {
+    let directory = tempfile::tempdir().expect("temporary store directory");
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    let gitlab = [shared_types::RemoteEntry {
+        name: "origin".to_owned(),
+        sanitized_url: GITLAB_REMOTE_URL.to_owned(),
+    }];
+    assert_eq!(
+        resolve_ownership_provider_kind(&store, &gitlab).await.expect("GitLab kind resolved"),
+        Some(ProviderKind::GitLab)
+    );
+    let github = [shared_types::RemoteEntry {
+        name: "origin".to_owned(),
+        sanitized_url: REMOTE_URL.to_owned(),
+    }];
+    assert_eq!(
+        resolve_ownership_provider_kind(&store, &github).await.expect("GitHub kind resolved"),
+        Some(ProviderKind::GitHub)
+    );
+}
+
+#[tokio::test]
+async fn ownership_provider_kind_refuses_unknown_and_conflicting_remotes() {
+    let directory = tempfile::tempdir().expect("temporary store directory");
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    let unknown = shared_types::RemoteEntry {
+        name: "origin".to_owned(),
+        sanitized_url: UNKNOWN_REMOTE_URL.to_owned(),
+    };
+    assert_eq!(
+        resolve_ownership_provider_kind(&store, &[unknown]).await.expect("unknown kind resolved"),
+        None
+    );
+    let conflicting = [
+        shared_types::RemoteEntry {
+            name: "origin".to_owned(),
+            sanitized_url: GITLAB_REMOTE_URL.to_owned(),
+        },
+        shared_types::RemoteEntry {
+            name: "mirror".to_owned(),
+            sanitized_url: REMOTE_URL.to_owned(),
+        },
+    ];
+    assert_eq!(
+        resolve_ownership_provider_kind(&store, &conflicting)
+            .await
+            .expect("conflicting kinds resolved"),
+        None
+    );
+}
+
+#[tokio::test]
+async fn ownership_provider_kind_uses_connected_self_hosted_account() {
+    let directory = tempfile::tempdir().expect("temporary store directory");
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    store
+        .upsert_provider_account(store::ProviderAccountRecord {
+            id: RecordId::generate().expect("account id"),
+            provider_kind: store::StoredProviderKind::GitLab,
+            deployment: store::StoredDeployment::SelfHosted,
+            host: store::ProviderHost::parse("gitlab.corp.test").expect("provider host"),
+            origin: "https://gitlab.corp.test".to_owned(),
+            remote_account_id: "team".to_owned(),
+            credential_reference: store::CredentialReference::parse(CREDENTIAL_REFERENCE)
+                .expect("credential reference"),
+            login: None,
+        })
+        .await
+        .expect("account stored");
+    let remote = [shared_types::RemoteEntry {
+        name: "origin".to_owned(),
+        sanitized_url: CUSTOM_GITLAB_REMOTE_URL.to_owned(),
+    }];
+    assert_eq!(
+        resolve_ownership_provider_kind(&store, &remote).await.expect("account kind resolved"),
+        Some(ProviderKind::GitLab)
+    );
+    let conflicting = [
+        remote[0].clone(),
+        shared_types::RemoteEntry {
+            name: "mirror".to_owned(),
+            sanitized_url: REMOTE_URL.to_owned(),
+        },
+    ];
+    assert_eq!(
+        resolve_ownership_provider_kind(&store, &conflicting)
+            .await
+            .expect("mixed account and cloud remotes resolved"),
+        None
+    );
+}
+
+#[tokio::test]
+async fn ownership_provider_kind_refuses_cached_gitlab_with_unconnected_github_remote() {
+    let directory = tempfile::tempdir().expect("temporary store directory");
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    let account_id = RecordId::generate().expect("account id");
+    store
+        .upsert_provider_account(store::ProviderAccountRecord {
+            id: account_id.clone(),
+            provider_kind: store::StoredProviderKind::GitLab,
+            deployment: store::StoredDeployment::Cloud,
+            host: store::ProviderHost::parse("gitlab.com").expect("provider host"),
+            origin: GITLAB_ORIGIN.to_owned(),
+            remote_account_id: "team".to_owned(),
+            credential_reference: store::CredentialReference::parse(CREDENTIAL_REFERENCE)
+                .expect("credential reference"),
+            login: None,
+        })
+        .await
+        .expect("account stored");
+    store
+        .upsert_provider_repository(store::ProviderRepositoryRecord {
+            id: RecordId::generate().expect("provider repository id"),
+            provider_account_id: account_id,
+            remote_repository_id: GITLAB_REMOTE_ID.to_owned(),
+            display_name: "project".to_owned(),
+            full_path: GITLAB_REPOSITORY_PATH.to_owned(),
+        })
+        .await
+        .expect("provider repository stored");
+    let gitlab = shared_types::RemoteEntry {
+        name: "origin".to_owned(),
+        sanitized_url: GITLAB_REMOTE_URL.to_owned(),
+    };
+    assert_eq!(
+        resolve_ownership_provider_kind(&store, &[gitlab.clone()])
+            .await
+            .expect("cached GitLab kind resolved"),
+        Some(ProviderKind::GitLab)
+    );
+    let remotes = [
+        gitlab,
+        shared_types::RemoteEntry {
+            name: "mirror".to_owned(),
+            sanitized_url: REMOTE_URL.to_owned(),
+        },
+    ];
+    let link =
+        gitvane_core::repository_provider_links::resolve_remote_forward_link(&store, &remotes)
+            .await
+            .expect("cached link resolved");
+    assert!(matches!(
+        link.resolution,
+        shared_types::ForwardRepositoryLinkResolution::Resolved { .. }
+    ));
+    assert_eq!(
+        resolve_ownership_provider_kind(&store, &remotes)
+            .await
+            .expect("mixed cached and unconnected kinds resolved"),
+        None
+    );
+}
 
 #[cfg(unix)]
 #[test]

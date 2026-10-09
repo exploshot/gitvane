@@ -4,6 +4,7 @@ import { ref, watch } from 'vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import { resolveRepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
@@ -19,6 +20,11 @@ type PanelState =
   | { kind: 'resolved'; repository: ProviderRepository; staleRemoteUrl?: StaleRemoteUrl | null }
 
 const state = ref<PanelState>({ kind: 'loading' })
+function mappingFailure(reason: unknown): PanelState {
+  return classifyProviderRepositoryError(reason) === 'unavailable'
+    ? { kind: 'notLinked', reason: 'unavailable' }
+    : { kind: 'error', message: errorMessage(reason, COPY.errorHeading) }
+}
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => COPY.loading,
   failure: () => state.value.kind === 'error' ? state.value.message : null })
@@ -32,7 +38,7 @@ async function load(repoPath: string | null): Promise<void> {
   try {
     link = await resolveRepositoryProviderLink(repoPath)
   } catch (reason: unknown) {
-    if (owner === generation) state.value = { kind: 'error', message: errorMessage(reason, COPY.errorHeading) }
+    if (owner === generation) state.value = mappingFailure(reason)
     return
   }
   if (owner !== generation) return
@@ -41,11 +47,11 @@ async function load(repoPath: string | null): Promise<void> {
   try {
     result = await commands.mapLinkedProviderRepository(link.connectionId, link.repository.providerAccountId, link.repository.fullPath, link.linkedRemoteId ?? null)
   } catch (reason: unknown) {
-    if (owner === generation) state.value = { kind: 'error', message: errorMessage(reason, COPY.errorHeading) }
+    if (owner === generation) state.value = mappingFailure(reason)
     return
   }
   if (owner !== generation) return
-  state.value = result.status === 'error' ? { kind: 'error', message: result.error.message } : { kind: 'resolved', repository: result.data.repository, staleRemoteUrl: result.data.staleRemoteUrl }
+  state.value = result.status === 'error' ? mappingFailure(result.error) : { kind: 'resolved', repository: result.data.repository, staleRemoteUrl: result.data.staleRemoteUrl }
 }
 
 watch(() => props.repoPath, path => { void load(path) }, { immediate: true })

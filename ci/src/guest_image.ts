@@ -8,8 +8,7 @@ const CLOSURE_TOP_COUNT = 20
 const EXPECTED_GUEST_PACKAGES = 11
 
 export async function guestImage(source: Directory, requestedArch: string): Promise<Directory> {
-  const engineMachine = (await dag.container().from(NIX_IMAGE).withExec(['uname', '-m']).stdout()).trim()
-  const arch = selectGuestArchitecture(requestedArch, engineMachine)
+  const arch = selectGuestArchitecture(requestedArch, await dag.defaultPlatform())
   return dag.container()
     .from(NIX_IMAGE)
     .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: GUEST_SOURCE }))

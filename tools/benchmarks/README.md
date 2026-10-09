@@ -146,7 +146,17 @@ manifest digest. Run from the repository root. The runner writes
 with clean teardown. It refuses before starting a cycle when KVM or the macOS
 virtualization entitlement is unavailable. A guest that never emits stdout or
 stderr fails the run rather than receiving a fabricated first-output time. The
-manual fixture uses SQL session records and an inert gateway capability;
+runner then executes `/bin/true` through the guest task protocol and requires a
+zero exit event. A separate guest Python task writes, syncs and reads 1 MiB
+through `/worktree`; the host checks the bytes, mode and mtime through git-engine.
+Each cycle uses a private payload directory that the host removes after stop.
+The guest creates the payload exclusively and reads with `O_DIRECT`; Linux
+virtiofsd honors that flag through `--allow-direct-io`. A failed direct read
+rejects the sample.
+The record includes the guest monotonic write/read boundaries, byte count,
+and separate VirtioFS write/read bytes per second. A missing exit, incomplete
+sample, failed host check or timeout rejects the whole record. The manual
+fixture uses SQL session records and an inert gateway capability;
 its timings cover the real VM backend and guest transport, not provider egress.
 
 Each cycle starts a new session against the same immutable guest artifacts.

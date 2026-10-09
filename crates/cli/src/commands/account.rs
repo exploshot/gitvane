@@ -116,6 +116,8 @@ pub enum ProviderAccountCommand {
         connection_id: String,
         #[arg(long, value_parser = crate::parse_text, help = "Full provider repository path")]
         full_path: String,
+        #[arg(long, value_parser = crate::parse_text, help = "GitLab numeric project id for a renamed path")]
+        remote_id: Option<String>,
         #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the provider token")]
         token_env: Option<String>,
     },
@@ -352,7 +354,7 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
                 "Provider account disconnected\n".to_owned(),
             )
         }
-        ProviderAccountCommand::Map { connection_id, full_path, token_env } => {
+        ProviderAccountCommand::Map { connection_id, full_path, remote_id, token_env } => {
             let store = Arc::new(provider_store()?);
             let supplied = token_env
                 .map(|name| token(&name, &connection_id))
@@ -362,7 +364,9 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
             let session =
                 gitvane_core::provider_accounts::Session::open(store, &connection_id, supplied)
                     .await?;
-            provider_map_output(&session.map_linked(&full_path).await?)
+            provider_map_output(
+                &session.map_linked_with_remote_id(&full_path, remote_id.as_deref()).await?,
+            )
         }
     }
 }

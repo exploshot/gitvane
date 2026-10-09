@@ -11,25 +11,28 @@ use dispatch::{
     GitOperationKind, run_git_operation, run_repository_mutation, run_repository_operation,
     run_repository_read, run_repository_read_in_lane, run_repository_transport,
 };
+use shared_types::repository_insights::OwnershipGaps;
 use shared_types::{
     AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest,
     BranchRef, BranchRenameRequest, BranchUpstreamRequest, CheckoutOutcome, CheckoutRequest,
     CommitGraph, CommitIdentity, CommitOutcome, CommitRange, CommitRequest, ConflictResolution,
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, DestructiveOperation, DiffContextRequest,
     DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, FetchOutcome, FetchRequest,
-    GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit, HistoryIndexStatus, HunkSelection,
-    JobCancelRequest, JobId, JobProgress, MergeConflict, OperationConsequence, PatchApplyOutcome,
-    PatchApplyRequest, PullOutcome, PullRequest, PushOutcome, PushRefspecRequest, PushRequest,
-    RebaseAvailability, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
-    RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint, RepositoryStatus, ResetRequest,
-    RevertRequest, StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
-    StashSaveRequest, StoreIdentity, SubmoduleInspection, SubmoduleListing, SubtreeAddRequest,
-    SubtreeEntry, SubtreeListing, SubtreePullRequest, TagCreateOutcome, TagCreateRequest,
-    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession, Worktree,
-    WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
+    FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit,
+    HistoryIndexStatus, HunkSelection, JobCancelRequest, JobId, JobProgress, MergeConflict,
+    OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome, PullRequest,
+    PushOutcome, PushRefspecRequest, PushRequest, RebaseAvailability, RebaseExecution, RebasePause,
+    RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint,
+    RepositoryStatus, ResetRequest, RevertRequest, StashApplyRequest, StashDropRequest, StashEntry,
+    StashListing, StashPopRequest, StashSaveRequest, StoreIdentity, SubmoduleInspection,
+    SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest,
+    TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
+    WorkspaceSession, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
+    WorktreeState, WorktreeStateRead,
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
+use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 
 use crate::error::IpcError;
@@ -64,6 +67,7 @@ pub fn record_repository_scope(
 }
 
 const BLOCKING_IPC_TASK_FAILED: &str = "blocking IPC task failed";
+const OWNERSHIP_GAPS_UNAVAILABLE_PREFIX: &str = "ownership insights unavailable: ";
 
 pub async fn blocking_ipc<T: Send + 'static>(
     work: impl FnOnce() -> shared_errors::Result<T> + Send + 'static,
@@ -346,6 +350,58 @@ pub async fn get_diff_file(
     )
     .await?
     .into_diff_file()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_file_history(
+    repo_path: String,
+    path: String,
+    revision: Option<String>,
+    graph_cache: State<'_, Arc<crate::graph_cache::GraphCacheService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<Vec<FileHistoryEntry>, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::FileHistory { path, revision },
+        ReadServices {
+            graph_cache: Some(Arc::clone(graph_cache.inner())),
+            ..ReadServices::default()
+        },
+        None,
+    )
+    .await?
+    .into_file_history()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_file_blame(
+    repo_path: String,
+    path: String,
+    revision: Option<String>,
+    graph_cache: State<'_, Arc<crate::graph_cache::GraphCacheService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<FileBlame, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::FileBlame { path, revision },
+        ReadServices {
+            graph_cache: Some(Arc::clone(graph_cache.inner())),
+            ..ReadServices::default()
+        },
+        None,
+    )
+    .await?
+    .into_file_blame()
     .map_err(IpcError::from)
 }
 
@@ -1154,6 +1210,28 @@ pub async fn preview_destructive_operation(
     )
     .await?
     .into_preview_destructive_operation()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn inspect_context_target(
+    repo_path: String,
+    commit_oid: String,
+    branch_name: Option<String>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<shared_types::ContextTargetState, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::ContextTarget { commit_oid, branch_name },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_context_target()
     .map_err(IpcError::from)
 }
 
@@ -2248,6 +2326,117 @@ pub fn revoke_repository_scope(
 #[cfg(test)]
 #[path = "../../tests/unit/worktree_view_state.rs"]
 mod worktree_view_state_tests;
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_file_hotspots(
+    repo_path: String,
+    since: i64,
+    history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<FileHotspots, IpcError> {
+    if remote_routing::is_remote(&repo_path)? {
+        let target = route(&window, &remote, &windows);
+        return remote_routing::read(
+            target,
+            &repo_path,
+            ReadOperation::CurrentFileHotspots { since },
+        )
+        .await?
+        .into_file_hotspots()
+        .map_err(IpcError::from);
+    }
+    let query_path = repo_path.clone();
+    let service = Arc::clone(history.inner());
+    dispatch::run_history_query(query_path, GitOperationKind::HeavyRead, move |admission| {
+        service.runtime_service().current_file_hotspots(
+            &repo_path,
+            &admission.runtime_admission()?,
+            since,
+            &|| admission.checkpoint(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_ownership_gaps(
+    repo_path: String,
+    since: i64,
+    history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<OwnershipGaps, IpcError> {
+    let unavailable = |reason: &str| OwnershipGaps::Unavailable {
+        reason: format!("{OWNERSHIP_GAPS_UNAVAILABLE_PREFIX}{reason}"),
+    };
+    let is_remote = match remote_routing::is_remote(&repo_path) {
+        Ok(is_remote) => is_remote,
+        Err(error) => return Ok(unavailable(&error.to_string())),
+    };
+    let remotes = match run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path.clone(),
+        ReadOperation::ResolveRepositoryProviderLink {},
+        ReadServices::default(),
+        None,
+    )
+    .await
+    {
+        Ok(result) => match result.into_resolve_repository_provider_link() {
+            Ok(remotes) => remotes,
+            Err(error) => return Ok(unavailable(&error.to_string())),
+        },
+        Err(error) => return Ok(unavailable(&error.message)),
+    };
+    let provider_kind =
+        match gitvane_core::repository_provider_links::resolve_ownership_provider_kind(
+            sql_store.inner(),
+            &remotes,
+        )
+        .await
+        {
+            Ok(kind) => kind,
+            Err(error) => return Ok(unavailable(&error.to_string())),
+        };
+    if is_remote {
+        let target = route(&window, &remote, &windows);
+        return match remote_routing::read(
+            target,
+            &repo_path,
+            ReadOperation::CurrentOwnershipGaps { since, provider_kind },
+        )
+        .await
+        {
+            Ok(result) => match result.into_ownership_gaps() {
+                Ok(gaps) => Ok(gaps),
+                Err(error) => Ok(unavailable(&error.to_string())),
+            },
+            Err(error) => Ok(unavailable(&error.message)),
+        };
+    }
+    let query_path = repo_path.clone();
+    let service = Arc::clone(history.inner());
+    match dispatch::run_history_query(query_path, GitOperationKind::HeavyRead, move |admission| {
+        service.runtime_service().current_ownership_gaps(
+            &repo_path,
+            &admission.runtime_admission()?,
+            since,
+            provider_kind,
+            &|| admission.checkpoint(),
+        )
+    })
+    .await
+    {
+        Ok(gaps) => Ok(gaps),
+        Err(error) => Ok(unavailable(&error.message)),
+    }
+}
 
 #[tauri::command]
 #[specta::specta]

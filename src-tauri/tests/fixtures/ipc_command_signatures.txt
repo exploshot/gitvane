@@ -120,7 +120,7 @@ async mergeLocalPullRequest(request: MergeLocalPullRequestRequest) : Promise<Res
 async openLocalPullRequest(request: OpenLocalPullRequestRequest) : Promise<Result<LocalPullRequestOpenOutcome, IpcError>> {
 async listLocalPullRequests(request: ListLocalPullRequestsRequest) : Promise<Result<LocalPullRequestListOutcome, IpcError>> {
 async readLocalPullRequestDiff(request: ReadLocalPullRequestDiffRequest) : Promise<Result<ReadLocalPullRequestDiffOutcome, IpcError>> {
-async classifyBranchHygiene(repoPath: string, baseRef: string) : Promise<Result<BranchHygieneReport, IpcError>> {
+async classifyBranchHygiene(repoPath: string, baseRef: string, staleAfterDays: number) : Promise<Result<BranchHygieneReport, IpcError>> {
 async removeBranchAndWorktree(repoPath: string, baseRef: string, request: BranchRemovalRequest) : Promise<Result<BranchRemovalOutcome, IpcError>> {
 async undoBranchRemoval(repoPath: string, branchName: string) : Promise<Result<BranchRemovalUndo, IpcError>> {
 async replyLocalReviewThread(request: ReplyLocalReviewThreadRequest) : Promise<Result<LocalReviewThreadMutationOutcome, IpcError>> {
@@ -152,6 +152,8 @@ async getFeedbackKinds() : Promise<Result<FeedbackKind[], IpcError>> {
 async submitFeedback(draft: FeedbackDraft) : Promise<Result<FeedbackReceipt, IpcError>> {
 async getCommitGraph(repoPath: string, request: CommitGraphReadRequest) : Promise<Result<CommitGraph, IpcError>> {
 async getCommitIndexStatus(repoPath: string, seedFilter: GraphSeedFilter | null, retryFailed: boolean) : Promise<Result<HistoryIndexStatus, IpcError>> {
+async getFileHotspots(repoPath: string, since: number) : Promise<Result<FileHotspots, IpcError>> {
+async getOwnershipGaps(repoPath: string, since: number) : Promise<Result<OwnershipGaps, IpcError>> {
 async getCommitIndexProgress(repoPath: string, snapshot: string) : Promise<Result<HistoryIndexStatus, IpcError>> {
 async getCommitRange(repoPath: string, request: CommitRangeReadRequest) : Promise<Result<CommitRange, IpcError>> {
 async getCommitPosition(repoPath: string, snapshot: string, sha: string) : Promise<Result<number | null, IpcError>> {
@@ -169,6 +171,7 @@ async resetBranch(repoPath: string, request: ResetRequest) : Promise<Result<Comm
 async revertCommit(repoPath: string, request: RevertRequest) : Promise<Result<CommitOutcome, IpcError>> {
 async applyHistoryEdit(repoPath: string, edit: HistoryEdit) : Promise<Result<RebaseExecution, IpcError>> {
 async previewDestructiveOperation(repoPath: string, operation: DestructiveOperation) : Promise<Result<OperationConsequence, IpcError>> {
+async inspectContextTarget(repoPath: string, commitOid: string, branchName: string | null) : Promise<Result<ContextTargetState, IpcError>> {
 async createBranch(repoPath: string, request: BranchCreateRequest) : Promise<Result<null, IpcError>> {
 async deleteBranch(repoPath: string, request: BranchDeleteRequest) : Promise<Result<null, IpcError>> {
 async renameBranch(repoPath: string, request: BranchRenameRequest) : Promise<Result<null, IpcError>> {
@@ -205,6 +208,8 @@ async getWorktreeWipDiff(repoPath: string, targetRef: string) : Promise<Result<D
 async listDiffFiles(repoPath: string, target: DiffTarget) : Promise<Result<DiffFileSummary[], IpcError>> {
 async resolveMergeBase(repoPath: string, baseSha: string, headSha: string) : Promise<Result<string, IpcError>> {
 async getDiffFile(repoPath: string, target: DiffTarget, path: string) : Promise<Result<DiffFile, IpcError>> {
+async getFileHistory(repoPath: string, path: string, revision: string | null) : Promise<Result<FileHistoryEntry[], IpcError>> {
+async getFileBlame(repoPath: string, path: string, revision: string | null) : Promise<Result<FileBlame, IpcError>> {
 async getDiffFileStats(repoPath: string, target: DiffTarget, paths: string[]) : Promise<Result<DiffFileStats[], IpcError>> {
 async getDiffContext(repoPath: string, request: DiffContextRequest) : Promise<Result<DiffLine[], IpcError>> {
 async readWorkingFile(repoPath: string, path: string) : Promise<Result<WorkingFileRead, IpcError>> {

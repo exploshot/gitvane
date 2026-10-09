@@ -22,6 +22,7 @@ const CLI_REQUEST_MAGIC: &[u8; 4] = b"GVT2";
 const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CODEX_PROGRAM: &str = "/bin/codex";
 const ACKNOWLEDGEMENT: &[u8; 4] = b"ACK1";
+const CANCELLATION: &[u8; 8] = b"\0\0\0\x04CAN1";
 const HEADER_BYTES: usize = 20;
 const CLI_HEADER_BYTES: usize = HEADER_BYTES + 2;
 pub const MAX_PROCESS_CAP: u16 = 4096;
@@ -420,6 +421,14 @@ fn valid_environment_name(name: &[u8]) -> bool {
 
 pub fn write_request(stream: &mut impl Write, task: &GuestTask) -> Result<()> {
     stream.write_all(&encode_request(task)?).map_err(|_| invalid(MicroVmStage::Stream))
+}
+
+pub fn write_cancel(stream: &mut impl Write) -> Result<()> {
+    stream.write_all(CANCELLATION).map_err(|_| invalid(MicroVmStage::Stream))
+}
+
+pub fn is_timeout_frame(frame: &[u8]) -> bool {
+    frame == &[TIMEOUT_KIND]
 }
 
 pub fn read_event_frame(stream: &mut impl Read, deadline: Instant) -> Result<Vec<u8>> {

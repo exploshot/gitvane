@@ -2,6 +2,7 @@
   "bundle": {
     "externalBin": [
       "binaries/gitvane-structural-helper",
+      "binaries/gv",
       "binaries/cloud-hypervisor",
       "binaries/virtiofsd"
     ],

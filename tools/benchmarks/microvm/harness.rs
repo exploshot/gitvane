@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::fmt;
 #[cfg(target_os = "linux")]
 use std::fs::File;
@@ -19,7 +20,11 @@ use agents::microvm::session::{
     SessionServices, SessionSpec,
 };
 use agents::microvm::share::WorktreeShare;
-use serde::Serialize;
+use agents::{
+    GuestTask, MAX_WORKER_OUTPUT_UPDATES, WorkerProcessLaunch, WorkerProcessLimits,
+    WorkerProcessProfile,
+};
+use serde::{Deserialize, Serialize};
 use shared_errors::{
     Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, TeardownResidue,
 };
@@ -34,6 +39,19 @@ const P95: usize = 95;
 const P99: usize = 99;
 const MAX_HOST_FIELD_LENGTH: usize = 128;
 const FIRST_OUTPUT_DEADLINE: Duration = Duration::from_secs(30);
+const GUEST_TASK_DEADLINE: Duration = Duration::from_secs(30);
+const GUEST_IO_BYTES: usize = 1024 * 1024;
+const GUEST_IO_MODE: u32 = 0o644;
+const GUEST_IO_CONTENT_BYTE: u8 = b'Z';
+const GUEST_TRUE_PROGRAM: &str = "/bin/true";
+const GUEST_PYTHON_PROGRAM: &str = "/bin/python3";
+const GUEST_WORKTREE_PATH: &str = "/worktree";
+const GUEST_IO_DIRECTORY_PREFIX: &str = "ngg-microvm-bench-";
+const GUEST_IO_FILE: &str = "ngg-microvm-bench-payload";
+const GUEST_IO_SCRIPT: &str = include_str!("guest_io.py");
+const GUEST_PHASE_FAILED: &str = "guest command phase failed";
+const GUEST_IO_INVALID: &str = "guest VirtioFS sample is incomplete or invalid";
+const HOST_IO_INVALID: &str = "host worktree file differs from guest sample";
 const STOP_GRACE: Duration = Duration::from_secs(5);
 const OUTPUT_WAIT_FAILED: &str = "first output deadline or stream closed";
 const INVALID_CLOCK: &str = "measurement clock went backwards or overflowed";
@@ -61,6 +79,7 @@ const SIDECAR_SOCKET_FLAG: &str = "--socket-path";
 pub enum MeasurementError {
     Refused(MicroVmRefusal),
     Session(Error),
+    GuestExit { command: &'static str, code: i32 },
     Invalid(&'static str),
     Residue(Vec<TeardownResidue>),
 }
@@ -71,6 +90,9 @@ impl fmt::Display for MeasurementError {
             Self::Refused(reason) => write!(formatter, "microVM measurement refused: {reason}"),
             Self::Session(error) => {
                 write!(formatter, "microVM measurement session failed: {error}")
+            }
+            Self::GuestExit { command, code } => {
+                write!(formatter, "microVM guest command {command} exited with code {code}")
             }
             Self::Invalid(reason) => write!(formatter, "invalid microVM measurement: {reason}"),
             Self::Residue(items) => write!(formatter, "microVM teardown left residue: {items:?}"),
@@ -257,6 +279,76 @@ pub struct CycleTimings {
     pub teardown_ns: u64,
     pub first_output_bytes: usize,
     pub first_output_bytes_per_second: u64,
+    pub guest_true_exit_code: i32,
+    pub virtiofs: GuestIoSample,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct GuestIoSample {
+    pub write_start_ns: u64,
+    pub write_end_ns: u64,
+    pub read_start_ns: u64,
+    pub read_end_ns: u64,
+    pub bytes: usize,
+    pub write_bytes_per_second: u64,
+    pub read_bytes_per_second: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuestIoTimes {
+    pub write_start_ns: u64,
+    pub write_end_ns: u64,
+    pub read_start_ns: u64,
+    pub read_end_ns: u64,
+    pub bytes: usize,
+}
+
+pub fn guest_io_sample(times: GuestIoTimes) -> MeasurementResult<GuestIoSample> {
+    if times.bytes != GUEST_IO_BYTES
+        || times.write_start_ns >= times.write_end_ns
+        || times.write_end_ns > times.read_start_ns
+        || times.read_start_ns >= times.read_end_ns
+    {
+        return Err(MeasurementError::Invalid(GUEST_IO_INVALID));
+    }
+    let rate = |duration| {
+        u64::try_from(times.bytes)
+            .ok()
+            .and_then(|bytes| bytes.checked_mul(NANOS_PER_SECOND))
+            .and_then(|bytes| bytes.checked_div(duration))
+            .filter(|rate| *rate > 0)
+            .ok_or(MeasurementError::Invalid(GUEST_IO_INVALID))
+    };
+    Ok(GuestIoSample {
+        write_start_ns: times.write_start_ns,
+        write_end_ns: times.write_end_ns,
+        read_start_ns: times.read_start_ns,
+        read_end_ns: times.read_end_ns,
+        bytes: times.bytes,
+        write_bytes_per_second: rate(times.write_end_ns - times.write_start_ns)?,
+        read_bytes_per_second: rate(times.read_end_ns - times.read_start_ns)?,
+    })
+}
+
+fn guest_task(program: &str, arguments: &[&str]) -> MeasurementResult<GuestTask> {
+    let profile = WorkerProcessProfile::new(
+        PathBuf::from(program),
+        arguments.iter().map(|argument| OsString::from(*argument)).collect(),
+        Vec::new(),
+    )
+    .map_err(|_| MeasurementError::Invalid(GUEST_PHASE_FAILED))?;
+    GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(profile),
+        input: None,
+        limits: WorkerProcessLimits {
+            max_runtime: GUEST_TASK_DEADLINE,
+            termination_grace: STOP_GRACE,
+            drain_deadline: STOP_GRACE,
+            output_updates: MAX_WORKER_OUTPUT_UPDATES,
+        },
+    })
+    .map_err(|_| MeasurementError::Invalid(GUEST_PHASE_FAILED))
 }
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
@@ -704,74 +796,167 @@ impl SessionCycle for MicroVmCycle {
         Box::pin(async {
             let spec =
                 self.spec.take().ok_or(MeasurementError::Invalid("cycle already measured"))?;
-            let start = self.clock.now();
-            let (session, mut events) = MicroVmSession::start(spec, self.services.clone()).await?;
-            let observed = async {
-                loop {
-                    let event = tokio::time::timeout(FIRST_OUTPUT_DEADLINE, events.recv())
-                        .await
-                        .map_err(|_| MeasurementError::Invalid(OUTPUT_WAIT_FAILED))?
-                        .ok_or(MeasurementError::Invalid(OUTPUT_WAIT_FAILED))?;
-                    match event {
-                        SessionEvent::Stdout { bytes, .. } | SessionEvent::Stderr { bytes, .. } => {
-                            return Ok((self.clock.now(), bytes.as_slice().len()));
+            let worktree = spec.worktree_path().to_path_buf();
+            let payload_dir = tempfile::Builder::new()
+                .prefix(GUEST_IO_DIRECTORY_PREFIX)
+                .tempdir_in(&worktree)
+                .map_err(|_| MeasurementError::Invalid(HOST_IO_INVALID))?;
+            let directory = payload_dir
+                .path()
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or(MeasurementError::Invalid(HOST_IO_INVALID))?;
+            let guest_io_path = format!("{GUEST_WORKTREE_PATH}/{directory}/{GUEST_IO_FILE}");
+            let relative_io_path = format!("{directory}/{GUEST_IO_FILE}");
+            let outcome = async {
+                let start = self.clock.now();
+                let (session, mut events) =
+                    MicroVmSession::start(spec, self.services.clone()).await?;
+                let observed = async {
+                    loop {
+                        let event = tokio::time::timeout(FIRST_OUTPUT_DEADLINE, events.recv())
+                            .await
+                            .map_err(|_| MeasurementError::Invalid(OUTPUT_WAIT_FAILED))?
+                            .ok_or(MeasurementError::Invalid(OUTPUT_WAIT_FAILED))?;
+                        match event {
+                            SessionEvent::Stdout { bytes, .. }
+                            | SessionEvent::Stderr { bytes, .. } => {
+                                return Ok((self.clock.now(), bytes.as_slice().len()));
+                            }
+                            SessionEvent::Exited { .. } => {
+                                return Err(MeasurementError::Invalid(OUTPUT_WAIT_FAILED));
+                            }
+                            _ => {}
                         }
-                        SessionEvent::Exited { .. } => {
-                            return Err(MeasurementError::Invalid(OUTPUT_WAIT_FAILED));
-                        }
-                        _ => {}
                     }
                 }
+                .await;
+                let (first_output, first_output_bytes) = match observed {
+                    Ok(sample) => sample,
+                    Err(error) => {
+                        let report = session.stop(STOP_GRACE).await?;
+                        if !report.residue.is_empty()
+                            || !report.guest_stopped
+                            || !report.sidecars_reaped
+                            || !report.mounts_released
+                            || !report.overlay_removed
+                        {
+                            return Err(MeasurementError::Residue(report.residue));
+                        }
+                        return Err(error);
+                    }
+                };
+                let guest_phase = async {
+                    let true_result =
+                        session.run_guest_task(&guest_task(GUEST_TRUE_PROGRAM, &[])?).await?;
+                    if true_result.exit_code != 0 {
+                        return Err(MeasurementError::GuestExit {
+                            command: GUEST_TRUE_PROGRAM,
+                            code: true_result.exit_code,
+                        });
+                    }
+                    if !true_result.stdout.is_empty() || !true_result.stderr.is_empty() {
+                        return Err(MeasurementError::Invalid(GUEST_PHASE_FAILED));
+                    }
+                    let host_start = std::time::SystemTime::now();
+                    let byte_count = GUEST_IO_BYTES.to_string();
+                    let mode = format!("{GUEST_IO_MODE:o}");
+                    let content_byte = GUEST_IO_CONTENT_BYTE.to_string();
+                    let io_result = session
+                        .run_guest_task(&guest_task(
+                            GUEST_PYTHON_PROGRAM,
+                            &[
+                                "-c",
+                                GUEST_IO_SCRIPT,
+                                &guest_io_path,
+                                &byte_count,
+                                &mode,
+                                &content_byte,
+                            ],
+                        )?)
+                        .await?;
+                    let host_end = std::time::SystemTime::now();
+                    if io_result.exit_code != 0 {
+                        return Err(MeasurementError::GuestExit {
+                            command: GUEST_PYTHON_PROGRAM,
+                            code: io_result.exit_code,
+                        });
+                    }
+                    if !io_result.stderr.is_empty() {
+                        return Err(MeasurementError::Invalid(GUEST_PHASE_FAILED));
+                    }
+                    let times: GuestIoTimes = serde_json::from_slice(&io_result.stdout)
+                        .map_err(|_| MeasurementError::Invalid(GUEST_IO_INVALID))?;
+                    let sample = guest_io_sample(times)?;
+                    let root =
+                        worktree.to_str().ok_or(MeasurementError::Invalid(HOST_IO_INVALID))?;
+                    let inspection = git_engine::inspect_working_file(root, &relative_io_path)?;
+                    if inspection.bytes.len() != GUEST_IO_BYTES
+                        || inspection.bytes.iter().any(|byte| *byte != GUEST_IO_CONTENT_BYTE)
+                        || inspection.mode != GUEST_IO_MODE
+                        || inspection.modified < host_start
+                        || inspection.modified > host_end
+                    {
+                        return Err(MeasurementError::Invalid(HOST_IO_INVALID));
+                    }
+                    Ok((true_result.exit_code, sample))
+                }
+                .await;
+                let (guest_true_exit_code, virtiofs) = match guest_phase {
+                    Ok(sample) => sample,
+                    Err(error) => {
+                        let report = session.stop(STOP_GRACE).await?;
+                        if !report.residue.is_empty()
+                            || !report.guest_stopped
+                            || !report.sidecars_reaped
+                            || !report.mounts_released
+                            || !report.overlay_removed
+                        {
+                            return Err(MeasurementError::Residue(report.residue));
+                        }
+                        return Err(error);
+                    }
+                };
+                let stop_started = self.clock.now();
+                let report = session.stop(STOP_GRACE).await?;
+                let teardown_end = self.clock.now();
+                if !report.residue.is_empty()
+                    || !report.guest_stopped
+                    || !report.sidecars_reaped
+                    || !report.mounts_released
+                    || !report.overlay_removed
+                {
+                    return Err(MeasurementError::Residue(report.residue));
+                }
+                let marks =
+                    self.marks.lock().map_err(|_| MeasurementError::Invalid(MISSING_MILESTONE))?;
+                let preflight_end =
+                    marks.preflight_end.ok_or(MeasurementError::Invalid(MISSING_MILESTONE))?;
+                let handshake =
+                    marks.handshake.ok_or(MeasurementError::Invalid(MISSING_MILESTONE))?;
+                let backend_stopped =
+                    marks.backend_stopped.ok_or(MeasurementError::Invalid(MISSING_MILESTONE))?;
+                let first_output_ns = elapsed(handshake, first_output)?;
+                let first_output_bytes_per_second = u64::try_from(first_output_bytes)
+                    .map_err(|_| MeasurementError::Invalid(INVALID_CLOCK))?
+                    .checked_mul(NANOS_PER_SECOND)
+                    .and_then(|bytes| bytes.checked_div(first_output_ns))
+                    .ok_or(MeasurementError::Invalid(INVALID_CLOCK))?;
+                Ok(CycleTimings {
+                    preflight_ns: elapsed(start, preflight_end)?,
+                    boot_to_handshake_ns: elapsed(preflight_end, handshake)?,
+                    first_output_ns,
+                    stop_ns: elapsed(stop_started, backend_stopped)?,
+                    teardown_ns: elapsed(backend_stopped, teardown_end)?,
+                    first_output_bytes,
+                    first_output_bytes_per_second,
+                    guest_true_exit_code,
+                    virtiofs,
+                })
             }
             .await;
-            let (first_output, first_output_bytes) = match observed {
-                Ok(sample) => sample,
-                Err(error) => {
-                    let report = session.stop(STOP_GRACE).await?;
-                    if !report.residue.is_empty()
-                        || !report.guest_stopped
-                        || !report.sidecars_reaped
-                        || !report.mounts_released
-                        || !report.overlay_removed
-                    {
-                        return Err(MeasurementError::Residue(report.residue));
-                    }
-                    return Err(error);
-                }
-            };
-            let stop_started = self.clock.now();
-            let report = session.stop(STOP_GRACE).await?;
-            let teardown_end = self.clock.now();
-            if !report.residue.is_empty()
-                || !report.guest_stopped
-                || !report.sidecars_reaped
-                || !report.mounts_released
-                || !report.overlay_removed
-            {
-                return Err(MeasurementError::Residue(report.residue));
-            }
-            let marks =
-                self.marks.lock().map_err(|_| MeasurementError::Invalid(MISSING_MILESTONE))?;
-            let preflight_end =
-                marks.preflight_end.ok_or(MeasurementError::Invalid(MISSING_MILESTONE))?;
-            let handshake = marks.handshake.ok_or(MeasurementError::Invalid(MISSING_MILESTONE))?;
-            let backend_stopped =
-                marks.backend_stopped.ok_or(MeasurementError::Invalid(MISSING_MILESTONE))?;
-            let first_output_ns = elapsed(handshake, first_output)?;
-            let first_output_bytes_per_second = u64::try_from(first_output_bytes)
-                .map_err(|_| MeasurementError::Invalid(INVALID_CLOCK))?
-                .checked_mul(NANOS_PER_SECOND)
-                .and_then(|bytes| bytes.checked_div(first_output_ns))
-                .ok_or(MeasurementError::Invalid(INVALID_CLOCK))?;
-            Ok(CycleTimings {
-                preflight_ns: elapsed(start, preflight_end)?,
-                boot_to_handshake_ns: elapsed(preflight_end, handshake)?,
-                first_output_ns,
-                stop_ns: elapsed(stop_started, backend_stopped)?,
-                teardown_ns: elapsed(backend_stopped, teardown_end)?,
-                first_output_bytes,
-                first_output_bytes_per_second,
-            })
+            payload_dir.close().map_err(|_| MeasurementError::Invalid(HOST_IO_INVALID))?;
+            outcome
         })
     }
 }

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
-use shared_errors::{Error, Result};
+use shared_errors::{Error, HistoryIndexRetry, Result};
 use shared_types::{CommitIndexStatus, CommitRange, GraphSeedFilter, HistoryIndexStatus};
 
 const UNKNOWN_TOTAL: u64 = u64::MAX;
@@ -549,18 +549,21 @@ fn evict_for_capacity(
             *key != live && entry.worker.as_ref().is_some_and(|worker| !worker.is_finished())
         })
         .count();
-    if active >= MAX_INDEXERS {
-        return Err(invalid("history index workers are busy; retry shortly"));
-    }
-    if entries.len() >= MAX_ENTRIES && !entries.contains_key(live) {
-        let victim = entries
-            .iter()
-            .find(|(_, entry)| entry.worker.as_ref().is_none_or(JoinHandle::is_finished))
-            .map(|(key, _)| key.clone())
-            .ok_or_else(|| invalid("history index capacity is full; retry shortly"))?;
-        Ok(Some(victim))
+    let victim = if entries.len() >= MAX_ENTRIES && !entries.contains_key(live) {
+        Some(
+            entries
+                .iter()
+                .find(|(_, entry)| entry.worker.as_ref().is_none_or(JoinHandle::is_finished))
+                .map(|(key, _)| key.clone())
+                .ok_or(Error::HistoryIndexRetry { reason: HistoryIndexRetry::CapacityFull })?,
+        )
     } else {
-        Ok(None)
+        None
+    };
+    if active >= MAX_INDEXERS {
+        Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::WorkersBusy })
+    } else {
+        Ok(victim)
     }
 }
 
@@ -762,6 +765,250 @@ fn index_snapshot(
 }
 
 impl HistoryIndexService {
+    pub fn completed_commit_order(
+        &self,
+        admission: &HistoryAdmission,
+    ) -> Result<Option<Vec<String>>> {
+        self.validate(admission)?;
+        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
+        let Some(entry) = entries.values().find(|entry| {
+            entry.authority.owner == admission.owner
+                && entry.canonical_repo.as_path() == admission.repository_key()
+                && !entry.cancel.load(Ordering::Acquire)
+        }) else {
+            return Ok(None);
+        };
+        if entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.is_some() {
+            return Ok(None);
+        }
+        let Some(status) = store::get_commit_index_status(&self.db, &entry.store_key)? else {
+            return Ok(None);
+        };
+        if !status.is_complete || status.snapshot != entry.snapshot {
+            return Ok(None);
+        }
+        let mut commits = Vec::new();
+        let mut start = 0;
+        while start < status.indexed_count {
+            admission.checkpoint()?;
+            let page = store::get_commit_range(
+                &self.db,
+                &entry.store_key,
+                &entry.snapshot,
+                start,
+                BATCH_SIZE as u32,
+            )?;
+            if page.nodes.is_empty() {
+                return Err(invalid("completed history index has a missing page"));
+            }
+            start += page.nodes.len() as u64;
+            commits.extend(page.nodes.into_iter().map(|node| node.sha));
+        }
+        self.validate(admission)?;
+        Ok(Some(commits))
+    }
+
+    pub fn complete_nodes(
+        &self,
+        admission: &HistoryAdmission,
+        max_nodes: u64,
+    ) -> Result<Option<Vec<shared_types::CommitNode>>> {
+        self.validate(admission)?;
+        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
+        let entry = entries.values().find(|entry| {
+            entry.authority.owner == admission.owner
+                && entry.canonical_repo.as_path() == admission.repository_key()
+        });
+        let Some(entry) = entry else { return Ok(None) };
+        let status = store::get_commit_index_status(&self.db, &entry.store_key)?;
+        let Some(status) = status else { return Ok(None) };
+        if !status.is_complete
+            || status.snapshot != entry.snapshot
+            || status.indexed_count > max_nodes
+        {
+            return Ok(None);
+        }
+        let mut nodes = Vec::with_capacity(status.indexed_count as usize);
+        while (nodes.len() as u64) < status.indexed_count {
+            let range = store::get_commit_range(
+                &self.db,
+                &entry.store_key,
+                &entry.snapshot,
+                nodes.len() as u64,
+                store::COMMIT_INDEX_MAX_RANGE,
+            )?;
+            if range.nodes.is_empty() {
+                return Err(invalid("complete history index has a missing range"));
+            }
+            nodes.extend(range.nodes);
+        }
+        self.validate(admission)?;
+        Ok(Some(nodes))
+    }
+    fn hotspot_snapshot_replaced(
+        &self,
+        admission: &HistoryAdmission,
+        snapshot: &str,
+    ) -> Result<bool> {
+        admission.checkpoint()?;
+        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
+        let owned = |entry: &Entry| {
+            entry.authority.owner == admission.owner
+                && entry.canonical_repo == admission.repository_key()
+        };
+        if let Some(entry) =
+            entries.values().find(|entry| owned(entry) && entry.snapshot == snapshot)
+        {
+            return Ok(store::get_commit_index_status(&self.db, &entry.store_key)?
+                .is_some_and(|status| status.snapshot != snapshot));
+        }
+        Ok(entries.values().any(owned))
+    }
+
+    fn hotspot_snapshot_result<T>(
+        &self,
+        admission: &HistoryAdmission,
+        snapshot: &str,
+        result: Result<T>,
+    ) -> Result<Option<T>> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(error) => {
+                if self.hotspot_snapshot_replaced(admission, snapshot)? {
+                    Ok(None)
+                } else {
+                    Err(error)
+                }
+            }
+        }
+    }
+
+    pub fn file_hotspots(
+        &self,
+        admission: &HistoryAdmission,
+        snapshot: &str,
+        since: i64,
+        checkpoint: &dyn Fn() -> Result<()>,
+    ) -> Result<crate::file_hotspots::FileHotspots> {
+        use crate::file_hotspots::{FileHotspots, MAX_HOTSPOT_COMMITS, MAX_HOTSPOT_SOURCE_BYTES};
+
+        let Some(status) =
+            self.hotspot_snapshot_result(admission, snapshot, self.progress(admission, snapshot))?
+        else {
+            return Ok(FileHotspots::SnapshotReplaced);
+        };
+        if !status.is_complete {
+            return Ok(FileHotspots::IndexBuilding);
+        }
+        let mut nodes = Vec::new();
+        let mut source_total = 0usize;
+        let mut start = 0u64;
+        while start < status.indexed_count {
+            checkpoint()?;
+            let count =
+                (status.indexed_count - start).min(u64::from(store::COMMIT_INDEX_MAX_RANGE)) as u32;
+            let Some(page) = self.hotspot_snapshot_result(
+                admission,
+                snapshot,
+                self.range(admission, snapshot, start, count, None),
+            )?
+            else {
+                return Ok(FileHotspots::SnapshotReplaced);
+            };
+            if page.nodes.is_empty() {
+                return Ok(FileHotspots::Unavailable {
+                    reason: "indexed history has an incomplete page".to_owned(),
+                });
+            }
+            let page_len = page.nodes.len();
+            start = start
+                .checked_add(page_len as u64)
+                .ok_or_else(|| invalid("hotspot history position overflowed"))?;
+            for node in page.nodes.into_iter().filter(|node| node.committer.timestamp >= since) {
+                source_total =
+                    source_total.saturating_add(crate::file_hotspots::source_bytes(&node));
+                if source_total > MAX_HOTSPOT_SOURCE_BYTES {
+                    return Ok(FileHotspots::Unavailable {
+                        reason: "history exceeds the hotspot memory limit".to_owned(),
+                    });
+                }
+                nodes.push(node);
+            }
+            if nodes.len() > MAX_HOTSPOT_COMMITS {
+                return Ok(FileHotspots::Unavailable {
+                    reason: "history exceeds the hotspot analysis limit".to_owned(),
+                });
+            }
+        }
+        let Some(current) =
+            self.hotspot_snapshot_result(admission, snapshot, self.progress(admission, snapshot))?
+        else {
+            return Ok(FileHotspots::SnapshotReplaced);
+        };
+        if current.snapshot != status.snapshot || current.indexed_count != status.indexed_count {
+            return Ok(FileHotspots::SnapshotReplaced);
+        }
+        let path = admission
+            .repository_key()
+            .to_str()
+            .ok_or_else(|| invalid("hotspot repository path is not UTF-8"))?;
+        let result = crate::file_hotspots::from_indexed_commits(path, &nodes, since, checkpoint)?;
+        let Some(latest) =
+            self.hotspot_snapshot_result(admission, snapshot, self.progress(admission, snapshot))?
+        else {
+            return Ok(FileHotspots::SnapshotReplaced);
+        };
+        if latest.snapshot != status.snapshot || latest.indexed_count != status.indexed_count {
+            return Ok(FileHotspots::SnapshotReplaced);
+        }
+        Ok(result)
+    }
+
+    pub fn current_file_hotspots(
+        &self,
+        repo: &str,
+        admission: &HistoryAdmission,
+        since: i64,
+        checkpoint: &dyn Fn() -> Result<()>,
+    ) -> Result<crate::file_hotspots::FileHotspots> {
+        use crate::file_hotspots::FileHotspots;
+
+        match self.start_admitted_history(repo.to_owned(), None, admission.clone(), false) {
+            Ok(status) => self.file_hotspots(admission, &status.snapshot, since, checkpoint),
+            Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::PreviousStopping }) => {
+                Ok(FileHotspots::SnapshotReplaced)
+            }
+            Err(Error::HistoryIndexRetry {
+                reason: HistoryIndexRetry::WorkersBusy | HistoryIndexRetry::CapacityFull,
+            }) => Ok(FileHotspots::IndexBuilding),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn current_ownership_gaps(
+        &self,
+        repo: &str,
+        admission: &HistoryAdmission,
+        since: i64,
+        provider_kind: Option<shared_types::provider::ProviderKind>,
+        checkpoint: &dyn Fn() -> Result<()>,
+    ) -> Result<shared_types::repository_insights::OwnershipGaps> {
+        let hotspots = match self.current_file_hotspots(repo, admission, since, checkpoint) {
+            Ok(hotspots) => hotspots,
+            Err(
+                Error::RepositoryNotFound { .. }
+                | Error::RepositoryPathUnavailable { .. }
+                | Error::Repo { .. },
+            ) => {
+                return Ok(shared_types::repository_insights::OwnershipGaps::Unavailable {
+                    reason: crate::ownership_gaps::UNAVAILABLE_REPOSITORY.to_owned(),
+                });
+            }
+            Err(error) => return Err(error),
+        };
+        checkpoint()?;
+        crate::ownership_gaps::from_hotspots(&self.db, repo, provider_kind, hotspots)
+    }
     fn reserve_retiring_pin_workers<'a>(
         &self,
         entries: impl IntoIterator<Item = &'a Entry>,
@@ -1132,7 +1379,9 @@ impl HistoryIndexService {
             }
             entry.cancel.store(true, Ordering::Release);
             if !finished {
-                return Err(invalid("previous history index is stopping; retry shortly"));
+                return Err(Error::HistoryIndexRetry {
+                    reason: HistoryIndexRetry::PreviousStopping,
+                });
             }
         }
         Ok(None)

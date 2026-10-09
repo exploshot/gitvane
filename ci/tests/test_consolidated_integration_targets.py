@@ -12,19 +12,21 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 3),
-    'crates/git-engine': ('git-engine', 150),
-    'crates/store': ('store', 102),
+    'crates/git-engine': ('git-engine', 151),
+    'crates/store': ('store', 105),
     'src-tauri': ('ngg', 82),
     'crates/providers': ('providers', 50),
     'crates/shared-types': ('shared-types', 57),
-    'crates/workspace-runtime': ('workspace-runtime', 61),
-    'crates/cli': ('cli', 63),
+    'crates/workspace-runtime': ('workspace-runtime', 64),
+    'crates/cli': ('cli', 64),
 }
 MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
 MIN_PATH_MODULES = 500
+MIN_GITLAB_SCOPE_TESTS = 4
 ACCOUNT_POOL_TEST_COUNT = 23
+AGENTS_INTEGRATION_MODULE_FILES = 14
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')
@@ -36,6 +38,19 @@ REPIN_SPEC.loader.exec_module(repin)
 
 
 class ConsolidatedIntegrationTargets(unittest.TestCase):
+    def test_gitlab_token_scope_map_tests_are_in_the_pinned_core_target(self):
+        tests = ROOT / 'crates/gitvane-core/tests'
+        module_names = repin.source_tests(tests / 'gitlab_token_scope_map.rs')
+        self.assertGreaterEqual(len(module_names), MIN_GITLAB_SCOPE_TESTS)
+        pinned_names = repin.source_tests(tests / 'issue_tracker_origin.rs')
+        self.assertGreaterEqual(len(pinned_names), len(module_names))
+        included = {
+            name for name in pinned_names if name.startswith('gitlab_token_scope_map::')
+        }
+        expected = {f'gitlab_token_scope_map::{name}' for name in module_names}
+        self.assertEqual(included, expected)
+        self.assertEqual(len(pinned_names), population.CONSOLIDATED_TESTS['gitvane-core'][1])
+
     def test_stack_recovery_uses_the_pinned_cli_target(self):
         manifest = (ROOT / 'crates/cli/Cargo.toml').read_text()
         self.assertEqual(manifest.count('[[test]]'), 1)
@@ -129,6 +144,10 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
 
     def test_account_pool_acceptance_is_in_the_agents_lane(self):
         main = (ROOT / 'crates/agents/tests/agents/main.rs').read_text()
+        modules = re.findall(r'(?m)^mod ([a-z_][a-z_0-9]*);$', main)
+        self.assertGreater(len(modules), 0)
+        self.assertEqual(len(modules), AGENTS_INTEGRATION_MODULE_FILES)
+        self.assertIn('#[path = "live_linux.rs"]\nmod live_linux;', main)
         source = (ROOT / 'crates/agents/tests/account_pool.rs').read_text()
         names = re.findall(r'(?m)^#\[test\]\nfn (\w+)\(', source)
         self.assertGreaterEqual(len(names), MIN_ACCOUNT_POOL_TESTS)

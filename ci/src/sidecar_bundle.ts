@@ -6,8 +6,7 @@ const SIDECAR_SOURCE = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'nix/*
 const NIX_CONFIG = 'experimental-features = nix-command flakes\nsandbox = false\naccept-flake-config = true'
 
 export async function sidecarBundle(source: Directory, requestedArch: string): Promise<Directory> {
-  const engineMachine = (await dag.container().from(NIX_IMAGE).withExec(['uname', '-m']).stdout()).trim()
-  const arch = selectGuestArchitecture(requestedArch, engineMachine)
+  const arch = selectGuestArchitecture(requestedArch, await dag.defaultPlatform())
   return dag.container()
     .from(NIX_IMAGE)
     .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: SIDECAR_SOURCE }))

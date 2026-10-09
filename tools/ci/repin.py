@@ -24,6 +24,7 @@ TRIPLE_ENV = 3
 APPLE_OS = 'darwin'
 platform = dict(DEFAULT_PLATFORM)
 PIN_NAMES = ('CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'FEATURE_TESTS', 'EXPECTED_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
+REQUIRED_ADDITIONAL_TARGETS = (('gitvane-core', 'review_analysis'), ('review-analysis', 'ordering'))
 DOC_COUNT_PATTERNS = {
     'typed IPC commands': r'(?m)^\| `src-tauri/` \|[^|\n]*?\b(\d+) registered typed IPC commands\b',
     'Diesel migrations': r'(?m)^\| `store/` — Diesel/SQLite \|[^|\n]*?\b(\d+) Diesel migrations\b',
@@ -397,6 +398,40 @@ def assignment_value(source, name):
     return ast.literal_eval(matches[0])
 
 
+def add_missing_additional_targets(source):
+    existing = assignment_value(source, 'ADDITIONAL_TESTS')
+    identities = {(package, target) for package, target, _ in existing}
+    missing = [target for target in REQUIRED_ADDITIONAL_TARGETS if target not in identities]
+    if not missing:
+        return source
+    tree = ast.parse(source)
+    lines = source.splitlines(keepends=True)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+    additions = {
+        'ADDITIONAL_TESTS': ''.join(f"    {(*target, 0)!r},\n" for target in missing),
+        'EXPECTED_NAME_DIGESTS': ''.join(f"    {f'{package}/{target}'!r}: '',\n" for package, target in missing),
+    }
+    replacements = []
+    for node in tree.body:
+        if not isinstance(node, ast.Assign) or len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
+            continue
+        name = node.targets[0].id
+        if name not in additions:
+            continue
+        index = starts[node.value.end_lineno - 1] + node.value.end_col_offset - 1
+        closing = ')' if name == 'ADDITIONAL_TESTS' else '}'
+        if source[index] != closing:
+            raise ValueError(f'{name}: closing delimiter is missing')
+        replacements.append((index, additions[name]))
+    if len(replacements) != len(additions):
+        raise ValueError('additional target pin assignments are missing')
+    for index, addition in sorted(replacements, reverse=True):
+        source = source[:index] + addition + source[index:]
+    return source
+
+
 def ci_target_pins(source):
     modules = assignment_value(source, 'EXPECTED_MODULES')
     if not modules:
@@ -424,8 +459,9 @@ def docs_count(source, expression, label, count):
 
 
 def updated_files(lane):
+    source = add_missing_additional_targets(LANE_PATH.read_text())
+    lane.ADDITIONAL_TESTS = assignment_value(source, 'ADDITIONAL_TESTS')
     values = populate(lane)
-    source = LANE_PATH.read_text()
     for name, value in zip(PIN_NAMES, values):
         source = replace_assignment(source, name, value)
     docs = (ROOT / 'CLAUDE.md').read_text()

@@ -21,6 +21,7 @@ mod credentials;
 mod diff;
 mod diff_context;
 mod diff_stats;
+mod file_inspection;
 mod git_directory_case;
 mod git_environment;
 mod graph_layout;
@@ -99,6 +100,7 @@ pub use branch_rename::rename_branch;
 pub use branch_upstream::set_branch_upstream;
 pub use branches::{list_branch_refs_bounded, list_branches};
 pub use change_token::get_repository_change_token;
+pub use checkout::inspect_context_target;
 pub use checkout::{checkout_branch, checkout_commit, create_branch, delete_branch};
 #[cfg(unix)]
 pub use clone_process::{
@@ -134,6 +136,7 @@ pub use diff::{
 };
 pub use diff_context::get_diff_context;
 pub use diff_stats::{MAX_STATS_PATHS, get_diff_file_stats, get_diff_file_stats_with_checkpoint};
+pub use file_inspection::{file_blame, file_history, file_history_with_index};
 pub use git_environment::GitEnvironmentPolicy;
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
@@ -285,7 +288,10 @@ pub use watch_paths::{
 pub use workdir_paths::{VerifiedWorkdirFile, resolve_workdir_file, resolve_workdir_file_for_open};
 #[cfg(unix)]
 pub use workdir_paths::{resolve_workdir_file_at, resolve_workdir_file_for_open_at};
-pub use working_file::{MAX_EDIT_BYTES, read_working_file, save_working_file};
+pub use working_file::{
+    MAX_EDIT_BYTES, WorkingFileInspection, inspect_working_file, read_working_file,
+    save_working_file,
+};
 pub use worktrees::{
     MAX_WORKTREE_STATE_PATHS, WorktreePlacement, WorktreePruneResult, add_detached_worktree,
     add_worktree, add_worktree_at_revision, add_worktree_at_revision_with_placement,
@@ -379,7 +385,8 @@ pub use stack_view::read_stack_branch_summaries;
 mod branch_hygiene;
 pub use branch_hygiene::{
     BRANCH_HYGIENE_MAX_BRANCHES, BRANCH_HYGIENE_MAX_WALK_COMMITS, BRANCH_HYGIENE_MAX_WORKTREES,
-    BranchHygieneLimits, classify_local_branch, classify_local_branches,
+    BranchHygieneLimits, branch_divergences, branch_tip_activity, classify_local_branch,
+    classify_local_branches,
 };
 mod branch_removal;
 pub use branch_removal::{

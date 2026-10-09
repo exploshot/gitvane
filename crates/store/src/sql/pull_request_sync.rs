@@ -203,6 +203,7 @@ pub(crate) fn verify_ownership(
     use crate::sql::schema::provider_repository::dsl as repo_dsl;
 
     let account_id: Option<RecordId> = repo_dsl::provider_repository
+        .filter(crate::sql::repositories::provider_repository::active_provider_repository())
         .filter(repo_dsl::id.eq(&scope.provider_repository_id))
         .select(repo_dsl::provider_account_id)
         .first(conn)

@@ -32,6 +32,7 @@ use shared_types::{
     RemoteEntry, RepositoryStatus, Signature, Worktree, WorktreeState,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize};
+use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
@@ -263,6 +264,9 @@ impl Script {
         cancellation: Cancellation,
     ) -> BackendResult<ReadResult> {
         Ok(match operation {
+            ReadOperation::CurrentFileHotspots { .. } => {
+                ReadResult::FileHotspots(FileHotspots::SnapshotReplaced)
+            }
             ReadOperation::CommitIndexStatus { .. } => {
                 ReadResult::CommitIndexStatus(HistoryIndexStatus {
                     snapshot: SNAPSHOT.to_owned(),
@@ -691,6 +695,23 @@ impl Harness {
             fixture.joined().await;
         }
     }
+}
+
+#[tokio::test]
+async fn remote_hotspot_read_preserves_the_typed_replacement_state() {
+    let harness = Harness::new(1).await;
+    let route = harness.route(MAIN);
+    let result =
+        read(route, harness.endpoint.as_str(), ReadOperation::CurrentFileHotspots { since: 0 })
+            .await
+            .expect("remote hotspot state")
+            .into_file_hotspots()
+            .expect("hotspot result");
+    assert_eq!(result, FileHotspots::SnapshotReplaced);
+    let observed = harness.observed(0);
+    assert!(!observed.is_empty());
+    assert_eq!(observed, ["get_file_hotspots"]);
+    harness.joined().await;
 }
 
 #[tokio::test]
@@ -1632,6 +1653,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("transport_protocol", IpcErrorCode::Transport),
         ("transport", IpcErrorCode::Transport),
         ("validation", IpcErrorCode::Validation),
+        ("history_index_retry", IpcErrorCode::Busy),
         ("revision_not_found", IpcErrorCode::NotFound),
         ("revision_invalid", IpcErrorCode::RevisionInvalid),
         ("revision_ambiguous", IpcErrorCode::Validation),
@@ -1754,6 +1776,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("working_file_unsupported", IpcErrorCode::WorkingFileUnsupported),
         ("working_file_published", IpcErrorCode::WorkingFilePublished),
         ("working_file", IpcErrorCode::WorkingFile),
+        ("file_inspection_refused", IpcErrorCode::FileInspectionRefused),
         ("reset_refused", IpcErrorCode::ResetRefused),
         ("branch_upstream_refused", IpcErrorCode::BranchUpstreamRefused),
         ("branch_rename_refused", IpcErrorCode::BranchRenameRefused),

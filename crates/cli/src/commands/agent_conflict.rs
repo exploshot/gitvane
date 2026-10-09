@@ -450,11 +450,7 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
         Arc::clone(&store),
         bus.clone(),
     ));
-    let gui_resources =
-        gitvane_core::conflict_host::discover_resource_directory(root.clone()).await?;
-    let resource_dir = gitvane_core::agent_run_setup::discover_packaged_resource_directory(
-        gui_resources.as_deref(),
-    );
+    let resource_dir = gitvane_core::agent_run_setup::discover_packaged_resource_directory();
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
         store,
         &root,

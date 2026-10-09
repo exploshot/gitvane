@@ -104,7 +104,7 @@ fn runtime_data_directory(config_directory: &Path) -> Result<PathBuf> {
 }
 
 fn packaged_resource_directory() -> Result<Option<PathBuf>> {
-    gitvane_core::agent_run_setup::discover_packaged_resource_directory(None)
+    gitvane_core::agent_run_setup::discover_daemon_resource_directory()
 }
 
 fn main() {

@@ -26,8 +26,16 @@ const BASE: &[u8] = b"base image fixture";
 const SCRATCH: &[u8] = b"scratch image fixture";
 const SHARE_IDENTITY_FILE: &str = "share.identity";
 const VIRTIO_SHARE_IDENTITY_FILE: &str = "virtiofsd.share-identity";
+const VIRTIO_DIRECT_IO_FLAG: &str = "--allow-direct-io";
 const HELD_SHARE_DIR: &str = "held-share";
 const SHARE_ARG: &str = ".";
+const CLOUD_CHILD_PROFILE: &[u8] = b"exec gitvane-cloud-hypervisor";
+const VIRTIO_CHILD_PROFILE: &[u8] = b"exec gitvane-virtiofsd";
+const MISSING_CHILD_PROFILE: &[u8] = b"exec gitvane-missing-child-profile-test";
+const ENFORCED_PARENT_PROFILE: &str = "gitvane (enforce)";
+const UNCONFINED_PARENT_PROFILE: &str = "unconfined";
+const COMPLAIN_PARENT_PROFILE: &str = "gitvane (complain)";
+const DIFFERENT_PARENT_PROFILE: &str = "another-profile (enforce)";
 const FAKE_PROCESS: &str = r##"#!/bin/sh
 exec python3 - "$@" <<'PY'
 import os, select, socket, sys
@@ -77,15 +85,48 @@ PY
 struct FakeHost {
     calls: Mutex<Vec<&'static str>>,
     fails_at: Option<&'static str>,
+    missing_child_profile: Option<&'static [u8]>,
+    apparmor_enabled: bool,
+    parent_profile: &'static str,
 }
 
 impl FakeHost {
     fn new() -> Self {
-        Self { calls: Mutex::new(Vec::new()), fails_at: None }
+        Self {
+            calls: Mutex::new(Vec::new()),
+            fails_at: None,
+            missing_child_profile: None,
+            apparmor_enabled: true,
+            parent_profile: ENFORCED_PARENT_PROFILE,
+        }
     }
 
     fn failing(stage: &'static str) -> Self {
-        Self { calls: Mutex::new(Vec::new()), fails_at: Some(stage) }
+        Self {
+            calls: Mutex::new(Vec::new()),
+            fails_at: Some(stage),
+            missing_child_profile: None,
+            apparmor_enabled: true,
+            parent_profile: ENFORCED_PARENT_PROFILE,
+        }
+    }
+
+    fn missing_child_profile(profile: &'static [u8]) -> Self {
+        Self {
+            calls: Mutex::new(Vec::new()),
+            fails_at: None,
+            missing_child_profile: Some(profile),
+            apparmor_enabled: true,
+            parent_profile: ENFORCED_PARENT_PROFILE,
+        }
+    }
+
+    fn with_parent_profile(parent_profile: &'static str) -> Self {
+        Self { parent_profile, ..Self::new() }
+    }
+
+    fn without_apparmor() -> Self {
+        Self { apparmor_enabled: false, parent_profile: UNCONFINED_PARENT_PROFILE, ..Self::new() }
     }
 }
 
@@ -122,6 +163,18 @@ impl LinuxHost for FakeHost {
     }
     fn enter_user_namespace(&self) -> bool {
         false
+    }
+    fn apparmor_enabled(&self) -> Result<bool> {
+        Ok(self.apparmor_enabled)
+    }
+    fn current_apparmor_label(&self) -> Result<String> {
+        Ok(self.parent_profile.to_owned())
+    }
+    fn require_apparmor_profile(&self, profile: &'static [u8]) -> Result<bool> {
+        Ok(self.missing_child_profile == Some(profile))
+    }
+    fn child_profile(&self, profile: &'static [u8]) -> &'static [u8] {
+        if self.missing_child_profile == Some(profile) { MISSING_CHILD_PROFILE } else { profile }
     }
 }
 
@@ -283,6 +336,140 @@ fn missing_tampered_and_symlinked_sidecars_are_refused() {
 }
 
 #[test]
+fn missing_required_child_profile_refuses_and_cleans_runtime() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::missing_child_profile(VIRTIO_CHILD_PROFILE);
+    let error = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .err()
+        .expect("missing profile refusal");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation
+        }
+    ));
+    let calls = host.calls.lock().expect("calls");
+    assert!(!calls.is_empty());
+    assert_eq!(calls.as_slice(), &["arch", "kvm", "userns"]);
+    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.root.path().join("virtiofsd.pid").exists());
+    assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
+}
+
+#[test]
+fn parent_apparmor_label_must_be_gitvane_enforce_before_launch() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let rejected = [UNCONFINED_PARENT_PROFILE, COMPLAIN_PARENT_PROFILE, DIFFERENT_PARENT_PROFILE];
+    let mut checked = 0;
+    for label in rejected {
+        let host = FakeHost::with_parent_profile(label);
+        assert!(matches!(
+            LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host),
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::InsufficientIsolation
+            })
+        ));
+        assert!(!fixture.runtime.join(SESSION_ID).exists());
+        assert!(!fixture.root.path().join("virtiofsd.pid").exists());
+        assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
+        checked += 1;
+    }
+    assert!(checked > 0);
+    let mut unconfined_without_kvm = FakeHost::with_parent_profile(UNCONFINED_PARENT_PROFILE);
+    unconfined_without_kvm.fails_at = Some("kvm");
+    assert!(matches!(
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &unconfined_without_kvm,),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation
+        })
+    ));
+    assert_eq!(unconfined_without_kvm.calls.lock().expect("calls").as_slice(), &["arch"]);
+    let host = FakeHost::with_parent_profile(ENFORCED_PARENT_PROFILE);
+    let handle = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("enforced parent launches");
+    handle.stop(Duration::from_secs(1)).expect("stop");
+}
+
+#[test]
+fn apparmor_absent_launches_after_kvm_and_user_namespace_preflight() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let mut host = FakeHost::without_apparmor();
+    host.missing_child_profile = Some(VIRTIO_CHILD_PROFILE);
+    let handle = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("unconfined host without AppArmor launches");
+    assert_eq!(host.calls.lock().expect("calls").as_slice(), &["arch", "kvm", "userns"]);
+    assert!(fixture.root.path().join("virtiofsd.pid").exists());
+    assert!(fixture.root.path().join("cloud-hypervisor.pid").exists());
+    handle.stop(Duration::from_secs(1)).expect("stop");
+    assert!(!fixture.runtime.join(SESSION_ID).exists());
+}
+
+#[test]
+fn restricted_user_namespace_without_packaged_profile_refuses_before_launch() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let mut host = FakeHost::with_parent_profile(UNCONFINED_PARENT_PROFILE);
+    host.fails_at = Some("userns");
+    assert!(matches!(
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation
+        })
+    ));
+    assert_eq!(host.calls.lock().expect("calls").as_slice(), &["arch"]);
+    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.root.path().join("virtiofsd.pid").exists());
+    assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
+
+    let mut host = FakeHost::without_apparmor();
+    host.fails_at = Some("userns");
+    assert!(matches!(
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::UserNamespaceDenied
+        })
+    ));
+    assert_eq!(host.calls.lock().expect("calls").as_slice(), &["arch", "kvm", "userns"]);
+    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.root.path().join("virtiofsd.pid").exists());
+    assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
+}
+
+#[test]
+fn missing_vm_child_profile_reaps_virtiofsd_and_cleans_runtime() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::missing_child_profile(CLOUD_CHILD_PROFILE);
+    let error = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .err()
+        .expect("missing VM profile refusal");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation
+        }
+    ));
+    let virtio_pid = pid(fixture.root.path(), "virtiofsd");
+    assert!(gone(virtio_pid));
+    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
+}
+
+#[test]
 fn launch_has_one_vsock_no_network_and_two_disk_modes() {
     let fixture = fixture();
     let plan = fixture.plan();
@@ -316,6 +503,21 @@ fn launch_has_one_vsock_no_network_and_two_disk_modes() {
             & 0o777,
         0o700
     );
+    handle.stop(Duration::from_secs(1)).expect("stop");
+}
+
+#[test]
+fn virtiofsd_launch_honors_guest_direct_reads() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+            .expect("start");
+    let args = fs::read_to_string(fixture.root.path().join("virtiofsd.args")).expect("args");
+    let lines: Vec<_> = args.lines().collect();
+    assert!(lines.len() >= 5);
+    assert_eq!(lines.iter().filter(|line| **line == VIRTIO_DIRECT_IO_FLAG).count(), 1);
     handle.stop(Duration::from_secs(1)).expect("stop");
 }
 

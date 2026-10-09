@@ -19,7 +19,7 @@ use shared_types::microvm::{GuestExit, SessionEvent};
 use shared_types::preview::PreviewCommand;
 
 const DECLARED_COMMANDS: &str = include_str!("../../../../nix/guest-commands.json");
-const DECLARED_COMMAND_COUNT: usize = 13;
+const DECLARED_COMMAND_COUNT: usize = 14;
 const DOORBELL_REVISION: u64 = 17;
 const TEST_RUNTIME: Duration = Duration::from_millis(2345);
 const TEST_WINDOW: Duration = Duration::from_secs(2);
@@ -178,6 +178,7 @@ fn declared_guest_commands_accept_and_other_programs_refuse() {
     let declared: Vec<serde_json::Value> =
         serde_json::from_str(DECLARED_COMMANDS).expect("commands");
     assert_eq!(declared.len(), DECLARED_COMMAND_COUNT);
+    assert!(declared.iter().any(|entry| entry["path"] == "/bin/true"));
     let accepted = declared
         .iter()
         .map(|entry| {
@@ -371,6 +372,8 @@ fn completion_decoder_enforces_output_updates_and_keeps_terminal() {
 #[test]
 fn timeout_terminal_decodes_as_typed_timeout() {
     let mut protocol = GuestTaskProtocol::new();
+    assert!(agents::microvm::task_protocol::is_timeout_frame(&TIMEOUT_FRAME));
+    assert!(!agents::microvm::task_protocol::is_timeout_frame(&[3, 0, 0, 0, 0, 0]));
     assert!(matches!(
         protocol.decode_event(&TIMEOUT_FRAME),
         Err(Error::MicroVmRefused {
@@ -378,6 +381,13 @@ fn timeout_terminal_decodes_as_typed_timeout() {
             reason: MicroVmRefusal::GuestTaskTimedOut,
         })
     ));
+}
+
+#[test]
+fn cancel_request_uses_framed_guest_protocol() {
+    let mut bytes = Vec::new();
+    agents::microvm::task_protocol::write_cancel(&mut bytes).expect("cancel request");
+    assert_eq!(bytes.as_slice(), b"\0\0\0\x04CAN1");
 }
 
 #[test]

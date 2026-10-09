@@ -543,7 +543,7 @@ pub fn validate_preview_snapshot_mount(directory: &std::fs::File, snapshot: &Pat
     Ok(())
 }
 
-pub(crate) fn connect_worker_stream(
+pub fn connect_worker_stream(
     backend: &BackendHandle,
     id: &MicroVmSessionId,
 ) -> Result<Box<dyn VmStream>> {
@@ -663,7 +663,7 @@ impl SessionArtifacts {
         BaseImage::new(self.base_disk.clone(), self.base_disk_sha256)
     }
 
-    pub(crate) fn preview_artifacts(&self, scratch_disk: PathBuf) -> GuestArtifacts {
+    pub fn preview_artifacts(&self, scratch_disk: PathBuf) -> GuestArtifacts {
         GuestArtifacts {
             kernel: self.kernel.clone(),
             kernel_sha256: self.kernel_sha256,
@@ -678,12 +678,12 @@ impl SessionArtifacts {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn sidecar_directory(&self) -> Option<&Path> {
+    pub fn sidecar_directory(&self) -> Option<&Path> {
         self.sidecar_directory.as_deref()
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn runtime_directory(&self) -> &Path {
+    pub fn runtime_directory(&self) -> &Path {
         &self.runtime_directory
     }
 
@@ -840,6 +840,10 @@ impl SessionSpec {
 
     pub fn description(&self) -> &SessionDescription {
         &self.description
+    }
+
+    pub fn worktree_path(&self) -> &Path {
+        &self.worktree.canonical_path
     }
 }
 
@@ -1126,7 +1130,7 @@ struct SessionInner {
     exit: Mutex<Option<GuestExit>>,
     report: Mutex<Option<TeardownReport>>,
     stop_lock: tokio::sync::Mutex<()>,
-    traffic_lock: tokio::sync::Mutex<()>,
+    traffic_lock: Arc<tokio::sync::Mutex<()>>,
     status_tx: watch::Sender<RunnerLiveness>,
     stopped_tx: watch::Sender<bool>,
     profile_cli: Option<String>,
@@ -1135,6 +1139,17 @@ struct SessionInner {
 
 pub struct MicroVmSession {
     inner: Arc<SessionInner>,
+}
+
+pub struct GuestTaskResult {
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub exit_code: i32,
+}
+
+enum GuestTaskCompletion {
+    Exited(GuestTaskResult),
+    TimedOut,
 }
 
 struct StartupGuard {
@@ -1589,7 +1604,7 @@ impl MicroVmSession {
             exit: Mutex::new(None),
             report: Mutex::new(None),
             stop_lock: tokio::sync::Mutex::new(()),
-            traffic_lock: tokio::sync::Mutex::new(()),
+            traffic_lock: Arc::new(tokio::sync::Mutex::new(())),
             status_tx,
             stopped_tx,
             profile_cli,
@@ -1601,6 +1616,144 @@ impl MicroVmSession {
 
     pub fn description(&self) -> &SessionDescription {
         &self.inner.description
+    }
+
+    pub async fn run_guest_task(&self, task: &GuestTask) -> Result<GuestTaskResult> {
+        let request = task_protocol::encode_request(task)?;
+        let traffic = Arc::clone(&self.inner.traffic_lock).lock_owned().await;
+        if self.inner.stopping.load(Ordering::Acquire)
+            || lock(&self.inner.report, &self.inner.description.session_id)?.is_some()
+        {
+            return Err(failed(MicroVmStage::Stream, &self.inner.description.session_id));
+        }
+        lock(&self.inner.share, &self.inner.description.session_id)?
+            .as_ref()
+            .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?
+            .revalidate()?;
+        let backend = Arc::clone(&self.inner.backend);
+        let flight_inner = Arc::clone(&self.inner);
+        let id = self.inner.description.session_id.clone();
+        let deadline = task.limits().max_runtime.saturating_add(task_protocol::FRAME_DRAIN);
+        let flight_id = id.clone();
+        let flight = tokio::spawn(async move {
+            let mut stream = tokio::task::spawn_blocking(move || backend.connect_vsock(RELAY_PORT))
+                .await
+                .map_err(|_| failed(MicroVmStage::Stream, &id))??;
+            let mut cancel_stream =
+                stream.try_clone_stream().map_err(|_| failed(MicroVmStage::Stream, &id))?;
+            let task_id = id.clone();
+            let mut worker = tokio::task::spawn_blocking(move || {
+                stream.write_all(&request).map_err(|_| failed(MicroVmStage::Stream, &id))?;
+                let mut protocol = GuestTaskProtocol::new();
+                let end = Instant::now() + deadline;
+                protocol.acknowledge_until(&mut stream, end)?;
+                let mut stdout = Vec::new();
+                let mut stderr = Vec::new();
+                loop {
+                    let frame = task_protocol::read_event_frame(&mut stream, end)?;
+                    if task_protocol::is_timeout_frame(&frame) {
+                        return Ok(GuestTaskCompletion::TimedOut);
+                    }
+                    let (event, residue) = protocol.decode_event(&frame)?;
+                    match event {
+                        SessionEvent::Stdout { bytes, .. } => {
+                            stdout.extend_from_slice(bytes.as_slice())
+                        }
+                        SessionEvent::Stderr { bytes, .. } => {
+                            stderr.extend_from_slice(bytes.as_slice())
+                        }
+                        SessionEvent::Exited { outcome: GuestExit::Code { code }, .. }
+                            if !residue =>
+                        {
+                            return Ok(GuestTaskCompletion::Exited(GuestTaskResult {
+                                stdout,
+                                stderr,
+                                exit_code: code,
+                            }));
+                        }
+                        SessionEvent::Exited { .. }
+                        | SessionEvent::OutputTruncated { .. }
+                        | SessionEvent::OutputFrameLimitExceeded { .. } => {
+                            return Err(refused(
+                                MicroVmStage::Stream,
+                                MicroVmRefusal::InvalidGuestProtocol,
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+            });
+            let result = match tokio::time::timeout(deadline, &mut worker).await {
+                Ok(completed) => completed.map_err(|_| failed(MicroVmStage::Stream, &task_id))?,
+                Err(_) => {
+                    let mut cancellation = tokio::task::spawn_blocking(move || {
+                        task_protocol::write_cancel(&mut cancel_stream)
+                    });
+                    let sent =
+                        tokio::time::timeout(task_protocol::FRAME_DRAIN, &mut cancellation).await;
+                    let cancelled = match sent {
+                        Ok(Ok(result)) => result,
+                        Ok(Err(_)) => Err(failed(MicroVmStage::Stream, &task_id)),
+                        Err(_) => {
+                            flight_inner.stopping.store(true, Ordering::Release);
+                            let backend = Arc::clone(&flight_inner.backend);
+                            tokio::spawn(async move {
+                                let _traffic = traffic;
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    backend.stop(DEFAULT_STOP_GRACE)
+                                })
+                                .await;
+                                let _ = cancellation.await;
+                                let _ = worker.await;
+                            });
+                            return Err(refused(
+                                MicroVmStage::Stream,
+                                MicroVmRefusal::GuestTaskTimedOut,
+                            ));
+                        }
+                    };
+                    let acknowledged =
+                        tokio::time::timeout(task_protocol::FRAME_DRAIN, &mut worker).await;
+                    if !matches!(
+                        acknowledged,
+                        Ok(Ok(Ok(GuestTaskCompletion::Exited(_) | GuestTaskCompletion::TimedOut)))
+                    ) {
+                        flight_inner.stopping.store(true, Ordering::Release);
+                        let backend = Arc::clone(&flight_inner.backend);
+                        tokio::spawn(async move {
+                            let _traffic = traffic;
+                            let _ = tokio::task::spawn_blocking(move || {
+                                backend.stop(DEFAULT_STOP_GRACE)
+                            })
+                            .await;
+                            let _ = worker.await;
+                        });
+                        cancelled?;
+                        return Err(refused(
+                            MicroVmStage::Stream,
+                            MicroVmRefusal::GuestTaskTimedOut,
+                        ));
+                    }
+                    cancelled?;
+                    return Err(refused(MicroVmStage::Stream, MicroVmRefusal::GuestTaskTimedOut));
+                }
+            };
+            match result {
+                Ok(GuestTaskCompletion::Exited(result)) => Ok(result),
+                Ok(GuestTaskCompletion::TimedOut) => {
+                    Err(refused(MicroVmStage::Stream, MicroVmRefusal::GuestTaskTimedOut))
+                }
+                Err(error) => {
+                    flight_inner.stopping.store(true, Ordering::Release);
+                    let backend = Arc::clone(&flight_inner.backend);
+                    tokio::task::spawn_blocking(move || backend.stop(DEFAULT_STOP_GRACE))
+                        .await
+                        .map_err(|_| failed(MicroVmStage::Stop, &task_id))??;
+                    Err(error)
+                }
+            }
+        });
+        flight.await.map_err(|_| failed(MicroVmStage::Stream, &flight_id))?
     }
 
     pub fn record_egress_denial(&self, host: EgressHost, reason: EgressDenyReason) -> Result<()> {

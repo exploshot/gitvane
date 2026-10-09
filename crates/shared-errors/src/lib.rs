@@ -121,8 +121,20 @@ pub enum DispatchPhase {
     PostSend,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum HistoryIndexRetry {
+    #[error("previous history index is stopping; retry shortly")]
+    PreviousStopping,
+    #[error("history index workers are busy; retry shortly")]
+    WorkersBusy,
+    #[error("history index capacity is full; retry shortly")]
+    CapacityFull,
+}
+
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
+    #[error("{reason}")]
+    HistoryIndexRetry { reason: HistoryIndexRetry },
     #[error("microVM refused at {stage}: {reason}")]
     MicroVmRefused { stage: MicroVmStage, reason: MicroVmRefusal },
     #[error("microVM failed at {stage} for session {session_id}")]
@@ -231,6 +243,9 @@ pub enum Error {
 
     #[error("git operation '{operation}' failed: {detail}")]
     Git { operation: &'static str, detail: String },
+
+    #[error("file inspection refused for '{path}': {reason}")]
+    FileInspectionRefused { path: String, reason: &'static str },
 
     #[error("git operation '{operation}' exceeded its {timeout_milliseconds} ms deadline")]
     GitSubprocessTimeout { operation: &'static str, timeout_milliseconds: u64 },

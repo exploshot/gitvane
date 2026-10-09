@@ -8,6 +8,9 @@ use std::time::Duration;
 
 use clap::{CommandFactory, Parser};
 use gitvane_cli::Cli;
+use gitvane_cli::commands::pr::{
+    bind_review_tab_repository, forward_link_output, resolve_local_forward_link,
+};
 use gitvane_cli::commands::review_provider::submit_confirmed;
 use gitvane_core::provider_commands::{
     ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
@@ -35,7 +38,10 @@ use shared_types::provider::{
     ProviderKind, ProviderRepository, ProviderReviewAction, ProviderReviewDetail,
     ProviderReviewReceipt, ProviderReviewSubmit,
 };
-use shared_types::{ReviewAnalysisScope, WorkspaceReview};
+use shared_types::{
+    ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution, ReviewAnalysisScope,
+    WorkspaceReview,
+};
 
 const EXPECTED_REVIEW_COMMANDS: usize = 21;
 const LINK_LEASE_WAIT: Duration = Duration::from_millis(250);
@@ -43,6 +49,7 @@ const LINK_REMOTE: &str = "git@github.com:owner/repository.git";
 const SUBMISSION_LINK_WAIT: Duration = Duration::from_millis(250);
 const SUBMISSION_REMOTE: &str = "git@github.com:owner/first.git";
 const SUBMISSION_REMOTE_ID: &str = "42";
+const REASSIGNED_REMOTE_ID: &str = "43";
 const SUBMISSION_ACCOUNT_ID: &str = "1";
 const MISSING_WORKTREE_OPERATION: &str = "test_missing_review_tab_worktree";
 
@@ -830,6 +837,91 @@ async fn linked_submission_fixture() -> LinkedSubmissionFixture {
         link: expected,
         provider_repository: first,
     }
+}
+
+#[tokio::test]
+async fn gv_superseded_local_link_is_unavailable_until_explicit_relink() {
+    let fixture = linked_submission_fixture().await;
+    fixture._repository.repo.remote("origin", SUBMISSION_REMOTE).expect("matching remote");
+    let replacement = fixture
+        .sql
+        .supersede_provider_repository_path(
+            fixture.provider_repository.clone(),
+            REASSIGNED_REMOTE_ID.to_owned(),
+            fixture.provider_repository.full_path.clone(),
+        )
+        .await
+        .expect("path reassigned to replacement project");
+    let unavailable = resolve_local_forward_link(&fixture.local, &fixture.sql)
+        .await
+        .expect("typed forward resolution");
+    assert_eq!(
+        unavailable.resolution,
+        ForwardRepositoryLinkResolution::Superseded {
+            full_path: fixture.provider_repository.full_path.clone(),
+            replacement_remote_id: Some(REASSIGNED_REMOTE_ID.to_owned())
+        }
+    );
+    let output = forward_link_output(&unavailable).expect("CLI output");
+    assert_ne!(output.exit_code(), 0);
+    assert_eq!(output.result["resolution"]["kind"], "superseded");
+    assert_eq!(output.result["resolution"]["replacementRemoteId"], REASSIGNED_REMOTE_ID);
+    assert!(output.text.contains(REASSIGNED_REMOTE_ID));
+    let common = fixture.local.admission().expect("local admission").common().to_path_buf();
+    let discovery = gitvane_core::repository_provider_links::repository_link_discovery(
+        &fixture._repository.path,
+        &common,
+    )
+    .expect("admitted checkout discovery");
+    let account_resolution =
+        gitvane_core::cli_provider::resolve_linked_account(&fixture.sql, discovery).await;
+    assert!(matches!(
+        account_resolution,
+        Err(Error::ProviderRepositoryIdentityChanged { full_path })
+            if full_path == fixture.provider_repository.full_path
+    ));
+    let existing = fixture
+        .sql
+        .find_repository_provider_link_by_local_repository(fixture.link.local_repository_id.clone())
+        .await
+        .expect("existing local link lookup")
+        .expect("superseded link retained for explicit relink");
+    assert_eq!(existing.provider_repository_id, fixture.provider_repository.id);
+
+    let relinked = bind_review_tab_repository(
+        &fixture.sql,
+        &fixture.local,
+        &submission_identity(),
+        &submission_scope().id(),
+        REASSIGNED_REMOTE_ID,
+        None,
+    )
+    .await
+    .expect("explicit gv relink");
+    assert_eq!(relinked.exit_code(), 0);
+    let current = fixture
+        .sql
+        .find_repository_provider_link_by_local_repository(fixture.link.local_repository_id.clone())
+        .await
+        .expect("relinked local lookup")
+        .expect("local link retained");
+    assert_eq!(current.provider_repository_id, replacement.id);
+    let resolved = resolve_local_forward_link(&fixture.local, &fixture.sql)
+        .await
+        .expect("forward resolution after relink");
+    assert!(matches!(resolved.resolution, ForwardRepositoryLinkResolution::Resolved { .. }));
+}
+
+#[test]
+fn gv_unavailable_forward_link_has_a_nonzero_exit() {
+    let outcome = ForwardRepositoryLinkOutcome {
+        resolution: ForwardRepositoryLinkResolution::Unavailable,
+        unrecognized_remotes: Vec::new(),
+        unconnected_hosts: Vec::new(),
+    };
+    let output = forward_link_output(&outcome).expect("CLI unavailable output");
+    assert_eq!(output.result["resolution"]["kind"], "unavailable");
+    assert_eq!(output.exit_code(), gitvane_cli::reply::EXIT_UNAVAILABLE);
 }
 
 fn submission_request(repository: &store::ProviderRepositoryRecord) -> ProviderReviewSubmit {

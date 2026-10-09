@@ -134,6 +134,7 @@ pub(crate) fn priority_for(score: i64, table: &ReviewOrderRuleTable) -> ReviewPr
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct OrderKey {
+    hotspot: Reverse<Option<u32>>,
     role_rank: u32,
     score: Reverse<i64>,
     weighted_out: Reverse<i64>,
@@ -142,7 +143,12 @@ struct OrderKey {
     node_id: ReviewNodeId,
 }
 
-fn order_key(graph: &RelationGraph, index: usize, score: i64) -> Result<OrderKey> {
+fn order_key(
+    graph: &RelationGraph,
+    index: usize,
+    score: i64,
+    hotspot_scores: &BTreeMap<String, u32>,
+) -> Result<OrderKey> {
     let node =
         graph.nodes.get(index).ok_or_else(|| invalid("review ordering node is unavailable"))?;
     let role =
@@ -155,6 +161,7 @@ fn order_key(graph: &RelationGraph, index: usize, score: i64) -> Result<OrderKey
         total.checked_add(edge.weight).ok_or_else(|| invalid("review ordering degree overflowed"))
     })?;
     Ok(OrderKey {
+        hotspot: Reverse(hotspot_scores.get(&node.path).copied()),
         role_rank: role.rank(),
         score: Reverse(score),
         weighted_out: Reverse(weighted_out),
@@ -264,6 +271,7 @@ pub(crate) fn order_group(
     graph: &RelationGraph,
     members: &[usize],
     scores: &BTreeMap<usize, i64>,
+    hotspot_scores: &BTreeMap<String, u32>,
 ) -> Result<Vec<OrderedNode>> {
     let group = members.iter().copied().collect::<BTreeSet<_>>();
     if group.len() != members.len() {
@@ -273,7 +281,7 @@ pub(crate) fn order_group(
     for index in &group {
         let score =
             *scores.get(index).ok_or_else(|| invalid("review ordering score is unavailable"))?;
-        keys.insert(*index, order_key(graph, *index, score)?);
+        keys.insert(*index, order_key(graph, *index, score, hotspot_scores)?);
     }
     let mut indegree = BTreeMap::new();
     for index in &group {

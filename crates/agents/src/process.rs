@@ -395,6 +395,7 @@ pub fn start_owned_contained_worker(
         task,
         backend,
         &|| Ok(()),
+        Arc::new(|| Ok(())),
     )
 }
 
@@ -407,6 +408,7 @@ pub fn start_owned_contained_worker_with_start_check(
     task: GuestTask,
     backend: Arc<dyn ContainedWorkerBackend>,
     before_spawn: &dyn Fn() -> WorkerResult<()>,
+    worker_start: Arc<dyn Fn() -> WorkerResult<()> + Send + Sync>,
 ) -> WorkerResult<(OwnedContainedWorker, WorkerOutputReceiver)> {
     backend.preflight(&task)?;
     let launch_path = worktree.canonical_path().to_path_buf();
@@ -455,6 +457,7 @@ pub fn start_owned_contained_worker_with_start_check(
             }
         },
         before_spawn,
+        worker_start,
     )?;
     Ok((
         OwnedContainedWorker {
@@ -970,7 +973,16 @@ pub fn start_owned_process(
     timing: WorkerTiming,
     launch: WorkerProcessLaunch,
 ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
-    start_owned_process_with_start_check(service, worktree, owner, task, timing, launch, &|| Ok(()))
+    start_owned_process_with_start_check(
+        service,
+        worktree,
+        owner,
+        task,
+        timing,
+        launch,
+        &|| Ok(()),
+        Arc::new(|| Ok(())),
+    )
 }
 
 pub fn start_owned_process_with_start_check(
@@ -981,6 +993,7 @@ pub fn start_owned_process_with_start_check(
     timing: WorkerTiming,
     launch: WorkerProcessLaunch,
     before_spawn: &dyn Fn() -> WorkerResult<()>,
+    worker_start: Arc<dyn Fn() -> WorkerResult<()> + Send + Sync>,
 ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
     let (process, output, _) = start_owned_process_inner(
         service,
@@ -991,6 +1004,7 @@ pub fn start_owned_process_with_start_check(
         launch,
         ProcessRecording { raw: false, recorders: ProcessRecorders { identity: None, exit: None } },
         before_spawn,
+        worker_start,
     )?;
     Ok((process, output))
 }
@@ -1013,6 +1027,7 @@ pub(crate) fn start_owned_process_raw_recorded(
         launch,
         ProcessRecording { raw: true, recorders },
         &|| Ok(()),
+        Arc::new(|| Ok(())),
     )?;
     Ok((process, raw.ok_or_else(|| fault(WORKER_PROCESS_OUTPUT_OPERATION, OUTPUT_UNRESERVED))?))
 }
@@ -1040,6 +1055,7 @@ pub fn start_owned_process_with_recorder_for_test(
             recorders: ProcessRecorders { identity: Some(record), exit: None },
         },
         &|| Ok(()),
+        Arc::new(|| Ok(())),
     )?;
     Ok((process, output))
 }
@@ -1053,6 +1069,7 @@ fn start_owned_process_inner(
     launch: WorkerProcessLaunch,
     recording: ProcessRecording,
     before_spawn: &dyn Fn() -> WorkerResult<()>,
+    worker_start: Arc<dyn Fn() -> WorkerResult<()> + Send + Sync>,
 ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver, Option<RawOutputReceiver>)> {
     if !cfg!(feature = "test-support") {
         return Err(WorkerError::Operation(Error::MicroVmRefused {
@@ -1104,6 +1121,7 @@ fn start_owned_process_inner(
             }
         },
         before_spawn,
+        worker_start,
     )?;
     Ok((
         OwnedProcess {

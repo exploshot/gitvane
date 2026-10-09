@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
 
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
@@ -83,6 +83,7 @@ const SUPERVISOR_NAME: &str = "gitvane-worker-owner";
 const STOP_REQUEST: &str = "gitvane-lease-stop";
 const STOP_CONTROL_UNAVAILABLE: &str = "remote worker control is unavailable";
 const REVOKED_PENDING_MARKER: &str = "revoked-pending";
+const REVOKED_AFTER_CHECK_MARKER: &str = "revoked-after-check";
 const CANCELLED_PRE_SPAWN_MARKER: &str = "cancelled-before-spawn";
 const CLOSED_PENDING_MARKER: &str = "closed-pending";
 const FAKE_VM_ID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -687,6 +688,52 @@ async fn revocation_cancels_pending_advisory_launch_before_worker_start() -> Tes
     assert_eq!(daemon.binding.active_workers(&daemon.session())?, 0);
     assert!(daemon.leases.snapshot()?.is_empty());
     assert!(!daemon.markers.path().join(REVOKED_PENDING_MARKER).exists());
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn revocation_between_start_check_and_worker_thread_never_spawns_child() -> TestResult {
+    let daemon = daemon().await?;
+    let entered = Arc::new(Barrier::new(2));
+    let released = Arc::new(Barrier::new(2));
+    let observe_entered = Arc::clone(&entered);
+    let observe_released = Arc::clone(&released);
+    daemon.leases.observe_worker_thread_start(Arc::new(move || {
+        observe_entered.wait();
+        observe_released.wait();
+    }))?;
+    let agent = daemon.agent(0)?;
+    let launching = request(
+        daemon.client.welcome(),
+        agent.clone(),
+        1,
+        launch(SLEEPER, "task-revoked-after-check", REVOKED_AFTER_CHECK_MARKER)?,
+    )?;
+    let binding = daemon.binding.clone();
+    let task =
+        tokio::spawn(async move { binding.execute(launching, Cancellation::default()).await });
+    timeout(WAIT, tokio::task::spawn_blocking(move || entered.wait())).await??;
+    assert_eq!(daemon.binding.pending_workers(&daemon.session())?, 1);
+    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 0);
+    assert_eq!(daemon.leases.snapshot()?.len(), 1);
+    let binding = daemon.binding.clone();
+    let session = daemon.session();
+    let grant = agent.clone();
+    let revocation = tokio::spawn(async move { binding.revoke_grant(&session, &grant).await });
+    timeout(WAIT, async {
+        while daemon.binding.cancelled_pending_workers(&daemon.session())? != 1 {
+            tokio::task::yield_now().await;
+        }
+        Ok::<(), Box<dyn std::error::Error>>(())
+    })
+    .await??;
+    timeout(WAIT, tokio::task::spawn_blocking(move || released.wait())).await??;
+    assert!(matches!(timeout(WAIT, task).await??, Err(Error::RemoteGrantRevoked)));
+    assert!(timeout(WAIT, revocation).await???);
+    assert_eq!(daemon.binding.pending_workers(&daemon.session())?, 0);
+    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 0);
+    assert!(daemon.leases.snapshot()?.is_empty());
+    assert!(!daemon.markers.path().join(REVOKED_AFTER_CHECK_MARKER).exists());
     daemon.disconnect_and_drain().await
 }
 

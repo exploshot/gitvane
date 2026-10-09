@@ -261,6 +261,7 @@ fn cancelled_start_check_after_advisory_publication_prevents_process_spawn() {
             checked.store(true, Ordering::Release);
             Err(WorkerError::Cancelled)
         },
+        Arc::new(|| Ok(())),
     );
     assert!(matches!(result, Err(WorkerError::Cancelled)));
     assert!(checked.load(Ordering::Acquire));

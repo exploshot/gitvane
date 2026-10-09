@@ -119,6 +119,7 @@ where
         job,
         || (),
         &|| Ok(()),
+        Arc::new(|| Ok(())),
     )
 }
 
@@ -131,6 +132,7 @@ pub(crate) fn spawn_owned<F, C>(
     job: F,
     released: C,
     before_spawn: &dyn Fn() -> WorkerResult<()>,
+    worker_start: Arc<dyn Fn() -> WorkerResult<()> + Send + Sync>,
 ) -> WorkerResult<OwnedWorker>
 where
     F: FnOnce(WorkerContext) -> WorkerResult<()> + Send + 'static,
@@ -148,6 +150,8 @@ where
         None => None,
     };
     before_spawn()?;
+    #[cfg(feature = "test-support")]
+    service.notify_worker_thread_start()?;
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = Arc::clone(&cancel);
     let (sender, receiver) = oneshot::channel();
@@ -164,6 +168,7 @@ where
                 move |context, guard| {
                     thread::Builder::new().name(WORKER_NAME.to_owned()).spawn(move || {
                         let _guard = guard;
+                        worker_start()?;
                         context.checkpoint()?;
                         job(context)
                     })

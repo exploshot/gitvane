@@ -171,12 +171,33 @@ pub struct LeaseService {
     #[cfg(feature = "test-support")]
     advisory_attempt: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     #[cfg(feature = "test-support")]
+    worker_thread_start: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    #[cfg(feature = "test-support")]
     advisory_publication: Mutex<
         Option<Arc<dyn Fn(crate::AdvisoryPublicationStep) -> std::io::Result<()> + Send + Sync>>,
     >,
 }
 
 impl LeaseService {
+    #[cfg(feature = "test-support")]
+    pub fn observe_worker_thread_start(
+        &self,
+        observer: Arc<dyn Fn() + Send + Sync>,
+    ) -> LeaseResult<()> {
+        *self.worker_thread_start.lock().map_err(|_| LeaseError::InvalidInput)? = Some(observer);
+        Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn notify_worker_thread_start(&self) -> LeaseResult<()> {
+        let observer =
+            self.worker_thread_start.lock().map_err(|_| LeaseError::InvalidInput)?.clone();
+        if let Some(observer) = observer {
+            observer();
+        }
+        Ok(())
+    }
+
     #[cfg(feature = "test-support")]
     pub fn observe_advisory_attempt(
         &self,
@@ -242,6 +263,8 @@ impl LeaseService {
             }),
             #[cfg(feature = "test-support")]
             advisory_attempt: Mutex::new(None),
+            #[cfg(feature = "test-support")]
+            worker_thread_start: Mutex::new(None),
             #[cfg(feature = "test-support")]
             advisory_publication: Mutex::new(None),
         })

@@ -4678,9 +4678,14 @@ async fn live_microvm_measurement() {
         ArtifactDigests, MeasurementClock, MeasurementResult, MeasurementSpec, MicroVmCycle,
         MonotonicClock, NativeHostProbe, NativeResourceProbe, SessionCycle, measure_microvm,
     };
+    use shared_types::agent_runtime::{
+        AgentRun, RunAttempt, RunGroupId, RunKind, RunState, WorktreeDisposition,
+    };
+    use store::AgentRunRecord;
 
     const LIVE_CYCLES: usize = 10;
     const LIVE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
+    const LIVE_RUN_CREATED_AT_MS: i64 = 1;
     const RECORD_DIRECTORY: &str = "tools/benchmarks/microvm/records";
 
     fn required(name: &str) -> String {
@@ -4741,8 +4746,9 @@ async fn live_microvm_measurement() {
         } else {
             GuestArchitecture::X86_64
         };
+        let run_id = AgentRunId::generate()?;
         let description = SessionDescription::new(
-            AgentRunId::generate()?,
+            run_id,
             IsolationClass::MicroVm,
             architecture,
             manifest_digest.clone(),
@@ -4759,6 +4765,43 @@ async fn live_microvm_measurement() {
             REVISION,
         )?;
         let sql = Arc::new(store::open_app_sql_store(root.path())?);
+        let run_record = AgentRunRecord {
+            run: AgentRun {
+                run_id,
+                run_group_id: RunGroupId::new(run_label.clone())?,
+                repository_id: root.path().to_string_lossy().into_owned(),
+                worktree_id: None,
+                worktree_path: None,
+                kind: RunKind::LocalTask,
+                state: RunState::Queued,
+                required_isolation: IsolationClass::MicroVm,
+                actual_isolation: None,
+                attempt: RunAttempt::new(0),
+                revision: 0,
+                disposition: WorktreeDisposition::None,
+                failure: None,
+                waiting_reset_at_ms: None,
+                created_at_ms: LIVE_RUN_CREATED_AT_MS,
+                updated_at_ms: LIVE_RUN_CREATED_AT_MS,
+            },
+            resume_session_id: None,
+            source_worktree_path: None,
+            task_ref: run_label.clone(),
+            input: None,
+            worktree_admin_identity: None,
+            lease_id: None,
+            lease_fence: None,
+            owner_instance_id: None,
+            ended_at_ms: None,
+        };
+        let handle = tokio::runtime::Handle::current();
+        let (sql, insert_result) = std::thread::spawn(move || {
+            let insert_result = handle.block_on(sql.insert_agent_run(run_record));
+            (sql, insert_result)
+        })
+        .join()
+        .map_err(|_| measurement_harness::MeasurementError::Invalid("agent run insert thread"))?;
+        insert_result?;
         resource_roots.lock().expect("resource roots").push(root.path().to_path_buf());
         roots.lock().expect("fixture roots").push(root);
         let probe: Arc<dyn measurement_harness::ResourceProbe> = resource_probe.clone();

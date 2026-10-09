@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 #[cfg(target_os = "macos")]
 use block2::Block;
@@ -187,14 +187,44 @@ pub fn deny_preview_webkit_permission(deny: impl FnOnce()) -> bool {
 }
 
 #[cfg(target_os = "linux")]
+pub trait PreviewPermissionPlatform {
+    type Request: 'static;
+
+    fn connect(&self, handler: Box<dyn Fn(&Self::Request) -> bool>);
+    fn deny(request: &Self::Request);
+}
+
+#[cfg(target_os = "linux")]
+struct WebkitPreviewPermissionPlatform(tauri::webview::PlatformWebview);
+
+#[cfg(target_os = "linux")]
+impl PreviewPermissionPlatform for WebkitPreviewPermissionPlatform {
+    type Request = webkit2gtk::PermissionRequest;
+
+    fn connect(&self, handler: Box<dyn Fn(&Self::Request) -> bool>) {
+        use webkit2gtk::WebViewExt;
+
+        let _handler =
+            self.0.inner().connect_permission_request(move |_, request| handler(request));
+    }
+
+    fn deny(request: &Self::Request) {
+        use webkit2gtk::PermissionRequestExt;
+
+        request.deny();
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn register_preview_permission_handler<P: PreviewPermissionPlatform>(platform: &P) {
+    platform.connect(Box::new(|request| deny_preview_webkit_permission(|| P::deny(request))));
+}
+
+#[cfg(target_os = "linux")]
 fn install_preview_permission_handler(
     platform: tauri::webview::PlatformWebview,
 ) -> Result<(), IpcError> {
-    use webkit2gtk::{PermissionRequestExt, WebViewExt};
-
-    let _handler = platform
-        .inner()
-        .connect_permission_request(|_, request| deny_preview_webkit_permission(|| request.deny()));
+    register_preview_permission_handler(&WebkitPreviewPermissionPlatform(platform));
     Ok(())
 }
 
@@ -275,9 +305,22 @@ impl<T> PreviewOpenRegistry<T> {
         self.entries.get(key).map(|(_, entry)| entry)
     }
 
-    fn keys(&self) -> impl Iterator<Item = &PreviewSessionKey> {
+    pub fn keys(&self) -> impl Iterator<Item = &PreviewSessionKey> {
         self.entries.keys()
     }
+}
+
+pub async fn await_preview_installation<'a, T>(
+    receiver: tokio::sync::oneshot::Receiver<Result<(), IpcError>>,
+    state: &'a Mutex<T>,
+    is_current: impl FnOnce(&T) -> bool,
+) -> Result<MutexGuard<'a, T>, IpcError> {
+    receiver.await.map_err(|_| failed())??;
+    let state = state.lock().map_err(|_| failed())?;
+    if !is_current(&state) {
+        return Err(refused());
+    }
+    Ok(state)
 }
 
 impl Default for PreviewWebviews {
@@ -555,29 +598,21 @@ pub async fn open_preview_webview(
         )?;
         return Err(failed());
     }
-    let installed = match receiver.await {
-        Ok(installed) => installed,
-        Err(_) => {
+    let mut state = match await_preview_installation(receiver, &webviews.inner, |state| {
+        state.open.is_current(&key, &registration)
+    })
+    .await
+    {
+        Ok(state) => state,
+        Err(error) => {
             close_registered(
                 &mut webviews.inner.lock().map_err(|_| failed())?,
                 &key,
                 Some(&registration),
             )?;
-            return Err(failed());
+            return Err(error);
         }
     };
-    if let Err(error) = installed {
-        close_registered(
-            &mut webviews.inner.lock().map_err(|_| failed())?,
-            &key,
-            Some(&registration),
-        )?;
-        return Err(error);
-    }
-    let mut state = webviews.inner.lock().map_err(|_| failed())?;
-    if !state.open.is_current(&key, &registration) {
-        return Err(refused());
-    }
     if !matches!(live_endpoint(&key, &service), Ok(current) if current == expected_endpoint) {
         close_registered(&mut state, &key, Some(&registration))?;
         return Err(refused());

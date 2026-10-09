@@ -135,6 +135,7 @@ fn unix_only() {}
         macos = repin.target_tests(target, 'aarch64-apple-darwin')
         self.assertGreater(len(linux), 0)
         self.assertGreater(len(macos), 0)
+        self.assertNotEqual(linux, macos)
         self.assertEqual(repin.assignment_value(source, 'CONSOLIDATED_TESTS')['ngg'][1], len(linux))
         self.assertEqual(repin.assignment_value(source, 'MACOS_CONSOLIDATED_TESTS')['ngg'], len(macos))
         self.assertEqual(repin.assignment_value(source, 'EXPECTED_NAME_DIGESTS')['ngg'], repin.digest(linux, 'ngg'))

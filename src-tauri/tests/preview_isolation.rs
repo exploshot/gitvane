@@ -1,14 +1,16 @@
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, sync::Mutex, time::Duration};
 
 use ngg::error::IpcErrorCode;
 use ngg::preview_commands::{
     PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewOpenRegistry, PreviewSessionKey,
-    clamp_preview_bounds, preview_navigation_allowed, preview_session_is_live, preview_session_key,
+    await_preview_installation, clamp_preview_bounds, preview_navigation_allowed,
+    preview_session_is_live, preview_session_key,
 };
 use shared_types::preview::{PreviewConnection, PreviewIdentity, PreviewPhase, PreviewSession};
 
 const CAPABILITY_DIRECTORY: &str = "capabilities";
 const CAPABILITY_FILE_COUNT: usize = 2;
+const REGISTERED_CHILD_COUNT: usize = 1;
 const MAIN_WEBVIEW: &str = "main";
 
 fn capability_files() -> Vec<PathBuf> {
@@ -51,8 +53,15 @@ fn preview_webview_cannot_inherit_main_webview_capabilities() {
     assert!(webview_source.contains(".bootstrap_url(&key.identity, key.generation)"));
     assert!(webview_source.contains("WebviewUrl::External(blank)"));
     assert!(webview_source.contains("install_preview_permission_handler(platform)"));
-    assert!(webview_source.contains("let installed = match receiver.await"));
+    assert!(webview_source.contains("await_preview_installation(receiver, &webviews.inner"));
     assert!(webview_source.contains("webview.navigate(bootstrap)"));
+    #[cfg(target_os = "linux")]
+    {
+        assert!(webview_source.contains("self.0.inner().connect_permission_request"));
+        assert!(webview_source.contains(
+            "register_preview_permission_handler(&WebkitPreviewPermissionPlatform(platform))"
+        ));
+    }
     #[cfg(target_os = "macos")]
     assert!(
         webview_source
@@ -60,8 +69,8 @@ fn preview_webview_cannot_inherit_main_webview_capabilities() {
     );
 }
 
-#[test]
-fn preview_reopened_child_survives_stale_installation_and_cleanup() {
+#[tokio::test]
+async fn preview_reopened_child_survives_stale_installation_and_cleanup() {
     let key = PreviewSessionKey {
         identity: PreviewIdentity {
             repository_identity: "directory:1:2".into(),
@@ -71,13 +80,29 @@ fn preview_reopened_child_survives_stale_installation_and_cleanup() {
         },
         generation: 2,
     };
-    let mut registry = PreviewOpenRegistry::default();
-    registry.register(key.clone(), "first".into(), "first child");
-    assert!(registry.is_current(&key, "first"));
-    assert_eq!(registry.take_current(&key, None), Some(("first".into(), "first child")));
-    registry.register(key.clone(), "second".into(), "replacement child");
-    assert!(!registry.is_current(&key, "first"));
+    let registry = Mutex::new(PreviewOpenRegistry::default());
+    registry.lock().expect("registry").register(key.clone(), "first".into(), "first child");
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let installation =
+        await_preview_installation(receiver, &registry, |state| state.is_current(&key, "first"));
+    tokio::pin!(installation);
+    assert!(tokio::time::timeout(Duration::ZERO, &mut installation).await.is_err());
+    {
+        let mut state = registry.lock().expect("registry");
+        assert_eq!(state.keys().count(), REGISTERED_CHILD_COUNT);
+        assert_eq!(state.take_current(&key, None), Some(("first".into(), "first child")));
+        state.register(key.clone(), "second".into(), "replacement child");
+        assert_eq!(state.keys().count(), REGISTERED_CHILD_COUNT);
+    }
+    sender.send(Ok(())).expect("installation completion");
+    match installation.await {
+        Ok(_) => panic!("stale installation was accepted"),
+        Err(error) => assert_eq!(error.code, IpcErrorCode::Refused),
+    }
+    let mut registry = registry.lock().expect("registry");
+    assert_eq!(registry.keys().count(), REGISTERED_CHILD_COUNT);
     assert_eq!(registry.take_current(&key, Some("first")), None);
+    assert_eq!(registry.keys().count(), REGISTERED_CHILD_COUNT);
     assert!(registry.is_current(&key, "second"));
     assert_eq!(
         registry.take_current(&key, Some("second")),
@@ -113,16 +138,33 @@ fn preview_media_capture_permission_callback_returns_deny() {
 #[cfg(target_os = "linux")]
 #[test]
 fn preview_linux_permission_signal_denies_and_handles_requests() {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
-    use ngg::preview_commands::deny_preview_webkit_permission;
+    use ngg::preview_commands::{PreviewPermissionPlatform, register_preview_permission_handler};
 
+    struct Fixture {
+        handler: RefCell<Option<Box<dyn Fn(&Cell<bool>) -> bool>>>,
+    }
+
+    impl PreviewPermissionPlatform for Fixture {
+        type Request = Cell<bool>;
+
+        fn connect(&self, handler: Box<dyn Fn(&Self::Request) -> bool>) {
+            self.handler.replace(Some(handler));
+        }
+
+        fn deny(request: &Self::Request) {
+            request.set(true);
+        }
+    }
+
+    let fixture = Fixture { handler: RefCell::new(None) };
+    register_preview_permission_handler(&fixture);
+    let registered = fixture.handler.borrow();
+    let handler = registered.as_ref().expect("permission handler registered");
     let denied = Cell::new(false);
-    assert!(deny_preview_webkit_permission(|| denied.set(true)));
+    assert!(handler(&denied));
     assert!(denied.get());
-    let source = include_str!("../src/preview_commands.rs");
-    assert!(source.contains(".connect_permission_request(|_, request|"));
-    assert!(source.contains("deny_preview_webkit_permission(|| request.deny())"));
 }
 
 fn glob_matches(pattern: &str, value: &str) -> bool {

@@ -12,10 +12,29 @@ const HOTSPOTS_COMMAND: &str = "insights.hotspots";
 const DEFAULT_WINDOW_SECONDS: i64 = 90 * 24 * 60 * 60;
 const SECONDS_OUT_OF_RANGE: &str = "current time is outside the hotspot window range";
 const UNAVAILABLE_PREFIX: &str = "Unavailable: ";
+const INDEX_BUILDING_TEXT: &str = "Repository history is indexing. Retry shortly.\n";
+const SNAPSHOT_REPLACED_TEXT: &str = "Repository history changed. Retry shortly.\n";
 
 pub fn unavailable(reason: String) -> Result<Output, Failure> {
-    let hotspots = FileHotspots::Unavailable { reason: reason.clone() };
-    Output::new(HOTSPOTS_COMMAND, &hotspots, format!("{UNAVAILABLE_PREFIX}{reason}\n"))
+    present(FileHotspots::Unavailable { reason })
+}
+
+pub fn present(hotspots: FileHotspots) -> Result<Output, Failure> {
+    let text = match &hotspots {
+        FileHotspots::Available { files, .. } => files
+            .iter()
+            .map(|file| {
+                format!(
+                    "{}\t+{}\t-{}\t{} commits\t{}\n",
+                    file.path, file.insertions, file.deletions, file.commit_count, file.last_touch
+                )
+            })
+            .collect(),
+        FileHotspots::Unavailable { reason } => format!("{UNAVAILABLE_PREFIX}{reason}\n"),
+        FileHotspots::IndexBuilding => INDEX_BUILDING_TEXT.to_owned(),
+        FileHotspots::SnapshotReplaced => SNAPSHOT_REPLACED_TEXT.to_owned(),
+    };
+    Output::new(HOTSPOTS_COMMAND, &hotspots, text)
 }
 
 pub fn settle(
@@ -81,23 +100,7 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
             let ReadResult::FileHotspots(hotspots) = result else {
                 return Err(result_mismatch(HOTSPOTS_COMMAND));
             };
-            let text = match &hotspots {
-                FileHotspots::Available { files, .. } => files
-                    .iter()
-                    .map(|file| {
-                        format!(
-                            "{}\t+{}\t-{}\t{} commits\t{}\n",
-                            file.path,
-                            file.insertions,
-                            file.deletions,
-                            file.commit_count,
-                            file.last_touch
-                        )
-                    })
-                    .collect(),
-                FileHotspots::Unavailable { reason } => format!("Unavailable: {reason}\n"),
-            };
-            Output::new(HOTSPOTS_COMMAND, &hotspots, text)
+            present(hotspots)
         }
     }
 }

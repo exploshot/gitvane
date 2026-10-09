@@ -64,6 +64,23 @@ fn hotspots_json_reports_unavailable_when_history_status_fails() {
 }
 
 #[test]
+fn hotspots_cli_preserves_transient_read_states() {
+    let cases = [
+        (workspace_runtime::file_hotspots::FileHotspots::IndexBuilding, "indexing"),
+        (workspace_runtime::file_hotspots::FileHotspots::SnapshotReplaced, "changed"),
+    ];
+    assert!(cases.len() > 0);
+    for (state, text) in cases {
+        let output = insights::present(state).expect("typed hotspot output");
+        assert_eq!(output.command, "insights.hotspots");
+        assert!(output.text.contains(text));
+        assert!(!output.text.contains("Unavailable:"));
+        assert_ne!(output.result["state"], "unavailable");
+        assert_eq!(output.exit_code(), 0);
+    }
+}
+
+#[test]
 fn hotspots_remote_loss_during_shutdown_stays_unavailable() {
     let initial = insights::unavailable("remote session lost during read".to_owned())
         .expect("typed unavailable output");

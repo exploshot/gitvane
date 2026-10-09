@@ -762,6 +762,44 @@ fn index_snapshot(
 }
 
 impl HistoryIndexService {
+    fn hotspot_snapshot_replaced(
+        &self,
+        admission: &HistoryAdmission,
+        snapshot: &str,
+    ) -> Result<bool> {
+        admission.checkpoint()?;
+        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
+        let owned = |entry: &Entry| {
+            entry.authority.owner == admission.owner
+                && entry.canonical_repo == admission.repository_key()
+        };
+        if let Some(entry) =
+            entries.values().find(|entry| owned(entry) && entry.snapshot == snapshot)
+        {
+            return Ok(store::get_commit_index_status(&self.db, &entry.store_key)?
+                .is_some_and(|status| status.snapshot != snapshot));
+        }
+        Ok(entries.values().any(owned))
+    }
+
+    fn hotspot_snapshot_result<T>(
+        &self,
+        admission: &HistoryAdmission,
+        snapshot: &str,
+        result: Result<T>,
+    ) -> Result<Option<T>> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(error) => {
+                if self.hotspot_snapshot_replaced(admission, snapshot)? {
+                    Ok(None)
+                } else {
+                    Err(error)
+                }
+            }
+        }
+    }
+
     pub fn file_hotspots(
         &self,
         admission: &HistoryAdmission,
@@ -771,11 +809,13 @@ impl HistoryIndexService {
     ) -> Result<crate::file_hotspots::FileHotspots> {
         use crate::file_hotspots::{FileHotspots, MAX_HOTSPOT_COMMITS, MAX_HOTSPOT_SOURCE_BYTES};
 
-        let status = self.progress(admission, snapshot)?;
+        let Some(status) =
+            self.hotspot_snapshot_result(admission, snapshot, self.progress(admission, snapshot))?
+        else {
+            return Ok(FileHotspots::SnapshotReplaced);
+        };
         if !status.is_complete {
-            return Ok(FileHotspots::Unavailable {
-                reason: "repository history is still indexing".to_owned(),
-            });
+            return Ok(FileHotspots::IndexBuilding);
         }
         let mut nodes = Vec::new();
         let mut source_total = 0usize;
@@ -784,7 +824,14 @@ impl HistoryIndexService {
             checkpoint()?;
             let count =
                 (status.indexed_count - start).min(u64::from(store::COMMIT_INDEX_MAX_RANGE)) as u32;
-            let page = self.range(admission, snapshot, start, count, None)?;
+            let Some(page) = self.hotspot_snapshot_result(
+                admission,
+                snapshot,
+                self.range(admission, snapshot, start, count, None),
+            )?
+            else {
+                return Ok(FileHotspots::SnapshotReplaced);
+            };
             if page.nodes.is_empty() {
                 return Ok(FileHotspots::Unavailable {
                     reason: "indexed history has an incomplete page".to_owned(),
@@ -810,17 +857,28 @@ impl HistoryIndexService {
                 });
             }
         }
-        let current = self.progress(admission, snapshot)?;
+        let Some(current) =
+            self.hotspot_snapshot_result(admission, snapshot, self.progress(admission, snapshot))?
+        else {
+            return Ok(FileHotspots::SnapshotReplaced);
+        };
         if current.snapshot != status.snapshot || current.indexed_count != status.indexed_count {
-            return Ok(FileHotspots::Unavailable {
-                reason: "repository history changed during hotspot analysis".to_owned(),
-            });
+            return Ok(FileHotspots::SnapshotReplaced);
         }
         let path = admission
             .repository_key()
             .to_str()
             .ok_or_else(|| invalid("hotspot repository path is not UTF-8"))?;
-        crate::file_hotspots::from_indexed_commits(path, &nodes, since, checkpoint)
+        let result = crate::file_hotspots::from_indexed_commits(path, &nodes, since, checkpoint)?;
+        let Some(latest) =
+            self.hotspot_snapshot_result(admission, snapshot, self.progress(admission, snapshot))?
+        else {
+            return Ok(FileHotspots::SnapshotReplaced);
+        };
+        if latest.snapshot != status.snapshot || latest.indexed_count != status.indexed_count {
+            return Ok(FileHotspots::SnapshotReplaced);
+        }
+        Ok(result)
     }
     fn reserve_retiring_pin_workers<'a>(
         &self,

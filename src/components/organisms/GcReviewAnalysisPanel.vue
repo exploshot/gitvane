@@ -126,47 +126,19 @@ watch(() => [props.repositoryPath, props.analysis?.scope.headOid] as const, asyn
   if (path === null || path === undefined) return
   const current = (): boolean => request === hotspotRequest
   const since = Math.floor(Date.now() / REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
-  const schedule = (snapshot: string): void => {
-    timer = setTimeout(() => { timer = null; void poll(snapshot) }, REVIEW_HOTSPOT_INDEX_POLL_MS)
-  }
-  async function readStatus(): Promise<void> {
+  async function readHotspots(): Promise<void> {
     try {
-      const status = unwrapIpc(await commands.getCommitIndexStatus(path, null, false))
+      const result = unwrapIpc(await commands.getFileHotspots(path, since))
       if (!current()) return
-      if (!status.isComplete) {
-        schedule(status.snapshot)
-        return
+      hotspotResult.value = result
+      if (result.state === 'indexBuilding' || result.state === 'snapshotReplaced') {
+        timer = setTimeout(() => { timer = null; void readHotspots() }, REVIEW_HOTSPOT_INDEX_POLL_MS)
       }
-      const completed = unwrapIpc(await commands.getFileHotspots(path, since))
-      if (current()) hotspotResult.value = completed
     } catch {
       if (current()) hotspotResult.value = { state: 'unavailable', reason: copy.hotspotsUnavailable }
     }
   }
-  async function poll(snapshot: string): Promise<void> {
-    try {
-      const progress = unwrapIpc(await commands.getCommitIndexProgress(path, snapshot))
-      if (!current()) return
-      if (progress.snapshot !== snapshot) {
-        await readStatus()
-      } else if (progress.isComplete) {
-        const completed = unwrapIpc(await commands.getFileHotspots(path, since))
-        if (current()) hotspotResult.value = completed
-      } else {
-        schedule(snapshot)
-      }
-    } catch {
-      if (current()) await readStatus()
-    }
-  }
-  try {
-    const result = unwrapIpc(await commands.getFileHotspots(path, since))
-    if (!current()) return
-    hotspotResult.value = result
-    if (result.state === 'unavailable') await readStatus()
-  } catch {
-    if (current()) hotspotResult.value = { state: 'unavailable', reason: copy.hotspotsUnavailable }
-  }
+  await readHotspots()
 }, { immediate: true })
 const hotspotsByPath = computed(() => new Map<string, FileHotspot>(
   hotspotResult.value?.state === 'available'

@@ -45,6 +45,17 @@ fn hotspot_read_rejects_mismatched_window_and_duplicate_paths() {
     let control =
         ReadResult::FileHotspots(FileHotspots::Unavailable { reason: "\u{1b}[31m".to_owned() });
     assert!(control.validate_indexed_history(&request).is_err());
+    let states = [
+        (FileHotspots::IndexBuilding, "indexBuilding"),
+        (FileHotspots::SnapshotReplaced, "snapshotReplaced"),
+    ];
+    assert!(!states.is_empty());
+    for (state, wire_state) in states {
+        let json = serde_json::to_value(&state).expect("transient state serializes");
+        assert_eq!(json["state"], wire_state);
+        let transient = ReadResult::FileHotspots(state);
+        assert!(transient.validate_indexed_history(&request).is_ok());
+    }
 }
 use workspace_runtime::remote_codec::ProtocolBinding;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};

@@ -122,130 +122,74 @@ describe('GcReviewAnalysisPanel', () => {
     expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
   })
 
-  it('refreshes file hotspots after repository history finishes indexing', async () => {
-    vi.useFakeTimers()
-    const hotspot = { path: 'src/request.ts', insertions: 19, deletions: 7,
-      commitCount: 3, lastTouch: 1_700_000_100, hotspot: true }
-    const request = vi.spyOn(commands, 'getFileHotspots')
-      .mockResolvedValueOnce({ status: 'ok', data: { state: 'unavailable', reason: 'repository history is still indexing' } })
-      .mockResolvedValueOnce({ status: 'ok', data: { state: 'available', since: 0, files: [hotspot] } })
-    const status = vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({
-      status: 'ok', data: { snapshot: 'indexing', indexedCount: 1, totalCount: 2, isComplete: false },
-    })
-    const progress = vi.spyOn(commands, 'getCommitIndexProgress').mockResolvedValue({
-      status: 'ok', data: { snapshot: 'indexing', indexedCount: 2, totalCount: 2, isComplete: true },
-    })
-    const wrapper = mount(GcReviewAnalysisPanel, { props: {
-      analysis: analysis(), density: '10x', repositoryPath: '/repo',
-    } })
+  const hotspotReadCases = [
+    { status: 'building', reads: ['indexBuilding', 'available'] },
+    { status: 'complete', reads: ['indexBuilding', 'snapshotReplaced', 'available'] },
+    { status: 'building', reads: ['snapshotReplaced', 'indexBuilding', 'available'] },
+    { status: 'complete', reads: ['snapshotReplaced', 'available'] },
+    { status: 'building', reads: ['available'] },
+    { status: 'complete', reads: ['available'] },
+    { status: 'building', reads: ['unavailable'] },
+    { status: 'complete', reads: ['unavailable'] },
+    { status: 'building', reads: ['indexBuilding', 'unavailable'] },
+    { status: 'complete', reads: ['snapshotReplaced', 'unavailable'] },
+  ] as const
+  if (hotspotReadCases.length === 0) throw new Error('hotspot read cases are empty')
 
-    await Promise.resolve()
-    await Promise.resolve()
-    await nextTick()
-    await vi.advanceTimersByTimeAsync(REVIEW_HOTSPOT_INDEX_POLL_MS)
-    await nextTick()
+  it.each(hotspotReadCases)(
+    'uses hotspot reads when status is $status and reads are $reads',
+    async ({ status: indexState, reads }) => {
+      vi.useFakeTimers()
+      const hotspot = { path: 'src/request.ts', insertions: 19, deletions: 7,
+        commitCount: 3, lastTouch: 1_700_000_100, hotspot: true }
+      const request = vi.spyOn(commands, 'getFileHotspots')
+      for (const state of reads) {
+        const data = state === 'available'
+          ? { state, since: 0, files: [hotspot] }
+          : state === 'unavailable'
+            ? { state, reason: 'repository is unavailable' }
+            : { state }
+        request.mockResolvedValueOnce({ status: 'ok', data })
+      }
+      const status = vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({
+        status: 'ok', data: {
+          snapshot: 'observed', indexedCount: indexState === 'complete' ? 2 : 1,
+          totalCount: 2, isComplete: indexState === 'complete',
+        },
+      })
+      const progress = vi.spyOn(commands, 'getCommitIndexProgress')
+      const wrapper = mount(GcReviewAnalysisPanel, { props: {
+        analysis: analysis(), density: '10x', repositoryPath: '/repo',
+      } })
 
-    expect(status).toHaveBeenCalledWith('/repo', null, false)
-    expect(progress).toHaveBeenCalledWith('/repo', 'indexing')
-    expect(request).toHaveBeenCalledTimes(2)
-    expect(wrapper.find('.review-analysis-hotspot').text()).toContain('3 commits')
-    expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('restarts hotspot polling when the index snapshot is replaced', async () => {
-    vi.useFakeTimers()
-    const hotspot = { path: 'src/request.ts', insertions: 19, deletions: 7,
-      commitCount: 3, lastTouch: 1_700_000_100, hotspot: true }
-    const request = vi.spyOn(commands, 'getFileHotspots')
-      .mockResolvedValueOnce({ status: 'ok', data: { state: 'unavailable', reason: 'repository history is still indexing' } })
-      .mockResolvedValueOnce({ status: 'ok', data: { state: 'available', since: 0, files: [hotspot] } })
-    const status = vi.spyOn(commands, 'getCommitIndexStatus')
-      .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'old', indexedCount: 1, totalCount: 2, isComplete: false } })
-      .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'replacement', indexedCount: 1, totalCount: 2, isComplete: false } })
-    const progress = vi.spyOn(commands, 'getCommitIndexProgress')
-      .mockRejectedValueOnce(new Error('commit index snapshot is stale'))
-      .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'replacement', indexedCount: 2, totalCount: 2, isComplete: true } })
-    const wrapper = mount(GcReviewAnalysisPanel, { props: {
-      analysis: analysis(), density: '10x', repositoryPath: '/repo',
-    } })
-
-    await Promise.resolve()
-    await Promise.resolve()
-    await nextTick()
-    await vi.advanceTimersByTimeAsync(REVIEW_HOTSPOT_INDEX_POLL_MS)
-    await vi.advanceTimersByTimeAsync(REVIEW_HOTSPOT_INDEX_POLL_MS)
-    await nextTick()
-
-    expect(status).toHaveBeenCalledTimes(2)
-    expect(progress).toHaveBeenCalledTimes(2)
-    expect(progress.mock.calls).toEqual([['/repo', 'old'], ['/repo', 'replacement']])
-    expect(request).toHaveBeenCalledTimes(2)
-    expect(wrapper.find('.review-analysis-hotspot').text()).toContain('3 commits')
-    expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('rechecks index status when progress reports a replacement snapshot', async () => {
-    vi.useFakeTimers()
-    const hotspot = { path: 'src/request.ts', insertions: 19, deletions: 7,
-      commitCount: 3, lastTouch: 1_700_000_100, hotspot: true }
-    const request = vi.spyOn(commands, 'getFileHotspots')
-      .mockResolvedValueOnce({ status: 'ok', data: { state: 'unavailable', reason: 'repository history is still indexing' } })
-      .mockResolvedValueOnce({ status: 'ok', data: { state: 'available', since: 0, files: [hotspot] } })
-    const status = vi.spyOn(commands, 'getCommitIndexStatus')
-      .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'old', indexedCount: 1, totalCount: 2, isComplete: false } })
-      .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'replacement', indexedCount: 2, totalCount: 2, isComplete: true } })
-    const progress = vi.spyOn(commands, 'getCommitIndexProgress').mockResolvedValueOnce({
-      status: 'ok', data: { snapshot: 'replacement', indexedCount: 2, totalCount: 2, isComplete: true },
-    })
-    const wrapper = mount(GcReviewAnalysisPanel, { props: {
-      analysis: analysis(), density: '10x', repositoryPath: '/repo',
-    } })
-
-    await Promise.resolve()
-    await Promise.resolve()
-    await nextTick()
-    await vi.advanceTimersByTimeAsync(REVIEW_HOTSPOT_INDEX_POLL_MS)
-    await nextTick()
-
-    expect(status).toHaveBeenCalledTimes(2)
-    expect(progress).toHaveBeenCalledTimes(1)
-    expect(progress).toHaveBeenCalledWith('/repo', 'old')
-    expect(request).toHaveBeenCalledTimes(2)
-    expect(wrapper.find('.review-analysis-hotspot').text()).toContain('3 commits')
-    wrapper.unmount()
-  })
-
-  it('rechecks file hotspots when indexing finishes before the status read', async () => {
-    const hotspot = { path: 'src/request.ts', insertions: 19, deletions: 7,
-      commitCount: 3, lastTouch: 1_700_000_100, hotspot: true }
-    const request = vi.spyOn(commands, 'getFileHotspots')
-      .mockResolvedValueOnce({ status: 'ok', data: { state: 'unavailable', reason: 'repository history is still indexing' } })
-      .mockResolvedValueOnce({ status: 'ok', data: { state: 'available', since: 0, files: [hotspot] } })
-    vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({
-      status: 'ok', data: { snapshot: 'complete', indexedCount: 2, totalCount: 2, isComplete: true },
-    })
-    const wrapper = mount(GcReviewAnalysisPanel, { props: {
-      analysis: analysis(), density: '10x', repositoryPath: '/repo',
-    } })
-
-    await flushPromises()
-
-    expect(request).toHaveBeenCalledTimes(2)
-    expect(wrapper.find('.review-analysis-hotspot').text()).toContain('3 commits')
-    wrapper.unmount()
-  })
+      await Promise.resolve()
+      await Promise.resolve()
+      await nextTick()
+      for (let index = 1; index < reads.length; index += 1) {
+        await vi.advanceTimersByTimeAsync(REVIEW_HOTSPOT_INDEX_POLL_MS)
+      }
+      await nextTick()
+      expect(request).toHaveBeenCalledTimes(reads.length)
+      expect(status).not.toHaveBeenCalled()
+      expect(progress).not.toHaveBeenCalled()
+      if (reads[reads.length - 1] === 'available') {
+        expect(wrapper.find('.review-analysis-hotspot').text()).toContain('3 commits')
+        expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
+      } else {
+        expect(wrapper.find('.review-analysis-unavailable[role="status"]').text()).toBe(REVIEW_ANALYSIS_COPY.hotspotsUnavailable)
+        expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
+      }
+      await vi.advanceTimersByTimeAsync(REVIEW_HOTSPOT_INDEX_POLL_MS)
+      expect(request).toHaveBeenCalledTimes(reads.length)
+      wrapper.unmount()
+    },
+  )
 
   it('cancels a pending hotspot refresh when the repository changes', async () => {
     vi.useFakeTimers()
     const request = vi.spyOn(commands, 'getFileHotspots')
-      .mockResolvedValueOnce({ status: 'ok', data: { state: 'unavailable', reason: 'repository history is still indexing' } })
+      .mockResolvedValueOnce({ status: 'ok', data: { state: 'indexBuilding' } })
       .mockResolvedValueOnce({ status: 'ok', data: { state: 'available', since: 0, files: [] } })
-    vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({
-      status: 'ok', data: { snapshot: 'old', indexedCount: 0, totalCount: 1, isComplete: false },
-    })
-    const progress = vi.spyOn(commands, 'getCommitIndexProgress')
     const wrapper = mount(GcReviewAnalysisPanel, { props: {
       analysis: analysis(), density: '10x', repositoryPath: '/old',
     } })
@@ -256,7 +200,6 @@ describe('GcReviewAnalysisPanel', () => {
 
     expect(request).toHaveBeenCalledTimes(2)
     expect(request.mock.calls.map(([path]) => path)).toEqual(['/old', '/new'])
-    expect(progress).not.toHaveBeenCalled()
     expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
     wrapper.unmount()
   })

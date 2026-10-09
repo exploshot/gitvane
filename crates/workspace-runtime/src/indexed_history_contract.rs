@@ -149,6 +149,13 @@ impl ReadResult {
                         == files.len()
             }
             (
+                Self::FileHotspots(
+                    crate::file_hotspots::FileHotspots::IndexBuilding
+                    | crate::file_hotspots::FileHotspots::SnapshotReplaced,
+                ),
+                ReadOperation::FileHotspots { .. },
+            ) => true,
+            (
                 Self::FileHotspots(crate::file_hotspots::FileHotspots::Unavailable { reason }),
                 ReadOperation::FileHotspots { .. },
             ) => {

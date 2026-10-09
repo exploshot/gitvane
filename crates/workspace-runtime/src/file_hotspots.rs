@@ -26,6 +26,8 @@ pub struct FileHotspot {
 #[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum FileHotspots {
     Available { since: i64, files: Vec<FileHotspot> },
+    IndexBuilding,
+    SnapshotReplaced,
     Unavailable { reason: String },
 }
 

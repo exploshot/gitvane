@@ -10,6 +10,7 @@ use workspace_runtime::file_hotspots::{FileHotspots, from_indexed_commits};
 const REVIEW_HOTSPOT_WINDOW_SECONDS: i64 = 90 * 24 * 60 * 60;
 const REVIEW_HOTSPOT_TIME_OUT_OF_RANGE: &str = "review hotspot window is outside timestamp range";
 const REVIEW_HOTSPOT_GRAPH_LIMIT: &str = "commit graph exceeds the hotspot analysis limit";
+const REVIEW_HOTSPOT_HISTORY_CHANGED: &str = "repository history changed during review analysis";
 
 fn hotspot_error(error: Error) -> Result<ReviewHotspotInput> {
     match error {
@@ -65,6 +66,11 @@ pub fn analyze_with_repository_hotspots(
                     .collect(),
             ),
             Ok(FileHotspots::Unavailable { reason }) => ReviewHotspotInput::Unavailable { reason },
+            Ok(FileHotspots::IndexBuilding | FileHotspots::SnapshotReplaced) => {
+                ReviewHotspotInput::Unavailable {
+                    reason: REVIEW_HOTSPOT_HISTORY_CHANGED.to_owned(),
+                }
+            }
             Err(error) => hotspot_error(error)?,
         }
     };

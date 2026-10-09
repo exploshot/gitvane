@@ -423,6 +423,40 @@ export class Ci {
   }
 
   @func()
+  async microvmMeasurementMacosTestBin(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory): Promise<File> {
+    const cargoJobs = await this.probedCargoJobs(source)
+    const builder = dag.container().from(RUST_IMAGE)
+      .withExec(['apt-get', 'update'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
+      .withExec(['python3', '-m', 'venv', '/opt/zig'])
+      .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
+      .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
+      .withWorkdir(TOOLCHAIN_PATH)
+      .withExec(['python3', '-c', `import subprocess, tomllib; config = tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']; subprocess.run(['rustup', 'toolchain', 'install', config['channel'], '--profile', config['profile'], '--target', '${CLI_MACOS_TARGET}'], check=True)`])
+      .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
+      .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
+      .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
+      .withEnvVariable('SDKROOT', '/opt/macos-sdk')
+      .withEnvVariable('MACOSX_DEPLOYMENT_TARGET', MACOS_DEPLOYMENT_TARGET)
+      .withEnvVariable('OPENSSL_STATIC', '1')
+      .withEnvVariable('LIBZ_SYS_STATIC', '1')
+      .withMountedDirectory('/opt/macos-sdk', macosSdk)
+      .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
+      .withWorkdir('/src')
+      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
+      .withExec(['cargo', 'zigbuild', '--locked', '-p', MICROVM_MEASUREMENT_PACKAGE, '--test', MICROVM_MEASUREMENT_TEST, '--target', CLI_MACOS_TARGET, '--message-format=json'])
+    const executablePath = remoteLiveTestExecutablePath(await builder.stdout(), MICROVM_MEASUREMENT_TEST)
+    const bundlePath = `/bundle/${MICROVM_MEASUREMENT_TEST}`
+    const bundle = builder
+      .withExec(['sh', '-ec', `file '${executablePath}' | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
+      .withExec(['install', '-D', executablePath, bundlePath])
+    await bundle.sync()
+    return bundle.file(bundlePath)
+  }
+
+  @func()
   async e2eFixtureBin(@argument({ ignore: SOURCE_IGNORE }) source: Directory, arch: string = 'native'): Promise<File> {
     const builder = await this.testBinaryRustContainer(source, arch)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', E2E_FIXTURE_PACKAGE, '--bin', E2E_FIXTURE_BINARY])

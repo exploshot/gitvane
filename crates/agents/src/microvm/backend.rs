@@ -370,6 +370,9 @@ pub trait BackendDriver: Send + Sync {
     fn recovery_identity(&self) -> Result<Option<String>> {
         Ok(None)
     }
+    fn in_process_vm_active(&self) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -397,6 +400,9 @@ impl BackendHandle {
     }
     pub fn recovery_identity(&self) -> Result<Option<String>> {
         self.inner.recovery_identity()
+    }
+    pub fn in_process_vm_active(&self) -> Result<bool> {
+        self.inner.in_process_vm_active()
     }
     pub fn share_binding(&self) -> ShareBinding {
         self.inner.share_binding()

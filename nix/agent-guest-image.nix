@@ -49,7 +49,7 @@ let
     version = "1";
     dontUnpack = true;
     buildPhase = ''
-      $CC -O2 -Wall -Wextra -Werror -static -include ${commandHeader} -include ${./guest-input.h} -include ${./guest-inbox.h} ${./guest-task-service.c} -o gitvane-task-service
+      $CC -O2 -Wall -Wextra -Werror -static -D_GNU_SOURCE -include ${commandHeader} -include ${./guest-input.h} -include ${./guest-inbox.h} ${./guest-task-service.c} -o gitvane-task-service
       $CC -O2 -Wall -Wextra -Werror -static ${./guest-preview-proxy.c} -o gitvane-preview-proxy
     '';
     installPhase = ''

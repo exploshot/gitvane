@@ -1,3 +1,5 @@
+import ast
+import fnmatch
 import re
 import unittest
 from pathlib import Path
@@ -8,6 +10,7 @@ FLAKE = ROOT / 'flake.nix'
 DEFINITION = ROOT / 'nix/agent-guest-image.nix'
 LINT_SMOKE = ROOT / 'nix/guest-lint-smoke.sh'
 DAGGER = ROOT / 'ci/src/guest_image.ts'
+SIDECAR_DAGGER = ROOT / 'ci/src/sidecar_bundle.ts'
 RELAY = ROOT / 'nix/guest-mcp-relay.c'
 TASK_SERVICE = ROOT / 'nix/guest-task-service.c'
 PREVIEW_PROXY = ROOT / 'nix/guest-preview-proxy.c'
@@ -19,6 +22,35 @@ WORKFLOW = ROOT / '.github/workflows/guest-image.yml'
 
 
 class GuestImageDefinitionTests(unittest.TestCase):
+    def test_nix_source_mounts_cover_local_flake_references(self):
+        required = {'flake.nix', 'flake.lock'}
+        pending = [FLAKE]
+        scanned = set()
+        while pending:
+            definition = pending.pop()
+            if definition in scanned:
+                continue
+            scanned.add(definition)
+            for reference in re.findall(r'\./([a-zA-Z0-9_./-]+)', definition.read_text()):
+                path = (definition.parent / reference).resolve()
+                self.assertTrue(path.is_file(), path)
+                required.add(path.relative_to(ROOT).as_posix())
+                if path.suffix == '.nix':
+                    pending.append(path)
+        self.assertGreater(len(scanned), 0)
+        self.assertGreater(len(required), 2)
+        self.assertIn('rust-toolchain.toml', required)
+        for module, source_name in ((DAGGER, 'GUEST_SOURCE'), (SIDECAR_DAGGER, 'SIDECAR_SOURCE')):
+            with self.subTest(module=module.name):
+                source = module.read_text()
+                matches = re.findall(rf'const {source_name} = (\[[^\]]+\])', source)
+                self.assertEqual(len(matches), 1)
+                includes = ast.literal_eval(matches[0])
+                self.assertGreater(len(includes), 0)
+                self.assertIn(f'include: {source_name}', source)
+                missing = {path for path in required if not any(fnmatch.fnmatchcase(path, pattern) for pattern in includes)}
+                self.assertEqual(missing, set())
+
     def test_preview_proxy_is_built_into_the_guest_and_dials_only_loopback(self):
         image = DEFINITION.read_text()
         proxy = PREVIEW_PROXY.read_text()
@@ -161,6 +193,17 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('cargo clippy --locked --offline -- -D warnings', smoke)
         self.assertIn('npm run lint', smoke)
         self.assertIn('test "$(cat smoke-worktree/npm-lint-ran)" = ok', smoke)
+
+    def test_feature_macros_precede_every_forced_include(self):
+        definition = DEFINITION.read_text()
+        compiles = [line for line in definition.splitlines() if '$CC ' in line]
+        self.assertEqual(len(compiles), 3)
+        for line in compiles:
+            source = (ROOT / 'nix' / re.findall(r'\./(guest-[a-z-]+\.c)', line)[0]).read_text()
+            if '-include' in line:
+                self.assertNotIn('#define _GNU_SOURCE', source)
+                if 'setresuid' in source:
+                    self.assertLess(line.index('-D_GNU_SOURCE'), line.index('-include'))
 
     def test_relay_connects_to_the_host_over_vsock(self):
         source = RELAY.read_text()

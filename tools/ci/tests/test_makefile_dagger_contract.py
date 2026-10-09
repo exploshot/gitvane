@@ -44,3 +44,16 @@ class MakefileDaggerContractTests(unittest.TestCase):
             self.assertIn("arch: string = 'native'", signature.group())
         self.assertIn("TEST_BINARY_PLATFORMS: Record<string, Platform | undefined>", self.module)
         self.assertIn('dag.container({ platform })', self.module)
+
+    def test_macos_microvm_export_uses_sdk_and_macho_test_target(self):
+        marker = '\nmicrovm-measurement-macos-testbin: gate-lock-acquire\n'
+        self.assertIn(marker, self.makefile)
+        recipe = self.makefile.split(marker, 1)[1].split('\n\n', 1)[0]
+        self.assertIn('microvm-measurement-macos-test-bin --source=. --macos-sdk="$$sdk"', recipe)
+        self.assertIn('agents_integration-macos-arm64', recipe)
+        method = self.module.split('async microvmMeasurementMacosTestBin(', 1)[1].split('\n  @func()', 1)[0]
+        self.assertIn("'cargo', 'zigbuild'", method)
+        self.assertIn("'--test', MICROVM_MEASUREMENT_TEST", method)
+        self.assertIn("'--target', CLI_MACOS_TARGET", method)
+        self.assertIn("'Mach-O 64-bit (arm64|aarch64) executable'", method)
+        self.assertIn("return bundle.file(bundlePath)", method)

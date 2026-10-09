@@ -1485,6 +1485,7 @@ enum Failure {
     NoInstallReply,
     BadInstallAckNoRevokeReply,
     Identity,
+    MeasuredIdentityHandshake,
     PendingLaunch,
     MountHardlink,
     MountSwapped,
@@ -1496,6 +1497,7 @@ struct FakeBackend {
     log: Log,
     failure: Option<Failure>,
     stop_fails: Arc<AtomicBool>,
+    in_process_vm_active: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
@@ -1565,11 +1567,15 @@ impl SessionBackend for FakeBackend {
         Ok(BackendHandle::from_driver(Box::new(FakeDriver {
             log: Arc::clone(&self.log),
             stop_fails: Arc::clone(&self.stop_fails),
+            in_process_vm_active: Arc::clone(&self.in_process_vm_active),
             early_exit: Arc::clone(&self.early_exit),
             exit_notify: Arc::clone(&self.exit_notify),
             doorbell_requests: Arc::clone(&self.doorbell_requests),
             doorbell_reply: Arc::clone(&self.doorbell_reply),
-            identity: self.failure == Some(Failure::Identity),
+            identity: matches!(
+                self.failure,
+                Some(Failure::Identity | Failure::MeasuredIdentityHandshake)
+            ),
             binding: if matches!(
                 self.failure,
                 Some(Failure::MountSwapped | Failure::MountMatching | Failure::MountMissing)
@@ -1606,6 +1612,7 @@ impl FakeBackend {
 struct FakeDriver {
     log: Log,
     stop_fails: Arc<AtomicBool>,
+    in_process_vm_active: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
@@ -1615,6 +1622,10 @@ struct FakeDriver {
 }
 
 impl BackendDriver for FakeDriver {
+    fn in_process_vm_active(&self) -> Result<bool> {
+        Ok(self.in_process_vm_active.load(Ordering::Acquire))
+    }
+
     fn share_binding(&self) -> ShareBinding {
         self.binding
     }
@@ -1917,7 +1928,10 @@ impl GuestTransport for FakeTransport {
             manifest_digest: MANIFEST_DIGEST.to_owned(),
             mount_root: *self.mounted_root.lock().expect("mounted root"),
         };
-        if self.failure == Some(Failure::HandshakeNonce) {
+        if matches!(
+            self.failure,
+            Some(Failure::HandshakeNonce | Failure::MeasuredIdentityHandshake)
+        ) {
             accepted.nonce[0] ^= 1;
         }
         if self.failure == Some(Failure::HandshakeSession) {
@@ -2232,6 +2246,7 @@ struct Fixture {
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
     resume_record: Arc<Notify>,
     stop_fails: Arc<AtomicBool>,
+    in_process_vm_active: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
     exchange_active: Arc<AtomicBool>,
@@ -2352,6 +2367,7 @@ impl Fixture {
         let launch_gate = Arc::new((Mutex::new(false), Condvar::new()));
         let resume_record = Arc::new(Notify::new());
         let stop_fails = Arc::new(AtomicBool::new(false));
+        let in_process_vm_active = Arc::new(AtomicBool::new(false));
         let early_exit = Arc::new(AtomicBool::new(false));
         let exit_notify = Arc::new(Notify::new());
         let exchange_active = Arc::new(AtomicBool::new(false));
@@ -2360,6 +2376,7 @@ impl Fixture {
             log: Arc::clone(&log),
             failure,
             stop_fails: Arc::clone(&stop_fails),
+            in_process_vm_active: Arc::clone(&in_process_vm_active),
             early_exit: Arc::clone(&early_exit),
             exit_notify: Arc::clone(&exit_notify),
             launch_gate: Arc::clone(&launch_gate),
@@ -2410,6 +2427,7 @@ impl Fixture {
             launch_gate,
             resume_record,
             stop_fails,
+            in_process_vm_active,
             early_exit,
             exit_notify,
             exchange_active,
@@ -4223,6 +4241,97 @@ async fn dropping_start_during_pending_backend_launch_still_cleans_resources() {
 
 use super::measurement_harness;
 
+struct FixedMeasurementProbe;
+
+impl measurement_harness::ResourceProbe for FixedMeasurementProbe {
+    fn snapshot(
+        &self,
+    ) -> measurement_harness::MeasurementResult<measurement_harness::ResourceSnapshot> {
+        Ok(measurement_harness::ResourceSnapshot {
+            vmm_pids: vec![std::process::id()],
+            ..measurement_harness::ResourceSnapshot::default()
+        })
+    }
+}
+
+#[tokio::test]
+async fn measured_cycle_captures_in_cycle_resource_snapshot() {
+    use measurement_harness::{MeasurementClock, MicroVmCycle, MonotonicClock, SessionCycle};
+
+    let fixture = Fixture::new_with_stream(None, 1);
+    let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
+    let mut cycle = MicroVmCycle::new(
+        fixture.spec,
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+        clock,
+    )
+    .with_resource_probe(Arc::new(FixedMeasurementProbe))
+    .expect("resource probe");
+    cycle.run().await.expect("measured cycle");
+    let snapshot = cycle.in_cycle_snapshot().expect("in-cycle snapshot").expect("handshake sample");
+    assert!(!snapshot.vmm_pids.is_empty());
+    assert_eq!(snapshot.vmm_pids, vec![std::process::id()]);
+}
+
+#[tokio::test]
+async fn measured_cycle_reports_owned_in_process_vm_after_clean_stop() {
+    use measurement_harness::{MeasurementClock, MicroVmCycle, MonotonicClock, SessionCycle};
+
+    let fixture = Fixture::new_with_stream(None, 1);
+    fixture.in_process_vm_active.store(true, Ordering::Release);
+    let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
+    let mut cycle = MicroVmCycle::new(
+        fixture.spec,
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+        clock,
+    )
+    .with_resource_probe(Arc::new(FixedMeasurementProbe))
+    .expect("resource probe");
+    cycle.run().await.expect("measured cycle");
+    let during = cycle.in_cycle_snapshot().expect("sample").expect("handshake sample");
+    assert!(during.in_process_vm_active);
+    assert!(cycle.in_process_vm_active().expect("owned VM state"));
+}
+
+#[tokio::test]
+async fn measured_cycle_persists_recovery_identity_before_interrupted_handshake() {
+    use measurement_harness::{
+        MeasurementClock, MeasurementError, MicroVmCycle, MonotonicClock, SessionCycle,
+    };
+
+    let fixture = Fixture::new(Some(Failure::MeasuredIdentityHandshake));
+    let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
+    let mut cycle = MicroVmCycle::new(
+        fixture.spec,
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+        clock,
+    );
+    let result = cycle.run().await;
+    assert!(matches!(
+        result,
+        Err(MeasurementError::Session(Error::MicroVmRefused {
+            stage: MicroVmStage::Handshake,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        }))
+    ));
+    let records = fixture.records.lock().expect("records");
+    assert!(!records.is_empty());
+    assert!(records[0].process_identity.contains("fake-proven-process-identity"));
+    assert_eq!(records[0].session.state, MicroVmState::Stopped);
+}
+
 #[tokio::test]
 async fn measured_cycle_uses_public_session_with_fake_services() {
     use measurement_harness::{MeasurementClock, MicroVmCycle, MonotonicClock, SessionCycle};
@@ -4240,6 +4349,8 @@ async fn measured_cycle_uses_public_session_with_fake_services() {
     );
     let timings = cycle.run().await.expect("measured session cycle");
     assert!(timings.boot_to_handshake_ns > 0);
+    assert!(timings.first_output_bytes > 0);
+    assert!(timings.first_output_bytes_per_second > 0);
     assert!(timings.teardown_ns > 0);
     assert_eq!(fixture.records.lock().expect("records").len(), 1);
 }
@@ -4271,7 +4382,7 @@ async fn measured_cycle_rejects_public_session_residue() {
 async fn live_microvm_measurement() {
     use measurement_harness::{
         ArtifactDigests, MeasurementClock, MeasurementResult, MeasurementSpec, MicroVmCycle,
-        MonotonicClock, NativeHostProbe, SessionCycle, measure_microvm,
+        MonotonicClock, NativeHostProbe, NativeResourceProbe, SessionCycle, measure_microvm,
     };
 
     const LIVE_CYCLES: usize = 10;
@@ -4313,6 +4424,8 @@ async fn live_microvm_measurement() {
         sidecar_sha256: sidecar.as_ref().map(|(_, value)| value.clone()),
     };
     let roots = Mutex::new(Vec::<TempDir>::new());
+    let resource_roots = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+    let resource_probe = Arc::new(NativeResourceProbe { roots: Arc::clone(&resource_roots) });
     let factory = |_: usize,
                    clock: Arc<dyn MeasurementClock>|
      -> MeasurementResult<Box<dyn SessionCycle>> {
@@ -4352,22 +4465,28 @@ async fn live_microvm_measurement() {
             REVISION,
         )?;
         let sql = Arc::new(store::open_app_sql_store(root.path())?);
+        resource_roots.lock().expect("resource roots").push(root.path().to_path_buf());
         roots.lock().expect("fixture roots").push(root);
-        Ok(Box::new(MicroVmCycle::new(
-            spec,
-            Arc::new(agents::microvm::session::NativeSessionBackend),
-            Arc::new(agents::microvm::session::SqlSessionRecords::new(sql)),
-            fixture.gateway_service,
-            Arc::new(agents::microvm::session::NativeGuestTransport::new()),
-            Arc::new(agents::microvm::session::SystemSessionClock),
-            clock,
-        )))
+        let probe: Arc<dyn measurement_harness::ResourceProbe> = resource_probe.clone();
+        Ok(Box::new(
+            MicroVmCycle::new(
+                spec,
+                Arc::new(agents::microvm::session::NativeSessionBackend),
+                Arc::new(agents::microvm::session::SqlSessionRecords::new(sql)),
+                fixture.gateway_service,
+                Arc::new(agents::microvm::session::NativeGuestTransport::new()),
+                Arc::new(agents::microvm::session::SystemSessionClock),
+                clock,
+            )
+            .with_resource_probe(probe)?,
+        ))
     };
     let record = measure_microvm(MeasurementSpec {
         cycles: LIVE_CYCLES,
         host: &NativeHostProbe,
         clock: Arc::new(MonotonicClock),
         digests,
+        resource_probe: Some(resource_probe.as_ref()),
         cycle_factory: &factory,
     })
     .await

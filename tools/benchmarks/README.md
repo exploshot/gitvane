@@ -122,8 +122,10 @@ Run the KVM-free tests with `agents_integration measurement::`. The live
 runner is the ignored `session::live_microvm_measurement` test in the
 `agents_integration` binary. On x86_64 Linux, the orchestrator exports it with
 `make microvm-measurement-testbin` to `dist/microvm/agents_integration`. On
-Apple Silicon, use an equivalent native-built binary signed with the
-virtualization entitlement. Set `MICROVM_TEST_BIN` to the appropriate binary and
+Apple Silicon, `make microvm-measurement-macos-testbin` exports
+`dist/microvm/agents_integration-macos-arm64`; sign it with
+`tools/macos-dev-codesign-runner.sh --sign-only` before running it. Set
+`MICROVM_TEST_BIN` to the appropriate binary and
 run it manually on that host:
 
 ```sh
@@ -153,8 +155,19 @@ launch begins; `boot_to_handshake_ns` ends when the guest handshake returns;
 `first_output_ns` ends at the first received stdout or stderr event; `stop_ns`
 starts at the public stop call and ends when the backend stop returns; and
 `teardown_ns` ends when the public stop returns its complete report. The first
-cycle is the first session in that process; later cycles are warm with respect
-to host caches. Neither label proves an OS-cold boot. Preserve the test binary's
+cycle is labeled `first in-process cycle`; later cycles are warm with respect
+to host caches. Neither label proves an OS-cold boot. Per-cycle resource
+snapshots before launch, at handshake and after teardown record session-scoped
+Linux VMM and virtiofsd PIDs, macOS in-process VM activity, fixture mounts,
+sockets, scratch directories and files, and the host process peak RSS. A new
+resource or a still-active macOS VM after teardown
+rejects the record. `first_output_bytes_per_second` is a first-chunk output
+sample, not sustained guest or VirtioFS throughput. The handshake resource
+probe runs before event receipt, so first-output
+latency and its bytes/s sample include probe time. Start percentiles stop at
+the handshake mark and exclude that probe.
+
+Preserve the test binary's
 build revision, signing mode, artifact provenance, host load and full command
 beside any accepted record. `first_cycle_start_ns` and
 `subsequent_start` p50/p95/p99 summarize preflight plus boot to handshake;

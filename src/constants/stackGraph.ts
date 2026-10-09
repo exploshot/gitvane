@@ -9,6 +9,7 @@ export const STACK_GRAPH = {
   rootLevel: 1,
   overviewRowHeight: 52,
   overviewLaneWidth: 116,
+  overviewWidthPadding: 10,
 } as const
 
 export const STACK_LANE_PALETTE = [

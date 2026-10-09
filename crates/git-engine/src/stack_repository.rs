@@ -512,6 +512,7 @@ impl StackRepository {
                 id: discovered_stack_id(repository_identity, trunk_branch, source, &component),
                 repository_identity: repository_identity.to_string(),
                 trunk_branch: trunk_branch.to_string(),
+                display_name: None,
                 schema_version: STACK_SCHEMA_VERSION,
                 provenance: provenance.clone(),
                 nodes: nodes

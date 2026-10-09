@@ -277,6 +277,7 @@ fn build_anchor_landing_stack(path: &Path, landing: AnchorLanding) -> (Stack, St
         id: StackId::new(ANCHOR_STACK_ID.to_string()),
         repository_identity: identity.to_str().unwrap().to_string(),
         trunk_branch: TRUNK_BRANCH.to_string(),
+        display_name: None,
         schema_version: shared_types::STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![stack_node(BRANCH_B, &descendant)],
@@ -339,6 +340,7 @@ fn build_join_stack(path: &Path) -> Stack {
         id: StackId::new(JOIN_STACK_ID.to_string()),
         repository_identity: identity_path.to_str().unwrap().to_string(),
         trunk_branch: TRUNK_BRANCH.to_string(),
+        display_name: None,
         schema_version: shared_types::STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![
@@ -591,6 +593,7 @@ async fn unscoped_repository_paths_are_rejected_before_any_git_or_store_access()
         id: shared_types::StackId::new("placeholder".to_string()),
         repository_identity: TEST_IDENTITY.to_string(),
         trunk_branch: TRUNK_BRANCH.to_string(),
+        display_name: None,
         schema_version: shared_types::STACK_SCHEMA_VERSION,
         provenance: shared_types::StackProvenance::Native {},
         nodes: Vec::new(),
@@ -2118,6 +2121,7 @@ async fn paused_restack_refuses_stack_edits_and_delete_then_aborts_every_branch(
             .unwrap()
             .to_string(),
         trunk_branch: TRUNK_BRANCH.to_string(),
+        display_name: None,
         schema_version: shared_types::STACK_SCHEMA_VERSION,
         provenance: shared_types::StackProvenance::Native {},
         nodes: [BRANCH_A, BRANCH_B]

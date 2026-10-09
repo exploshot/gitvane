@@ -78,7 +78,10 @@ function onKeydown(event: KeyboardEvent, row: StackLaneRow): void {
   event.preventDefault()
   void focusBranch(target ?? row.branchName)
 }
-const width = computed(() => props.overview ? STACK_GRAPH.overviewLaneWidth : STACK_GRAPH.inset * 2 + (layout.value.laneCount - 1) * STACK_GRAPH.laneWidth)
+const laneExtent = computed(() => STACK_GRAPH.inset * 2 + (layout.value.laneCount - 1) * STACK_GRAPH.laneWidth)
+const width = computed(() => props.overview
+  ? Math.max(STACK_GRAPH.overviewLaneWidth, laneExtent.value + STACK_GRAPH.overviewWidthPadding)
+  : laneExtent.value)
 const baseRowHeight = computed(() => props.overview ? STACK_GRAPH.overviewRowHeight : props.richRows ? STACK_GRAPH.richRowHeight : STACK_GRAPH.rowHeight)
 const rowHeight = (branchName: string) => baseRowHeight.value + (props.expandedBranches.includes(branchName) ? STACK_GRAPH.expandedRowHeight : 0)
 const height = computed(() => layout.value.rows.reduce((total, row) => total + rowHeight(row.branchName), 0))
@@ -108,7 +111,7 @@ function toggle(branchName: string): void {
 </script>
 
 <template>
-  <section ref="graph" role="treegrid" class="stack-lane-graph" :class="{ 'is-compact': compact, 'is-rich': richRows, 'is-step-hidden': !showStep, 'is-overview': overview }" :aria-label="STACK_GRAPH_COPY.label">
+  <section ref="graph" role="treegrid" class="stack-lane-graph" :class="{ 'is-compact': compact, 'is-rich': richRows, 'is-step-hidden': !showStep, 'is-overview': overview }" :style="{ '--lane-width': `${width}px` }" :aria-label="STACK_GRAPH_COPY.label">
     <div v-if="overview" role="row" class="stack-lane-graph__header stack-lane-graph__overview-grid">
       <span role="columnheader">{{ STACK_GRAPH_COPY.graph }}</span>
       <span role="columnheader">{{ STACK_GRAPH_COPY.branch }}</span>
@@ -202,7 +205,7 @@ function toggle(branchName: string): void {
 .stack-lane-graph__details { flex: 1; min-width: 0; overflow: hidden; }
 .stack-lane-graph__legend { margin: 8px 10px; font-size: 10px; opacity: .6; }
 .stack-lane-graph.is-overview { overflow: auto; }
-.stack-lane-graph__overview-grid { display: grid; grid-template-columns: var(--gc-size-116) minmax(var(--gc-size-260), 1fr) var(--gc-size-158) var(--gc-size-125) var(--gc-size-182) var(--gc-size-75) var(--gc-size-66); gap: 0; min-width: var(--gc-size-850); }
+.stack-lane-graph__overview-grid { display: grid; grid-template-columns: var(--lane-width) minmax(var(--gc-size-260), 1fr) var(--gc-size-158) var(--gc-size-125) var(--gc-size-182) var(--gc-size-75) var(--gc-size-66); gap: 0; min-width: max(var(--gc-size-850), calc(var(--gc-size-850) - var(--gc-size-116) + var(--lane-width))); }
 .stack-lane-graph.is-overview .stack-lane-graph__header { height: var(--gc-size-30); background: var(--gc-elev); text-transform: uppercase; letter-spacing: var(--gc-column-tracking); opacity: 1; }
 .stack-lane-graph.is-overview .stack-lane-graph__header > span { padding-left: var(--gc-size-8); }
 .stack-lane-graph.is-overview .stack-lane-graph__header > span:first-child { text-align: center; padding-left: 0; }

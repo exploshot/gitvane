@@ -17,6 +17,43 @@ use crate::sql_support::{
 const STACK_ID: &str = "stack-dag";
 const SOURCE_REPOSITORY_ID: &str = "fork-1";
 const STACK_TIMESTAMP_INCREMENT: i64 = 1;
+const DISPLAY_NAME: &str = "Phase 4 delivery";
+
+#[test]
+fn stack_display_name_migration_preserves_existing_rows_and_persists_edits() {
+    use diesel_migrations::MigrationHarness;
+
+    const PREVIOUS_MIGRATION: &str = "00000000000094";
+    const DISPLAY_NAME_MIGRATION: &str = "00000000000095";
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let mut record = stack(STACK_ID, STACK_REPOSITORY_IDENTITY, Vec::new(), Vec::new());
+    store::write_stack(&mut connection, &record).expect("unnamed stack written");
+    crate::sql_support::revert_after(&mut connection, PREVIOUS_MIGRATION);
+    let reapplied =
+        connection.run_next_migration(store::MIGRATIONS).expect("display name migration");
+    assert_eq!(reapplied.to_string(), DISPLAY_NAME_MIGRATION);
+    let existing = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("legacy stack loaded")
+        .expect("legacy stack present");
+    assert_eq!(existing.display_name, None);
+
+    record.display_name = Some(DISPLAY_NAME.to_string());
+    store::write_stack(&mut connection, &record).expect("named stack written");
+    let loaded = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("named stack loaded")
+        .expect("named stack present");
+    assert_eq!(loaded.display_name.as_deref(), Some(DISPLAY_NAME));
+    let listed = store::list_stacks_for_repository(&mut connection, STACK_REPOSITORY_IDENTITY)
+        .expect("stacks listed");
+    assert!(!listed.is_empty());
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].display_name.as_deref(), Some(DISPLAY_NAME));
+
+    record.display_name = Some(" ".to_string());
+    assert!(matches!(record.validated(), Err(Error::Validation { .. })));
+}
 
 #[test]
 fn submission_creation_records_binding_while_its_write_is_dispatching() {

@@ -1,9 +1,14 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+import { parse } from 'postcss'
 
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
-import { diamondStackFixture } from '@/tests/support/stackFixtures'
+import { diamondStackFixture, linearStackFixture, stackEdge, stackNode, TRUNK_SHA, NODE_A_SHA } from '@/tests/support/stackFixtures'
+import { STACK_GRAPH, STACK_LANE_PALETTE } from '@/constants/stackGraph'
 
 describe('GcStackLaneGraph', () => {
   it('marks only the rejected parent pair and preserves a node with a valid parent', () => {
@@ -60,6 +65,44 @@ describe('GcStackLaneGraph', () => {
     expect(wrapper.get('[data-branch="main"]').findComponent(GcRefChip).props('tone')).toBe('trunk')
     expect(wrapper.find('.stack-lane-graph__legend').exists()).toBe(false)
     expect(wrapper.find('.stack-lane-graph__step').exists()).toBe(false)
+  })
+
+  it('NGG-1721 resolves every overview lane color in dark and light themes', () => {
+    const stylesheet = parse(readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8'))
+    const themes = [':root', ":root[data-gc-theme='light']"]
+    expect(STACK_LANE_PALETTE.length).toBeGreaterThan(0)
+    for (const theme of themes) {
+      const declarations = new Map<string, string>()
+      let matchingRules = 0
+      stylesheet.walkRules(theme, (rule) => {
+        matchingRules += 1
+        rule.walkDecls((declaration) => { declarations.set(declaration.prop, declaration.value) })
+      })
+      expect(matchingRules).toBeGreaterThan(0)
+      expect(declarations.size).toBeGreaterThan(0)
+      for (const variable of STACK_LANE_PALETTE) {
+        const name = variable.slice('var('.length, -1)
+        expect(declarations.get(name)).toMatch(/^#[\da-f]{6}$/i)
+      }
+    }
+  })
+
+  it('NGG-1721 expands the overview graph column for a fifth lane', () => {
+    const siblings = Array.from({ length: STACK_LANE_PALETTE.length + 1 }, (_, index) => `feature/${index}`)
+    const stack = linearStackFixture({
+      nodes: siblings.map((branchName) => stackNode(branchName, NODE_A_SHA)),
+      edges: siblings.map((branchName) => stackEdge(branchName, 'main', TRUNK_SHA)),
+    })
+    const wrapper = mount(GcStackLaneGraph, { props: { stack, overview: true, showStep: false } })
+    const svg = wrapper.get('svg')
+    const circles = svg.findAll('circle')
+    const xPositions = circles.map((circle) => Number(circle.attributes('cx')))
+    const width = Number(svg.attributes('width'))
+    expect(siblings.length).toBeGreaterThan(0)
+    expect(circles.length).toBeGreaterThan(0)
+    expect(Math.max(...xPositions)).toBeGreaterThan(STACK_GRAPH.overviewLaneWidth)
+    expect(width).toBeGreaterThan(Math.max(...xPositions) + STACK_GRAPH.nodeRadius)
+    expect(wrapper.get('[role="treegrid"]').attributes('style')).toContain(`--lane-width: ${width}px`)
   })
 
   it('moves focus in visual order and selects only on Enter or Space', async () => {

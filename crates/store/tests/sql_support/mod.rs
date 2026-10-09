@@ -656,6 +656,7 @@ pub fn stack(
         id: id.to_string(),
         repository_identity: repository_identity.to_string(),
         trunk_branch: "main".to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION as i32,
         provenance: StackProvenanceRecord::Native,
         nodes,

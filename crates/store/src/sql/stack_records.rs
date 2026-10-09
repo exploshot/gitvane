@@ -155,6 +155,7 @@ pub struct StackRecord {
     pub id: String,
     pub repository_identity: String,
     pub trunk_branch: String,
+    pub display_name: Option<String>,
     pub schema_version: i32,
     pub provenance: StackProvenanceRecord,
     pub nodes: Vec<StackNodeRecord>,
@@ -198,6 +199,12 @@ impl StackRecord {
         validate_text_field(&self.id)?;
         validate_text_field(&self.repository_identity)?;
         validate_text_field(&self.trunk_branch)?;
+        if let Some(display_name) = &self.display_name {
+            if display_name.trim().is_empty() {
+                return Err(Error::Validation { reason: EMPTY_FIELD.to_string() });
+            }
+            validate_text_field(display_name)?;
+        }
         if self.schema_version <= 0 {
             return Err(Error::Validation {
                 reason: format!("{NON_POSITIVE_SCHEMA_VERSION}: {}", self.schema_version),

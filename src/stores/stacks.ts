@@ -104,6 +104,8 @@ interface StackRepoState {
   branchSummaryError: IpcError | null
   branchActionErrors: Record<string, IpcError>
   branchActionBusy: string | null
+  renameBusy: boolean
+  renameError: IpcError | null
   lastRefreshedAt: number | null
   selectedStackId: string | null
 
@@ -178,7 +180,7 @@ function initialRepoState(): StackRepoState {
     loadState: 'idle', stacks: [], loadError: null, selectedStackId: null,
     reconciliationByStack: {}, reconciliationErrors: {}, reconciliationPending: {},
     branchSummaryState: 'idle', branchSummaries: [], branchSummaryError: null,
-    branchActionErrors: {}, branchActionBusy: null, lastRefreshedAt: null,
+    branchActionErrors: {}, branchActionBusy: null, renameBusy: false, renameError: null, lastRefreshedAt: null,
     previewState: 'idle', preview: null, previewError: null,
     submissionPreviewState: 'idle', submissionPreview: null,
     submissionPreviewError: null, submissionBusy: false,
@@ -498,6 +500,27 @@ export const useStacksStore = defineStore('stacks', {
     },
     async getStackProviderProjection(repoPath: string, stack: Stack) {
       return commands.getStackProviderProjection(repoPath, stack)
+    },
+    async renameStack(repoPath: string, stack: Stack, displayName: string): Promise<boolean> {
+      const state = this.repoState(repoPath)
+      if (state.renameBusy || state.loadState !== 'ready' ||
+        !state.stacks.some((candidate) => candidate.id === stack.id)) return false
+      state.renameBusy = true
+      state.renameError = null
+      try {
+        const result = await commands.updateStack(repoPath, { ...stack, displayName })
+        if (result.status === 'error') throw result.error
+        if (!isStack(result.data) || result.data.id !== stack.id || result.data.displayName !== displayName) throw malformedPayloadError()
+        await this.afterMutation(repoPath)
+        await this.reload(repoPath)
+        if (state.loadState !== 'ready') return false
+        return state.stacks.some((candidate) => candidate.id === stack.id && candidate.displayName === displayName)
+      } catch (reason: unknown) {
+        state.renameError = toIpcError(reason, STACK_COPY.ipcFailed)
+        return false
+      } finally {
+        state.renameBusy = false
+      }
     },
     async readBranchSummaries(repoPath: string, stack: Stack): Promise<void> {
       const state = this.repoState(repoPath)

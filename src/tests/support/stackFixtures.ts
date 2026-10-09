@@ -88,6 +88,7 @@ export function linearStackFixture(overrides: Partial<Stack> = {}): Stack {
     id: LINEAR_STACK_ID,
     repositoryIdentity: REPOSITORY_IDENTITY,
     trunkBranch: 'main',
+    displayName: null,
     schemaVersion: STACK_SCHEMA_VERSION,
     provenance: { kind: 'native' },
     nodes: [stackNode('feature/a', NODE_A_SHA)],
@@ -102,6 +103,7 @@ export function diamondStackFixture(overrides: Partial<Stack> = {}): Stack {
     id: DIAMOND_STACK_ID,
     repositoryIdentity: REPOSITORY_IDENTITY,
     trunkBranch: 'main',
+    displayName: null,
     schemaVersion: STACK_SCHEMA_VERSION,
     provenance: { kind: 'native' },
     nodes: [

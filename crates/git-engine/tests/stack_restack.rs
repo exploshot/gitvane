@@ -749,6 +749,7 @@ fn conflicted_diamond_carry_scenario(name: &str) -> Scenario {
         id: StackId::new(CARRY_DIAMOND_STACK_ID.to_string()),
         repository_identity: REPOSITORY_IDENTITY.to_string(),
         trunk_branch: MAIN_BRANCH.to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: tips
@@ -1677,6 +1678,7 @@ fn anchor_fixture_in(fixture: BareRemoteFixture, layers: AnchorLayers<'_>) -> Sc
         id: StackId::new(SYNTHETIC_STACK_ID.to_string()),
         repository_identity: REPOSITORY_IDENTITY.to_string(),
         trunk_branch: MAIN_BRANCH.to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![
@@ -1791,6 +1793,7 @@ fn partially_merged_anchor_fixture(
         id: StackId::new(PARTIAL_STACK_ID.to_string()),
         repository_identity: REPOSITORY_IDENTITY.to_string(),
         trunk_branch: MAIN_BRANCH.to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![
@@ -1894,6 +1897,7 @@ fn anchor_landing_fixture(name: &str, landing: AnchorLanding) -> Scenario {
         id: StackId::new(FULLY_REBASED_STACK_ID.to_string()),
         repository_identity: REPOSITORY_IDENTITY.to_string(),
         trunk_branch: MAIN_BRANCH.to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![
@@ -1948,6 +1952,7 @@ fn ancestor_fork_conflict_fixture(name: &str) -> Scenario {
         id: StackId::new(SYNTHETIC_STACK_ID.to_string()),
         repository_identity: REPOSITORY_IDENTITY.to_string(),
         trunk_branch: MAIN_BRANCH.to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![StackNode {
@@ -2094,6 +2099,7 @@ fn diamond_scenario(
         id: StackId::new(DIAMOND_STACK_ID.to_string()),
         repository_identity: REPOSITORY_IDENTITY.to_string(),
         trunk_branch: MAIN_BRANCH.to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![
@@ -2177,6 +2183,7 @@ fn external_join_scenario(name: &str, join: fn(&Repository, Oid, Oid, &str) -> O
         id: StackId::new(EXTERNAL_JOIN_STACK_ID.to_string()),
         repository_identity: REPOSITORY_IDENTITY.to_string(),
         trunk_branch: MAIN_BRANCH.to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![
@@ -2300,6 +2307,7 @@ fn joined_sibling_conflict_scenario(name: &str) -> Scenario {
         id: StackId::new(JOINED_SIBLING_STACK_ID.to_string()),
         repository_identity: REPOSITORY_IDENTITY.to_string(),
         trunk_branch: MAIN_BRANCH.to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: tips
@@ -2345,6 +2353,7 @@ fn join_merge_gate_scenario(name: &str) -> Scenario {
         id: StackId::new(DIAMOND_STACK_ID.to_string()),
         repository_identity: REPOSITORY_IDENTITY.to_string(),
         trunk_branch: MAIN_BRANCH.to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![
@@ -7950,6 +7959,7 @@ fn source_conflict_scenario_with_branch(
         id: StackId::new(SOURCE_CORPUS_STACK_ID.to_string()),
         repository_identity: REPOSITORY_IDENTITY.to_string(),
         trunk_branch: MAIN_BRANCH.to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![StackNode {
@@ -9129,6 +9139,7 @@ fn a_declined_structural_path_leaves_every_index_conflict_for_the_pause() {
         id: StackId::new(SOURCE_CORPUS_STACK_ID.to_string()),
         repository_identity: REPOSITORY_IDENTITY.to_string(),
         trunk_branch: MAIN_BRANCH.to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![StackNode {

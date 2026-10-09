@@ -1088,6 +1088,7 @@ fn every_declared_column_survives_the_applied_migrations() {
             stack::id,
             stack::repository_identity,
             stack::trunk_branch,
+            stack::display_name,
             stack::schema_version,
             stack::provenance,
             stack::discovered_provider,
@@ -1095,7 +1096,9 @@ fn every_declared_column_survives_the_applied_migrations() {
             stack::updated_at,
         ))
         .limit(ZERO_ROWS)
-        .load::<(String, String, String, i32, String, Option<String>, i64, i64)>(&mut connection)
+        .load::<(String, String, String, Option<String>, i32, String, Option<String>, i64, i64)>(
+            &mut connection,
+        )
         .expect("stack projection");
     assert!(stacks.is_empty());
     covered += 1;

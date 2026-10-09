@@ -97,6 +97,7 @@ function isStackProvenance(value: unknown): value is StackProvenance {
 export function isStack(value: unknown): value is Stack {
   return record(value) && typeof value.id === 'string' && typeof value.repositoryIdentity === 'string' &&
     typeof value.trunkBranch === 'string' && typeof value.schemaVersion === 'number' &&
+    (value.displayName === null || (typeof value.displayName === 'string' && value.displayName.trim().length > 0)) &&
     isStackProvenance(value.provenance) &&
     Array.isArray(value.nodes) && value.nodes.every(isStackNode) &&
     Array.isArray(value.edges) && value.edges.every(isStackEdge) &&

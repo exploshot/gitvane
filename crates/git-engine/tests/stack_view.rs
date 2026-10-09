@@ -18,6 +18,7 @@ fn fixture() -> (BareRemoteFixture, Stack) {
         id: StackId::new("stack-view-test".to_string()),
         repository_identity: "fixture".to_string(),
         trunk_branch: MAIN_BRANCH.to_string(),
+        display_name: None,
         schema_version: shared_types::STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![StackNode {

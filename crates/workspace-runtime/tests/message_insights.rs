@@ -53,7 +53,7 @@ fn conventional_repository_suggests_staged_scope_and_warns_without_blocking() {
     assert_eq!(report.suggested_type.as_deref(), Some("feat"));
     assert_eq!(report.suggested_scope.as_deref(), Some("editor"));
     assert_eq!(report.scopes.len(), 2);
-    assert!(report.warnings.len() > 0);
+    assert!(!report.warnings.is_empty());
     assert!(report.warnings.contains(&MessageWarning::ExpectedConventional));
 }
 
@@ -114,7 +114,7 @@ fn ticket_prefix_repository_detects_project_and_position() {
     assert_eq!(report.ticket_keys.len(), 1);
     assert_eq!(report.ticket_keys[0], "NGG");
     assert_eq!(report.ticket_position, Some(TicketPosition::Prefix));
-    assert!(report.warnings.len() > 0);
+    assert!(!report.warnings.is_empty());
     assert!(report.warnings.contains(&MessageWarning::ExpectedTicketPrefix));
     assert_eq!(report.availability, MessageAvailability::Available);
 }
@@ -127,7 +127,7 @@ fn subject_limit_uses_sample_distribution() {
     assert!(report.sampled_commits > 0);
     assert_eq!(report.sampled_commits, nodes.len());
     assert_eq!(report.subject_limit, Some(50));
-    assert!(report.warnings.len() > 0);
+    assert!(!report.warnings.is_empty());
     assert!(report.warnings.contains(&MessageWarning::SubjectTooLong));
 }
 

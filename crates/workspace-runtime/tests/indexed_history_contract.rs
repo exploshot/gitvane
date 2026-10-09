@@ -22,7 +22,7 @@ fn remote_message_sample_matches_local_analysis_for_poisoned_input() {
         ReadOperation::MessageInsightsSample {}
     ));
     let subjects = ["feat(editor): keep draft", "fix(api): repair call", "feat\nInjected: false"];
-    assert!(subjects.len() > 0);
+    assert!(!subjects.is_empty());
     let nodes: Vec<_> = subjects
         .iter()
         .enumerate()
@@ -88,7 +88,7 @@ fn remote_message_sample_wire_rejects_derived_fields() {
         "suggestedScope",
         "warnings",
     ];
-    assert!(fields.len() > 0);
+    assert!(!fields.is_empty());
     for field in fields {
         assert!(data.get(field).is_none(), "{field}");
         let mut forged = wire.clone();
@@ -147,7 +147,7 @@ fn remote_message_sample_rejects_invalid_bounds() {
             staged_paths: vec!["x".repeat(INVALID_STAGED_PATH_BYTES)],
         },
     ];
-    assert!(invalid.len() > 0);
+    assert!(!invalid.is_empty());
     for sample in invalid {
         assert!(
             ReadResult::MessageInsightsSample(sample).validate_indexed_history(&request).is_err()
@@ -161,7 +161,7 @@ fn remote_empty_message_sample_derives_indexing_and_no_history() {
 
     let request = ReadOperation::MessageInsights { message: None };
     let states = [(false, MessageAvailability::Indexing), (true, MessageAvailability::NoHistory)];
-    assert!(states.len() > 0);
+    assert!(!states.is_empty());
     for (history_complete, expected) in states {
         let sample = MessageInsightsSample {
             bound: SAMPLE_LIMIT,

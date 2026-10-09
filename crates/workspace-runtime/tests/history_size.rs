@@ -61,7 +61,7 @@ fn known_blob_sizes_rank_with_first_last_and_head_membership() {
         audit(directory.path().to_str().unwrap(), &RefScope::All, None, &|| Ok(())).unwrap();
     let report = ready(outcome);
     let head = repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
-    assert!(head.len() > 0);
+    assert!(!head.is_empty());
     assert!(report.blobs.len() >= head.len());
     assert_eq!(
         report.blobs.iter().map(|blob| blob.path.as_str()).collect::<Vec<_>>(),

@@ -235,7 +235,7 @@ async fn indexed_history_read_emits_bounded_raw_message_sample() {
     };
     assert_eq!(sample.bound, workspace_runtime::message_insights::SAMPLE_LIMIT);
     assert_eq!(sample.subjects.len(), COMMITS);
-    assert!(sample.subjects.len() > 0);
+    assert!(!sample.subjects.is_empty());
     assert_eq!(sample.subjects[0], format!("commit {}", COMMITS - 1));
     assert!(!sample.staged_paths.is_empty());
     assert_eq!(sample.staged_paths, vec!["staged.txt".to_owned()]);

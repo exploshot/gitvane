@@ -125,15 +125,12 @@ fn validate_pull_request_display(display: &PullRequestDisplay) -> Result<()> {
         }
         for label in labels {
             validate_text_field(&label.name, MAX_LABEL_BYTES)?;
-            if let Some(color) = &label.color {
-                if color.len() != LABEL_COLOR_BYTES
+            if let Some(color) = &label.color
+                && (color.len() != LABEL_COLOR_BYTES
                     || !color.starts_with('#')
-                    || !color[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
-                {
-                    return Err(Error::Validation {
-                        reason: INVALID_PULL_REQUEST_DISPLAY.to_owned(),
-                    });
-                }
+                    || !color[1..].bytes().all(|byte| byte.is_ascii_hexdigit()))
+            {
+                return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
             }
         }
     }

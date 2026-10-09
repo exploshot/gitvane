@@ -518,7 +518,7 @@ pub fn preview_configuration(
         detect(&reader, managed_image, context)
     })();
     match parsed {
-        Ok(draft) => PreviewConfigurationOutcome::Draft(draft),
+        Ok(draft) => PreviewConfigurationOutcome::Draft(Box::new(draft)),
         Err(PreviewRejection::ProjectRootUnavailable) => {
             PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::ProjectRoot)
         }

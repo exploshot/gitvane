@@ -1,5 +1,6 @@
 use shared_types::preview::{
     MAX_PREVIEW_COMMAND_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand,
+    PreviewConfigurationDraft, PreviewConfigurationOutcome, PreviewConfigurationSource,
     PreviewConnection, PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
     PreviewProposalLayer, PreviewReadiness, PreviewRejection, PreviewRequirement,
     PreviewRouteAvailability, PreviewSession, PreviewSessionOutcome, PreviewSettings,
@@ -97,6 +98,38 @@ fn absent_preview_session_has_a_distinct_wire_state() {
     assert_eq!(value, serde_json::json!({ "kind": "absent" }));
     let decoded = serde_json::from_value::<PreviewSessionOutcome>(value).expect("decode outcome");
     assert_eq!(decoded, PreviewSessionOutcome::Absent);
+}
+
+#[test]
+fn preview_configuration_draft_is_boxed_without_changing_wire_shape() {
+    let draft = PreviewConfigurationDraft {
+        source: PreviewConfigurationSource::File,
+        context: ResolutionContext { branch_name: None, worktree_identity: None },
+        layers: Vec::new(),
+        proposal: proposal(),
+    };
+    let outcome = PreviewConfigurationOutcome::Draft(Box::new(draft));
+    let value = serde_json::to_value(&outcome).expect("serialize configuration outcome");
+
+    assert!(
+        std::mem::size_of::<PreviewConfigurationOutcome>()
+            < std::mem::size_of::<PreviewConfigurationDraft>()
+    );
+    assert_eq!(value["kind"], "draft");
+    assert_eq!(value["value"]["source"], "file");
+    assert_eq!(
+        value["value"]["context"],
+        serde_json::json!({
+            "branchName": null,
+            "worktreeIdentity": null
+        })
+    );
+    assert_eq!(value["value"]["proposal"]["projectRoot"], "web");
+    assert_eq!(
+        serde_json::from_value::<PreviewConfigurationOutcome>(value)
+            .expect("deserialize configuration outcome"),
+        outcome
+    );
 }
 
 #[test]

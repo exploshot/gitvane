@@ -452,7 +452,7 @@ pub struct PreviewConfigurationDraft {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum PreviewConfigurationOutcome {
-    Draft(PreviewConfigurationDraft),
+    Draft(Box<PreviewConfigurationDraft>),
     Rejected(PreviewRejection),
     Unavailable(PreviewUnavailable),
 }

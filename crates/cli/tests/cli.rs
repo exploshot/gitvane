@@ -54,6 +54,51 @@ fn hotspots_json_reports_unavailable_when_repository_path_is_missing() {
 }
 
 #[test]
+fn every_insight_reports_typed_unavailable_for_missing_non_repository_and_vanished_paths() {
+    let directory = tempfile::tempdir().expect("directory");
+    let missing = directory.path().join("missing");
+    let vanished = common::repository();
+    drop(vanished.repo);
+    std::fs::remove_dir_all(&vanished.path).expect("remove repository checkout");
+
+    let commands: &[(&[&str], &str, &str, &str)] = &[
+        (&["insights", "messages"], "insights.messages", "availability", "unavailable"),
+        (&["insights", "size"], "insights.size", "status", "unavailable"),
+        (&["insights", "hotspots", "--since", "0"], "insights.hotspots", "state", "unavailable"),
+        (&["insights", "coupling", common::TRACKED], "insights.coupling", "status", "unavailable"),
+    ];
+    let paths = [
+        ("missing", missing.as_path()),
+        ("non-repository", directory.path()),
+        ("vanished worktree", vanished.path.as_path()),
+    ];
+
+    for (path_kind, path) in paths {
+        for (arguments, command, state_field, unavailable) in commands {
+            let (exit, reply) = json_in(path, arguments.iter().copied());
+            assert_eq!(exit, 0, "{path_kind}: {command}: {reply}");
+            assert_eq!(reply["status"], "success", "{path_kind}: {command}: {reply}");
+            assert_eq!(reply["command"], *command, "{path_kind}: {command}: {reply}");
+            assert_eq!(
+                reply["result"][*state_field], *unavailable,
+                "{path_kind}: {command}: {reply}"
+            );
+            match *command {
+                "insights.messages" => {
+                    assert_eq!(reply["result"]["unavailableReason"], "repository")
+                }
+                "insights.size" => assert_eq!(reply["result"]["data"]["reason"], "repository"),
+                "insights.coupling" => assert_eq!(reply["result"]["reason"], "repository"),
+                "insights.hotspots" => {
+                    assert!(!reply["result"]["reason"].as_str().expect("reason").is_empty())
+                }
+                _ => panic!("unexpected insight command"),
+            }
+        }
+    }
+}
+
+#[test]
 fn hotspots_json_reports_unavailable_when_history_status_fails() {
     let fixture = common::repository();
     let reference = fixture.path.join(".git/refs/heads/broken");

@@ -22,7 +22,8 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
 
   const repositoryAvailable = computed(() => {
     const path = repositoryPath()
-    if (path === null || path === undefined || pathAvailability.value !== 'available') return false
+    if (path === null || path === undefined || pathAvailability.value !== 'available'
+      || result.value?.state === 'unavailable') return false
     const watched = watchedRepository(path)
     if (watched === null) return true
     const unavailable = watched.state.loadState === 'error'

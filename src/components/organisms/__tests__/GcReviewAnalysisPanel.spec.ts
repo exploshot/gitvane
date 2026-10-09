@@ -16,6 +16,7 @@ import {
   REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
   REVIEW_ROUTE_FILE_WINDOW_THRESHOLD,
 } from '@/constants/reviewAnalysis'
+import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewDensity, ReviewNodeId, SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
 
@@ -228,6 +229,32 @@ describe('GcReviewAnalysisPanel', () => {
       code: 'repository_path_unavailable', message: 'The repository directory is missing.',
     } })
     await nextTick()
+
+    expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(true)
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears hotspot data when a periodic ownership read finds an unavailable repository', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.mocked(getOwnershipGaps)
+      .mockResolvedValueOnce({ state: 'available', since: 0, codeownersPath: 'CODEOWNERS', files: [], directories: [] })
+      .mockResolvedValueOnce({ state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable })
+    const request = vi.spyOn(commands, 'getFileHotspots').mockResolvedValue({
+      status: 'ok', data: { state: 'available', since: 0, files: [{
+        path: 'src/request.ts', insertions: 19, deletions: 7,
+        commitCount: 3, lastTouch: 1_700_000_100, hotspot: true,
+      }] },
+    })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repo',
+    } })
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(true)
+    expect(request).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    await flushPromises()
 
     expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
     expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(true)

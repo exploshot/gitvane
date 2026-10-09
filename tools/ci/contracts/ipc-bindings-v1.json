@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "666498b65cbd70f6883fc87efd791ffd6829f0a8",
-  "commandCount": 333,
+  "baselineCommit": "4e274523c78e5a0e3d00a32e22e442bc4ee92fa3",
+  "commandCount": 336,
   "commands": [
     "send_bus_message",
     "get_gui_bus_principal",
@@ -41,6 +41,7 @@
     "set_model_provider_account_concurrency",
     "get_agent_session_description",
     "list_agent_runs",
+    "get_agent_run_stats",
     "get_agent_run_replay",
     "list_agent_worktree_owners",
     "cancel_agent_run",
@@ -157,6 +158,7 @@
     "submit_feedback",
     "get_commit_graph",
     "get_commit_index_status",
+    "get_message_insights",
     "get_commit_index_progress",
     "get_commit_range",
     "get_commit_position",
@@ -318,6 +320,7 @@
     "undo_history_purge",
     "finalize_history_purge",
     "list_history_purges",
+    "get_history_size",
     "preview_branch_integration",
     "list_branch_integration_sessions",
     "list_branch_integration_moved_commits",
@@ -337,6 +340,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 239700,
-  "sha256": "18a8a9f7d4a1b34f0f2eeb3944fbd2df2004041fc3d2bd9b2364ed9c4855f6e6"
+  "byteLength": 242702,
+  "sha256": "a1a60daf108e087b304902525b5ac187e21fa40352780f4d010877ff03251976"
 }

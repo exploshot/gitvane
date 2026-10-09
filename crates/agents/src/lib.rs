@@ -41,13 +41,13 @@ pub use vendor_auth_probe::vendor_auth_probe;
 mod advisory;
 mod cli_driver;
 pub use cli_driver::{
-    reported_usage_from_cli_output,
     AgentCliDriver, AgentCliStream, AgentLaunchRequest, AgentResumeRequest,
     CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION, ClaudeCodeDriver, CodexDriver, CodexLocalProvider,
     GuestCommandSpec, MAX_AVAILABLE_MODELS, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES,
     MAX_CLI_STREAM_RECORDS, MAX_GUEST_ENVIRONMENT_ENTRIES, MAX_GUEST_ENVIRONMENT_VALUE_BYTES,
     PoolSwitchOutcome, completed_session_from_cli_output, limit_signal_from_cli_output,
-    limited_session_from_cli_output, terminal_limit_signal_from_cli_output,
+    limited_session_from_cli_output, reported_usage_from_cli_output,
+    terminal_limit_signal_from_cli_output,
 };
 mod account_pool;
 pub mod guest_mcp;

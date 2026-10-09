@@ -158,6 +158,10 @@ pub struct PullRequestRecord {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PullRequestFacts {
+    pub created_at: Option<i64>,
+    pub closed_at: Option<i64>,
+    pub first_review_at: Option<i64>,
+    pub review_rounds: Option<i64>,
     pub presence: shared_types::pull_request_fact_presence::PullRequestFactPresence,
     pub assignees: Option<Vec<String>>,
     pub ci_status: Option<String>,
@@ -208,6 +212,21 @@ impl PullRequestFacts {
     }
 
     pub fn validated(&self) -> Result<()> {
+        if [self.created_at, self.closed_at, self.first_review_at]
+            .into_iter()
+            .flatten()
+            .any(|timestamp| timestamp < 0)
+            || self.review_rounds.is_some_and(|rounds| rounds < 0)
+            || self.created_at.zip(self.closed_at).is_some_and(|(created, closed)| closed < created)
+            || self
+                .created_at
+                .zip(self.first_review_at)
+                .is_some_and(|(created, reviewed)| reviewed < created)
+        {
+            return Err(Error::Validation {
+                reason: "pull request flow facts are inconsistent".to_owned(),
+            });
+        }
         if let Some(assignees) = &self.assignees {
             validate_labels(assignees)?;
             for login in assignees {

@@ -27,6 +27,7 @@ pub mod operational_settings;
 pub mod overlap;
 pub mod overlap_watch;
 pub mod path_probe;
+pub mod pr_flow_insights;
 pub mod preview;
 pub mod pull_request_inbox_sweep;
 pub mod reads;

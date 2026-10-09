@@ -667,6 +667,10 @@ diesel::table! {
         conflict_retry_after -> Nullable<BigInt>,
         conflict_target_oid -> Nullable<Text>,
         change_size_status -> Nullable<Text>,
+        created_at -> Nullable<BigInt>,
+        closed_at -> Nullable<BigInt>,
+        first_review_at -> Nullable<BigInt>,
+        review_rounds -> Nullable<BigInt>,
     }
 }
 

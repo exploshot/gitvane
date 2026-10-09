@@ -125,10 +125,15 @@ const MCP_RETENTION_AUTHORIZATION_HELP: &str =
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
-const INSIGHTS_ABOUT: &str = "Inspect repository activity";
+const INSIGHTS_ABOUT: &str = "Inspect repository activity and pull request flow";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = INSIGHTS_ABOUT)]
+    Insights {
+        #[command(subcommand)]
+        command: insights::InsightsCommand,
+    },
     #[command(about = ACCOUNT_ABOUT)]
     Account {
         #[command(subcommand)]
@@ -138,11 +143,6 @@ pub enum Command {
     Dependency {
         #[command(subcommand)]
         command: dependency::DependencyCommand,
-    },
-    #[command(about = INSIGHTS_ABOUT)]
-    Insights {
-        #[command(subcommand)]
-        command: insights::InsightsCommand,
     },
     #[command(about = AGENT_ABOUT)]
     Agent {
@@ -512,6 +512,9 @@ pub(crate) async fn run_with_placement(
         Command::Account { command } => return account::run(command).await,
         Command::Issue { command } => return issue::run(command, global).await,
         Command::Feedback { command } => return feedback::run(command).await,
+        Command::Insights { command: insights::InsightsCommand::Prs } => {
+            return insights::prs(global).await;
+        }
         Command::Pr { command } if command.detached() => {
             return pr::run_global(command, global, mcp).await;
         }
@@ -637,7 +640,12 @@ async fn dispatch(
             graph::run(target, limit, cursor, solo_ref, hidden_ref, pinned).await
         }
         Command::History { command } => history::run(command, target).await,
-        Command::Insights { command } => insights::run(command, target).await,
+        Command::Insights {
+            command: insights::InsightsCommand::Activity { from_day, through_day, group_by },
+        } => insights::activity(from_day, through_day, group_by, target).await,
+        Command::Insights { command: insights::InsightsCommand::Prs } => {
+            insights::prs(global).await
+        }
         Command::Diff { staged, commit, range, hunks: true, paths, literal_first_path, .. } => {
             diff::hunks(target, staged, commit, range, paths, literal_first_path).await
         }

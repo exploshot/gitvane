@@ -250,6 +250,17 @@ impl PullRequestRepository {
             facts_refreshed_at,
             previous.as_ref().and_then(|stored| stored.facts_refreshed_at),
         );
+        let created_at =
+            record.facts.created_at.or(previous.as_ref().and_then(|row| row.created_at));
+        let closed_at = if record.state == PullRequestState::Open {
+            None
+        } else {
+            record.facts.closed_at.or(previous.as_ref().and_then(|row| row.closed_at))
+        };
+        let first_review_at =
+            record.facts.first_review_at.or(previous.as_ref().and_then(|row| row.first_review_at));
+        let review_rounds =
+            record.facts.review_rounds.or(previous.as_ref().and_then(|row| row.review_rounds));
         let updated = diesel::update(pull_request_dsl::pull_request.find(&record.id))
             .set((
                 pull_request_dsl::provider_repository_id.eq(&record.provider_repository_id),
@@ -280,6 +291,10 @@ impl PullRequestRepository {
                 pull_request_dsl::facts_refreshed_at.eq(facts_refreshed_at),
                 pull_request_dsl::head_ref_name.eq(&head_ref_name),
                 pull_request_dsl::base_ref_name.eq(&base_ref_name),
+                pull_request_dsl::created_at.eq(created_at),
+                pull_request_dsl::closed_at.eq(closed_at),
+                pull_request_dsl::first_review_at.eq(first_review_at),
+                pull_request_dsl::review_rounds.eq(review_rounds),
             ))
             .execute(conn)
             .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
@@ -292,6 +307,8 @@ impl PullRequestRepository {
         if advance_cache_revision
             && previous.as_ref().is_none_or(|stored| {
                 stored.provider_updated_at != record.provider_updated_at
+                    || stored.state != record.state
+                    || stored.fetched_at != record.fetched_at
                     || stored.provider_repository_id != record.provider_repository_id
                     || stored.assignees_json != assignees_json
                     || stored.ci_status != ci_status
@@ -308,6 +325,10 @@ impl PullRequestRepository {
                     || stored.changes_count != changes_count
                     || stored.head_ref_name != head_ref_name
                     || stored.base_ref_name != base_ref_name
+                    || stored.created_at != created_at
+                    || stored.closed_at != closed_at
+                    || stored.first_review_at != first_review_at
+                    || stored.review_rounds != review_rounds
             })
         {
             crate::sql::pull_request_sync::advance_cache_revision(

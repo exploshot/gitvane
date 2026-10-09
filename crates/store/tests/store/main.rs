@@ -32,6 +32,8 @@ mod mcp_approvals;
 mod migration_seam;
 #[path = "../pinned_range_allocation.rs"]
 mod pinned_range_allocation;
+#[path = "../pr_flow_insights_cache.rs"]
+mod pr_flow_insights_cache;
 #[path = "../provider_profiles.rs"]
 mod provider_profiles;
 #[path = "../provider_refresh_lock.rs"]

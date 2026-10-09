@@ -90,6 +90,33 @@ fn primary_sync_scope() -> PullRequestSyncScope {
     }
 }
 
+fn assert_pull_request_flow_facts_survive_store_round_trip_and_reopen() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id).unwrap().unwrap();
+    record.state = PullRequestState::Merged;
+    record.facts.created_at = Some(BASE_TIMESTAMP - 300);
+    record.facts.closed_at = Some(BASE_TIMESTAMP - 100);
+    record.facts.first_review_at = Some(BASE_TIMESTAMP - 200);
+    record.facts.review_rounds = Some(3);
+    store::upsert_pull_request(&mut connection, &record).unwrap();
+    drop(connection);
+    let mut connection = open_in(directory.path());
+    let persisted = store::find_pull_request(&mut connection, &id).unwrap().unwrap();
+    assert_eq!(persisted.facts.created_at, record.facts.created_at);
+    assert_eq!(persisted.facts.closed_at, record.facts.closed_at);
+    assert_eq!(persisted.facts.first_review_at, record.facts.first_review_at);
+    assert_eq!(persisted.facts.review_rounds, record.facts.review_rounds);
+    record.state = PullRequestState::Open;
+    record.facts.closed_at = None;
+    store::upsert_pull_request(&mut connection, &record).unwrap();
+    let reopened = store::find_pull_request(&mut connection, &id).unwrap().unwrap();
+    assert_eq!(reopened.facts.closed_at, None);
+}
+
 #[test]
 fn legacy_absent_change_size_remains_unsettled_after_migration() {
     let directory = scratch();
@@ -152,6 +179,7 @@ fn changed_head_clears_cached_change_size_when_the_new_diff_is_absent() {
     assert_eq!(stored.facts.additions, None);
     assert_eq!(stored.facts.deletions, None);
     assert_eq!(stored.facts.change_size_head_oid, Some(first_head));
+    assert_pull_request_flow_facts_survive_store_round_trip_and_reopen();
 }
 
 #[test]

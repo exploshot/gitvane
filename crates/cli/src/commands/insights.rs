@@ -1,6 +1,7 @@
 use clap::{Subcommand, ValueEnum};
 use shared_errors::Error;
 use shared_types::repository_insights::{ActivityGrouping, ActivityQuery, RepositoryActivity};
+use shared_types::{PrInsightsUnavailableReason, RepositoryPrInsightsState};
 use std::future::Future;
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -8,8 +9,13 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
+use crate::{GlobalArgs, data_dir};
 
 const COMMAND: &str = "insights.activity";
+const PRS_COMMAND: &str = "insights.prs";
+const PRS_ABOUT: &str = "Summarize synced pull request flow for this repository";
+const AVAILABLE_TEXT: &str = "Repository pull request insights are available.\n";
+const UNAVAILABLE_TEXT: &str = "Repository pull request insights are unavailable.\n";
 const ACTIVITY_ABOUT: &str =
     "Show the contribution calendar, punch card, volume and largest commits";
 const SECONDS_PER_DAY: u64 = 86400;
@@ -37,6 +43,8 @@ impl From<GroupBy> for ActivityGrouping {
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum InsightsCommand {
+    #[command(about = PRS_ABOUT)]
+    Prs,
     #[command(about = ACTIVITY_ABOUT)]
     Activity {
         #[arg(long, help = "First UTC day as a Unix day number")]
@@ -62,8 +70,12 @@ where
     }
 }
 
-pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Failure> {
-    let InsightsCommand::Activity { from_day, through_day, group_by } = command;
+pub async fn activity(
+    from_day: Option<i64>,
+    through_day: Option<i64>,
+    group_by: GroupBy,
+    target: &Target,
+) -> Result<Output, Failure> {
     let today = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| Error::Validation { reason: error.to_string() })?
@@ -124,4 +136,56 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
         RepositoryActivity::Unavailable { .. } => UNAVAILABLE.to_owned(),
     };
     Output::new(COMMAND, &activity, text)
+}
+async fn local_prs(global: &GlobalArgs) -> RepositoryPrInsightsState {
+    let path = match &global.repo {
+        Some(path) => path.clone(),
+        None => match std::env::current_dir() {
+            Ok(path) => path,
+            Err(_) => {
+                return RepositoryPrInsightsState::Unavailable {
+                    reason: PrInsightsUnavailableReason::Repository,
+                };
+            }
+        },
+    };
+    let Some(raw) = path.to_str() else {
+        return RepositoryPrInsightsState::Unavailable {
+            reason: PrInsightsUnavailableReason::Repository,
+        };
+    };
+    if git_engine::repository_identity(raw).is_err() {
+        return RepositoryPrInsightsState::Unavailable {
+            reason: PrInsightsUnavailableReason::Repository,
+        };
+    }
+    let (sql, cache) = match data_dir::app_data_dir().and_then(|directory| {
+        let sql = store::open_peer_sql_store(&directory)?;
+        let instance = store::CacheInstance::cli()?;
+        let (cache, _) = store::open_cache_store(&directory, &instance)?;
+        Ok((sql, cache))
+    }) {
+        Ok(stores) => stores,
+        Err(_) => {
+            return RepositoryPrInsightsState::Unavailable {
+                reason: PrInsightsUnavailableReason::Store,
+            };
+        }
+    };
+    workspace_runtime::pr_flow_insights::load(&path, &sql, &cache).await
+}
+
+pub async fn prs(global: &GlobalArgs) -> Result<Output, Failure> {
+    let state = if global.remote.is_some() {
+        RepositoryPrInsightsState::Unavailable {
+            reason: PrInsightsUnavailableReason::RemoteSession,
+        }
+    } else {
+        local_prs(global).await
+    };
+    let text = match &state {
+        RepositoryPrInsightsState::Available { .. } => AVAILABLE_TEXT,
+        RepositoryPrInsightsState::Unavailable { .. } => UNAVAILABLE_TEXT,
+    };
+    Output::new(PRS_COMMAND, &state, text.to_owned())
 }

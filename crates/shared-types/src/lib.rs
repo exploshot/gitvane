@@ -58,6 +58,11 @@ pub use overlap::{
 pub mod ipc_refusal;
 pub mod pull_request_change_size;
 pub mod pull_request_fact_presence;
+pub mod repository_insights;
+pub use repository_insights::{
+    DurationSample, PrInsightsUnavailableReason, PrSizeBand, RepositoryPrInsights,
+    RepositoryPrInsightsState, SizeReviewRounds,
+};
 pub mod remote_catalog;
 pub mod remote_clone;
 pub mod remote_codec;
@@ -82,7 +87,6 @@ pub mod local_merge;
 pub mod local_review;
 pub mod local_review_threads;
 pub mod recent_repositories;
-pub mod repository_insights;
 pub mod repository_unavailable;
 pub mod review_marks;
 

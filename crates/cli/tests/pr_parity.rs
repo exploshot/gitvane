@@ -1,4 +1,5 @@
 use crate::common;
+use common::json_in;
 
 use clap::{Parser, ValueEnum};
 use gitvane_cli::Cli;
@@ -787,6 +788,14 @@ fn pr_state_arguments_map_to_every_core_query_state() {
         assert_eq!(actual, expected);
     }
     assert_eq!(PrStateArg::value_variants().len(), EXPECTED_STATES);
+    let fixture = common::repository();
+    let missing = fixture.path.join("missing-repository");
+    let (status, reply) = json_in(&missing, ["insights", "prs"]);
+    assert_eq!(status, 0);
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["command"], "insights.prs");
+    assert_eq!(reply["result"]["kind"], "unavailable");
+    assert_eq!(reply["result"]["reason"], "repository");
 }
 
 #[test]

@@ -93,6 +93,11 @@ const SECURE_DIRECTORY_MODE: u32 = 0o700;
 const UNTRUSTED_MODE_BITS: u32 = 0o077;
 const SINGLE_LINK: u64 = 1;
 const SHA256_BYTES: usize = 32;
+const SHA256_HEX_BYTES: usize = SHA256_BYTES * 2;
+const TRUSTED_AARCH64_MANIFEST_SHA256: Option<&str> =
+    option_env!("GITVANE_TRUSTED_GUEST_MANIFEST_SHA256_AARCH64");
+const TRUSTED_X86_64_MANIFEST_SHA256: Option<&str> =
+    option_env!("GITVANE_TRUSTED_GUEST_MANIFEST_SHA256_X86_64");
 const EGRESS_REVISION: u64 = 1;
 const DEFAULT_VCPUS: u8 = 2;
 const DEFAULT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
@@ -317,11 +322,46 @@ impl MicroVmBundle {
     ) -> Result<Self> {
         #[cfg(target_os = "macos")]
         {
-            Self::locate_with_verifier(resource_dir, app_data_dir, limits, verify_external_scratch)
+            Self::locate_with_verifier(
+                resource_dir,
+                app_data_dir,
+                limits,
+                None,
+                verify_external_scratch,
+            )
         }
         #[cfg(not(target_os = "macos"))]
         {
-            Self::locate_with_verifier(resource_dir, app_data_dir, limits, |_, _| Ok(()))
+            Self::locate_with_verifier(resource_dir, app_data_dir, limits, None, |_, _| Ok(()))
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn locate_with_trusted_manifest_for_test(
+        resource_dir: &Path,
+        app_data_dir: &Path,
+        limits: ResourceLimits,
+        trusted_manifest_digest: &str,
+    ) -> Result<Self> {
+        #[cfg(target_os = "macos")]
+        {
+            Self::locate_with_verifier(
+                resource_dir,
+                app_data_dir,
+                limits,
+                Some(trusted_manifest_digest),
+                verify_external_scratch,
+            )
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Self::locate_with_verifier(
+                resource_dir,
+                app_data_dir,
+                limits,
+                Some(trusted_manifest_digest),
+                |_, _| Ok(()),
+            )
         }
     }
 
@@ -331,17 +371,23 @@ impl MicroVmBundle {
         app_data_dir: &Path,
         app_device: u64,
         diskutil_path: &Path,
+        trusted_manifest_digest: &str,
     ) -> Result<Self> {
         let limits = configured_resource_limits()?;
-        Self::locate_with_verifier(resource_dir, app_data_dir, limits, |_, root| {
-            verify_external_scratch_with(root, app_device, diskutil_path)
-        })
+        Self::locate_with_verifier(
+            resource_dir,
+            app_data_dir,
+            limits,
+            Some(trusted_manifest_digest),
+            |_, root| verify_external_scratch_with(root, app_device, diskutil_path),
+        )
     }
 
     fn locate_with_verifier<F>(
         resource_dir: &Path,
         app_data_dir: &Path,
         limits: ResourceLimits,
+        trusted_manifest_digest: Option<&str>,
         verify_scratch: F,
     ) -> Result<Self>
     where
@@ -366,6 +412,20 @@ impl MicroVmBundle {
         let base_digest = manifest.rootfs_digest();
         let raw_digest = manifest.rootfs_uncompressed_digest();
         let manifest_digest = format!("{:x}", Sha256::digest(&bytes));
+        let trusted_manifest_digest = trusted_manifest_digest.or(match architecture {
+            GuestArchitecture::Aarch64 => TRUSTED_AARCH64_MANIFEST_SHA256,
+            GuestArchitecture::X86_64 => TRUSTED_X86_64_MANIFEST_SHA256,
+        });
+        let trusted_manifest_digest = trusted_manifest_digest
+            .ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+        if trusted_manifest_digest.len() != SHA256_HEX_BYTES
+            || !trusted_manifest_digest
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            || manifest_digest != trusted_manifest_digest
+        {
+            return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+        }
         #[cfg(target_os = "linux")]
         let sidecar = {
             let directory = resource_dir.join(SIDECAR_DIRECTORY);

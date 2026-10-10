@@ -91,6 +91,110 @@ const FLOW_TEST_TARGET_BRANCH: &str = "HEAD";
 const FLOW_AGENT_WORKERS: usize = 3;
 const FLOW_EXPECTED_OVERLAP: usize = 2;
 const FLOW_AUTHOR_HOLD: Duration = Duration::from_millis(250);
+const FLOW_FAILURE_CODE: i32 = 1;
+const FLOW_FAILURE_AUTHOR_COUNT: usize = 3;
+const FIRST_FLOW_AUTHOR_ORDINAL: usize = 1;
+const FLOW_EXPECTED_FAILED_AUTHORS: usize = 1;
+const FLOW_AUTHOR_ATTEMPT: u32 = 1;
+const FLOW_DEFINITION_VERSION: u32 = 1;
+
+struct UncancelledFlowProgress;
+
+impl FlowProgress for UncancelledFlowProgress {
+    fn persist<'a>(
+        &'a self,
+        _execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+struct FailingConcurrentAuthorRunner {
+    starts: Arc<AtomicUsize>,
+    all_started: Arc<Notify>,
+    run_ids: Arc<Mutex<Vec<AgentRunId>>>,
+    stops: Arc<AtomicUsize>,
+}
+
+impl AgentRunner for FailingConcurrentAuthorRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let starts = Arc::clone(&self.starts);
+        let all_started = Arc::clone(&self.all_started);
+        let run_ids = Arc::clone(&self.run_ids);
+        let stops = Arc::clone(&self.stops);
+        Box::pin(async move {
+            assert!(context.task.starts_with(NEW_AUTHOR_PREFIX));
+            run_ids.lock().expect("run IDs").push(context.run_id);
+            let ordinal = starts.fetch_add(1, Ordering::SeqCst) + 1;
+            let session_id = MicroVmSessionId::try_from(context.run_id.to_hex())?;
+            let (status, _) = watch::channel(RunnerLiveness::Alive);
+            let (sender, receiver) = mpsc::channel(EVENT_CAPACITY);
+            if ordinal == FLOW_FAILURE_AUTHOR_COUNT {
+                all_started.notify_one();
+            }
+            if ordinal == FIRST_FLOW_AUTHOR_ORDINAL {
+                let failed_status = status.clone();
+                tokio::spawn(async move {
+                    all_started.notified().await;
+                    sender
+                        .send(SessionEvent::Exited {
+                            sequence: EXIT_SEQUENCE,
+                            outcome: GuestExit::Code { code: FLOW_FAILURE_CODE },
+                        })
+                        .await
+                        .expect("failed author exit");
+                    failed_status.send_replace(RunnerLiveness::Exited(
+                        RunnerExitEvidence::MicroVm(GuestExit::Code { code: FLOW_FAILURE_CODE }),
+                    ));
+                });
+                RunHandle::micro_vm(
+                    context.run_id,
+                    context.attempt,
+                    Box::new(CompletedGuest {
+                        session_id,
+                        status,
+                        events: Mutex::new(Some(receiver)),
+                    }),
+                )
+            } else {
+                RunHandle::micro_vm(
+                    context.run_id,
+                    context.attempt,
+                    Box::new(SuspendedGuest {
+                        inner: CompletedGuest {
+                            session_id,
+                            status,
+                            events: Mutex::new(Some(receiver)),
+                        },
+                        _sender: sender,
+                        stops,
+                    }),
+                )
+            }
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        handle.inspect_micro_vm()
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        handle.stop_micro_vm()
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
+    }
+}
 
 struct CommittingRunner {
     revision_inputs: Arc<Mutex<Vec<String>>>,
@@ -1089,6 +1193,130 @@ where
 #[test]
 fn live_flow_runs_authors_concurrently_and_delivers_three_pull_requests() {
     run_live_flow_test(deliver_three_independent_author_pull_requests);
+}
+
+#[test]
+fn failed_author_cancels_concurrent_authors_and_preserves_flow_failure() {
+    run_live_flow_test(failed_author_cancels_concurrent_authors_inner);
+}
+
+async fn failed_author_cancels_concurrent_authors_inner() {
+    let scratch = tempfile::tempdir().expect("flow scratch");
+    let path = scratch.path().join("repository");
+    let repository = Repository::init(&path).expect("flow repository");
+    std::fs::write(path.join(FILE), BASE_CONTENT).expect("base file");
+    let mut index = repository.index().expect("base index");
+    index.add_path(Path::new(FILE)).expect("stage base");
+    index.write().expect("write base index");
+    let tree = repository.find_tree(index.write_tree().expect("base tree ID")).expect("base tree");
+    let signature = Signature::now("Flow fixture", "flow@example.test").expect("signature");
+    repository.commit(Some("HEAD"), &signature, &signature, "base", &tree, &[]).expect("base");
+    let path = path.canonicalize().expect("canonical repository");
+    let repository_path = path.to_str().expect("repository path").to_owned();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).expect("repository identity"),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("flow store"));
+    let leases = Arc::new(
+        LeaseService::new(FLOW_AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("flow leases"),
+    );
+    let mut launch = RunLaunchConfig::default();
+    launch
+        .insert(
+            LOCAL_TASK_PROFILE.to_owned(),
+            PathBuf::from(HOST_PROGRAM),
+            Vec::<OsString>::new(),
+            Vec::new(),
+        )
+        .expect("host profile");
+    launch
+        .insert_guest(
+            LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let run_ids = Arc::new(Mutex::new(Vec::new()));
+    let stops = Arc::new(AtomicUsize::new(0));
+    let test_runner = Arc::new(FailingConcurrentAuthorRunner {
+        starts: Arc::new(AtomicUsize::new(0)),
+        all_started: Arc::new(Notify::new()),
+        run_ids: Arc::clone(&run_ids),
+        stops: Arc::clone(&stops),
+    });
+    let services = Arc::new(
+        RunServices::new(
+            scope,
+            Arc::clone(&store),
+            GitScheduler::default(),
+            leases,
+            DEFAULT_RUN_CAPACITY,
+            launch,
+        )
+        .expect("flow run services")
+        .with_runner_for_test(test_runner),
+    );
+    services.reconcile().await.expect("flow startup reconciliation");
+    let runner = LiveFlowRunner::new(Arc::clone(&services), store, None);
+    let mut execution = flow_execution::start(
+        AgentRunId::generate().expect("flow ID").to_hex(),
+        FLOW_DEFINITION_VERSION,
+        built_in_definition(),
+        FlowPackage {
+            repository_path,
+            title: TITLE.to_owned(),
+            brief: INSTRUCTIONS.to_owned(),
+            target_branch: "HEAD".to_owned(),
+            plan: Some(FLOW_TASKS.into_iter().map(str::to_owned).collect()),
+        },
+        FEEDBACK_TIME,
+    )
+    .expect("flow execution");
+    execution.plan = FLOW_TASKS.into_iter().map(str::to_owned).collect();
+    let node = execution
+        .definition
+        .nodes
+        .iter()
+        .find(|node| node.kind == FlowNodeType::AgentsRun)
+        .expect("author node")
+        .clone();
+    execution
+        .nodes
+        .iter_mut()
+        .find(|entry| entry.node_id == node.id)
+        .expect("author execution")
+        .attempts = FLOW_AUTHOR_ATTEMPT;
+    let outcome = tokio::time::timeout(
+        FLOW_DEADLINE,
+        runner.execute(&node, &mut execution, &UncancelledFlowProgress),
+    )
+    .await
+    .expect("flow author deadline");
+    assert!(matches!(
+        outcome,
+        Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionUnavailable })
+    ));
+    let ids = run_ids.lock().expect("run IDs").clone();
+    assert_eq!(ids.len(), FLOW_FAILURE_AUTHOR_COUNT);
+    let mut failed = 0;
+    let mut cancelled = 0;
+    for id in ids {
+        match services.get(id).await.expect("author state").state {
+            RunState::Failed => failed += 1,
+            RunState::Cancelled => cancelled += 1,
+            state => panic!("unexpected author state: {state:?}"),
+        }
+    }
+    assert_eq!(failed, FLOW_EXPECTED_FAILED_AUTHORS);
+    assert_eq!(cancelled, FLOW_FAILURE_AUTHOR_COUNT - failed);
+    assert_eq!(stops.load(Ordering::SeqCst), cancelled);
 }
 
 async fn deliver_three_independent_author_pull_requests() {

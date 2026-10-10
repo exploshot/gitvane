@@ -375,7 +375,11 @@ fn react_fixture_mapping_rejects_cross_revision_and_traversal_messages() {
         state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("mounted");
         assert_eq!(state.snapshot().instances.len(), 1);
         assert!(state.can_focus("react:1").is_ok());
-        if state.accept_raw(raw, ADAPTER_SESSION_ID, ADAPTER_REVISION).is_err() {
+        let result = state.accept_raw(raw, ADAPTER_SESSION_ID, ADAPTER_REVISION);
+        if *preserves_mapping {
+            assert!(result.is_err(), "cross-revision message was accepted");
+        }
+        if result.is_err() {
             rejected_count += 1;
         }
         if *preserves_mapping {

@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
-use workspace_runtime::agent_run_microvm::MicroVmBundle;
+use workspace_runtime::agent_run_microvm::{MicroVmBundle, configured_resource_limits};
 
 #[cfg(target_os = "linux")]
 use agents::microvm::backend::{
@@ -34,6 +34,8 @@ use workspace_runtime::agent_run_microvm::probe_linux_guest_task;
 
 const KERNEL_BYTES: &[u8] = b"fixture-kernel";
 const DISK_BYTES: &[u8] = b"fixture-rootfs";
+const SUBSTITUTED_KERNEL_BYTES: &[u8] = b"substituted-kernel";
+const SUBSTITUTED_DISK_BYTES: &[u8] = b"substituted-rootfs";
 #[cfg(target_os = "linux")]
 const WRITABLE_MODE_BITS: u32 = 0o222;
 const TAMPERED_DISK_MODE: u32 = 0o600;
@@ -218,13 +220,8 @@ fn compressed_disk() -> Vec<u8> {
     encoder.finish().expect("finish disk")
 }
 
-fn fixture(resource: &Path, app_data: &Path) -> PathBuf {
-    fs::create_dir_all(app_data).expect("app data");
-    let guest = app_data.join("guest-image");
-    fs::create_dir_all(&guest).expect("guest directory");
-    fs::write(guest.join("kernel"), KERNEL_BYTES).expect("kernel");
+fn fixture_manifest_bytes() -> Vec<u8> {
     let compressed = compressed_disk();
-    fs::write(guest.join("rootfs.img.gz"), &compressed).expect("disk");
     let arch = if cfg!(target_arch = "aarch64") { "aarch64-linux" } else { "x86_64-linux" };
     let manifest = serde_json::json!({
         "arch": arch,
@@ -233,8 +230,31 @@ fn fixture(resource: &Path, app_data: &Path) -> PathBuf {
         "rootfsUncompressedSha256": digest(DISK_BYTES),
         "rootfsUncompressedBytes": DISK_BYTES.len(),
     });
-    fs::write(guest.join("manifest.json"), serde_json::to_vec(&manifest).expect("manifest json"))
-        .expect("manifest");
+    serde_json::to_vec(&manifest).expect("manifest json")
+}
+
+fn trusted_fixture_digest() -> String {
+    digest(&fixture_manifest_bytes())
+}
+
+fn locate_fixture(resource: &Path, app_data: &Path) -> shared_errors::Result<MicroVmBundle> {
+    MicroVmBundle::locate_with_trusted_manifest_for_test(
+        resource,
+        app_data,
+        configured_resource_limits()?,
+        &trusted_fixture_digest(),
+    )
+}
+
+fn fixture(resource: &Path, app_data: &Path) -> PathBuf {
+    fs::create_dir_all(app_data).expect("app data");
+    let guest = app_data.join("guest-image");
+    fs::create_dir_all(&guest).expect("guest directory");
+    fs::write(guest.join("kernel"), KERNEL_BYTES).expect("kernel");
+    let compressed = compressed_disk();
+    fs::write(guest.join("rootfs.img.gz"), &compressed).expect("disk");
+    let arch = if cfg!(target_arch = "aarch64") { "aarch64-linux" } else { "x86_64-linux" };
+    fs::write(guest.join("manifest.json"), fixture_manifest_bytes()).expect("manifest");
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -269,8 +289,8 @@ fn bundle_locates_verified_fixture() {
     let resource = root.path().canonicalize().expect("resource path");
     let app_data = resource.join("app-data");
     fixture(&resource, &app_data);
-    assert!(MicroVmBundle::locate(&resource, &app_data).is_ok());
-    assert!(MicroVmBundle::locate(&resource, &app_data).is_ok());
+    assert!(locate_fixture(&resource, &app_data).is_ok());
+    assert!(locate_fixture(&resource, &app_data).is_ok());
     assert_eq!(
         fs::read(app_data.join(format!("microvm-runtime/rootfs-{}.img", digest(DISK_BYTES))))
             .expect("unpacked disk"),
@@ -286,6 +306,41 @@ fn bundle_locates_verified_fixture() {
     );
 }
 
+#[test]
+fn bundle_refuses_substituted_manifest_with_matching_guest_layers() {
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    let guest = fixture(&resource, &app_data);
+    let trusted_digest = trusted_fixture_digest();
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(SUBSTITUTED_DISK_BYTES).expect("compress substituted disk");
+    let compressed = encoder.finish().expect("finish substituted disk");
+    fs::write(guest.join("kernel"), SUBSTITUTED_KERNEL_BYTES).expect("substitute kernel");
+    fs::write(guest.join("rootfs.img.gz"), &compressed).expect("substitute disk");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fixture_manifest_bytes()).expect("fixture manifest");
+    manifest["kernelSha256"] = serde_json::json!(digest(SUBSTITUTED_KERNEL_BYTES));
+    manifest["rootfsSha256"] = serde_json::json!(digest(&compressed));
+    manifest["rootfsUncompressedSha256"] = serde_json::json!(digest(SUBSTITUTED_DISK_BYTES));
+    manifest["rootfsUncompressedBytes"] = serde_json::json!(SUBSTITUTED_DISK_BYTES.len());
+    fs::write(guest.join("manifest.json"), serde_json::to_vec(&manifest).expect("manifest json"))
+        .expect("substitute manifest");
+    let result = MicroVmBundle::locate_with_trusted_manifest_for_test(
+        &resource,
+        &app_data,
+        configured_resource_limits().expect("limits"),
+        &trusted_digest,
+    );
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::InvalidGuestDigest,
+        })
+    ));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn bundle_refuses_bundled_image_when_cached_layer_is_missing() {
@@ -295,7 +350,7 @@ fn bundle_refuses_bundled_image_when_cached_layer_is_missing() {
     let guest = fixture(&resource, &app_data);
     fs::rename(&guest, resource.join("guest-image")).expect("move image into resources");
     assert!(matches!(
-        MicroVmBundle::locate(&resource, &app_data),
+        locate_fixture(&resource, &app_data),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::GuestLayerUnavailable,
@@ -324,7 +379,7 @@ fn mac_bundle_refuses_system_volume_scratch_without_external_setting() {
     let app_data = resource.join("app-data");
     fixture(&resource, &app_data);
     assert!(matches!(
-        MicroVmBundle::locate(&resource, &app_data),
+        locate_fixture(&resource, &app_data),
         Err(Error::MicroVmRefused { reason: shared_errors::MicroVmRefusal::UnsafeWorktree, .. })
     ));
     assert!(!app_data.join("microvm-scratch").exists());
@@ -343,7 +398,7 @@ fn mac_bundle_uses_configured_external_scratch_device() {
     let resource = root.path().canonicalize().expect("resource path");
     let app_data = resource.join("app-data");
     fixture(&resource, &app_data);
-    let bundle = MicroVmBundle::locate(&resource, &app_data).expect("external bundle");
+    let bundle = locate_fixture(&resource, &app_data).expect("external bundle");
     let app_device = fs::metadata(&app_data).expect("app data metadata").dev();
     let scratch_device = fs::metadata(&scratch).expect("scratch metadata").dev();
     assert_ne!(scratch_device, app_device);
@@ -582,9 +637,14 @@ fi
     .expect("mock diskutil");
     fs::set_permissions(&diskutil, fs::Permissions::from_mode(0o700))
         .expect("mock diskutil permissions");
-    let bundle =
-        MicroVmBundle::locate_with_diskutil_for_test(&resource, &app_data, app_device, &diskutil)
-            .expect("APFS external bundle");
+    let bundle = MicroVmBundle::locate_with_diskutil_for_test(
+        &resource,
+        &app_data,
+        app_device,
+        &diskutil,
+        &trusted_fixture_digest(),
+    )
+    .expect("APFS external bundle");
     assert_eq!(bundle.scratch_device().expect("bundle device"), scratch_device);
     let call_log = fs::read_to_string(diskutil.with_extension("calls")).expect("diskutil calls");
     let calls: Vec<&str> = call_log.lines().collect();
@@ -598,7 +658,13 @@ fi
     ));
     fs::write(diskutil.with_extension("apfs"), unrelated).expect("unrelated APFS plist");
     assert!(matches!(
-        MicroVmBundle::locate_with_diskutil_for_test(&resource, &app_data, app_device, &diskutil),
+        MicroVmBundle::locate_with_diskutil_for_test(
+            &resource,
+            &app_data,
+            app_device,
+            &diskutil,
+            &trusted_fixture_digest(),
+        ),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::UnsafeWorktree,
@@ -616,7 +682,7 @@ fn bundle_accepts_only_a_private_bounded_external_scratch_root() {
         let resource = root.path().canonicalize().expect("resource path");
         let app_data = resource.join("app-data");
         fixture(&resource, &app_data);
-        let located = MicroVmBundle::locate(&resource, &app_data);
+        let located = locate_fixture(&resource, &app_data);
         if expected == std::ffi::OsStr::new("valid") && cfg!(target_os = "linux") {
             assert!(located.is_ok());
             assert!(!app_data.join("microvm-scratch").exists());
@@ -667,8 +733,13 @@ fn bundle_accepts_bounded_trusted_resource_settings() {
     fixture(&resource, &app_data);
     let limits = ResourceLimits::new(1, 512 * 1024 * 1024, 4096, 4096, Duration::from_secs(60))
         .expect("bounded limits");
-    let bundle =
-        MicroVmBundle::locate_with_limits(&resource, &app_data, limits).expect("configured bundle");
+    let bundle = MicroVmBundle::locate_with_trusted_manifest_for_test(
+        &resource,
+        &app_data,
+        limits,
+        &trusted_fixture_digest(),
+    )
+    .expect("configured bundle");
     assert_eq!(bundle.limits().vcpus(), 1);
     assert_eq!(bundle.limits().memory_bytes(), 512 * 1024 * 1024);
     assert!(
@@ -754,7 +825,7 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
                 fs::write(guest.join("rootfs.img.gz"), b"tampered").expect("tamper disk")
             }
             "cached_disk" => {
-                let _ = MicroVmBundle::locate(&resource, &app_data);
+                let _ = locate_fixture(&resource, &app_data);
                 let cached =
                     app_data.join(format!("microvm-runtime/rootfs-{}.img", digest(DISK_BYTES)));
                 fs::set_permissions(&cached, fs::Permissions::from_mode(TAMPERED_DISK_MODE))
@@ -791,7 +862,7 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
         }
         assert!(
             matches!(
-                MicroVmBundle::locate(&resource, &app_data),
+                locate_fixture(&resource, &app_data),
                 Err(Error::MicroVmRefused {
                     stage: MicroVmStage::Artifact,
                     reason,

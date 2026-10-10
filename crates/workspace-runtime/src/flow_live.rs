@@ -228,7 +228,8 @@ impl LiveFlowRunner {
                 self.runs.remove_completed_author_worktree(run_id).await?;
             }
             (RunState::Completed, WorktreeDisposition::Removed)
-            | (RunState::Cancelled, WorktreeDisposition::Removed | WorktreeDisposition::None) => {}
+            | (RunState::Cancelled, WorktreeDisposition::Removed | WorktreeDisposition::None)
+            | (RunState::Failed | RunState::RecoveryBlocked, _) => {}
             (RunState::Completed, _) => return Err(unavailable()),
             _ => {
                 let cancelled = self.runs.cancel(run_id, run.revision).await?;
@@ -245,11 +246,25 @@ impl LiveFlowRunner {
         Ok(())
     }
 
-    async fn cancel_authors(&self, run_ids: &[AgentRunId]) -> Result<()> {
+    async fn cancel_authors(&self, run_ids: &[AgentRunId]) {
         for run_id in run_ids {
-            self.cancel_author(*run_id).await?;
+            match self.runs.get(*run_id).await {
+                Ok(run)
+                    if matches!(
+                        run.state,
+                        RunState::Completed
+                            | RunState::Failed
+                            | RunState::Cancelled
+                            | RunState::RecoveryBlocked
+                    ) => {}
+                Ok(_) => {
+                    if let Err(error) = self.cancel_author(*run_id).await {
+                        eprintln!("flow author cancellation failed: {error}");
+                    }
+                }
+                Err(error) => eprintln!("flow author cancellation failed: {error}"),
+            }
         }
-        Ok(())
     }
 
     async fn ensure_author_active(
@@ -494,7 +509,7 @@ impl LiveFlowRunner {
                 Ok(result) => result,
                 Err(error) => {
                     drop(work);
-                    self.cancel_authors(&run_ids).await?;
+                    self.cancel_authors(&run_ids).await;
                     return Err(error);
                 }
             };
@@ -507,7 +522,7 @@ impl LiveFlowRunner {
                 .await;
             if let Err(error) = recorded.and(self.ensure_author_active(run_id, progress).await) {
                 drop(work);
-                self.cancel_authors(&run_ids).await?;
+                self.cancel_authors(&run_ids).await;
                 return Err(error);
             }
         }

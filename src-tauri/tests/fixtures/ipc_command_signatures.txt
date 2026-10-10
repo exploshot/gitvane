@@ -166,6 +166,7 @@ async issueJobSequence() : Promise<Result<number, IpcError>> {
 async getJobProgress(job: JobId) : Promise<Result<JobProgress, IpcError>> {
 async cancelJob(request: JobCancelRequest) : Promise<Result<JobProgress, IpcError>> {
 async listBranches(repoPath: string) : Promise<Result<BranchRef[], IpcError>> {
+async getChangelog(repoPath: string, fromRef: string, toRef: string) : Promise<Result<ChangelogReport, IpcError>> {
 async checkoutBranch(repoPath: string, request: CheckoutRequest) : Promise<Result<CheckoutOutcome, IpcError>> {
 async checkoutCommit(repoPath: string, commitOid: string) : Promise<Result<CheckoutOutcome, IpcError>> {
 async getCommitIdentity(repoPath: string) : Promise<Result<CommitIdentity | null, IpcError>> {

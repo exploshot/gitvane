@@ -2,6 +2,9 @@
   "version": 1,
   "baselineCommit": "8473ce9ddf193444f0940049739f624ec4458d41",
   "commandCount": 339,
+||||||| 0a6097622
+  "baselineCommit": "dffd5b4d79a42a89d45a65fb6b4e8db7cc46b548",
+  "commandCount": 339,
   "commands": [
     "send_bus_message",
     "get_gui_bus_principal",
@@ -171,6 +174,7 @@
     "get_job_progress",
     "cancel_job",
     "list_branches",
+    "get_changelog",
     "checkout_branch",
     "checkout_commit",
     "get_commit_identity",
@@ -345,4 +349,7 @@
   ],
   "byteLength": 245270,
   "sha256": "4405afd2e48c435e8529a7eee1f2ae03e8357bbbe7c8356673d7118a0565a52e"
+||||||| 0a6097622
+  "byteLength": 245177,
+  "sha256": "d80a2ca7a486582cc8e4af709e0f509a5095703a9c2d4d65b6d03c3d83e2886a"
 }

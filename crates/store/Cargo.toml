@@ -40,7 +40,7 @@ redb = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["sync", "rt", "macros"] }
+tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }
 diesel = { workspace = true }
 diesel_migrations = { workspace = true }
 syn = { workspace = true }

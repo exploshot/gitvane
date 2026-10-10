@@ -1294,12 +1294,9 @@ fn push_named_branch_with_checkpoint(
         }
         return Ok(outcome);
     }
-    let mut remote = if environment == crate::GitEnvironmentPolicy::HonourCaller {
-        repo.remote_anonymous(&effective_url)
-            .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?
-    } else {
-        find_remote(&repo, &remote_name)?
-    };
+    let mut remote = repo
+        .remote_anonymous(&effective_url)
+        .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
     let session = RemoteSession::open(push_url(&remote)?, source)?;
     let advertised_oid = advertised_branch_oid(&mut remote, &destination_ref, &session)?;
     source.authenticated();

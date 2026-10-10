@@ -95,10 +95,15 @@ def install(source: Path, destination: Path) -> None:
         legacy = len(backups) == len(BINARIES) and all(
             path.is_file() and not path.is_symlink() for path in aliases.values()
         )
+        legacy_release = None
         if legacy:
             validate_pair(destination)
-            old = add_release(destination, releases)
+            legacy_release = Path(tempfile.mkdtemp(prefix='.legacy-', dir=releases))
         try:
+            if legacy_release is not None:
+                for name, path in aliases.items():
+                    os.replace(path, legacy_release / name)
+                old = legacy_release.name
             if not managed:
                 replace_link(current, old if legacy else new)
                 for name, path in aliases.items():
@@ -116,17 +121,20 @@ def install(source: Path, destination: Path) -> None:
                 previous.unlink(missing_ok=True)
             elif link_target(previous) != old_previous:
                 replace_link(previous, old_previous)
-            for name, backup in backups.items():
-                os.replace(backup, aliases[name])
-            if not managed:
+            if legacy_release is not None:
                 for name, path in aliases.items():
-                    if name not in backups:
-                        path.unlink(missing_ok=True)
+                    moved = legacy_release / name
+                    if moved.exists():
+                        os.replace(moved, path)
+                legacy_release.rmdir()
+            else:
+                for name, backup in backups.items():
+                    os.replace(backup, aliases[name])
+                if not managed:
+                    for name, path in aliases.items():
+                        if name not in backups:
+                            path.unlink(missing_ok=True)
             raise
-    keep = {new, old, link_target(previous)}
-    for release in releases.iterdir():
-        if release.is_dir() and release.name not in keep and not release.is_symlink():
-            shutil.rmtree(release)
 
 
 def main() -> None:

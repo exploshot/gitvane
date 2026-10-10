@@ -432,7 +432,7 @@ fn push_fetch_failure_is_a_success_with_upstream_advisory() {
     let bare = git2::Repository::open_bare(&bare_path).unwrap();
     assert_eq!(bare.refname_to_id(&format!("refs/heads/{branch}")).unwrap(), fixture.head);
     let repo = git2::Repository::open(&fixture.path).unwrap();
-    assert!(repo.find_reference(&format!("refs/remotes/origin/{branch}")).is_err());
+    assert_eq!(repo.refname_to_id(&format!("refs/remotes/origin/{branch}")).unwrap(), fixture.head);
 
     let stock = ProcessCommand::new("git")
         .arg("-C")
@@ -1264,7 +1264,7 @@ fn push_delete_removes_the_remote_branch() {
 }
 
 #[test]
-fn push_delete_matches_git_without_local_tracking_ref() {
+fn push_delete_matches_git_tracking_ref_removal() {
     let fixture = common::repository();
     let source_branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
     let bare_path = init_bare_remote(fixture.temp.path(), "delete-untracked-remote.git");
@@ -1274,9 +1274,8 @@ fn push_delete_matches_git_without_local_tracking_ref() {
     let seed = json_in(&fixture.path, ["push", "origin", &refspec]);
     assert_eq!(seed.0, 0, "{}", seed.1);
     let bare = git2::Repository::open_bare(&bare_path).unwrap();
-    assert!(
-        fixture.repo.find_reference(&format!("refs/remotes/origin/{STALE_REMOTE_BRANCH}")).is_err()
-    );
+    let tracking_ref = format!("refs/remotes/origin/{STALE_REMOTE_BRANCH}");
+    assert_eq!(fixture.repo.refname_to_id(&tracking_ref).unwrap(), fixture.head);
 
     let stock = ProcessCommand::new("git")
         .arg("-C")
@@ -1285,13 +1284,16 @@ fn push_delete_matches_git_without_local_tracking_ref() {
         .output()
         .unwrap();
     assert_eq!(stock.status.code(), Some(0), "{}", String::from_utf8_lossy(&stock.stderr));
+    assert!(fixture.repo.find_reference(&tracking_ref).is_err());
     let seed = json_in(&fixture.path, ["push", "origin", &refspec]);
     assert_eq!(seed.0, 0, "{}", seed.1);
+    assert_eq!(fixture.repo.refname_to_id(&tracking_ref).unwrap(), fixture.head);
 
     let (exit, reply) = json_in(&fixture.path, ["push", "origin", STALE_REMOTE_BRANCH, "--delete"]);
     assert_eq!(exit, stock.status.code().unwrap(), "{reply}");
     assert_success(&reply, "push.delete", "deleteRemoteBranch");
     assert!(bare.find_reference(&branch_ref).is_err());
+    assert!(fixture.repo.find_reference(&tracking_ref).is_err());
 }
 
 #[test]

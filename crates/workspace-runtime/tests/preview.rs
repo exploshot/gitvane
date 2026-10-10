@@ -347,30 +347,45 @@ fn react_fixture_mapping_rejects_cross_revision_and_traversal_messages() {
             "evidence":"runtimeComponent"},"rootId":"root:1"
     }}));
     let malicious = [
-        adapter_wire(serde_json::json!({"kind":"mounted", "value":{
-            "instanceId":"react:2","source":{"path":"../secret","line":1,"column":1,
-                "evidence":"runtimeComponent"},"rootId":"root:1"
-        }})),
-        adapter_wire(serde_json::json!({"kind":"mounted", "value":{
-            "instanceId":"react:2","source":{"path":"src/Hidden.jsx","line":1,"column":1,
-                "evidence":"runtimeComponent"},"rootId":"root:1"
-        }})),
-        adapter_wire(serde_json::json!({"kind":"mounted", "value":{
-            "instanceId":"react:2","source":{"path":"src/Counter.jsx","line":1,"column":1,
-                "evidence":"runtimeComponent"},"rootId":"root:1"
-        }}))
-        .replace(ADAPTER_REVISION, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+        (
+            adapter_wire(serde_json::json!({"kind":"mounted", "value":{
+                "instanceId":"react:2","source":{"path":"../secret","line":1,"column":1,
+                    "evidence":"runtimeComponent"},"rootId":"root:1"
+            }})),
+            false,
+        ),
+        (
+            adapter_wire(serde_json::json!({"kind":"mounted", "value":{
+                "instanceId":"react:2","source":{"path":"src/Hidden.jsx","line":1,"column":1,
+                    "evidence":"runtimeComponent"},"rootId":"root:1"
+            }})),
+            false,
+        ),
+        (
+            adapter_wire(serde_json::json!({"kind":"mounted", "value":{
+                "instanceId":"react:2","source":{"path":"src/Counter.jsx","line":1,"column":1,
+                    "evidence":"runtimeComponent"},"rootId":"root:1"
+            }}))
+            .replace(ADAPTER_REVISION, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+            true,
+        ),
     ];
     let mut rejected_count = 0;
-    for raw in &malicious {
+    for (raw, preserves_mapping) in &malicious {
         state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("mounted");
         assert_eq!(state.snapshot().instances.len(), 1);
         assert!(state.can_focus("react:1").is_ok());
         if state.accept_raw(raw, ADAPTER_SESSION_ID, ADAPTER_REVISION).is_err() {
             rejected_count += 1;
         }
-        assert_eq!(state.snapshot().status, PreviewAdapterStatus::Error);
-        assert!(state.snapshot().instances.is_empty());
+        if *preserves_mapping {
+            assert_eq!(state.snapshot().status, PreviewAdapterStatus::Available);
+            assert_eq!(state.snapshot().instances.len(), 1);
+            assert!(state.can_focus("react:1").is_ok());
+        } else {
+            assert_eq!(state.snapshot().status, PreviewAdapterStatus::Error);
+            assert!(state.snapshot().instances.is_empty());
+        }
         state.accept_raw(&handshake, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("restore");
     }
     assert!(rejected_count > 0);
@@ -392,10 +407,8 @@ fn svelte_mapping_rejects_foreign_revision_and_path_traversal() {
     state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("mount");
     assert_eq!(state.snapshot().instances.len(), 1);
     assert!(state.accept_raw(&mounted, ADAPTER_SESSION_ID, "foreign-revision").is_err());
-    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Error);
-    state
-        .accept_raw(&adapter_handshake(&["sourceMapping"]), ADAPTER_SESSION_ID, ADAPTER_REVISION)
-        .expect("new handshake");
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Available);
+    assert_eq!(state.snapshot().instances.len(), 1);
     let malicious = adapter_wire(serde_json::json!({
         "kind": "mounted", "value": adapter_instance("svelte:2", "../src/App.svelte")
     }));

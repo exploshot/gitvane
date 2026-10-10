@@ -1084,7 +1084,7 @@ async fn closed_and_replaced_sessions_fence_pending_and_stale_requests() {
     assert_ne!(endpoint, old);
     let route = harness.route(MAIN);
     let error = dispatched(route, &old, ReadOperation::Branches {}).await.unwrap_err();
-    assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
     let operation = ReadOperation::CommitGraph { seed_filter: None };
     let graph = dispatched(route, &endpoint, operation).await.unwrap().into_commit_graph().unwrap();
     assert_eq!(graph.len(), 1);

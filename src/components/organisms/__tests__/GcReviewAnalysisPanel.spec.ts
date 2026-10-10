@@ -208,6 +208,9 @@ describe('GcReviewAnalysisPanel', () => {
   })
 
   it('shows a typed hotspot scope refusal as an error', async () => {
+    const repository = useRepositoryStore()
+    repository.registerTab('hotspot-scope-refusal')
+    repository.$patch({ repoPath: '/repo', loadState: 'ready' })
     vi.spyOn(commands, 'getFileHotspots').mockResolvedValue({ status: 'error', error: {
       code: 'repository_not_in_session', message: 'Repository is not open in this session',
     } })
@@ -220,6 +223,9 @@ describe('GcReviewAnalysisPanel', () => {
   })
 
   it('shows rejected hotspot reads as errors', async () => {
+    const repository = useRepositoryStore()
+    repository.registerTab('hotspot-read-errors')
+    repository.$patch({ repoPath: '/repo', loadState: 'ready' })
     const cases = [
       'repository_not_found', 'repository_path_unavailable', 'worktree_not_a_working_tree',
       'remote_peer_closed', 'transport', 'remote_connect', 'remote_protocol',

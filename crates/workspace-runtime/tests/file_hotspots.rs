@@ -121,8 +121,9 @@ fn missing_repository_with_no_recent_commits_returns_typed_unavailable_hotspots(
     let result = from_indexed_commits(repo, &[], SINCE, &|| Ok(())).expect("typed outcome");
     assert!(matches!(result, FileHotspots::Unavailable { .. }));
     std::fs::write(path.join(".git"), "invalid Git metadata").expect("replace Git metadata");
-    let result = from_indexed_commits(path.to_str().expect("UTF-8 path"), &[], SINCE, &|| Ok(()));
-    assert!(matches!(result, Err(Error::Repo { .. })));
+    let result = from_indexed_commits(path.to_str().expect("UTF-8 path"), &[], SINCE, &|| Ok(()))
+        .expect("typed outcome");
+    assert!(matches!(result, FileHotspots::Unavailable { .. }));
 }
 
 #[test]

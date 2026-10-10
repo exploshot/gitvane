@@ -8,6 +8,7 @@ import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
 import type { AgentRunDetail, FlowDefinition, FlowExecution, FlowRecord, FlowSimulation } from '@/types/generated/bindings'
 import { agentRun } from '@/tests/support/agentRunFixtures'
 import { AGENT_RUN_SHORT_ID_LENGTH, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
+import { FLOW_COPY } from '@/constants/flows'
 
 const mocks = vi.hoisted(() => ({
   listFlows: vi.fn(), getFlow: vi.fn(), createFlow: vi.fn(), duplicateFlow: vi.fn(),
@@ -130,7 +131,7 @@ describe('GcFlowsView', () => {
     await rows[1]?.trigger('click')
     expect(wrapper.emitted('selectRun')).toEqual([[second.runId]])
     await wrapper.setProps({ runId: second.runId, runHistoryPhase: 'unavailable' })
-    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain(FLOW_COPY.runUnavailable)
     await wrapper.get('[data-ui="agent-workspace.flows.open-workbench"]').trigger('click')
     expect(wrapper.emitted('openWorkbench')).toHaveLength(1)
   })
@@ -408,7 +409,7 @@ describe('GcFlowsView', () => {
         runState: 'running', kind: 'execution', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null }],
       artifacts: [{ id: 'a'.repeat(32), runId: run.runId, stepSequence: 1, kind: 'snapshot',
         sha256Hex: 'b'.repeat(64), sizeBytes: 12, createdAtMs: 150, expiresAtMs: null }],
-      nextStepSequence: null, nextArtifactId: null,
+      nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0,
     }
     const wrapper = mount(GcFlowsView, { props: {
       runId: run.runId, runDetail: detail, runHistoryPhase: 'ready', showRun: true,
@@ -437,7 +438,7 @@ describe('GcFlowsView', () => {
     }], nextSeq: 1, hasMore: false })
     const wrapper = mount(GcFlowsView, { props: {
       runId: run.runId, runDetail: { run, worktreeAvailability: 'none', steps: [], artifacts: [],
-        nextStepSequence: null, nextArtifactId: null },
+        nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 },
       runHistoryPhase: 'ready', showRun: true, busPrincipalId: 'gui',
     } })
     await flushPromises()
@@ -454,13 +455,13 @@ describe('GcFlowsView', () => {
       runId: selected.runId, runDetail: { run: stale, worktreeAvailability: 'none',
         steps: [], artifacts: [{ id: 'a'.repeat(32), runId: stale.runId, stepSequence: null,
           kind: 'stale-snapshot', sha256Hex: 'b'.repeat(64), sizeBytes: 12, createdAtMs: 1, expiresAtMs: null }],
-        nextStepSequence: null, nextArtifactId: null },
+        nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 },
       runHistoryPhase: 'ready', showRun: true,
     } })
     await flushPromises()
     expect(wrapper.find('[data-ui="flow.run-receipts"]').exists()).toBe(false)
     await wrapper.setProps({ runHistoryPhase: 'unavailable' })
-    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain(FLOW_COPY.runUnavailable)
     expect(wrapper.find('[data-ui="flow.run-receipts"]').exists()).toBe(false)
   })
   it('edits the designer and saves an immutable version after the draft', async () => {

@@ -45,7 +45,8 @@ describe('GcAgentMap', () => {
     await wrapper.get('.agents-map-node.run').trigger('click')
     expect(wrapper.emitted('selectRun')?.[0]).toEqual([run.runId])
     await wrapper.setProps({ selectedRunId: run.runId, selectedRun: run,
-      detail: { run, worktreeAvailability: 'missing', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null } })
+      detail: { run, worktreeAvailability: 'missing', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null,
+        egressDenials: [], egressDenialOverflow: 0 } })
     expect(wrapper.get('.agents-map-inspector').text()).toContain(run.runId)
     expect(wrapper.get('.agents-map-inspector').text()).toContain(`${AGENT_WORKBENCH_COPY.ticket}: ${AGENT_WORKBENCH_COPY.unknown}`)
     expect(wrapper.get('.agents-map-inspector').text()).toContain(AGENT_MAP_COPY.unavailableWorktree)
@@ -69,7 +70,7 @@ describe('GcAgentMap', () => {
       attempt: 1, revision: 1, runState: 'running', kind: 'admission', state: 'succeeded',
       startedAtMs: 100, finishedAtMs: 150, failure: null }
     const detail: AgentRunDetail = { run, worktreeAvailability: 'missing', steps: [step], artifacts: [],
-      nextStepSequence: null, nextArtifactId: null }
+      nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 }
     await wrapper.setProps({ historyPhase: 'ready', detail })
     expect(inspector.get('[data-ui="agent-workspace.map.current-step"]').text()).toContain('admission')
     expect(inspector.text()).toContain(AGENT_MAP_COPY.unavailableWorktree)
@@ -92,7 +93,7 @@ describe('GcAgentMap', () => {
       runState: 'running', kind: 'admission', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null }
     const laterStep: AgentRunDetail['steps'][number] = { ...firstStep, sequence: 2, eventSequence: 2, kind: 'execution' }
     const detail: AgentRunDetail = { run, worktreeAvailability: 'none', steps: [firstStep], artifacts: [],
-      nextStepSequence: firstStep.sequence, nextArtifactId: null }
+      nextStepSequence: firstStep.sequence, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 }
     const wrapper = mount(GcAgentMap, { props: { ...baseProps, runs: [run], selectedRunId: run.runId,
       selectedRun: run, detail, partialHistory: true } })
     const inspector = wrapper.get('[data-ui="agent-workspace.map.inspector"]')

@@ -98,9 +98,13 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
       if (timer !== null) clearTimeout(timer)
     })
     const unavailable = tabUnavailable || pathUnavailable !== 'available'
+    const recoveredPath = previous !== undefined && previous[0] === path && previous[7] === 'unavailable'
+      && pathUnavailable === 'available' && standalone
+      && result.value !== null && result.value.state !== 'repositoryUnavailable'
+      && result.value.state !== 'readError'
     const preserveTypedFailure = unavailable && path === previous?.[0]
       && (result.value?.state === 'repositoryUnavailable' || result.value?.state === 'readError')
-    if (!preserveTypedFailure) result.value = path === null || path === undefined || unavailable
+    if (!preserveTypedFailure && !recoveredPath) result.value = path === null || path === undefined || unavailable
       ? { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
       : null
     if (path === null || path === undefined || tabUnavailable || (loadState !== undefined && loadState !== 'ready')) return
@@ -127,8 +131,10 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
         }
       }
     }
-    if (recoveringPath) {
-      timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)
+    if (recoveredPath || recoveringPath) {
+      const delay = recoveredPath && (result.value?.state === 'indexBuilding' || result.value?.state === 'snapshotReplaced')
+        ? REVIEW_HOTSPOT_INDEX_POLL_MS : REPOSITORY_REFRESH.intervalMs
+      timer = setTimeout(() => { timer = null; void read() }, delay)
     } else await read()
   }, { immediate: true })
   const freshness = computed<OwnershipFreshness>(() => {

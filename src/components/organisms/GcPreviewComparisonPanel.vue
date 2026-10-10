@@ -299,7 +299,7 @@ defineExpose({
     <p v-if="!repositoryUnavailable && copiedFrom !== null" data-ui="preview.configuration-source">{{ copy.configurationSource(copiedFrom) }}</p>
     <p v-if="!repositoryUnavailable && configurationError !== null" role="status" data-ui="preview.configuration-error">{{ configurationError }}</p>
     <div class="comparison-sides" :class="{ 'comparison-sides--single': identicalRevisions || view !== 'sideBySide' }">
-      <section v-if="!identicalRevisions" :style="{ display: view === 'after' ? 'none' : undefined }" class="comparison-side" :aria-label="copy.before" data-ui="preview.before">
+      <section v-if="!identicalRevisions" :style="{ display: view === 'after' ? 'none' : 'flex' }" class="comparison-side" :aria-label="copy.before" data-ui="preview.before">
         <p v-if="pair.baseRevision === null" role="status">{{ copy.baseAbsent }}</p>
         <template v-else>
           <GcPreviewPanel ref="basePane" :key="baseId" :tab-id="baseId"
@@ -316,7 +316,7 @@ defineExpose({
           </GcButton>
         </template>
       </section>
-      <section :style="{ display: !identicalRevisions && view === 'before' ? 'none' : undefined }" class="comparison-side" :aria-label="identicalRevisions ? copy.identicalRevisions : copy.after" data-ui="preview.after">
+      <section :style="{ display: !identicalRevisions && view === 'before' ? 'none' : 'flex' }" class="comparison-side" :aria-label="identicalRevisions ? copy.identicalRevisions : copy.after" data-ui="preview.after">
         <GcPreviewPanel ref="headPane" :key="headId" :tab-id="headId"
           :repository-path="pair.repositoryPath" :pull-request-id="pair.pullRequestId"
           :revision="pair.headRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"

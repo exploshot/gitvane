@@ -417,10 +417,9 @@ fn every_insight_classifies_repository_and_remote_loss() {
     let cases = [
         (IpcErrorCode::RepositoryPathUnavailable, false),
         (IpcErrorCode::RepositoryNotFound, false),
-        (IpcErrorCode::WorktreeNotAWorkingTree, false),
         (IpcErrorCode::RemotePeerClosed, true),
     ];
-    assert_eq!(cases.len(), 4);
+    assert_eq!(cases.len(), 3);
     for (code, remote) in cases {
         let coupling = validate_coupling_read(Err(insight_error(code)), &["src/a.ts".to_owned()])
             .expect("coupling unavailable");
@@ -450,6 +449,28 @@ fn every_insight_classifies_repository_and_remote_loss() {
             classify_agent_run_stats(Err(insight_error(code))).expect("agent stats unavailable");
         assert_eq!(stats, RepositoryAgentRunStatsOutcome::RepositoryUnavailable);
     }
+}
+
+#[test]
+fn worktree_loss_retains_its_distinct_message_reason_and_does_not_become_repository_loss() {
+    let code = IpcErrorCode::WorktreeNotAWorkingTree;
+    let selected = &["src/a.ts".to_owned()];
+    assert_eq!(validate_coupling_read(Err(insight_error(code)), selected).unwrap_err().code, code);
+    assert_eq!(classify_file_hotspots_read(Err(insight_error(code))).unwrap_err().code, code);
+    assert_eq!(classify_graph_date_map_read(Err(insight_error(code))).unwrap_err().code, code);
+    assert_eq!(
+        classify_graph_date_selection_read(Err(insight_error(code))).unwrap_err().code,
+        code
+    );
+    assert_eq!(classify_graph_heat_read(Err(insight_error(code))).unwrap_err().code, code);
+    assert_eq!(classify_history_size_read(Err(insight_error(code))).unwrap_err().code, code);
+    assert_eq!(classify_agent_run_stats(Err(insight_error(code))).unwrap_err().code, code);
+    let message = unavailable_message_insights(insight_error(code)).expect("worktree unavailable");
+    assert_eq!(message.availability, shared_types::MessageAvailability::Unavailable);
+    assert!(matches!(
+        message.unavailable_reason,
+        Some(shared_types::MessageUnavailableReason::Worktree)
+    ));
 }
 
 #[test]

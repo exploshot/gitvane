@@ -1330,17 +1330,9 @@ fn bounded_output<T: Serialize>(
 
 fn detail_text(detail: &AgentRunDetail) -> String {
     let mut lines = vec![run_line(&detail.run)];
-    lines.extend(detail.steps.iter().take(MAX_HUMAN_ROWS).map(|step| {
-        format!("{}\t{:?}\t{:?}\t{}", step.sequence, step.kind, step.state, step.revision)
-    }));
-    lines.extend(detail.artifacts.iter().take(MAX_HUMAN_ROWS).map(|artifact| {
-        format!(
-            "artifact\t{}\t{}\t{}",
-            field(&artifact.id),
-            field(&artifact.kind),
-            artifact.size_bytes
-        )
-    }));
+    if detail.egress_denial_overflow > 0 {
+        lines.push(format!("egress-denied-overflow\t{}", detail.egress_denial_overflow));
+    }
     let mut denials: Vec<_> = detail.egress_denials.iter().collect();
     denials.sort_by(|left, right| {
         right.count.cmp(&left.count).then_with(|| left.host.cmp(&right.host))
@@ -1360,16 +1352,19 @@ fn detail_text(detail: &AgentRunDetail) -> String {
             denial.last_seen_at_ms
         )
     }));
-    if detail.egress_denial_overflow > 0 {
-        lines.push(format!("egress-denied-overflow\t{}", detail.egress_denial_overflow));
-    }
+    lines.extend(detail.steps.iter().take(MAX_HUMAN_ROWS).map(|step| {
+        format!("{}\t{:?}\t{:?}\t{}", step.sequence, step.kind, step.state, step.revision)
+    }));
+    lines.extend(detail.artifacts.iter().take(MAX_HUMAN_ROWS).map(|artifact| {
+        format!(
+            "artifact\t{}\t{}\t{}",
+            field(&artifact.id),
+            field(&artifact.kind),
+            artifact.size_bytes
+        )
+    }));
     while lines.join("\n").len() > MAX_HUMAN_OUTPUT_BYTES && lines.len() > 1 {
-        let index = if detail.egress_denial_overflow > 0 && lines.len() > 2 {
-            lines.len() - 2
-        } else {
-            lines.len() - 1
-        };
-        lines.remove(index);
+        lines.pop();
     }
     lines.join("\n")
 }

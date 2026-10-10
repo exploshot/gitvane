@@ -315,10 +315,11 @@ describe('preview store', () => {
       code: 'ipc', message: 'repository unavailable',
     }))
     await store.start(TAB, REPOSITORY)
-    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'session' })
+    expect(store.records[TAB]?.status).toEqual({ kind: 'configured', session: null })
+    expect(store.records[TAB]?.startError?.code).toBe('ipc')
   })
 
-  it('clears a session lookup refusal when start returns a running session', async () => {
+  it('ignores a session lookup refusal while start returns a running session', async () => {
     const started = deferred<{ kind: 'session'; value: PreviewSession }>()
     api.startPreview.mockReturnValueOnce(started.promise)
     const store = usePreviewStore()
@@ -326,7 +327,7 @@ describe('preview store', () => {
     const pending = store.start(TAB, REPOSITORY)
     api.getPreviewSession.mockResolvedValueOnce({ kind: 'unavailable', value: 'storage' })
     await store.refresh(TAB)
-    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'storage' })
+    expect(store.records[TAB]?.status).toEqual({ kind: 'configured', session: null })
     started.resolve({ kind: 'session', value: session(1) })
     await pending
     expect(store.records[TAB]?.status.kind).toBe('configured')
@@ -905,7 +906,7 @@ describe('preview store', () => {
     older.resolve({ kind: 'session', value: session(1) })
     await pending
     expect(store.records[TAB]?.startPendingConfirmation).toBe(true)
-    expect(store.records[TAB]?.status).toEqual({ kind: 'configured', session: null })
+    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'session' })
     api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(2) })
     api.stopPreview.mockResolvedValueOnce({ kind: 'session', value: {
       ...session(2), phase: 'stopped', guestRunning: false,

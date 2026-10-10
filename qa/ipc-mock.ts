@@ -203,7 +203,7 @@ const AGENT_RUN: AgentRun = {
 }
 const AGENT_RUN_PAGE: AgentRunPage = { rows: [AGENT_RUN], nextCursor: null }
 const AGENT_RUN_REPLAY: AgentRunReplay = { events: [], nextSequence: 0, gapAfterSequence: null }
-const AGENT_RUN_DETAIL: AgentRunDetail = { run: AGENT_RUN, worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null }
+const AGENT_RUN_DETAIL: AgentRunDetail = { run: AGENT_RUN, worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 }
 const AGENT_WORKTREE_OWNERS: AgentWorktreeOwnershipSnapshot = { state: 'available', value: { rows: [] } }
 const AGENT_GUEST_MANIFEST_SHA256 = '0'.repeat(64)
 const AGENT_SESSION_DESCRIPTION: SessionDescription = {
@@ -213,6 +213,7 @@ const AGENT_SESSION_DESCRIPTION: SessionDescription = {
   architecture: 'aarch64',
   state: 'ready',
   guestManifestSha256: AGENT_GUEST_MANIFEST_SHA256,
+  scratchUsedBytes: 0,
 }
 const CANONICALIZE_PATH_REQUIRED = 'canonicalize_repository_path requires a string path'
 const HEAD_SHA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'

@@ -760,8 +760,12 @@ async fn reviewed_round_trip() -> RoundTrip {
     }
 }
 
-#[tokio::test]
-async fn completed_flow_authors_remove_only_their_clean_worktrees() {
+#[test]
+fn completed_flow_authors_remove_only_their_clean_worktrees() {
+    run_live_flow_test(completed_flow_authors_remove_only_their_clean_worktrees_inner);
+}
+
+async fn completed_flow_authors_remove_only_their_clean_worktrees_inner() {
     let round_trip = reviewed_round_trip().await;
     assert_eq!(round_trip.author_run_ids.len(), 2);
     for run_id in &round_trip.author_run_ids {
@@ -782,8 +786,12 @@ async fn completed_flow_authors_remove_only_their_clean_worktrees() {
     assert!(rejected.is_err());
 }
 
-#[tokio::test]
-async fn revision_runner_receives_created_human_feedback_and_anchor() {
+#[test]
+fn revision_runner_receives_created_human_feedback_and_anchor() {
+    run_live_flow_test(revision_runner_receives_created_human_feedback_and_anchor_inner);
+}
+
+async fn revision_runner_receives_created_human_feedback_and_anchor_inner() {
     let round_trip = reviewed_round_trip().await;
     let revision_inputs = round_trip.revision_inputs.lock().expect("revision inputs");
     assert_eq!(revision_inputs.len(), 1);
@@ -806,8 +814,12 @@ async fn revision_runner_receives_created_human_feedback_and_anchor() {
     assert_ne!(round_trip.revised.revision_oid, round_trip.with_feedback.revision_oid);
 }
 
-#[tokio::test]
-async fn accepted_round_trip_suggestion_is_persisted_after_reload() {
+#[test]
+fn accepted_round_trip_suggestion_is_persisted_after_reload() {
+    run_live_flow_test(accepted_round_trip_suggestion_is_persisted_after_reload_inner);
+}
+
+async fn accepted_round_trip_suggestion_is_persisted_after_reload_inner() {
     let round_trip = reviewed_round_trip().await;
     let repository_path = &round_trip.repository_path;
     let staged = &round_trip.staged;
@@ -860,8 +872,12 @@ async fn accepted_round_trip_suggestion_is_persisted_after_reload() {
     }));
 }
 
-#[tokio::test]
-async fn stopping_live_flow_cancels_planning_author_review_and_checks() {
+#[test]
+fn stopping_live_flow_cancels_planning_author_review_and_checks() {
+    run_live_flow_test(stopping_live_flow_cancels_planning_author_review_and_checks_inner);
+}
+
+async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
     let phases = [
         FlowNodeType::AgentsPlan,
         FlowNodeType::AgentsRun,
@@ -987,8 +1003,12 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks() {
     }
 }
 
-#[tokio::test]
-async fn stopping_flow_removes_its_completed_author_worktree() {
+#[test]
+fn stopping_flow_removes_its_completed_author_worktree() {
+    run_live_flow_test(stopping_flow_removes_its_completed_author_worktree_inner);
+}
+
+async fn stopping_flow_removes_its_completed_author_worktree_inner() {
     let round_trip = reviewed_round_trip().await;
     let RoundTrip { repository_path, store, services, author_run_ids, staged, _scratch, .. } =
         round_trip;
@@ -1033,21 +1053,28 @@ async fn stopping_flow_removes_its_completed_author_worktree() {
 
 const LIVE_FLOW_STACK_BYTES: usize = 32 * 1024 * 1024;
 
-#[test]
-fn live_flow_delivers_three_independent_author_pull_requests() {
+fn run_live_flow_test<F>(body: impl FnOnce() -> F + Send + 'static)
+where
+    F: Future<Output = ()>,
+{
     std::thread::Builder::new()
         .stack_size(LIVE_FLOW_STACK_BYTES)
-        .spawn(|| {
+        .spawn(move || {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .thread_stack_size(LIVE_FLOW_STACK_BYTES)
                 .build()
                 .expect("live flow runtime")
-                .block_on(Box::pin(deliver_three_independent_author_pull_requests()));
+                .block_on(Box::pin(body()));
         })
         .expect("live flow thread")
         .join()
         .expect("live flow completes");
+}
+
+#[test]
+fn live_flow_delivers_three_independent_author_pull_requests() {
+    run_live_flow_test(deliver_three_independent_author_pull_requests);
 }
 
 async fn deliver_three_independent_author_pull_requests() {

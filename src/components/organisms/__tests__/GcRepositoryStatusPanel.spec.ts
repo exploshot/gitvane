@@ -116,7 +116,9 @@ describe('GcRepositoryStatusPanel', () => {
     expect(wrapper.find('.review-analysis-owners-unavailable').exists()).toBe(false)
     expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(REVIEW_HOTSPOT_INDEX_POLL_MS)
-    expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.review-analysis-owners').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-owners-unavailable').exists()).toBe(false)
   })
 
   it.each([

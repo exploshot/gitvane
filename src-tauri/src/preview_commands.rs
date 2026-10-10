@@ -37,9 +37,7 @@ use workspace_runtime::preview::PreviewService;
 use workspace_runtime::preview_adapter::{MAX_REACT_SOURCE_PATHS, PreviewAdapterState};
 
 use crate::error::{IpcError, IpcErrorCode};
-use crate::ipc::dispatch::{
-    GitOperationKind, repository_scope, require_repository_available, run_repository_operation,
-};
+use crate::ipc::dispatch::{GitOperationKind, repository_scope, run_repository_operation};
 
 pub const PREVIEW_WEBVIEW_LABEL_PREFIX: &str = "preview-session-";
 const PREVIEW_WEBVIEW_DIRECTORY: &str = "preview-webviews";
@@ -1287,14 +1285,6 @@ pub async fn read_preview_configuration_source(
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<PreviewConfigurationOutcome, IpcError> {
     repository_scope().require_granted_repository_path(Path::new(&repository_path))?;
-    if let Err(error) = require_repository_available(&repository_path) {
-        return match IpcError::from(error) {
-            error if error.code.is_repository_loss() => {
-                Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
-            }
-            error => Err(error),
-        };
-    }
     if let Err(error) =
         run_repository_operation(repository_path.clone(), GitOperationKind::Read, || Ok(())).await
     {
@@ -1349,14 +1339,6 @@ pub async fn write_preview_configuration(
     proposal: PreviewProposal,
 ) -> Result<PreviewExportOutcome, IpcError> {
     repository_scope().require_granted_repository_path(Path::new(&repository_path))?;
-    if let Err(error) = require_repository_available(&repository_path) {
-        return match IpcError::from(error) {
-            error if error.code.is_repository_loss() => {
-                Ok(PreviewExportOutcome::Unavailable(PreviewUnavailable::Repository))
-            }
-            error => Err(error),
-        };
-    }
     let path = repository_path.clone();
     match run_repository_operation(repository_path, GitOperationKind::Mutation, move || {
         Ok(workspace_runtime::preview_configuration::write_preview_configuration(&path, &proposal))
@@ -1417,9 +1399,6 @@ pub async fn resolve_preview_identity(
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<PreviewIdentityOutcome, IpcError> {
     repository_scope().require_granted_repository_path(Path::new(&repository_path))?;
-    if let Err(error) = require_repository_available(&repository_path) {
-        return preview_identity_repository_error(IpcError::from(error));
-    }
     let path = repository_path.clone();
     let common = run_repository_operation(repository_path, GitOperationKind::Read, move || {
         git_engine::repository_identity(&path)
@@ -1461,11 +1440,6 @@ pub async fn start_preview(
 ) -> Result<PreviewStartOutcome, IpcError> {
     validate_preview_start_request(&request)?;
     repository_scope().require_granted_repository_path(Path::new(&request.repository_path))?;
-    if let Some(outcome) = preview_start_admission(
-        require_repository_available(&request.repository_path).map_err(IpcError::from),
-    )? {
-        return Ok(outcome);
-    }
     if let Some(outcome) = preview_start_admission(
         run_repository_operation(
             request.repository_path.clone(),

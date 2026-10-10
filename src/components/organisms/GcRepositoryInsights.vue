@@ -129,6 +129,10 @@ function schedule(owner: number, token: string): void {
   clearTimer()
   timer = setTimeout(() => { void poll(owner, token) }, INSIGHTS_POLL_MS)
 }
+function shouldPoll(): boolean {
+  return activity.value?.state !== 'unavailable'
+    && (!indexComplete.value || activity.value?.state === 'building')
+}
 async function poll(owner: number, token: string): Promise<void> {
   const repo = props.repoPath
   const serial = requestSerial
@@ -143,8 +147,7 @@ async function poll(owner: number, token: string): Promise<void> {
     const loadSerial = requestSerial
     await activityLoad
     if (owner === generation && props.repoPath === repo && snapshot.value === token && loadSerial === requestSerial
-      && activity.value?.state !== 'unavailable'
-      && (!indexComplete.value || activity.value?.state === 'building')) schedule(owner, token)
+      && shouldPoll()) schedule(owner, token)
   } catch {
     if (owner === generation && props.repoPath === repo && snapshot.value === token && serial === requestSerial)
       failed({ code: 'ipc', message: copy.failed })
@@ -172,8 +175,7 @@ async function start(repo: string | null): Promise<void> {
     const loadSerial = requestSerial
     await activityLoad
     if (owner === generation && snapshot.value !== null && loadSerial === requestSerial
-      && activity.value?.state !== 'unavailable'
-      && (!indexComplete.value || activity.value?.state === 'building')) schedule(owner, snapshot.value)
+      && shouldPoll()) schedule(owner, snapshot.value)
   } catch {
     if (owner === generation) failed({ code: 'ipc', message: copy.failed })
   }

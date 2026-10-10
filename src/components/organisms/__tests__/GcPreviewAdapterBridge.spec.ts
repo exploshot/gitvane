@@ -424,7 +424,7 @@ describe('Svelte preview adapter', () => {
     Object.defineProperty(window, 'gitvanePreviewAdapter', { configurable: true,
       value: { protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, send } })
     document.body.innerHTML = '<button></button>'
-    Object.assign(document.querySelector('button'), {
+    Object.assign(document.querySelector('button')!, {
       __svelte_meta: { parent: null, loc: { file: '/scratch/../active/src/App.svelte', line: 1, column: 0 } },
     })
     installSvelte(window, document)

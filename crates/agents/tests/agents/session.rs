@@ -2033,7 +2033,8 @@ impl Write for FakeDoorbellStream {
             };
             let mut file = OpenOptions::new().write(true).create_new(true).open(&path)?;
             file.write_all(&vec![content; MEASURED_IO_BYTES])?;
-            fs::set_permissions(&path, fs::Permissions::from_mode(MEASURED_IO_MODE))?;
+            file.sync_all()?;
+            file.set_permissions(fs::Permissions::from_mode(MEASURED_IO_MODE))?;
             let timing = serde_json::json!({
                 "write_start_ns": MEASURED_WRITE_START_NS,
                 "write_end_ns": MEASURED_WRITE_END_NS,
@@ -5901,7 +5902,7 @@ impl measurement_harness::ResourceProbe for FixedMeasurementProbe {
 async fn measured_cycle_captures_in_cycle_resource_snapshot() {
     use measurement_harness::{MeasurementClock, MicroVmCycle, MonotonicClock, SessionCycle};
 
-    let fixture = Fixture::new_with_stream(None, 1);
+    let fixture = Fixture::new_with_stream(None, 0);
     let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
     let mut cycle = MicroVmCycle::new(
         fixture.spec,
@@ -5948,7 +5949,7 @@ async fn measured_cycle_captures_console_after_startup_failure() {
 async fn measured_cycle_reports_owned_in_process_vm_after_clean_stop() {
     use measurement_harness::{MeasurementClock, MicroVmCycle, MonotonicClock, SessionCycle};
 
-    let fixture = Fixture::new_with_stream(None, 1);
+    let fixture = Fixture::new_with_stream(None, 0);
     fixture.in_process_vm_active.store(true, Ordering::Release);
     let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
     let mut cycle = MicroVmCycle::new(
@@ -6003,7 +6004,7 @@ async fn measured_cycle_persists_recovery_identity_before_interrupted_handshake(
 async fn measured_cycle_uses_public_session_with_fake_services() {
     use measurement_harness::{MeasurementClock, MicroVmCycle, MonotonicClock, SessionCycle};
 
-    let fixture = Fixture::new_with_stream(None, 1);
+    let fixture = Fixture::new_with_stream(None, 0);
     let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
     let mut cycle = MicroVmCycle::new(
         fixture.spec,
@@ -6030,7 +6031,7 @@ async fn measured_cycle_cleans_payload_after_malformed_guest_timing() {
         MeasurementClock, MeasurementError, MicroVmCycle, MonotonicClock, SessionCycle,
     };
 
-    let fixture = Fixture::new_with_stream(Some(Failure::MalformedGuestTiming), 1);
+    let fixture = Fixture::new_with_stream(Some(Failure::MalformedGuestTiming), 0);
     let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
     let mut cycle = MicroVmCycle::new(
         fixture.spec,
@@ -6051,7 +6052,7 @@ async fn measured_cycle_cleans_payload_after_host_file_mismatch() {
         MeasurementClock, MeasurementError, MicroVmCycle, MonotonicClock, SessionCycle,
     };
 
-    let fixture = Fixture::new_with_stream(Some(Failure::HostIoMismatch), 1);
+    let fixture = Fixture::new_with_stream(Some(Failure::HostIoMismatch), 0);
     let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
     let mut cycle = MicroVmCycle::new(
         fixture.spec,
@@ -6070,7 +6071,7 @@ async fn measured_cycle_cleans_payload_after_host_file_mismatch() {
 async fn measured_cycle_preserves_preexisting_payload_file() {
     use measurement_harness::{MeasurementClock, MicroVmCycle, MonotonicClock, SessionCycle};
 
-    let fixture = Fixture::new_with_stream(None, 1);
+    let fixture = Fixture::new_with_stream(None, 0);
     let existing = fixture.worktree.canonical_path.join(MEASURED_IO_FILE);
     fs::write(&existing, b"existing payload").expect("existing file");
     let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
@@ -6094,7 +6095,7 @@ async fn measured_cycle_cleans_payload_after_guest_protocol_error() {
         MeasurementClock, MeasurementError, MicroVmCycle, MonotonicClock, SessionCycle,
     };
 
-    let fixture = Fixture::new_with_stream(Some(Failure::GuestIoProtocol), 1);
+    let fixture = Fixture::new_with_stream(Some(Failure::GuestIoProtocol), 0);
     let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
     let mut cycle = MicroVmCycle::new(
         fixture.spec,
@@ -6116,7 +6117,7 @@ async fn measured_cycle_cleans_payload_after_guest_timeout() {
         MeasurementClock, MeasurementError, MicroVmCycle, MonotonicClock, SessionCycle,
     };
 
-    let fixture = Fixture::new_with_stream(Some(Failure::GuestIoTimeout), 1);
+    let fixture = Fixture::new_with_stream(Some(Failure::GuestIoTimeout), 0);
     let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
     let mut cycle = MicroVmCycle::new(
         fixture.spec,
@@ -6190,7 +6191,7 @@ async fn measured_cycle_rejects_public_session_residue() {
         MeasurementClock, MeasurementError, MicroVmCycle, MonotonicClock, SessionCycle,
     };
 
-    let fixture = Fixture::new_with_stream(None, 1);
+    let fixture = Fixture::new_with_stream(None, 0);
     fixture.stop_fails.store(true, Ordering::Release);
     let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
     let mut cycle = MicroVmCycle::new(

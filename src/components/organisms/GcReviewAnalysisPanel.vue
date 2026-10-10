@@ -130,8 +130,8 @@ async ([path, , repositoryAvailable], previous, onCleanup) => {
   })
   hotspotResult.value = path === null || path === undefined || !repositoryAvailable
     ? { state: 'unavailable', reason: copy.hotspotsRepositoryUnavailable }
-    : previous?.[0] === path && hotspotResult.value?.state === 'unavailable' ? hotspotResult.value : null
-  if (previous?.[0] !== path) hotspotError.value = null
+    : previous?.[0] === path && previous[2] && hotspotResult.value?.state === 'unavailable' ? hotspotResult.value : null
+  if (previous?.[0] !== path || !repositoryAvailable) hotspotError.value = null
   if (path === null || path === undefined || !repositoryAvailable) return
   const repositoryPath = path
   const current = (): boolean => request === hotspotRequest
@@ -372,7 +372,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
       <GcButton v-if="canLinkRepository" variant="primary" @click="emit('linkRepository')">{{ copy.linkLocalRepository }}</GcButton>
     </div>
     <template v-if="analysis !== null && !needsRepository">
-      <p v-if="hotspotResult?.state === 'unavailable'" class="review-analysis-unavailable" role="status">{{ copy.hotspotsUnavailable }}</p>
+      <p v-if="hotspotResult?.state === 'unavailable' && hotspotError === null" class="review-analysis-unavailable" role="status">{{ copy.hotspotsUnavailable }}</p>
       <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" />
       <p v-if="hotspotError !== null" class="review-analysis-error" role="alert">{{ hotspotError }}</p>
       <section class="review-analysis-intent">

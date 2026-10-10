@@ -99,10 +99,16 @@ describe('GcPreviewPanel', () => {
 
   it('shows a detected draft editor and approval as separate actions', async () => {
     const proposal = { ...proposalExecution, capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' }
-    preview.records.review = { status: { kind: 'configured', session: null }, source: 'detected',
+    preview.records.review = reactive({ status: { kind: 'configured', session: null }, source: 'detected',
       identity: { repositoryIdentity: 'directory:1:2' }, draftText: JSON.stringify(proposal, null, 2),
       settings: { localAuthorization: null, proposal },
-      staleRevision: null }
+      staleRevision: null })
+    preview.editDraft.mockImplementation((_id: string, text: string) => {
+      (preview.records.review as { draftText: string }).draftText = text
+    })
+    preview.saveDetectedDraft.mockImplementation(() => {
+      (preview.records.review as { settings: { proposal: typeof proposal } }).settings.proposal = { ...proposal, projectRoot: 'web' }
+    })
     const wrapper = mount(GcPreviewPanel, { props })
     expect(wrapper.text()).toContain(PREVIEW_COPY.sourceDetected)
     expect(wrapper.find('[data-ui="preview.draft"]').exists()).toBe(true)
@@ -789,7 +795,7 @@ describe('GcPreviewPanel', () => {
     runningSession()
     measuredSurface()
     const record = preview.records.review as { settings: unknown }
-    record.settings = { proposal: { projectRoot: 'web' } }
+    record.settings = { proposal: { ...proposalExecution, projectRoot: 'web' }, localAuthorization: null }
     browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'available', adapterName: 'svelte',
       adapterVersion: '1.0', buildMode: 'developmentClient', capabilities: ['sourceMapping', 'focus'],
       instances: [
@@ -828,7 +834,7 @@ describe('GcPreviewPanel', () => {
     runningSession()
     measuredSurface()
     const record = preview.records.review as { settings: unknown }
-    record.settings = { proposal: { projectRoot: 'web' } }
+    record.settings = { proposal: { ...proposalExecution, projectRoot: 'web' }, localAuthorization: null }
     browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'available', adapterName: 'svelte',
       adapterVersion: '1.0', buildMode: 'developmentClient', capabilities: ['sourceMapping', 'focus'],
       instances: [{ instanceId: 'other-route', source: { path: 'src/Other.svelte', line: 3, column: 2,
@@ -849,7 +855,7 @@ describe('GcPreviewPanel', () => {
     runningSession()
     measuredSurface()
     const record = preview.records.review as { settings: unknown }
-    record.settings = { proposal: { projectRoot: 'web' } }
+    record.settings = { proposal: { ...proposalExecution, projectRoot: 'web' }, localAuthorization: null }
     browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'available', adapterName: 'svelte',
       adapterVersion: '1.0', buildMode: 'developmentClient', capabilities: ['sourceMapping', 'focus'],
       instances: [{ instanceId: 'other-route', source: { path: 'src/Other.svelte', line: 3, column: 2,

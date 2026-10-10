@@ -115,6 +115,10 @@ function previewSession(status: PreviewStatus): PreviewSession | null {
   return status.kind === 'configured' ? status.session : null
 }
 
+function repositoryUnavailable(status: PreviewStatus): boolean {
+  return status.kind === 'unavailable' && status.reason === 'repository'
+}
+
 function previewStopped(session: PreviewSession): boolean {
   return session.phase === 'stopped' && session.guestRunning === false
     && session.snapshotResidue === false && !session.cleanupError
@@ -472,7 +476,7 @@ export const usePreviewStore = defineStore('preview', () => {
         tasks.abandon(taskId)
         return
       }
-      if (state.status.kind === 'unavailable' && state.status.reason === 'repository') {
+      if (repositoryUnavailable(state.status)) {
         state.liveGeneration = result.value.generation
         state.starting = false
         await stop(tabId)

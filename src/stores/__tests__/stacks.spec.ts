@@ -556,8 +556,7 @@ describe('useStacksStore', () => {
     expect(store.stateFor(path).stacks).toEqual([stack])
   })
 
-  it.each(['repository_not_found', 'repository_path_unavailable', 'repository_not_in_session',
-    'transport_repository_not_found', 'repository_endpoint_unsupported'])('clears cached stacks when %s makes the repository unavailable', async code => {
+  it.each(['repository_not_found', 'repository_path_unavailable'])('clears cached stacks when %s makes the repository unavailable', async code => {
     const stack = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValueOnce(listing([stack]))
       .mockResolvedValueOnce({ status: 'error', error: { code, message: 'Repository unavailable' } })
@@ -567,6 +566,22 @@ describe('useStacksStore', () => {
     await store.load(repoPath)
     const state = store.stateFor(repoPath)
     expect(state.repositoryUnavailableError?.code).toBe(code)
+    expect(state.stacks).toEqual([])
+    expect(state.selectedStackId).toBe(stack.id)
+  })
+
+  it.each(['repository_not_in_session', 'transport_repository_not_found',
+    'repository_endpoint_unsupported'])('does not classify %s as repository loss', async code => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValueOnce(listing([stack]))
+      .mockResolvedValueOnce({ status: 'error', error: { code, message: 'Repository unavailable' } })
+    const store = useStacksStore()
+    await store.load(repoPath)
+    expect(store.stateFor(repoPath).selectedStackId).toBe(stack.id)
+    await store.load(repoPath)
+    const state = store.stateFor(repoPath)
+    expect(state.loadError?.code).toBe(code)
+    expect(state.repositoryUnavailableError).toBeNull()
     expect(state.stacks).toEqual([])
     expect(state.selectedStackId).toBeNull()
   })

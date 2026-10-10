@@ -520,8 +520,9 @@ fn missing_repository_is_typed_repository_unavailable_even_with_cached_hotspots(
         directory.path().to_str().expect("UTF-8 repository path"),
         Some(ProviderKind::GitHub),
         FileHotspots::Available { since: SINCE, files: vec![hotspot("src/lib.rs")] },
-    );
-    assert!(matches!(result, Err(Error::Repo { .. })));
+    )
+    .expect("typed result");
+    assert!(matches!(result, OwnershipGaps::RepositoryUnavailable { .. }));
     let result = from_hotspots(
         &database,
         "\0",

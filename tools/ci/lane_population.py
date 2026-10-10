@@ -29,14 +29,14 @@ CONSOLIDATED_TESTS = {
     'agents': ('agents_integration', 316),
     'gitvane-core': ('issue_tracker_origin', 29),
     'store': ('store_integration', 961),
-    'ngg': ('ngg_integration', 605),
+    'ngg': ('ngg_integration', 606),
     'providers': ('providers_integration', 865),
     'shared-errors': ('shared_errors_integration', 29),
     'shared-types': ('shared_types_integration', 422),
     'workspace-runtime': ('workspace_runtime_integration', 1056),
     'gitvane-cli': ('gitvane_cli_integration', 1221),
 }
-MACOS_CONSOLIDATED_TESTS = {'ngg': 603}
+MACOS_CONSOLIDATED_TESTS = {'ngg': 604}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 27),
     ('gitvane-core', 'stack_import_binding', 23),
@@ -75,7 +75,7 @@ EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
     'git-engine': '09e34da0cf4b7a13a1081b1c34d432cceb0c65e09349bba5704e4efad06ea95b',
     'agents': 'fe0f5e37931146481b735b24d3dc9f3a6d950edfa47baec1f4645bb14a82d1a8',
-    'ngg': 'de0dd318348f42825c1d5264d21430259c1e1a662bb1f31971612cb9046fe2ce',
+    'ngg': 'dfefbf8b55307a0e9f2541b3d83f72a878f7f13d5cfbb8ee040f294cc6e389f1',
     'gitvane-core': '58f35c144b2f16db5c42158042cc42f4c474674db17327a4688e95a42ed6e5e1',
     'gitvane-core/review_analysis': '35b2b5d29bceb1d13e0e0d26c8a8f99040a9305e02ef4faa421c3f9cd7b58383',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
@@ -97,7 +97,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-cli': '714ca84e1d8dede7f30fdb99d229feb2c8165e6ec919334f73746a9094d48ed3',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
 }
-MACOS_NAME_DIGESTS = {'ngg': '02035958466cef87f921b2744834b764a94c98ceccb1f64f6543b2dc892802d0'}
+MACOS_NAME_DIGESTS = {'ngg': '535d21af3db1171725897f553d8389f1af532839ba1b3115b23f552ae0c6e389'}
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2164),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 960),

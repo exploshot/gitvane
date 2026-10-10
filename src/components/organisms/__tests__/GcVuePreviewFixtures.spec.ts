@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
-import App from '../../../../src-tauri/tests/fixtures/preview/vue-vite/src/App.vue'
+import App from '@/tests/fixtures/preview/vue-vite/src/App.vue'
 
 describe('Vue preview fixture application', () => {
   it('retains application state while repeated fragment and teleport instances mount and unmount', async () => {

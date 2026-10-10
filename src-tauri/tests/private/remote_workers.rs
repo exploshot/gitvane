@@ -700,16 +700,28 @@ async fn unknown_foreign_and_local_callers_cannot_list_launch_or_break() {
     register(&harness.service, &harness.windows, SIDE, service_window()).await;
     let endpoint = harness.endpoint.as_str();
     let refusals = [
-        (harness.route(GHOST), transport_error(WINDOW_UNREGISTERED)),
-        (harness.route(SIDE), IpcError::from(Error::RepositoryNotInSession { path: None })),
-        (None, IpcError::from(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME })),
+        (
+            harness.route(GHOST),
+            IpcError::from(Error::RemoteSessionUnavailable),
+            transport_error(WINDOW_UNREGISTERED),
+        ),
+        (
+            harness.route(SIDE),
+            IpcError::from(Error::RepositoryNotInSession { path: None }),
+            IpcError::from(Error::RepositoryNotInSession { path: None }),
+        ),
+        (
+            None,
+            IpcError::from(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }),
+            IpcError::from(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }),
+        ),
     ];
     assert_eq!(refusals.len(), 3);
-    for (route, expected) in &refusals {
-        assert_eq!(&list_worker_profiles(*route, endpoint).await.unwrap_err(), expected);
-        assert_eq!(&launch(*route, endpoint).await.unwrap_err(), expected);
+    for (route, read_expected, control_expected) in &refusals {
+        assert_eq!(&list_worker_profiles(*route, endpoint).await.unwrap_err(), read_expected);
+        assert_eq!(&launch(*route, endpoint).await.unwrap_err(), control_expected);
         let error = break_remote_lease(*route, endpoint, LEASE_ID.to_owned()).await.unwrap_err();
-        assert_eq!(&error, expected);
+        assert_eq!(&error, control_expected);
     }
 
     let route = harness.route(MAIN);

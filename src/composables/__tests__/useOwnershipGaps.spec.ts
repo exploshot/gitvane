@@ -178,9 +178,11 @@ describe('linked review repository ownership without a repository tab', () => {
     const readsBeforeRecovery = vi.mocked(getOwnershipGaps).mock.calls.length
     expect(readsBeforeRecovery).toBeGreaterThan(0)
 
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+    await flushPromises()
+    expect(mocks.watch.mock.calls.length).toBeGreaterThan(1)
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
     expect(wrapper.attributes('data-state')).toBe('repositoryUnavailable')
-    expect(mocks.watch.mock.calls.length).toBeGreaterThan(1)
     const readsWhileMissing = vi.mocked(getOwnershipGaps).mock.calls.length
     expect(readsWhileMissing).toBeGreaterThan(readsBeforeRecovery)
 

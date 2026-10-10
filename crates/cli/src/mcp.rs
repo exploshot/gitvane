@@ -773,12 +773,11 @@ fn max_array_items(tool: &str, command: &clap::Command, arg: &Arg) -> usize {
             },
         })
         .sum();
-    let positional_separator = usize::from(
-        arg.is_positional()
-            || command
-                .get_arguments()
-                .any(|other| other.get_id() != arg.get_id() && other.is_positional()),
-    );
+    let positional_separator = usize::from(if arg.is_positional() {
+        arg.is_last_set() || !command.get_positionals().any(Arg::is_last_set)
+    } else {
+        command.get_positionals().next().is_some()
+    });
     MAX_ARGUMENTS.saturating_sub(other_words + positional_separator)
 }
 

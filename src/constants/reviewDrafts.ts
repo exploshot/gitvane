@@ -75,6 +75,8 @@ export const REVIEW_DRAFT_COPY = {
   reanchorFailed: 'Draft comments could not be checked against the new head.',
   orphanedAnchors: (count: number) => `${pluralize(count, 'draft comment')} could not be re-anchored. Review their locations before submitting.`,
   unconfirmedTitle: 'Submission not confirmed',
+  interruptedTitle: 'Review submission needs recovery',
+  interruptedBody: 'The submission stopped before GitVane could record its outcome. Check with the provider or discard this draft.',
   localAnalysisTitle: 'Comments are unavailable while a local analysis anchor is selected.',
   resolvingTitle: 'Preparing the review draft. Comments unlock when it is ready.',
   unconfirmedBody: 'The provider did not confirm this review was submitted. Confirm it went '

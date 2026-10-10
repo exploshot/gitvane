@@ -50,9 +50,9 @@ pub use dropped_entity_change::{DroppedEntityChange, NewDroppedEntityChange};
 mod commit_index;
 pub use commit_index::{CommitIndexStatus, CommitRange, HistoryIndexStatus};
 pub use repository_insights::{
-    GraphDateBin, GraphDateMap, GraphDateMapOutcome, GraphDateSelection, GraphDateSelectionOutcome,
-    GraphHeatMetric, GraphHeatPoint, GraphHeatRange, GraphHeatRangeOutcome,
-    GraphInsightUnavailableReason,
+    ChangelogEntry, ChangelogGroup, ChangelogReport, GraphDateBin, GraphDateMap,
+    GraphDateMapOutcome, GraphDateSelection, GraphDateSelectionOutcome, GraphHeatMetric,
+    GraphHeatPoint, GraphHeatRange, GraphHeatRangeOutcome, GraphInsightUnavailableReason,
 };
 pub mod overlap;
 pub use overlap::{

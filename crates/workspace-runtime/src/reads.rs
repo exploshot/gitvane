@@ -248,6 +248,10 @@ pub enum ReadOperation {
         graph: bool,
         oneline: bool,
     },
+    Changelog {
+        from_ref: String,
+        to_ref: String,
+    },
     HistorySearch {
         request: HistorySearchRequest,
     },
@@ -297,6 +301,7 @@ pub enum ReadResult {
     StashShowConfig(git_engine::StashShowConfig),
     StashShowPatch(String),
     CommitPatch(String),
+    Changelog(crate::changelog::ChangelogReport),
 
     CommitIdentity(Option<CommitIdentity>),
     DestructivePreview(OperationConsequence),
@@ -398,6 +403,7 @@ impl ReadOperation {
             Self::FileBlame { .. } => "get_file_blame",
             Self::GraphPage { .. } => "get_commit_graph_page",
             Self::LogPage { .. } => "get_log_page",
+            Self::Changelog { .. } => "get_changelog",
             Self::HistorySearch { .. } => "search_history",
         }
     }
@@ -471,6 +477,7 @@ impl ReadOperation {
             Self::FileHistory { .. } | Self::FileBlame { .. } => GitOperationKind::HeavyRead,
             Self::GraphPage { .. } => GitOperationKind::HeavyRead,
             Self::LogPage { .. } => GitOperationKind::HeavyRead,
+            Self::Changelog { .. } => GitOperationKind::HeavyRead,
             Self::HistorySearch { .. } => GitOperationKind::BackgroundRead,
         }
     }
@@ -536,6 +543,7 @@ impl ReadResult {
         into_file_history => FileHistory: Vec<FileHistoryEntry>,
         into_file_blame => FileBlame: FileBlame,
         into_graph_page => GraphPage: GraphPage,
+        into_changelog => Changelog: crate::changelog::ChangelogReport,
     );
 
     pub fn coupling_report(
@@ -611,6 +619,7 @@ impl ReadResult {
                 | (Self::StashShowConfig(_), ReadOperation::StashShowConfig { .. })
                 | (Self::StashShowPatch(_), ReadOperation::StashShowPatch { .. })
                 | (Self::CommitPatch(_), ReadOperation::CommitPatch { .. })
+                | (Self::Changelog(_), ReadOperation::Changelog { .. })
                 | (Self::CommitIdentity(_), ReadOperation::CommitIdentity { .. })
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
                 | (Self::ContextTarget(_), ReadOperation::ContextTarget { .. })
@@ -1128,6 +1137,17 @@ fn dispatch_read(
         }
         ReadOperation::CommitPatch { commit_oid } => {
             git_engine::create_patch_from_commit(path, &commit_oid).map(ReadResult::CommitPatch)
+        }
+        ReadOperation::Changelog { from_ref, to_ref } => {
+            let commits = git_engine::read_changelog_commits(path, &from_ref, &to_ref)?
+                .into_iter()
+                .map(|commit| crate::changelog::ChangelogCommit {
+                    oid: commit.oid,
+                    message: commit.message,
+                    is_merge: commit.is_merge,
+                })
+                .collect();
+            Ok(ReadResult::Changelog(crate::changelog::group_commits(&from_ref, &to_ref, commits)))
         }
         ReadOperation::DestructivePreview { operation } => {
             git_engine::preview_destructive_operation(path, &operation)

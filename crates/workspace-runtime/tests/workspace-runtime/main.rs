@@ -24,6 +24,8 @@ mod author_round_trip;
 mod branch_hygiene;
 #[path = "../branch_integration_protocol.rs"]
 mod branch_integration_protocol;
+#[path = "../changelog.rs"]
+mod changelog;
 #[path = "../clone_operation.rs"]
 mod clone_operation;
 #[path = "../clone_operation_poison.rs"]

@@ -294,6 +294,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             ipc::get_job_progress,
             ipc::cancel_job,
             ipc::list_branches,
+            ipc::get_changelog,
             ipc::checkout_branch,
             ipc::checkout_commit,
             ipc::get_commit_identity,

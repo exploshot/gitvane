@@ -13,7 +13,7 @@ use workspace_runtime::flow_service::{FlowService, reconcile_execution, reconcil
 use workspace_runtime::flows;
 use workspace_runtime::local_checks::LocalCheckGuest;
 
-use crate::error::IpcError;
+use crate::error::{IpcError, IpcErrorCode};
 use crate::ipc::dispatch::{
     GitOperationKind, require_repository_available, run_repository_operation,
 };
@@ -48,16 +48,26 @@ pub async fn start_flow_execution(
     vm: State<'_, LocalCheckVmCapability>,
     app: AppHandle,
 ) -> Result<FlowExecution, IpcError> {
-    require_repository_available(&package.repository_path)?;
+    let service = flow_service(&store, &services, &vm, &app);
+    if let Err(error) = require_repository_available(&package.repository_path) {
+        let error = IpcError::from(error);
+        if error.code == IpcErrorCode::RepositoryPathUnavailable {
+            return service.start(flow_id, version, package).await.map_err(IpcError::from);
+        }
+        return Err(error);
+    }
     let repository_path = package.repository_path.clone();
-    run_repository_operation(repository_path.clone(), GitOperationKind::Read, move || {
-        require_repository_available(&repository_path)
-    })
-    .await?;
-    flow_service(&store, &services, &vm, &app)
-        .start(flow_id, version, package)
+    if let Err(error) =
+        run_repository_operation(repository_path.clone(), GitOperationKind::Read, move || {
+            require_repository_available(&repository_path)
+        })
         .await
-        .map_err(IpcError::from)
+    {
+        if error.code != IpcErrorCode::RepositoryPathUnavailable {
+            return Err(error);
+        }
+    }
+    service.start(flow_id, version, package).await.map_err(IpcError::from)
 }
 
 #[tauri::command]

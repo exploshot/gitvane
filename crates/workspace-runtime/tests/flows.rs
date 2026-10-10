@@ -76,6 +76,7 @@ struct ScopedStubFlowRunner {
     scope: Arc<RepositoryScope>,
     identity: String,
     revoke_during_plan: bool,
+    remove_during_plan: bool,
 }
 
 impl FlowNodeRunner for ScopedStubFlowRunner {
@@ -95,6 +96,10 @@ impl FlowNodeRunner for ScopedStubFlowRunner {
             if self.revoke_during_plan && node.kind == FlowNodeType::AgentsPlan {
                 assert!(self.scope.remove_repository_grant(&self.identity)?);
             }
+            if self.remove_during_plan && node.kind == FlowNodeType::AgentsPlan {
+                std::fs::remove_dir_all(&execution.package.repository_path)
+                    .expect("remove repository during plan");
+            }
             Ok(result)
         })
     }
@@ -110,6 +115,7 @@ impl FlowNodeRunner for ScopedStubFlowRunner {
 
 fn scoped_flow_fixture(
     revoke_during_plan: bool,
+    remove_during_plan: bool,
 ) -> (tempfile::TempDir, Arc<store::SqlStore>, Arc<ScopedStubFlowRunner>, FlowPackage) {
     let directory = tempfile::tempdir().expect("flow data directory");
     let repository = directory.path().join("repository");
@@ -132,6 +138,7 @@ fn scoped_flow_fixture(
         scope,
         identity: identity.as_str().to_owned(),
         revoke_during_plan,
+        remove_during_plan,
     });
     let mut package = package();
     package.repository_path = repository.to_str().expect("repository path").to_owned();
@@ -139,9 +146,35 @@ fn scoped_flow_fixture(
 }
 
 #[tokio::test]
+async fn vanished_repository_before_flow_start_persists_unavailable() {
+    let (_directory, store, runner, package) = scoped_flow_fixture(false, false);
+    std::fs::remove_dir_all(&package.repository_path).expect("remove repository");
+    let service = FlowService::new(Arc::clone(&store), runner);
+    let unavailable =
+        service.start(built_in_definition().id, 1, package).await.expect("unavailable execution");
+    assert_eq!(unavailable.state, FlowExecutionState::Unavailable);
+    assert_eq!(
+        store.get_flow_execution(unavailable.id.clone()).await.expect("persisted execution"),
+        unavailable
+    );
+}
+
+#[tokio::test]
+async fn ungranted_repository_before_flow_start_remains_authorization_error() {
+    let (_directory, store, runner, package) = scoped_flow_fixture(false, false);
+    assert!(runner.scope.remove_repository_grant(&runner.identity).expect("revoke grant"));
+    let service = FlowService::new(store, runner);
+    let error = service
+        .start(built_in_definition().id, 1, package)
+        .await
+        .expect_err("ungranted repository");
+    assert!(matches!(error, Error::RepositoryNotInSession { .. }));
+}
+
+#[tokio::test]
 async fn revoked_grant_after_start_refuses_flow_approval_before_merge() {
-    let (_directory, store, runner, package) = scoped_flow_fixture(false);
-    let service = FlowService::new(store, runner.clone());
+    let (_directory, store, runner, package) = scoped_flow_fixture(false, false);
+    let service = FlowService::new(Arc::clone(&store), runner.clone());
     let started =
         service.start(built_in_definition().id, 1, package).await.expect("review checkpoint");
     assert_eq!(started.state, FlowExecutionState::WaitingReview);
@@ -149,32 +182,106 @@ async fn revoked_grant_after_start_refuses_flow_approval_before_merge() {
         service.approve(started.id, started.revision).await.expect("delivery checkpoint");
     assert_eq!(delivery.state, FlowExecutionState::WaitingDelivery);
     assert!(runner.scope.remove_repository_grant(&runner.identity).expect("revoke grant"));
-    let error = service.approve(delivery.id, delivery.revision).await.expect_err("revoked grant");
+    let error =
+        service.approve(delivery.id.clone(), delivery.revision).await.expect_err("revoked grant");
     assert!(matches!(error, Error::RepositoryNotInSession { .. }));
+    assert_eq!(
+        store.get_flow_execution(delivery.id).await.expect("persisted execution").state,
+        FlowExecutionState::WaitingDelivery
+    );
     assert_eq!(*runner.inner.integrations.lock().expect("integrations"), 0);
 }
 
 #[tokio::test]
 async fn vanished_repository_after_start_refuses_flow_approval_as_unavailable() {
-    let (_directory, store, runner, package) = scoped_flow_fixture(false);
+    let (_directory, store, runner, package) = scoped_flow_fixture(false, false);
     let repository = std::path::PathBuf::from(&package.repository_path);
-    let service = FlowService::new(store, runner.clone());
+    let service = FlowService::new(Arc::clone(&store), runner.clone());
     let started =
         service.start(built_in_definition().id, 1, package).await.expect("review checkpoint");
     std::fs::remove_dir_all(repository).expect("remove repository");
-    let error =
-        service.approve(started.id, started.revision).await.expect_err("missing repository");
-    assert!(matches!(error, Error::RepositoryPathUnavailable { .. }));
+    let unavailable =
+        service.approve(started.id.clone(), started.revision).await.expect("unavailable execution");
+    assert_eq!(unavailable.state, FlowExecutionState::Unavailable);
+    assert_eq!(
+        store.get_flow_execution(started.id).await.expect("persisted execution"),
+        unavailable
+    );
     assert_eq!(*runner.inner.integrations.lock().expect("integrations"), 0);
 }
 
 #[tokio::test]
+async fn vanished_repository_before_delivery_approval_persists_unavailable() {
+    let (_directory, store, runner, package) = scoped_flow_fixture(false, false);
+    let repository = std::path::PathBuf::from(&package.repository_path);
+    let service = FlowService::new(Arc::clone(&store), runner.clone());
+    let review = service.start(built_in_definition().id, 1, package).await.expect("review");
+    let delivery = service.approve(review.id, review.revision).await.expect("delivery");
+    assert_eq!(delivery.state, FlowExecutionState::WaitingDelivery);
+    std::fs::remove_dir_all(repository).expect("remove repository");
+    let unavailable = service
+        .approve(delivery.id.clone(), delivery.revision)
+        .await
+        .expect("unavailable execution");
+    assert_eq!(unavailable.state, FlowExecutionState::Unavailable);
+    assert_eq!(
+        store.get_flow_execution(delivery.id).await.expect("persisted execution"),
+        unavailable
+    );
+    assert_eq!(*runner.inner.integrations.lock().expect("integrations"), 0);
+}
+
+#[tokio::test]
+async fn vanished_repository_before_resume_persists_unavailable() {
+    let (_directory, store, runner, package) = scoped_flow_fixture(false, false);
+    let repository = std::path::PathBuf::from(&package.repository_path);
+    let service = FlowService::new(Arc::clone(&store), runner);
+    ensure_builtin(&store).await.expect("built-in flow");
+    let execution = flow_execution::start(
+        "resume-missing-repository".to_owned(),
+        1,
+        built_in_definition(),
+        package,
+        10,
+    )
+    .expect("execution");
+    store.create_flow_execution(execution.clone()).await.expect("save execution");
+    let interrupted = service.get(execution.id.clone()).await.expect("interrupted execution");
+    assert_eq!(interrupted.state, FlowExecutionState::Interrupted);
+    std::fs::remove_dir_all(repository).expect("remove repository");
+    let unavailable = service
+        .resume(interrupted.id.clone(), interrupted.revision)
+        .await
+        .expect("unavailable execution");
+    assert_eq!(unavailable.state, FlowExecutionState::Unavailable);
+    assert_eq!(
+        store.get_flow_execution(interrupted.id).await.expect("persisted execution"),
+        unavailable
+    );
+}
+
+#[tokio::test]
 async fn revoked_grant_between_flow_nodes_stops_before_next_node() {
-    let (_directory, store, runner, package) = scoped_flow_fixture(true);
+    let (_directory, store, runner, package) = scoped_flow_fixture(true, false);
     let service = FlowService::new(store, runner.clone());
     let error =
         service.start(built_in_definition().id, 1, package).await.expect_err("revoked grant");
     assert!(matches!(error, Error::RepositoryNotInSession { .. }));
+    assert_eq!(runner.inner.outcomes.lock().expect("outcomes").len(), 5);
+    assert_eq!(*runner.inner.integrations.lock().expect("integrations"), 0);
+}
+
+#[tokio::test]
+async fn vanished_repository_between_flow_nodes_persists_unavailable() {
+    let (_directory, store, runner, package) = scoped_flow_fixture(false, true);
+    let service = FlowService::new(Arc::clone(&store), runner.clone());
+    let unavailable =
+        service.start(built_in_definition().id, 1, package).await.expect("unavailable execution");
+    assert_eq!(unavailable.state, FlowExecutionState::Unavailable);
+    assert_eq!(
+        store.get_flow_execution(unavailable.id.clone()).await.expect("persisted execution"),
+        unavailable
+    );
     assert_eq!(runner.inner.outcomes.lock().expect("outcomes").len(), 5);
     assert_eq!(*runner.inner.integrations.lock().expect("integrations"), 0);
 }

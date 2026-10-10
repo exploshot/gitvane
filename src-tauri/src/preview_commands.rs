@@ -1239,22 +1239,53 @@ pub async fn read_preview_configuration_source(
     detection_only: bool,
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<PreviewConfigurationOutcome, IpcError> {
-    require_repository_available(&repository_path)?;
-    run_repository_operation(repository_path.clone(), GitOperationKind::Read, || Ok(())).await?;
+    if let Err(error) = require_repository_available(&repository_path) {
+        return match IpcError::from(error) {
+            error if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+                Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
+            }
+            error => Err(error),
+        };
+    }
+    if let Err(error) =
+        run_repository_operation(repository_path.clone(), GitOperationKind::Read, || Ok(())).await
+    {
+        return match error {
+            error if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+                Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
+            }
+            error => Err(error),
+        };
+    }
     let context = match service.configuration_context(&repository_path, &identity).await {
         Ok(context) => context,
         Err(reason) => {
-            run_repository_operation(repository_path.clone(), GitOperationKind::Read, || Ok(()))
-                .await?;
+            if let Err(error) =
+                run_repository_operation(repository_path.clone(), GitOperationKind::Read, || Ok(()))
+                    .await
+            {
+                return match error {
+                    error if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+                        Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
+                    }
+                    error => Err(error),
+                };
+            }
             return Ok(PreviewConfigurationOutcome::Unavailable(reason));
         }
     };
     let path = repository_path.clone();
     let service = Arc::clone(&service);
-    run_repository_operation(repository_path, GitOperationKind::Read, move || {
+    match run_repository_operation(repository_path, GitOperationKind::Read, move || {
         Ok(service.configuration_source(&path, &identity, &context, detection_only))
     })
     .await
+    {
+        Err(error) if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+            Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
+        }
+        outcome => outcome,
+    }
 }
 
 #[tauri::command]
@@ -1269,12 +1300,25 @@ pub async fn write_preview_configuration(
     repository_path: String,
     proposal: PreviewProposal,
 ) -> Result<PreviewExportOutcome, IpcError> {
-    require_repository_available(&repository_path)?;
+    if let Err(error) = require_repository_available(&repository_path) {
+        return match IpcError::from(error) {
+            error if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+                Ok(PreviewExportOutcome::Unavailable(PreviewUnavailable::Repository))
+            }
+            error => Err(error),
+        };
+    }
     let path = repository_path.clone();
-    run_repository_operation(repository_path, GitOperationKind::Mutation, move || {
+    match run_repository_operation(repository_path, GitOperationKind::Mutation, move || {
         Ok(workspace_runtime::preview_configuration::write_preview_configuration(&path, &proposal))
     })
     .await
+    {
+        Err(error) if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+            Ok(PreviewExportOutcome::Unavailable(PreviewUnavailable::Repository))
+        }
+        outcome => outcome,
+    }
 }
 
 #[tauri::command]
@@ -1323,7 +1367,14 @@ pub async fn resolve_preview_identity(
     revision: String,
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<PreviewIdentityOutcome, IpcError> {
-    require_repository_available(&repository_path)?;
+    if let Err(error) = require_repository_available(&repository_path) {
+        return match IpcError::from(error) {
+            error if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+                Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository))
+            }
+            error => Err(error),
+        };
+    }
     let path = repository_path.clone();
     let common = run_repository_operation(repository_path, GitOperationKind::Read, move || {
         git_engine::repository_identity(&path)
@@ -1331,6 +1382,21 @@ pub async fn resolve_preview_identity(
     .await;
     match common {
         Ok(common) => Ok(service.resolve_identity(&common, &pull_request_id, &revision).await),
+        Err(error) if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+            Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+pub fn preview_start_admission(
+    admission: Result<(), IpcError>,
+) -> Result<Option<PreviewStartOutcome>, IpcError> {
+    match admission {
+        Ok(()) => Ok(None),
+        Err(error) if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+            Ok(Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository)))
+        }
         Err(error) => Err(error),
     }
 }
@@ -1344,9 +1410,21 @@ pub async fn start_preview(
     if request.validate().is_err() {
         return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
     }
-    require_repository_available(&request.repository_path)?;
-    run_repository_operation(request.repository_path.clone(), GitOperationKind::Read, || Ok(()))
-        .await?;
+    if let Some(outcome) = preview_start_admission(
+        require_repository_available(&request.repository_path).map_err(IpcError::from),
+    )? {
+        return Ok(outcome);
+    }
+    if let Some(outcome) = preview_start_admission(
+        run_repository_operation(
+            request.repository_path.clone(),
+            GitOperationKind::Read,
+            || Ok(()),
+        )
+        .await,
+    )? {
+        return Ok(outcome);
+    }
     service.start(request).await.map_err(IpcError::from)
 }
 

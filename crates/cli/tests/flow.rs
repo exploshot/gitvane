@@ -211,6 +211,8 @@ async fn gv_flow_run_approve_reject_and_resume_use_saved_revisions() {
     );
     assert_eq!(approved["command"], "flow.run.approve");
     assert_eq!(approved["result"]["state"], "unavailable");
+    let approved_status = run_flow_json(directory.path(), &["flow", "run", "status", &approve_id]);
+    assert_eq!(approved_status["result"]["state"], "unavailable");
     let rejected =
         run_flow_json(directory.path(), &["flow", "run", "reject", &reject_id, "--revision", "0"]);
     assert_eq!(rejected["command"], "flow.run.reject");
@@ -234,6 +236,8 @@ async fn gv_flow_run_approve_reject_and_resume_use_saved_revisions() {
     );
     assert_eq!(resumed["command"], "flow.run.resume");
     assert_eq!(resumed["result"]["state"], "unavailable");
+    let resumed_status = run_flow_json(directory.path(), &["flow", "run", "status", &resume_id]);
+    assert_eq!(resumed_status["result"]["state"], "unavailable");
 }
 
 #[test]

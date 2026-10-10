@@ -1,11 +1,15 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { PreviewApiError } from '@/api/preview'
 import { transitionPreviewStatus, usePreviewStore } from '@/stores/preview'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { PreviewStatus, PreviewStatusEvent } from '@/stores/preview'
 import type { PreviewIdentity, PreviewSession, PreviewSettings } from '@/types/generated/bindings'
 
 const api = vi.hoisted(() => ({
+  PreviewApiError: class extends Error {
+    constructor(readonly ipcError: { code: string; message: string }) { super(ipcError.message) }
+  },
   resolvePreviewIdentity: vi.fn(),
   getPreviewConfiguration: vi.fn(),
   readPreviewConfigurationSource: vi.fn(),
@@ -162,6 +166,26 @@ describe('preview store', () => {
     await store.refresh(TAB)
     expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'repository' })
     expect(api.getPreviewSession).toHaveBeenCalledTimes(4)
+  })
+
+  it('classifies a start IPC repository loss by code', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    api.startPreview.mockRejectedValueOnce(new PreviewApiError({
+      code: 'repository_path_unavailable', message: 'unrelated diagnostic',
+    }))
+    await store.start(TAB, REPOSITORY)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'repository' })
+  })
+
+  it('does not classify a start failure by its message', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    api.startPreview.mockRejectedValueOnce(new PreviewApiError({
+      code: 'ipc', message: 'repository unavailable',
+    }))
+    await store.start(TAB, REPOSITORY)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'session' })
   })
 
   it('clears a session lookup refusal when start returns a running session', async () => {

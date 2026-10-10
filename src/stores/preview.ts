@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
-import { approvePreviewConfiguration, exportPreviewConfiguration, getPreviewConfiguration, getPreviewSession, readPreviewConfigurationSource, resolvePreviewIdentity, savePreviewProposal, startPreview, stopPreview, writePreviewConfiguration } from '@/api/preview'
+import { PreviewApiError, approvePreviewConfiguration, exportPreviewConfiguration, getPreviewConfiguration, getPreviewSession, readPreviewConfigurationSource, resolvePreviewIdentity, savePreviewProposal, startPreview, stopPreview, writePreviewConfiguration } from '@/api/preview'
 import { PREVIEW_COPY } from '@/constants/preview'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { PreviewConfigurationSource, PreviewIdentity, PreviewProposal, PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSettings, PreviewUnavailable, ResolutionContext } from '@/types/generated/bindings'
@@ -54,6 +54,7 @@ const INITIAL_DRAFT_REVISION = 0
 const INITIAL_SAVE_SEQUENCE = 0
 const STALE_DRAFT_CODE = 'preview_draft_stale'
 const STALE_PROPOSAL_CODE = 'preview_proposal_stale'
+const REPOSITORY_PATH_UNAVAILABLE_CODE = 'repository_path_unavailable'
 
 function supersededSave(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'ipcError' in error
@@ -380,13 +381,15 @@ export const usePreviewStore = defineStore('preview', () => {
         await stop(tabId)
       }
       tasks.settle(taskId)
-    } catch {
+    } catch (error) {
       if (current(tabId, state)) {
+        const reason = error instanceof PreviewApiError && error.ipcError.code === REPOSITORY_PATH_UNAVAILABLE_CODE
+          ? 'repository' : 'session'
         state.status = state.unavailableFromSessionLookup
-          ? { kind: 'unavailable', reason: 'session' }
-          : transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'unavailable', reason: 'session' } })
+          ? { kind: 'unavailable', reason }
+          : transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'unavailable', reason } })
         state.unavailableFromSessionLookup = false
-        tasks.fail(taskId, PREVIEW_COPY.error, null)
+        tasks.fail(taskId, reason === 'repository' ? PREVIEW_COPY.unavailableReason(reason) : PREVIEW_COPY.error, null)
       }
       else tasks.abandon(taskId)
     } finally {

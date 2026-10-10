@@ -13,11 +13,11 @@ use ngg::preview_commands::{
     preview_adapter_ack_script, preview_adapter_epoch_script, preview_adapter_navigation_payload,
     preview_focus_script, preview_installation_is_current, preview_navigation_allowed,
     preview_route_url, preview_session_is_live, preview_session_key, preview_source_paths_script,
-    receive_preview_adapter_navigation,
+    preview_start_admission, receive_preview_adapter_navigation,
 };
 use shared_types::preview::{
     PREVIEW_ADAPTER_PROTOCOL_VERSION, PREVIEW_OID_BYTES, PreviewAdapterStatus, PreviewConnection,
-    PreviewIdentity, PreviewPhase, PreviewSession,
+    PreviewIdentity, PreviewPhase, PreviewSession, PreviewStartOutcome, PreviewUnavailable,
 };
 use workspace_runtime::preview_adapter::PreviewAdapterState;
 
@@ -25,6 +25,22 @@ const CAPABILITY_DIRECTORY: &str = "capabilities";
 const CAPABILITY_FILE_COUNT: usize = 2;
 const MAIN_WEBVIEW: &str = "main";
 const REGISTERED_CHILD_COUNT: usize = 1;
+
+#[test]
+fn preview_start_admission_classifies_repository_loss_by_error_code() {
+    let unavailable = ngg::error::IpcError::from(shared_errors::Error::RepositoryPathUnavailable {
+        path: PathBuf::from("/missing"),
+    });
+    assert_eq!(
+        preview_start_admission(Err(unavailable)).expect("typed outcome"),
+        Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository))
+    );
+    let unauthorized = ngg::error::IpcError::from(shared_errors::Error::RepositoryNotInSession {
+        path: Some(PathBuf::from("/ungranted")),
+    });
+    let error = preview_start_admission(Err(unauthorized)).expect_err("authorization refusal");
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
+}
 
 #[test]
 fn stale_preview_draft_has_a_distinct_ipc_code() {

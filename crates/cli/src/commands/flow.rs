@@ -129,24 +129,47 @@ fn connection() -> Result<store::SqlStore, Error> {
     store::open_peer_sql_store(&directory)
 }
 
-struct UnavailableRunner;
+struct UnavailableRunner {
+    repository_missing: bool,
+}
 
 impl FlowNodeRunner for UnavailableRunner {
+    fn admit_repository(&self, repository_path: &str) -> shared_errors::Result<()> {
+        if self.repository_missing {
+            return Err(Error::RepositoryPathUnavailable { path: PathBuf::from(repository_path) });
+        }
+        Ok(())
+    }
+
     fn execute<'a>(
         &'a self,
         _node: &'a FlowNode,
-        _execution: &'a mut FlowExecution,
+        execution: &'a mut FlowExecution,
         _progress: &'a dyn FlowProgress,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
-        Box::pin(async { Err(flow_error(FlowRejection::ExecutionUnavailable)) })
+        Box::pin(async move {
+            if self.repository_missing {
+                return Err(Error::RepositoryPathUnavailable {
+                    path: PathBuf::from(&execution.package.repository_path),
+                });
+            }
+            Err(flow_error(FlowRejection::ExecutionUnavailable))
+        })
     }
 
     fn integrate<'a>(
         &'a self,
-        _execution: &'a FlowExecution,
+        execution: &'a FlowExecution,
         _progress: &'a dyn FlowProgress,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
-        Box::pin(async { Err(flow_error(FlowRejection::ExecutionUnavailable)) })
+        Box::pin(async move {
+            if self.repository_missing {
+                return Err(Error::RepositoryPathUnavailable {
+                    path: PathBuf::from(&execution.package.repository_path),
+                });
+            }
+            Err(flow_error(FlowRejection::ExecutionUnavailable))
+        })
     }
 }
 
@@ -196,6 +219,16 @@ async fn live_runner(
     Failure::settle(result, target.close().await)
 }
 
+async fn runner_for_execution_path(
+    store: Arc<store::SqlStore>,
+    repository_path: &str,
+) -> Result<Arc<dyn FlowNodeRunner>, Failure> {
+    if git_engine::repository_metadata(repository_path).is_err() {
+        return Ok(Arc::new(UnavailableRunner { repository_missing: true }));
+    }
+    live_runner(store, repository_path).await
+}
+
 async fn run_execution(
     command: FlowRunCommand,
     store: Arc<store::SqlStore>,
@@ -204,19 +237,22 @@ async fn run_execution(
         FlowRunCommand::Start { id, version, package } => {
             let package = parse_package(&package)?;
             validate_agent_run_repository_path(&package.repository_path)?;
-            let runner = live_runner(Arc::clone(&store), &package.repository_path).await?;
+            let runner =
+                runner_for_execution_path(Arc::clone(&store), &package.repository_path).await?;
             let execution = FlowService::new(store, runner).start(id, version, package).await?;
             execution_output(FLOW_RUN_START, &execution)
         }
         FlowRunCommand::Status { id } => {
-            let service = FlowService::new(store, Arc::new(UnavailableRunner));
+            let service =
+                FlowService::new(store, Arc::new(UnavailableRunner { repository_missing: false }));
             let execution = service.get(id).await?;
             execution_output(FLOW_RUN_STATUS, &execution)
         }
         FlowRunCommand::Approve { id, revision } => {
             let execution = store.get_flow_execution(id.clone()).await?;
             let runner =
-                live_runner(Arc::clone(&store), &execution.package.repository_path).await?;
+                runner_for_execution_path(Arc::clone(&store), &execution.package.repository_path)
+                    .await?;
             let service = FlowService::new(store, runner);
             let execution = service.approve(id, revision).await?;
             execution_output(FLOW_RUN_APPROVE, &execution)
@@ -224,7 +260,8 @@ async fn run_execution(
         FlowRunCommand::Reject { id, revision } => {
             let execution = store.get_flow_execution(id.clone()).await?;
             let runner =
-                live_runner(Arc::clone(&store), &execution.package.repository_path).await?;
+                runner_for_execution_path(Arc::clone(&store), &execution.package.repository_path)
+                    .await?;
             let service = FlowService::new(store, runner);
             let execution = service.reject(id, revision).await?;
             execution_output(FLOW_RUN_REJECT, &execution)
@@ -232,13 +269,15 @@ async fn run_execution(
         FlowRunCommand::Resume { id, revision } => {
             let execution = store.get_flow_execution(id.clone()).await?;
             let runner =
-                live_runner(Arc::clone(&store), &execution.package.repository_path).await?;
+                runner_for_execution_path(Arc::clone(&store), &execution.package.repository_path)
+                    .await?;
             let service = FlowService::new(store, runner);
             let execution = service.resume(id, revision).await?;
             execution_output(FLOW_RUN_RESUME, &execution)
         }
         FlowRunCommand::Stop { id, revision } => {
-            let service = FlowService::new(store, Arc::new(UnavailableRunner));
+            let service =
+                FlowService::new(store, Arc::new(UnavailableRunner { repository_missing: false }));
             let execution = service.stop(id, revision).await?;
             execution_output(FLOW_RUN_STOP, &execution)
         }

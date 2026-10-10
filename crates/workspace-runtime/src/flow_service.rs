@@ -41,7 +41,7 @@ struct DriverGuard {
 }
 
 impl DriverGuard {
-    fn acknowledge(&mut self, result: &Result<()>) {
+    fn acknowledge<T>(&mut self, result: &Result<T>) {
         self.acknowledged = result.is_ok()
             || matches!(result, Err(Error::Flow { reason: FlowRejection::ExecutionChanged }));
     }
@@ -157,13 +157,41 @@ impl FlowService {
         Self { store, runner }
     }
 
+    async fn unavailable_execution(&self, id: String) -> Result<FlowExecution> {
+        let mut execution = self.store.get_flow_execution(id).await?;
+        if execution.state == FlowExecutionState::Unavailable {
+            return Ok(execution);
+        }
+        let expected_revision = execution.revision;
+        flow_execution::unavailable(&mut execution, now_ms()?)?;
+        self.store.update_flow_execution(execution, expected_revision).await
+    }
+
+    async fn settle_drive(
+        &self,
+        execution: FlowExecution,
+        driven: Result<()>,
+    ) -> Result<FlowExecution> {
+        match driven {
+            Ok(()) => Ok(execution),
+            Err(Error::RepositoryPathUnavailable { .. }) => {
+                self.unavailable_execution(execution.id).await
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub async fn start(
         &self,
         flow_id: String,
         version: u32,
         package: FlowPackage,
     ) -> Result<FlowExecution> {
-        self.runner.admit_repository(&package.repository_path)?;
+        let repository_missing = match self.runner.admit_repository(&package.repository_path) {
+            Ok(()) => false,
+            Err(Error::RepositoryPathUnavailable { .. }) => true,
+            Err(error) => return Err(error),
+        };
         flows::ensure_builtin(self.store.as_ref()).await?;
         let record = self.store.get_flow(flow_id).await?;
         if record.summary.archived {
@@ -183,6 +211,11 @@ impl FlowService {
         let mut execution =
             flow_execution::start(id, version, pinned.definition, package, now_ms()?)?;
         self.store.create_flow_execution(execution.clone()).await?;
+        if repository_missing {
+            let expected_revision = execution.revision;
+            flow_execution::unavailable(&mut execution, now_ms()?)?;
+            return self.store.update_flow_execution(execution, expected_revision).await;
+        }
         let progress = StoreProgress::new(
             Arc::clone(&self.store),
             execution.revision,
@@ -197,9 +230,9 @@ impl FlowService {
             now_ms()?,
         )
         .await;
-        driver.acknowledge(&driven);
-        driven?;
-        Ok(execution)
+        let settled = self.settle_drive(execution, driven).await;
+        driver.acknowledge(&settled);
+        settled
     }
 
     pub async fn get(&self, id: String) -> Result<FlowExecution> {
@@ -257,8 +290,6 @@ impl FlowService {
     }
 
     pub async fn approve(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
-        let pending = self.store.get_flow_execution(id.clone()).await?;
-        self.runner.admit_repository(&pending.package.repository_path)?;
         if matches!(
             self.get(id.clone()).await?.state,
             FlowExecutionState::Interrupted | FlowExecutionState::Unavailable
@@ -270,6 +301,25 @@ impl FlowService {
             .try_lock_flow_execution_driver(&id)?
             .ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
         let mut driver = register_driver(&id, lock)?;
+        let pending = self.store.get_flow_execution(id.clone()).await?;
+        if pending.revision != expected_revision {
+            return Err(rejected(FlowRejection::ExecutionChanged));
+        }
+        if !matches!(
+            pending.state,
+            FlowExecutionState::WaitingReview
+                | FlowExecutionState::WaitingDelivery
+                | FlowExecutionState::WaitingGateRetry
+        ) {
+            return Err(rejected(FlowRejection::Checkpoint));
+        }
+        match self.runner.admit_repository(&pending.package.repository_path) {
+            Ok(()) => {}
+            Err(Error::RepositoryPathUnavailable { .. }) => {
+                return self.unavailable_execution(id).await;
+            }
+            Err(error) => return Err(error),
+        }
         let (mut execution, review_decided) = self.claim(id, expected_revision, true).await?;
         let progress = StoreProgress::new(
             Arc::clone(&self.store),
@@ -295,9 +345,9 @@ impl FlowService {
             )
             .await
         };
-        driver.acknowledge(&driven);
-        driven?;
-        Ok(execution)
+        let settled = self.settle_drive(execution, driven).await;
+        driver.acknowledge(&settled);
+        settled
     }
 
     pub async fn reject(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
@@ -325,9 +375,9 @@ impl FlowService {
             )
             .await
         };
-        driver.acknowledge(&driven);
-        driven?;
-        Ok(execution)
+        let settled = self.settle_drive(execution, driven).await;
+        driver.acknowledge(&settled);
+        settled
     }
 
     pub async fn stop(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
@@ -393,7 +443,19 @@ impl FlowService {
         if execution.revision != expected_revision {
             return Err(rejected(FlowRejection::ExecutionChanged));
         }
-        self.runner.admit_repository(&execution.package.repository_path)?;
+        if !matches!(
+            execution.state,
+            FlowExecutionState::Interrupted | FlowExecutionState::Unavailable
+        ) {
+            return Err(rejected(FlowRejection::Checkpoint));
+        }
+        match self.runner.admit_repository(&execution.package.repository_path) {
+            Ok(()) => {}
+            Err(Error::RepositoryPathUnavailable { .. }) => {
+                return self.unavailable_execution(execution.id).await;
+            }
+            Err(error) => return Err(error),
+        }
         let progress = StoreProgress::new(
             Arc::clone(&self.store),
             expected_revision,
@@ -408,9 +470,9 @@ impl FlowService {
             now_ms()?,
         )
         .await;
-        driver.acknowledge(&driven);
-        driven?;
-        Ok(execution)
+        let settled = self.settle_drive(execution, driven).await;
+        driver.acknowledge(&settled);
+        settled
     }
 }
 

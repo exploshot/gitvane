@@ -1227,6 +1227,34 @@ async fn preview_start_rechecks_the_repository_grant() {
     assert!(matches!(error, Error::RepositoryNotInSession { .. }));
 }
 
+#[tokio::test]
+async fn preview_start_reports_a_vanished_granted_repository() {
+    let data = tempfile::tempdir().expect("preview data");
+    let repository_path = data.path().join("repository");
+    Repository::init(&repository_path).expect("repository");
+    let identity = repository_identity_from_directory(&repository_path).expect("identity");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(identity.clone(), &repository_path, GrantSource::UserDialog)
+        .expect("grant");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let service = PreviewService::new(store).with_repository_scope(scope);
+    let request = StartPreviewRequest {
+        repository_path: repository_path.to_str().expect("path").to_owned(),
+        identity: PreviewIdentity {
+            repository_identity: identity.as_str().to_owned(),
+            provider_repository_id: "11111111111111111111111111111111".to_owned(),
+            pull_request_id: "22222222222222222222222222222222".to_owned(),
+            revision: "a".repeat(PREVIEW_OID_BYTES),
+        },
+    };
+    std::fs::remove_dir_all(repository_path).expect("remove repository");
+    assert_eq!(
+        service.start(request).await.expect("typed unavailable"),
+        PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository)
+    );
+}
+
 #[test]
 fn local_approval_is_bound_to_the_current_proposal_digest() {
     let data = tempfile::tempdir().expect("app data");

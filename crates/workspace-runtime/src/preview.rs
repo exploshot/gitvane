@@ -259,6 +259,16 @@ impl PreviewService {
         self.with_repository(repository_path, || Ok(()))
     }
 
+    fn admit_start_repository(&self, repository_path: &str) -> Result<Option<PreviewStartOutcome>> {
+        match self.admit_repository(repository_path) {
+            Ok(()) => Ok(None),
+            Err(Error::RepositoryPathUnavailable { .. }) => {
+                Ok(Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository)))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub fn invalidate_adapter(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
         crate::preview_mapping::invalidate(&self.store, identity, generation)
     }
@@ -1310,7 +1320,9 @@ impl PreviewService {
         if request.validate().is_err() {
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
         }
-        self.admit_repository(&request.repository_path)?;
+        if let Some(outcome) = self.admit_start_repository(&request.repository_path)? {
+            return Ok(outcome);
+        }
         if self.peer {
             return Ok(PreviewStartOutcome::Unavailable(match self.check_source(&request).await {
                 Ok(_) => PreviewUnavailable::Guest,
@@ -1332,11 +1344,15 @@ impl PreviewService {
         let context = match self.check_source(&request).await {
             Ok(context) => context,
             Err(reason) => {
-                self.admit_repository(&request.repository_path)?;
+                if let Some(outcome) = self.admit_start_repository(&request.repository_path)? {
+                    return Ok(outcome);
+                }
                 return Ok(PreviewStartOutcome::Unavailable(reason));
             }
         };
-        self.admit_repository(&request.repository_path)?;
+        if let Some(outcome) = self.admit_start_repository(&request.repository_path)? {
+            return Ok(outcome);
+        }
         let settings = match self.store.get_preview_settings(request.identity.clone()) {
             Ok(Some(settings)) => settings,
             Ok(None) => {
@@ -1412,6 +1428,7 @@ impl PreviewService {
             session
         };
         let repository_path = request.repository_path;
+        let preparation_path = repository_path.clone();
         let scope = self.repository_scope.clone();
         let store = Arc::clone(&self.store);
         let snapshot_identity = session.identity.clone();
@@ -1422,7 +1439,7 @@ impl PreviewService {
             let prepare = || {
                 prepare_preview_workspace_recorded(
                     &authorization,
-                    &repository_path,
+                    &preparation_path,
                     &proposal,
                     |path| {
                         let path = path.to_str().ok_or_else(invalid)?;
@@ -1439,7 +1456,7 @@ impl PreviewService {
                 )
             };
             let result = match scope {
-                Some(scope) => scope.admit(Path::new(&repository_path)).and_then(|admission| {
+                Some(scope) => scope.admit(Path::new(&preparation_path)).and_then(|admission| {
                     scope.with_valid_admission(&admission, || admission.with_binding(prepare))
                 }),
                 None => prepare(),
@@ -1452,10 +1469,16 @@ impl PreviewService {
             Ok((Err(error), record_failed)) => {
                 let cleanup_error = matches!(error, Error::LocalCheckCleanupFailed { .. });
                 self.fail_preparation(&session, cleanup_error)?;
-                if matches!(
-                    &error,
-                    Error::RepositoryNotInSession { .. } | Error::RepositoryPathUnavailable { .. }
-                ) {
+                if let Some(outcome) = self.admit_start_repository(&repository_path)? {
+                    return Ok(outcome);
+                }
+                if git_engine::repository_metadata(&repository_path).is_err() {
+                    return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
+                }
+                if matches!(&error, Error::RepositoryPathUnavailable { .. }) {
+                    return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
+                }
+                if matches!(&error, Error::RepositoryNotInSession { .. }) {
                     return Err(error);
                 }
                 let unavailable = if record_failed {

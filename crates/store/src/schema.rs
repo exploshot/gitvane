@@ -182,7 +182,7 @@ pub const ACCOUNT_REGISTRY_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("account_registry_v1");
 
 // Tables ensure_schema_version (db.rs) unconditionally opens. See NGG-277.
-pub fn durable_table_registry() -> [&'static str; 18] {
+pub fn durable_table_registry() -> [&'static str; 19] {
     [
         META_TABLE.name(),
         COMMIT_GRAPH_CACHE_TABLE.name(),

@@ -192,8 +192,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 limits,
                 streams,
                 DriverSession { welcome: event_welcome, granted },
-                &driver_loss_limit,
-                &driver_terminal,
+                SessionOutcome { loss_limit: &driver_loss_limit, terminal: &driver_terminal },
             )
             .await
         });
@@ -373,6 +372,11 @@ struct DriverSession {
     granted: BTreeSet<RemoteGrantId>,
 }
 
+struct SessionOutcome<'a> {
+    loss_limit: &'a OnceLock<RemoteLossLimit>,
+    terminal: &'a watch::Sender<Option<TerminalSession>>,
+}
+
 async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'static>(
     mut socket: Socket,
     mut commands: mpsc::Receiver<Command<P, R>>,
@@ -380,10 +384,10 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
     limits: TransportLimits,
     streams: ClientStreams,
     session: DriverSession,
-    loss_limit: &OnceLock<RemoteLossLimit>,
-    terminal: &watch::Sender<Option<TerminalSession>>,
+    outcome: SessionOutcome<'_>,
 ) -> Result<()> {
     let DriverSession { welcome, granted } = session;
+    let SessionOutcome { loss_limit, terminal } = outcome;
     let mut event_order = InvalidationOrder::default();
     let mut progress_order = CloneProgressOrder::default();
     let mut worker_order =

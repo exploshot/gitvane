@@ -273,11 +273,13 @@ fn fixture(resource: &Path, app_data: &Path) -> PathBuf {
     fs::write(guest.join("kernel"), KERNEL_BYTES).expect("kernel");
     let compressed = compressed_disk();
     fs::write(guest.join("rootfs.img.gz"), &compressed).expect("disk");
-    let arch = if cfg!(target_arch = "aarch64") { "aarch64-linux" } else { "x86_64-linux" };
     fs::write(guest.join("manifest.json"), fixture_manifest_bytes()).expect("manifest");
+    #[cfg(not(target_os = "linux"))]
+    let _ = resource;
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::PermissionsExt;
+        let arch = if cfg!(target_arch = "aarch64") { "aarch64-linux" } else { "x86_64-linux" };
         let sidecars = resource.join("sidecars");
         fs::create_dir_all(&sidecars).expect("sidecars directory");
         for name in ["cloud-hypervisor", "virtiofsd"] {

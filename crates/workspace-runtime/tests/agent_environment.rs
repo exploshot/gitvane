@@ -53,17 +53,17 @@ fn agent_yaml_rejects_duplicate_keys_unknown_fields_and_unsafe_values() {
     ];
     let mut rejected = 0;
     for yaml in cases {
-        assert_eq!(
+        assert!(matches!(
             parse_agent_environment(yaml),
             Err(Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationInvalid })
-        );
+        ));
         rejected += 1;
     }
     assert_eq!(rejected, 7);
-    assert_eq!(
+    assert!(matches!(
         parse_agent_environment("schema_version: 2\n"),
         Err(Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationVersion })
-    );
+    ));
 }
 
 #[test]
@@ -130,14 +130,14 @@ fn exact_revision_lockfile_change_rekeys_environment_and_missing_repository_is_t
     assert_eq!(first_plan.snapshot_key, first_again.snapshot_key);
     assert_ne!(first_plan.snapshot_key, second_plan.snapshot_key);
     assert_eq!(first_plan.lockfiles.len(), 1);
-    assert_eq!(
+    assert!(matches!(
         agent_environment_at_revision(
             directory.path().join("missing").to_str().unwrap(),
             &first,
             REPOSITORY_ID
         ),
         Err(Error::AgentRun { reason: AgentRunError::EnvironmentRepositoryUnavailable })
-    );
+    ));
 }
 
 #[test]
@@ -151,8 +151,8 @@ fn programmatic_environment_validation_rejects_unsafe_agent_policy() {
             agent: vec!["https://example.com".to_owned()],
         },
     };
-    assert_eq!(
+    assert!(matches!(
         config.validate(),
         Err(Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationInvalid })
-    );
+    ));
 }

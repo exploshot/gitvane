@@ -1112,6 +1112,7 @@ fn finish_local_check(
     match cleanup {
         Err(
             Error::RepositoryPathUnavailable { .. }
+            | Error::RepositoryNotFound { .. }
             | Error::RepositoryNotInSession { .. }
             | Error::Repo { .. },
         ) => Ok(unavailable(name, CHECK_WORKTREE_UNAVAILABLE)),

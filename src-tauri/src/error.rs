@@ -255,6 +255,12 @@ pub enum IpcErrorCode {
     Unknown,
 }
 
+impl IpcErrorCode {
+    pub fn is_repository_loss(self) -> bool {
+        matches!(self, Self::RepositoryPathUnavailable | Self::RepositoryNotFound)
+    }
+}
+
 macro_rules! define_ipc_error_codes {
     ($($pattern:pat => $ipc:ident,)+) => {
         fn ipc_error_code(err: &shared_errors::Error) -> IpcErrorCode {

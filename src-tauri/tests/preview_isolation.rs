@@ -12,15 +12,15 @@ use ngg::preview_commands::{
     PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewOpenRegistry, PreviewSessionKey,
     PreviewWebviewOwner, await_preview_installation, clamp_preview_bounds,
     preview_adapter_ack_script, preview_adapter_epoch_script, preview_adapter_navigation_payload,
-    preview_focus_script, preview_installation_is_current, preview_navigation_allowed,
-    preview_route_url, preview_session_is_live, preview_session_key, preview_source_paths_script,
-    preview_start_admission, read_preview_configuration_source, receive_preview_adapter_navigation,
-    start_preview,
+    preview_focus_script, preview_identity_repository_error, preview_installation_is_current,
+    preview_navigation_allowed, preview_route_url, preview_session_is_live, preview_session_key,
+    preview_source_paths_script, preview_start_admission, read_preview_configuration_source,
+    receive_preview_adapter_navigation, start_preview,
 };
 use shared_types::preview::{
     PREVIEW_ADAPTER_PROTOCOL_VERSION, PREVIEW_OID_BYTES, PreviewAdapterStatus,
-    PreviewConfigurationOutcome, PreviewConnection, PreviewIdentity, PreviewPhase, PreviewSession,
-    PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
+    PreviewConfigurationOutcome, PreviewConnection, PreviewIdentity, PreviewIdentityOutcome,
+    PreviewPhase, PreviewSession, PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
 };
 use tauri::Manager;
 use workspace_runtime::preview::PreviewService;
@@ -34,17 +34,37 @@ const REGISTERED_CHILD_COUNT: usize = 1;
 
 #[test]
 fn preview_start_admission_classifies_repository_loss_by_error_code() {
-    let unavailable = ngg::error::IpcError::from(shared_errors::Error::RepositoryPathUnavailable {
-        path: PathBuf::from("/missing"),
-    });
-    assert_eq!(
-        preview_start_admission(Err(unavailable)).expect("typed outcome"),
-        Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository))
-    );
+    for lost in [
+        shared_errors::Error::RepositoryPathUnavailable { path: PathBuf::from("/missing") },
+        shared_errors::Error::RepositoryNotFound { path: PathBuf::from("/missing") },
+    ] {
+        assert_eq!(
+            preview_start_admission(Err(lost.into())).expect("typed outcome"),
+            Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository))
+        );
+    }
     let unauthorized = ngg::error::IpcError::from(shared_errors::Error::RepositoryNotInSession {
         path: Some(PathBuf::from("/ungranted")),
     });
     let error = preview_start_admission(Err(unauthorized)).expect_err("authorization refusal");
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
+}
+
+#[test]
+fn preview_identity_classifies_repository_loss_by_error_code() {
+    for lost in [
+        shared_errors::Error::RepositoryPathUnavailable { path: PathBuf::from("/missing") },
+        shared_errors::Error::RepositoryNotFound { path: PathBuf::from("/missing") },
+    ] {
+        assert_eq!(
+            preview_identity_repository_error(lost.into()).expect("typed outcome"),
+            PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository)
+        );
+    }
+    let unauthorized = ngg::error::IpcError::from(shared_errors::Error::RepositoryNotInSession {
+        path: Some(PathBuf::from("/ungranted")),
+    });
+    let error = preview_identity_repository_error(unauthorized).expect_err("authorization refusal");
     assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
 }
 

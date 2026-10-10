@@ -108,6 +108,7 @@ fn unavailable_linked_repository(error: &Error) -> bool {
         error,
         Error::RepositoryNotInSession { .. }
             | Error::RepositoryPathUnavailable { .. }
+            | Error::RepositoryNotFound { .. }
             | Error::Repo { .. }
             | Error::ReviewRepository { .. }
             | Error::Validation { .. }

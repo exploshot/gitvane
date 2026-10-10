@@ -36,7 +36,7 @@ pub fn validate_coupling_read(
     let result = match result {
         Ok(result) => result,
         Err(error) => {
-            if error.code == crate::error::IpcErrorCode::RepositoryPathUnavailable {
+            if error.code.is_repository_loss() {
                 return Ok(coupling_unavailable());
             }
             if let Some(source) = error.source.as_deref()

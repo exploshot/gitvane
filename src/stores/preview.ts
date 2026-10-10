@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
 import { PreviewApiError, approvePreviewConfiguration, exportPreviewConfiguration, getPreviewConfiguration, getPreviewSession, readPreviewConfigurationSource, resolvePreviewIdentity, savePreviewProposal, startPreview, stopPreview, writePreviewConfiguration } from '@/api/preview'
 import { PREVIEW_COPY } from '@/constants/preview'
+import { REPOSITORY_LOSS_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { PreviewConfigurationSource, PreviewIdentity, PreviewProposal, PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSettings, PreviewUnavailable, ResolutionContext } from '@/types/generated/bindings'
 
@@ -54,7 +55,6 @@ const INITIAL_DRAFT_REVISION = 0
 const INITIAL_SAVE_SEQUENCE = 0
 const STALE_DRAFT_CODE = 'preview_draft_stale'
 const STALE_PROPOSAL_CODE = 'preview_proposal_stale'
-const REPOSITORY_PATH_UNAVAILABLE_CODE = 'repository_path_unavailable'
 
 function supersededSave(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'ipcError' in error
@@ -383,7 +383,7 @@ export const usePreviewStore = defineStore('preview', () => {
       tasks.settle(taskId)
     } catch (error) {
       if (current(tabId, state)) {
-        const reason = error instanceof PreviewApiError && error.ipcError.code === REPOSITORY_PATH_UNAVAILABLE_CODE
+        const reason = error instanceof PreviewApiError && REPOSITORY_LOSS_ERROR_CODES.has(error.ipcError.code)
           ? 'repository' : 'session'
         state.status = state.unavailableFromSessionLookup
           ? { kind: 'unavailable', reason }

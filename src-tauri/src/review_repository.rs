@@ -106,7 +106,9 @@ pub(crate) async fn linked_repository(
     let path = match admitted_worktree_for_common_directory(common) {
         Ok(path) => path,
         Err(Error::RepositoryNotInSession { .. }) => return Ok(None),
-        Err(error @ Error::RepositoryPathUnavailable { .. }) => {
+        Err(
+            error @ (Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }),
+        ) => {
             if repository_scope().has_grant_for_common_directory(common)? {
                 return Err(error);
             }

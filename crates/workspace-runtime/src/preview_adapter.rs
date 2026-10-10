@@ -453,6 +453,7 @@ impl PreviewAdapterState {
         match &result {
             Err(
                 error @ (Error::RepositoryPathUnavailable { .. }
+                | Error::RepositoryNotFound { .. }
                 | Error::PreviewSourceUnavailable { .. }),
             ) => {
                 self.instances.clear();

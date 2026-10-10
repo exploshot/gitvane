@@ -105,6 +105,7 @@ afterEach(() => { vi.unstubAllGlobals() })
 describe('GcFlowsView', () => {
   it.each([
     { code: 'repository_path_unavailable' as const, message: 'unrelated diagnostic', expected: 'The repository is unavailable. Reopen it before starting this flow.' },
+    { code: 'repository_not_found' as const, message: 'unrelated diagnostic', expected: 'The repository is unavailable. Reopen it before starting this flow.' },
     { code: 'ipc' as const, message: 'repository path unavailable', expected: 'The flow operation failed.' },
   ])('classifies a start failure with code $code', async ({ code, message, expected }) => {
     const saved = fixture()

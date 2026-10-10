@@ -150,6 +150,8 @@ fn preview_mapping_remote_lifecycle_failures_are_typed_unavailable() {
     let repository = shared_errors::Error::RepositoryPathUnavailable {
         path: std::path::PathBuf::from("missing"),
     };
+    let missing_repository =
+        shared_errors::Error::RepositoryNotFound { path: std::path::PathBuf::from("missing") };
     let unrelated = shared_errors::Error::Validation { reason: "bad request".to_owned() };
     assert_eq!(
         target::preview_mapping_unavailable(&Failure::from(&grant)),
@@ -161,6 +163,10 @@ fn preview_mapping_remote_lifecycle_failures_are_typed_unavailable() {
     );
     assert_eq!(
         target::preview_mapping_unavailable(&Failure::from(&repository)),
+        Some(PreviewMappingUnavailable::Repository)
+    );
+    assert_eq!(
+        target::preview_mapping_unavailable(&Failure::from(&missing_repository)),
         Some(PreviewMappingUnavailable::Repository)
     );
     assert_eq!(target::preview_mapping_unavailable(&Failure::from(&unrelated)), None);

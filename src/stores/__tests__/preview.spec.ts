@@ -168,11 +168,11 @@ describe('preview store', () => {
     expect(api.getPreviewSession).toHaveBeenCalledTimes(4)
   })
 
-  it('classifies a start IPC repository loss by code', async () => {
+  it.each(['repository_path_unavailable', 'repository_not_found'] as const)('classifies a start IPC repository loss by %s', async code => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
     api.startPreview.mockRejectedValueOnce(new PreviewApiError({
-      code: 'repository_path_unavailable', message: 'unrelated diagnostic',
+      code, message: 'unrelated diagnostic',
     }))
     await store.start(TAB, REPOSITORY)
     expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'repository' })

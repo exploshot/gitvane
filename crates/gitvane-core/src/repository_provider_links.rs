@@ -1151,9 +1151,11 @@ async fn review_tab_link_validity(
                         .any(|remote| remote_matches_repository(remote, host, port, full_path)),
                     false,
                 )),
-                Err(Error::Repo { .. } | Error::RepositoryNotFound { .. }) => Ok((false, false)),
+                Err(Error::Repo { .. }) => Ok((false, false)),
                 Err(
-                    Error::RepositoryNotInSession { .. } | Error::RepositoryPathUnavailable { .. },
+                    Error::RepositoryNotInSession { .. }
+                    | Error::RepositoryPathUnavailable { .. }
+                    | Error::RepositoryNotFound { .. },
                 ) => Ok((false, true)),
                 Err(error) => Err(error),
             }

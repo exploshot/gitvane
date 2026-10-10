@@ -129,7 +129,8 @@ fn repository_unavailable(
     error: shared_errors::Error,
 ) -> Result<CouplingSample, shared_errors::Error> {
     match error {
-        shared_errors::Error::RepositoryPathUnavailable { .. } => {
+        shared_errors::Error::RepositoryPathUnavailable { .. }
+        | shared_errors::Error::RepositoryNotFound { .. } => {
             Ok(CouplingSample::Unavailable { reason: CouplingUnavailableReason::Repository })
         }
         error => Err(error),

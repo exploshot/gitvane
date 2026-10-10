@@ -100,6 +100,7 @@ const JOB_OWNER: &str =
 const PREVIEW_MAPPING_COMMAND: &str = "preview.mapping";
 const REMOTE_GRANT_UNAVAILABLE_CODE: &str = "repository_not_in_session";
 const REMOTE_REPOSITORY_UNAVAILABLE_CODE: &str = "repository_path_unavailable";
+const REMOTE_REPOSITORY_NOT_FOUND_CODE: &str = "repository_not_found";
 
 pub(crate) type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
@@ -598,7 +599,8 @@ pub fn preview_mapping_unavailable(error: &Failure) -> Option<PreviewMappingUnav
     {
         return Some(PreviewMappingUnavailable::RemoteSession);
     }
-    if error.code() == REMOTE_REPOSITORY_UNAVAILABLE_CODE {
+    if matches!(error.code(), REMOTE_REPOSITORY_UNAVAILABLE_CODE | REMOTE_REPOSITORY_NOT_FOUND_CODE)
+    {
         return Some(PreviewMappingUnavailable::Repository);
     }
     None

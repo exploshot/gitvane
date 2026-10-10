@@ -2159,12 +2159,8 @@ pub async fn recover_stack_operations(
         {
             Ok(count) => count,
             Err(error)
-                if matches!(
-                    error.code,
-                    crate::error::IpcErrorCode::RepositoryPathUnavailable
-                        | crate::error::IpcErrorCode::RepositoryNotFound
-                        | crate::error::IpcErrorCode::Repo
-                ) =>
+                if error.code.is_repository_loss()
+                    || error.code == crate::error::IpcErrorCode::Repo =>
             {
                 eprintln!(
                     "{STACK_RECOVERY_GRANT_SKIPPED_PREFIX}: {repository_identity}: {}",

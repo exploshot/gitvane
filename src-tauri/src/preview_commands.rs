@@ -1242,7 +1242,7 @@ pub async fn read_preview_configuration_source(
     repository_scope().require_granted_repository_path(Path::new(&repository_path))?;
     if let Err(error) = require_repository_available(&repository_path) {
         return match IpcError::from(error) {
-            error if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+            error if error.code.is_repository_loss() => {
                 Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
             }
             error => Err(error),
@@ -1252,7 +1252,7 @@ pub async fn read_preview_configuration_source(
         run_repository_operation(repository_path.clone(), GitOperationKind::Read, || Ok(())).await
     {
         return match error {
-            error if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+            error if error.code.is_repository_loss() => {
                 Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
             }
             error => Err(error),
@@ -1266,7 +1266,7 @@ pub async fn read_preview_configuration_source(
                     .await
             {
                 return match error {
-                    error if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+                    error if error.code.is_repository_loss() => {
                         Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
                     }
                     error => Err(error),
@@ -1282,7 +1282,7 @@ pub async fn read_preview_configuration_source(
     })
     .await
     {
-        Err(error) if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+        Err(error) if error.code.is_repository_loss() => {
             Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
         }
         outcome => outcome,
@@ -1304,7 +1304,7 @@ pub async fn write_preview_configuration(
     repository_scope().require_granted_repository_path(Path::new(&repository_path))?;
     if let Err(error) = require_repository_available(&repository_path) {
         return match IpcError::from(error) {
-            error if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+            error if error.code.is_repository_loss() => {
                 Ok(PreviewExportOutcome::Unavailable(PreviewUnavailable::Repository))
             }
             error => Err(error),
@@ -1316,7 +1316,7 @@ pub async fn write_preview_configuration(
     })
     .await
     {
-        Err(error) if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+        Err(error) if error.code.is_repository_loss() => {
             Ok(PreviewExportOutcome::Unavailable(PreviewUnavailable::Repository))
         }
         outcome => outcome,
@@ -1371,12 +1371,7 @@ pub async fn resolve_preview_identity(
 ) -> Result<PreviewIdentityOutcome, IpcError> {
     repository_scope().require_granted_repository_path(Path::new(&repository_path))?;
     if let Err(error) = require_repository_available(&repository_path) {
-        return match IpcError::from(error) {
-            error if error.code == IpcErrorCode::RepositoryPathUnavailable => {
-                Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository))
-            }
-            error => Err(error),
-        };
+        return preview_identity_repository_error(IpcError::from(error));
     }
     let path = repository_path.clone();
     let common = run_repository_operation(repository_path, GitOperationKind::Read, move || {
@@ -1385,10 +1380,17 @@ pub async fn resolve_preview_identity(
     .await;
     match common {
         Ok(common) => Ok(service.resolve_identity(&common, &pull_request_id, &revision).await),
-        Err(error) if error.code == IpcErrorCode::RepositoryPathUnavailable => {
-            Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository))
-        }
-        Err(error) => Err(error),
+        Err(error) => preview_identity_repository_error(error),
+    }
+}
+
+pub fn preview_identity_repository_error(
+    error: IpcError,
+) -> Result<PreviewIdentityOutcome, IpcError> {
+    if error.code.is_repository_loss() {
+        Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository))
+    } else {
+        Err(error)
     }
 }
 
@@ -1397,7 +1399,7 @@ pub fn preview_start_admission(
 ) -> Result<Option<PreviewStartOutcome>, IpcError> {
     match admission {
         Ok(()) => Ok(None),
-        Err(error) if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+        Err(error) if error.code.is_repository_loss() => {
             Ok(Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository)))
         }
         Err(error) => Err(error),

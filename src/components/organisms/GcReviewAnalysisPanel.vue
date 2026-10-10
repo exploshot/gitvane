@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { commands } from '@/types/generated/bindings'
-import { unwrapIpc } from '@/api/ipcResult'
+import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { errorMessage } from '@/utils/ipcError'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -114,6 +114,11 @@ const view = useReviewDensity(
 )
 const hotspotResult = ref<FileHotspots | null>(null)
 const hotspotError = ref<string | null>(null)
+const hotspotLossCodes: ReadonlySet<string> = new Set([
+  'repository_not_found', 'repository_path_unavailable', 'worktree_not_a_working_tree',
+  'transport', 'remote_connect', 'remote_protocol', 'remote_daemon_artifact_unavailable',
+  'remote_request_capacity_busy',
+])
 let hotspotRequest = 0
 watch(() => [props.repositoryPath, props.analysis?.scope.headOid] as const, async ([path], previous, onCleanup) => {
   const request = ++hotspotRequest
@@ -141,8 +146,13 @@ watch(() => [props.repositoryPath, props.analysis?.scope.headOid] as const, asyn
       }
     } catch (reason: unknown) {
       if (current()) {
-        hotspotResult.value = null
-        hotspotError.value = errorMessage(reason, copy.hotspotsUnavailable)
+        if (reason instanceof IpcApiError && hotspotLossCodes.has(reason.ipcError.code)) {
+          hotspotResult.value = { state: 'unavailable', reason: copy.hotspotsRepositoryUnavailable }
+          hotspotError.value = null
+        } else {
+          hotspotResult.value = null
+          hotspotError.value = errorMessage(reason, copy.hotspotsUnavailable)
+        }
       }
     }
   }

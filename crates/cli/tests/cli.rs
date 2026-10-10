@@ -241,8 +241,24 @@ fn coupling_shutdown_failure_does_not_report_ready_relations() {
     };
 
     let error = insights::settle(Ok(ready), Err(shutdown))
-        .expect_err("remote shutdown must not report repository loss");
+        .expect_err("repository read failure must remain typed");
     assert_eq!(error.code(), "repo");
+}
+
+#[test]
+fn coupling_remote_shutdown_loss_is_typed_unavailable() {
+    let ready = gitvane_cli::Output::new(
+        "insights.coupling",
+        &serde_json::json!({ "status": "ready" }),
+        "Coupling based on recent commits\n".to_owned(),
+    )
+    .expect("ready output");
+    let lost = shared_errors::Error::RemoteTransport { reason: "remote connection closed" };
+
+    let output = insights::settle(Ok(ready), Err(lost)).expect("unavailable coupling");
+
+    assert_eq!(output.result["status"], "unavailable");
+    assert_eq!(output.result["reason"], "remoteSession");
 }
 
 #[test]
@@ -276,12 +292,13 @@ fn coupling_remote_repository_loss_is_typed_unavailable() {
 }
 
 #[tokio::test]
-async fn coupling_remote_session_loss_is_a_transport_error() {
+async fn coupling_remote_session_loss_is_typed_unavailable() {
     let lost = shared_errors::Error::RemoteTransport { reason: "remote connection closed" };
 
-    let error = insights::present_coupling(Err(lost.into()), "src/a.ts")
-        .expect_err("transport loss must fail");
-    assert_eq!(error.exit_code(), gitvane_cli::reply::EXIT_TRANSPORT);
+    let output = insights::present_coupling(Err(lost.into()), "src/a.ts")
+        .expect("transport loss must be unavailable");
+    assert_eq!(output.result["status"], "unavailable");
+    assert_eq!(output.result["reason"], "remoteSession");
 
     let directory = tempfile::tempdir().expect("directory");
     let runtime = directory.path().join("missing-runtime");
@@ -290,16 +307,88 @@ async fn coupling_remote_session_loss_is_a_transport_error() {
         grant: Some("main".to_owned()),
         ..GlobalArgs::default()
     };
-    let error = commands::run(
+    let output = commands::run(
         Command::Insights {
             command: InsightsCommand::Coupling { path: common::TRACKED.to_owned() },
         },
         &global,
     )
     .await
-    .expect_err("remote session loss must fail");
+    .expect("remote session loss must be unavailable");
 
-    assert_eq!(error.exit_code(), gitvane_cli::reply::EXIT_TRANSPORT);
+    assert_eq!(output.result["status"], "unavailable");
+    assert_eq!(output.result["reason"], "remoteSession");
+}
+
+#[test]
+fn gv_insights_preserve_loss_and_refusal_across_commands() {
+    use shared_errors::ErrorClass;
+    let cases = [
+        ("repository_path_unavailable", ErrorClass::NotFound, false),
+        ("repository_not_found", ErrorClass::NotFound, false),
+        ("worktree_not_a_working_tree", ErrorClass::NotFound, false),
+        ("remote_peer_closed", ErrorClass::Transport, true),
+        ("remote_connect", ErrorClass::Transport, true),
+        ("remote_protocol", ErrorClass::Transport, true),
+    ];
+    assert_eq!(cases.len(), 6);
+    let global = GlobalArgs {
+        remote: Some(Path::new("/run/gitvane").to_path_buf()),
+        ..GlobalArgs::default()
+    };
+    for (code, class, remote) in cases {
+        let failure = || gitvane_cli::Failure::Remote {
+            code,
+            class,
+            message: "insight source unavailable".to_owned(),
+        };
+        let coupling = insights::present_coupling(Err(failure()), common::TRACKED)
+            .expect("coupling unavailable");
+        assert_eq!(coupling.result["status"], "unavailable");
+        assert_eq!(coupling.result["reason"], if remote { "remoteSession" } else { "repository" });
+        let hotspots =
+            insights::unavailable_for(&InsightsCommand::Hotspots { since: Some(0) }, failure())
+                .expect("hotspots unavailable");
+        assert_eq!(hotspots.result["state"], "unavailable");
+        let messages = insights::unavailable_open(failure(), &global, InsightsKind::Messages)
+            .expect("message insight unavailable");
+        assert_eq!(messages.result["availability"], "unavailable");
+        let size = insights::unavailable_open(failure(), &global, InsightsKind::Size)
+            .expect("history size unavailable");
+        assert_eq!(size.result["status"], "unavailable");
+        assert!(gitvane_cli::commands::agent::stats_loss(&failure()));
+        let graph_kinds = [
+            gitvane_cli::commands::graph::GraphInsightKind::DateMap,
+            gitvane_cli::commands::graph::GraphInsightKind::DateSelection,
+            gitvane_cli::commands::graph::GraphInsightKind::HeatRange,
+        ];
+        assert_eq!(graph_kinds.len(), 3);
+        for kind in graph_kinds {
+            let graph = gitvane_cli::commands::graph::unavailable_insight(kind, failure())
+                .expect("graph insight unavailable");
+            assert_eq!(graph.result["status"], "unavailable");
+        }
+    }
+    let refused = || gitvane_cli::Failure::Remote {
+        code: "repository_not_in_session",
+        class: ErrorClass::Refused,
+        message: "scope refused".to_owned(),
+    };
+    assert!(insights::present_coupling(Err(refused()), common::TRACKED).is_err());
+    assert!(
+        insights::unavailable_for(&InsightsCommand::Hotspots { since: Some(0) }, refused())
+            .is_err()
+    );
+    assert!(insights::unavailable_open(refused(), &global, InsightsKind::Messages).is_err());
+    assert!(insights::unavailable_open(refused(), &global, InsightsKind::Size).is_err());
+    assert!(!gitvane_cli::commands::agent::stats_loss(&refused()));
+    for kind in [
+        gitvane_cli::commands::graph::GraphInsightKind::DateMap,
+        gitvane_cli::commands::graph::GraphInsightKind::DateSelection,
+        gitvane_cli::commands::graph::GraphInsightKind::HeatRange,
+    ] {
+        assert!(gitvane_cli::commands::graph::unavailable_insight(kind, refused()).is_err());
+    }
 }
 
 #[test]

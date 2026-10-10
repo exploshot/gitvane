@@ -5,9 +5,10 @@ use tauri::State;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 
-use crate::error::{IpcError, IpcErrorCode};
+use crate::error::IpcError;
 use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::service::RemoteConnectionService;
+use crate::repository_insights_commands::{InsightLoss, insight_loss};
 
 use super::dispatch::{run_repository_mutation, run_repository_read};
 use super::route;
@@ -123,20 +124,14 @@ pub fn classify_history_size_read(
 ) -> Result<HistorySizeOutcome, IpcError> {
     match read {
         Ok(result) => result.into_history_size().map_err(IpcError::from),
-        Err(error) => match error.code {
-            IpcErrorCode::RepositoryNotFound
-            | IpcErrorCode::RepositoryPathUnavailable
-            | IpcErrorCode::WorktreeNotAWorkingTree => {
+        Err(error) => match insight_loss(&error) {
+            Some(InsightLoss::Repository) => {
                 Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Repository })
             }
-            IpcErrorCode::RemoteProtocol
-            | IpcErrorCode::RemoteConnect
-            | IpcErrorCode::Transport
-            | IpcErrorCode::RemoteDaemonArtifactUnavailable
-            | IpcErrorCode::RemoteRequestCapacityBusy => Ok(HistorySizeOutcome::Unavailable {
+            Some(InsightLoss::RemoteSession) => Ok(HistorySizeOutcome::Unavailable {
                 reason: HistorySizeUnavailable::RemoteSession,
             }),
-            _ => Err(error),
+            None => Err(error),
         },
     }
 }

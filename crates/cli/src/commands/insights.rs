@@ -233,6 +233,16 @@ fn repository_gone(error: &Failure) -> bool {
     )
 }
 
+fn coupling_loss(error: &Failure) -> Option<CouplingUnavailableReason> {
+    if repository_gone(error) {
+        Some(CouplingUnavailableReason::Repository)
+    } else if error.class() == ErrorClass::Transport {
+        Some(CouplingUnavailableReason::RemoteSession)
+    } else {
+        None
+    }
+}
+
 fn unavailable_size_read(error: &Failure, remote: bool) -> bool {
     repository_gone(error)
         || remote && matches!(error.class(), ErrorClass::Transport | ErrorClass::Unavailable)
@@ -393,10 +403,13 @@ pub fn present_coupling(
 }
 
 fn unavailable_for_coupling(error: Failure) -> Result<Output, Failure> {
-    if repository_gone(&error) { coupling_unavailable() } else { Err(error) }
+    match coupling_loss(&error) {
+        Some(reason) => coupling_unavailable(reason),
+        None => Err(error),
+    }
 }
 
-fn coupling_unavailable() -> Result<Output, Failure> {
-    let report = CouplingReport::Unavailable { reason: CouplingUnavailableReason::Repository };
+fn coupling_unavailable(reason: CouplingUnavailableReason) -> Result<Output, Failure> {
+    let report = CouplingReport::Unavailable { reason };
     Output::new(COUPLING_COMMAND, &report, format!("{COUPLING_UNAVAILABLE}\n"))
 }

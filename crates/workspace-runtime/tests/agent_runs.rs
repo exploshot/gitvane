@@ -8260,6 +8260,26 @@ async fn ownership_reports_vanished_worktree_and_repository() {
     assert_eq!(stats, RepositoryAgentRunStatsOutcome::RepositoryUnavailable);
 }
 
+#[tokio::test]
+async fn repository_agent_stats_separate_non_repository_from_scope_refusal() {
+    let fixture = fixture().await;
+    let non_repository = fixture._scratch.path().to_str().expect("non-repository path").to_owned();
+    let unavailable = repository_agent_run_stats(&fixture.services, non_repository)
+        .await
+        .expect("non-repository unavailable");
+    assert_eq!(unavailable, RepositoryAgentRunStatsOutcome::RepositoryUnavailable);
+
+    let identity = repository_identity_from_directory(&fixture.path).expect("repository identity");
+    assert!(fixture.scope.remove_repository_grant(identity.as_str()).expect("remove grant"));
+    let refused = repository_agent_run_stats(
+        &fixture.services,
+        fixture.path.to_str().expect("repository path").to_owned(),
+    )
+    .await
+    .expect_err("scope refusal must remain an error");
+    assert!(matches!(refused, shared_errors::Error::RepositoryNotInSession { .. }));
+}
+
 #[test]
 fn agent_stats_group_terminal_duration_and_outcome_by_type() {
     let repository_id = "/agent-stats-repository".to_owned();

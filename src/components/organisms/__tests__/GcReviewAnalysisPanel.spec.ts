@@ -123,6 +123,27 @@ describe('GcReviewAnalysisPanel', () => {
     expect(wrapper.get('.review-analysis-error').text()).toContain('not open in this session')
   })
 
+  it('shows hotspot losses as unavailable without an alert', async () => {
+    const cases = [
+      'repository_not_found', 'repository_path_unavailable', 'worktree_not_a_working_tree',
+      'transport', 'remote_connect', 'remote_protocol',
+    ] as const
+    expect(cases.length).toBeGreaterThan(0)
+    for (const code of cases) {
+      vi.spyOn(commands, 'getFileHotspots').mockResolvedValue({ status: 'error', error: {
+        code, message: 'insight source unavailable',
+      } })
+      const wrapper = mount(GcReviewAnalysisPanel, { props: {
+        analysis: analysis(), density: '10x', repositoryPath: '/repo',
+      } })
+      await flushPromises()
+      expect(wrapper.get('.review-analysis-unavailable[role="status"]').text()).toBe(REVIEW_ANALYSIS_COPY.hotspotsUnavailable)
+      expect(wrapper.find('.review-analysis-error').exists()).toBe(false)
+      wrapper.unmount()
+      vi.restoreAllMocks()
+    }
+  })
+
   it('badges a changed hotspot with commit and line counts', async () => {
     const hotspot = { path: 'src/request.ts', insertions: 19, deletions: 7,
       commitCount: 3, lastTouch: 1_700_000_100, hotspot: true }

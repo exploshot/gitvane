@@ -10,9 +10,9 @@ const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageReque
 const EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT: usize = 3;
 const COMMAND_SIGNATURE_PREFIX: &str = "async ";
 const GRAPH_INSIGHT_SIGNATURES: [&str; 3] = [
-    "async getGraphDateMap(repoPath: string, snapshot: string) : Promise<Result<GraphDateMap, IpcError>> {",
-    "async getGraphDateSelection(repoPath: string, request: GraphDateSelectionRequest) : Promise<Result<GraphDateSelection, IpcError>> {",
-    "async getGraphHeatRange(repoPath: string, request: GraphHeatRangeRequest) : Promise<Result<GraphHeatRange, IpcError>> {",
+    "async getGraphDateMap(repoPath: string, snapshot: string) : Promise<Result<GraphDateMapOutcome, IpcError>> {",
+    "async getGraphDateSelection(repoPath: string, request: GraphDateSelectionRequest) : Promise<Result<GraphDateSelectionOutcome, IpcError>> {",
+    "async getGraphHeatRange(repoPath: string, request: GraphHeatRangeRequest) : Promise<Result<GraphHeatRangeOutcome, IpcError>> {",
 ];
 const REVIEW_NODE_EXPANSION_SIGNATURES: [&str; EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT] = [
     "async setReviewNodeExpanded(request: SetReviewNodeExpandedRequest) : Promise<Result<ReviewNodeExpansion, IpcError>> {",

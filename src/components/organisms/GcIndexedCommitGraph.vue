@@ -92,8 +92,10 @@ watch([insightsEnabled, history.snapshot, history.isComplete, history.error, () 
   insightsState.value = 'loading'
   const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.loading })
   try {
-    const map = await graphInsightsIpc.dateMap(repository, snapshot)
+    const outcome = await graphInsightsIpc.dateMap(repository, snapshot)
     if (cancelled || generation !== insightsGeneration) return
+    if (outcome.status === 'unavailable') { insightsState.value = 'unavailable'; return }
+    const map = outcome.data
     const binnedCount = map.bins.reduce((total, bin) => total + bin.count, 0)
     if (map.snapshot !== snapshot || map.indexedCount !== history.indexedCount.value
       || map.bins.length > GRAPH_MINIMAP_MAX_BINS
@@ -128,8 +130,10 @@ async function applyDateBrush(): Promise<void> {
   const generation = ++insightsGeneration
   const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.brushing })
   try {
-    const selection = await graphInsightsIpc.dateSelection(repository, snapshot, bounds[0], bounds[1])
+    const outcome = await graphInsightsIpc.dateSelection(repository, snapshot, bounds[0], bounds[1])
     if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== history.snapshot.value) return
+    if (outcome.status === 'unavailable') { insightsState.value = 'unavailable'; dateSelection.value = null; return }
+    const selection = outcome.data
     if (selection.snapshot !== snapshot || selection.indexedCount !== history.indexedCount.value
       || selection.fromTimestamp !== bounds[0] || selection.toTimestamp !== bounds[1]
       || (selection.firstPosition === null) !== (selection.lastPosition === null)
@@ -461,9 +465,14 @@ watch([first, visibleCount, heatMetric, heatValues, insightsState, history.snaps
   const timer = setTimeout(async () => {
     const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.overlay })
     try {
-      const range = await graphInsightsIpc.heatRange(repository, snapshot, start, count, metric)
+      const outcome = await graphInsightsIpc.heatRange(repository, snapshot, start, count, metric)
       if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== history.snapshot.value
         || metric !== heatMetric.value || insightsState.value !== 'ready') return
+      if (outcome.status === 'unavailable') {
+        insightsState.value = 'unavailable'
+        return
+      }
+      const range = outcome.data
       if (range.snapshot !== snapshot || range.start !== start || range.metric !== metric
         || range.points.length === 0 || range.points.length > count
         || range.points.some((point, offset) => point.position !== start + offset || !Number.isSafeInteger(point.value) || point.value < 0)) {

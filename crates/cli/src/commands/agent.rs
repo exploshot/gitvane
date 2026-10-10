@@ -9,7 +9,7 @@ use gitvane_core::model_providers::{self, ModelProviderSnapshot};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use shared_errors::{AgentHistoryRejection, AgentRunError, Error};
+use shared_errors::{AgentHistoryRejection, AgentRunError, Error, ErrorClass};
 use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::agent_history::{
     AgentRunDetail, PoolHistoryRetentionOutcome, PoolHistoryRetentionSettings,
@@ -353,7 +353,15 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
             | RunCommand::Resume { .. }
             | RunCommand::Cancel { .. }
     ) {
-        match Remote::discover_for_repository(local.path()).await? {
+        let discovered = Remote::discover_for_repository(local.path()).await;
+        let discovered = match discovered {
+            Ok(discovered) => discovered,
+            Err(error) if matches!(&command, RunCommand::Stats) && stats_loss(&error) => {
+                return stats_unavailable();
+            }
+            Err(error) => return Err(error),
+        };
+        match discovered {
             Some(remote) => return run_remote(command, &Target::Remote(Box::new(remote))).await,
             None if matches!(&command, RunCommand::Stats) => {
                 return stats_unavailable();
@@ -494,7 +502,12 @@ async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Fail
         | RunCommand::Owners { .. }
         | RunCommand::OwnerField { .. } => return Err(remote_unavailable()),
     };
-    match target.agent_run(operation).await? {
+    let result = match target.agent_run(operation).await {
+        Ok(result) => result,
+        Err(error) if name == STATS_COMMAND && stats_loss(&error) => return stats_unavailable(),
+        Err(error) => return Err(error),
+    };
+    match result {
         AgentRunResult::Run(run) => run_output(name, &run),
         AgentRunResult::Output(output) => validated_output(&output),
         AgentRunResult::List(page) => list_output(page),
@@ -560,6 +573,14 @@ fn reported_tokens(tokens: Option<u64>) -> String {
 
 pub(crate) fn stats_unavailable() -> Result<Output, Failure> {
     stats_output(&RepositoryAgentRunStatsOutcome::RepositoryUnavailable)
+}
+
+pub fn stats_loss(error: &Failure) -> bool {
+    matches!(
+        error.code(),
+        "repository_path_unavailable" | "repository_not_found" | "worktree_not_a_working_tree"
+    ) || error.class() == ErrorClass::Transport
+        || matches!(error, Failure::Local(Error::Repo { .. }))
 }
 
 fn validated_output(output: &AgentRunOutput) -> Result<Output, Failure> {

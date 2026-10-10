@@ -654,9 +654,16 @@ where
         Command::Insights { command } => Some(command.kind()),
         _ => None,
     };
+    let graph_insight = match &command {
+        Command::Graph { command: Some(command), .. } => graph::insight_kind(command),
+        _ => None,
+    };
     let target = match Target::open_leased(global, lease).await {
         Ok(target) => target,
         Err(error) => {
+            if let Some(kind) = graph_insight {
+                return graph::unavailable_insight(kind, error);
+            }
             if let Command::Insights { command } = &command {
                 return match command.kind() {
                     insights::InsightsKind::Messages | insights::InsightsKind::Size => {
@@ -667,18 +674,7 @@ where
                     }
                 };
             }
-            if agent_stats
-                && matches!(
-                    &error,
-                    Failure::Local(
-                        shared_errors::Error::RepositoryPathUnavailable { .. }
-                            | shared_errors::Error::Repo { .. }
-                    )
-                )
-            {
-                return agent::stats_unavailable();
-            }
-            if agent_stats && error.class() == shared_errors::ErrorClass::Transport {
+            if agent_stats && agent::stats_loss(&error) {
                 return agent::stats_unavailable();
             }
             if agent_run && error.class() == shared_errors::ErrorClass::Transport {
@@ -699,7 +695,10 @@ where
         Some(insights::InsightsKind::Hotspots | insights::InsightsKind::Coupling) => {
             insights::settle(output, closed)
         }
-        None => Failure::settle(output, closed),
+        None => match graph_insight {
+            Some(kind) => graph::settle_insight(kind, output, closed),
+            None => Failure::settle(output, closed),
+        },
     }
 }
 

@@ -25,8 +25,21 @@ fn repository_unavailable(error: &Error) -> bool {
         error,
         Error::Repo { .. }
             | Error::RepositoryPathUnavailable { .. }
-            | Error::RepositoryNotInSession { .. }
+            | Error::RepositoryNotFound { .. }
+            | Error::WorktreeNotAWorkingTree { .. }
     )
+}
+
+fn scope_refusal_or_missing_repository(
+    error: Error,
+    repository_path: &str,
+) -> Result<RepositoryAgentRunStatsOutcome> {
+    match git_engine::repository_metadata(repository_path) {
+        Err(Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. }) => {
+            Ok(RepositoryAgentRunStatsOutcome::RepositoryUnavailable)
+        }
+        _ => Err(error),
+    }
 }
 
 fn add(value: &mut u64, increment: u64) -> Result<()> {
@@ -156,6 +169,9 @@ pub async fn repository_agent_run_stats(
     }
     let repository_id = match services.admit_path(&repository_path) {
         Ok(repository_id) => repository_id,
+        Err(error @ Error::RepositoryNotInSession { .. }) => {
+            return scope_refusal_or_missing_repository(error, &repository_path);
+        }
         Err(error) if repository_unavailable(&error) => {
             return Ok(RepositoryAgentRunStatsOutcome::RepositoryUnavailable);
         }
@@ -175,6 +191,9 @@ pub async fn repository_agent_run_stats(
     loop {
         let page = match services.list(repository_path.clone(), cursor, STATS_PAGE_LIMIT).await {
             Ok(page) => page,
+            Err(error @ Error::RepositoryNotInSession { .. }) => {
+                return scope_refusal_or_missing_repository(error, &repository_path);
+            }
             Err(error)
                 if repository_unavailable(&error)
                     || !matches!(path_available(Path::new(&repository_path)), Ok(true)) =>
@@ -204,6 +223,9 @@ pub async fn repository_agent_run_stats(
             Ok(RepositoryAgentRunStatsOutcome::Ready(stats.finish()))
         }
         Ok(_) => Ok(RepositoryAgentRunStatsOutcome::RepositoryUnavailable),
+        Err(error @ Error::RepositoryNotInSession { .. }) => {
+            scope_refusal_or_missing_repository(error, &repository_path)
+        }
         Err(error) if repository_unavailable(&error) => {
             Ok(RepositoryAgentRunStatsOutcome::RepositoryUnavailable)
         }

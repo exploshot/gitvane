@@ -225,6 +225,7 @@ pub enum CouplingReport {
 #[serde(rename_all = "camelCase")]
 pub enum CouplingUnavailableReason {
     Repository,
+    RemoteSession,
     Cache,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -251,6 +252,20 @@ pub struct GraphHeatRange {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(tag = "status", content = "data", rename_all = "camelCase")]
+pub enum GraphHeatRangeOutcome {
+    Ready(GraphHeatRange),
+    Unavailable { reason: GraphInsightUnavailableReason },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum GraphInsightUnavailableReason {
+    Repository,
+    RemoteSession,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphDateBin {
     pub start_timestamp: i64,
@@ -268,6 +283,13 @@ pub struct GraphDateMap {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(tag = "status", content = "data", rename_all = "camelCase")]
+pub enum GraphDateMapOutcome {
+    Ready(GraphDateMap),
+    Unavailable { reason: GraphInsightUnavailableReason },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphDateSelection {
     pub snapshot: String,
@@ -276,4 +298,11 @@ pub struct GraphDateSelection {
     pub to_timestamp: i64,
     pub first_position: Option<u64>,
     pub last_position: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(tag = "status", content = "data", rename_all = "camelCase")]
+pub enum GraphDateSelectionOutcome {
+    Ready(GraphDateSelection),
+    Unavailable { reason: GraphInsightUnavailableReason },
 }

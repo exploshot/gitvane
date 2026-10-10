@@ -3,10 +3,14 @@ use crate::target::Target;
 use crate::views;
 use clap::{Subcommand, ValueEnum};
 use serde::Serialize;
-use shared_errors::Error;
+use shared_errors::{Error, ErrorClass};
+use shared_types::repository_insights::{
+    GraphDateMapOutcome, GraphDateSelectionOutcome, GraphHeatRangeOutcome,
+    GraphInsightUnavailableReason,
+};
 use shared_types::{
-    CommitNode, GraphCursor, GraphHeatMetric, GraphLayoutEdge, GraphLayoutRow, GraphPageRequest,
-    GraphSeedFilter, GraphTruncation,
+    CommitNode, GraphCursor, GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatRange,
+    GraphLayoutEdge, GraphLayoutRow, GraphPageRequest, GraphSeedFilter, GraphTruncation,
 };
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -31,6 +35,102 @@ const HEAT_RANGE_COMMAND: &str = "graph.heat-range";
 const DATE_MAP_ABOUT: &str = "Read the repository history date minimap";
 const DATE_SELECTION_ABOUT: &str = "Map a date interval to indexed history positions";
 const HEAT_RANGE_ABOUT: &str = "Read commit churn or changed-file counts from indexed history";
+const HEAT_UNAVAILABLE: &str = "Commit heat is unavailable.\n";
+const DATE_MAP_UNAVAILABLE: &str = "Commit date map is unavailable.\n";
+const DATE_SELECTION_UNAVAILABLE: &str = "Commit date selection is unavailable.\n";
+
+#[derive(Clone, Copy)]
+pub enum GraphInsightKind {
+    DateMap,
+    DateSelection,
+    HeatRange,
+}
+
+pub fn insight_kind(command: &GraphCommand) -> Option<GraphInsightKind> {
+    match command {
+        GraphCommand::DateMap { .. } => Some(GraphInsightKind::DateMap),
+        GraphCommand::DateSelection { .. } => Some(GraphInsightKind::DateSelection),
+        GraphCommand::HeatRange { .. } => Some(GraphInsightKind::HeatRange),
+        _ => None,
+    }
+}
+
+fn insight_loss(error: &Failure) -> Option<GraphInsightUnavailableReason> {
+    if matches!(
+        error.code(),
+        "repository_path_unavailable" | "repository_not_found" | "worktree_not_a_working_tree"
+    ) {
+        Some(GraphInsightUnavailableReason::Repository)
+    } else if error.class() == ErrorClass::Transport {
+        Some(GraphInsightUnavailableReason::RemoteSession)
+    } else {
+        None
+    }
+}
+
+pub fn unavailable_insight(kind: GraphInsightKind, error: Failure) -> Result<Output, Failure> {
+    match insight_loss(&error) {
+        Some(reason) => match kind {
+            GraphInsightKind::DateMap => {
+                date_map_output(GraphDateMapOutcome::Unavailable { reason })
+            }
+            GraphInsightKind::DateSelection => {
+                date_selection_output(GraphDateSelectionOutcome::Unavailable { reason })
+            }
+            GraphInsightKind::HeatRange => {
+                heat_output(GraphHeatRangeOutcome::Unavailable { reason })
+            }
+        },
+        None => Err(error),
+    }
+}
+
+pub fn settle_insight(
+    kind: GraphInsightKind,
+    output: Result<Output, Failure>,
+    closed: Result<(), Error>,
+) -> Result<Output, Failure> {
+    match (output, closed) {
+        (Ok(output), Ok(())) => Ok(output),
+        (Ok(_), Err(error)) => unavailable_insight(kind, Failure::Local(error)),
+        (Err(error), closed) => Failure::settle(Err(error), closed),
+    }
+}
+
+fn date_map_output(outcome: GraphDateMapOutcome) -> Result<Output, Failure> {
+    let text = match &outcome {
+        GraphDateMapOutcome::Ready(GraphDateMap { indexed_count, bins, .. }) => {
+            format!("{} commits across {} date bins\n", indexed_count, bins.len())
+        }
+        GraphDateMapOutcome::Unavailable { .. } => DATE_MAP_UNAVAILABLE.to_owned(),
+    };
+    Output::new(DATE_MAP_COMMAND, &outcome, text)
+}
+
+fn date_selection_output(outcome: GraphDateSelectionOutcome) -> Result<Output, Failure> {
+    let text = match &outcome {
+        GraphDateSelectionOutcome::Ready(GraphDateSelection {
+            first_position,
+            last_position,
+            ..
+        }) => match (*first_position).zip(*last_position) {
+            Some((first, last)) => format!("positions {first} through {last}\n"),
+            None => COMMIT_ABSENT.to_owned(),
+        },
+        GraphDateSelectionOutcome::Unavailable { .. } => DATE_SELECTION_UNAVAILABLE.to_owned(),
+    };
+    Output::new(DATE_SELECTION_COMMAND, &outcome, text)
+}
+
+fn heat_output(outcome: GraphHeatRangeOutcome) -> Result<Output, Failure> {
+    let text = match &outcome {
+        GraphHeatRangeOutcome::Ready(GraphHeatRange { start, points, .. }) => {
+            format!("{} commit heat values from {start}\n", points.len())
+        }
+        GraphHeatRangeOutcome::Unavailable { .. } => HEAT_UNAVAILABLE.to_owned(),
+    };
+    Output::new(HEAT_RANGE_COMMAND, &outcome, text)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum HeatMetric {
@@ -237,20 +337,20 @@ pub async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Ou
             Output::new(POSITION_COMMAND, &position, text)
         }
         GraphCommand::DateMap { snapshot, solo_ref, hidden_ref } => {
-            let result = target
+            let result = match target
                 .indexed_read(
                     ReadOperation::GraphDateMap { snapshot },
                     seed_filter(solo_ref, hidden_ref),
                 )
-                .await?;
+                .await
+            {
+                Ok(result) => result,
+                Err(error) => return unavailable_insight(GraphInsightKind::DateMap, error),
+            };
             let ReadResult::GraphDateMap(map) = result else {
                 return Err(result_mismatch(DATE_MAP_COMMAND));
             };
-            Output::new(
-                DATE_MAP_COMMAND,
-                &map,
-                format!("{} commits across {} date bins\n", map.indexed_count, map.bins.len()),
-            )
+            date_map_output(GraphDateMapOutcome::Ready(map))
         }
         GraphCommand::DateSelection {
             snapshot,
@@ -259,36 +359,36 @@ pub async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Ou
             solo_ref,
             hidden_ref,
         } => {
-            let result = target
+            let result = match target
                 .indexed_read(
                     ReadOperation::GraphDateSelection { snapshot, from_timestamp, to_timestamp },
                     seed_filter(solo_ref, hidden_ref),
                 )
-                .await?;
+                .await
+            {
+                Ok(result) => result,
+                Err(error) => return unavailable_insight(GraphInsightKind::DateSelection, error),
+            };
             let ReadResult::GraphDateSelection(selection) = result else {
                 return Err(result_mismatch(DATE_SELECTION_COMMAND));
             };
-            let text = match selection.first_position.zip(selection.last_position) {
-                Some((first, last)) => format!("positions {first} through {last}\n"),
-                None => COMMIT_ABSENT.to_owned(),
-            };
-            Output::new(DATE_SELECTION_COMMAND, &selection, text)
+            date_selection_output(GraphDateSelectionOutcome::Ready(selection))
         }
         GraphCommand::HeatRange { snapshot, start, count, metric, solo_ref, hidden_ref } => {
-            let result = target
+            let result = match target
                 .indexed_read(
                     ReadOperation::GraphHeatRange { snapshot, start, count, metric: metric.into() },
                     seed_filter(solo_ref, hidden_ref),
                 )
-                .await?;
+                .await
+            {
+                Ok(result) => result,
+                Err(error) => return unavailable_insight(GraphInsightKind::HeatRange, error),
+            };
             let ReadResult::GraphHeatRange(range) = result else {
                 return Err(result_mismatch(HEAT_RANGE_COMMAND));
             };
-            Output::new(
-                HEAT_RANGE_COMMAND,
-                &range,
-                format!("{} commit heat values from {start}\n", range.points.len()),
-            )
+            heat_output(GraphHeatRangeOutcome::Ready(range))
         }
     }
 }

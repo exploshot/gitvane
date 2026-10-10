@@ -366,7 +366,8 @@ pub async fn get_agent_run_stats(
         repository_path,
     )
     .await
-    .map_err(IpcError::from)?;
+    .map_err(IpcError::from);
+    let outcome = classify_agent_run_stats(outcome)?;
     if let RepositoryAgentRunStatsOutcome::Ready(stats) = &outcome {
         match store::get_agent_run_stats_cache(cache.inner().as_ref(), &stats.repository_id) {
             Ok(Some(cached)) if &cached == stats => {
@@ -380,6 +381,18 @@ pub async fn get_agent_run_stats(
         }
     }
     Ok(outcome)
+}
+
+pub fn classify_agent_run_stats(
+    result: std::result::Result<RepositoryAgentRunStatsOutcome, IpcError>,
+) -> std::result::Result<RepositoryAgentRunStatsOutcome, IpcError> {
+    match result {
+        Ok(outcome) => Ok(outcome),
+        Err(error) => match crate::repository_insights_commands::insight_loss(&error) {
+            Some(_) => Ok(RepositoryAgentRunStatsOutcome::RepositoryUnavailable),
+            None => Err(error),
+        },
+    }
 }
 
 #[tauri::command]

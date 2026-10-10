@@ -71,6 +71,18 @@ function resetInsightRows(): void {
   if (container.value !== null) container.value.scrollTop = 0
 }
 
+function setInsightsUnavailable(): void {
+  insightsGeneration += 1
+  if (brushTimer !== null) clearTimeout(brushTimer)
+  brushTimer = null
+  if (dateSelection.value !== null) resetInsightRows()
+  dateMap.value = null
+  dateSelection.value = null
+  heatValues.value = new Map()
+  insightsError.value = null
+  insightsState.value = 'unavailable'
+}
+
 watch([insightsEnabled, history.snapshot, history.isComplete, history.error, history.ipcError, () => props.repositoryKey], async ([enabled, snapshot, complete, historyError, historyIpcError, repository], _, onCleanup) => {
   insightsGeneration += 1
   const generation = insightsGeneration
@@ -87,10 +99,10 @@ watch([insightsEnabled, history.snapshot, history.isComplete, history.error, his
   insightsError.value = null
   if (hadSelection) resetInsightRows()
   if (!enabled) { insightsState.value = 'off'; return }
-  if (repository === null) { insightsState.value = 'unavailable'; return }
+  if (repository === null) { setInsightsUnavailable(); return }
   if (historyError !== null) {
     if (historyIpcError !== null && !historyIpcError.refusal
-      && GRAPH_INSIGHT_UNAVAILABLE_ERROR_CODES.has(historyIpcError.code)) { insightsState.value = 'unavailable'; return }
+      && GRAPH_INSIGHT_UNAVAILABLE_ERROR_CODES.has(historyIpcError.code)) { setInsightsUnavailable(); return }
     insightsState.value = 'error'; insightsError.value = historyError; return
   }
   if (snapshot === null || !complete) {
@@ -102,7 +114,7 @@ watch([insightsEnabled, history.snapshot, history.isComplete, history.error, his
   try {
     const outcome = await graphInsightsIpc.dateMap(repository, snapshot)
     if (cancelled || generation !== insightsGeneration) return
-    if (outcome.status === 'unavailable') { insightsState.value = 'unavailable'; return }
+    if (outcome.status === 'unavailable') { setInsightsUnavailable(); return }
     const map = outcome.data
     const binnedCount = map.bins.reduce((total, bin) => total + bin.count, 0)
     if (map.snapshot !== snapshot || map.indexedCount !== history.indexedCount.value
@@ -144,7 +156,7 @@ async function applyDateBrush(): Promise<void> {
   try {
     const outcome = await graphInsightsIpc.dateSelection(repository, snapshot, bounds[0], bounds[1])
     if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== history.snapshot.value) return
-    if (outcome.status === 'unavailable') { insightsState.value = 'unavailable'; dateSelection.value = null; return }
+    if (outcome.status === 'unavailable') { setInsightsUnavailable(); return }
     const selection = outcome.data
     if (selection.snapshot !== snapshot || selection.indexedCount !== history.indexedCount.value
       || selection.fromTimestamp !== bounds[0] || selection.toTimestamp !== bounds[1]
@@ -200,7 +212,7 @@ function clearDateBrush(): void {
 }
 
 function heatColor(position: number): string | undefined {
-  if (heatMetric.value === 'off') return undefined
+  if (insightsState.value !== 'ready' || heatMetric.value === 'off') return undefined
   const value = heatValues.value.get(position)
   if (value === undefined) return undefined
   const cap = GRAPH_HEAT_SATURATION[heatMetric.value]
@@ -486,7 +498,7 @@ watch([first, visibleCount, heatMetric, heatValues, insightsState, history.snaps
       if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== history.snapshot.value
         || metric !== heatMetric.value || insightsState.value !== 'ready') return
       if (outcome.status === 'unavailable') {
-        insightsState.value = 'unavailable'
+        setInsightsUnavailable()
         return
       }
       const range = outcome.data

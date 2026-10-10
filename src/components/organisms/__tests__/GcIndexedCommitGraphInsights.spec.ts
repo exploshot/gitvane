@@ -219,6 +219,50 @@ it('renders a typed unavailable heat outcome', async () => {
   expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
 })
 
+it('removes loaded row heat after a later heat range becomes unavailable', async () => {
+  readyHistory()
+  insights.heatRange.mockResolvedValueOnce({ status: 'ready', data: {
+    snapshot: 'snapshot', start: 0, metric: 'churn', points: [{ position: 0, value: 20 }],
+  } }).mockResolvedValueOnce({ status: 'unavailable', data: { reason: 'remoteSession' } })
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(50)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  await wrapper.get('[data-ui="graph-insights.metric"]').setValue('churn')
+  await vi.advanceTimersByTimeAsync(100)
+  const row = wrapper.get('[data-commit-sha="0000000000000000000000000000000000000000"]')
+  expect(row.attributes('style')).toContain('linear-gradient')
+  await vi.advanceTimersByTimeAsync(100)
+  expect(insights.heatRange).toHaveBeenCalledTimes(2)
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
+  expect(row.attributes('style')).not.toContain('linear-gradient')
+})
+
+it('removes row heat and date selection when a date read becomes unavailable', async () => {
+  readyHistory()
+  insights.dateSelection.mockResolvedValueOnce({ status: 'ready', data: {
+    snapshot: 'snapshot', indexedCount: commits.length,
+    fromTimestamp: MIDDLE_TO_END[0], toTimestamp: MIDDLE_TO_END[1],
+    firstPosition: 1, lastPosition: 2,
+  } }).mockResolvedValueOnce({ status: 'unavailable', data: { reason: 'remoteSession' } })
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(50)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  await wrapper.get('[data-ui="graph-insights.metric"]').setValue('churn')
+  await vi.advanceTimersByTimeAsync(100)
+  const row = wrapper.get('[data-commit-sha="0000000000000000000000000000000000000000"]')
+  expect(row.attributes('style')).toContain('linear-gradient')
+  await wrapper.get('[data-ui="graph-insights.from"]').setValue(String(MIDDLE_DATE_BIN))
+  await vi.advanceTimersByTimeAsync(100)
+  expect(wrapper.get('[data-ui="indexed-history-track"]').attributes('style')).toContain(`height: ${2 * INDEX_ROW_HEIGHT}px`)
+  await wrapper.get('[data-ui="graph-insights.to"]').setValue(String(MIDDLE_DATE_BIN))
+  await vi.advanceTimersByTimeAsync(100)
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
+  expect(wrapper.get('[data-commit-sha="0000000000000000000000000000000000000000"]').attributes('style')).not.toContain('linear-gradient')
+  expect(wrapper.get('[data-ui="indexed-history-track"]').attributes('style')).toContain(`height: ${commits.length * INDEX_ROW_HEIGHT}px`)
+})
+
 it('renders a typed unavailable date map outcome', async () => {
   readyHistory()
   insights.dateMap.mockResolvedValueOnce({ status: 'unavailable', data: { reason: 'repository' } })

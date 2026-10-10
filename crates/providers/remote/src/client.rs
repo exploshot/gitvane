@@ -42,8 +42,8 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 
 use crate::connection::{
-    self, AuthSecret, CLIENT_URL, Cancellation, HANDSHAKE_TIMEOUT, HEARTBEAT_TIMED_OUT, Heartbeat,
-    HeartbeatTick, REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport,
+    self, AuthSecret, CLIENT_URL, Cancellation, HANDSHAKE_TIMEOUT, Heartbeat, HeartbeatTick,
+    REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport,
 };
 
 const WIDEST_PROVISIONAL_REQUEST_ID: u64 = u64::MAX;
@@ -237,8 +237,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         self.workers.take()
     }
 
-    // see NGG-291: unbiasing the driver select (462c015) makes shutdown
-    // race the driver's own queue-exhaustion detection without this wait.
+    // see NGG-291
     pub async fn clone_progress_disconnected(&self) {
         self.progress_disconnected.cancelled().await
     }
@@ -432,17 +431,13 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                             bytes -= entry.bytes;
                             if let Some(reply) = entry.reply.take() { let _closed_receiver = reply.send(Ok(response)); }
                         }
-                        Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| transport("pong write timed out"))?.map_err(|_| transport("pong write failed"))?; }
+                        Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| Error::RemotePeerClosed)?.map_err(|error| connection::socket_failure(error, "pong write failed"))?; }
                         Some(Ok(Message::Pong(payload))) => heartbeat.pong(&payload)?,
                         Some(Ok(Message::Close(_))) | None => {
-                            let _already_classified = loss_limit.set(RemoteLossLimit::PeerClosed);
                             return Err(Error::RemotePeerClosed);
                         }
                         Some(Err(error)) => {
                             let failure = connection::socket_failure(error, "unsupported or failed WebSocket frame");
-                            if matches!(&failure, Error::RemotePeerClosed) {
-                                let _already_classified = loss_limit.set(RemoteLossLimit::PeerClosed);
-                            }
                             return Err(failure);
                         }
                         _ => return Err(transport("unsupported or failed WebSocket frame")),
@@ -504,16 +499,20 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                             entry.cancel_sent = true;
                         }
                         if entry.cancel_sent && now >= entry.deadline + HANDSHAKE_TIMEOUT {
-                            return Err(transport("remote read did not acknowledge cancellation"));
+                            return Err(Error::RemotePeerClosed);
                         }
                     }
                     if let HeartbeatTick::PongTimedOut = heartbeat.tick(&mut socket).await? {
-                        return Err(limited(loss_limit, RemoteLossLimit::PongTimeout, HEARTBEAT_TIMED_OUT));
+                        let _already_classified = loss_limit.set(RemoteLossLimit::PongTimeout);
+                        return Err(Error::RemotePeerClosed);
                     }
                 }
             }
         }
     }.await;
+    if matches!(&result, Err(Error::RemotePeerClosed)) {
+        let _already_classified = loss_limit.set(RemoteLossLimit::PeerClosed);
+    }
     let ending = match &result {
         Ok(()) | Err(Error::RemotePeerClosed) => TerminalSession::PeerClosed,
         Err(error) => TerminalSession::Failed(error.clone()),
@@ -565,8 +564,7 @@ fn lease_break<P: RpcOperation>(request: &RpcRequest<P>) -> bool {
     matches!(request.params.lease_control(), Some(LeaseControlOperation::Break { .. }))
 }
 
-// The acknowledgement is registered before the caller sees success or the
-// drive loop reads another frame, so no output can precede it; see NGG-243.
+// see NGG-243
 fn register_launch<P: RpcOperation, R: 'static>(
     order: &mut WorkerOutputOrder,
     request: &RpcRequest<P>,

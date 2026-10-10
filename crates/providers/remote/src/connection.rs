@@ -208,7 +208,7 @@ pub(crate) fn config(maximum: usize) -> WebSocketConfig {
 pub(crate) async fn send(socket: &mut Socket, message: Message) -> Result<()> {
     timeout(HANDSHAKE_TIMEOUT, socket.send(message))
         .await
-        .map_err(|_| transport("socket write timed out"))?
+        .map_err(|_| Error::RemotePeerClosed)?
         .map_err(|error| socket_failure(error, "socket write failed"))
 }
 

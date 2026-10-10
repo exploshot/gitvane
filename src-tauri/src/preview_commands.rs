@@ -341,10 +341,6 @@ impl<T> PreviewOpenRegistry<T> {
         self.entries.remove(key)
     }
 
-    fn contains_key(&self, key: &PreviewSessionKey) -> bool {
-        self.entries.contains_key(key)
-    }
-
     fn get(&self, key: &PreviewSessionKey) -> Option<&T> {
         self.entries.get(key).map(|(_, entry)| entry)
     }
@@ -765,6 +761,7 @@ fn label(prefix: &str) -> Result<String, IpcError> {
     Ok(label)
 }
 
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
 fn preview_webview_builder(
     label: String,
     bootstrap: tauri::Url,
@@ -953,8 +950,8 @@ pub async fn open_preview_webview(
                 let origin_allowed = adapter_app.get_webview(&adapter_label).is_some_and(|webview| {
                     webview.url().is_ok_and(|current| preview_navigation_allowed(&navigation_origin, &current))
                 });
-                if origin_allowed && matches!(live_endpoint(&navigation_key, &navigation_service), Ok(current) if current == navigation_origin) {
-                    if let Ok(mut state) = adapter_receiver.lock() {
+                if origin_allowed && matches!(live_endpoint(&navigation_key, &navigation_service), Ok(current) if current == navigation_origin)
+                    && let Ok(mut state) = adapter_receiver.lock() {
                         let acknowledged_epoch = receive_preview_adapter_navigation(
                             &mut state,
                             url,
@@ -974,7 +971,6 @@ pub async fn open_preview_webview(
                                 state.invalidate();
                             }
                         }
-                    }
                 }
                 return false;
             }

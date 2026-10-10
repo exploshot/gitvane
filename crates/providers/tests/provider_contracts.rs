@@ -1970,9 +1970,11 @@ async fn change_request_commit_history_is_validated_for_both_providers() {
     assert_eq!(github_history.items.len(), 2);
     assert_eq!(github_history.items, vec![BASE.to_owned(), HEAD.to_owned()]);
     github_transport.assert_exhausted(2);
-    let github_requests = github_transport.requests.lock().unwrap();
-    assert_eq!(github_requests.len(), 2);
-    assert_eq!(github_requests[1].url().path(), "/repos/group/project/pulls/7/commits");
+    {
+        let github_requests = github_transport.requests.lock().unwrap();
+        assert_eq!(github_requests.len(), 2);
+        assert_eq!(github_requests[1].url().path(), "/repos/group/project/pulls/7/commits");
+    }
 
     let gitlab_scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
     let gitlab_transport = ScriptedTransport::new(vec![response(json!([{"id":BASE},{"id":HEAD}]))]);

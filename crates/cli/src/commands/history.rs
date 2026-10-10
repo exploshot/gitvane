@@ -27,7 +27,7 @@ const REPLACE_TEXT_MAX_BYTES: u64 = 1_048_576;
 const REPLACE_TEXT_TOO_LARGE: &str = "history replace-text file exceeds the 1 MiB limit";
 const REF_SELECTION_HELP: &str = "Select this ref; repeat to select several refs";
 
-#[derive(Debug, Args, PartialEq, Eq)]
+#[derive(Debug, Clone, Args, PartialEq, Eq)]
 pub struct RefSelection {
     #[arg(long = "ref", help = REF_SELECTION_HELP, value_name = "REF", value_parser = crate::parse_text)]
     refs: Vec<String>,

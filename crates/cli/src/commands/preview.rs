@@ -1257,7 +1257,7 @@ fn comparison_side(
                     Ok(_) => None,
                     Err(_) => {
                         return PreviewComparisonSide {
-                            identity: identity.clone(),
+                            identity: PreviewIdentityOutcome::Identity(identity.clone()),
                             settings: settings.clone(),
                             configuration_sha256,
                             session: Some(PreviewStartOutcome::Unavailable(

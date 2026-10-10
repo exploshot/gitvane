@@ -491,7 +491,7 @@ pub enum InsightsKind {
     Other,
 }
 
-#[derive(Debug, Subcommand, PartialEq, Eq)]
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
 pub enum InsightsCommand {
     #[command(about = "Show flaky checks, duration trends and slowest CI jobs")]
     Ci {
@@ -801,9 +801,10 @@ fn unavailable_for_owners(error: Failure) -> Result<Output, Failure> {
 
 pub(crate) fn insight_failure(error: &Failure) -> Option<InsightUnavailability> {
     match error {
-        Failure::Local(error)
-        | Failure::LocalWithWarning { error, .. }
-        | Failure::GitProcess { error, .. } => InsightUnavailability::from_error(error),
+        Failure::Local(error) => InsightUnavailability::from_error(error),
+        Failure::LocalWithWarning { error, .. } | Failure::GitProcess { error, .. } => {
+            InsightUnavailability::from_error(error)
+        }
         Failure::Remote { code, .. } => InsightUnavailability::from_remote_code(code),
         Failure::Host { code, .. } => InsightUnavailability::from_remote_code(code),
         Failure::Settlement { primary, .. } => insight_failure(primary),

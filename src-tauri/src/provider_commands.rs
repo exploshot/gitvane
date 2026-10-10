@@ -387,7 +387,7 @@ pub async fn get_ci_insights(
     number: u64,
 ) -> Result<CiInsights, IpcError> {
     ci_insights_result(
-        gitvane_core::ci_insights::collect(&**state, cache.inner().as_ref(), repository, number)
+        gitvane_core::ci_insights::collect(&state, cache.inner().as_ref(), repository, number)
             .await,
     )
 }

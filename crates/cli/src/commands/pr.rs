@@ -19,7 +19,7 @@ use providers::contract::{
 };
 use providers::oauth::secret::OsOAuthCredentialStore;
 use serde::de::DeserializeOwned;
-use shared_errors::Error;
+use shared_errors::{Error, ErrorClass};
 use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::pull_request_inbox::{
     PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter, PrInboxListRequest, SavedPrInboxFilterInput,

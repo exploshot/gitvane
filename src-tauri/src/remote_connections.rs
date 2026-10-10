@@ -933,7 +933,7 @@ async fn supervise(
                 _ = session.stop.cancelled() => break Ok(()),
                 exited = daemon.wait_for_exit() => {
                     reason = RemoteDisconnectReason::TransportLost;
-                    break exited.and_then(|_| Err(ConnectError::LauncherExited));
+                    break exited.and(Err(ConnectError::LauncherExited));
                 },
                 delivery = streams.next() => {
                     if let Err(error) = deliver(&session, delivery) { reason = RemoteDisconnectReason::TransportLost; break Err(error); }

@@ -25,6 +25,7 @@ const props = withDefaults(defineProps<{
   changedPaths?: string[] | null
   changedPathsComplete?: boolean
   selectedPath?: string | null
+  selectedSourceAbsent?: boolean
 }>(), { browserVisible: true, startAllowed: true })
 const emit = defineEmits<{ close: []; resize: [width: number]; viewportChange: [viewport: 'desktop' | 'tablet' | 'mobile'] }>()
 const store = usePreviewStore()
@@ -90,6 +91,8 @@ const visibleRouteResult = computed(() => {
     && result.sessionId === sessionId.value && result.revision === props.revision ? result : null
 })
 const sourceManifest = computed(() => JSON.stringify(props.changedPaths ?? []))
+const selectedSourceAbsentPath = computed(() => props.selectedSourceAbsent === true
+  && props.selectedPath !== null && props.selectedPath !== undefined ? props.selectedPath : null)
 const status = computed(() => {
   const current = state.value
   if (current === null || current.status.kind === 'loading') return ''
@@ -558,6 +561,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
     </div>
     <section v-if="!repositoryUnavailable" class="preview-adapter" :aria-label="copy.adapter" :data-mapping-status="changedMappingStatus" data-ui="preview.adapter">
       <h3>{{ copy.adapter }}</h3>
+      <p v-if="selectedSourceAbsentPath !== null" role="status" data-ui="preview.source-absent">{{ copy.sourceAbsentAtRevision(selectedSourceAbsentPath) }}</p>
       <p>{{ copy.adapterProtocol(PREVIEW_ADAPTER_PROTOCOL_VERSION) }}</p>
       <p>{{ adapterMessage }}</p>
       <p v-if="visibleAdapter?.adapterName && visibleAdapter.adapterVersion && visibleAdapter.status !== 'available'">{{ copy.adapterReady(visibleAdapter.adapterName, visibleAdapter.adapterVersion) }}</p>

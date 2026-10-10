@@ -57,6 +57,17 @@ function measuredSurface(): void {
 }
 
 describe('GcPreviewPanel', () => {
+  it('reports a selected component absent from this revision using PR file evidence', async () => {
+    const wrapper = mount(GcPreviewPanel, { props: { ...props,
+      selectedPath: 'src/New.vue', selectedSourceAbsent: true } })
+    expect(wrapper.get('[data-ui="preview.source-absent"]').text())
+      .toBe(PREVIEW_COPY.sourceAbsentAtRevision('src/New.vue'))
+    await wrapper.setProps({ selectedSourceAbsent: false })
+    expect(wrapper.find('[data-ui="preview.source-absent"]').exists()).toBe(false)
+    await wrapper.setProps({ selectedSourceAbsent: true, selectedPath: null })
+    expect(wrapper.find('[data-ui="preview.source-absent"]').exists()).toBe(false)
+  })
+
   it('shows checked-in configuration rejection without offering approval', () => {
     preview.records.review = { status: { kind: 'rejected', reason: 'invalidConfiguration' }, settings: null, staleRevision: null }
     const wrapper = mount(GcPreviewPanel, { props })

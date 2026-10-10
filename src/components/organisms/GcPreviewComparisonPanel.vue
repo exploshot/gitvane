@@ -24,6 +24,8 @@ const props = defineProps<{
   changedPathsComplete?: boolean
   selectedPath?: string | null
   baseSelectedPath?: string | null
+  baseSelectedSourceAbsent?: boolean
+  headSelectedSourceAbsent?: boolean
 }>()
 const emit = defineEmits<{ close: [] }>()
 const store = usePreviewStore()
@@ -308,6 +310,7 @@ defineExpose({
             :changed-paths="stale ? pair.baseChangedPaths : baseChangedPaths"
             :changed-paths-complete="stale ? pair.changedPathsComplete : changedPathsComplete"
             :selected-path="stale ? null : baseSelectedPath"
+            :selected-source-absent="!stale && baseSelectedSourceAbsent"
             :side-label="copy.before" :comparison-stale="stale" :start-allowed="canStart('base')"
             :comparison-viewport="viewport" :browser-visible="view !== 'after'" @viewport-change="viewport = $event" @close="closeComparison" />
           <GcButton v-if="baseState?.identity && headState?.settings && !repositoryUnavailable && !copySettingsMatch && !stale && !beforeSessionBlocked"
@@ -323,6 +326,7 @@ defineExpose({
           :changed-paths="stale ? pair.headChangedPaths : headChangedPaths"
           :changed-paths-complete="stale ? pair.changedPathsComplete : changedPathsComplete"
           :selected-path="stale ? null : selectedPath"
+          :selected-source-absent="!stale && headSelectedSourceAbsent"
           :side-label="identicalRevisions ? copy.identicalRevisions : copy.after" :comparison-stale="stale" :start-allowed="canStart('head')"
           :comparison-viewport="viewport" :browser-visible="identicalRevisions || view !== 'before'" @viewport-change="viewport = $event" @close="closeComparison" />
       </section>

@@ -798,6 +798,10 @@ watch(mode, (next) => {
       :selected-path="record?.selectedPath ?? null"
       :base-selected-path="record?.detail?.files.items
         .find(file => file.path === record?.selectedPath)?.previousPath ?? record?.selectedPath ?? null"
+      :base-selected-source-absent="record?.detail?.files.items
+        .some(file => file.path === record?.selectedPath && file.kind === 'added') ?? false"
+      :head-selected-source-absent="record?.detail?.files.items
+        .some(file => file.path === record?.selectedPath && (file.kind === 'removed' || file.kind === 'deleted')) ?? false"
       @close="onPreviewClosed"
     />
     <GcReviewShortcutSheet

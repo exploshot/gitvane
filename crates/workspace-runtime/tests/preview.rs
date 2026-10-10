@@ -677,7 +677,6 @@ fn preview_adapter_tracks_multiple_mounts_unmounts_and_reuse() {
 #[test]
 fn preview_adapter_rejects_malformed_and_oversized_messages() {
     let root = adapter_root();
-    let handshake = adapter_handshake(&["sourceMapping"]);
     for wrong in [
         "{".to_owned(),
         "x".repeat(shared_types::preview::MAX_PREVIEW_ADAPTER_MESSAGE_BYTES + 1),

@@ -59,6 +59,7 @@ fn plan() -> StackImportPlan {
             id: StackId::new("imported-fixture".to_string()),
             repository_identity: "fixture-repository".to_string(),
             trunk_branch: TRUNK.to_string(),
+            display_name: None,
             schema_version: STACK_SCHEMA_VERSION,
             provenance: StackProvenance::Imported { record },
             nodes: vec![StackNode {

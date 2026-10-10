@@ -191,6 +191,7 @@ const STACK_OPERATION_NOT_FOUND: &str = "stack operation is not present in the l
 const STACK_MUTATION_CANCELLED: &str = "cancelled before the stack mutation began writing";
 const CREATE_STACK_COMMAND: &str = "create_stack";
 const UPDATE_STACK_COMMAND: &str = "update_stack";
+const RENAME_STACK_COMMAND: &str = "rename_stack";
 const STACK_TIP_MOVED_AGAIN: &str = "branch tip moved again; refresh the stack before adopting it";
 const STACK_TIP_REWRITTEN: &str =
     "branch tip is not a fast-forward; review history before updating the stack";
@@ -1219,6 +1220,31 @@ pub fn create_stack_impl(
     Ok(stack)
 }
 
+pub fn create_named_stack_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    canonical: PathBuf,
+    display_name: String,
+    trunk_branch: String,
+    initial_branch: String,
+    job_context: &dyn StackJobContext,
+) -> shared_errors::Result<Stack> {
+    let workspace = restack_workspace(&canonical)?;
+    let repository = git_engine::StackRepository::open(
+        &workspace.repo_path,
+        git_engine::STACK_ANCESTRY_MAX_COMMITS,
+    )?;
+    let id = StackId::new(store::RecordId::generate()?.as_str().to_string());
+    let stack = repository.create_initial_stack(
+        id,
+        workspace.repository_identity,
+        display_name,
+        trunk_branch,
+        initial_branch,
+    )?;
+    create_stack_impl(services, store, workspace.repo_path, stack, canonical, job_context)
+}
+
 pub fn preview_stack_import_impl(
     services: &StackServices,
     store: Arc<store::SqlStore>,
@@ -1357,7 +1383,31 @@ pub fn update_stack_impl(
         Some(import) => block_on(store.import_stack(record, import))?,
         None => block_on(store.write_stack(record))?,
     }
-    Ok(stack)
+    let stored = block_on(store.load_stack_with_import(stack_id.clone(), repository_identity))?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::STACK_TABLE,
+            detail: format!("{UPDATE_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
+        })?;
+    stack_with_import_to_dto(services, stored)
+}
+
+pub fn rename_stack_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    stack: Stack,
+    display_name: String,
+    canonical: PathBuf,
+) -> shared_errors::Result<Stack> {
+    let repository_identity = restack_workspace(&canonical)?.repository_identity;
+    verify_stack_repository_identity(&stack, &repository_identity, RENAME_STACK_COMMAND)?;
+    let stored = block_on(store.rename_stack(
+        stack.id.as_str().to_owned(),
+        repository_identity,
+        stack.display_name,
+        display_name,
+        now_unix_ms()?,
+    ))?;
+    stack_with_import_to_dto(services, stored)
 }
 
 pub fn delete_stack_impl(

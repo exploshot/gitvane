@@ -69,6 +69,7 @@ async fn stack_creation_validates_the_admitted_repository_path() {
         id: StackId::new(STACK_ID.to_string()),
         repository_identity: admitted_identity.to_str().expect("identity is UTF-8").to_string(),
         trunk_branch: TRUNK_BRANCH.to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![StackNode {

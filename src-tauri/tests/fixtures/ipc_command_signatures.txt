@@ -1,3 +1,17 @@
+async listFlows() : Promise<Result<FlowSummary[], IpcError>> {
+async getFlow(id: string) : Promise<Result<FlowRecord, IpcError>> {
+async createFlow(definition: FlowDefinition) : Promise<Result<FlowRecord, IpcError>> {
+async duplicateFlow(id: string, newId: string, name: string) : Promise<Result<FlowRecord, IpcError>> {
+async archiveFlow(id: string) : Promise<Result<FlowSummary, IpcError>> {
+async restoreFlow(id: string) : Promise<Result<FlowSummary, IpcError>> {
+async saveFlowDraft(definition: FlowDefinition) : Promise<Result<FlowRecord, IpcError>> {
+async saveFlowVersion(id: string) : Promise<Result<FlowVersion, IpcError>> {
+async importFlowYaml(yaml: string) : Promise<Result<FlowRecord, IpcError>> {
+async exportFlowYaml(id: string, version: number | null) : Promise<Result<string, IpcError>> {
+async validateFlow(definition: FlowDefinition) : Promise<Result<null, IpcError>> {
+async parseFlowYaml(yaml: string) : Promise<Result<FlowDefinition, IpcError>> {
+async renderFlowYaml(definition: FlowDefinition) : Promise<Result<string, IpcError>> {
+async simulateFlow(id: string, choices: { [key in string]: string }) : Promise<Result<FlowSimulation, IpcError>> {
 async sendBusMessage(request: SendBusMessageRequest) : Promise<Result<BusMessage, IpcError>> {
 async getGuiBusPrincipal() : Promise<Result<BusPrincipalId, IpcError>> {
 async getBusMailboxMode() : Promise<Result<MailboxMode, IpcError>> {
@@ -303,7 +317,8 @@ async markDroppedEntityChangeReviewed(repoPath: string, stackId: string, id: num
 async getStack(repoPath: string, stackId: string) : Promise<Result<Stack, IpcError>> {
 async reconcileStack(repoPath: string, stack: Stack) : Promise<Result<StackReconciliation[], IpcError>> {
 async readStackBranchSummaries(repoPath: string, stack: Stack) : Promise<Result<StackBranchSummary[], IpcError>> {
-async updateStack(repoPath: string, stack: Stack) : Promise<Result<Stack, IpcError>> {
+async createStack(repoPath: string, request: CreateStackRequest) : Promise<Result<Stack, IpcError>> {
+async updateStack(repoPath: string, stack: Stack, displayName: string | null) : Promise<Result<Stack, IpcError>> {
 async previewStackRestack(repoPath: string, stack: Stack, rootBranch: string | null) : Promise<Result<StackPreview, IpcError>> {
 async applyStackRestack(repoPath: string, stack: Stack, preview: StackPreview, job: JobId) : Promise<Result<StackOperation, IpcError>> {
 async previewStackSubmission(request: StackSubmissionPreviewRequest) : Promise<Result<StackSubmissionPreview, IpcError>> {

@@ -38,6 +38,9 @@ pub fn classify_recent_repository_availability(
                     Err(error) => return Err(IpcError::from(error)),
                 })
             }
+            Err(shared_errors::Error::RepositoryUriInvalid { .. }) => {
+                Some(RecentRepositoryAvailability::InvalidRepository)
+            }
             Err(error) => return Err(IpcError::from(error)),
         };
     }

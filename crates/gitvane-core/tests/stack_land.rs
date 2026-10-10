@@ -74,6 +74,7 @@ fn fixture() -> Fixture {
         id: StackId::new("stack-land-fixture".to_owned()),
         repository_identity: directory.path().to_str().unwrap().to_owned(),
         trunk_branch: TRUNK.to_owned(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![

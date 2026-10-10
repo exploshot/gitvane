@@ -11,6 +11,7 @@ import GcAgentToolingPanel from '@/components/organisms/GcAgentToolingPanel.vue'
 import GcAgentBusPanel from '@/components/organisms/GcAgentBusPanel.vue'
 import GcAgentMailboxControl from '@/components/organisms/GcAgentMailboxControl.vue'
 import GcAgentHistoryPanel from '@/components/organisms/GcAgentHistoryPanel.vue'
+import GcFlowsView from '@/components/organisms/GcFlowsView.vue'
 import GcAgentMap from '@/components/organisms/GcAgentMap.vue'
 import GcAgentWorkerConsole from '@/components/organisms/GcAgentWorkerConsole.vue'
 import type { AgentMapFlowExecution } from '@/composables/useAgentMap'
@@ -27,14 +28,13 @@ import {
   AGENT_STATS_USD_MICROS, AGENT_STATS_USD_FRACTION_DIGITS, AGENT_STATS_PERCENT,
 } from '@/constants/agentRuns'
 import type { AgentWorkspaceSurface } from '@/constants/agentRuns'
-import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useAgentRunsStore } from '@/stores/agentRuns'
-import { TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useAgentBusStore } from '@/stores/agentBus'
+import { TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -45,8 +45,8 @@ import type { AgentRunAction } from '@/stores/agentRuns'
 
 const repository = useRepositoryStore()
 const agentRuns = useAgentRunsStore()
-const backgroundTasks = useBackgroundTasksStore()
 const agentBus = useAgentBusStore()
+const backgroundTasks = useBackgroundTasksStore()
 const localPullRequests = useLocalPullRequestsStore()
 const navigation = useRepositoryNavigation()
 const shell = useShellStore()
@@ -73,11 +73,11 @@ defineProps<{ busPrincipalId: BusPrincipalId | null }>()
 const selectedRunId = ref<AgentRunId | null>(shell.agentRunTarget)
 shell.agentRunTarget = null
 const surface = ref<AgentWorkspaceSurface>('workbench')
+const showFlowRun = ref(false)
 const detailTab = ref<'overview' | 'timeline' | 'events' | 'messages' | 'tools'>('overview')
 const runQuery = ref('')
 const taskModalOpen = ref(false)
 const ownershipOpen = ref(false)
-const flowDesignerOpen = ref(false)
 const worktreeOpenError = ref<string | null>(null)
 const mapFlows: AgentMapFlowExecution[] = []
 const history = ref<{ phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }>({ phase: 'loading', detail: null })
@@ -107,7 +107,6 @@ const partialHistory = computed(() => detail.value !== null
   && (detail.value.nextStepSequence !== null || detail.value.nextArtifactId !== null))
 const recordedLog = ref<{ phase: 'loading' | 'ready' | 'unavailable'; text: string }>({ phase: 'loading', text: '' })
 let logGeneration = 0
-const receipts = computed(() => agentBus.rows.filter(row => row.delivery !== null || row.receipts.length > 0))
 const completedSteps = computed(() => detail.value?.steps.filter(step => step.state === 'succeeded').length ?? 0)
 const failedSteps = computed(() => detail.value?.steps.filter(step => step.state === 'failed').length ?? 0)
 const artifactBytes = computed(() => detail.value?.artifacts.reduce((total, artifact) => total + artifact.sizeBytes, 0) ?? 0)
@@ -298,6 +297,7 @@ async function loadRecordedLog(value: AgentRunDetail | null): Promise<void> {
 
 function selectRun(runId: AgentRunId | null): void {
   if (selectedRunId.value === runId) return
+  showFlowRun.value = false
   logGeneration += 1
   recordedLog.value = { phase: 'loading', text: '' }
   selectedRunId.value = runId
@@ -305,6 +305,11 @@ function selectRun(runId: AgentRunId | null): void {
   history.value = { phase: 'loading', detail: null }
   worktreeOpenError.value = null
   if (runId !== null) void nextTick(() => { if (selectedRunId.value === runId && viewElement.value !== null) viewElement.value.scrollTop = 0 })
+}
+
+function selectFlowRun(runId: AgentRunId): void {
+  selectRun(runId)
+  showFlowRun.value = true
 }
 
 function loadMoreHistory(): void {
@@ -339,8 +344,8 @@ async function openSelectedWorktree(): Promise<void> {
 }
 
 function viewFlowExecution(): void {
+  showFlowRun.value = true
   surface.value = 'flows'
-  flowDesignerOpen.value = false
 }
 
 function returnFromWorkspace(): void {
@@ -542,7 +547,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
           type="button"
           :data-ui="`agent-workspace.tab.${tab}`"
           :aria-current="surface === tab ? 'page' : undefined"
-          @click="surface = tab"
+          @click="surface = tab; showFlowRun = tab === 'flows'"
         >
           {{ AGENT_WORKSPACE_COPY.surfaces[tab] }}
         </button>
@@ -1277,169 +1282,13 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             <GcEmptyState v-else icon="spinner" :line="AGENT_WORKSPACE_COPY.loading" />
           </GcCard>
         </div>
-        <GcIsland
-          v-if="surface === 'flows'"
-          class="agents-flows"
-          data-ui="agent-workspace.flows"
-        >
-          <div class="agents-panel-head">
-            <div>
-              <h3>
-                {{ AGENT_WORKBENCH_COPY.flowExecutions }}
-              </h3>
-              <p>
-                {{ AGENT_WORKBENCH_COPY.definitionsUnavailable }}
-              </p>
-            </div>
-            <nav class="agents-flow-tabs">
-              <button
-                type="button"
-                :aria-pressed="!flowDesignerOpen"
-                data-ui="agent-workspace.flow.execution"
-                @click="flowDesignerOpen = false"
-              >
-                {{ AGENT_WORKBENCH_COPY.execution }}
-              </button>
-              <button
-                type="button"
-                :aria-pressed="flowDesignerOpen"
-                data-ui="agent-workspace.flow.designer"
-                @click="flowDesignerOpen = true"
-              >
-                {{ AGENT_WORKBENCH_COPY.designer }}
-              </button>
-            </nav>
-          </div>
-          <div
-            class="agents-flows-body"
-          >
-            <aside class="agents-flow-list">
-              <h4>
-                {{ AGENT_WORKBENCH_COPY.runLedger }}
-              </h4>
-              <button
-                v-for="run in runList"
-                :key="run.runId"
-                type="button"
-                :class="{ selected: selectedRunId === run.runId }"
-                @click="selectRun(run.runId)"
-              >
-                {{ runTitle(run) }}
-                <small>
-                  {{ run.runId }}
-                </small>
-              </button>
-              <p v-if="runList.length === 0">
-                {{ agentRuns.phase === 'ready' ? AGENT_WORKBENCH_COPY.noRuns : AGENT_RUN_COPY.unavailable }}
-              </p>
-            </aside>
-            <div class="agents-flow-main">
-              <h4>
-                {{ flowDesignerOpen ? AGENT_WORKBENCH_COPY.designer : AGENT_WORKBENCH_COPY.recordedPath }}
-              </h4>
-              <GcButton
-                v-if="selectedRun"
-                size="row"
-                data-ui="agent-workspace.flows.open-workbench"
-                @click="openSelectedInWorkbench"
-              >
-                {{ AGENT_WORKBENCH_COPY.openWorkbench }}
-              </GcButton>
-              <GcEmptyState
-                v-if="flowDesignerOpen"
-                data-ui="agent-workspace.flows.definitions-unavailable"
-                icon="warning"
-                :line="AGENT_WORKBENCH_COPY.definitionsUnavailable"
-              />
-              <template v-else-if="detail">
-                <ol
-                  v-if="detail.steps.length > 0"
-                  class="agents-flow-steps"
-                  data-ui="agent-workspace.flows.steps"
-                >
-                  <li
-                    v-for="step in detail.steps"
-                    :key="step.sequence"
-                  >
-                    <span>
-                      {{ step.sequence }}
-                    </span>
-                    <div>
-                      <strong>
-                        {{ step.kind }}
-                      </strong>
-                      <small>
-                        {{ step.kind }} · {{ step.runState }} · {{ step.state }}
-                      </small>
-                    </div>
-                  </li>
-                </ol>
-                <p v-else>
-                  {{ AGENT_WORKSPACE_COPY.noFlow }}
-                </p>
-                <p v-if="detail.nextStepSequence !== null">
-                  {{ AGENT_WORKSPACE_COPY.moreRecords }}
-                </p>
-              </template>
-              <GcEmptyState
-                v-else-if="selectedRunUnavailable || history.phase === 'unavailable'"
-                icon="warning"
-                :line="selectedRunUnavailable ? AGENT_WORKSPACE_COPY.selectedRunUnavailable : AGENT_WORKSPACE_COPY.unavailable"
-              />
-              <GcEmptyState
-                v-else-if="history.phase === 'error'"
-                icon="warning"
-                :line="AGENT_WORKSPACE_COPY.failed"
-              />
-              <GcEmptyState
-                v-else-if="selectedRunId !== null"
-                icon="spinner"
-                :line="AGENT_WORKSPACE_COPY.loading"
-              />
-              <p v-else>{{ AGENT_WORKBENCH_COPY.selectRun }}</p>
-              <section
-                v-if="!flowDesignerOpen"
-                class="agents-receipts"
-              >
-                <h4>
-                  {{ AGENT_WORKSPACE_COPY.workspaceReceipts }}
-                </h4>
-                <p>
-                  {{ AGENT_WORKSPACE_COPY.workspaceReceiptsScope }}
-                </p>
-                <p v-if="agentBus.phase === 'loading'">
-                  {{ AGENT_WORKSPACE_COPY.receiptsLoading }}
-                </p>
-                <p v-else-if="agentBus.phase !== 'ready'">
-                  {{ AGENT_WORKSPACE_COPY.receiptsUnavailable }}
-                </p>
-                <p v-else-if="receipts.length === 0">
-                  {{ AGENT_WORKSPACE_COPY.noReceipts }}
-                </p>
-                <ul
-                  v-else
-                  data-ui="agent-workspace.flows.receipts"
-                >
-                  <li
-                    v-for="entry in receipts"
-                    :key="entry.message.id"
-                  >
-                    {{ entry.message.threadId }} · {{ entry.message.kind }}
-                    <span v-if="entry.delivery">
-                      · {{ entry.delivery.recipient }} · {{ AGENT_BUS_COPY.deliveryState[entry.delivery.state] }}
-                    </span>
-                    <span
-                      v-for="receipt in entry.receipts"
-                      :key="receipt.id"
-                    >
-                      · {{ receipt.recipient }} · {{ AGENT_BUS_COPY.deliveryState[receipt.state] }}
-                    </span>
-                  </li>
-                </ul>
-              </section>
-            </div>
-          </div>
-        </GcIsland>
+        <GcFlowsView v-if="surface === 'flows'" :runs="runList" :runs-phase="agentRuns.phase"
+          :run-id="selectedRunId" :run-detail="detail"
+          :run-history-phase="selectedRunUnavailable ? 'unavailable' : history.phase"
+          :run-selection-unavailable="selectedRunUnavailable" :show-run="showFlowRun"
+          :bus-principal-id="busPrincipalId" :workspace-receipts="agentBus.rows"
+          :workspace-receipts-phase="agentBus.phase"
+          @select-run="selectFlowRun" @open-workbench="openSelectedInWorkbench" />
       </div>
       <p
         v-if="authorMessage"
@@ -1518,9 +1367,9 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
 .agents-heading h2 { font-size: calc(var(--gc-size-16) + var(--gc-ui-font-offset)); font-weight: 650; }
 .agents-repository { max-width: var(--gc-size-260); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); padding: var(--gc-size-3) var(--gc-size-8); color: var(--gc-ac2); }
 .agents-context, .agents-counts, .agents-muted { color: var(--gc-tx3); }
-.agents-nav, .agents-detail-tabs, .agents-flow-tabs { display: flex; align-items: center; gap: var(--gc-size-4); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.agents-nav button, .agents-detail-tabs button, .agents-flow-tabs button { padding: var(--gc-size-8) var(--gc-size-12); color: var(--gc-tx2); border-bottom: var(--gc-size-2) solid transparent; white-space: nowrap; }
-.agents-nav button[aria-current="page"], .agents-detail-tabs button[aria-pressed="true"], .agents-flow-tabs button[aria-pressed="true"] { color: var(--gc-tx); border-bottom-color: var(--gc-ac); }
+.agents-nav, .agents-detail-tabs, .agents-console-tabs, .agents-flow-tabs { display: flex; align-items: center; gap: var(--gc-size-4); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
+.agents-nav button, .agents-detail-tabs button, .agents-console-tabs button, .agents-flow-tabs button { padding: var(--gc-size-8) var(--gc-size-12); color: var(--gc-tx2); border-bottom: var(--gc-size-2) solid transparent; white-space: nowrap; }
+.agents-nav button[aria-current="page"], .agents-detail-tabs button[aria-pressed="true"], .agents-console-tabs button[aria-pressed="true"], .agents-flow-tabs button[aria-pressed="true"] { color: var(--gc-tx); border-bottom-color: var(--gc-ac); }
 .agents-content { min-height: 0; flex: 1; }
 .agents-desk { display: flex; gap: var(--gc-island-gap); height: 100%; min-height: 0; }
 .agents-rail { display: flex; flex: 0 0 var(--gc-size-280); flex-direction: column; min-height: 0; overflow: hidden; }
@@ -1575,7 +1424,20 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
 .agents-panel-head h3 { font-size: calc(var(--gc-size-15) + var(--gc-ui-font-offset)); font-weight: 650; }
 .agents-panel-head p { color: var(--gc-tx3); }
 .agents-flows-body { display: flex; flex: 1; min-height: 0; }
-.agents-flow-list h4, .agents-flow-main h4, .agents-metric-card h4 { font-size: calc(var(--gc-size-13) + var(--gc-ui-font-offset)); font-weight: 650; margin-bottom: var(--gc-size-12); }
+.agents-map-tools { display: flex; align-items: center; gap: var(--gc-size-8); }
+.agents-map-tools button { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); padding: var(--gc-size-4) var(--gc-size-8); }
+.agents-map-layout, .agents-flows-body { display: flex; flex: 1; min-height: 0; }
+.agents-map-canvas { position: relative; flex: 1; min-width: 0; overflow: hidden; cursor: grab; background-image: radial-gradient(var(--gc-bd) var(--gc-size-1), transparent var(--gc-size-1)); background-size: var(--gc-size-16) var(--gc-size-16); }
+.agents-map-plane { position: absolute; inset: 0; transform-origin: top left; pointer-events: none; }
+.agents-map-wires { position: absolute; inset: 0; fill: none; stroke: var(--gc-bd); stroke-width: var(--gc-size-2); }
+.agents-map-node { position: absolute; display: grid; gap: var(--gc-size-4); width: var(--gc-size-260); padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); text-align: left; pointer-events: auto; }
+.agents-map-node small, .agents-map-node span { color: var(--gc-tx3); }
+.agents-map-node.repo { left: var(--gc-size-32); border-color: var(--gc-ac); }
+.agents-map-node.run.selected { border-color: var(--gc-ac); background: var(--gc-acbg); }
+.agents-map-inspector { width: var(--gc-size-260); padding: var(--gc-size-16); border-left: var(--gc-size-1) solid var(--gc-bd); overflow: auto; }
+.agents-map-inspector h4, .agents-flow-list h4, .agents-flow-main h4, .agents-metric-card h4 { font-size: calc(var(--gc-size-13) + var(--gc-ui-font-offset)); font-weight: 650; margin-bottom: var(--gc-size-12); }
+.agents-map-inspector h3 { margin: var(--gc-size-12) 0; }
+.agents-map-inspector p { overflow-wrap: anywhere; color: var(--gc-tx3); margin: var(--gc-size-8) 0; }
 .agents-page { height: 100%; overflow: auto; display: grid; align-content: start; gap: var(--gc-island-gap); }
 .agents-page > .agents-panel-head { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-island-radius); background: var(--gc-island-background); }
 .agents-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gc-island-gap); }
@@ -1589,18 +1451,6 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
 .agents-metric-values { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gc-size-12); }
 .agents-metric-values dt { color: var(--gc-tx3); }
 .agents-metric-values dd { font-weight: 650; }
-.agents-flow-list { width: var(--gc-size-260); padding: var(--gc-size-12); border-right: var(--gc-size-1) solid var(--gc-bd); overflow: auto; }
-.agents-flow-list button { display: grid; gap: var(--gc-size-4); width: 100%; text-align: left; padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); margin-bottom: var(--gc-size-6); }
-.agents-flow-list button.selected { border-color: var(--gc-ac); background: var(--gc-acbg); }
-.agents-flow-list small { color: var(--gc-tx3); }
-.agents-flow-main { flex: 1; min-width: 0; padding: var(--gc-size-16); overflow: auto; }
-.agents-flow-steps { display: flex; align-items: stretch; gap: var(--gc-size-12); overflow: auto; padding-bottom: var(--gc-size-12); }
-.agents-flow-steps li { position: relative; display: flex; align-items: center; gap: var(--gc-size-8); min-width: var(--gc-size-180); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); padding: var(--gc-size-12); }
-.agents-flow-steps li:not(:last-child)::after { position: absolute; content: ''; width: var(--gc-size-12); height: var(--gc-size-2); right: calc(-1 * var(--gc-size-13)); top: 50%; background: var(--gc-ac); }
-.agents-flow-steps li > span { display: grid; place-items: center; width: var(--gc-size-24); height: var(--gc-size-24); border-radius: 50%; background: var(--gc-acbg); color: var(--gc-ac2); }
-.agents-flow-steps small { display: block; color: var(--gc-tx3); }
-.agents-receipts { border-top: var(--gc-size-1) solid var(--gc-bd); padding-top: var(--gc-size-16); }
-.agents-receipts p, .agents-receipts li { margin: var(--gc-size-6) 0; color: var(--gc-tx2); }
 .agents-task-modal { display: grid; gap: var(--gc-size-12); min-width: var(--gc-size-392); }
 .agents-task-modal label { display: grid; gap: var(--gc-size-4); }
 .agents-task-modal textarea { min-height: var(--gc-size-140); }

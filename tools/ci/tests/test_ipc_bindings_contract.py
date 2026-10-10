@@ -11,6 +11,14 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
+FLOW_COMMANDS = (
+    "listFlows", "getFlow", "createFlow", "duplicateFlow", "archiveFlow",
+    "restoreFlow", "saveFlowDraft", "saveFlowVersion", "importFlowYaml",
+    "exportFlowYaml", "validateFlow", "parseFlowYaml", "renderFlowYaml",
+    "simulateFlow",
+)
+CREATE_STACK_COMMAND = "createStack"
+UPDATE_STACK_COMMAND = "updateStack"
 NEW_COMMANDS = (
     "revokePreviewAuthorization",
     "adoptStackCandidate",
@@ -153,9 +161,12 @@ tauri_specta::collect_commands![
             )
         )
         self.assertGreaterEqual(len(required), len(NEW_COMMANDS))
+        self.assertEqual(names[: len(FLOW_COMMANDS)], list(FLOW_COMMANDS))
         for name in required:
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
+        self.assertEqual(names.count(CREATE_STACK_COMMAND), 1)
+        self.assertEqual(names.index(CREATE_STACK_COMMAND) + 1, names.index(UPDATE_STACK_COMMAND))
         self.assertEqual(names, expected)
 
     def setUp(self):

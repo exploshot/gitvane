@@ -8,7 +8,7 @@ import { INSIGHTS_COPY } from '@/constants/repositoryInsights'
 import { BRANCH_HEALTH_COPY } from '@/constants/branchHealth'
 import type { DiffLineOrigin } from '@/types/generated/bindings'
 
-export type RefTone = 'head' | 'tracked' | 'untracked' | 'remote' | 'tag' | 'pending'
+export type RefTone = 'head' | 'tracked' | 'untracked' | 'remote' | 'tag' | 'pending' | 'trunk'
 
 export const REF_TONES = {
   head: 'border-ref-teal-edge bg-ref-teal text-teal',
@@ -17,6 +17,7 @@ export const REF_TONES = {
   remote: 'border-ref-accent-edge bg-ref-accent text-ac2',
   tag: 'border-ref-amber-edge bg-ref-amber text-amber',
   pending: 'border-ref-green-edge bg-ref-green text-green',
+  trunk: 'border-ref-green-edge bg-ref-green text-green',
 } as const satisfies Record<RefTone, string>
 
 export const REF_ICONS = {
@@ -26,6 +27,7 @@ export const REF_ICONS = {
   remote: 'remote',
   tag: 'tag',
   pending: 'plus',
+  trunk: 'branch',
 } as const satisfies Record<RefTone, IconName>
 
 export const GRAPH_COLUMNS = {

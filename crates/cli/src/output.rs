@@ -27,6 +27,10 @@ pub fn terminal_safe(output: &str) -> String {
     safe
 }
 
+pub fn terminal_safe_field(value: &str) -> String {
+    terminal_safe(value).replace('\n', "\\n")
+}
+
 pub fn write_output(mut writer: impl Write, output: impl AsRef<[u8]>) -> Result<(), Error> {
     write(&mut writer, output).map_err(|error| match error.kind() {
         io::ErrorKind::BrokenPipe => Error::CliOutputClosed,

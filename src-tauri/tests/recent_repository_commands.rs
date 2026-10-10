@@ -37,14 +37,25 @@ fn recent_repository_availability_survives_missing_and_unopenable_paths() {
 }
 
 #[test]
-fn malformed_recent_repository_endpoint_remains_an_error() {
-    let mut entries = [RecentRepositoryEntry {
-        path: "unsupported://repository".to_owned(),
-        opened_at: 0,
-        availability: None,
-    }];
-    let error =
-        ngg::recent_repository_commands::classify_recent_repository_availability(&mut entries)
-            .expect_err("unsupported endpoint must fail");
-    assert_eq!(error.code, ngg::error::IpcErrorCode::RepositoryUriInvalid);
+fn malformed_recent_repository_endpoint_does_not_hide_a_valid_entry() {
+    let directory = tempfile::tempdir().unwrap();
+    let valid = directory.path().join("valid");
+    git2::Repository::init(&valid).unwrap();
+    let mut entries = [
+        RecentRepositoryEntry {
+            path: "unsupported://repository".to_owned(),
+            opened_at: 0,
+            availability: None,
+        },
+        RecentRepositoryEntry {
+            path: valid.to_str().unwrap().to_owned(),
+            opened_at: 1,
+            availability: None,
+        },
+    ];
+    ngg::recent_repository_commands::classify_recent_repository_availability(&mut entries)
+        .expect("classify recent repositories");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].availability, Some(RecentRepositoryAvailability::InvalidRepository));
+    assert_eq!(entries[1].availability, Some(RecentRepositoryAvailability::Available));
 }

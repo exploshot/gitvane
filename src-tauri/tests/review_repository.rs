@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 
 use syn::{FnArg, Item, Type};
 
-const COMMAND_SIGNATURES: &str = include_str!("fixtures/ipc_command_signatures.txt");
 mod ipc_registration {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/ipc_registration.rs"));
 }
@@ -39,7 +38,10 @@ fn ipc_inventory_matches_registered_commands() {
     assert_eq!(validation.code, ngg::error::IpcErrorCode::Validation);
     let registrations = ipc_registration::registered_source_commands();
     assert!(registrations.len() >= MINIMUM_COMMAND_POPULATION);
-    assert_eq!(registrations.len(), COMMAND_SIGNATURES.lines().count());
+    assert_eq!(
+        registrations.len(),
+        include_str!("fixtures/ipc_command_signatures.txt").lines().count()
+    );
     let unique: BTreeSet<_> = registrations.iter().collect();
     assert_eq!(unique.len(), registrations.len());
     for command in [
@@ -57,6 +59,7 @@ fn ipc_inventory_matches_registered_commands() {
         "get_worktree_overlaps",
         "get_history_size",
         "read_stack_branch_summaries",
+        "create_stack",
         "get_repository_coupling",
         "update_stack",
         "adopt_stack_candidate",
@@ -89,6 +92,20 @@ fn ipc_inventory_matches_registered_commands() {
         "get_ci_insights",
         "list_local_agent_reviews",
         "settle_local_agent_suggestion",
+        "list_flows",
+        "get_flow",
+        "create_flow",
+        "duplicate_flow",
+        "archive_flow",
+        "restore_flow",
+        "save_flow_draft",
+        "save_flow_version",
+        "import_flow_yaml",
+        "export_flow_yaml",
+        "validate_flow",
+        "parse_flow_yaml",
+        "render_flow_yaml",
+        "simulate_flow",
         "get_graph_date_map",
         "get_graph_date_selection",
         "get_graph_heat_range",

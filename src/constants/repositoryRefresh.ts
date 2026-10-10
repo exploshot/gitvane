@@ -53,6 +53,11 @@ export const REMOTE_SESSION_ERROR_CODES: ReadonlySet<string> = new Set([
 ])
 
 export const REPOSITORY_UNAVAILABLE_ERROR_CODES: ReadonlySet<string> = new Set([
-  'repository_not_found', 'repository_path_unavailable', 'worktree_not_a_working_tree',
-  'remote_peer_closed', 'remote_session_unavailable', REPOSITORY_SESSION_ERROR_CODE,
+  'repository_not_found', 'repository_path_unavailable', 'worktree_not_a_working_tree', REPOSITORY_SESSION_ERROR_CODE,
+  'remote_peer_closed', 'remote_session_unavailable',
+  'transport_repository_not_found', 'repository_endpoint_unsupported',
 ])
+
+export function isRepositoryUnavailableCode(code: string): boolean {
+  return REPOSITORY_UNAVAILABLE_ERROR_CODES.has(code)
+}

@@ -118,6 +118,7 @@ const STORE_RELEASE_POLL: Duration = Duration::from_millis(5);
 const UNKNOWN_COMMIT_OID: &str = "1234567890abcdef1234567890abcdef12345678";
 const BRANCH_A: &str = "stack/a";
 const BRANCH_B: &str = "stack/b";
+const MISSING_INITIAL_BRANCH: &str = "stack/missing-initial";
 const ANCHOR_BRANCH_CONTENT: &str = "branch layer\n";
 const ANCHOR_DESCENDANT_CONTENT: &str = "descendant edit\n";
 const ANCHOR_TRUNK_CONTENT: &str = "trunk edit\n";
@@ -608,6 +609,7 @@ fn build_anchor_landing_stack(path: &Path, landing: AnchorLanding) -> (Stack, St
         id: StackId::new(ANCHOR_STACK_ID.to_string()),
         repository_identity: identity.to_str().unwrap().to_string(),
         trunk_branch: TRUNK_BRANCH.to_string(),
+        display_name: None,
         schema_version: shared_types::STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![stack_node(BRANCH_B, &descendant)],
@@ -670,6 +672,7 @@ fn build_join_stack(path: &Path) -> Stack {
         id: StackId::new(JOIN_STACK_ID.to_string()),
         repository_identity: identity_path.to_str().unwrap().to_string(),
         trunk_branch: TRUNK_BRANCH.to_string(),
+        display_name: None,
         schema_version: shared_types::STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![
@@ -922,6 +925,7 @@ async fn unscoped_repository_paths_are_rejected_before_any_git_or_store_access()
         id: shared_types::StackId::new("placeholder".to_string()),
         repository_identity: TEST_IDENTITY.to_string(),
         trunk_branch: TRUNK_BRANCH.to_string(),
+        display_name: None,
         schema_version: shared_types::STACK_SCHEMA_VERSION,
         provenance: shared_types::StackProvenance::Native {},
         nodes: Vec::new(),
@@ -1542,6 +1546,107 @@ async fn create_stack_persists_a_new_stack_and_rejects_recreation() {
         duplicate.refusal,
         Some(IpcRefusal::Stack { reason: IpcStackRefusal::StackAlreadyExists })
     ));
+    verify_named_stack_command_persists_selected_branches_and_rejects_duplicate_membership().await;
+    verify_named_stack_command_rejects_invalid_names_and_unavailable_repositories().await;
+}
+
+async fn verify_named_stack_command_persists_selected_branches_and_rejects_duplicate_membership() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+
+    let created = ngg::stack_commands::create_stack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        " Delivery ".to_string(),
+        TRUNK_BRANCH.to_string(),
+        BRANCH_A.to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(created.display_name.as_deref(), Some("Delivery"));
+    assert_eq!(created.trunk_branch, TRUNK_BRANCH);
+    assert_eq!(created.nodes.len(), 1);
+    assert_eq!(created.nodes[0].branch_name, BRANCH_A);
+    assert_eq!(created.edges.len(), 1);
+    assert_eq!(created.edges[0].parent_branch, TRUNK_BRANCH);
+
+    let reloaded = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path.clone())
+        .await
+        .unwrap();
+    assert_eq!(reloaded.len(), 1);
+    assert_eq!(reloaded[0], created);
+
+    let duplicate = ngg::stack_commands::create_stack_impl(
+        None,
+        store,
+        repo_path,
+        "Another".to_string(),
+        TRUNK_BRANCH.to_string(),
+        BRANCH_A.to_string(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(duplicate.code, IpcErrorCode::Stack);
+    assert!(matches!(
+        duplicate.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::BranchInTwoStacks })
+    ));
+}
+
+async fn verify_named_stack_command_rejects_invalid_names_and_unavailable_repositories() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+
+    let invalid = ngg::stack_commands::create_stack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        " \n ".to_string(),
+        TRUNK_BRANCH.to_string(),
+        BRANCH_A.to_string(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(invalid.code, IpcErrorCode::Validation);
+    let missing_branch = ngg::stack_commands::create_stack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        "Delivery".to_string(),
+        TRUNK_BRANCH.to_string(),
+        MISSING_INITIAL_BRANCH.to_string(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(missing_branch.code, IpcErrorCode::GitRefNotFound);
+    let listed = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path.clone())
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 0);
+
+    std::fs::remove_dir_all(path.join(GIT_DIRECTORY)).unwrap();
+    let unavailable = ngg::stack_commands::create_stack_impl(
+        None,
+        store,
+        repo_path,
+        "Delivery".to_string(),
+        TRUNK_BRANCH.to_string(),
+        BRANCH_A.to_string(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(unavailable.code, IpcErrorCode::RepositoryPathUnavailable);
 }
 
 #[tokio::test]
@@ -1590,6 +1695,56 @@ async fn update_stack_persists_changes_and_rejects_an_unknown_stack_id() {
     unknown.id = StackId::new("ngg-374-unknown-stack".to_string());
     let missing = stack_test_ops::update_stack_impl(store, repo_path, unknown).await.unwrap_err();
     assert!(matches!(missing.code, IpcErrorCode::NotFound));
+}
+
+#[tokio::test]
+async fn full_stack_update_preserves_a_concurrent_rename_in_the_ipc_response() {
+    const DISPLAY_NAME: &str = "Concurrent title";
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+
+    stack_test_ops::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+    let renamed = ngg::stack_commands::update_stack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        stack.clone(),
+        Some(DISPLAY_NAME.to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(renamed.display_name.as_deref(), Some(DISPLAY_NAME));
+
+    move_branch_forward(path, BRANCH_B);
+    let mut stale_update = stack;
+    let adopted_tip = git(path, &["rev-parse", BRANCH_B]);
+    let node = stale_update.nodes.iter_mut().find(|node| node.branch_name == BRANCH_B).unwrap();
+    node.tip_oid = adopted_tip.clone();
+    let updated =
+        ngg::stack_commands::update_stack_impl(None, store.clone(), repo_path, stale_update, None)
+            .await
+            .unwrap();
+    assert_eq!(updated.display_name.as_deref(), Some(DISPLAY_NAME));
+    assert_eq!(updated.nodes.len(), 2);
+    assert_eq!(
+        updated.nodes.iter().find(|node| node.branch_name == BRANCH_B).unwrap().tip_oid,
+        adopted_tip
+    );
+
+    let persisted = store
+        .load_stack(updated.id.as_str().to_string(), updated.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(persisted.display_name.as_deref(), Some(DISPLAY_NAME));
 }
 
 #[tokio::test]
@@ -2450,6 +2605,7 @@ async fn paused_restack_refuses_stack_edits_and_delete_then_aborts_every_branch(
             .unwrap()
             .to_string(),
         trunk_branch: TRUNK_BRANCH.to_string(),
+        display_name: None,
         schema_version: shared_types::STACK_SCHEMA_VERSION,
         provenance: shared_types::StackProvenance::Native {},
         nodes: [BRANCH_A, BRANCH_B]

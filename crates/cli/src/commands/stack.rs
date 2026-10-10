@@ -28,7 +28,9 @@ const DISCOVER_LOCAL_ABOUT: &str = "Discover stacks from local branches";
 const DISCOVER_PROVIDER_ABOUT: &str = "Discover stacks from provider branch links";
 const SHOW_ABOUT: &str = "Show a stack and its branches";
 const CREATE_ABOUT: &str = "Create a stack from a JSON payload";
+const CREATE_NAMED_ABOUT: &str = "Create a named stack from a trunk and initial local branch";
 const UPDATE_ABOUT: &str = "Update a stack from a JSON payload";
+const RENAME_ABOUT: &str = "Rename a stack without replacing its branches or bindings";
 const DELETE_ABOUT: &str = "Delete a stack";
 const RECONCILE_ABOUT: &str = "Reconcile a stack against its current branch tips";
 const SYNC_ABOUT: &str = "Adopt fast-forwarded tips of a stack's branches";
@@ -58,7 +60,10 @@ const EDGE_JSON_HELP: &str = "Stack edge as a JSON-encoded shared_types::StackEd
 const CHOICES_JSON_HELP: &str = "Membership choices as a JSON-encoded array";
 
 const CREATE_JSON_HELP: &str = "The stack as a JSON-encoded shared_types::Stack payload";
+const CREATE_NAME_HELP: &str = "Name of the new stack";
+const CREATE_INITIAL_BRANCH_HELP: &str = "First local branch in the stack";
 const UPDATE_JSON_HELP: &str = "Updated stack as a JSON-encoded shared_types::Stack payload";
+const RENAME_NAME_HELP: &str = "New stack name";
 const TRUNK_BRANCH_HELP: &str = "Trunk branch the discovered stacks are based on";
 const PROVIDER_LINKS_HELP: &str = "Provider branch base links as a JSON-encoded array";
 
@@ -69,6 +74,7 @@ const DISCOVER_PROVIDER_COMMAND: &str = "stack.discover-provider";
 const SHOW_COMMAND: &str = "stack.show";
 const CREATE_COMMAND: &str = "stack.create";
 const UPDATE_COMMAND: &str = "stack.update";
+const RENAME_COMMAND: &str = "stack.rename";
 const DELETE_COMMAND: &str = "stack.delete";
 const RECONCILE_COMMAND: &str = "stack.reconcile";
 const SYNC_COMMAND: &str = "stack.sync";
@@ -226,12 +232,28 @@ pub enum StackCommand {
         #[arg(long, value_name = "JSON", help = CREATE_JSON_HELP, value_parser = crate::parse_text)]
         payload: String,
     },
+    #[command(about = CREATE_NAMED_ABOUT)]
+    CreateNamed {
+        #[arg(long, help = CREATE_NAME_HELP, value_parser = crate::parse_text)]
+        name: String,
+        #[arg(long, help = TRUNK_BRANCH_HELP, value_parser = crate::parse_text)]
+        trunk_branch: String,
+        #[arg(long, help = CREATE_INITIAL_BRANCH_HELP, value_parser = crate::parse_text)]
+        initial_branch: String,
+    },
     #[command(about = UPDATE_ABOUT)]
     Update {
         #[arg(help = "Stack to update", value_parser = crate::parse_text)]
         stack_id: String,
         #[arg(long, value_name = "JSON", help = UPDATE_JSON_HELP, value_parser = crate::parse_text)]
         payload: String,
+    },
+    #[command(about = RENAME_ABOUT)]
+    Rename {
+        #[arg(help = "Stack to rename", value_parser = crate::parse_text)]
+        stack_id: String,
+        #[arg(long, help = RENAME_NAME_HELP, value_parser = crate::parse_text)]
+        name: String,
     },
     #[command(about = DELETE_ABOUT)]
     Delete {
@@ -466,12 +488,13 @@ enum StackResult {
         stacks: Vec<Stack>,
         rejected: Vec<DiscoveryRejection>,
     },
-    Show(Stack),
-    Create(Stack),
-    Update(Stack),
+    Show(Box<Stack>),
+    Create(Box<Stack>),
+    Update(Box<Stack>),
+    Rename(Box<Stack>),
     Delete(()),
     Reconcile(Vec<shared_types::StackReconciliation>),
-    Sync(Stack),
+    Sync(Box<Stack>),
     Preview(StackPreview),
     Restack(StackOperation),
     Continue(StackOperation),
@@ -479,19 +502,19 @@ enum StackResult {
     Abort(StackOperation),
     RestorePoints(Vec<StackRestorePoint>),
     SubmitPreview {
-        preview: StackSubmissionPreview,
+        preview: Box<StackSubmissionPreview>,
         confirmation_token: String,
     },
-    Submit(StackSubmissionReceipt),
+    Submit(Box<StackSubmissionReceipt>),
     SubmitRecover {
         operation: StackOperation,
         outcome: StackStepState,
     },
     BindProviderPreview {
-        preview: StackProviderBindPreview,
+        preview: Box<StackProviderBindPreview>,
         confirmation_token: String,
     },
-    BindProvider(Stack),
+    BindProvider(Box<Stack>),
     LandPreview {
         preview: StackLandPreview,
         confirmation_token: String,
@@ -551,7 +574,11 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
         }
         StackCommand::Show { stack_id } => show(local, stack_id).await,
         StackCommand::Create { payload } => create(local, payload).await,
+        StackCommand::CreateNamed { name, trunk_branch, initial_branch } => {
+            create_named(local, name, trunk_branch, initial_branch).await
+        }
         StackCommand::Update { stack_id, payload } => update(local, stack_id, payload).await,
+        StackCommand::Rename { stack_id, name } => rename(local, stack_id, name).await,
         StackCommand::Delete { stack_id } => delete(local, stack_id).await,
         StackCommand::Reconcile { stack_id } => reconcile(local, stack_id).await,
         StackCommand::Sync { stack_id } => sync(local, stack_id).await,
@@ -781,7 +808,7 @@ async fn show(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let store = open_store().await?;
     let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
     let text = views::stack::show(&stack);
-    let result = StackResult::Show(stack);
+    let result = StackResult::Show(Box::new(stack));
     Output::new(SHOW_COMMAND, &result, text)
 }
 
@@ -803,7 +830,32 @@ async fn create(local: &Local, payload: String) -> Result<Output, Failure> {
         })
         .await?;
     let text = views::stack::create(&created);
-    let result = StackResult::Create(created);
+    let result = StackResult::Create(Box::new(created));
+    Output::new(CREATE_COMMAND, &result, text)
+}
+
+async fn create_named(
+    local: &Local,
+    name: String,
+    trunk_branch: String,
+    initial_branch: String,
+) -> Result<Output, Failure> {
+    let store = open_store().await?;
+    let created = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
+            stack_commands::create_named_stack_impl(
+                &STACK_SERVICES,
+                store,
+                canonical,
+                name,
+                trunk_branch,
+                initial_branch,
+                &job_context,
+            )
+        })
+        .await?;
+    let text = views::stack::create(&created);
+    let result = StackResult::Create(Box::new(created));
     Output::new(CREATE_COMMAND, &result, text)
 }
 
@@ -828,8 +880,22 @@ async fn update(local: &Local, stack_id: String, payload: String) -> Result<Outp
         })
         .await?;
     let text = views::stack::show(&updated);
-    let result = StackResult::Update(updated);
+    let result = StackResult::Update(Box::new(updated));
     Output::new(UPDATE_COMMAND, &result, text)
+}
+
+async fn rename(local: &Local, stack_id: String, name: String) -> Result<Output, Failure> {
+    let identity = identity_path(local)?;
+    let store = open_store().await?;
+    let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
+    let updated = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, _job_context| {
+            stack_commands::rename_stack_impl(&STACK_SERVICES, store, stack, name, canonical)
+        })
+        .await?;
+    let text = views::stack::show(&updated);
+    let result = StackResult::Rename(Box::new(updated));
+    Output::new(RENAME_COMMAND, &result, text)
 }
 
 async fn delete(local: &Local, stack_id: String) -> Result<Output, Failure> {
@@ -906,7 +972,7 @@ async fn sync(local: &Local, stack_id: String) -> Result<Output, Failure> {
         })
         .await?;
     let text = views::stack::show(&updated);
-    let result = StackResult::Sync(updated);
+    let result = StackResult::Sync(Box::new(updated));
     Output::new(SYNC_COMMAND, &result, text)
 }
 
@@ -1171,7 +1237,7 @@ async fn submit_preview(
     let text = views::stack::submission_preview(&preview, &confirmation_token);
     Output::new(
         SUBMIT_PREVIEW_COMMAND,
-        &StackResult::SubmitPreview { preview, confirmation_token },
+        &StackResult::SubmitPreview { preview: Box::new(preview), confirmation_token },
         text,
     )
 }
@@ -1221,7 +1287,7 @@ async fn submit(
         }
     }
     let text = views::stack::submission_receipt(&receipt);
-    Output::new(SUBMIT_COMMAND, &StackResult::Submit(receipt), text)
+    Output::new(SUBMIT_COMMAND, &StackResult::Submit(Box::new(receipt)), text)
 }
 
 async fn submit_recover(
@@ -1358,7 +1424,7 @@ async fn bind_provider_preview(
     let text = views::stack::bind_provider_preview(&preview, &confirmation_token);
     Output::new(
         BIND_PROVIDER_PREVIEW_COMMAND,
-        &StackResult::BindProviderPreview { preview, confirmation_token },
+        &StackResult::BindProviderPreview { preview: Box::new(preview), confirmation_token },
         text,
     )
 }
@@ -1387,7 +1453,7 @@ async fn bind_provider(
         })
         .await?;
     let text = views::stack::bind_provider(&bound);
-    Output::new(BIND_PROVIDER_COMMAND, &StackResult::BindProvider(bound), text)
+    Output::new(BIND_PROVIDER_COMMAND, &StackResult::BindProvider(Box::new(bound)), text)
 }
 
 fn encode_land_confirmation(preview: &StackLandPreview) -> Result<String, Failure> {

@@ -83,6 +83,7 @@ fn old_binding_reads_as_same_repository_and_new_source_round_trips() {
     assert_eq!(reverted.to_string(), STACK_BINDING_SOURCE_REPOSITORY_VERSION);
     let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply fork source");
     assert_eq!(reapplied.to_string(), STACK_BINDING_SOURCE_REPOSITORY_VERSION);
+    connection.run_pending_migrations(MIGRATIONS).expect("apply later migrations");
     let after_reapply = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("reapplied stack read")
         .expect("reapplied stack exists");

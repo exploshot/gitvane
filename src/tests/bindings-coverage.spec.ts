@@ -113,6 +113,7 @@ function rustType(tokens: Token[]): string {
     if (tokens[0] === 'Channel' && args.length === 1) return `TAURI_CHANNEL<${args[0]}>`
     if (tokens[0] === 'Vec' && args.length === 1) return `Array<${args[0]}>`
     if (tokens[0] === 'Option' && args.length === 1) return `${args[0]}|null`
+    if (tokens[0] === 'BTreeMap' && args.length === 2) return `Record<${args.join(',')}>`
     if (tokens[0] === 'Result' && args.length === 2) return `Result<${args.join(',')}>`
   }
   throw new Error(`Unsupported Rust type: ${JSON.stringify(tokens)}`)
@@ -163,6 +164,9 @@ function typescriptType(node: ts.TypeNode): string {
   if (ts.isArrayTypeNode(node)) return `Array<${typescriptType(node.elementType)}>`
   if (ts.isParenthesizedTypeNode(node)) return typescriptType(node.type)
   if (ts.isUnionTypeNode(node)) return node.types.map(typescriptType).join('|')
+  if (ts.isMappedTypeNode(node)) {
+    return `Record<${typescriptType(required(node.typeParameter.constraint, 'mapped key'))},${typescriptType(required(node.type, 'mapped value'))}>`
+  }
   if (ts.isTypeReferenceNode(node)) {
     const argumentsList = node.typeArguments?.map(typescriptType)
     return node.typeName.getText() + (argumentsList ? `<${argumentsList.join(',')}>` : '')
@@ -272,6 +276,7 @@ describe('NGG-32 generated IPC coverage', () => {
     expect(rustType(rustTokens('Channel<workers::RemoteWorkerOutputEvent>'))).toBe('TAURI_CHANNEL<RemoteWorkerOutputEvent>')
     expect(rustType(rustTokens('Result<workers::RemoteWorkerSubscription, IpcError>'))).toBe('Result<RemoteWorkerSubscription,IpcError>')
     expect(rustType(rustTokens('Option<implementation::ScheduledCorpusSnapshot>'))).toBe('ScheduledCorpusSnapshot|null')
+    expect(rustType(rustTokens('BTreeMap<String, String>'))).toBe('Record<string,string>')
     expect(() => rustType(rustTokens('workers::UnknownAuthority'))).toThrow('Unsupported Rust type')
   })
 

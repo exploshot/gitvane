@@ -216,6 +216,82 @@ fn stacked_fixture() -> StackedFixture {
     stacked_fixture_with_node_edit("feature.txt", "feature\n")
 }
 
+fn verify_create_named_stack_matches_gui_creation_and_rejects_duplicate_branches() {
+    let fixture = common::repository();
+    let data_dir = tempfile::tempdir().unwrap();
+    let trunk = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("feature", &parent, false).unwrap();
+    commit_on_branch(&fixture, "feature", fixture.head, "feature work");
+
+    let arguments = [
+        "stack",
+        "create-named",
+        "--name",
+        "Delivery",
+        "--trunk-branch",
+        &trunk,
+        "--initial-branch",
+        "feature",
+    ];
+    let (exit, created) = json_data(data_dir.path(), &fixture.path, &arguments);
+    assert_eq!(exit, 0, "{created}");
+    assert_success(&created, "stack.create", "create");
+    assert_eq!(created["result"]["data"]["displayName"], "Delivery");
+    assert_eq!(created["result"]["data"]["nodes"].as_array().unwrap().len(), 1);
+
+    let (list_exit, listed) = json_data(data_dir.path(), &fixture.path, &["stack", "list"]);
+    assert_eq!(list_exit, 0, "{listed}");
+    assert_eq!(listed["result"]["data"].as_array().unwrap().len(), 1);
+
+    let (duplicate_exit, duplicate) = json_data(data_dir.path(), &fixture.path, &arguments);
+    assert_ne!(duplicate_exit, 0);
+    assert_failure(&duplicate, "stack", "refused");
+}
+
+fn verify_create_named_stack_rejects_invalid_name_without_persisting() {
+    let fixture = common::repository();
+    let data_dir = tempfile::tempdir().unwrap();
+    let trunk = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("feature", &parent, false).unwrap();
+    let (exit, rejected) = json_data(
+        data_dir.path(),
+        &fixture.path,
+        &[
+            "stack",
+            "create-named",
+            "--name",
+            "  ",
+            "--trunk-branch",
+            &trunk,
+            "--initial-branch",
+            "feature",
+        ],
+    );
+    assert_ne!(exit, 0);
+    assert_failure(&rejected, "validation", "invalid_input");
+    let (not_ahead_exit, not_ahead) = json_data(
+        data_dir.path(),
+        &fixture.path,
+        &[
+            "stack",
+            "create-named",
+            "--name",
+            "Delivery",
+            "--trunk-branch",
+            &trunk,
+            "--initial-branch",
+            "feature",
+        ],
+    );
+    assert_ne!(not_ahead_exit, 0);
+    assert_failure(&not_ahead, "validation", "invalid_input");
+    let (list_exit, listed) = json_data(data_dir.path(), &fixture.path, &["stack", "list"]);
+    assert_eq!(list_exit, 0, "{listed}");
+    assert_eq!(listed["result"]["data"].as_array().unwrap().len(), 0);
+}
+
 #[test]
 fn a_data_directory_without_a_database_is_initialized_for_stack_list() {
     let fixture = common::repository();
@@ -345,6 +421,8 @@ fn create_then_list_returns_exactly_one_stack() {
     assert_eq!(stacks.len(), 1, "expected exactly 1 stack after create, found {}", stacks.len());
     assert_eq!(stacks[0]["id"], stacked.stack_id);
     assert_eq!(stacks[0]["trunkBranch"], stacked.trunk_branch);
+    verify_create_named_stack_matches_gui_creation_and_rejects_duplicate_branches();
+    verify_create_named_stack_rejects_invalid_name_without_persisting();
 }
 
 #[test]
@@ -358,6 +436,68 @@ fn update_persists_the_stack_payload() {
     assert_eq!(exit, 0, "{reply}");
     assert_success(&reply, "stack.update", "update");
     assert_eq!(reply["result"]["data"]["id"], stacked.stack_id);
+}
+
+#[test]
+fn stack_update_preserves_a_concurrently_renamed_title_in_cli_views() {
+    const DISPLAY_NAME: &str = "Phase 4 delivery";
+    const STALE_DISPLAY_NAME: &str = "Stale title";
+
+    let stacked = stacked_fixture();
+    let (exit, renamed) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "rename", stacked.stack_id.as_str(), "--name", DISPLAY_NAME],
+    );
+    assert_eq!(exit, 0, "{renamed}");
+    assert_success(&renamed, "stack.rename", "rename");
+    let mut payload: Value = serde_json::from_str(&stacked.payload).expect("stack payload");
+    payload["displayName"] = Value::String(STALE_DISPLAY_NAME.to_string());
+    let payload = serde_json::to_string(&payload).expect("named stack payload");
+    let (exit, reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "update", stacked.stack_id.as_str(), "--payload", payload.as_str()],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "stack.update", "update");
+    assert_eq!(reply["result"]["data"]["displayName"], DISPLAY_NAME);
+
+    let (exit, reply) =
+        json_data(stacked.data_dir.path(), &stacked.fixture.path, &["stack", "list"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "stack.list", "list");
+    let rows = reply["result"]["data"].as_array().expect("stack rows");
+    assert!(!rows.is_empty());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["displayName"], DISPLAY_NAME);
+    let stack: Stack = serde_json::from_value(rows[0].clone()).expect("named stack decoded");
+    assert!(gitvane_cli::views::stack::list(std::slice::from_ref(&stack)).contains(DISPLAY_NAME));
+    assert!(gitvane_cli::views::stack::show(&stack).contains(DISPLAY_NAME));
+}
+
+#[test]
+fn stack_rename_uses_the_title_only_path_and_keeps_cli_view_parity() {
+    const DISPLAY_NAME: &str = "Renamed delivery";
+
+    let stacked = stacked_fixture();
+    let (exit, reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "rename", stacked.stack_id.as_str(), "--name", DISPLAY_NAME],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "stack.rename", "rename");
+    assert_eq!(reply["result"]["data"]["displayName"], DISPLAY_NAME);
+
+    let (exit, listed) =
+        json_data(stacked.data_dir.path(), &stacked.fixture.path, &["stack", "list"]);
+    assert_eq!(exit, 0, "{listed}");
+    assert_success(&listed, "stack.list", "list");
+    let rows = listed["result"]["data"].as_array().expect("stack rows");
+    assert!(!rows.is_empty());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["displayName"], DISPLAY_NAME);
 }
 
 #[test]
@@ -923,6 +1063,29 @@ fn clap_parses_every_stack_subcommand_shape() {
         Command::Stack { command: StackCommand::Create { payload: "{}".to_owned() } }
     );
 
+    let cli = gitvane_cli::Cli::try_parse_from([
+        "gv",
+        "stack",
+        "create-named",
+        "--name",
+        "Delivery",
+        "--trunk-branch",
+        "main",
+        "--initial-branch",
+        "feature",
+    ])
+    .unwrap();
+    assert_eq!(
+        cli.command,
+        Command::Stack {
+            command: StackCommand::CreateNamed {
+                name: "Delivery".to_owned(),
+                trunk_branch: "main".to_owned(),
+                initial_branch: "feature".to_owned(),
+            }
+        }
+    );
+
     let cli = gitvane_cli::Cli::try_parse_from(["gv", "stack", "delete", "s1"]).unwrap();
     assert_eq!(
         cli.command,
@@ -1342,7 +1505,7 @@ fn land_commands_use_main_and_linked_working_directories() {
 fn human_readable_output_matches_the_table_view() {
     let stacked = stacked_fixture();
     let text = human_data(stacked.data_dir.path(), &stacked.fixture.path, &["stack", "list"]);
-    assert!(text.starts_with("Stacks\nID"), "{text}");
+    assert!(text.starts_with("Stacks\nNAME"), "{text}");
     assert!(text.contains(&stacked.stack_id));
 
     let text = human_data(
@@ -1362,9 +1525,19 @@ fn every_stack_mutation_is_refused_as_busy_under_a_held_lease() {
     let node = stacked.node_branch.as_str();
     let mutations: Vec<Vec<&str>> = vec![
         vec!["create", "--payload", stacked.payload.as_str()],
+        vec![
+            "create-named",
+            "--name",
+            "Other",
+            "--trunk-branch",
+            stacked.trunk_branch.as_str(),
+            "--initial-branch",
+            node,
+        ],
         vec!["update", stack_id, "--payload", stacked.payload.as_str()],
         vec!["delete", stack_id],
         vec!["adopt", UNKNOWN_OPERATION],
+        vec!["rename", stack_id, "--name", "Renamed"],
         vec!["sync", stack_id],
         vec!["restack", stack_id],
         vec!["continue", UNKNOWN_OPERATION, node],

@@ -17,6 +17,7 @@ import { pluralize, pluralNoun } from '@/utils/pluralize'
 export type StackTone = StatusTone
 
 export const STACK_LIST_LABEL = 'Stacks'
+export const STACK_INITIAL_NODE_COUNT = 1
 export const STACK_NODE_INDENT_PX = 16
 export const STACK_OID_PATTERN = /^[0-9a-f]{40}$/
 export const STACK_SUBMISSION_RECOVERY_TOAST_PREFIX = 'stack-submission-recovery:'
@@ -416,12 +417,11 @@ export const STACK_COPY = {
   undoRestored: (count: number) => `${pluralize(count, 'branch', 'branches')} moved back to the pre-restack commit.`,
   undoRestoredNone: 'Every branch was already at its pre-restack commit.',
   restorePointsHeading: 'Restore points',
+  restorePointOperation: 'Before restack',
   restorePointsEmpty: 'No restore points yet.',
   restorePointsLoading: 'Loading restore points…',
   restorePointsLoadFailed: 'Restore points could not be loaded.',
-  restorePointWritten: (timestamp: string) => `Saved ${timestamp}`,
   restorePointUnknownStack: 'Unknown stack',
-  restorePointTitle: (branches: string, count: number) => `Before restack of ${branches} (${pluralize(count, 'branch', 'branches')})`,
   skippedBranch: 'Skipped / behind parent',
   retrySkipped: 'Preview restack to retry skipped branches',
   completedWithSkipped: (branches: string, descendants: number) => `Restack completed with skipped branches: ${branches}${descendants > 0 ? ` and ${pluralize(descendants, 'descendant')}` : ''}. They still need a restack.`,

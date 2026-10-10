@@ -25,7 +25,8 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000106";
+const LATEST_VERSION: &str = "00000000000108";
+const USAGE_NULLABLE_VERSION: &str = "00000000000106";
 const USAGE_VERSION: &str = "00000000000105";
 const USAGE_PREVIOUS_VERSION: &str = "00000000000104";
 const USAGE_TABLE: &str = "agent_run_usage";
@@ -88,7 +89,7 @@ fn agent_run_usage_nullable_migration_preserves_rows_and_rolls_back_partial_usag
         .execute(&mut connection)
         .expect("existing usage");
     let applied = connection.run_next_migration(MIGRATIONS).expect("nullable usage migration");
-    assert_eq!(applied.to_string(), LATEST_VERSION);
+    assert_eq!(applied.to_string(), USAGE_NULLABLE_VERSION);
     let retained: i64 =
         diesel::sql_query("SELECT input_tokens AS count FROM agent_run_usage WHERE run_id = ?")
             .bind::<Text, _>(first.run.run_id.to_hex())
@@ -109,7 +110,7 @@ fn agent_run_usage_nullable_migration_preserves_rows_and_rolls_back_partial_usag
         .count;
     assert_eq!(missing, 1);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("rollback nullable usage");
-    assert_eq!(reverted.to_string(), LATEST_VERSION);
+    assert_eq!(reverted.to_string(), USAGE_NULLABLE_VERSION);
     let rolled_back =
         diesel::sql_query("SELECT input_tokens AS count FROM agent_run_usage WHERE run_id = ?")
             .bind::<Text, _>(second.run.run_id.to_hex())
@@ -237,7 +238,8 @@ const SESSION_WAKE_RUN_ID: &str = "0123456789abcdef0123456789abcdef";
 const ORIGIN_DISPLAY_NAME: &str = "Ada Reviewer";
 const ORIGIN_PROVIDER: &str = "OpenAI";
 const ORIGIN_TICKET_REF: &str = "NGG-1729";
-const ORIGIN_PREVIOUS_VERSION: &str = "00000000000101";
+const ORIGIN_PREVIOUS_VERSION: &str = "00000000000100";
+const ORIGIN_VERSION: &str = "00000000000101";
 const SESSION_WAKE_DELIVERY_ID: &str = "session-wake-delivery";
 const WAITING_STEP_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
 const ARTIFACT_OWNER_RUN_SEED: u8 = 33;
@@ -1771,7 +1773,7 @@ fn run_origin_migration_keeps_existing_runs_unattributed() {
     AgentRunRepository::insert(&mut connection, &record).expect("insert historical run");
     revert_after(&mut connection, ORIGIN_PREVIOUS_VERSION);
     let applied = connection.run_next_migration(MIGRATIONS).expect("apply origin migration");
-    assert_eq!(applied.to_string(), LATEST_VERSION);
+    assert_eq!(applied.to_string(), ORIGIN_VERSION);
     let read =
         AgentRunRepository::get(&mut connection, record.run.run_id).expect("read migrated run");
     assert_eq!(read.run.display_name, None);

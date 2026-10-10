@@ -89,6 +89,7 @@ async fn source_persistence_refuses_a_stack_changed_after_its_read() {
         id: STACK_ID.to_string(),
         repository_identity: REPOSITORY_IDENTITY.to_string(),
         trunk_branch: TRUNK.to_string(),
+        display_name: None,
         schema_version: i32::try_from(STACK_SCHEMA_VERSION).expect("schema version"),
         provenance: StackProvenanceRecord::Native,
         nodes: vec![StackNodeRecord {
@@ -290,6 +291,7 @@ async fn shared_stack_submission_pushes_and_journals_without_tauri() {
         id: StackId::new(SUBMISSION_STACK_ID.to_string()),
         repository_identity: identity.clone(),
         trunk_branch: SUBMISSION_TRUNK.to_string(),
+        display_name: None,
         schema_version: shared_types::STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![StackNode {
@@ -459,6 +461,7 @@ fn bound_stack_submission_selects_only_the_push_remote_on_the_provider_port() {
         id: StackId::new(STACK_ID.to_string()),
         repository_identity: directory.path().to_str().expect("repository path").to_string(),
         trunk_branch: SUBMISSION_TRUNK.to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![StackNode {

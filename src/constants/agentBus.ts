@@ -7,7 +7,7 @@ export const AGENT_BUS_MAILBOX_POLL_MS = 1_000
 export const AGENT_BUS_UNAVAILABLE_CODES = new Set([
   'agent_bus_storage_unavailable', 'agent_bus_unknown_principal',
   'agent_run_not_found', 'agent_run_session_unavailable', 'agent_run_worktree_changed',
-  'repo', 'repository_not_found', 'repository_path_unavailable', 'repository_not_in_session', 'ipc',
+  'repo', 'ipc',
 ])
 
 export const AGENT_BUS_COPY = {

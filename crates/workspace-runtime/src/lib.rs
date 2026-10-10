@@ -19,6 +19,7 @@ pub mod credential_settlement;
 pub mod data_dir;
 pub mod file_hotspots;
 pub mod file_inspection;
+pub mod flows;
 pub mod graph_cache;
 pub mod graph_layout;
 pub mod jobs;

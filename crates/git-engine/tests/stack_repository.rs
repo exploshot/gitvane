@@ -222,6 +222,28 @@ fn automatic_local_discovery_orders_three_branches_and_excludes_a_sibling() {
 }
 
 #[test]
+fn automatic_local_discovery_detects_plain_chain_without_reflogs() {
+    let fixture = BareRemoteFixture::new("stack-automatic-no-reflogs");
+    let repo = &fixture.local;
+    let trunk = main_tip(repo);
+    let commits = linear(repo);
+    branch_commit(repo, SOLO_BRANCH, &[trunk]);
+    for branch in [BRANCH_A, BRANCH_B, BRANCH_C, SOLO_BRANCH] {
+        let log_path = repo.path().join("logs").join(REF_PREFIX).join(branch);
+        assert!(log_path.is_file());
+        std::fs::remove_file(log_path).unwrap();
+    }
+
+    let validated =
+        only_stack(open(&fixture).discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap());
+    assert_eq!(node_names(&validated), LINEAR_BRANCHES.to_vec());
+    assert_eq!(edge_of(&validated, BRANCH_A, MAIN_BRANCH).fork_oid, trunk.to_string());
+    assert_eq!(edge_of(&validated, BRANCH_B, BRANCH_A).fork_oid, commits.a.to_string());
+    assert_eq!(edge_of(&validated, BRANCH_C, BRANCH_B).fork_oid, commits.b.to_string());
+    assert!(!validated.stack().nodes.iter().any(|node| node.branch_name == SOLO_BRANCH));
+}
+
+#[test]
 fn automatic_local_discovery_finds_init_develop_without_config_or_origin_head() {
     const DEVELOP: &str = "develop";
     let directory = tempfile::tempdir().unwrap();

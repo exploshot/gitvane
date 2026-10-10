@@ -186,7 +186,7 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     let error_variants = enum_variants(source, "Error");
     assert!(!error_variants.is_empty());
     let split_variants =
-        [CAUSE_SPLIT_ERROR_VARIANT, "AgentRun", "AgentTooling", "AgentBus", "AgentHistory"];
+        [CAUSE_SPLIT_ERROR_VARIANT, "AgentRun", "AgentTooling", "AgentBus", "AgentHistory", "Flow"];
     for variant in split_variants {
         assert_eq!(error_variants.iter().filter(|candidate| *candidate == variant).count(), 1);
     }
@@ -216,6 +216,10 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     let agent_history_reason_count =
         enum_variants(agent_history_source, "AgentHistoryRejection").len();
     assert_eq!(agent_history_reason_count, 5);
+    let flow_reason_count =
+        enum_variants(include_str!("../../crates/shared-errors/src/flow.rs"), "FlowRejection")
+            .len();
+    assert!(flow_reason_count > 1);
     assert_eq!(
         ERROR_CODES.len(),
         error_variant_count
@@ -228,6 +232,7 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
             + agent_tooling_reason_count
             + agent_bus_reason_count
             + agent_history_reason_count
+            + flow_reason_count
             + REMOTE_CONNECT_FAILURE_CODE_COUNT
             + REMOTE_PROTOCOL_FAILURE_CODE_COUNT
     );

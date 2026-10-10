@@ -5,6 +5,12 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
+  'flow_version', 'flow_identity', 'flow_limits', 'flow_size', 'flow_node_id',
+  'flow_node_shape', 'flow_settings', 'flow_trigger', 'flow_worker',
+  'flow_unknown_node', 'flow_unknown_outcome', 'flow_duplicate_outcome',
+  'flow_unwired_outcome', 'flow_unreachable', 'flow_unbounded_cycle',
+  'flow_yaml', 'flow_simulation_choice', 'flow_simulation_limit',
+  'flow_not_found', 'flow_version_not_found', 'flow_duplicate_id',
   'agent_bus_unknown_principal', 'agent_bus_unknown_thread', 'agent_bus_grant_denied',
   'agent_bus_mailbox_refused', 'agent_bus_mailbox_held', 'agent_bus_queue_full',
   'agent_bus_subscription_capacity',

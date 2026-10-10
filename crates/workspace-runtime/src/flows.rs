@@ -191,9 +191,6 @@ pub fn validate(definition: &FlowDefinition) -> Result<()> {
             pending.extend(targets);
         }
     }
-    if reached.len() != nodes.len() {
-        return Err(rejected(FlowRejection::Unreachable));
-    }
     let cycle_adjacency: HashMap<_, _> = definition
         .edges
         .iter()
@@ -211,6 +208,9 @@ pub fn validate(definition: &FlowDefinition) -> Result<()> {
     let mut visited = HashSet::new();
     for id in nodes.keys() {
         visit_cycle(id, &cycle_adjacency, &mut visiting, &mut visited)?;
+    }
+    if reached.len() != nodes.len() {
+        return Err(rejected(FlowRejection::Unreachable));
     }
     Ok(())
 }

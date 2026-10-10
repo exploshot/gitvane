@@ -7,6 +7,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { isStackScopeExclusion, skippedStackBranches } from '@/composables/useStackPlan'
 import { useStacksStore } from '@/stores/stacks'
+import { useRepositoryStore } from '@/stores/repository'
 import { diamondStackFixture, providerBinding, stackNodePreview, stackOperationFixture, stackPreviewFixture } from '@/tests/support/stackFixtures'
 import type { StackSubmissionPreview } from '@/types/generated/bindings'
 
@@ -227,6 +228,7 @@ describe('subtree stack actions', () => {
       vi.spyOn(store, action).mockResolvedValue(undefined)
     }
     store.repoState(repoPath).loadState = 'ready'
+    useRepositoryStore().$patch({ repoPath, loadState: 'ready' })
     const wrapper = mount(GcStackPanel, { props: { repoPath } })
     mocks.previewStackSubmission.mockResolvedValue({ status: 'error', error: {
       code: 'stack', message: 'private backend detail', refusal: { kind: 'stack', reason: 'stackSubmissionBaseUnavailable' },

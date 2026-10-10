@@ -466,7 +466,7 @@ describe('GcStackPanel', () => {
     }
     expect(islands.some((island) => island.attributes('data-stack-timeline') !== undefined)).toBe(true)
     expect(islands.some((island) => island.attributes('data-stack-restore-points') !== undefined)).toBe(true)
-    const modes = wrapper.get('.sp-title').findComponent(GcSettingsSegmented).props('options')
+    const modes = wrapper.findComponent(GcSettingsSegmented).props('options')
     const chips = wrapper.get('[data-stack-summary]').findAllComponents(GcStatusPill)
     const buttons = wrapper.findAllComponents(GcButton)
     expect(modes.length).toBeGreaterThan(0)
@@ -485,7 +485,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('.sp-lanes').findAll('[role="columnheader"]').length).toBeGreaterThan(0)
     expect(wrapper.get('.sp-lanes [role="columnheader"]:first-child').text()).not.toBe('#')
     expect(wrapper.find('.sp-lanes .stack-lane-graph__legend').exists()).toBe(false)
-    const segments = wrapper.get('.sp-title').findComponent(GcSettingsSegmented).findAll('button')
+    const segments = wrapper.findComponent(GcSettingsSegmented).findAll('button')
     expect(segments.length).toBeGreaterThan(0)
     await segments[0]!.trigger('click')
     expect(segments[0]!.attributes('aria-pressed')).toBe('true')
@@ -525,8 +525,8 @@ describe('GcStackPanel', () => {
     expect(cards[0]!.text()).toContain(STACK_COPY.nodeCount(stack.nodes.length))
     expect(cards[0]!.find('.sp-health-dot').attributes('aria-label')).toBe(STACK_VIEW_COPY.needsAttention)
     expect(wrapper.get('.sp-list-footer').text()).toBe(STACK_VIEW_COPY.stackListFooter)
-    expect(wrapper.get('.sp-title h2').text()).toBe('Phase 4 delivery')
-    expect(wrapper.get('.sp-title h2').text()).not.toContain(',')
+    expect(wrapper.get('.sp-title-name h2').text()).toBe('Phase 4 delivery')
+    expect(wrapper.get('.sp-title-name h2').text()).not.toContain(',')
     expect(wrapper.get('.sp-subtitle').text()).toBe(STACK_VIEW_COPY.builtOn('main', stack.nodes.length, TRUNK_SHA.slice(0, STACK_SHORT_OID_LENGTH)))
     expect(wrapper.get('.sp-title').text()).toContain(STACK_VIEW_COPY.stackOverview)
     expect(wrapper.get('.sp-mode-row').text()).toContain(STACK_ROW_COPY.summary)
@@ -633,7 +633,7 @@ describe('GcStackPanel', () => {
     const { wrapper, toasts } = panel(liveTips([saved]))
     await flushPromises()
 
-    expect(wrapper.get('.sp-title h2').text()).toBe(STACK_VIEW_COPY.unnamedStack)
+    expect(wrapper.get('.sp-title-name h2').text()).toBe(STACK_VIEW_COPY.unnamedStack)
     await wrapper.get('[data-stack-rename]').trigger('click')
     await wrapper.get('[data-stack-name-input]').setValue('   ')
     await wrapper.get('[data-stack-rename-save]').trigger('click')
@@ -644,7 +644,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(mockCommands.updateStack).toHaveBeenCalledWith(repoPath, expect.objectContaining({ displayName: null }), 'Phase 4 delivery')
-    expect(wrapper.get('.sp-title h2').text()).toBe('Phase 4 delivery')
+    expect(wrapper.get('.sp-title-name h2').text()).toBe('Phase 4 delivery')
     expect(wrapper.get('.sp-stack-card strong').text()).toBe('Phase 4 delivery')
     expect(wrapper.find('[data-stack-name-error]').exists()).toBe(false)
 
@@ -654,7 +654,7 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-rename-save]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-stack-name-error]').text()).toBe(STACK_VIEW_COPY.renameFailed)
-    expect(wrapper.get('.sp-title h2').text()).toBe('Phase 4 delivery')
+    expect(wrapper.get('.sp-title-name h2').text()).toBe('Phase 4 delivery')
     expect(mockCommands.updateStack.mock.calls.length).toBeGreaterThan(0)
     expect(toasts.items).toHaveLength(0)
   })
@@ -679,7 +679,7 @@ describe('GcStackPanel', () => {
 
     expect(mockCommands.updateStack).toHaveBeenCalledWith(repoPath, expect.objectContaining({ displayName: null }), 'Concurrent edit')
     expect(saved.nodes[0]?.tipOid).toBe(NODE_B_SHA)
-    expect(wrapper.get('.sp-title h2').text()).toBe('Concurrent edit')
+    expect(wrapper.get('.sp-title-name h2').text()).toBe('Concurrent edit')
   })
 
   it('NGG-1721 replaces a trunk-only graph with create and import guidance', async () => {
@@ -877,7 +877,7 @@ describe('GcStackPanel', () => {
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
-    expect(wrapper.get('.sp-title h2').text()).toBe(STACK_VIEW_COPY.unnamedStack)
+    expect(wrapper.get('.sp-title-name h2').text()).toBe(STACK_VIEW_COPY.unnamedStack)
     store.stateFor(repoPath).loadState = 'error'
     store.stateFor(repoPath).loadError = { code: 'git', message: 'repository unavailable' }
     await flushPromises()
@@ -983,7 +983,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
     expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
-    expect(wrapper.get('.sp-title h2').text()).toBe(STACK_VIEW_COPY.unnamedStack)
+    expect(wrapper.get('.sp-title-name h2').text()).toBe(STACK_VIEW_COPY.unnamedStack)
   })
 
   it('NGG-1721 hides cached stack facts when the repository disappears during reconciliation', async () => {
@@ -1012,7 +1012,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
     expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
-    expect(wrapper.get('.sp-title h2').text()).toBe(STACK_VIEW_COPY.unnamedStack)
+    expect(wrapper.get('.sp-title-name h2').text()).toBe(STACK_VIEW_COPY.unnamedStack)
   })
 
   it('NGG-1721 routes a missing repository from branch summaries to the shared unavailable state', async () => {
@@ -1296,7 +1296,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(store.stateFor(repoPath).selectedStackId).toBe(second.id)
-    expect(wrapper.get('.sp-title h2').text()).toBe(second.displayName)
+    expect(wrapper.get('.sp-title-name h2').text()).toBe(second.displayName)
     expect(wrapper.findAll('.sp-stack-card')).toHaveLength(2)
 
     finishReconciliation({
@@ -1336,7 +1336,7 @@ describe('GcStackPanel', () => {
     expect(store.stateFor(repoPath).reconciliationErrors[first.id]?.code).toBe('repository_path_unavailable')
     expect(store.stateFor(repoPath).selectedStackId).toBe(second.id)
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
-    expect(wrapper.get('.sp-title h2').text()).toBe(second.displayName)
+    expect(wrapper.get('.sp-title-name h2').text()).toBe(second.displayName)
     expect(wrapper.findAll('.sp-stack-card')).toHaveLength(2)
     expect(toasts.items).toHaveLength(0)
   })

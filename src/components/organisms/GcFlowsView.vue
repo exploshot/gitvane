@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, toRaw, watch } from 'vue'
 import {
   FlowApiError, archiveFlow, createFlow, duplicateFlow, exportFlowYaml, getFlow,
   importFlowYaml, listFlows, parseFlowYaml, renderFlowYaml, restoreFlow,
@@ -188,7 +188,7 @@ function edgeId(edge: FlowEdge): string {
 }
 
 function clone(definition: FlowDefinition): FlowDefinition {
-  return structuredClone(definition)
+  return structuredClone(toRaw(definition))
 }
 
 function edit(change: (definition: FlowDefinition) => void): void {

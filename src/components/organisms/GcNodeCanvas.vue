@@ -331,7 +331,8 @@ function keydown(event: KeyboardEvent): void {
     selectedEdge.value = null
   } else if (modifier && event.key.toLowerCase() === 'z') {
     event.preventDefault()
-    emit(event.shiftKey ? 'redo' : 'undo')
+    if (event.shiftKey) emit('redo')
+    else emit('undo')
   } else if (modifier && event.key.toLowerCase() === 'c') {
     event.preventDefault()
     emit('copy', selectedIds.value)

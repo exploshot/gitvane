@@ -25,50 +25,79 @@ const FLOW_RENDER: &str = "flow.render";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum FlowCommand {
+    #[command(about = "List saved flows")]
     List,
+    #[command(about = "Show a saved flow")]
     Show {
+        #[arg(help = "Flow identifier")]
         id: String,
     },
+    #[command(about = "Create a flow from YAML")]
     Create {
+        #[arg(help = "Flow YAML path")]
         path: PathBuf,
     },
+    #[command(about = "Duplicate a saved flow")]
     Duplicate {
+        #[arg(help = "Source flow identifier")]
         id: String,
+        #[arg(help = "New flow identifier")]
         new_id: String,
+        #[arg(help = "New flow name")]
         name: String,
     },
+    #[command(about = "Archive a flow")]
     Archive {
+        #[arg(help = "Flow identifier")]
         id: String,
     },
+    #[command(about = "Restore an archived flow")]
     Restore {
+        #[arg(help = "Flow identifier")]
         id: String,
     },
+    #[command(about = "Save a flow draft from YAML")]
     SaveDraft {
+        #[arg(help = "Flow YAML path")]
         path: PathBuf,
     },
+    #[command(about = "Save a version of a flow")]
     SaveVersion {
+        #[arg(help = "Flow identifier")]
         id: String,
     },
+    #[command(about = "Parse flow YAML")]
     Parse {
+        #[arg(help = "Flow YAML path")]
         path: PathBuf,
     },
+    #[command(about = "Render flow YAML")]
     Render {
+        #[arg(help = "Flow YAML path")]
         path: PathBuf,
     },
+    #[command(about = "Validate flow YAML")]
     Validate {
+        #[arg(help = "Flow YAML path")]
         path: PathBuf,
     },
+    #[command(about = "Simulate a saved flow")]
     Simulate {
+        #[arg(help = "Flow identifier")]
         id: String,
-        #[arg(long = "choice")]
+        #[arg(long = "choice", help = "Node outcome as NODE=OUTCOME")]
         choices: Vec<String>,
     },
+    #[command(about = "Import flow YAML")]
     Import {
+        #[arg(help = "Flow YAML path")]
         path: PathBuf,
     },
+    #[command(about = "Export a saved flow as YAML")]
     Export {
+        #[arg(help = "Flow identifier")]
         id: String,
-        #[arg(long)]
+        #[arg(long, help = "Saved version to export")]
         version: Option<u32>,
     },
 }

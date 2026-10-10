@@ -1069,10 +1069,13 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
             </div>
 
       </div>
+    <p v-if="restoredNotice !== null" role="status" data-stack-undo-restored class="text-gc-12 text-tx2">
+      {{ restoredNotice }}
+    </p>
     </main>
-    <aside v-if="repositoryReady && state.loadState === 'ready' && stack !== null && stack.nodes.length > 0" class="sp-inspector">
+    <aside v-if="repositoryReady && state.loadState === 'ready'" class="sp-inspector">
 
-        <GcIsland as="section" class="sp-detail" data-stack-selected-detail>
+        <GcIsland v-if="stack !== null && stack.nodes.length > 0" as="section" class="sp-detail" data-stack-selected-detail>
           <GcSectionLabel :label="STACK_VIEW_COPY.details" />
           <template v-if="selectedNode !== null">
             <h3>{{ rowSummary(selectedNode.branchName)?.checkedOut ? STACK_VIEW_COPY.branchState : STACK_VIEW_COPY.selectedBranch }}</h3>
@@ -1112,9 +1115,6 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
           </ol>
           <p class="sp-operations-footer">{{ STACK_VIEW_COPY.restorePointNote }}</p>
         </GcIsland>
-          <p v-if="restoredNotice !== null" role="status" data-stack-undo-restored class="text-gc-12 text-tx2">
-            {{ restoredNotice }}
-          </p>
           <p v-if="state.restoreError" role="alert" data-stack-undo-error class="text-gc-12 text-red">
             {{ STACK_COPY.undoFailed }} {{ errorMessage(state.restoreError) }}
           </p>

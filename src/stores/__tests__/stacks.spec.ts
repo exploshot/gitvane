@@ -409,8 +409,7 @@ describe('useStacksStore', () => {
   })
 
   it.each(['repository_not_found', 'repository_path_unavailable', 'repository_not_in_session',
-    'transport_repository_not_found', 'repository_endpoint_unsupported'])
-  ('clears cached stacks when %s makes the repository unavailable', async code => {
+    'transport_repository_not_found', 'repository_endpoint_unsupported'])('clears cached stacks when %s makes the repository unavailable', async code => {
     const stack = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValueOnce(ok([stack]))
       .mockResolvedValueOnce({ status: 'error', error: { code, message: 'Repository unavailable' } })

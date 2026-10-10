@@ -1419,7 +1419,7 @@ fn land_commands_use_main_and_linked_working_directories() {
 fn human_readable_output_matches_the_table_view() {
     let stacked = stacked_fixture();
     let text = human_data(stacked.data_dir.path(), &stacked.fixture.path, &["stack", "list"]);
-    assert!(text.starts_with("Stacks\nID"), "{text}");
+    assert!(text.starts_with("Stacks\nNAME"), "{text}");
     assert!(text.contains(&stacked.stack_id));
 
     let text = human_data(
@@ -1439,8 +1439,18 @@ fn every_stack_mutation_is_refused_as_busy_under_a_held_lease() {
     let node = stacked.node_branch.as_str();
     let mutations: Vec<Vec<&str>> = vec![
         vec!["create", "--payload", stacked.payload.as_str()],
+        vec![
+            "create-named",
+            "--name",
+            "Other",
+            "--trunk-branch",
+            stacked.trunk_branch.as_str(),
+            "--initial-branch",
+            node,
+        ],
         vec!["update", stack_id, "--payload", stacked.payload.as_str()],
         vec!["delete", stack_id],
+        vec!["rename", stack_id, "--name", "Renamed"],
         vec!["sync", stack_id],
         vec!["restack", stack_id],
         vec!["continue", UNKNOWN_OPERATION, node],

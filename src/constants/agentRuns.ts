@@ -126,6 +126,11 @@ export const AGENT_WORKBENCH_COPY = {
 
 export const AGENT_WORKSPACE_COPY = {
   title: 'Agent workspace',
+  workspaceReceipts: 'Repository message receipts',
+  workspaceReceiptsScope: 'Message receipts for this repository',
+  receiptsLoading: 'Loading message receipts…',
+  receiptsUnavailable: 'Message receipts unavailable',
+  noReceipts: 'No message receipts for this repository.',
   returnToRepository: 'Return to repository',
   returnToHome: 'Return to home',
   repositoryUnavailable: 'The originating repository tab is unavailable.',

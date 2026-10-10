@@ -147,7 +147,7 @@ function toggle(branchName: string): void {
         :tabindex="tabBranch === row.branchName ? 0 : -1"
         @focus="focusedBranch = row.branchName" @keydown="onKeydown($event, row)">
         <span v-if="overview" role="gridcell" class="stack-lane-graph__graph-cell" />
-        <span v-if="showStep" role="gridcell" class="stack-lane-graph__step">{{ row.step }}</span>
+        <span v-if="showStep && !overview" role="gridcell" class="stack-lane-graph__step">{{ row.step }}</span>
         <div role="gridcell" class="stack-lane-graph__branch">
           <button v-if="row.descendantCount > 0 && !overview" class="stack-lane-graph__toggle" type="button" tabindex="-1"
             :aria-label="row.collapsed ? STACK_GRAPH_COPY.expand : STACK_GRAPH_COPY.collapse"

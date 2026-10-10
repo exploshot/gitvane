@@ -160,7 +160,7 @@ describe('GcFlowsView', () => {
     await flushPromises()
     await wrapper.get('[data-ui="flow.tab.designer"]').trigger('click')
     expect(wrapper.find('[data-ui="flow.run-steps"]').exists()).toBe(false)
-    expect(wrapper.getComponent(GcNodeCanvas).exists()).toBe(true)
+    expect(wrapper.findComponent(GcNodeCanvas).exists()).toBe(true)
     await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
     expect(wrapper.get('[data-ui="flow.run-steps"]').text()).toContain('execution · succeeded')
   })

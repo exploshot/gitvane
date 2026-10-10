@@ -81,8 +81,7 @@ describe('agent bus store', () => {
     expect(bus.phase).toBe('unavailable')
   })
 
-  it.each(['transport_repository_not_found', 'repository_endpoint_unsupported'])
-  ('clears cached messages when %s makes the repository unavailable', async code => {
+  it.each(['repository_not_found', 'repository_endpoint_unsupported'] as const)('clears cached messages when %s makes the repository unavailable', async code => {
     const bus = useAgentBusStore()
     mocks.listBusInbox.mockResolvedValueOnce({ rows: [incoming], nextSeq: 1, hasMore: true })
     await bus.open(principal)

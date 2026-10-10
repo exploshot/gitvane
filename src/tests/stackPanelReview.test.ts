@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import { useStacksStore } from '@/stores/stacks'
+import { useRepositoryStore } from '@/stores/repository'
 import { STACK_NODE_VERDICT_LABELS, STACK_RESTORE_POINT_REFUSAL_COPY, STACK_UNIMPORTABLE_REASON_LABELS } from '@/constants/stacks'
 import { STACK_IMPORT_VIEW_COPY } from '@/constants/stackImportView'
 import { STACK_OUTCOME_LABELS, STACK_VERDICT_COLORS, STACK_VIEW_COPY } from '@/constants/stackView'
@@ -30,6 +31,7 @@ function setup(restart = false) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const stacks = useStacksStore()
+  useRepositoryStore(pinia).$patch({ repoPath, loadState: 'ready' })
   const reconcile = stacks.reconcile
   for (const action of ['load', 'loadRecoveries', 'loadRestorePoints', 'detectImportable', 'checkUpstreamMerges', 'loadJoinNavigation', 'readBranchSummaries', 'reconcile'] as const) {
     if (restart && ['load', 'loadRecoveries', 'loadRestorePoints'].includes(action)) continue

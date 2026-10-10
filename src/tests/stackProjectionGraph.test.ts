@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import { useStacksStore } from '@/stores/stacks'
+import { useRepositoryStore } from '@/stores/repository'
 import { diamondStackFixture } from '@/tests/support/stackFixtures'
 import type { StackProviderProjection } from '@/types/generated/bindings'
 
@@ -23,8 +24,10 @@ function projection(nativeChildByBranch: StackProviderProjection['nativeChildByB
 }
 function setup() {
   const store = useStacksStore()
+  useRepositoryStore().$patch({ repoPath, loadState: 'ready' })
   store.repoState(repoPath).stacks = [structuredClone(stack)]
   store.selectStack(repoPath, stack.id)
+  store.repoState(repoPath).loadState = 'ready'
   vi.spyOn(store, 'load').mockResolvedValue(undefined)
   vi.spyOn(store, 'reload').mockResolvedValue(undefined)
   vi.spyOn(store, 'loadRecoveries').mockResolvedValue(undefined)

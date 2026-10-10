@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+import { nextTick } from 'vue'
 import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
 import type { NodeCanvasGraph } from '@/types/nodeCanvas'
 
@@ -13,11 +14,16 @@ function graph(): NodeCanvasGraph {
   }
 }
 
+async function pointer(element: Element, type: string, options: MouseEventInit): Promise<void> {
+  element.dispatchEvent(new MouseEvent(type, { bubbles: true, ...options }))
+  await nextTick()
+}
+
 describe('GcNodeCanvas', () => {
   it('connects an outcome port to an input port', async () => {
     const wrapper = mount(GcNodeCanvas, { props: { graph: graph(), mode: 'edit', selectedId: null } })
-    await wrapper.get('[data-node="start"] [data-output="received"]').trigger('pointerdown', { clientX: 100, clientY: 50 })
-    await wrapper.get('[data-input-id="worker"]').trigger('pointerup', { clientX: 256, clientY: 50 })
+    await pointer(wrapper.get('[data-node="start"] [data-output="received"]').element, 'pointerdown', { clientX: 100, clientY: 50 })
+    await pointer(wrapper.get('[data-input-id="worker"]').element, 'pointerup', { clientX: 256, clientY: 50 })
     expect(wrapper.emitted('connect')).toEqual([['start', 'received', 'worker']])
   })
 
@@ -40,9 +46,9 @@ describe('GcNodeCanvas', () => {
 
   it('snaps a dragged node to the grid', async () => {
     const wrapper = mount(GcNodeCanvas, { props: { graph: graph(), mode: 'edit', selectedId: null } })
-    await wrapper.get('[data-node="worker"]').trigger('pointerdown', { button: 0, clientX: 0, clientY: 0 })
-    await wrapper.get('[data-ui="node-canvas"]').trigger('pointermove', { clientX: 19, clientY: 0 })
-    await wrapper.get('[data-ui="node-canvas"]').trigger('pointerup', { clientX: 19, clientY: 0 })
+    await pointer(wrapper.get('[data-node="worker"]').element, 'pointerdown', { button: 0, clientX: 0, clientY: 0 })
+    await pointer(wrapper.get('[data-ui="node-canvas"]').element, 'pointermove', { clientX: 19, clientY: 0 })
+    await pointer(wrapper.get('[data-ui="node-canvas"]').element, 'pointerup', { clientX: 19, clientY: 0 })
     expect(wrapper.emitted('move')).toEqual([[['worker'], 16, 0]])
   })
 
@@ -57,17 +63,17 @@ describe('GcNodeCanvas', () => {
     await wrapper.get('[data-node="start"]').trigger('click')
     await wrapper.get('[data-node="worker"]').trigger('click', { shiftKey: true })
     expect(wrapper.emitted('selection')?.at(-1)?.[0]).toEqual(['start', 'worker'])
-    await wrapper.get('svg.node-canvas-wires').trigger('pointerdown', { button: 0, clientX: 0, clientY: 0 })
-    await wrapper.get('[data-ui="node-canvas"]').trigger('pointermove', { clientX: 500, clientY: 120 })
-    await wrapper.get('[data-ui="node-canvas"]').trigger('pointerup', { clientX: 500, clientY: 120 })
+    await pointer(wrapper.get('svg.node-canvas-wires').element, 'pointerdown', { button: 0, clientX: 0, clientY: 0 })
+    await pointer(wrapper.get('[data-ui="node-canvas"]').element, 'pointermove', { clientX: 500, clientY: 120 })
+    await pointer(wrapper.get('[data-ui="node-canvas"]').element, 'pointerup', { clientX: 500, clientY: 120 })
     expect(wrapper.emitted('selection')?.at(-1)?.[0]).toEqual(['start', 'worker'])
   })
 
   it('starts a selection box from empty viewport space', async () => {
     const wrapper = mount(GcNodeCanvas, { props: { graph: graph(), mode: 'edit', selectedId: null } })
-    await wrapper.get('[data-ui="node-canvas"]').trigger('pointerdown', { button: 0, clientX: 0, clientY: 0 })
-    await wrapper.get('[data-ui="node-canvas"]').trigger('pointermove', { clientX: 500, clientY: 120 })
-    await wrapper.get('[data-ui="node-canvas"]').trigger('pointerup', { clientX: 500, clientY: 120 })
+    await pointer(wrapper.get('[data-ui="node-canvas"]').element, 'pointerdown', { button: 0, clientX: 0, clientY: 0 })
+    await pointer(wrapper.get('[data-ui="node-canvas"]').element, 'pointermove', { clientX: 500, clientY: 120 })
+    await pointer(wrapper.get('[data-ui="node-canvas"]').element, 'pointerup', { clientX: 500, clientY: 120 })
     expect(wrapper.emitted('selection')?.at(-1)?.[0]).toEqual(['start', 'worker'])
   })
 

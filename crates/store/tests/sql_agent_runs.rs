@@ -19,7 +19,7 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000101";
+const LATEST_VERSION: &str = "00000000000103";
 const SESSION_INBOX_PREVIOUS_VERSION: &str = "00000000000087";
 const SESSION_INBOX_VERSION: &str = "00000000000088";
 const PROCESS_IDENTITY_PREVIOUS_VERSION: &str = "00000000000089";
@@ -80,6 +80,7 @@ const ORIGIN_DISPLAY_NAME: &str = "Ada Reviewer";
 const ORIGIN_PROVIDER: &str = "OpenAI";
 const ORIGIN_TICKET_REF: &str = "NGG-1729";
 const ORIGIN_PREVIOUS_VERSION: &str = "00000000000100";
+const ORIGIN_VERSION: &str = "00000000000101";
 const SESSION_WAKE_DELIVERY_ID: &str = "session-wake-delivery";
 const WAITING_STEP_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
 const ARTIFACT_OWNER_RUN_SEED: u8 = 33;
@@ -1079,7 +1080,7 @@ fn run_origin_migration_keeps_existing_runs_unattributed() {
     AgentRunRepository::insert(&mut connection, &record).expect("insert historical run");
     revert_after(&mut connection, ORIGIN_PREVIOUS_VERSION);
     let applied = connection.run_next_migration(MIGRATIONS).expect("apply origin migration");
-    assert_eq!(applied.to_string(), LATEST_VERSION);
+    assert_eq!(applied.to_string(), ORIGIN_VERSION);
     let read =
         AgentRunRepository::get(&mut connection, record.run.run_id).expect("read migrated run");
     assert_eq!(read.run.display_name, None);

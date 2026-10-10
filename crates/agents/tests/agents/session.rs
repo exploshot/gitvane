@@ -638,7 +638,6 @@ const MEASURED_IO_WRONG_BYTE: u8 = b'X';
 const MALFORMED_IO_TIMING: &[u8] = b"invalid timing";
 const MEASURED_IO_BYTES: usize = 1024 * 1024;
 const MEASURED_IO_MODE: u32 = 0o644;
-const MEASURED_HOST_TIMESTAMP_SETTLE: Duration = Duration::from_millis(2);
 const MEASURED_IO_PROGRAM: &str = "/bin/python3";
 const MEASURED_WRITE_START_NS: u64 = 1;
 const MEASURED_WRITE_END_NS: u64 = 2;
@@ -1750,6 +1749,7 @@ struct FakeBackend {
     mounted_path: Arc<Mutex<Option<PathBuf>>>,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     doorbell_reply: Arc<Mutex<Vec<u8>>>,
+    measured_io_complete: Arc<Notify>,
     blocked_guest_read: Arc<AtomicBool>,
 }
 
@@ -1837,6 +1837,7 @@ impl SessionBackend for FakeBackend {
             exit_notify: Arc::clone(&self.exit_notify),
             doorbell_requests: Arc::clone(&self.doorbell_requests),
             doorbell_reply: Arc::clone(&self.doorbell_reply),
+            measured_io_complete: Arc::clone(&self.measured_io_complete),
             blocked_guest_read: Arc::clone(&self.blocked_guest_read),
             failure: self.failure,
             worktree_path: self.worktree_path.clone(),
@@ -1892,6 +1893,7 @@ struct FakeDriver {
     exit_notify: Arc<Notify>,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     doorbell_reply: Arc<Mutex<Vec<u8>>>,
+    measured_io_complete: Arc<Notify>,
     blocked_guest_read: Arc<AtomicBool>,
     failure: Option<Failure>,
     worktree_path: PathBuf,
@@ -1942,6 +1944,7 @@ impl BackendDriver for FakeDriver {
         Ok(Box::new(FakeDoorbellStream {
             reply: Cursor::new(self.doorbell_reply.lock().expect("guest reply").clone()),
             requests: Arc::clone(&self.doorbell_requests),
+            measured_io_complete: Arc::clone(&self.measured_io_complete),
             blocked_guest_read: Arc::clone(&self.blocked_guest_read),
             failure: self.failure,
             worktree_path: self.worktree_path.clone(),
@@ -1952,6 +1955,7 @@ impl BackendDriver for FakeDriver {
 struct FakeDoorbellStream {
     reply: Cursor<Vec<u8>>,
     requests: Arc<Mutex<Vec<Vec<u8>>>>,
+    measured_io_complete: Arc<Notify>,
     blocked_guest_read: Arc<AtomicBool>,
     failure: Option<Failure>,
     worktree_path: PathBuf,
@@ -2036,7 +2040,7 @@ impl Write for FakeDoorbellStream {
             file.write_all(&vec![content; MEASURED_IO_BYTES])?;
             file.sync_all()?;
             file.set_permissions(fs::Permissions::from_mode(MEASURED_IO_MODE))?;
-            std::thread::sleep(MEASURED_HOST_TIMESTAMP_SETTLE);
+            self.measured_io_complete.notify_one();
             let timing = serde_json::json!({
                 "write_start_ns": MEASURED_WRITE_START_NS,
                 "write_end_ns": MEASURED_WRITE_END_NS,
@@ -2082,6 +2086,7 @@ impl VmStream for FakeDoorbellStream {
         Ok(Box::new(Self {
             reply: self.reply.clone(),
             requests: Arc::clone(&self.requests),
+            measured_io_complete: Arc::clone(&self.measured_io_complete),
             blocked_guest_read: Arc::clone(&self.blocked_guest_read),
             failure: self.failure,
             worktree_path: self.worktree_path.clone(),
@@ -2820,6 +2825,7 @@ struct Fixture {
     egress_replies: EgressReplies,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     doorbell_reply: Arc<Mutex<Vec<u8>>>,
+    measured_io_complete: Arc<Notify>,
     blocked_guest_read: Arc<AtomicBool>,
     frames_drained: Arc<Notify>,
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
@@ -2983,6 +2989,7 @@ impl Fixture {
         let egress_replies = Arc::new(Mutex::new(Vec::new()));
         let doorbell_requests = Arc::new(Mutex::new(Vec::new()));
         let doorbell_reply = Arc::new(Mutex::new(DOORBELL_REPLY.to_vec()));
+        let measured_io_complete = Arc::new(Notify::new());
         let blocked_guest_read = Arc::new(AtomicBool::new(false));
         let frames = Arc::new(Mutex::new(VecDeque::new()));
         let frames_drained = Arc::new(Notify::new());
@@ -3011,6 +3018,7 @@ impl Fixture {
             mounted_path: Arc::clone(&mounted_path),
             doorbell_requests: Arc::clone(&doorbell_requests),
             doorbell_reply: Arc::clone(&doorbell_reply),
+            measured_io_complete: Arc::clone(&measured_io_complete),
             blocked_guest_read: Arc::clone(&blocked_guest_read),
         });
         let record_service: Arc<dyn SessionRecords> = Arc::new(FakeRecords {
@@ -3059,6 +3067,7 @@ impl Fixture {
             egress_replies,
             doorbell_requests,
             doorbell_reply,
+            measured_io_complete,
             blocked_guest_read,
             frames_drained,
             frames,
@@ -6025,6 +6034,32 @@ async fn measured_cycle_uses_public_session_with_fake_services() {
     assert_eq!(timings.virtiofs.bytes, MEASURED_IO_BYTES);
     assert_measured_payload_removed(&fixture.worktree.canonical_path);
     assert_eq!(fixture.records.lock().expect("records").len(), 1);
+}
+
+#[tokio::test]
+async fn measured_cycle_waits_for_guest_io_completion_signal() {
+    use measurement_harness::{MeasurementClock, MicroVmCycle, MonotonicClock, SessionCycle};
+
+    let fixture = Fixture::new_with_stream(None, 0);
+    let completion = Arc::clone(&fixture.measured_io_complete);
+    let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
+    let mut cycle = MicroVmCycle::new(
+        fixture.spec,
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+        clock,
+    );
+    let (result, ()) =
+        tokio::time::timeout(RUNTIME, async { tokio::join!(cycle.run(), completion.notified()) })
+            .await
+            .expect("guest I/O completion signal");
+    let timings = result.expect("measured session cycle");
+    assert_eq!(timings.virtiofs.bytes, MEASURED_IO_BYTES);
+    assert_guest_io_requested(&fixture.doorbell_requests.lock().expect("requests"));
+    assert_measured_payload_removed(&fixture.worktree.canonical_path);
 }
 
 #[tokio::test]

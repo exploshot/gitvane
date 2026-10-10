@@ -835,7 +835,7 @@ pub async fn open_preview_webview(
     let endpoint = live_endpoint(&key, &service)?;
     let expected_endpoint = endpoint.clone();
     let window = main_window(&app)?;
-    let (webview, label) = {
+    let (webview, label, bootstrap) = {
         let mut state = webviews.inner.lock().map_err(|_| failed())?;
         if state.pending.get(&key).is_none_or(|(current, _)| *current != owner) {
             return Err(refused());
@@ -1027,7 +1027,7 @@ pub async fn open_preview_webview(
                 owner: PreviewWebviewOwner::new(owner),
             },
         );
-        (webview, label)
+        (webview, label, bootstrap)
     };
     let (sender, receiver) = tokio::sync::oneshot::channel();
     if webview

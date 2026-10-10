@@ -53,8 +53,9 @@ class TauriWdioArtifactTests(unittest.TestCase):
         self.assertNotIn('GITVANE_E2E_PREVIEW_SESSION_ID ?', config)
         self.assertIn("const PERMISSION_NAMES = ['camera', 'microphone', 'geolocation', 'notification']", spec)
         self.assertIn('assert.equal(completed.size, PERMISSION_NAMES.length)', spec)
-        self.assertIn("assert.equal(result, 'NotAllowedError')", spec)
-        self.assertIn("assert.equal(result, 'denied')", spec)
+        self.assertIn("assert.equal(reports.camera, 'NotAllowedError')", spec)
+        self.assertIn("assert.equal(reports.microphone, 'NotAllowedError')", spec)
+        self.assertIn("assert.equal(reports.notification, 'denied')", spec)
         self.assertNotIn("result === 'unsupported'", spec)
 
     def test_preview_permission_spec_runs_in_linux_and_macos_native_bundle_lanes(self):

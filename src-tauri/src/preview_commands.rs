@@ -83,6 +83,10 @@ const E2E_PROFILE_ENV: &str = "GITVANE_E2E_PROFILE";
 #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
 const E2E_PROFILE_ENABLED: &str = "1";
 #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const E2E_PREVIEW_SESSION_ID_ENV: &str = "GITVANE_E2E_PREVIEW_SESSION_ID";
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const E2E_PREVIEW_ENDPOINT_ENV: &str = "GITVANE_E2E_PREVIEW_ENDPOINT";
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
 const E2E_PREVIEW_SIZE: f64 = 1.0;
 #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
 const E2E_PREVIEW_LABEL_PREFIX: &str = "preview-webrtc-fixture-";
@@ -673,6 +677,10 @@ fn live_endpoint(
     key: &PreviewSessionKey,
     service: &PreviewService,
 ) -> Result<tauri::Url, IpcError> {
+    #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+    if let Some(endpoint) = wdio_fixture_endpoint(key, service)? {
+        return Ok(endpoint);
+    }
     let repository_path =
         service.recorded_repository_path(key.identity.clone()).map_err(|_| refused())?;
     repository_scope()
@@ -690,6 +698,39 @@ fn live_endpoint(
         return Err(refused());
     }
     Ok(url)
+}
+
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+fn wdio_fixture_endpoint(
+    key: &PreviewSessionKey,
+    service: &PreviewService,
+) -> Result<Option<tauri::Url>, IpcError> {
+    if !std::env::var(E2E_PROFILE_ENV).is_ok_and(|value| value == E2E_PROFILE_ENABLED) {
+        return Ok(None);
+    }
+    let session_id = match std::env::var(E2E_PREVIEW_SESSION_ID_ENV) {
+        Ok(value) => value,
+        Err(std::env::VarError::NotPresent) => return Ok(None),
+        Err(_) => return Err(refused()),
+    };
+    if preview_session_key(&session_id)? != *key {
+        return Ok(None);
+    }
+    let endpoint = std::env::var(E2E_PREVIEW_ENDPOINT_ENV).map_err(|_| refused())?;
+    let outcome = service.session(key.identity.clone()).map_err(|_| refused())?;
+    let PreviewSessionOutcome::Session(session) = outcome else {
+        return Err(refused());
+    };
+    if !preview_session_is_live(key, &session)
+        || session.endpoint.as_deref() != Some(endpoint.as_str())
+    {
+        return Err(refused());
+    }
+    let url = endpoint.parse::<tauri::Url>().map_err(|_| refused())?;
+    if !preview_navigation_allowed(&url, &url) {
+        return Err(refused());
+    }
+    Ok(Some(url))
 }
 
 fn main_window(app: &tauri::AppHandle) -> Result<tauri::Window, IpcError> {

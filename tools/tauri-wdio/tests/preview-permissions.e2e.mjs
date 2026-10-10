@@ -41,7 +41,9 @@ describe('preview child permission requests', () => {
         reports = await response.json()
         return Object.keys(reports).length >= PERMISSION_NAMES.length
       })
-      assert.deepEqual(Object.keys(reports).sort(), [...PERMISSION_NAMES].sort())
+      const completed = new Set(Object.keys(reports))
+      assert.equal(completed.size, PERMISSION_NAMES.length)
+      assert.deepEqual([...completed].sort(), [...PERMISSION_NAMES].sort())
       assert.equal(reports.camera, 'NotAllowedError')
       assert.equal(reports.microphone, 'NotAllowedError')
       assert.equal(reports.geolocation, GEOLOCATION_DENIED_CODE)

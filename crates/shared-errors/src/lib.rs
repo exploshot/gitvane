@@ -216,6 +216,8 @@ pub enum Error {
     RemoteTransport { reason: &'static str },
     #[error("remote peer closed the connection")]
     RemotePeerClosed,
+    #[error("remote session is unavailable")]
+    RemoteSessionUnavailable,
     #[error("{message}")]
     RemoteConnection { message: String },
     #[error("{message}")]

@@ -126,6 +126,7 @@ fn representative_variants_carry_their_code_and_class() {
         ),
         (Error::RemoteCleanupLockPoisoned, "remote_cleanup_lock_poisoned", ErrorClass::Internal),
         (Error::RemotePeerClosed, "remote_peer_closed", ErrorClass::Transport),
+        (Error::RemoteSessionUnavailable, "remote_session_unavailable", ErrorClass::Unavailable),
         (
             Error::RemoteConnection { message: "consent missing".into() },
             "remote_connect",

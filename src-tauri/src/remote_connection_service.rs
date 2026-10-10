@@ -205,6 +205,14 @@ impl Drop for CancelOnDrop {
 }
 
 impl RemoteConnectionService {
+    pub(crate) fn admit_repository(
+        &self,
+        window: &RegisteredRemoteWindow,
+        endpoint: &str,
+    ) -> shared_errors::Result<()> {
+        self.authorize(window)?;
+        self.0.registry.admit_repository(&window.0.owner, endpoint)
+    }
     pub fn new(
         runtime: Handle,
         registry: Arc<RemoteConnections>,

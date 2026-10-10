@@ -19,7 +19,7 @@ use providers::contract::{
 };
 use providers::oauth::secret::OsOAuthCredentialStore;
 use serde::de::DeserializeOwned;
-use shared_errors::{Error, ErrorClass};
+use shared_errors::Error;
 use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::pull_request_inbox::{
     PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter, PrInboxListRequest, SavedPrInboxFilterInput,
@@ -579,15 +579,21 @@ fn unavailable_link() -> Result<Output, Failure> {
 }
 
 fn unavailable_target_failure(error: &Failure) -> bool {
-    matches!(error.class(), ErrorClass::NotFound | ErrorClass::Transport)
-        || matches!(error, Failure::Remote { .. })
+    matches!(
+        error.code(),
+        "repository_not_found"
+            | "repository_path_unavailable"
+            | "transport_repository_not_found"
+            | "remote_peer_closed"
+            | "remote_session_unavailable"
+    ) || matches!(error, Failure::Local(Error::RemoteTransport { reason })
+        if *reason == crate::target::DAEMON_UNREACHABLE)
         || matches!(
             error,
             Failure::Local(
                 Error::Repo { .. }
                     | Error::Git { .. }
                     | Error::Worktree { .. }
-                    | Error::RemoteTransport { .. }
                     | Error::Validation { .. }
             )
         )

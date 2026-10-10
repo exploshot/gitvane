@@ -73,12 +73,22 @@ describe('GcCiInsights', () => {
 
   it('renders unavailable when the remote session closes during a CI read', async () => {
     commands.getCiInsights.mockResolvedValueOnce({ status: 'error', error: {
-      code: 'transport', message: 'Remote session closed',
+      code: 'remote_session_unavailable', message: 'Remote session closed',
     } })
     const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
     await flushPromises()
     expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="ci-insights.failure"]').exists()).toBe(false)
+  })
+
+  it('keeps a CI transport mismatch as a failure', async () => {
+    commands.getCiInsights.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Remote result mismatch',
+    } })
+    const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
+    await flushPromises()
+    expect(wrapper.find('[data-ui="ci-insights.failure"]').text()).toContain('transport: Remote result mismatch')
+    expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
   })
 
   it('preserves a session scope refusal on a CI read', async () => {

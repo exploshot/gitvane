@@ -19,21 +19,60 @@ use workspace_runtime::reads::{ReadOperation, ReadServices};
 #[specta::specta]
 pub async fn get_repository_pr_insights(
     repo_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
     sql: State<'_, Arc<store::SqlStore>>,
     cache: State<'_, Arc<store::StoreHandle>>,
 ) -> Result<RepositoryPrInsightsState, IpcError> {
-    repository_pr_insights_state(&repo_path, sql.inner(), cache.inner()).await
+    repository_pr_insights_command(
+        repo_path,
+        window,
+        remote.inner(),
+        windows.inner(),
+        sql.inner(),
+        cache.inner(),
+    )
+    .await
+}
+
+pub async fn repository_pr_insights_command<R: tauri::Runtime>(
+    repo_path: String,
+    window: tauri::Window<R>,
+    remote: &RemoteConnectionService,
+    windows: &RemoteWindowRegistry,
+    sql: &Arc<store::SqlStore>,
+    cache: &Arc<store::StoreHandle>,
+) -> Result<RepositoryPrInsightsState, IpcError> {
+    repository_pr_insights_state(
+        &repo_path,
+        crate::remote_routing::RemoteRoute::new(&window, remote, windows),
+        sql,
+        cache,
+    )
+    .await
 }
 
 pub async fn repository_pr_insights_state(
     repo_path: &str,
+    route: crate::remote_routing::RemoteRoute<'_>,
     sql: &Arc<store::SqlStore>,
     cache: &Arc<store::StoreHandle>,
 ) -> Result<RepositoryPrInsightsState, IpcError> {
     if crate::remote_routing::is_remote(repo_path)? {
-        return Ok(RepositoryPrInsightsState::Unavailable {
-            reason: PrInsightsUnavailableReason::RemoteSession,
-        });
+        let reason = match route.admit_repository(repo_path) {
+            Ok(()) => PrInsightsUnavailableReason::SyncedData,
+            Err(error)
+                if matches!(
+                    error.code,
+                    IpcErrorCode::RemoteSessionUnavailable | IpcErrorCode::RemotePeerClosed
+                ) =>
+            {
+                PrInsightsUnavailableReason::RemoteSession
+            }
+            Err(error) => return Err(error),
+        };
+        return Ok(RepositoryPrInsightsState::Unavailable { reason });
     }
     let sql = Arc::clone(sql);
     let cache = Arc::clone(cache);
@@ -97,8 +136,8 @@ fn repository_is_unavailable(error: &IpcError) -> bool {
         error.code,
         IpcErrorCode::RepositoryNotFound
             | IpcErrorCode::RepositoryPathUnavailable
-            | IpcErrorCode::Transport
-            | IpcErrorCode::RemoteConnect
+            | IpcErrorCode::RemotePeerClosed
+            | IpcErrorCode::RemoteSessionUnavailable
     )
 }
 

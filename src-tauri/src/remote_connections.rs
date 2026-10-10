@@ -192,6 +192,37 @@ impl Connections {
         }
         Ok(binding.clone())
     }
+    fn admit_repository(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<()> {
+        if self.closed || owner.closed.load(Ordering::Acquire) {
+            return Err(Error::RemoteSessionUnavailable);
+        }
+        if let Some(binding) = self.endpoints.get(endpoint) {
+            if !Arc::ptr_eq(&owner.identity, &binding.session.owner.identity) {
+                return Err(Error::RepositoryNotInSession { path: None });
+            }
+            if binding.session.active.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            return Err(Error::RemoteSessionUnavailable);
+        }
+        let RepositoryEndpoint::Remote { host, .. } = parse_repository_endpoint(endpoint)? else {
+            return Err(transport("local endpoint cannot use remote routing"));
+        };
+        for (registered, binding) in &self.endpoints {
+            let RepositoryEndpoint::Remote { host: registered_host, .. } =
+                parse_repository_endpoint(registered)?
+            else {
+                return Err(transport("local endpoint cannot use remote routing"));
+            };
+            if host == registered_host
+                && Arc::ptr_eq(&owner.identity, &binding.session.owner.identity)
+                && binding.session.active.load(Ordering::Acquire)
+            {
+                return Err(Error::RepositoryNotInSession { path: None });
+            }
+        }
+        Err(Error::RemoteSessionUnavailable)
+    }
     fn fence(
         &self,
         owner: &RemoteWindow,
@@ -263,6 +294,17 @@ impl Drop for RemotePublication {
 }
 
 impl RemoteConnections {
+    pub(crate) fn admit_repository(
+        &self,
+        owner: &RemoteWindow,
+        endpoint: &str,
+    ) -> shared_errors::Result<()> {
+        remote_only(endpoint)?;
+        self.state
+            .lock()
+            .map_err(|_| transport(STATE_UNAVAILABLE))?
+            .admit_repository(owner, endpoint)
+    }
     pub fn with_loss_log(loss_log: Arc<RemoteLossLog>) -> Self {
         Self { loss_log, ..Self::default() }
     }
@@ -1509,7 +1551,8 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "repository_lease_handoff_refused" => Ok(IpcErrorCode::RepositoryLeaseHandoffRefused),
         "agent_lease_not_found" => Ok(IpcErrorCode::AgentLeaseNotFound),
         "remote_transport" => Ok(IpcErrorCode::Transport),
-        "remote_peer_closed" => Ok(IpcErrorCode::Transport),
+        "remote_peer_closed" => Ok(IpcErrorCode::RemotePeerClosed),
+        "remote_session_unavailable" => Ok(IpcErrorCode::RemoteSessionUnavailable),
         "remote_connect" => Ok(IpcErrorCode::RemoteConnect),
         "remote_connect_invalid_intent"
         | "remote_connect_input_too_large"

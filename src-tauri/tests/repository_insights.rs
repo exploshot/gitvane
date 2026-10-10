@@ -1,34 +1,7 @@
 use ngg::error::{IpcError, IpcErrorCode};
 use ngg::repository_insights_commands::{admission_failure, validate_coupling_read};
-use tauri::Manager;
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::ReadResult;
-
-#[tokio::test]
-async fn remote_repository_pr_insights_reports_unavailable_session() {
-    let directory = tempfile::tempdir().expect("directory");
-    let sql = store::open_peer_sql_store(directory.path()).expect("SQL store");
-    let instance = store::CacheInstance::cli().expect("cache instance");
-    let (cache, _) = store::open_cache_store(directory.path(), &instance).expect("cache store");
-    let app = tauri::test::mock_app();
-    assert!(app.manage(std::sync::Arc::new(sql)));
-    assert!(app.manage(std::sync::Arc::new(cache)));
-
-    let state = ngg::repository_insights_commands::get_repository_pr_insights(
-        "remote://review-host/worktree".to_owned(),
-        app.state::<std::sync::Arc<store::SqlStore>>(),
-        app.state::<std::sync::Arc<store::StoreHandle>>(),
-    )
-    .await
-    .expect("remote session must be unavailable");
-
-    assert!(matches!(
-        state,
-        shared_types::RepositoryPrInsightsState::Unavailable {
-            reason: shared_types::PrInsightsUnavailableReason::RemoteSession,
-        }
-    ));
-}
 
 #[test]
 fn pr_insights_scope_refusal_is_an_authorization_error() {
@@ -86,6 +59,29 @@ fn repository_insight_reads_report_missing_paths_without_hiding_denials() {
             .expect_err("denied hotspots")
             .code,
         IpcErrorCode::RepositoryNotInSession
+    );
+}
+
+#[test]
+fn remote_protocol_mismatch_is_never_repository_unavailable() {
+    const RESULT_MISMATCH: &str = "remote result mismatch";
+    let mismatch =
+        || IpcError::from(shared_errors::Error::RemoteTransport { reason: RESULT_MISMATCH });
+    assert_eq!(
+        ngg::repository_insights_commands::unavailable_activity_read(Err(mismatch()))
+            .expect_err("activity mismatch must fail")
+            .code,
+        IpcErrorCode::Transport
+    );
+    assert_eq!(
+        ngg::repository_insights_commands::unavailable_hotspots_read(Err(mismatch()))
+            .expect_err("hotspots mismatch must fail")
+            .code,
+        IpcErrorCode::Transport
+    );
+    assert_eq!(
+        validate_coupling_read(Err(mismatch()), &[]).expect_err("coupling mismatch must fail").code,
+        IpcErrorCode::Transport
     );
 }
 

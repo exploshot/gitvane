@@ -192,7 +192,7 @@ fn coupling_remote_repository_loss_is_typed_unavailable() {
 
 #[tokio::test]
 async fn coupling_remote_session_loss_is_typed_unavailable() {
-    let lost = shared_errors::Error::RemoteTransport { reason: "remote connection closed" };
+    let lost = shared_errors::Error::RemoteSessionUnavailable;
 
     let output = insights::present_coupling(Err(lost.into()), "src/a.ts")
         .expect("session loss must be unavailable");
@@ -218,13 +218,13 @@ async fn coupling_remote_session_loss_is_typed_unavailable() {
 }
 
 #[test]
-fn coupling_remote_connection_loss_is_typed_unavailable() {
-    let lost =
-        shared_errors::Error::RemoteConnection { message: "remote session unavailable".to_owned() };
+fn coupling_remote_connection_error_remains_typed() {
+    let error =
+        shared_errors::Error::RemoteConnection { message: "remote result mismatch".to_owned() };
 
-    let output = insights::present_coupling(Err(lost.into()), "src/a.ts")
-        .expect("session loss must be unavailable");
-    assert_eq!(output.result["status"], "unavailable");
+    let failure = insights::present_coupling(Err(error.into()), "src/a.ts")
+        .expect_err("remote connection error must remain typed");
+    assert_eq!(failure.code(), "remote_connect");
 }
 
 #[test]

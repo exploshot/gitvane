@@ -127,9 +127,15 @@ async fn insights_activity_json_matches_the_indexed_repository_projection() {
     assert_eq!(result.code(), "process_state_unavailable");
 
     let transport_failure = gitvane_cli::Failure::Local(shared_errors::Error::RemoteTransport {
-        reason: "session interrupted",
+        reason: "remote result mismatch",
     });
-    let result = activity_read_failure(transport_failure).expect("typed unavailable activity");
+    let failure = activity_read_failure(transport_failure)
+        .expect_err("remote protocol mismatch must remain an error");
+    assert_eq!(failure.code(), "remote_transport");
+
+    let session_failure =
+        gitvane_cli::Failure::Local(shared_errors::Error::RemoteSessionUnavailable);
+    let result = activity_read_failure(session_failure).expect("typed unavailable activity");
     assert_eq!(result.result["reason"], "repository");
 
     let fixture = common::repository();

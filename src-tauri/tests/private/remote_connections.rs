@@ -13,6 +13,7 @@ use shared_types::{BranchRef, RefKind};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::atomic::AtomicUsize;
+use tauri::Manager;
 use workspace_runtime::clone_operation::{CloneOperation, CloneResult};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -21,6 +22,9 @@ const WAIT: Duration = Duration::from_secs(15);
 const SHUTDOWN_RETRY_TEST_DEADLINE: Duration = Duration::from_millis(20);
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
 const FIXTURE_REPO_GRANT: &str = "fixture-grant-one";
+const OUT_OF_SCOPE_GRANT: &str = "fixture-grant-other";
+const INSIGHTS_WINDOW: &str = "insights";
+const INSIGHTS_INTENT: &[u8] = br#"{"schemaVersion":1,"host":"fixture.example.test","port":22,"repository":{"label":"Remote fixture","path":"/fixture/repository"}}"#;
 const FIXTURE_HOST_GRANT: &str = "fixture-host-grant-one";
 const FIXTURE_CLONE_JOB_ID: &str = "fixture-clone-job-000001";
 const FIXTURE_CLONE_URL: &str = "https://127.0.0.1:1/repo.git";
@@ -62,6 +66,100 @@ pub(super) fn window() -> (RemoteWindow, Collected) {
         },
         collected,
     )
+}
+
+#[tokio::test]
+async fn repository_pr_insights_command_admits_grant_before_unavailable_state() {
+    let (directory, connections) = isolated_arc_registry();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (connector, fixtures) = service_connector(
+        Arc::clone(&connections),
+        1,
+        Arc::clone(&entered),
+        Arc::clone(&release),
+        0,
+    )
+    .await;
+    assert_eq!(fixtures.len(), 1);
+    let service = super::service::RemoteConnectionService::with_connector(
+        Handle::current(),
+        connections,
+        connector,
+    );
+    let app = tauri::test::mock_app();
+    let window = tauri::WindowBuilder::new(&app, INSIGHTS_WINDOW).build().expect("window");
+    let registered = service
+        .insert(service.scope(INSIGHTS_WINDOW.to_owned(), service_window()))
+        .await
+        .expect("registered window");
+    let windows = RemoteWindowRegistry::default();
+    windows.insert(INSIGHTS_WINDOW.to_owned(), registered.clone()).expect("registry");
+    let sql = store::open_peer_sql_store(directory.path()).expect("SQL store");
+    let instance = store::CacheInstance::cli().expect("cache instance");
+    let (cache, _) = store::open_cache_store(directory.path(), &instance).expect("cache store");
+    assert!(app.manage(service.clone()));
+    assert!(app.manage(windows));
+    assert!(app.manage(Arc::new(sql)));
+    assert!(app.manage(Arc::new(cache)));
+
+    let intent = shared_types::remote_connect::decode_remote_connect_intent(INSIGHTS_INTENT)
+        .expect("intent");
+    release.notify_one();
+    let catalog = service.connect(&registered, intent).await.expect("connected session");
+    let endpoint = catalog.repositories()[0].endpoint().to_owned();
+    let denied_endpoint = endpoint.replace(FIXTURE_REPO_GRANT, OUT_OF_SCOPE_GRANT);
+    assert_ne!(denied_endpoint, endpoint);
+    let denied = crate::repository_insights_commands::repository_pr_insights_command(
+        denied_endpoint,
+        window.clone(),
+        app.state::<super::service::RemoteConnectionService>().inner(),
+        app.state::<RemoteWindowRegistry>().inner(),
+        app.state::<Arc<store::SqlStore>>().inner(),
+        app.state::<Arc<store::StoreHandle>>().inner(),
+    )
+    .await
+    .expect_err("active session must refuse ungranted endpoint");
+    assert_eq!(denied.code, IpcErrorCode::RepositoryNotInSession);
+
+    let admitted = crate::repository_insights_commands::repository_pr_insights_command(
+        endpoint.clone(),
+        window.clone(),
+        app.state::<super::service::RemoteConnectionService>().inner(),
+        app.state::<RemoteWindowRegistry>().inner(),
+        app.state::<Arc<store::SqlStore>>().inner(),
+        app.state::<Arc<store::StoreHandle>>().inner(),
+    )
+    .await
+    .expect("admitted session must return a state");
+    assert!(matches!(
+        admitted,
+        shared_types::RepositoryPrInsightsState::Unavailable {
+            reason: shared_types::PrInsightsUnavailableReason::SyncedData,
+        }
+    ));
+
+    service.close_window(&registered).await.expect("closed session");
+    let unavailable = crate::repository_insights_commands::repository_pr_insights_command(
+        endpoint,
+        window,
+        app.state::<super::service::RemoteConnectionService>().inner(),
+        app.state::<RemoteWindowRegistry>().inner(),
+        app.state::<Arc<store::SqlStore>>().inner(),
+        app.state::<Arc<store::StoreHandle>>().inner(),
+    )
+    .await
+    .expect("closed session must be unavailable");
+    assert!(matches!(
+        unavailable,
+        shared_types::RepositoryPrInsightsState::Unavailable {
+            reason: shared_types::PrInsightsUnavailableReason::RemoteSession,
+        }
+    ));
+    service.shutdown().await.expect("shutdown");
+    for fixture in fixtures {
+        fixture.joined().await;
+    }
 }
 pub(super) struct Handler {
     effects: AtomicUsize,

@@ -29,8 +29,6 @@ const PRS_COMMAND: &str = "insights.prs";
 const PRS_ABOUT: &str = "Summarize synced pull request flow for this repository";
 const AVAILABLE_TEXT: &str = "Repository pull request insights are available.\n";
 const UNAVAILABLE_TEXT: &str = "Repository pull request insights are unavailable.\n";
-const INVALID_PR_INSIGHTS_REPOSITORY_PATH: &str =
-    "pull request insights repository path is not UTF-8";
 const PR_INSIGHTS_CURRENT_DIRECTORY: &str = "pr_insights_current_directory";
 const ACTIVITY_ABOUT: &str =
     "Show the contribution calendar, punch card, volume and largest commits";
@@ -235,10 +233,9 @@ fn unavailable_activity(reason: ActivityUnavailableReason) -> Result<Output, Fai
     Output::new(COMMAND, &activity, UNAVAILABLE.to_owned())
 }
 async fn local_prs(global: &GlobalArgs) -> Result<RepositoryPrInsightsState, Failure> {
-    let path = match &global.repo {
-        Some(path) => path.clone(),
-        None => match std::env::current_dir() {
-            Ok(path) => path,
+    if global.repo.is_none() {
+        match std::env::current_dir() {
+            Ok(_) => {}
             Err(error)
                 if matches!(
                     error.kind(),
@@ -257,32 +254,30 @@ async fn local_prs(global: &GlobalArgs) -> Result<RepositoryPrInsightsState, Fai
                 }
                 .into());
             }
-        },
-    };
-    let Some(raw) = path.to_str() else {
-        return Err(
-            Error::Validation { reason: INVALID_PR_INSIGHTS_REPOSITORY_PATH.to_owned() }.into()
-        );
-    };
-    let canonical = match git_engine::repository_identity(raw) {
-        Ok(canonical) => canonical,
-        Err(error) => {
-            return match error.code() {
-                "repository_not_found" | "repository_path_unavailable" => {
-                    Ok(RepositoryPrInsightsState::Unavailable {
-                        reason: PrInsightsUnavailableReason::Repository,
-                    })
-                }
-                _ => Err(error.into()),
-            };
         }
+    }
+    let target = match Target::open(global).await {
+        Ok(target) => target,
+        Err(error) if repository_gone(&error) => {
+            return Ok(RepositoryPrInsightsState::Unavailable {
+                reason: PrInsightsUnavailableReason::Repository,
+            });
+        }
+        Err(error) => return Err(error),
     };
-    let directory = data_dir::app_data_dir()?;
-    let sql = store::open_peer_sql_store(&directory)?;
-    let instance = store::CacheInstance::cli()?;
-    let (cache, _) = store::open_cache_store(&directory, &instance)?;
-    Ok(workspace_runtime::pr_flow_insights::load_by_repository_identity(&canonical, &sql, &cache)
+    let result = async {
+        let canonical = target.local()?.common_directory().to_path_buf();
+        let directory = data_dir::app_data_dir()?;
+        let sql = store::open_peer_sql_store(&directory)?;
+        let instance = store::CacheInstance::cli()?;
+        let (cache, _) = store::open_cache_store(&directory, &instance)?;
+        Ok(workspace_runtime::pr_flow_insights::load_by_repository_identity(
+            &canonical, &sql, &cache,
+        )
         .await?)
+    }
+    .await;
+    Failure::settle(result, target.close().await)
 }
 
 pub async fn prs(global: &GlobalArgs) -> Result<Output, Failure> {
@@ -291,16 +286,17 @@ pub async fn prs(global: &GlobalArgs) -> Result<Output, Failure> {
             return Err(Error::RepositoryNotInSession { path: None }.into());
         }
         match Target::open(global).await {
-            Ok(target) => {
-                let state = RepositoryPrInsightsState::Unavailable {
-                    reason: PrInsightsUnavailableReason::RemoteSession,
-                };
-                match target.close().await {
-                    Ok(()) => state,
-                    Err(error) if remote_session_lost(&Failure::from(&error)) => state,
-                    Err(error) => return Err(error.into()),
+            Ok(target) => match target.close().await {
+                Ok(()) => RepositoryPrInsightsState::Unavailable {
+                    reason: PrInsightsUnavailableReason::SyncedData,
+                },
+                Err(error) if remote_session_lost(&Failure::from(&error)) => {
+                    RepositoryPrInsightsState::Unavailable {
+                        reason: PrInsightsUnavailableReason::RemoteSession,
+                    }
                 }
-            }
+                Err(error) => return Err(error.into()),
+            },
             Err(error) if remote_session_lost(&error) => RepositoryPrInsightsState::Unavailable {
                 reason: PrInsightsUnavailableReason::RemoteSession,
             },
@@ -496,7 +492,9 @@ fn repository_gone(error: &Failure) -> bool {
 }
 
 fn remote_session_lost(error: &Failure) -> bool {
-    matches!(error.code(), "remote_transport" | "remote_peer_closed" | "remote_connect")
+    matches!(error.code(), "remote_session_unavailable" | "remote_peer_closed")
+        || matches!(error, Failure::Local(Error::RemoteTransport { reason })
+            if *reason == crate::target::DAEMON_UNREACHABLE)
 }
 
 pub fn present(hotspots: FileHotspots) -> Result<Output, Failure> {

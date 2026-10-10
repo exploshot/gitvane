@@ -216,6 +216,45 @@ async fn pr_insights_closed_remote_session_is_typed_unavailable() {
     assert_eq!(output.result["reason"], "remoteSession");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn pr_insights_active_grant_reports_unsynced_data() {
+    let directory = tempfile::tempdir().expect("directory");
+    let runtime = directory.path().join("runtime");
+    std::fs::create_dir(&runtime).expect("runtime directory");
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(REMOTE_RUNTIME_MODE))
+        .expect("private runtime");
+    std::fs::write(runtime.join("token"), REMOTE_TOKEN).expect("runtime token");
+    let listener = UnixListener::bind(runtime.join("gitvane.sock")).expect("runtime socket");
+    let reads = Arc::new(AtomicUsize::new(0));
+    let server = RemoteServer::new(
+        RemoteInsightsHost { reads: Arc::clone(&reads), interrupt: None },
+        AuthSecret::from_bytes(REMOTE_TOKEN),
+        RemoteIncarnationId::try_from("ci-insights-instance".to_owned()).expect("incarnation"),
+        ProtocolText::try_from("fixture-version".to_owned()).expect("version"),
+        TransportLimits::default(),
+    )
+    .expect("server");
+    let serving = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("client connection");
+        server.serve_private_stream(stream).await.expect("remote session");
+    });
+    let output = tokio::task::spawn_blocking(move || {
+        Process::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime)
+            .args(["--grant", REMOTE_LABEL, "--json", "insights", "prs"])
+            .output()
+            .expect("gv output")
+    })
+    .await
+    .expect("gv task");
+    serving.await.expect("server task");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).expect("gv reply");
+    assert_eq!(reply["result"]["reason"], "syncedData");
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+}
+
 #[tokio::test]
 async fn pr_insights_missing_grant_is_an_authorization_error() {
     let global = GlobalArgs {

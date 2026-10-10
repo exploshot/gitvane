@@ -120,13 +120,23 @@ describe('repository insights', () => {
 
   it('renders unavailable when the remote session closes during an activity read', async () => {
     commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'error', error: {
-      code: 'transport', message: 'Remote session closed',
+      code: 'remote_session_unavailable', message: 'Remote session closed',
     } })
     const wrapper = mountInsights()
     await flushPromises()
     expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(1)
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="insights.failure"]').exists()).toBe(false)
+  })
+
+  it('keeps a remote protocol mismatch as a failure', async () => {
+    commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Remote result mismatch',
+    } })
+    const wrapper = mountInsights()
+    await flushPromises()
+    expect(wrapper.find('[data-ui="insights.failure"]').text()).toContain('transport: Remote result mismatch')
+    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
   })
 
   it('preserves a session scope refusal on an activity read', async () => {

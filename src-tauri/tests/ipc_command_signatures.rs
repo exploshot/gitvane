@@ -13,9 +13,9 @@ const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageReque
 const EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT: usize = 3;
 const COMMAND_SIGNATURE_PREFIX: &str = "async ";
 const GRAPH_INSIGHT_SIGNATURES: [&str; 3] = [
-    "async getGraphDateMap(repoPath: string, snapshot: string) : Promise<Result<GraphDateMap, IpcError>> {",
-    "async getGraphDateSelection(repoPath: string, request: GraphDateSelectionRequest) : Promise<Result<GraphDateSelection, IpcError>> {",
-    "async getGraphHeatRange(repoPath: string, request: GraphHeatRangeRequest) : Promise<Result<GraphHeatRange, IpcError>> {",
+    "async getGraphDateMap(repoPath: string, snapshot: string) : Promise<Result<GraphDateMapOutcome, IpcError>> {",
+    "async getGraphDateSelection(repoPath: string, request: GraphDateSelectionRequest) : Promise<Result<GraphDateSelectionOutcome, IpcError>> {",
+    "async getGraphHeatRange(repoPath: string, request: GraphHeatRangeRequest) : Promise<Result<GraphHeatRangeOutcome, IpcError>> {",
 ];
 const REVIEW_NODE_EXPANSION_SIGNATURES: [&str; EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT] = [
     "async setReviewNodeExpanded(request: SetReviewNodeExpandedRequest) : Promise<Result<ReviewNodeExpansion, IpcError>> {",
@@ -146,6 +146,29 @@ fn registered_command_signature_counts_follow_the_registration() {
                 &fixture,
                 &fixture[..registered.len() - 1],
             );
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn registered_command_signature_counts_follow_a_synthetic_union() {
+    let count = ipc_registration::registered_source_commands().len();
+    assert!(count >= MINIMUM_COMMAND_POPULATION);
+    let names: Vec<String> = (0..count).map(|index| format!("command_{index:03}")).collect();
+    let source = format!(
+        "fn fixture() {{ let _ = tauri_specta::collect_commands![{},]; }}",
+        names.join(",")
+    );
+    let registered = ipc_registration::registered_commands(&source);
+    let signatures: Vec<String> =
+        names.iter().map(|name| format!("async {name}() : Promise<void> {{")).collect();
+    let fixture: Vec<&str> = signatures.iter().map(String::as_str).collect();
+    assert_eq!(registered.len(), count);
+    assert_registered_signature_counts(&registered, &fixture, &fixture);
+    assert!(
+        std::panic::catch_unwind(|| {
+            assert_registered_signature_counts(&registered, &fixture, &fixture[..count - 1]);
         })
         .is_err()
     );

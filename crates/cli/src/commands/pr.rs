@@ -593,7 +593,7 @@ pub fn forward_link_output(
     }
 }
 
-fn unavailable_target_failure(error: &Failure) -> bool {
+pub fn unavailable_target_failure(error: &Failure) -> bool {
     matches!(
         super::insights::insight_failure(error),
         Some(shared_errors::InsightUnavailability::Repository)

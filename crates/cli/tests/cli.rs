@@ -3,6 +3,7 @@ use crate::common;
 use clap::{Parser, error::ErrorKind};
 use common::{assert_failure, gv, gv_in, json_in};
 use gitvane_cli::commands;
+use gitvane_cli::commands::insights::InsightsKind;
 use gitvane_cli::commands::insights::{self, InsightsCommand};
 use gitvane_cli::commands::worktree::WorktreeCommand;
 use gitvane_cli::{Cli, Command, GlobalArgs};
@@ -178,7 +179,112 @@ fn insights_on_a_non_repository_return_typed_unavailable() {
 }
 
 #[test]
-fn hotspots_json_preserves_history_status_failure() {
+fn every_insight_reports_typed_unavailable_for_missing_non_repository_and_vanished_paths() {
+    let directory = tempfile::tempdir().expect("directory");
+    let missing = directory.path().join("missing");
+    let vanished = common::repository();
+    drop(vanished.repo);
+    std::fs::remove_dir_all(&vanished.path).expect("remove repository checkout");
+
+    let commands: &[(&[&str], &str, &str, &str)] = &[
+        (&["insights", "messages"], "insights.messages", "availability", "unavailable"),
+        (&["insights", "size"], "insights.size", "status", "unavailable"),
+        (&["insights", "hotspots", "--since", "0"], "insights.hotspots", "state", "unavailable"),
+        (&["insights", "coupling", common::TRACKED], "insights.coupling", "status", "unavailable"),
+    ];
+    let paths = [
+        ("missing", missing.as_path()),
+        ("non-repository", directory.path()),
+        ("vanished worktree", vanished.path.as_path()),
+    ];
+    assert!(!commands.is_empty());
+    assert!(!paths.is_empty());
+
+    for (path_kind, path) in paths {
+        for (arguments, command, state_field, unavailable) in commands {
+            let (exit, reply) = json_in(path, arguments.iter().copied());
+            assert_eq!(exit, 0, "{path_kind}: {command}: {reply}");
+            assert_eq!(reply["status"], "success", "{path_kind}: {command}: {reply}");
+            assert_eq!(reply["command"], *command, "{path_kind}: {command}: {reply}");
+            assert_eq!(
+                reply["result"][*state_field], *unavailable,
+                "{path_kind}: {command}: {reply}"
+            );
+            match *command {
+                "insights.messages" => {
+                    assert_eq!(reply["result"]["unavailableReason"], "repository")
+                }
+                "insights.size" => assert_eq!(reply["result"]["data"]["reason"], "repository"),
+                "insights.coupling" => assert_eq!(reply["result"]["reason"], "repository"),
+                "insights.hotspots" => {
+                    assert!(!reply["result"]["reason"].as_str().expect("reason").is_empty())
+                }
+                _ => panic!("unexpected insight command"),
+            }
+        }
+    }
+}
+
+#[test]
+fn invalid_remote_grant_does_not_become_an_unavailable_insight() {
+    let global = GlobalArgs {
+        remote: Some(Path::new("/run/gitvane").to_path_buf()),
+        grant: Some("invalid-label".to_owned()),
+        ..GlobalArgs::default()
+    };
+    let kinds = [InsightsKind::Messages, InsightsKind::Size];
+    assert!(!kinds.is_empty());
+    for kind in kinds {
+        let denied = gitvane_cli::Failure::Local(shared_errors::Error::Validation {
+            reason: "the daemon grants no repository with this label".to_owned(),
+        });
+        let result = insights::unavailable_open(denied, &global, kind);
+        let error = result.expect_err("invalid grant must fail");
+        assert_eq!(error.code(), "validation");
+        assert_eq!(error.exit_code(), gitvane_cli::reply::EXIT_INVALID_INPUT);
+    }
+    let commands = [
+        InsightsCommand::Hotspots { since: Some(0) },
+        InsightsCommand::Coupling { path: common::TRACKED.to_owned() },
+    ];
+    assert!(!commands.is_empty());
+    for command in commands {
+        let denied = gitvane_cli::Failure::Local(shared_errors::Error::Validation {
+            reason: "the daemon grants no repository with this label".to_owned(),
+        });
+        let error =
+            insights::unavailable_for(&command, denied).expect_err("invalid grant must fail");
+        assert_eq!(error.code(), "validation");
+        assert_eq!(error.exit_code(), gitvane_cli::reply::EXIT_INVALID_INPUT);
+    }
+}
+
+#[test]
+fn refused_insight_reads_preserve_authorization_error() {
+    let denied = gitvane_cli::Failure::Remote {
+        code: "repository_not_in_session",
+        class: shared_errors::ErrorClass::Refused,
+        message: "repository scope refused".to_owned(),
+    };
+    let output = insights::present_coupling(Err(denied), common::TRACKED);
+    assert_eq!(
+        output.expect_err("scope refusal must fail").exit_code(),
+        gitvane_cli::reply::EXIT_REFUSED
+    );
+}
+
+#[test]
+fn pr_link_does_not_classify_remote_authorization_as_unavailable() {
+    let denied = gitvane_cli::Failure::Remote {
+        code: "repository_not_in_session",
+        class: shared_errors::ErrorClass::Refused,
+        message: "repository scope refused".to_owned(),
+    };
+    assert!(!gitvane_cli::commands::pr::unavailable_target_failure(&denied));
+}
+
+#[test]
+fn hotspots_json_reports_unavailable_when_history_status_fails() {
     let fixture = common::repository();
     let reference = fixture.path.join(".git/refs/heads/broken");
     std::fs::write(reference, format!("{BROKEN_REF_OID}\n")).expect("broken history ref");
@@ -207,8 +313,8 @@ fn hotspots_cli_preserves_transient_read_states() {
 }
 
 #[test]
-fn hotspots_remote_loss_during_shutdown_returns_failure() {
-    let initial = insights::unavailable("remote session lost during read".to_owned())
+fn hotspots_remote_loss_during_shutdown_stays_unavailable() {
+    let initial = insights::hotspots_unavailable("remote session lost during read".to_owned())
         .expect("typed unavailable output");
     let shutdown = shared_errors::Error::Repo {
         operation: "remote_shutdown",
@@ -295,13 +401,34 @@ fn coupling_shutdown_failure_does_not_report_ready_relations() {
         detail: "connection reset".to_owned(),
     };
 
-    let failure = insights::settle(
+    let error = insights::settle(
         &InsightsCommand::Coupling { path: "src/a.ts".to_owned() },
         Ok(ready),
         Err(shutdown),
     )
-    .expect_err("shutdown must fail");
-    assert!(failure.message().contains("connection reset"));
+    .expect_err("repository read failure must remain typed");
+    assert_eq!(error.code(), "repo");
+}
+
+#[test]
+fn coupling_remote_shutdown_loss_is_typed_unavailable() {
+    let ready = gitvane_cli::Output::new(
+        "insights.coupling",
+        &serde_json::json!({ "status": "ready" }),
+        "Coupling based on recent commits\n".to_owned(),
+    )
+    .expect("ready output");
+    let lost = shared_errors::Error::RemotePeerClosed;
+
+    let output = insights::settle(
+        &InsightsCommand::Coupling { path: "src/a.ts".to_owned() },
+        Ok(ready),
+        Err(lost),
+    )
+    .expect("unavailable coupling");
+
+    assert_eq!(output.result["status"], "unavailable");
+    assert_eq!(output.result["reason"], "remoteSession");
 }
 
 #[test]
@@ -344,17 +471,13 @@ fn coupling_remote_repository_loss_is_typed_unavailable() {
 }
 
 #[tokio::test]
-async fn coupling_remote_session_loss_retains_session_identity() {
-    let cases =
-        [shared_errors::Error::RemotePeerClosed, shared_errors::Error::RemoteSessionUnavailable];
-    assert_eq!(cases.len(), 2);
-    for error in cases {
-        let output = insights::present_coupling(Err(error.into()), "src/a.ts")
-            .expect("session loss is unavailable data");
-        assert_eq!(output.result["status"], "unavailable");
-        assert_eq!(output.result["reason"], "remoteSession");
-        assert_eq!(output.exit_code(), 0);
-    }
+async fn coupling_remote_session_loss_is_typed_unavailable() {
+    let lost = shared_errors::Error::RemotePeerClosed;
+
+    let output = insights::present_coupling(Err(lost.into()), "src/a.ts")
+        .expect("transport loss must be unavailable");
+    assert_eq!(output.result["status"], "unavailable");
+    assert_eq!(output.result["reason"], "remoteSession");
 
     let directory = tempfile::tempdir().expect("directory");
     let runtime = directory.path().join("missing-runtime");
@@ -363,96 +486,151 @@ async fn coupling_remote_session_loss_retains_session_identity() {
         grant: Some("main".to_owned()),
         ..GlobalArgs::default()
     };
-    let opened = commands::run(
+    let error = commands::run(
         Command::Insights {
             command: InsightsCommand::Coupling { path: common::TRACKED.to_owned() },
         },
         &global,
     )
     .await
-    .expect("opening a missing remote session is unavailable data");
-
-    assert_eq!(opened.result["status"], "unavailable");
-    assert_eq!(opened.result["reason"], "remoteSession");
+    .expect_err("missing runtime is a transport error");
+    assert_eq!(error.code(), "remote_transport");
 }
 
-#[tokio::test]
-async fn unreadable_daemon_token_is_an_error_and_missing_daemon_is_unavailable() {
-    let directory = tempfile::tempdir().expect("runtime root");
-    let runtime = directory.path().join("daemon");
-    std::fs::create_dir(&runtime).expect("daemon runtime");
-    std::fs::create_dir(runtime.join("token")).expect("unreadable token fixture");
-    let command = || Command::Insights {
-        command: InsightsCommand::Coupling { path: common::TRACKED.to_owned() },
-    };
+#[test]
+fn gv_insights_preserve_loss_and_refusal_across_commands() {
+    use shared_errors::ErrorClass;
+    let cases = [
+        ("repository_path_unavailable", ErrorClass::NotFound, false),
+        ("repository_not_found", ErrorClass::NotFound, false),
+        ("worktree_not_a_working_tree", ErrorClass::NotFound, false),
+        ("remote_peer_closed", ErrorClass::Transport, true),
+    ];
+    assert_eq!(cases.len(), 4);
     let global = GlobalArgs {
-        remote: Some(runtime),
-        grant: Some("main".to_owned()),
+        remote: Some(Path::new("/run/gitvane").to_path_buf()),
         ..GlobalArgs::default()
     };
-    let failure = commands::run(command(), &global).await.expect_err("token read must fail");
-    assert_eq!(failure.code(), "credential_file");
-    let stopped_runtime = directory.path().join("stopped-daemon");
-    std::fs::create_dir(&stopped_runtime).expect("stopped daemon runtime");
-    std::fs::write(stopped_runtime.join("token"), [DAEMON_TOKEN_BYTE; DAEMON_TOKEN_BYTES])
-        .expect("stopped daemon token");
-    let missing = GlobalArgs { remote: Some(stopped_runtime), ..global };
-    let output =
-        commands::run(command(), &missing).await.expect("missing daemon is unavailable data");
-    assert_eq!(output.result["status"], "unavailable");
-    assert_eq!(output.result["reason"], "remoteSession");
-}
-
-#[test]
-fn coupling_remote_connection_error_remains_typed() {
-    let error =
-        shared_errors::Error::RemoteConnection { message: "remote result mismatch".to_owned() };
-
-    let failure = insights::present_coupling(Err(error.into()), "src/a.ts")
-        .expect_err("remote connection error must remain typed");
-    assert_eq!(failure.code(), "remote_connect");
-}
-
-#[test]
-fn insights_history_open_refusals_remain_typed_failures() {
-    fn assert_refusal(command: InsightsCommand) {
-        let denied = gitvane_cli::Failure::Local(shared_errors::Error::RepositoryNotInSession {
-            path: None,
-        });
-        let failure =
-            insights::unavailable_for(&command, denied).expect_err("scope refusal must fail");
-        assert_eq!(failure.code(), "repository_not_in_session");
-        let denied =
-            gitvane_cli::Failure::Local(shared_errors::Error::ProviderRepositoryNotAdmitted {
-                repository: "repository".to_owned(),
-            });
-        let failure =
-            insights::unavailable_for(&command, denied).expect_err("invalid grant must fail");
-        assert_eq!(failure.code(), "provider_repository_not_admitted");
+    for (code, class, remote) in cases {
+        let failure = || gitvane_cli::Failure::Remote {
+            code,
+            class,
+            message: "insight source unavailable".to_owned(),
+        };
+        let coupling = insights::present_coupling(Err(failure()), common::TRACKED)
+            .expect("coupling unavailable");
+        assert_eq!(coupling.result["status"], "unavailable");
+        assert_eq!(coupling.result["reason"], if remote { "remoteSession" } else { "repository" });
+        let hotspots =
+            insights::unavailable_for(&InsightsCommand::Hotspots { since: Some(0) }, failure())
+                .expect("hotspots unavailable");
+        assert_eq!(hotspots.result["state"], "unavailable");
+        let messages = insights::unavailable_open(failure(), &global, InsightsKind::Messages)
+            .expect("message insight unavailable");
+        assert_eq!(messages.result["availability"], "unavailable");
+        let size = insights::unavailable_open(failure(), &global, InsightsKind::Size)
+            .expect("history size unavailable");
+        assert_eq!(size.result["status"], "unavailable");
+        assert!(gitvane_cli::commands::agent::stats_loss(&failure()));
+        let graph_kinds = [
+            gitvane_cli::commands::graph::GraphInsightKind::DateMap,
+            gitvane_cli::commands::graph::GraphInsightKind::DateSelection,
+            gitvane_cli::commands::graph::GraphInsightKind::HeatRange,
+        ];
+        assert_eq!(graph_kinds.len(), 3);
+        for kind in graph_kinds {
+            let graph = gitvane_cli::commands::graph::unavailable_insight(kind, failure())
+                .expect("graph insight unavailable");
+            assert_eq!(graph.result["status"], "unavailable");
+        }
     }
-    assert_refusal(InsightsCommand::Hotspots { since: Some(0) });
-    assert_refusal(InsightsCommand::Coupling { path: common::TRACKED.to_owned() });
+    let errors =
+        ["remote_transport", "remote_connect", "remote_protocol", "remote_request_capacity_busy"];
+    assert_eq!(errors.len(), 4);
+    for code in errors {
+        let failure = || gitvane_cli::Failure::Remote {
+            code,
+            class: ErrorClass::Transport,
+            message: "remote read failed".to_owned(),
+        };
+        assert!(insights::present_coupling(Err(failure()), common::TRACKED).is_err());
+        assert!(
+            insights::unavailable_for(&InsightsCommand::Hotspots { since: Some(0) }, failure())
+                .is_err()
+        );
+        assert!(insights::unavailable_open(failure(), &global, InsightsKind::Messages).is_err());
+        assert!(insights::unavailable_open(failure(), &global, InsightsKind::Size).is_err());
+        assert!(!gitvane_cli::commands::agent::stats_loss(&failure()));
+        for kind in [
+            gitvane_cli::commands::graph::GraphInsightKind::DateMap,
+            gitvane_cli::commands::graph::GraphInsightKind::DateSelection,
+            gitvane_cli::commands::graph::GraphInsightKind::HeatRange,
+        ] {
+            assert!(gitvane_cli::commands::graph::unavailable_insight(kind, failure()).is_err());
+        }
+    }
+    let refused = || gitvane_cli::Failure::Remote {
+        code: "repository_not_in_session",
+        class: ErrorClass::Refused,
+        message: "scope refused".to_owned(),
+    };
+    assert!(insights::present_coupling(Err(refused()), common::TRACKED).is_err());
+    assert!(
+        insights::unavailable_for(&InsightsCommand::Hotspots { since: Some(0) }, refused())
+            .is_err()
+    );
+    assert!(insights::unavailable_open(refused(), &global, InsightsKind::Messages).is_err());
+    assert!(insights::unavailable_open(refused(), &global, InsightsKind::Size).is_err());
+    assert!(!gitvane_cli::commands::agent::stats_loss(&refused()));
+    for kind in [
+        gitvane_cli::commands::graph::GraphInsightKind::DateMap,
+        gitvane_cli::commands::graph::GraphInsightKind::DateSelection,
+        gitvane_cli::commands::graph::GraphInsightKind::HeatRange,
+    ] {
+        assert!(gitvane_cli::commands::graph::unavailable_insight(kind, refused()).is_err());
+    }
 }
 
-#[tokio::test]
-async fn pr_link_remote_session_loss_keeps_its_error_code() {
-    let directory = tempfile::tempdir().expect("directory");
+#[test]
+fn insight_read_failure_wins_over_session_loss_during_close() {
+    use shared_errors::{Error, ErrorClass};
+
     let global = GlobalArgs {
-        remote: Some(directory.path().join("missing-runtime")),
-        grant: Some("main".to_owned()),
+        remote: Some(Path::new("/run/gitvane").to_path_buf()),
         ..GlobalArgs::default()
     };
-    let error = commands::run(
-        Command::Pr {
-            command: gitvane_cli::commands::pr::PrCommand::Link {
-                command: gitvane_cli::commands::pr::LinkCommand::Resolve,
-            },
-        },
-        &global,
-    )
-    .await
-    .expect_err("session loss is not repository loss");
-    assert_eq!(error.code(), "remote_session_unavailable");
+    let kinds = [InsightsKind::Messages, InsightsKind::Size];
+    let failures = [
+        ("repository_not_in_session", ErrorClass::Refused),
+        ("remote_protocol", ErrorClass::Transport),
+    ];
+    assert_eq!(kinds.len(), 2);
+    assert_eq!(failures.len(), 2);
+    for kind in kinds {
+        for (code, class) in failures {
+            let read = gitvane_cli::Failure::Remote {
+                code,
+                class,
+                message: "remote read failed".to_owned(),
+            };
+            let result =
+                insights::settle_messages_size(Err(read), Err(Error::RemotePeerClosed), kind);
+            let error = result.expect_err("read failure must win");
+            assert_eq!(error.code(), code);
+            assert_eq!(error.class(), class);
+            assert!(error.message().contains("remote read failed"));
+        }
+        let output = insights::unavailable_open(
+            gitvane_cli::Failure::Local(Error::RemotePeerClosed),
+            &global,
+            kind,
+        )
+        .expect("session loss is an unavailable insight");
+        let result = insights::settle_messages_size(Ok(output), Err(Error::RemotePeerClosed), kind)
+            .expect("successful read with lost session remains unavailable");
+        let field = if matches!(kind, InsightsKind::Messages) { "availability" } else { "status" };
+        assert_eq!(result.result[field], "unavailable");
+    }
 }
 
 #[test]

@@ -4,7 +4,7 @@ use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
-pub const SCHEMA_VERSION: u32 = 18;
+pub const SCHEMA_VERSION: u32 = 20;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
@@ -12,6 +12,9 @@ pub const STORE_FILE_NAME: &str = "state.redb";
 
 pub const CACHE_IDENTITY_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("cache_identity_v1");
+
+pub const AGENT_RUN_STATS_CACHE_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("agent_run_stats_cache_v2");
 
 pub const META_TABLE: TableDefinition<&str, u32> = TableDefinition::new("meta");
 
@@ -26,6 +29,9 @@ pub const PR_FLOW_INSIGHTS_CACHE_TABLE: TableDefinition<&str, &[u8]> =
 
 pub const CI_INSIGHTS_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("ci_insights_cache_v1");
+
+pub const HISTORY_SIZE_CACHE_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("history_size_cache_v1");
 
 pub const COUPLING_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("coupling_cache_v1");
@@ -184,8 +190,8 @@ pub const REPOSITORY_CONFIGURATION_TABLE: TableDefinition<&str, &[u8]> =
 pub const ACCOUNT_REGISTRY_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("account_registry_v1");
 
-// Tables ensure_schema_version (db.rs) unconditionally opens. See NGG-277.
-pub fn durable_table_registry() -> [&'static str; 18] {
+// NGG-277
+pub fn durable_table_registry() -> [&'static str; 19] {
     [
         META_TABLE.name(),
         COMMIT_GRAPH_CACHE_TABLE.name(),
@@ -193,6 +199,7 @@ pub fn durable_table_registry() -> [&'static str; 18] {
         APP_SETTINGS_TABLE.name(),
         WORKSPACE_SESSION_TABLE.name(),
         COMMIT_NODE_CACHE_TABLE.name(),
+        HISTORY_SIZE_CACHE_TABLE.name(),
         COUPLING_CACHE_TABLE.name(),
         GRAPH_DATE_CACHE_TABLE.name(),
         GRAPH_HEAT_CACHE_TABLE.name(),

@@ -55,7 +55,6 @@ const EXIT_POLL: Duration = Duration::from_millis(20);
 const STATE_UNAVAILABLE: &str = "remote state unavailable";
 const OUTCOME_UNKNOWN: &str = "remote mutation outcome unknown; it was not retried";
 const REGISTRY_CLOSED: &str = "remote registry closed";
-const SESSION_RETIRED: &str = "remote session retired";
 const READ_JOB_ONLY: &str = "remote read jobs accept only repository reads";
 const TRANSPORT_JOB: &str = "remote pulls require a job identity; fetch and push accept none";
 const HOST_CREDENTIAL_UNAVAILABLE: &str = "remote host credentials are unavailable";
@@ -167,17 +166,60 @@ struct Binding {
     session: Arc<Session>,
     grant: RemoteGrantId,
 }
+enum EndpointGrant {
+    Current(Binding),
+    Retired,
+    Foreign,
+    Unknown,
+}
 #[derive(Default)]
 struct Connections {
     sessions: HashMap<(String, String), Arc<Session>>,
+    retired_sessions: HashMap<(String, String), Vec<Weak<()>>>,
     endpoints: HashMap<String, Binding>,
-    retired_endpoints: HashMap<String, Weak<()>>,
+    retired_endpoints: HashMap<String, Vec<Weak<()>>>,
     jobs: read_jobs::ReadJobs,
     closed: bool,
 }
 impl Connections {
+    fn grant(&self, owner: &RemoteWindow, endpoint: &str) -> EndpointGrant {
+        if let Some(binding) = self.endpoints.get(endpoint)
+            && Arc::ptr_eq(&owner.identity, &binding.session.owner.identity)
+        {
+            return EndpointGrant::Current(binding.clone());
+        }
+        if was_granted(self.retired_endpoints.get(endpoint).map(Vec::as_slice), &owner.identity) {
+            return EndpointGrant::Retired;
+        }
+        if self.endpoints.contains_key(endpoint) {
+            return EndpointGrant::Foreign;
+        }
+        EndpointGrant::Unknown
+    }
+    fn bound(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<Binding> {
+        match self.grant(owner, endpoint) {
+            EndpointGrant::Current(binding)
+                if !self.closed
+                    && !owner.closed.load(Ordering::Acquire)
+                    && binding.session.active.load(Ordering::Acquire) =>
+            {
+                Ok(binding)
+            }
+            EndpointGrant::Current(_) | EndpointGrant::Retired => Err(Error::RemotePeerClosed),
+            EndpointGrant::Foreign => Err(transport("remote endpoint belongs to another window")),
+            EndpointGrant::Unknown => Err(transport("remote endpoint not registered")),
+        }
+    }
     fn admit_repository(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<()> {
         self.read_binding(owner, endpoint).map(|_| ())
+    }
+    fn read_binding(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<Binding> {
+        if let EndpointGrant::Current(binding) = self.grant(owner, endpoint)
+            && !binding.session.published.load(Ordering::Acquire)
+        {
+            return Err(Error::RemoteSessionUnavailable);
+        }
+        self.bound(owner, endpoint)
     }
     fn non_read_binding(
         &self,
@@ -189,72 +231,50 @@ impl Connections {
             other => other,
         })
     }
-    fn read_binding(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<Binding> {
-        if let Some(binding) = self.endpoints.get(endpoint) {
-            if !Arc::ptr_eq(&owner.identity, &binding.session.owner.identity) {
-                return Err(Error::RepositoryNotInSession { path: None });
-            }
-            if !binding.session.published.load(Ordering::Acquire) {
-                return Err(Error::RemoteSessionUnavailable);
-            }
-            if !self.closed
-                && !owner.closed.load(Ordering::Acquire)
-                && binding.session.active.load(Ordering::Acquire)
-            {
-                return Ok(binding.clone());
-            }
-            return Err(Error::RemotePeerClosed);
-        }
-        let RepositoryEndpoint::Remote { .. } = parse_repository_endpoint(endpoint)? else {
-            return Err(transport("local endpoint cannot use remote routing"));
-        };
-        if self
-            .retired_endpoints
-            .get(endpoint)
-            .and_then(Weak::upgrade)
-            .is_some_and(|identity| Arc::ptr_eq(&owner.identity, &identity))
-        {
-            return Err(Error::RemotePeerClosed);
-        }
-        Err(Error::RepositoryNotInSession { path: None })
-    }
     fn fence(
         &self,
         owner: &RemoteWindow,
         endpoint: &str,
         session: &Arc<Session>,
     ) -> shared_errors::Result<()> {
-        if self.closed || owner.closed.load(Ordering::Acquire) {
-            return Err(Error::RemotePeerClosed);
-        }
-        if !Arc::ptr_eq(&owner.identity, &session.owner.identity)
-            || !self.current(endpoint, session)
-        {
+        let binding = self.bound(owner, endpoint)?;
+        if !Arc::ptr_eq(&binding.session, session) {
             return Err(Error::RemotePeerClosed);
         }
         Ok(())
     }
     fn retire_endpoints(&mut self, session: &Arc<Session>) {
-        let retired: Vec<_> = self
-            .endpoints
-            .iter()
-            .filter(|(_, binding)| Arc::ptr_eq(&binding.session, session))
-            .map(|(endpoint, _)| (endpoint.clone(), Arc::downgrade(&session.owner.identity)))
-            .collect();
-        for (endpoint, owner) in retired {
-            self.endpoints.remove(&endpoint);
-            if session.published.load(Ordering::Acquire) {
-                self.retired_endpoints.insert(endpoint, owner);
-            }
+        let key = session_key(&session.catalog);
+        if session.published.load(Ordering::Acquire)
+            && self.sessions.get(&key).is_some_and(|current| Arc::ptr_eq(current, session))
+        {
+            remember_grant(self.retired_sessions.entry(key).or_default(), &session.owner.identity);
         }
-        self.retired_endpoints.retain(|_, owner| owner.strong_count() != 0);
+        self.endpoints.retain(|endpoint, binding| {
+            if !Arc::ptr_eq(&binding.session, session) {
+                return true;
+            }
+            if session.published.load(Ordering::Acquire) {
+                remember_grant(
+                    self.retired_endpoints.entry(endpoint.clone()).or_default(),
+                    &session.owner.identity,
+                );
+            }
+            false
+        });
     }
-    fn current(&self, endpoint: &str, session: &Arc<Session>) -> bool {
-        session.active.load(Ordering::Acquire)
-            && self
-                .endpoints
-                .get(endpoint)
-                .is_some_and(|binding| Arc::ptr_eq(&binding.session, session))
+}
+fn was_granted(owners: Option<&[Weak<()>]>, owner: &Arc<()>) -> bool {
+    owners.is_some_and(|owners| {
+        owners.iter().any(|identity| {
+            identity.upgrade().is_some_and(|identity| Arc::ptr_eq(&identity, owner))
+        })
+    })
+}
+fn remember_grant(owners: &mut Vec<Weak<()>>, owner: &Arc<()>) {
+    owners.retain(|identity| identity.strong_count() > 0);
+    if !owners.iter().any(|identity| identity.ptr_eq(&Arc::downgrade(owner))) {
+        owners.push(Arc::downgrade(owner));
     }
 }
 #[derive(Default)]
@@ -623,35 +643,46 @@ impl RemoteConnections {
     ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
         let session = {
             let state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
-            if state.closed || owner.closed.load(Ordering::Acquire) {
-                return Err(transport(REGISTRY_CLOSED));
-            }
             let key = (session_id.to_owned(), incarnation.to_owned());
-            let session = state
-                .sessions
-                .get(&key)
-                .ok_or_else(|| transport("remote connection not registered"))?;
-            if !Arc::ptr_eq(&owner.identity, &session.owner.identity) {
+            let session = state.sessions.get(&key);
+            if let Some(session) = session
+                && Arc::ptr_eq(&owner.identity, &session.owner.identity)
+            {
+                if state.closed
+                    || owner.closed.load(Ordering::Acquire)
+                    || !session.active.load(Ordering::Acquire)
+                {
+                    return Err(Error::RemotePeerClosed);
+                }
+                Arc::clone(session)
+            } else if was_granted(
+                state.retired_sessions.get(&key).map(Vec::as_slice),
+                &owner.identity,
+            ) {
+                return Err(Error::RemotePeerClosed);
+            } else if session.is_some() {
                 return Err(transport("remote connection belongs to another window"));
+            } else {
+                return Err(transport("remote connection not registered"));
             }
-            if !session.active.load(Ordering::Acquire) {
-                return Err(transport(SESSION_RETIRED));
-            }
-            Arc::clone(session)
         };
         let grant = session.client.host_grant().clone();
         let response = session.client.request(grant, operation.clone()).await?;
         {
             let state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
-            if state.closed
-                || owner.closed.load(Ordering::Acquire)
-                || !session.active.load(Ordering::Acquire)
+            if state.closed || owner.closed.load(Ordering::Acquire) {
+                if fenced(&operation) {
+                    return Err(Error::RemotePeerClosed);
+                }
+                return Err(transport(OUTCOME_UNKNOWN));
+            }
+            if !session.active.load(Ordering::Acquire)
                 || !state
                     .sessions
                     .get(&(session_id.to_owned(), incarnation.to_owned()))
                     .is_some_and(|current| Arc::ptr_eq(current, &session))
             {
-                return Err(transport(OUTCOME_UNKNOWN));
+                return Err(Error::RemotePeerClosed);
             }
         }
         matched(response, &operation)
@@ -774,6 +805,9 @@ impl RemoteConnections {
                 state.retire_endpoints(session);
             }
             state.jobs.stop_owner(owner.map(|owner| &owner.identity));
+            for session in &sessions {
+                state.retire_endpoints(session);
+            }
             sessions
         };
         self.observe_sessions(sessions).await
@@ -789,7 +823,7 @@ async fn observe_all(
         outcome = merge(outcome, session.observe().await);
         let removed = match state.upgrade() {
             Some(state) => lock(&state).map(|mut state| {
-                state.endpoints.retain(|_, binding| !Arc::ptr_eq(&binding.session, &session));
+                state.retire_endpoints(&session);
                 state.sessions.retain(|_, current| !Arc::ptr_eq(current, &session));
             }),
             None => Ok(()),

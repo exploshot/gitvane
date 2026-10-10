@@ -66,6 +66,24 @@ fn mcp_repository_owner_coverage_reports_unknown_without_a_remote() {
     );
 }
 #[test]
+fn mcp_exposes_repository_history_size_as_a_read_tool() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1700, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    assert_eq!(tools.iter().filter(|tool| tool["name"] == "insights.size").count(), 1);
+    let result = call_tool(&mut server, 1701, "insights.size", json!({}));
+    let data = &result["result"]["structuredContent"]["result"];
+    assert_eq!(data["status"], "ready");
+    let blobs = data["data"]["blobs"].as_array().unwrap();
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
+    assert!(!head.is_empty());
+    assert!(blobs.len() >= head.len());
+    assert_eq!(blobs[0]["path"], common::TRACKED);
+}
+
+#[test]
 fn mcp_log_exposes_bounded_pickaxe_search() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
@@ -3081,7 +3099,7 @@ fn remote_mcp_hides_repository_path_tools_even_with_path_inspection_permission()
 
 #[test]
 fn agent_interaction_tools_advertise_only_approved_operations() {
-    const EXPECTED_AGENT_TOOLS: usize = 34;
+    const EXPECTED_AGENT_TOOLS: usize = 36;
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 120, "method": "tools/list"}));
@@ -3098,6 +3116,8 @@ fn agent_interaction_tools_advertise_only_approved_operations() {
         "agent.run.output",
         "agent.run.detail",
         "agent.run.list",
+        "agent.run.stats",
+        "agent.stats",
         "agent.run.replay",
         "agent.run.artifact",
         "agent.run.author",

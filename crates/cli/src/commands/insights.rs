@@ -4,24 +4,28 @@ use shared_errors::{Error, InsightUnavailability};
 use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::repository_insights::{
     ActivityGrouping, ActivityQuery, ActivityUnavailableReason, CouplingReport,
-    CouplingUnavailableReason, INSIGHT_REMOTE_SESSION_REASON, INSIGHT_REPOSITORY_REASON,
-    OwnershipGaps, RepositoryActivity,
+    CouplingUnavailableReason, HistorySizeOutcome, HistorySizeUnavailable,
+    INSIGHT_REMOTE_SESSION_REASON, INSIGHT_REPOSITORY_REASON, OwnershipGaps, RepositoryActivity,
 };
 use shared_types::{
-    CiInsights, CiInsightsUnavailableReason, PrInsightsUnavailableReason, RepositoryPrInsightsState,
+    CiInsights, CiInsightsUnavailableReason, MessageAvailability, MessageInsights,
+    MessageUnavailableReason, PrInsightsUnavailableReason, RepositoryPrInsightsState,
 };
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::time::{SystemTime, UNIX_EPOCH};
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
+use super::history::RefSelection;
 use crate::GlobalArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
-const COMMAND: &str = "insights.activity";
+use crate::views::sanitize;
+use workspace_runtime::message_insights::SAMPLE_LIMIT;
+const ACTIVITY_COMMAND: &str = "insights.activity";
 const CI_COMMAND: &str = "insights.ci";
 const PR_PAGE_LIMIT: u32 = shared_types::MAX_PULL_REQUEST_PAGE_SIZE;
 const PR_MAX_PAGES: u32 = shared_types::PULL_REQUEST_LIST_LIMIT / PR_PAGE_LIMIT;
@@ -29,7 +33,7 @@ const INVALID_PULL_REQUEST_NUMBER: &str = "cached pull request number is invalid
 const PRS_COMMAND: &str = "insights.prs";
 const PRS_ABOUT: &str = "Summarize synced pull request flow for this repository";
 const AVAILABLE_TEXT: &str = "Repository pull request insights are available.\n";
-const UNAVAILABLE_TEXT: &str = "Repository pull request insights are unavailable.\n";
+const PR_UNAVAILABLE_TEXT: &str = "Repository pull request insights are unavailable.\n";
 const PR_INSIGHTS_CURRENT_DIRECTORY: &str = "pr_insights_current_directory";
 const ACTIVITY_ABOUT: &str =
     "Show the contribution calendar, punch card, volume and largest commits";
@@ -54,41 +58,6 @@ impl From<GroupBy> for ActivityGrouping {
             GroupBy::Month => Self::Month,
         }
     }
-}
-
-#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
-pub enum InsightsCommand {
-    #[command(about = "Show flaky checks, duration trends and slowest CI jobs")]
-    Ci {
-        #[arg(long, help = "Pull request number to inspect")]
-        number: Option<u64>,
-    },
-    #[command(about = PRS_ABOUT)]
-    Prs,
-    #[command(about = ACTIVITY_ABOUT)]
-    Activity {
-        #[arg(long, help = "First UTC day as a Unix day number")]
-        from_day: Option<i64>,
-        #[arg(long, help = "Last UTC day as a Unix day number")]
-        through_day: Option<i64>,
-        #[arg(long, value_enum, default_value_t = DEFAULT_GROUPING)]
-        group_by: GroupBy,
-    },
-    #[command(about = "Rank file churn in indexed repository history")]
-    Hotspots {
-        #[arg(long, help = "Include commits since this Unix timestamp in seconds")]
-        since: Option<i64>,
-    },
-    #[command(about = "Show hotspot files and directories without CODEOWNERS coverage")]
-    Owners {
-        #[arg(long, help = "Include commits since this Unix timestamp in seconds")]
-        since: Option<i64>,
-    },
-    #[command(about = COUPLING_ABOUT)]
-    Coupling {
-        #[arg(value_name = "PATH", value_parser = crate::parse_text, help = "Repository path to inspect for coupled changes")]
-        path: String,
-    },
 }
 
 pub async fn wait_for_activity<F, FutureRead>(mut read: F) -> Result<RepositoryActivity, Failure>
@@ -127,7 +96,7 @@ async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Out
         Err(error) => return activity_read_failure(error),
     };
     let ReadResult::CommitIndexStatus(mut status) = indexed else {
-        return Err(result_mismatch(COMMAND));
+        return Err(result_mismatch(ACTIVITY_COMMAND));
     };
     while !status.is_complete {
         let progress = match target
@@ -140,7 +109,7 @@ async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Out
             }
         };
         let ReadResult::CommitIndexProgress(next) = progress else {
-            return Err(result_mismatch(COMMAND));
+            return Err(result_mismatch(ACTIVITY_COMMAND));
         };
         status = next;
         if !status.is_complete {
@@ -153,7 +122,7 @@ async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Out
         async move {
             let read = target.read(ReadOperation::RepositoryActivity { snapshot, query }).await?;
             let ReadResult::RepositoryActivity(activity) = read else {
-                return Err(result_mismatch(COMMAND));
+                return Err(result_mismatch(ACTIVITY_COMMAND));
             };
             Ok(activity)
         }
@@ -167,10 +136,10 @@ async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Out
         RepositoryActivity::Ready { calendar, indexed_count, .. } => {
             format!("{indexed_count} commits indexed across {} active days\n", calendar.len())
         }
-        RepositoryActivity::Building => return Err(result_mismatch(COMMAND)),
+        RepositoryActivity::Building => return Err(result_mismatch(ACTIVITY_COMMAND)),
         RepositoryActivity::Unavailable { .. } => UNAVAILABLE.to_owned(),
     };
-    Output::new(COMMAND, &activity, text)
+    Output::new(ACTIVITY_COMMAND, &activity, text)
 }
 
 fn activity_query(
@@ -240,7 +209,7 @@ pub fn activity_read_failure(failure: Failure) -> Result<Output, Failure> {
 
 fn unavailable_activity(reason: ActivityUnavailableReason) -> Result<Output, Failure> {
     let activity = RepositoryActivity::Unavailable { reason };
-    Output::new(COMMAND, &activity, UNAVAILABLE.to_owned())
+    Output::new(ACTIVITY_COMMAND, &activity, UNAVAILABLE.to_owned())
 }
 async fn local_prs(global: &GlobalArgs) -> Result<RepositoryPrInsightsState, Failure> {
     if global.repo.is_none() {
@@ -322,7 +291,7 @@ pub async fn prs(global: &GlobalArgs) -> Result<Output, Failure> {
     };
     let text = match &state {
         RepositoryPrInsightsState::Available { .. } => AVAILABLE_TEXT,
-        RepositoryPrInsightsState::Unavailable { .. } => UNAVAILABLE_TEXT,
+        RepositoryPrInsightsState::Unavailable { .. } => PR_UNAVAILABLE_TEXT,
     };
     Output::new(PRS_COMMAND, &state, text.to_owned())
 }
@@ -345,7 +314,7 @@ pub fn ci_output(report: &CiInsights) -> Result<Output, Failure> {
     Output::new(CI_COMMAND, report, format!("{text}\n"))
 }
 
-pub async fn run(number: Option<u64>, global: &GlobalArgs) -> Result<Output, Failure> {
+pub async fn run_ci(number: Option<u64>, global: &GlobalArgs) -> Result<Output, Failure> {
     let target = match Target::open(global).await {
         Ok(target) => target,
         Err(error) => return ci_collect_failure(error),
@@ -499,13 +468,307 @@ const PROVIDER_REPOSITORY_NOT_ADMITTED_CODE: &str = "provider_repository_not_adm
 const INVALID_COUPLING_COUNTS: &str = "coupling relation has invalid counts";
 const UNSUPPORTED_INSIGHTS_COMMAND: &str = "unsupported insights command";
 
-pub fn unavailable(reason: String) -> Result<Output, Failure> {
+const COMMAND: &str = "insights.messages";
+const INDEX_WAIT: Duration = Duration::from_secs(3);
+const INDEX_POLL: Duration = Duration::from_millis(50);
+const UNAVAILABLE_TEXT: &str = "Commit-message guidance unavailable.\n";
+const INDEXING_TEXT: &str = "Indexing: commit-message guidance unavailable.\n";
+const NO_HISTORY_TEXT: &str = "No history: commit-message guidance unavailable.\n";
+const SIZE_COMMAND: &str = "insights.size";
+const SIZE_TITLE: &str = "Largest history blobs";
+const SIZE_UNAVAILABLE: &str = "History size audit is unavailable.\n";
+const SIZE_ESTIMATE: &str = "Estimated recoverable bytes for listed unique blobs: ";
+const HEAD_STATE: &str = "HEAD";
+const RETAINED_STATE: &str = "retained at HEAD under another path";
+const HISTORICAL_STATE: &str = "history";
+
+#[derive(Clone, Copy)]
+pub enum InsightsKind {
+    Messages,
+    Size,
+    Hotspots,
+    Coupling,
+    Other,
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum InsightsCommand {
+    #[command(about = "Show flaky checks, duration trends and slowest CI jobs")]
+    Ci {
+        #[arg(long, help = "Pull request number to inspect")]
+        number: Option<u64>,
+    },
+    #[command(about = PRS_ABOUT)]
+    Prs,
+    #[command(about = ACTIVITY_ABOUT)]
+    Activity {
+        #[arg(long, help = "First UTC day as a Unix day number")]
+        from_day: Option<i64>,
+        #[arg(long, help = "Last UTC day as a Unix day number")]
+        through_day: Option<i64>,
+        #[arg(long, value_enum, default_value_t = DEFAULT_GROUPING)]
+        group_by: GroupBy,
+    },
+
+    #[command(about = "Show repository commit-message conventions and staged-path suggestions")]
+    Messages,
+    #[command(about = "List the largest blobs reachable in repository history")]
+    Size {
+        #[command(flatten)]
+        refs: RefSelection,
+    },
+    #[command(about = "Rank file churn in indexed repository history")]
+    Hotspots {
+        #[arg(long, help = "Include commits since this Unix timestamp in seconds")]
+        since: Option<i64>,
+    },
+    #[command(about = "Show hotspot files and directories without CODEOWNERS coverage")]
+    Owners {
+        #[arg(long, help = "Include commits since this Unix timestamp in seconds")]
+        since: Option<i64>,
+    },
+    #[command(about = COUPLING_ABOUT)]
+    Coupling {
+        #[arg(value_name = "PATH", value_parser = crate::parse_text, help = "Repository path to inspect for coupled changes")]
+        path: String,
+    },
+}
+
+impl InsightsCommand {
+    pub fn kind(&self) -> InsightsKind {
+        match self {
+            Self::Messages => InsightsKind::Messages,
+            Self::Size { .. } => InsightsKind::Size,
+            Self::Hotspots { .. } => InsightsKind::Hotspots,
+            Self::Coupling { .. } => InsightsKind::Coupling,
+            Self::Ci { .. } | Self::Prs | Self::Activity { .. } | Self::Owners { .. } => {
+                InsightsKind::Other
+            }
+        }
+    }
+}
+
+pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Failure> {
+    match command {
+        InsightsCommand::Messages => render(read(target, None).await?),
+        InsightsCommand::Hotspots { since } => {
+            run_history(InsightsCommand::Hotspots { since }, target).await
+        }
+        InsightsCommand::Coupling { path } => coupling(path, target).await,
+        InsightsCommand::Owners { since } => {
+            run_history(InsightsCommand::Owners { since }, target).await
+        }
+        InsightsCommand::Activity { from_day, through_day, group_by } => {
+            activity(from_day, through_day, group_by, target).await
+        }
+        InsightsCommand::Ci { .. } | InsightsCommand::Prs => {
+            Err(Error::Validation { reason: UNSUPPORTED_INSIGHTS_COMMAND.to_owned() }.into())
+        }
+        InsightsCommand::Size { refs } => {
+            let result =
+                match target.read(ReadOperation::HistorySize { scope: refs.into_scope() }).await {
+                    Ok(result) => result,
+                    Err(error) if unavailable_size_read(&error) => {
+                        return unavailable(size_unavailable_reason(&error));
+                    }
+                    Err(error) => return Err(error),
+                };
+            let ReadResult::HistorySize(outcome) = result else {
+                return Err(result_mismatch(SIZE_COMMAND));
+            };
+            output(&outcome)
+        }
+    }
+}
+
+pub fn unavailable_open(
+    error: Failure,
+    _global: &GlobalArgs,
+    kind: InsightsKind,
+) -> Result<Output, Failure> {
+    if !(if matches!(kind, InsightsKind::Size) {
+        unavailable_size_read(&error)
+    } else {
+        unavailable_read(&error)
+    }) {
+        return Err(error);
+    }
+    if matches!(kind, InsightsKind::Size) {
+        return unavailable(size_unavailable_reason(&error));
+    }
+    render(unavailable_message_insights(&error))
+}
+
+pub fn settle_messages_size(
+    outcome: Result<Output, Failure>,
+    closed: Result<(), shared_errors::Error>,
+    kind: InsightsKind,
+) -> Result<Output, Failure> {
+    match outcome {
+        Ok(output) => match closed {
+            Ok(()) => Ok(output),
+            Err(error) => unavailable_close(error, kind),
+        },
+        Err(error) => Failure::settle(Err(error), closed),
+    }
+}
+
+fn unavailable_close(error: shared_errors::Error, kind: InsightsKind) -> Result<Output, Failure> {
+    let failure = Failure::Local(error);
+    if !(if matches!(kind, InsightsKind::Size | InsightsKind::Coupling) {
+        unavailable_size_read(&failure)
+    } else {
+        unavailable_read(&failure)
+    }) {
+        return Err(failure);
+    }
+    match kind {
+        InsightsKind::Messages => render(unavailable_message_insights(&failure)),
+        InsightsKind::Size => unavailable(size_unavailable_reason(&failure)),
+        InsightsKind::Hotspots => hotspots_unavailable(failure.message()),
+        InsightsKind::Coupling => unavailable_for_coupling(failure),
+        InsightsKind::Other => Err(failure),
+    }
+}
+
+fn size_unavailable_reason(error: &Failure) -> HistorySizeUnavailable {
+    if remote_session_gone(error) {
+        HistorySizeUnavailable::RemoteSession
+    } else {
+        HistorySizeUnavailable::Repository
+    }
+}
+
+fn render(report: MessageInsights) -> Result<Output, Failure> {
+    let text = match report.availability {
+        MessageAvailability::Unavailable => UNAVAILABLE_TEXT.to_owned(),
+        MessageAvailability::Indexing => INDEXING_TEXT.to_owned(),
+        MessageAvailability::NoHistory => NO_HISTORY_TEXT.to_owned(),
+        MessageAvailability::Available => format!(
+            "Sampled {} commits; {}% conventional; subject limit {:?}; type {:?}; scope {:?}\n",
+            report.sampled_commits,
+            report.conventional_percent,
+            report.subject_limit,
+            report.suggested_type,
+            report.suggested_scope,
+        ),
+    };
+    Output::new(COMMAND, &report, text)
+}
+
+pub async fn read(target: &Target, message: Option<String>) -> Result<MessageInsights, Failure> {
+    let deadline = Instant::now() + INDEX_WAIT;
+    loop {
+        let result =
+            match target.read(ReadOperation::MessageInsights { message: message.clone() }).await {
+                Ok(result) => result,
+                Err(error) if unavailable_read(&error) => {
+                    return Ok(unavailable_message_insights(&error));
+                }
+                Err(error) => return Err(error),
+            };
+        let ReadResult::MessageInsights(report) = result else {
+            return Err(result_mismatch(COMMAND));
+        };
+        if report.history_complete
+            || report.sampled_commits >= SAMPLE_LIMIT as usize
+            || Instant::now() >= deadline
+        {
+            return Ok(report);
+        }
+        tokio::time::sleep(INDEX_POLL).await;
+    }
+}
+
+pub fn unavailable_message_insights(error: &Failure) -> MessageInsights {
+    let reason = match error.code() {
+        "repository_not_found" | "repository_path_unavailable" => {
+            MessageUnavailableReason::Repository
+        }
+        "worktree" | "worktree_not_a_working_tree" => MessageUnavailableReason::Worktree,
+        code if code == Error::RemotePeerClosed.code()
+            || code == Error::RemoteSessionUnavailable.code() =>
+        {
+            MessageUnavailableReason::RemoteSession
+        }
+        _ => MessageUnavailableReason::ReadFailure,
+    };
+    MessageInsights::unavailable(reason)
+}
+
+fn unavailable_read(error: &Failure) -> bool {
+    repository_gone(error)
+        || remote_session_gone(error)
+        || matches!(error, Failure::Local(Error::Repo { .. } | Error::Git { .. }))
+}
+
+fn remote_session_gone(error: &Failure) -> bool {
+    error.code() == Error::RemotePeerClosed.code()
+        || error.code() == Error::RemoteSessionUnavailable.code()
+}
+
+fn repository_gone(error: &Failure) -> bool {
+    matches!(
+        error.code(),
+        "repository_path_unavailable" | "repository_not_found" | "worktree_not_a_working_tree"
+    )
+}
+
+fn coupling_loss(error: &Failure) -> Option<CouplingUnavailableReason> {
+    if repository_gone(error) {
+        Some(CouplingUnavailableReason::Repository)
+    } else if remote_session_gone(error) {
+        Some(CouplingUnavailableReason::RemoteSession)
+    } else {
+        None
+    }
+}
+
+fn unavailable_size_read(error: &Failure) -> bool {
+    repository_gone(error) || remote_session_gone(error)
+}
+
+pub fn unavailable(reason: HistorySizeUnavailable) -> Result<Output, Failure> {
+    output(&HistorySizeOutcome::Unavailable { reason })
+}
+
+fn output(outcome: &HistorySizeOutcome) -> Result<Output, Failure> {
+    let text = match outcome {
+        HistorySizeOutcome::Unavailable { .. } => SIZE_UNAVAILABLE.to_owned(),
+        HistorySizeOutcome::Ready(report) => {
+            let mut text = format!("{SIZE_TITLE}\n");
+            for blob in &report.blobs {
+                text.push_str(&format!(
+                    "{}\t{}\t{}\t{}\t{}\n",
+                    blob.size_bytes,
+                    sanitize(&blob.path),
+                    blob.first_commit,
+                    blob.last_commit,
+                    if blob.at_head {
+                        HEAD_STATE
+                    } else if blob.retained_at_head {
+                        RETAINED_STATE
+                    } else {
+                        HISTORICAL_STATE
+                    },
+                ));
+            }
+            text.push_str(&format!("{SIZE_ESTIMATE}{}\n", report.estimated_reclaimable_bytes));
+            text
+        }
+    };
+    Output::new(SIZE_COMMAND, outcome, text)
+}
+
+pub fn hotspots_unavailable(reason: String) -> Result<Output, Failure> {
     present(FileHotspots::Unavailable { reason })
 }
 
 pub fn unavailable_for(command: &InsightsCommand, error: Failure) -> Result<Output, Failure> {
     match command {
-        InsightsCommand::Hotspots { .. } => unavailable_for_hotspots(error),
+        InsightsCommand::Hotspots { .. } if unavailable_read(&error) => {
+            hotspots_unavailable(error.message())
+        }
         InsightsCommand::Owners { .. } => unavailable_for_owners(error),
         InsightsCommand::Coupling { .. } => unavailable_for_coupling(error),
         _ => Err(error),
@@ -515,10 +778,10 @@ pub fn unavailable_for(command: &InsightsCommand, error: Failure) -> Result<Outp
 fn unavailable_for_hotspots(error: Failure) -> Result<Output, Failure> {
     match insight_failure(&error) {
         Some(InsightUnavailability::Repository) => {
-            unavailable(INSIGHT_REPOSITORY_REASON.to_owned())
+            hotspots_unavailable(INSIGHT_REPOSITORY_REASON.to_owned())
         }
         Some(InsightUnavailability::RemoteSession) => {
-            unavailable(INSIGHT_REMOTE_SESSION_REASON.to_owned())
+            hotspots_unavailable(INSIGHT_REMOTE_SESSION_REASON.to_owned())
         }
         None => Err(error),
     }
@@ -723,17 +986,13 @@ pub fn present_coupling(
 }
 
 fn unavailable_for_coupling(error: Failure) -> Result<Output, Failure> {
-    match insight_failure(&error) {
+    match coupling_loss(&error) {
         Some(reason) => coupling_unavailable(reason),
         None => Err(error),
     }
 }
 
-fn coupling_unavailable(unavailability: InsightUnavailability) -> Result<Output, Failure> {
-    let reason = match unavailability {
-        InsightUnavailability::Repository => CouplingUnavailableReason::Repository,
-        InsightUnavailability::RemoteSession => CouplingUnavailableReason::RemoteSession,
-    };
+fn coupling_unavailable(reason: CouplingUnavailableReason) -> Result<Output, Failure> {
     let report = CouplingReport::Unavailable { reason };
     Output::new(COUPLING_COMMAND, &report, format!("{COUPLING_UNAVAILABLE}\n"))
 }

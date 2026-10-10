@@ -24,17 +24,20 @@ use shared_types::remote_protocol::{
     JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteIncarnationId, RemoteSessionId, RequestId,
     RpcFailure, RpcRequest, RpcTypedFailure, ServerWelcome,
 };
-use shared_types::repository_insights::CouplingReport;
+use shared_types::repository_insights::{
+    CouplingReport, GraphDateBin, GraphDateMap, GraphDateMapOutcome, GraphInsightUnavailableReason,
+};
 use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchRef, CommitNode, DeleteRemoteBranchOutcome,
     DeleteRemoteBranchRequest, DiffFile, DiffFileStatus, DiffFileSummary, DiffTarget, FetchOutcome,
     FetchRequest, HistoryIndexStatus, JobCancellationPoint, JobCancellationReason, JobPhase,
-    PullOutcome, PullPolicy, PullRequest, PushOutcome, PushRequest, RefKind, RefUpdate,
-    RemoteEntry, RepositoryStatus, Signature, Worktree, WorktreeState,
+    MessageWarning, PullOutcome, PullPolicy, PullRequest, PushOutcome, PushRequest, RefKind,
+    RefUpdate, RemoteEntry, RepositoryStatus, Signature, Worktree, WorktreeState,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::jobs::JobLane;
+use workspace_runtime::message_insights::{MessageInsightsSample, SAMPLE_LIMIT, analyze};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
 use workspace_runtime::repository_insights::CouplingSample;
@@ -79,6 +82,7 @@ const STAGE_COMMAND: &str = "stage_file";
 const GRAPH_COMMAND: &str = "get_commit_graph";
 const WORKTREE_STATE_COMMAND: &str = "get_worktree_state";
 const BACKGROUND_REMOTE_READ_COUNT: usize = 2;
+const SAMPLED_INSIGHT_READ_COUNT: usize = 2;
 const OPEN_PATH: [&str; 12] = [
     "get_commit_index_status",
     "get_repository_change_token",
@@ -103,6 +107,8 @@ const MUTATION_JOB: &str = "remote mutations do not accept a job identity";
 const WINDOW_UNREGISTERED: &str = "remote window not registered";
 const FIXTURE_HOST: &str = "fixture.example.test";
 const OUT_OF_SCOPE_HOST: &str = "other.example.test";
+const FOREIGN_ENDPOINT: &str = "remote endpoint belongs to another window";
+const ENDPOINT_UNREGISTERED: &str = "remote endpoint not registered";
 const FOREIGN_JOB: &str = "remote job belongs to another window";
 const STALE_SEQUENCE: &str = "job sequence must increase";
 const DUPLICATE_JOB: &str = "job identity has already been submitted";
@@ -157,6 +163,7 @@ struct Script {
     gate: Notify,
     cancelled: AtomicUsize,
     swapped: AtomicBool,
+    poison_sample: AtomicBool,
 }
 impl Script {
     fn record(&self, command: &'static str) {
@@ -270,6 +277,19 @@ impl Script {
         cancellation: Cancellation,
     ) -> BackendResult<ReadResult> {
         Ok(match operation {
+            ReadOperation::MessageInsightsSample {} => {
+                let subject = if self.poison_sample.load(Ordering::SeqCst) {
+                    "feat\nInjected: false"
+                } else {
+                    "feat(editor): keep draft"
+                };
+                ReadResult::MessageInsightsSample(MessageInsightsSample {
+                    bound: SAMPLE_LIMIT,
+                    history_complete: true,
+                    subjects: vec![subject.to_owned()],
+                    staged_paths: vec!["src/editor/composer.rs".to_owned()],
+                })
+            }
             ReadOperation::CurrentFileHotspots { .. } => {
                 ReadResult::FileHotspots(FileHotspots::SnapshotReplaced)
             }
@@ -310,6 +330,17 @@ impl Script {
                     indexed_count: INDEXED_COUNT,
                     is_complete: true,
                     total_count: Some(INDEXED_COUNT),
+                })
+            }
+            ReadOperation::GraphDateMap { snapshot } => {
+                self.blocked.notify_one();
+                self.gate.notified().await;
+                ReadResult::GraphDateMap(GraphDateMap {
+                    snapshot,
+                    indexed_count: INDEXED_COUNT,
+                    earliest_timestamp: 0,
+                    latest_timestamp: 0,
+                    bins: vec![GraphDateBin { start_timestamp: 0, count: INDEXED_COUNT }],
                 })
             }
             ReadOperation::ChangeToken {} => ReadResult::ChangeToken(CHANGE_TOKEN.to_owned()),
@@ -725,6 +756,47 @@ impl Harness {
 }
 
 #[tokio::test]
+async fn desktop_route_analyzes_poisoned_remote_sample_locally() {
+    let harness = Harness::new(1).await;
+    let operation = ReadOperation::MessageInsights { message: Some("plain subject".to_owned()) };
+    let report = read(harness.route(MAIN), &harness.endpoint, operation.clone())
+        .await
+        .unwrap()
+        .into_message_insights()
+        .unwrap();
+    let mut local_status = status();
+    local_status.entries.push(shared_types::StatusEntry {
+        path: "src/editor/composer.rs".to_owned(),
+        orig_path: None,
+        index_status: shared_types::WorkingTreeStatus::Modified,
+        worktree_status: shared_types::WorkingTreeStatus::Unmodified,
+    });
+    let mut local_commit = commit();
+    local_commit.summary = "feat(editor): keep draft".to_owned();
+    let mut expected = analyze(&[local_commit.clone()], &local_status, Some("plain subject"));
+    expected.history_complete = true;
+    assert_eq!(serde_json::to_value(&report).unwrap(), serde_json::to_value(expected).unwrap());
+    assert_eq!(report.suggested_scope.as_deref(), Some("editor"));
+    assert_eq!(report.warnings, vec![MessageWarning::ExpectedConventional]);
+    harness.scripts[0].0.poison_sample.store(true, Ordering::SeqCst);
+    let report = read(harness.route(MAIN), &harness.endpoint, operation)
+        .await
+        .unwrap()
+        .into_message_insights()
+        .unwrap();
+    local_commit.summary = "feat\nInjected: false".to_owned();
+    let mut expected = analyze(&[local_commit], &local_status, Some("plain subject"));
+    expected.history_complete = true;
+    assert_eq!(serde_json::to_value(&report).unwrap(), serde_json::to_value(expected).unwrap());
+    assert_eq!(report.suggested_type, None);
+    let observed = harness.observed(0);
+    assert!(!observed.is_empty());
+    assert_eq!(observed.len(), SAMPLED_INSIGHT_READ_COUNT);
+    assert_eq!(observed, ["get_message_insights"; SAMPLED_INSIGHT_READ_COUNT]);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn remote_hotspot_read_preserves_the_typed_replacement_state() {
     let harness = Harness::new(1).await;
     let route = harness.route(MAIN);
@@ -976,7 +1048,7 @@ async fn closed_and_replaced_sessions_fence_pending_and_stale_requests() {
         result
     };
     let shutdown = JobCancellationReason::SchedulerShutdown;
-    assert_eq!(result.unwrap_err().code, IpcErrorCode::RemotePeerClosed);
+    assert_eq!(result.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
     assert_eq!(poll_job(route, &job).unwrap().phase, cancelled_phase(shutdown));
     let error = dispatched(route, &old, ReadOperation::Branches {}).await.unwrap_err();
     assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
@@ -985,12 +1057,12 @@ async fn closed_and_replaced_sessions_fence_pending_and_stale_requests() {
     assert!(matches!(
         activity,
         shared_types::repository_insights::RepositoryActivity::Unavailable {
-            reason: shared_types::repository_insights::ActivityUnavailableReason::Repository,
+            reason: shared_types::repository_insights::ActivityUnavailableReason::RemoteSession,
         }
     ));
     let never_granted = old.replace(FIXTURE_HOST, OUT_OF_SCOPE_HOST);
     let error = dispatched(route, &never_granted, ReadOperation::Branches {}).await.unwrap_err();
-    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
+    assert_eq!(error.code, IpcErrorCode::Transport);
     let error = staged(route, &old, CHANGED_FILE, None).await.unwrap_err();
     assert_eq!(error, IpcError::from(Error::RemoteSessionUnavailable));
 
@@ -1052,6 +1124,60 @@ async fn supervisor_retirement_fences_a_pending_read() {
     script.gate.notify_one();
     let error = tokio::time::timeout(WAIT, pending).await.unwrap().unwrap_err();
     assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn registry_shutdown_fences_a_granted_read_and_refuses_an_unknown_endpoint() {
+    let harness = Harness::new(1).await;
+    {
+        let route = harness.route(MAIN);
+        let endpoint = harness.endpoint.as_str();
+        let pending = read(route, endpoint, ReadOperation::Stashes {});
+        tokio::pin!(pending);
+        tokio::select! {
+            () = harness.scripts[0].0.blocked.notified() => {}
+            result = &mut pending => panic!("read finished before shutdown: {result:?}"),
+        }
+        let (closed, result) = tokio::join!(harness.registry.shutdown(), pending);
+        closed.unwrap();
+        assert_eq!(result.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
+        let error = read(route, endpoint, ReadOperation::Branches {}).await.unwrap_err();
+        assert_eq!(error, IpcError::from(Error::RemotePeerClosed));
+        let unknown = read(route, "remote://unknown/repository", ReadOperation::Branches {})
+            .await
+            .unwrap_err();
+        assert_eq!(unknown, transport_error(ENDPOINT_UNREGISTERED));
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn replacement_connection_keeps_retired_grants_unavailable_to_the_original_owner() {
+    let harness = Harness::new(2).await;
+    {
+        let route = harness.route(MAIN);
+        let old = harness.endpoint.clone();
+        let pending = read(route, &old, ReadOperation::Stashes {});
+        tokio::pin!(pending);
+        tokio::select! {
+            () = harness.scripts[0].0.blocked.notified() => {}
+            result = &mut pending => panic!("read finished before retirement: {result:?}"),
+        }
+        let session = recover(&harness.registry.state).endpoints[&old].session.clone();
+        retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
+            .unwrap();
+        session.request_stop();
+        assert_eq!(pending.await.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
+        let replacement = connect(&harness.service, &harness.main, &harness.release).await;
+        assert_ne!(replacement, old);
+        let stale = read(route, &old, ReadOperation::Branches {}).await.unwrap_err();
+        assert_eq!(stale, IpcError::from(Error::RemotePeerClosed));
+        let current = read(route, &replacement, ReadOperation::Branches {}).await.unwrap();
+        assert_eq!(current.into_branches().unwrap().len(), 1);
+        assert_eq!(harness.observed(0), [STASHES_COMMAND]);
+        assert_eq!(harness.observed(1), [BRANCHES_COMMAND]);
+    }
     harness.finish().await;
 }
 
@@ -1368,7 +1494,7 @@ async fn no_job_index_reads_are_fenced_after_the_response_arrives() {
         }
         recover(&harness.registry.state).closed = true;
         script.gate.notify_one();
-        assert_eq!(pending.await.unwrap_err().code, IpcErrorCode::RemotePeerClosed);
+        assert_eq!(pending.await.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
         recover(&harness.registry.state).closed = false;
 
         let pending = read(route, endpoint, progress());
@@ -1381,13 +1507,82 @@ async fn no_job_index_reads_are_fenced_after_the_response_arrives() {
         retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
             .unwrap();
         script.gate.notify_one();
-        assert_eq!(pending.await.unwrap_err().code, IpcErrorCode::RemotePeerClosed);
+        assert_eq!(pending.await.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
         session.request_stop();
     }
 
     let observed = harness.observed(0);
     assert_eq!(observed.len(), 2, "expected vs actual host index reads");
     assert_eq!(observed, [PROGRESS_COMMAND; 2]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn retired_granted_insight_is_unavailable_through_ipc_dispatch() {
+    let harness = Harness::new(1).await;
+    let endpoint = harness.endpoint.as_str();
+    let session = recover(&harness.registry.state).endpoints[endpoint].session.clone();
+    retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
+        .unwrap();
+    let error = dispatched(
+        harness.route(MAIN),
+        endpoint,
+        ReadOperation::GraphDateMap { snapshot: SNAPSHOT.to_owned() },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
+    let outcome = crate::ipc::classify_graph_date_map_read(Err(error)).unwrap();
+    assert!(matches!(
+        outcome,
+        GraphDateMapOutcome::Unavailable { reason: GraphInsightUnavailableReason::RemoteSession }
+    ));
+    let unknown = dispatched(
+        harness.route(MAIN),
+        "remote://unknown/repository",
+        ReadOperation::GraphDateMap { snapshot: SNAPSHOT.to_owned() },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(unknown, transport_error(ENDPOINT_UNREGISTERED));
+    assert!(harness.observed(0).is_empty());
+    session.request_stop();
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn fenced_insight_is_unavailable_through_ipc_dispatch() {
+    let harness = Harness::new(1).await;
+    {
+        let endpoint = harness.endpoint.as_str();
+        let pending = dispatched(
+            harness.route(MAIN),
+            endpoint,
+            ReadOperation::GraphDateMap { snapshot: SNAPSHOT.to_owned() },
+        );
+        tokio::pin!(pending);
+        tokio::select! {
+            () = harness.scripts[0].0.blocked.notified() => {}
+            result = &mut pending => panic!("insight read finished before the host: {result:?}"),
+        }
+        let session = recover(&harness.registry.state).endpoints[endpoint].session.clone();
+        retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
+            .unwrap();
+        harness.scripts[0].0.gate.notify_one();
+        let error = pending.await.unwrap_err();
+        assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
+        let outcome = crate::ipc::classify_graph_date_map_read(Err(error)).unwrap();
+        assert!(matches!(
+            outcome,
+            GraphDateMapOutcome::Unavailable {
+                reason: GraphInsightUnavailableReason::RemoteSession
+            }
+        ));
+        let observed = harness.observed(0);
+        assert_eq!(observed.len(), 1, "expected vs actual host insight reads");
+        assert_eq!(observed, ["get_graph_date_map"]);
+        session.request_stop();
+    }
     harness.finish().await;
 }
 
@@ -1409,7 +1604,7 @@ async fn read_job_returns_the_fence_error_after_the_host_response() {
         recover(&harness.registry.state).closed = true;
         script.gate.notify_one();
 
-        assert_eq!(pending.await.unwrap_err().code, IpcErrorCode::RemotePeerClosed);
+        assert_eq!(pending.await.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
         assert_eq!(
             poll_job(route, &job).unwrap().phase,
             cancelled_phase(JobCancellationReason::SchedulerShutdown)

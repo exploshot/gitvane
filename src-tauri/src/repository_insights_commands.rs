@@ -9,7 +9,7 @@ use crate::error::{IpcError, IpcErrorCode};
 use crate::ipc::route;
 use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::service::RemoteConnectionService;
-use shared_errors::{Error, InsightUnavailability};
+use shared_errors::InsightUnavailability;
 use shared_types::repository_insights::CouplingReport;
 use shared_types::repository_insights::{ActivityUnavailableReason, RepositoryActivity};
 use shared_types::repository_insights::{INSIGHT_REMOTE_SESSION_REASON, INSIGHT_REPOSITORY_REASON};
@@ -18,20 +18,34 @@ use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 
 const PR_INSIGHTS_RESULT_MISMATCH: &str = "remote result mismatch";
+const INVALID_SELECTION: &str = "coupling selection exceeds its path limits";
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InsightLoss {
+    Repository,
+    RemoteSession,
+}
 
-pub fn unavailable_for_scope_refusal(
-    refusal: IpcError,
-    metadata: shared_errors::Result<()>,
-) -> Result<CouplingReport, IpcError> {
-    if metadata
-        .as_ref()
-        .err()
-        .is_some_and(|error| shared_errors::is_repository_unavailable_code(error.code()))
-    {
-        Ok(coupling_unavailable(InsightUnavailability::Repository))
-    } else {
-        Err(refusal)
+pub fn insight_loss(error: &IpcError) -> Option<InsightLoss> {
+    if insight_refusal(error) {
+        return None;
     }
+    match error.code {
+        IpcErrorCode::RepositoryPathUnavailable
+        | IpcErrorCode::RepositoryNotFound
+        | IpcErrorCode::WorktreeNotAWorkingTree => Some(InsightLoss::Repository),
+        IpcErrorCode::RemotePeerClosed => Some(InsightLoss::RemoteSession),
+        _ => None,
+    }
+}
+
+pub fn insight_refusal(error: &IpcError) -> bool {
+    error.refusal.is_some()
+        || error.source.as_deref().is_some_and(|source| {
+            matches!(
+                source.class(),
+                shared_errors::ErrorClass::Refused | shared_errors::ErrorClass::InvalidInput
+            )
+        })
 }
 
 #[tauri::command]
@@ -188,17 +202,8 @@ pub fn validate_coupling_read(
     let result = match result {
         Ok(result) => result,
         Err(error) => {
-            if let Some(reason) = insight_unavailability(&error) {
+            if let Some(reason) = insight_loss(&error) {
                 return Ok(coupling_unavailable(reason));
-            }
-            if let Some(source) = error.source.as_deref()
-                && let Error::RepositoryNotInSession { path: Some(path) } = source
-            {
-                let metadata = path
-                    .to_str()
-                    .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })
-                    .and_then(|text| git_engine::repository_metadata(text).map(|_| ()));
-                return unavailable_for_scope_refusal(error, metadata);
             }
             return Err(error);
         }
@@ -206,13 +211,13 @@ pub fn validate_coupling_read(
     result.coupling_report(selected).map_err(IpcError::from)
 }
 
-fn coupling_unavailable(unavailability: InsightUnavailability) -> CouplingReport {
+fn coupling_unavailable(loss: InsightLoss) -> CouplingReport {
     CouplingReport::Unavailable {
-        reason: match unavailability {
-            InsightUnavailability::Repository => {
+        reason: match loss {
+            InsightLoss::Repository => {
                 shared_types::repository_insights::CouplingUnavailableReason::Repository
             }
-            InsightUnavailability::RemoteSession => {
+            InsightLoss::RemoteSession => {
                 shared_types::repository_insights::CouplingUnavailableReason::RemoteSession
             }
         },

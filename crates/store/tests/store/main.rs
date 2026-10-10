@@ -30,6 +30,8 @@ mod durable_workspace;
 mod file_inspection_cache;
 #[path = "../graph_insights.rs"]
 mod graph_insights;
+#[path = "../history_size_cache.rs"]
+mod history_size_cache;
 #[path = "../issue_tracker.rs"]
 mod issue_tracker;
 #[path = "../job_sequence_ledger.rs"]

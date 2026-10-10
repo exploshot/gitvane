@@ -9,6 +9,7 @@ import { INDEX_ROW_HEIGHT, physicalScroll } from '@/composables/useIndexedHistor
 import { INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
 import { GRAPH_HEAT_RANGE_LIMIT, GRAPH_INSIGHTS_COPY, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 import { graphDateBounds } from '@/composables/graphInsights'
+import { IpcApiError } from '@/api/ipcResult'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn(), getCommitPosition: vi.fn() }))
@@ -88,15 +89,17 @@ function readyHistory(): void {
     snapshot, start, indexedCount: commits.length, isComplete: true, layoutPending: false,
     nodes: commits.slice(start, start + count), layout: layout.slice(start, start + count),
   } }))
-  insights.dateMap.mockResolvedValue(COMMIT_DATE_MAP)
-  insights.dateSelection.mockResolvedValue({
+  insights.dateMap.mockResolvedValue({ status: 'ready', data: COMMIT_DATE_MAP })
+  insights.dateSelection.mockResolvedValue({ status: 'ready', data: {
     snapshot: 'snapshot', indexedCount: commits.length,
     fromTimestamp: MIDDLE_TO_END[0], toTimestamp: MIDDLE_TO_END[1],
     firstPosition: 1, lastPosition: 2,
-  })
+  } })
   insights.heatRange.mockImplementation(async (_repo, snapshot, start, count, metric) => ({
-    snapshot, start, metric,
-    points: Array.from({ length: count }, (_, offset) => ({ position: start + offset, value: 20 })),
+    status: 'ready', data: {
+      snapshot, start, metric,
+      points: Array.from({ length: count }, (_, offset) => ({ position: start + offset, value: 20 })),
+    },
   }))
 }
 
@@ -122,18 +125,164 @@ it('loads optional heat only for visible indexed rows and brushes dates without 
   expect(wrapper.find('[data-commit-sha="0000000000000000000000000000000000000000"]').exists()).toBe(false)
 })
 
-it('renders an unavailable insight state once when the repository read fails', async () => {
+it('renders an insight error once when the repository read fails', async () => {
   readyHistory()
   insights.dateMap.mockRejectedValue(new Error('repository missing'))
   const wrapper = graph()
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(true)
+  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toContain('repository missing')
+  expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(false)
   await wrapper.get('[data-ui="indexed-history-scroll"]').trigger('scroll')
   await vi.advanceTimersByTimeAsync(500)
   expect(insights.dateMap).toHaveBeenCalledTimes(1)
   expect(insights.heatRange).not.toHaveBeenCalled()
+})
+
+it.each(['repository_not_found', 'remote_peer_closed'] as const)('shows %s from index status as unavailable', async code => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: { code, message: 'repository missing' } })
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(0)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
+  expect(wrapper.find('[data-ui="graph-insights.error"]').exists()).toBe(false)
+  expect(insights.dateMap).not.toHaveBeenCalled()
+})
+
+it.each(['remote_protocol', 'repository_not_in_session'] as const)('keeps %s from index status as an insight error', async code => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: { code, message: 'request refused' } })
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(0)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toContain('request refused')
+  expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(false)
+})
+
+it('shows repository loss from the indexed range as unavailable', async () => {
+  readyHistory()
+  commands.getCommitRange.mockResolvedValue({ status: 'error', error: { code: 'repository_not_found', message: 'repository missing' } })
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(50)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
+  expect(insights.dateMap).not.toHaveBeenCalled()
+})
+
+const insightReadStages = ['dateMap', 'dateSelection', 'heatRange'] as const
+it('covers every graph insight read stage', () => {
+  expect(insightReadStages.length).toBeGreaterThan(0)
+})
+
+it.each(insightReadStages)('shows %s protocol rejection as an error', async insight => {
+  readyHistory()
+  insights[insight].mockRejectedValueOnce(new IpcApiError({ code: 'remote_protocol', message: 'protocol mismatch' }))
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(50)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  if (insight === 'dateSelection') {
+    await wrapper.get('[data-ui="graph-insights.to"]').setValue(String(MIDDLE_DATE_BIN))
+    await vi.advanceTimersByTimeAsync(100)
+  }
+  if (insight === 'heatRange') {
+    await wrapper.get('[data-ui="graph-insights.metric"]').setValue('churn')
+    await vi.advanceTimersByTimeAsync(100)
+  }
+  expect(wrapper.get('[data-ui="graph-insights.error"][role="alert"]').text()).toContain('protocol mismatch')
+  expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(false)
+})
+
+it('shows a date map scope refusal as an error', async () => {
+  readyHistory()
+  insights.dateMap.mockRejectedValueOnce(new IpcApiError({ code: 'repository_not_in_session', message: 'scope refused' }))
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(50)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toContain('scope refused')
+  expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(false)
+})
+
+it('renders a typed unavailable heat outcome', async () => {
+  readyHistory()
+  insights.heatRange.mockResolvedValueOnce({ status: 'unavailable', data: { reason: 'remoteSession' } })
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(50)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  await wrapper.get('[data-ui="graph-insights.metric"]').setValue('churn')
+  await vi.advanceTimersByTimeAsync(100)
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
+})
+
+it('removes loaded row heat after a later heat range becomes unavailable', async () => {
+  readyHistory()
+  insights.heatRange.mockResolvedValueOnce({ status: 'ready', data: {
+    snapshot: 'snapshot', start: 0, metric: 'churn', points: [{ position: 0, value: 20 }],
+  } }).mockResolvedValueOnce({ status: 'unavailable', data: { reason: 'remoteSession' } })
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(50)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  await wrapper.get('[data-ui="graph-insights.metric"]').setValue('churn')
+  await vi.advanceTimersByTimeAsync(100)
+  const row = wrapper.get('[data-commit-sha="0000000000000000000000000000000000000000"]')
+  expect(row.attributes('style')).toContain('linear-gradient')
+  await vi.advanceTimersByTimeAsync(100)
+  expect(insights.heatRange).toHaveBeenCalledTimes(2)
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
+  expect(row.attributes('style')).not.toContain('linear-gradient')
+})
+
+it('removes row heat and date selection when a date read becomes unavailable', async () => {
+  readyHistory()
+  insights.dateSelection.mockResolvedValueOnce({ status: 'ready', data: {
+    snapshot: 'snapshot', indexedCount: commits.length,
+    fromTimestamp: MIDDLE_TO_END[0], toTimestamp: MIDDLE_TO_END[1],
+    firstPosition: 1, lastPosition: 2,
+  } }).mockResolvedValueOnce({ status: 'unavailable', data: { reason: 'remoteSession' } })
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(50)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  await wrapper.get('[data-ui="graph-insights.metric"]').setValue('churn')
+  await vi.advanceTimersByTimeAsync(100)
+  const row = wrapper.get('[data-commit-sha="0000000000000000000000000000000000000000"]')
+  expect(row.attributes('style')).toContain('linear-gradient')
+  await wrapper.get('[data-ui="graph-insights.from"]').setValue(String(MIDDLE_DATE_BIN))
+  await vi.advanceTimersByTimeAsync(100)
+  expect(wrapper.get('[data-ui="indexed-history-track"]').attributes('style')).toContain(`height: ${2 * INDEX_ROW_HEIGHT}px`)
+  await wrapper.get('[data-ui="graph-insights.to"]').setValue(String(MIDDLE_DATE_BIN))
+  await vi.advanceTimersByTimeAsync(100)
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
+  expect(wrapper.get('[data-commit-sha="0000000000000000000000000000000000000000"]').attributes('style')).not.toContain('linear-gradient')
+  expect(wrapper.get('[data-ui="indexed-history-track"]').attributes('style')).toContain(`height: ${commits.length * INDEX_ROW_HEIGHT}px`)
+})
+
+it('renders a typed unavailable date map outcome', async () => {
+  readyHistory()
+  insights.dateMap.mockResolvedValueOnce({ status: 'unavailable', data: { reason: 'repository' } })
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(50)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
+})
+
+it('renders a typed unavailable date selection outcome', async () => {
+  readyHistory()
+  insights.dateSelection.mockResolvedValueOnce({ status: 'unavailable', data: { reason: 'remoteSession' } })
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(50)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  await wrapper.get('[data-ui="graph-insights.to"]').setValue(String(MIDDLE_DATE_BIN))
+  await vi.advanceTimersByTimeAsync(100)
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
 })
 
 it('keeps insights unavailable when the repository disappears', async () => {
@@ -169,15 +318,15 @@ it('ignores an old heat failure after insights are restarted', async () => {
 
 it('rejects an inconsistent minimap response before showing repository data', async () => {
   readyHistory()
-  insights.dateMap.mockResolvedValue({
+  insights.dateMap.mockResolvedValue({ status: 'ready', data: {
     snapshot: 'snapshot', indexedCount: commits.length, earliestTimestamp: 100,
     latestTimestamp: 300, bins: [{ startTimestamp: 100, count: 1 }],
-  })
+  } })
   const wrapper = graph()
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(true)
+  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toBe(GRAPH_INSIGHTS_COPY.invalid)
   expect(wrapper.find('[data-ui="graph-insights.minimap"]').exists()).toBe(false)
 })
 
@@ -187,14 +336,14 @@ it('rejects an unordered minimap before applying date bounds', async () => {
     ? { ...bin, startTimestamp: COMMIT_DATE_MAP.latestTimestamp }
     : bin)
   expect(bins.length).toBeGreaterThan(1)
-  insights.dateMap.mockResolvedValue({
+  insights.dateMap.mockResolvedValue({ status: 'ready', data: {
     ...COMMIT_DATE_MAP, bins,
-  })
+  } })
   const wrapper = graph()
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(true)
+  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toBe(GRAPH_INSIGHTS_COPY.invalid)
   expect(insights.dateSelection).not.toHaveBeenCalled()
 })
 
@@ -203,12 +352,12 @@ it('rejects a floor rounded minimap start before showing repository data', async
   const map = dateMapFixture([0, 1, 100])
   const bins = map.bins.map((bin, index) => index === 1 ? { ...bin, startTimestamp: 1 } : bin)
   expect(bins.length).toBeGreaterThan(1)
-  insights.dateMap.mockResolvedValue({ ...map, bins })
+  insights.dateMap.mockResolvedValue({ status: 'ready', data: { ...map, bins } })
   const wrapper = graph()
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(true)
+  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toBe(GRAPH_INSIGHTS_COPY.invalid)
   expect(wrapper.find('[data-ui="graph-insights.minimap"]').exists()).toBe(false)
 })
 
@@ -222,12 +371,12 @@ it('hides out-of-range commits inside a nonmonotonic history span', async () => 
     nodes: unordered.slice(start, start + count),
     layout: unordered.slice(start, start + count).map((node, offset) => ({ sha: node.sha, row: start + offset, lane: 0, edges: [] })),
   } }))
-  insights.dateMap.mockResolvedValue(COMMIT_DATE_MAP)
-  insights.dateSelection.mockResolvedValue({
+  insights.dateMap.mockResolvedValue({ status: 'ready', data: COMMIT_DATE_MAP })
+  insights.dateSelection.mockResolvedValue({ status: 'ready', data: {
     snapshot: 'snapshot', indexedCount: commits.length,
     fromTimestamp: START_TO_MIDDLE[0], toTimestamp: START_TO_MIDDLE[1],
     firstPosition: 0, lastPosition: 2,
-  })
+  } })
   const wrapper = graph()
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
@@ -256,10 +405,10 @@ it('keeps overlay requests and mounted rows bounded at the 100k history fixture'
       nodes, layout: nodes.map((node, offset) => ({ sha: node.sha, row: start + offset, lane: 0, edges: [] })),
     } }
   })
-  insights.dateMap.mockResolvedValue({
+  insights.dateMap.mockResolvedValue({ status: 'ready', data: {
     snapshot: 'snapshot', indexedCount: SCALE_COMMITS, earliestTimestamp: 100,
     latestTimestamp: 100, bins: [{ startTimestamp: 100, count: SCALE_COMMITS }],
-  })
+  } })
   const wrapper = graph()
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')

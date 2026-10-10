@@ -39,17 +39,24 @@ fn registered_repository_metadata_errors_mark_unopenable_paths_unavailable() {
         std::io::ErrorKind::NotADirectory,
         std::io::ErrorKind::PermissionDenied,
     ];
+    let registration_states = [true, false];
+    let mut checked = 0;
     for kind in unavailable_kinds {
-        let unavailable = classify_registered_repository_metadata_error(
-            selected,
-            std::io::Error::from(kind),
-            true,
-        );
-        assert!(matches!(
-            unavailable,
-            Error::RepositoryPathUnavailable { path } if path.as_path() == selected
-        ));
+        for registered in registration_states {
+            checked += 1;
+            let unavailable = classify_registered_repository_metadata_error(
+                selected,
+                std::io::Error::from(kind),
+                registered,
+            );
+            assert!(matches!(
+                unavailable,
+                Error::RepositoryPathUnavailable { path } if path.as_path() == selected
+            ));
+        }
     }
+    assert!(checked > 0);
+    assert_eq!(checked, unavailable_kinds.len() * registration_states.len());
 
     let error = classify_registered_repository_metadata_error(
         selected,
@@ -63,6 +70,35 @@ fn registered_repository_metadata_errors_mark_unopenable_paths_unavailable() {
             path: Some(path),
             detail,
         } if path.as_path() == selected && !detail.is_empty()
+    ));
+}
+
+#[test]
+fn admission_reports_an_unregistered_missing_path_as_unavailable() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let missing = root.path().join("missing");
+    let scope = RepositoryScope::default();
+    assert!(
+        matches!(scope.admit(&missing), Err(Error::RepositoryPathUnavailable { path }) if path == missing)
+    );
+}
+
+#[test]
+fn admission_distinguishes_an_existing_non_repository_from_an_ungranted_repository() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let plain = root.path().join("plain");
+    std::fs::create_dir(&plain).expect("plain directory");
+    let repository = root.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    let scope = RepositoryScope::default();
+
+    assert!(matches!(
+        scope.admit(&plain),
+        Err(Error::RepositoryNotFound { path }) if path == plain
+    ));
+    assert!(matches!(
+        scope.admit(&repository),
+        Err(Error::RepositoryNotInSession { path: Some(path) }) if path == repository
     ));
 }
 

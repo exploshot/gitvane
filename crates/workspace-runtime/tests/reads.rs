@@ -300,7 +300,9 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         .unwrap();
         assert!(result.matches(&operation));
         match result {
-            ReadResult::Remotes(_)
+            ReadResult::MessageInsights(_)
+            | ReadResult::MessageInsightsSample(_)
+            | ReadResult::Remotes(_)
             | ReadResult::ResolveRepositoryProviderLink(_)
             | ReadResult::BuildRebase(_)
             | ReadResult::RebaseAvailability(_)
@@ -328,6 +330,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::RepositoryActivity(_)
             | ReadResult::Stashes(_)
             | ReadResult::HistoryPurges(_)
+            | ReadResult::HistorySize(_)
             | ReadResult::StatusSnapshot(_)
             | ReadResult::RemoteShow(_)
             | ReadResult::CommitPatch(_)

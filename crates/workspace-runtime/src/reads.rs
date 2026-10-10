@@ -1,7 +1,7 @@
 use shared_types::StashListing;
 use shared_types::SubtreeListing;
-use shared_types::history_purge::PurgeManifest;
-use shared_types::repository_insights::{ActivityQuery, RepositoryActivity};
+use shared_types::history_purge::{PurgeManifest, RefScope};
+use shared_types::repository_insights::{ActivityQuery, HistorySizeOutcome, RepositoryActivity};
 use shared_types::{BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession};
 use shared_types::{
     CommitIdentity, ContextTargetState, DestructiveOperation, OperationConsequence,
@@ -29,7 +29,9 @@ use shared_types::{
 use crate::graph_cache::GraphCacheService;
 use crate::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
 use crate::jobs::{GitOperationKind, GitScheduler, JobLane};
+use crate::message_insights::{MessageInsightsSample, analyze_sample};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
+use shared_types::MessageInsights;
 
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const GRAPH_CACHE_UNAVAILABLE: &str = "graph cache service is unavailable for this read";
@@ -51,6 +53,10 @@ pub enum ReadOperation {
         since: i64,
         provider_kind: Option<shared_types::provider::ProviderKind>,
     },
+    MessageInsights {
+        message: Option<String>,
+    },
+    MessageInsightsSample {},
     CurrentFileHotspots {
         since: i64,
     },
@@ -160,6 +166,9 @@ pub enum ReadOperation {
     Subtrees {},
     Stashes {},
     HistoryPurges {},
+    HistorySize {
+        scope: RefScope,
+    },
     StashShowConfig {},
     StashShowPatch {
         old_sha: Option<String>,
@@ -260,6 +269,8 @@ pub enum ReadOperation {
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ReadResult {
     OwnershipGaps(shared_types::repository_insights::OwnershipGaps),
+    MessageInsights(MessageInsights),
+    MessageInsightsSample(MessageInsightsSample),
     FileHotspots(crate::file_hotspots::FileHotspots),
     Coupling(crate::repository_insights::CouplingSample),
     CommitIndexStatus(HistoryIndexStatus),
@@ -296,6 +307,7 @@ pub enum ReadResult {
     Subtrees(SubtreeListing),
     Stashes(StashListing),
     HistoryPurges(Vec<PurgeManifest>),
+    HistorySize(HistorySizeOutcome),
     StashShowConfig(git_engine::StashShowConfig),
     StashShowPatch(String),
     CommitPatch(String),
@@ -338,6 +350,7 @@ impl ReadOperation {
     pub fn command_name(&self) -> &'static str {
         match self {
             Self::CurrentOwnershipGaps { .. } => "get_ownership_gaps",
+            Self::MessageInsights { .. } | Self::MessageInsightsSample {} => "get_message_insights",
             Self::CurrentFileHotspots { .. } => "get_file_hotspots",
             Self::FileHotspots { .. } => "get_file_hotspots",
             Self::Coupling { .. } => "get_repository_coupling",
@@ -375,6 +388,7 @@ impl ReadOperation {
             Self::Subtrees { .. } => "list_subtrees",
             Self::Stashes { .. } => "list_stashes",
             Self::HistoryPurges { .. } => "list_history_purges",
+            Self::HistorySize { .. } => "get_history_size",
             Self::StashShowConfig { .. } => "stash_show_config",
             Self::StashShowPatch { .. } => "stash_show_patch",
             Self::CommitIdentity { .. } => "get_commit_identity",
@@ -409,6 +423,9 @@ impl ReadOperation {
     fn kind(&self) -> GitOperationKind {
         match self {
             Self::CurrentOwnershipGaps { .. } => GitOperationKind::HeavyRead,
+            Self::MessageInsights { .. } | Self::MessageInsightsSample {} => {
+                GitOperationKind::IndexedRead
+            }
             Self::CurrentFileHotspots { .. } | Self::FileHotspots { .. } => {
                 GitOperationKind::HeavyRead
             }
@@ -447,6 +464,7 @@ impl ReadOperation {
             Self::Subtrees { .. } => GitOperationKind::HeavyRead,
             Self::Stashes { .. } => GitOperationKind::Read,
             Self::HistoryPurges { .. } => GitOperationKind::Read,
+            Self::HistorySize { .. } => GitOperationKind::HeavyRead,
             Self::StashShowConfig { .. } => GitOperationKind::Read,
             Self::StashShowPatch { .. } => GitOperationKind::HeavyRead,
             Self::CommitPatch { .. } => GitOperationKind::HeavyRead,
@@ -482,6 +500,7 @@ impl ReadOperation {
 impl ReadResult {
     crate::result_accessors::result_accessors!(RESULT_MISMATCH;
         into_ownership_gaps => OwnershipGaps: shared_types::repository_insights::OwnershipGaps,
+        into_message_insights => MessageInsights: MessageInsights,
         into_file_hotspots => FileHotspots: crate::file_hotspots::FileHotspots,
         into_commit_index_status => CommitIndexStatus: HistoryIndexStatus,
         into_commit_index_progress => CommitIndexProgress: HistoryIndexStatus,
@@ -515,6 +534,7 @@ impl ReadResult {
         into_list_subtrees => Subtrees: SubtreeListing,
         into_list_stashes => Stashes: StashListing,
         into_list_history_purges => HistoryPurges: Vec<PurgeManifest>,
+        into_history_size => HistorySize: HistorySizeOutcome,
         into_stash_show_config => StashShowConfig: git_engine::StashShowConfig,
         into_stash_show_patch => StashShowPatch: String,
         into_create_patch_from_commit => CommitPatch: String,
@@ -560,6 +580,8 @@ impl ReadResult {
         matches!(
             (self, operation),
             (Self::OwnershipGaps(_), ReadOperation::CurrentOwnershipGaps { .. })
+                | (Self::MessageInsights(_), ReadOperation::MessageInsights { .. })
+                | (Self::MessageInsightsSample(_), ReadOperation::MessageInsightsSample {})
                 | (Self::FileHotspots(_), ReadOperation::CurrentFileHotspots { .. })
                 | (Self::FileHotspots(_), ReadOperation::FileHotspots { .. })
                 | (Self::CommitIndexStatus(_), ReadOperation::CommitIndexStatus { .. })
@@ -611,6 +633,7 @@ impl ReadResult {
                 | (Self::Subtrees(_), ReadOperation::Subtrees { .. })
                 | (Self::Stashes(_), ReadOperation::Stashes { .. })
                 | (Self::HistoryPurges(_), ReadOperation::HistoryPurges { .. })
+                | (Self::HistorySize(_), ReadOperation::HistorySize { .. })
                 | (Self::StashShowConfig(_), ReadOperation::StashShowConfig { .. })
                 | (Self::StashShowPatch(_), ReadOperation::StashShowPatch { .. })
                 | (Self::CommitPatch(_), ReadOperation::CommitPatch { .. })
@@ -866,6 +889,24 @@ fn dispatch_read(
             )?;
             Ok(ReadResult::OwnershipGaps(result))
         }
+        ReadOperation::MessageInsights { message } => {
+            let admission = authority.history_admission()?;
+            let history = history_index(services)?;
+            let index =
+                history.start_admitted_history(path.to_owned(), None, admission.clone(), false)?;
+            let status = git_engine::get_repository_status(path)?;
+            let sample = history.message_insights_sample(&admission, &index.snapshot, &status)?;
+            Ok(ReadResult::MessageInsights(analyze_sample(&sample, message.as_deref())))
+        }
+        ReadOperation::MessageInsightsSample {} => {
+            let admission = authority.history_admission()?;
+            let history = history_index(services)?;
+            let index =
+                history.start_admitted_history(path.to_owned(), None, admission.clone(), false)?;
+            let status = git_engine::get_repository_status(path)?;
+            let sample = history.message_insights_sample(&admission, &index.snapshot, &status)?;
+            Ok(ReadResult::MessageInsightsSample(sample))
+        }
         ReadOperation::HistorySearch { request } => {
             let outcome = git_engine::search_history(path, &request, progress)?;
             validated(ReadResult::HistorySearch(outcome), &ReadOperation::HistorySearch { request })
@@ -1108,6 +1149,15 @@ fn dispatch_read(
         ReadOperation::HistoryPurges {} => {
             git_engine::history_purge::list_history_purges(Path::new(path))
                 .map(ReadResult::HistoryPurges)
+        }
+        ReadOperation::HistorySize { scope } => {
+            let outcome = crate::history_size::audit(
+                path,
+                &scope,
+                services.graph_cache.as_deref().map(GraphCacheService::database),
+                checkpoint,
+            )?;
+            validated(ReadResult::HistorySize(outcome), &ReadOperation::HistorySize { scope })
         }
         ReadOperation::StashShowConfig {} => {
             git_engine::stash_show_config(path).map(ReadResult::StashShowConfig)

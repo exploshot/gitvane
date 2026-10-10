@@ -3,14 +3,14 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcHistoryPurgeWizard from '@/components/organisms/GcHistoryPurgeWizard.vue'
-import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
+import { HISTORY_PURGE_COPY, HISTORY_SIZE_SCHEMA_VERSION } from '@/constants/historyPurge'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useRepositoryStore } from '@/stores/repository'
 import type { JobId } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   purgeHistory: vi.fn(), undoHistoryPurge: vi.fn(), finalizeHistoryPurge: vi.fn(), listHistoryPurges: vi.fn(), pushRefspec: vi.fn(),
-  getJobProgress: vi.fn(), cancelJob: vi.fn(),
+  getJobProgress: vi.fn(), cancelJob: vi.fn(), getHistorySize: vi.fn(), issueJobSequence: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -30,6 +30,7 @@ afterEach(() => { document.body.innerHTML = '' })
 beforeEach(() => {
   vi.resetAllMocks()
   commands.purgeHistory.mockResolvedValue({ status: 'ok', data: REPORT })
+  commands.issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 })
 })
 
 function mountWizard() {
@@ -44,6 +45,228 @@ function mountWizard() {
 }
 
 describe('GcHistoryPurgeWizard', () => {
+  it('hands selected large history paths to the purge input', async () => {
+    commands.getHistorySize.mockResolvedValue({ status: 'ok', data: { status: 'ready', data: {
+      schemaVersion: HISTORY_SIZE_SCHEMA_VERSION, snapshot: 'a'.repeat(64), estimatedReclaimableBytes: 12,
+      blobs: [{ path: 'big.bin', oid: 'a'.repeat(40), sizeBytes: 12, firstCommit: 'b'.repeat(40),
+        lastCommit: 'c'.repeat(40), atHead: false, retainedAtHead: false }],
+    } } })
+    const { wrapper, store } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(true)
+    const options = wrapper.findAll('[data-ui="history-purge.size-select"]')
+    expect(options.length).toBeGreaterThanOrEqual(1)
+    await options[0]!.setValue(true)
+    await wrapper.get('[data-ui="history-purge.size-apply"]').trigger('click')
+    expect(store.pathsText).toBe('.env')
+    expect(store.exactAuditPaths).toEqual(['big.bin'])
+    expect(wrapper.get('[data-ui="history-purge.exact-paths"]').text()).toContain('big.bin')
+    expect(commands.getHistorySize).toHaveBeenCalledWith(REPO, { kind: 'all' }, expect.objectContaining({ queryKey: expect.stringMatching(/^history-size:/u) }))
+  })
+
+  it('shows a scoped blob retained at another HEAD path without claiming recoverable bytes', async () => {
+    commands.getHistorySize.mockResolvedValue({ status: 'ok', data: { status: 'ready', data: {
+      schemaVersion: HISTORY_SIZE_SCHEMA_VERSION, snapshot: 'a'.repeat(64), estimatedReclaimableBytes: 0,
+      blobs: [{ path: 'old.bin', oid: 'a'.repeat(40), sizeBytes: 12, firstCommit: 'b'.repeat(40),
+        lastCommit: 'c'.repeat(40), atHead: false, retainedAtHead: true }],
+    } } })
+    const { wrapper, store } = mountWizard()
+    store.allRefs = false
+    store.refsText = 'refs/custom/audit'
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    await flushPromises()
+    const results = wrapper.get('[data-ui="history-purge.size-results"]').text()
+    expect(results).toContain('old.bin')
+    expect(results).toContain('retained at HEAD under another path')
+    expect(results).toContain('up to 0 bytes')
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
+  })
+
+  it('rejects a history size row without HEAD retention metadata', async () => {
+    commands.getHistorySize.mockResolvedValue({ status: 'ok', data: { status: 'ready', data: {
+      schemaVersion: HISTORY_SIZE_SCHEMA_VERSION, snapshot: 'a'.repeat(64), estimatedReclaimableBytes: 0,
+      blobs: [{ path: 'old.bin', oid: 'a'.repeat(40), sizeBytes: 12, firstCommit: 'b'.repeat(40),
+        lastCommit: 'c'.repeat(40), atHead: false }],
+    } } })
+    const { wrapper } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(false)
+  })
+
+  it('audits the selected purge refs and clears results when the scope changes', async () => {
+    commands.getHistorySize.mockResolvedValue({ status: 'ok', data: { status: 'ready', data: {
+      schemaVersion: HISTORY_SIZE_SCHEMA_VERSION, snapshot: 'a'.repeat(64), estimatedReclaimableBytes: 12,
+      blobs: [{ path: 'remote.bin', oid: 'a'.repeat(40), sizeBytes: 12, firstCommit: 'b'.repeat(40),
+        lastCommit: 'c'.repeat(40), atHead: false, retainedAtHead: false }],
+    } } })
+    const { wrapper, store } = mountWizard()
+    store.allRefs = false
+    store.refsText = 'refs/remotes/origin/only'
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    await flushPromises()
+    expect(commands.getHistorySize).toHaveBeenCalledWith(REPO, {
+      kind: 'explicit', refs: ['refs/remotes/origin/only'],
+    }, expect.anything())
+    expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(true)
+    const options = wrapper.findAll('[data-ui="history-purge.size-select"]')
+    expect(options.length).toBeGreaterThanOrEqual(1)
+    await options[0]!.setValue(true)
+    await wrapper.get('[data-ui="history-purge.size-apply"]').trigger('click')
+    expect(store.exactAuditPaths).toEqual(['remote.bin'])
+    store.refsText = 'refs/heads/main'
+    await flushPromises()
+    expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(false)
+    expect(store.exactAuditPaths).toEqual([])
+    expect(wrapper.find('[data-ui="history-purge.exact-paths"]').exists()).toBe(false)
+  })
+
+  it('discards an audit response after its purge scope changes', async () => {
+    let resolveAudit: (value: unknown) => void = () => { throw new Error('audit not requested') }
+    commands.getHistorySize.mockImplementationOnce(() => new Promise(resolve => { resolveAudit = resolve }))
+    const { wrapper, store } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    store.allRefs = false
+    store.refsText = 'refs/remotes/origin/only'
+    resolveAudit({ status: 'ok', data: { status: 'unavailable', data: { reason: 'repository' } } })
+    await flushPromises()
+    expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
+  })
+
+  it('starts an audit for changed refs while the previous scope audit remains pending', async () => {
+    commands.getHistorySize.mockImplementationOnce(() => new Promise<unknown>(() => {}))
+      .mockResolvedValueOnce({ status: 'ok', data: { status: 'unavailable', data: { reason: 'head' } } })
+    const { wrapper, store } = mountWizard()
+    const auditButton = wrapper.get('[data-ui="history-purge.size-audit"]')
+    await auditButton.trigger('click')
+    await flushPromises()
+    expect(commands.getHistorySize).toHaveBeenCalledTimes(1)
+    expect(auditButton.attributes('disabled')).toBeDefined()
+    store.allRefs = false
+    store.refsText = 'refs/heads/main'
+    await flushPromises()
+    expect(auditButton.attributes('disabled')).toBeUndefined()
+    await auditButton.trigger('click')
+    await flushPromises()
+    expect(commands.getHistorySize).toHaveBeenCalledTimes(2)
+    expect(commands.getHistorySize).toHaveBeenNthCalledWith(2, REPO, {
+      kind: 'explicit', refs: ['refs/heads/main'],
+    }, expect.anything())
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(true)
+  })
+
+  it('keeps the new scope audit busy when an earlier audit finishes', async () => {
+    let resolveOldAudit: (value: unknown) => void = () => { throw new Error('old audit not requested') }
+    let resolveNewAudit: (value: unknown) => void = () => { throw new Error('new audit not requested') }
+    commands.getHistorySize.mockImplementationOnce(() => new Promise(resolve => { resolveOldAudit = resolve }))
+      .mockImplementationOnce(() => new Promise(resolve => { resolveNewAudit = resolve }))
+    const { wrapper, store } = mountWizard()
+    const auditButton = wrapper.get('[data-ui="history-purge.size-audit"]')
+    await auditButton.trigger('click')
+    await flushPromises()
+    expect(commands.getHistorySize).toHaveBeenCalledTimes(1)
+    store.allRefs = false
+    store.refsText = 'refs/heads/main'
+    await flushPromises()
+    await auditButton.trigger('click')
+    await flushPromises()
+    expect(commands.getHistorySize).toHaveBeenCalledTimes(2)
+    expect(auditButton.attributes('disabled')).toBeDefined()
+    resolveOldAudit({ status: 'ok', data: { status: 'unavailable', data: { reason: 'repository' } } })
+    await flushPromises()
+    expect(auditButton.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
+    resolveNewAudit({ status: 'ok', data: { status: 'unavailable', data: { reason: 'head' } } })
+    await flushPromises()
+    expect(auditButton.attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(true)
+  })
+
+  it('explains an empty reachable history audit', async () => {
+    commands.getHistorySize.mockResolvedValue({ status: 'ok', data: { status: 'ready', data: {
+      schemaVersion: HISTORY_SIZE_SCHEMA_VERSION, snapshot: 'a'.repeat(64), estimatedReclaimableBytes: 0, blobs: [],
+    } } })
+    const { wrapper } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="history-purge.size-results"]').text()).toContain(HISTORY_PURGE_COPY.sizeAuditEmpty)
+    expect(wrapper.find('[data-ui="history-purge.size-select"]').exists()).toBe(false)
+  })
+
+  it('renders a typed unavailable audit without changing purge paths', async () => {
+    commands.getHistorySize.mockResolvedValue({ status: 'ok', data: { status: 'unavailable', data: { reason: 'head' } } })
+    const { wrapper, store } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(false)
+    expect(store.pathsText).toBe('.env')
+  })
+
+  it('keeps a typed unavailable audit visible after the ref filter changes', async () => {
+    commands.getHistorySize.mockResolvedValue({ status: 'ok', data: { status: 'unavailable', data: { reason: 'repository' } } })
+    const { wrapper, store } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(true)
+    store.allRefs = false
+    store.refsText = 'refs/heads/main'
+    await flushPromises()
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(false)
+  })
+
+  it('keeps a failed size audit as an error', async () => {
+    commands.getHistorySize.mockRejectedValue(new Error('repository removed'))
+    const { wrapper, store } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="history-purge.size-error"]').text()).toContain('repository removed')
+    expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(false)
+    expect(store.pathsText).toBe('.env')
+  })
+
+  it('shows a typed scope refusal without calling the repository unavailable', async () => {
+    commands.getHistorySize.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_not_in_session', message: 'Repository is not open in this session',
+    } })
+    const { wrapper } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="history-purge.size-error"]').text()).toContain('not open in this session')
+  })
+
+  it('rejects malformed history size rows before offering purge selections', async () => {
+    commands.getHistorySize.mockResolvedValue({ status: 'ok', data: { status: 'ready', data: {
+      schemaVersion: HISTORY_SIZE_SCHEMA_VERSION, snapshot: 'a'.repeat(64), estimatedReclaimableBytes: 8,
+      blobs: [{ path: '../escape', oid: 'b'.repeat(40), sizeBytes: 8,
+        firstCommit: 'c'.repeat(40), lastCommit: 'd'.repeat(40), atHead: false, retainedAtHead: false }],
+    } } })
+    const { wrapper } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="history-purge.size-error"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="history-purge.size-select"]').exists()).toBe(false)
+  })
+
+  it('keeps a late size audit out of the next purge session', async () => {
+    let resolveAudit: (value: unknown) => void = () => { throw new Error('audit not requested') }
+    commands.getHistorySize.mockImplementationOnce(() => new Promise(resolve => { resolveAudit = resolve }))
+    const { wrapper, store } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    store.open('/work/next', ['next.bin'])
+    resolveAudit({ status: 'ok', data: { status: 'unavailable', data: { reason: 'repository' } } })
+    await flushPromises()
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
+    expect(store.pathsText).toBe('next.bin')
+  })
+
   it('enables preview for a secret without a removal path', async () => {
     const { wrapper, store } = mountWizard()
     await wrapper.get('[data-ui="history-purge.paths"]').setValue('')

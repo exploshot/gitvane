@@ -9,6 +9,9 @@ use shared_types::agent_runtime::AgentRunInput;
 use shared_types::agent_tooling::{
     AgentStreamEvent, CliSessionId, LimitKind, LimitSignal, ModelField, ResetTime, ToolIdentifier,
 };
+use shared_types::repository_insights::{
+    AgentRunUsage, MAX_AGENT_RUN_COST_MICROS_USD, MAX_AGENT_RUN_TOKENS,
+};
 
 pub const CLAUDE_CODE_CLI_VERSION: &str = "2.1.286";
 pub const CODEX_CLI_VERSION: &str = "0.114.0";
@@ -26,6 +29,7 @@ const CODEX_SOURCE: &str = "codex";
 const CLAUDE_BUILTIN_SERVER: &str = "claude";
 const CODEX_BUILTIN_SERVER: &str = "codex";
 const RATE_LIMIT_STATUS: u64 = 429;
+const USD_MICROS: f64 = 1_000_000.0;
 const CLAUDE_API_RETRY_MARKER: &[u8] = b"\"api_retry\"";
 const CLAUDE_ENV_KEY: &str = "ANTHROPIC_API_KEY";
 const CODEX_ENV_KEY: &str = "OPENAI_API_KEY";
@@ -65,6 +69,115 @@ fn event_value(bytes: &[u8]) -> Result<Value> {
         return Err(stream_rejected());
     }
     serde_json::from_slice(bytes).map_err(|_| stream_rejected())
+}
+
+fn usage_tokens(value: &Value, name: &str) -> Result<Option<u64>> {
+    let tokens =
+        value.get(name).map(|value| value.as_u64().ok_or_else(stream_rejected)).transpose()?;
+    if tokens.is_some_and(|count| count > MAX_AGENT_RUN_TOKENS) {
+        return Err(stream_rejected());
+    }
+    Ok(tokens)
+}
+
+fn add_usage_tokens(left: Option<u64>, right: Option<u64>) -> Result<Option<u64>> {
+    match (left, right) {
+        (Some(left), Some(right)) => Ok(Some(left.checked_add(right).ok_or_else(stream_rejected)?)),
+        (Some(tokens), None) | (None, Some(tokens)) => Ok(Some(tokens)),
+        (None, None) => Ok(None),
+    }
+}
+
+fn usage_cost(value: &Value) -> Result<Option<u64>> {
+    let Some(cost) = value.get("total_cost_usd") else {
+        return Ok(None);
+    };
+    let amount = cost.as_f64().ok_or_else(stream_rejected)?;
+    if !amount.is_finite()
+        || amount < 0.0
+        || amount > MAX_AGENT_RUN_COST_MICROS_USD as f64 / USD_MICROS
+    {
+        return Err(stream_rejected());
+    }
+    Ok(Some((amount * USD_MICROS).round() as u64))
+}
+
+pub fn reported_usage_from_cli_output(
+    tool: shared_types::account_registry::AccountToolKind,
+    bytes: &[u8],
+) -> Result<Option<AgentRunUsage>> {
+    if bytes.len() > MAX_CLI_STREAM_BYTES {
+        return Err(stream_rejected());
+    }
+    let mut usage: Option<AgentRunUsage> = None;
+    let mut records = 0_usize;
+    for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+        records = records.checked_add(1).ok_or_else(stream_rejected)?;
+        if records > MAX_CLI_STREAM_RECORDS {
+            return Err(stream_rejected());
+        }
+        let value = event_value(line)?;
+        let terminal = matches!(
+            (tool, value.get("type").and_then(Value::as_str)),
+            (shared_types::account_registry::AccountToolKind::ClaudeCode, Some("result"))
+                | (
+                    shared_types::account_registry::AccountToolKind::Codex,
+                    Some("turn.completed" | "turn.failed")
+                )
+        );
+        if !terminal {
+            continue;
+        }
+        let Some(tokens) = value.get("usage") else {
+            if value.get("total_cost_usd").is_none() {
+                continue;
+            }
+            return Err(stream_rejected());
+        };
+        if !tokens.is_object() {
+            return Err(stream_rejected());
+        }
+        let cache_name = match tool {
+            shared_types::account_registry::AccountToolKind::ClaudeCode => {
+                "cache_read_input_tokens"
+            }
+            shared_types::account_registry::AccountToolKind::Codex => "cached_input_tokens",
+        };
+        let next = AgentRunUsage {
+            input_tokens: usage_tokens(tokens, "input_tokens")?,
+            output_tokens: usage_tokens(tokens, "output_tokens")?,
+            cached_input_tokens: usage_tokens(tokens, cache_name)?,
+            cache_creation_input_tokens: usage_tokens(tokens, "cache_creation_input_tokens")?,
+            cost_micros_usd: usage_cost(&value)?,
+        };
+        let combined = match usage {
+            Some(previous) => AgentRunUsage {
+                input_tokens: add_usage_tokens(previous.input_tokens, next.input_tokens)?,
+                output_tokens: add_usage_tokens(previous.output_tokens, next.output_tokens)?,
+                cached_input_tokens: add_usage_tokens(
+                    previous.cached_input_tokens,
+                    next.cached_input_tokens,
+                )?,
+                cache_creation_input_tokens: add_usage_tokens(
+                    previous.cache_creation_input_tokens,
+                    next.cache_creation_input_tokens,
+                )?,
+                cost_micros_usd: match (previous.cost_micros_usd, next.cost_micros_usd) {
+                    (Some(left), Some(right)) => {
+                        Some(left.checked_add(right).ok_or_else(stream_rejected)?)
+                    }
+                    (Some(amount), None) | (None, Some(amount)) => Some(amount),
+                    (None, None) => None,
+                },
+            },
+            None => next,
+        };
+        if !combined.valid() {
+            return Err(stream_rejected());
+        }
+        usage = Some(combined);
+    }
+    Ok(usage)
 }
 
 fn claude_api_retry_signal(status: u64) -> Result<Option<LimitSignal>> {

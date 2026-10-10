@@ -48,9 +48,6 @@ pub fn classify_registered_repository_metadata_error(
     error: std::io::Error,
     registered: bool,
 ) -> shared_errors::Error {
-    if !registered {
-        return refuse_repository(path);
-    }
     if matches!(
         error.kind(),
         std::io::ErrorKind::NotFound
@@ -58,6 +55,9 @@ pub fn classify_registered_repository_metadata_error(
             | std::io::ErrorKind::PermissionDenied
     ) {
         return shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() };
+    }
+    if !registered {
+        return refuse_repository(path);
     }
     shared_errors::Error::Repo {
         operation: REPOSITORY_SCOPE_METADATA_OPERATION,
@@ -717,7 +717,17 @@ impl RepositoryScope {
                 }
                 Ok(grant)
             }
-            None => Err(refuse_repository(path)),
+            None => {
+                let source = path.to_str().ok_or_else(|| refuse_repository(path))?;
+                match git_engine::repository_metadata(source) {
+                    Ok(_) => Err(refuse_repository(path)),
+                    Err(
+                        shared_errors::Error::RepositoryPathUnavailable { .. }
+                        | shared_errors::Error::RepositoryNotFound { .. },
+                    ) => Err(shared_errors::Error::RepositoryNotFound { path: path.to_path_buf() }),
+                    Err(_) => Err(refuse_repository(path)),
+                }
+            }
         }
     }
 

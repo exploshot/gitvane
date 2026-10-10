@@ -65,6 +65,10 @@ const agentIdentity = computed(() => ({
   repositoryPath: props.review.identity.repoPath,
   localPullRequestId: props.review.identity.localPullRequestId,
 }))
+function setAgentUnavailable(reason: AgentReviewUnavailable): void {
+  agentReports.value = []
+  agentUnavailable.value = reason
+}
 function suggestionsForLine(line: DiffLine): LocalAgentSuggestion[] {
   return pendingAgentSuggestionsForLine(agentReports.value, props.review.record?.revision_oid ?? null, selectedFile.value, line)
 }
@@ -78,9 +82,9 @@ async function loadAgentReviews(): Promise<void> {
     if (generation !== agentGeneration) return
     agentCapable.value = capable
     if (result.kind === 'available') agentReports.value = result.data.reports
-    else { agentReports.value = []; agentUnavailable.value = result.data }
+    else setAgentUnavailable(result.data)
   } catch {
-    if (generation === agentGeneration) { agentCapable.value = false; agentReports.value = []; agentUnavailable.value = 'storageUnavailable' }
+    if (generation === agentGeneration) { agentCapable.value = false; setAgentUnavailable('storageUnavailable') }
   } finally {
     if (generation === agentGeneration) agentLoading.value = false
   }
@@ -98,9 +102,9 @@ async function startAgentReview(): Promise<void> {
     const result = await startLocalAgentReview(agentIdentity.value, revision)
     if (generation !== agentGeneration) return
     if (result.kind === 'available') agentReports.value = [result.data, ...agentReports.value]
-    else agentUnavailable.value = result.data
+    else setAgentUnavailable(result.data)
   } catch {
-    if (generation === agentGeneration) agentUnavailable.value = 'runtimeUnavailable'
+    if (generation === agentGeneration) setAgentUnavailable('runtimeUnavailable')
   } finally {
     if (generation === agentGeneration) agentRunning.value = false
   }
@@ -115,7 +119,7 @@ async function settleAgentSuggestion(suggestion: LocalAgentSuggestion, accept: b
   try {
     const result = await settleLocalAgentSuggestion(agentIdentity.value, revision, suggestion.id, accept)
     if (generation !== agentGeneration) return
-    if (result.kind === 'unavailable') { agentUnavailable.value = result.data; return }
+    if (result.kind === 'unavailable') { setAgentUnavailable(result.data); return }
     suggestion.state = result.kind === 'accepted' ? 'accepted' : 'rejected'
     if (result.kind === 'accepted') {
       await localPullRequests.loadReview(props.tabId)
@@ -125,7 +129,7 @@ async function settleAgentSuggestion(suggestion: LocalAgentSuggestion, accept: b
       }
     }
   } catch {
-    if (generation === agentGeneration) agentUnavailable.value = 'storageUnavailable'
+    if (generation === agentGeneration) setAgentUnavailable('storageUnavailable')
   } finally {
     if (generation === agentGeneration) agentSettling.value = null
   }

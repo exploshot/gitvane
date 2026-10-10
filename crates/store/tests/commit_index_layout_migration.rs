@@ -1,9 +1,16 @@
 use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition, TableHandle};
 
 const V13: u32 = 13;
-const CURRENT_SCHEMA_VERSION: u32 = 18;
+const CURRENT_SCHEMA_VERSION: u32 = 20;
+const V14: u32 = 14;
 const V15: u32 = 15;
 const V16: u32 = 16;
+const V17: u32 = 17;
+const V19: u32 = 19;
+const AGENT_STATS_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("agent_run_stats_cache_v2");
+const BRANCH_HEALTH_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("branch_health_cache_v1");
 const COUPLING_CACHE_ENTRY_LIMIT: usize = 32;
 const PREVIOUS_COUPLING_CACHE_VERSION: u8 = 1;
 const GUI_CACHE_FILE: &str = "cache-gui.redb";
@@ -350,7 +357,143 @@ fn v13_gui_cache_reopened_after_adoption_is_migrated() {
 }
 
 #[test]
-fn pre_pin_index_reports_zero_pinned_coverage() {
+fn v14_cache_migrates_through_coupling_history_size_and_agent_stats() {
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("state.redb");
+    let db = Database::create(&path).expect("db");
+    let write = db.begin_write().expect("write");
+    write
+        .open_table(store::META_TABLE)
+        .expect("meta")
+        .insert(store::SCHEMA_VERSION_KEY, V14)
+        .expect("version");
+    write.commit().expect("commit");
+    drop(db);
+
+    let migrated = store::open_or_create(&path).expect("migrate");
+    assert_eq!(schema_version(&migrated), CURRENT_SCHEMA_VERSION);
+    let read = migrated.begin_read().expect("read");
+    let _table = read.open_table(AGENT_STATS_TABLE).expect("agent stats cache");
+}
+
+#[test]
+fn v15_branch_health_cache_is_preserved_when_later_caches_are_added() {
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("state.redb");
+    let db = Database::create(&path).expect("db");
+    let write = db.begin_write().expect("write");
+    write
+        .open_table(store::META_TABLE)
+        .expect("meta")
+        .insert(store::SCHEMA_VERSION_KEY, V15)
+        .expect("version");
+    write
+        .open_table(BRANCH_HEALTH_TABLE)
+        .expect("branch health cache")
+        .insert("/repository", b"retained".as_slice())
+        .expect("branch health row");
+    write.commit().expect("commit");
+    drop(db);
+
+    let migrated = store::open_or_create(&path).expect("migrate");
+    assert_eq!(schema_version(&migrated), CURRENT_SCHEMA_VERSION);
+    let read = migrated.begin_read().expect("read");
+    let branch_health = read.open_table(BRANCH_HEALTH_TABLE).expect("branch health cache");
+    assert_eq!(
+        branch_health.get("/repository").expect("branch health row").expect("preserved").value(),
+        b"retained"
+    );
+    let history = read.open_table(store::HISTORY_SIZE_CACHE_TABLE).expect("history cache");
+    assert_eq!(history.len().expect("history rows"), 0);
+    let stats = read.open_table(AGENT_STATS_TABLE).expect("agent stats cache");
+    assert_eq!(stats.len().expect("stats rows"), 0);
+}
+
+#[test]
+fn v16_coupling_cache_is_preserved_when_later_caches_are_added() {
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("state.redb");
+    let db = Database::create(&path).expect("db");
+    let write = db.begin_write().expect("write");
+    write
+        .open_table(store::META_TABLE)
+        .expect("meta")
+        .insert(store::SCHEMA_VERSION_KEY, V16)
+        .expect("version");
+    write
+        .open_table(store::APP_SETTINGS_TABLE)
+        .expect("durable")
+        .insert("durable", b"preserved".as_slice())
+        .expect("sentinel");
+    write
+        .open_table(TableDefinition::<&[u8], &[u8]>::new("coupling_cache_v1"))
+        .expect("coupling cache")
+        .insert(b"repo".as_slice(), b"retained".as_slice())
+        .expect("coupling row");
+    write.commit().expect("commit");
+    drop(db);
+
+    let migrated = store::open_or_create(&path).expect("migrate");
+    assert_eq!(schema_version(&migrated), CURRENT_SCHEMA_VERSION);
+    let read = migrated.begin_read().expect("read");
+    let coupling = read
+        .open_table(TableDefinition::<&[u8], &[u8]>::new("coupling_cache_v1"))
+        .expect("coupling cache");
+    assert_eq!(
+        coupling.get(b"repo".as_slice()).expect("coupling row").expect("retained").value(),
+        b"retained"
+    );
+    let history = read.open_table(store::HISTORY_SIZE_CACHE_TABLE).expect("history cache");
+    assert_eq!(history.len().expect("history rows"), 0);
+    let stats = read.open_table(AGENT_STATS_TABLE).expect("agent stats cache");
+    assert_eq!(stats.len().expect("stats rows"), 0);
+    let durable = read.open_table(store::APP_SETTINGS_TABLE).expect("durable");
+    assert_eq!(durable.get("durable").expect("sentinel").expect("value").value(), b"preserved");
+}
+
+#[test]
+fn v19_history_size_cache_is_preserved_when_agent_stats_cache_is_added() {
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("state.redb");
+    let db = Database::create(&path).expect("db");
+    let write = db.begin_write().expect("write");
+    write
+        .open_table(store::META_TABLE)
+        .expect("meta")
+        .insert(store::SCHEMA_VERSION_KEY, V19)
+        .expect("version");
+    write
+        .open_table(store::HISTORY_SIZE_CACHE_TABLE)
+        .expect("history size cache")
+        .insert("/repository", b"old history".as_slice())
+        .expect("history row");
+    write
+        .open_table(store::APP_SETTINGS_TABLE)
+        .expect("durable")
+        .insert("durable", b"preserved".as_slice())
+        .expect("sentinel");
+    write.commit().expect("commit");
+    drop(db);
+
+    let migrated = store::open_or_create(&path).expect("migrate");
+    assert_eq!(schema_version(&migrated), CURRENT_SCHEMA_VERSION);
+    let read = migrated.begin_read().expect("read");
+    let cache = read.open_table(AGENT_STATS_TABLE).expect("new cache");
+    assert_eq!(cache.len().expect("cache rows"), 0);
+    let history = read.open_table(store::HISTORY_SIZE_CACHE_TABLE).expect("history size cache");
+    assert_eq!(
+        history.get("/repository").expect("history row").expect("preserved").value(),
+        b"old history"
+    );
+    let durable = read.open_table(store::APP_SETTINGS_TABLE).expect("durable");
+    assert_eq!(durable.get("durable").expect("sentinel").expect("value").value(), b"preserved");
+    drop(cache);
+    drop(history);
+    drop(durable);
+}
+
+#[test]
+fn pre_pin_v14_index_reports_zero_pinned_coverage() {
     let directory = tempfile::tempdir().expect("directory");
     let db = store::open_or_create(&directory.path().join("state.redb")).expect("db");
     store::begin_commit_index(&db, "repo", "snapshot").expect("begin");

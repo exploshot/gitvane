@@ -49,10 +49,10 @@ pub use dropped_entity_change::{DroppedEntityChange, NewDroppedEntityChange};
 
 mod commit_index;
 pub use commit_index::{CommitIndexStatus, CommitRange, HistoryIndexStatus};
-pub mod repository_insights;
 pub use repository_insights::{
     ChangelogEntry, ChangelogGroup, ChangelogReport, GraphDateBin, GraphDateMap,
-    GraphDateSelection, GraphHeatMetric, GraphHeatPoint, GraphHeatRange,
+    GraphDateMapOutcome, GraphDateSelection, GraphDateSelectionOutcome, GraphHeatMetric,
+    GraphHeatPoint, GraphHeatRange, GraphHeatRangeOutcome, GraphInsightUnavailableReason,
 };
 pub mod overlap;
 pub use overlap::{
@@ -91,7 +91,11 @@ pub mod local_merge;
 pub mod local_review;
 pub mod local_review_threads;
 pub mod recent_repositories;
+pub mod repository_insights;
 pub mod repository_unavailable;
+pub use repository_insights::{
+    MessageAvailability, MessageInsights, MessageUnavailableReason, MessageWarning, TicketPosition,
+};
 pub mod review_marks;
 
 pub use endpoint::{RepositoryEndpoint, parse_repository_endpoint, repository_endpoint_uri};

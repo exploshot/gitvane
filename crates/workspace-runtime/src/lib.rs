@@ -7,6 +7,7 @@ pub mod agent_run_launch;
 pub mod agent_run_microvm;
 pub mod agent_run_remote;
 pub mod agent_runs;
+pub mod agent_stats;
 pub mod agent_tooling;
 pub mod app_data;
 pub mod branch_hygiene;
@@ -25,6 +26,7 @@ pub mod lease_gate;
 pub mod local_agent_review;
 pub mod local_checks;
 pub mod local_review_quality;
+pub mod message_insights;
 pub mod mutations;
 pub mod operational_repository;
 pub mod operational_settings;
@@ -57,6 +59,7 @@ pub mod review_precompute;
 pub mod review_progress;
 
 pub mod history_index;
+pub mod history_size;
 pub mod hunk_id;
 pub mod repository_insights;
 

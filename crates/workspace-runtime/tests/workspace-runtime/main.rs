@@ -54,6 +54,8 @@ mod guarded_transport;
 mod history_registry;
 #[path = "../history_search.rs"]
 mod history_search;
+#[path = "../history_size.rs"]
+mod history_size;
 #[path = "../indexed_history_contract.rs"]
 mod indexed_history_contract;
 #[path = "../indexed_history_reads.rs"]
@@ -70,6 +72,8 @@ mod local_agent_review;
 mod local_checks;
 #[path = "../local_clone.rs"]
 mod local_clone;
+#[path = "../message_insights.rs"]
+mod message_insights;
 #[path = "../microvm_launch.rs"]
 mod microvm_launch;
 #[path = "../mutations.rs"]

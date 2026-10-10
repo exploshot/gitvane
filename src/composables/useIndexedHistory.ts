@@ -7,7 +7,8 @@ import { isCommitNodeArray } from '@/stores/repository'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundFailureId, BackgroundTaskId } from '@/stores/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
-import type { CommitNode, GraphLayoutRow, GraphSeedFilter } from '@/types/generated/bindings'
+import { IpcApiError } from '@/api/ipcResult'
+import type { CommitNode, GraphLayoutRow, GraphSeedFilter, IpcError } from '@/types/generated/bindings'
 
 export const INDEX_CACHE_LIMIT = 5000
 export const INDEX_PREFETCH = 500
@@ -65,8 +66,11 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   const snapshot = ref<string | null>(null)
   const statusError = ref<string | null>(null)
   const rangeError = ref<string | null>(null)
+  const statusIpcError = ref<IpcError | null>(null)
+  const rangeIpcError = ref<IpcError | null>(null)
   const layoutPending = ref(false)
   const error = computed(() => rangeError.value ?? statusError.value)
+  const ipcError = computed(() => rangeError.value !== null ? rangeIpcError.value : statusIpcError.value)
   let statusFailures = 0
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -143,12 +147,12 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     try {
       const result = await commands.getCommitRange(repo, { snapshot: token, start: first, count, pinnedSha: pinnedSha.value })
       if (disposed || owned !== generation || token !== snapshot.value) return
-      if (result.status === 'error') { layoutPending.value = false; rangeError.value = errorMessage(result.error, INDEX_COPY.rangeUnavailable); return }
+      if (result.status === 'error') { layoutPending.value = false; rangeIpcError.value = result.error; rangeError.value = errorMessage(result.error, INDEX_COPY.rangeUnavailable); return }
       const range = result.data
       if (range.snapshot !== token || range.start !== first || (range.nodes.length === 0 && !range.layoutPending) || range.nodes.length > count || !isCommitNodeArray(range.nodes)
         || !Array.isArray(range.layout) || range.layout.length !== range.nodes.length
         || range.layout.some((row, offset) => row.sha !== range.nodes[offset]?.sha || !Number.isSafeInteger(row.lane) || row.lane < 0 || !Array.isArray(row.edges))) {
-        rangeError.value = INDEX_COPY.invalidRange; return
+        rangeIpcError.value = null; rangeError.value = INDEX_COPY.invalidRange; return
       }
       const settled = layoutPending.value && !range.layoutPending
       const next = settled ? new Map<number, CommitNode>() : new Map(nodes.value)
@@ -170,8 +174,9 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       if (progressed && !range.layoutPending) clearRetired()
       layoutPending.value = range.layoutPending || (pinnedSha.value !== null && indexedCount.value > requestedIndexCount)
       rangeError.value = null
+      rangeIpcError.value = null
     } catch (reason: unknown) {
-      if (owned === generation) { layoutPending.value = false; rangeError.value = errorMessage(reason, INDEX_COPY.rangeUnavailable) }
+      if (owned === generation) { layoutPending.value = false; rangeIpcError.value = reason instanceof IpcApiError ? reason.ipcError : null; rangeError.value = errorMessage(reason, INDEX_COPY.rangeUnavailable) }
     } finally {
       if (owned === generation) {
         busy = false
@@ -207,17 +212,19 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
         ? await commands.getCommitIndexStatus(repo, filter.value, retryFailed)
         : await commands.getCommitIndexProgress(repo, token)
       if (owned !== generation || disposed) return
-      if (result.status === 'error') { statusError.value = errorMessage(result.error, INDEX_COPY.indexUnavailable); retryStatus(owned); return }
+      if (result.status === 'error') { statusIpcError.value = result.error; statusError.value = errorMessage(result.error, INDEX_COPY.indexUnavailable); retryStatus(owned); return }
       const value = result.data
       if (token !== null && value.snapshot !== token || !Number.isSafeInteger(value.indexedCount) || value.indexedCount < 0 || typeof value.snapshot !== 'string' || typeof value.isComplete !== 'boolean'
         || (value.totalCount !== null && (!Number.isSafeInteger(value.totalCount) || value.totalCount < value.indexedCount
           || (value.isComplete && value.totalCount !== value.indexedCount)))) {
+        statusIpcError.value = null
         statusError.value = INDEX_COPY.invalidStatus
         failProgress(INDEX_COPY.invalidStatus)
         return
       }
       statusFailures = 0
       statusError.value = null
+      statusIpcError.value = null
       if (snapshot.value !== value.snapshot || (value.isComplete && !isComplete.value)) {
         retire()
         nodesBySha.clear(); nodes.value = new Map(); layout.value = new Map()
@@ -233,7 +240,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       schedule()
       if (!value.isComplete) timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_POLL_MS)
     } catch (reason: unknown) {
-      if (owned === generation) { statusError.value = errorMessage(reason, INDEX_COPY.indexUnavailable); retryStatus(owned) }
+      if (owned === generation) { statusIpcError.value = reason instanceof IpcApiError ? reason.ipcError : null; statusError.value = errorMessage(reason, INDEX_COPY.indexUnavailable); retryStatus(owned) }
     }
   }
   function reset(retryFailed: boolean): void {
@@ -248,7 +255,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (timer !== null) clearTimeout(timer)
     if (frame !== null) cancelAnimationFrame(frame)
     timer = null; frame = null; busy = false
-    nodesBySha.clear(); nodes.value = new Map(); layout.value = new Map(); snapshot.value = null; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; layoutPending.value = false; statusFailures = 0
+    nodesBySha.clear(); nodes.value = new Map(); layout.value = new Map(); snapshot.value = null; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; statusIpcError.value = null; rangeIpcError.value = null; layoutPending.value = false; statusFailures = 0
     desired = { first: 0, count: 60 }
     void status(generation, retryFailed)
   }
@@ -263,5 +270,5 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (timer !== null) clearTimeout(timer)
     if (frame !== null) cancelAnimationFrame(frame)
   })
-  return { nodes, nodesBySha, layout, retiredNodes, retiredLayout, indexedCount, totalCount, isComplete, snapshot, error, layoutPending, request, restart, retry }
+  return { nodes, nodesBySha, layout, retiredNodes, retiredLayout, indexedCount, totalCount, isComplete, snapshot, error, ipcError, layoutPending, request, restart, retry }
 }

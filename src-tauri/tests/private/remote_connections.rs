@@ -2083,17 +2083,29 @@ async fn request_host_fences_a_clone_reply_after_session_retirement() {
             .await
     });
     started.notified().await;
-    let session =
-        registry.state.lock().unwrap().sessions.get(&(session_id, incarnation)).cloned().unwrap();
+    let session = registry
+        .state
+        .lock()
+        .unwrap()
+        .sessions
+        .get(&(session_id.clone(), incarnation.clone()))
+        .cloned()
+        .unwrap();
     retire_session(&Arc::downgrade(&registry.state), &session, LockPoison::Propagate).unwrap();
     release.notify_one();
 
     let response = request.await.unwrap();
 
-    assert!(matches!(
-        response,
-        Err(shared_errors::Error::RemoteTransport { reason: OUTCOME_UNKNOWN })
-    ));
+    assert!(matches!(response, Err(Error::RemotePeerClosed)));
+    let retired = registry
+        .request_host(
+            &owner,
+            &session_id,
+            &incarnation,
+            RepositoryOperation::HostClone(CloneOperation::Start(fixture_clone_request())),
+        )
+        .await;
+    assert!(matches!(retired, Err(Error::RemotePeerClosed)));
     registry.shutdown().await.unwrap();
     await_closed(fixture.root.path(), fixture.server).await;
 }

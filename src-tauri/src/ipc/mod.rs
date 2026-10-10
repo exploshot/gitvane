@@ -18,19 +18,21 @@ use shared_types::{
     CommitGraph, CommitIdentity, CommitOutcome, CommitRange, CommitRequest, ConflictResolution,
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, DestructiveOperation, DiffContextRequest,
     DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, FetchOutcome, FetchRequest,
-    FileBlame, FileHistoryEntry, GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatRange,
-    GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit, HistoryIndexStatus,
-    HistorySearchOutcome, HistorySearchRequest, HunkSelection, JobCancelRequest, JobId,
-    JobProgress, MergeConflict, OperationConsequence, PatchApplyOutcome, PatchApplyRequest,
-    PullOutcome, PullRequest, PushOutcome, PushRefspecRequest, PushRequest, RebaseAvailability,
-    RebaseExecution, RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry,
-    RepositoryEndpoint, RepositoryStatus, ResetRequest, RevertRequest, StashApplyRequest,
-    StashDropRequest, StashEntry, StashListing, StashPopRequest, StashSaveRequest, StoreIdentity,
-    SubmoduleInspection, SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing,
-    SubtreePullRequest, TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
-    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
+    FileBlame, FileHistoryEntry, GraphDateMap, GraphDateMapOutcome, GraphDateSelection,
+    GraphDateSelectionOutcome, GraphHeatMetric, GraphHeatRange, GraphHeatRangeOutcome,
+    GraphInsightUnavailableReason, GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit,
+    HistoryIndexStatus, HistorySearchOutcome, HistorySearchRequest, HunkSelection,
+    JobCancelRequest, JobId, JobProgress, MergeConflict, OperationConsequence, PatchApplyOutcome,
+    PatchApplyRequest, PullOutcome, PullRequest, PushOutcome, PushRefspecRequest, PushRequest,
+    RebaseAvailability, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
+    RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint, RepositoryStatus, ResetRequest,
+    RevertRequest, StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
+    StashSaveRequest, StoreIdentity, SubmoduleInspection, SubmoduleListing, SubtreeAddRequest,
+    SubtreeEntry, SubtreeListing, SubtreePullRequest, TagCreateOutcome, TagCreateRequest,
+    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession, Worktree,
+    WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
 };
+use shared_types::{MessageInsights, MessageUnavailableReason};
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
 use workspace_runtime::file_hotspots::FileHotspots;
@@ -41,6 +43,7 @@ use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::routing::{self as remote_routing, RemoteRoute};
 use crate::remote_connections::service::RemoteConnectionService;
 use crate::remote_connections::workers::{RemoteWorkerLaunch, RemoteWorkerProfile};
+use crate::repository_insights_commands::{InsightLoss, insight_loss, insight_refusal};
 use crate::repository_watch::{
     RepositoryWatchRequest, RepositoryWatchService, RepositoryWatchSubscription,
 };
@@ -2382,6 +2385,46 @@ mod worktree_view_state_tests;
 
 #[tauri::command]
 #[specta::specta]
+pub async fn get_message_insights(
+    repo_path: String,
+    message: Option<String>,
+    history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<MessageInsights, IpcError> {
+    let result = run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::MessageInsights { message },
+        ReadServices { history_index: Some(history.runtime_service()), ..ReadServices::default() },
+        None,
+    )
+    .await;
+    match result {
+        Ok(result) => result.into_message_insights().map_err(IpcError::from),
+        Err(error) => unavailable_message_insights(error),
+    }
+}
+
+pub fn unavailable_message_insights(error: IpcError) -> Result<MessageInsights, IpcError> {
+    if insight_refusal(&error) {
+        return Err(error);
+    }
+    let reason = match error.code {
+        IpcErrorCode::RepositoryNotFound | IpcErrorCode::RepositoryPathUnavailable => {
+            MessageUnavailableReason::Repository
+        }
+        IpcErrorCode::WorktreeNotAWorkingTree => MessageUnavailableReason::Worktree,
+        IpcErrorCode::RemotePeerClosed => MessageUnavailableReason::RemoteSession,
+        IpcErrorCode::Repo | IpcErrorCode::Git => MessageUnavailableReason::ReadFailure,
+        _ => return Err(error),
+    };
+    Ok(MessageInsights::unavailable(reason))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_file_hotspots(
     repo_path: String,
     since: i64,
@@ -2408,7 +2451,7 @@ pub async fn get_file_hotspots(
         })
         .await
     };
-    crate::repository_insights_commands::unavailable_hotspots_read(result)
+    classify_file_hotspots_read(result)
 }
 
 #[tauri::command]
@@ -2493,6 +2536,23 @@ pub fn ownership_gaps_read_error(error: IpcError) -> Result<OwnershipGaps, IpcEr
             Ok(OwnershipGaps::RepositoryUnavailable { reason })
         }
         _ => Err(error),
+    }
+}
+
+pub fn classify_file_hotspots_read(
+    result: Result<FileHotspots, IpcError>,
+) -> Result<FileHotspots, IpcError> {
+    match result {
+        Ok(hotspots) => Ok(hotspots),
+        Err(error) => match insight_loss(&error) {
+            Some(InsightLoss::Repository) => {
+                Ok(FileHotspots::Unavailable { reason: "repository is unavailable".to_owned() })
+            }
+            Some(InsightLoss::RemoteSession) => {
+                Ok(FileHotspots::Unavailable { reason: "remote session is unavailable".to_owned() })
+            }
+            None => Err(error),
+        },
     }
 }
 
@@ -2641,20 +2701,37 @@ pub async fn get_graph_date_map(
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
-) -> Result<GraphDateMap, IpcError> {
+) -> Result<GraphDateMapOutcome, IpcError> {
     if remote_routing::is_remote(&repo_path)? {
         let operation = ReadOperation::GraphDateMap { snapshot };
         let result =
             remote_routing::read(route(&window, &remote, &windows), &repo_path, operation.clone())
-                .await?;
-        result.validate_indexed_history(&operation)?;
-        return result.into_graph_date_map().map_err(IpcError::from);
+                .await
+                .and_then(|result| {
+                    result.validate_indexed_history(&operation).map_err(IpcError::from)?;
+                    result.into_graph_date_map().map_err(IpcError::from)
+                });
+        return classify_graph_date_map_read(result);
     }
     let service = Arc::clone(history.inner());
-    dispatch::run_history_query(repo_path, GitOperationKind::IndexedRead, move |admission| {
-        service.runtime_service().graph_date_map(&admission.runtime_admission()?, &snapshot)
-    })
-    .await
+    let result =
+        dispatch::run_history_query(repo_path, GitOperationKind::IndexedRead, move |admission| {
+            service.runtime_service().graph_date_map(&admission.runtime_admission()?, &snapshot)
+        })
+        .await;
+    classify_graph_date_map_read(result)
+}
+
+pub fn classify_graph_date_map_read(
+    result: Result<GraphDateMap, IpcError>,
+) -> Result<GraphDateMapOutcome, IpcError> {
+    match result {
+        Ok(map) => Ok(GraphDateMapOutcome::Ready(map)),
+        Err(error) => match graph_insight_loss(&error) {
+            Some(reason) => Ok(GraphDateMapOutcome::Unavailable { reason }),
+            None => Err(error),
+        },
+    }
 }
 
 #[tauri::command]
@@ -2666,27 +2743,44 @@ pub async fn get_graph_date_selection(
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
-) -> Result<GraphDateSelection, IpcError> {
+) -> Result<GraphDateSelectionOutcome, IpcError> {
     let GraphDateSelectionRequest { snapshot, from_timestamp, to_timestamp } = request;
     if remote_routing::is_remote(&repo_path)? {
         let operation =
             ReadOperation::GraphDateSelection { snapshot, from_timestamp, to_timestamp };
         let result =
             remote_routing::read(route(&window, &remote, &windows), &repo_path, operation.clone())
-                .await?;
-        result.validate_indexed_history(&operation)?;
-        return result.into_graph_date_selection().map_err(IpcError::from);
+                .await
+                .and_then(|result| {
+                    result.validate_indexed_history(&operation).map_err(IpcError::from)?;
+                    result.into_graph_date_selection().map_err(IpcError::from)
+                });
+        return classify_graph_date_selection_read(result);
     }
     let service = Arc::clone(history.inner());
-    dispatch::run_history_query(repo_path, GitOperationKind::IndexedRead, move |admission| {
-        service.runtime_service().graph_date_selection(
-            &admission.runtime_admission()?,
-            &snapshot,
-            from_timestamp,
-            to_timestamp,
-        )
-    })
-    .await
+    let result =
+        dispatch::run_history_query(repo_path, GitOperationKind::IndexedRead, move |admission| {
+            service.runtime_service().graph_date_selection(
+                &admission.runtime_admission()?,
+                &snapshot,
+                from_timestamp,
+                to_timestamp,
+            )
+        })
+        .await;
+    classify_graph_date_selection_read(result)
+}
+
+pub fn classify_graph_date_selection_read(
+    result: Result<GraphDateSelection, IpcError>,
+) -> Result<GraphDateSelectionOutcome, IpcError> {
+    match result {
+        Ok(selection) => Ok(GraphDateSelectionOutcome::Ready(selection)),
+        Err(error) => match graph_insight_loss(&error) {
+            Some(reason) => Ok(GraphDateSelectionOutcome::Unavailable { reason }),
+            None => Err(error),
+        },
+    }
 }
 
 #[tauri::command]
@@ -2698,27 +2792,52 @@ pub async fn get_graph_heat_range(
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
-) -> Result<GraphHeatRange, IpcError> {
+) -> Result<GraphHeatRangeOutcome, IpcError> {
     let GraphHeatRangeRequest { snapshot, start, count, metric } = request;
     if remote_routing::is_remote(&repo_path)? {
         let operation = ReadOperation::GraphHeatRange { snapshot, start, count, metric };
         let result =
             remote_routing::read(route(&window, &remote, &windows), &repo_path, operation.clone())
-                .await?;
-        result.validate_indexed_history(&operation)?;
-        return result.into_graph_heat_range().map_err(IpcError::from);
+                .await
+                .and_then(|result| {
+                    result.validate_indexed_history(&operation).map_err(IpcError::from)?;
+                    result.into_graph_heat_range().map_err(IpcError::from)
+                });
+        return classify_graph_heat_read(result);
     }
     let service = Arc::clone(history.inner());
-    dispatch::run_history_query(repo_path, GitOperationKind::IndexedRead, move |admission| {
-        let runtime_admission = admission.runtime_admission()?;
-        service.runtime_service().graph_heat_range(
-            &runtime_admission,
-            &snapshot,
-            start,
-            count,
-            metric,
-            &|| runtime_admission.checkpoint(),
-        )
-    })
-    .await
+    let result =
+        dispatch::run_history_query(repo_path, GitOperationKind::IndexedRead, move |admission| {
+            let runtime_admission = admission.runtime_admission()?;
+            service.runtime_service().graph_heat_range(
+                &runtime_admission,
+                &snapshot,
+                start,
+                count,
+                metric,
+                &|| runtime_admission.checkpoint(),
+            )
+        })
+        .await;
+    classify_graph_heat_read(result)
+}
+
+pub fn classify_graph_heat_read(
+    result: Result<GraphHeatRange, IpcError>,
+) -> Result<GraphHeatRangeOutcome, IpcError> {
+    match result {
+        Ok(range) => Ok(GraphHeatRangeOutcome::Ready(range)),
+        Err(error) => match graph_insight_loss(&error) {
+            Some(reason) => Ok(GraphHeatRangeOutcome::Unavailable { reason }),
+            None => Err(error),
+        },
+    }
+}
+
+fn graph_insight_loss(error: &IpcError) -> Option<GraphInsightUnavailableReason> {
+    match insight_loss(error) {
+        Some(InsightLoss::Repository) => Some(GraphInsightUnavailableReason::Repository),
+        Some(InsightLoss::RemoteSession) => Some(GraphInsightUnavailableReason::RemoteSession),
+        None => None,
+    }
 }

@@ -4,10 +4,21 @@ use std::process::Command;
 use ngg::error::IpcError;
 use ngg::ipc::dispatch::{run_repository_mutation, run_repository_read};
 use shared_types::{
-    BranchCreateRequest, BranchDeleteRequest, CommitOutcome, CommitRequest, RemoteEntry, Signature,
+    BranchCreateRequest, BranchDeleteRequest, CommitOutcome, CommitRequest, MessageAvailability,
+    MessageUnavailableReason, RemoteEntry, Signature,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadServices};
+
+#[test]
+fn message_insights_missing_repository_is_typed_unavailable() {
+    let error = IpcError::repository_path_unavailable("repository missing");
+    let report = ngg::ipc::unavailable_message_insights(error).expect("unavailable report");
+    assert_eq!(report.availability, MessageAvailability::Unavailable);
+    assert_eq!(report.unavailable_reason, Some(MessageUnavailableReason::Repository));
+    assert_eq!(report.sampled_commits, 0);
+    assert_eq!(report.suggested_type, None);
+}
 
 async fn mutate(
     repo_path: String,

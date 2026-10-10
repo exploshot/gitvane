@@ -36,6 +36,7 @@ async setModelProviderAccountEnabled(accountId: string, enabled: boolean, expect
 async setModelProviderAccountConcurrency(accountId: string, concurrencyCap: number, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
 async getAgentSessionDescription(runId: AgentRunId) : Promise<Result<SessionDescription, IpcError>> {
 async listAgentRuns(repositoryPath: string, cursor: string | null, limit: number) : Promise<Result<AgentRunPage, IpcError>> {
+async getAgentRunStats(repositoryPath: string) : Promise<Result<RepositoryAgentRunStatsOutcome, IpcError>> {
 async getAgentRunReplay(repositoryPath: string, sinceSequence: number) : Promise<Result<AgentRunReplay, IpcError>> {
 async listAgentWorktreeOwners(repositoryPath: string) : Promise<Result<AgentWorktreeOwnershipSnapshot, IpcError>> {
 async cancelAgentRun(runId: AgentRunId, expectedRevision: number) : Promise<Result<AgentRun, IpcError>> {
@@ -156,15 +157,16 @@ async getFeedbackKinds() : Promise<Result<FeedbackKind[], IpcError>> {
 async submitFeedback(draft: FeedbackDraft) : Promise<Result<FeedbackReceipt, IpcError>> {
 async getCommitGraph(repoPath: string, request: CommitGraphReadRequest) : Promise<Result<CommitGraph, IpcError>> {
 async getCommitIndexStatus(repoPath: string, seedFilter: GraphSeedFilter | null, retryFailed: boolean) : Promise<Result<HistoryIndexStatus, IpcError>> {
+async getMessageInsights(repoPath: string, message: string | null) : Promise<Result<MessageInsights, IpcError>> {
 async getFileHotspots(repoPath: string, since: number) : Promise<Result<FileHotspots, IpcError>> {
 async getOwnershipGaps(repoPath: string, since: number) : Promise<Result<OwnershipGaps, IpcError>> {
 async getCommitIndexProgress(repoPath: string, snapshot: string) : Promise<Result<HistoryIndexStatus, IpcError>> {
 async getRepositoryActivity(repoPath: string, snapshot: string, query: ActivityQuery) : Promise<Result<RepositoryActivity, IpcError>> {
 async getCommitRange(repoPath: string, request: CommitRangeReadRequest) : Promise<Result<CommitRange, IpcError>> {
 async getCommitPosition(repoPath: string, snapshot: string, sha: string) : Promise<Result<number | null, IpcError>> {
-async getGraphDateMap(repoPath: string, snapshot: string) : Promise<Result<GraphDateMap, IpcError>> {
-async getGraphDateSelection(repoPath: string, request: GraphDateSelectionRequest) : Promise<Result<GraphDateSelection, IpcError>> {
-async getGraphHeatRange(repoPath: string, request: GraphHeatRangeRequest) : Promise<Result<GraphHeatRange, IpcError>> {
+async getGraphDateMap(repoPath: string, snapshot: string) : Promise<Result<GraphDateMapOutcome, IpcError>> {
+async getGraphDateSelection(repoPath: string, request: GraphDateSelectionRequest) : Promise<Result<GraphDateSelectionOutcome, IpcError>> {
+async getGraphHeatRange(repoPath: string, request: GraphHeatRangeRequest) : Promise<Result<GraphHeatRangeOutcome, IpcError>> {
 async getCommitGraphPage(repoPath: string, request: GraphPageRequest, job: JobId) : Promise<Result<GraphPage, IpcError>> {
 async searchHistory(repoPath: string, request: HistorySearchRequest, job: JobId) : Promise<Result<HistorySearchOutcome, IpcError>> {
 async issueJobSequence() : Promise<Result<number, IpcError>> {
@@ -326,6 +328,7 @@ async purgeHistory(repoPath: string, request: PurgeRequest, job: JobId) : Promis
 async undoHistoryPurge(repoPath: string, purgeId: string) : Promise<Result<PurgeReport, IpcError>> {
 async finalizeHistoryPurge(repoPath: string, purgeId: string) : Promise<Result<null, IpcError>> {
 async listHistoryPurges(repoPath: string) : Promise<Result<PurgeManifest[], IpcError>> {
+async getHistorySize(repoPath: string, scope: RefScope, job: JobId) : Promise<Result<HistorySizeOutcome, IpcError>> {
 async previewBranchIntegration(repoPath: string, sourceRef: string) : Promise<Result<BranchIntegrationPreview, IpcError>> {
 async listBranchIntegrationSessions(repoPath: string) : Promise<Result<BranchIntegrationSession[], IpcError>> {
 async listBranchIntegrationMovedCommits(repoPath: string, sourceOid: string, targetOid: string, offset: number, limit: number) : Promise<Result<string[], IpcError>> {

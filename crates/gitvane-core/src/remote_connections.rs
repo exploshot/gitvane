@@ -37,7 +37,6 @@ const SSH_SEARCH_PATH_UNSET: &str = "PATH is not set; cannot locate the ssh bina
 const SSH_BINARY_MISSING: &str = "no executable ssh binary found on PATH";
 pub const SSH_CANDIDATE_INSPECTION_OPERATION: &str = "inspect ssh candidate";
 const REMOTE_ENDPOINT_NOT_GRANTED: &str = "remote endpoint not granted by connected host";
-const REMOTE_SESSION_UNAVAILABLE: &str = "remote session unavailable";
 const REMOTE_WORKER_RESULT_MISMATCH: &str = "remote worker result mismatch";
 const REMOTE_RESULT_MISMATCH: &str = "remote result mismatch";
 
@@ -108,7 +107,7 @@ impl HeadlessRemoteConnection {
         let response = self
             .owned
             .client()
-            .map_err(|_| Error::RemoteTransport { reason: REMOTE_SESSION_UNAVAILABLE })?
+            .map_err(|_| Error::RemotePeerClosed)?
             .request(grant, operation.clone())
             .await?;
         matched(response, &operation)
@@ -118,10 +117,7 @@ impl HeadlessRemoteConnection {
         &self,
         operation: RepositoryOperation,
     ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
-        let client = self
-            .owned
-            .client()
-            .map_err(|_| Error::RemoteTransport { reason: REMOTE_SESSION_UNAVAILABLE })?;
+        let client = self.owned.client().map_err(|_| Error::RemotePeerClosed)?;
         let response = client.request(client.host_grant().clone(), operation.clone()).await?;
         matched(response, &operation)
     }

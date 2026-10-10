@@ -183,6 +183,22 @@ fn unix_only() {}
         self.assertEqual(repin.replace_assignment(source, 'PIN', {'a': ('target', 4), 'b': ('other', 3)}), expected)
         self.assertEqual(repin.replace_assignment(source, 'PIN', {'a': ('target', 2), 'b': ('other', 3)}), source)
 
+    def test_repin_collapses_duplicate_integrated_pins_before_updating(self):
+        source = (
+            "CONSOLIDATED_TESTS = {\n"
+            "    'store': ('store_integration', 4),\n"
+            "    'cli': ('cli_integration', 2),\n"
+            "    'store': ('store_integration', 5),\n"
+            "}\n"
+            "FEATURE_TESTS = ('workspace-runtime', 'runtime_integration', 'feature', 3)\n"
+            "FEATURE_TESTS = ('workspace-runtime', 'runtime_integration', 'feature', 4)\n"
+        )
+        normalized = repin.normalize_pin_assignments(source)
+        self.assertEqual(normalized.count("    'store':"), 1)
+        self.assertEqual(normalized.count('FEATURE_TESTS ='), 1)
+        self.assertEqual(repin.assignment_value(normalized, 'CONSOLIDATED_TESTS')['store'][1], 5)
+        self.assertEqual(repin.assignment_value(normalized, 'FEATURE_TESTS')[-1], 4)
+
     def test_documented_count_updates_one_match(self):
         source = '`GcAgentsView`, `GcSettingsView`) over ~190 components and 3 Pinia stores.\n'
         pattern = repin.DOC_COUNT_PATTERNS['Pinia stores']

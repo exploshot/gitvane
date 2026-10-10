@@ -398,6 +398,33 @@ def replace_assignment(source, name, value):
     return source
 
 
+def normalize_pin_assignments(source):
+    tree = ast.parse(source)
+    assignments = {}
+    for node in tree.body:
+        if not isinstance(node, ast.Assign) or len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
+            continue
+        name = node.targets[0].id
+        if name in PIN_NAMES:
+            assignments.setdefault(name, []).append(node)
+    removed_lines = set()
+    for nodes in assignments.values():
+        for node in nodes[:-1]:
+            removed_lines.update(range(node.lineno, node.end_lineno + 1))
+        value = nodes[-1].value
+        if not isinstance(value, ast.Dict):
+            continue
+        seen = set()
+        for key, entry in reversed(list(zip(value.keys, value.values))):
+            name = ast.literal_eval(key)
+            if name in seen:
+                if key.lineno != entry.end_lineno:
+                    raise ValueError('duplicate pin must occupy one line')
+                removed_lines.add(key.lineno)
+            seen.add(name)
+    return ''.join(line for number, line in enumerate(source.splitlines(keepends=True), 1) if number not in removed_lines)
+
+
 def assignment_value(source, name):
     tree = ast.parse(source)
     matches = [node.value for node in tree.body if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name]
@@ -467,7 +494,8 @@ def docs_count(source, expression, label, count):
 
 
 def updated_files(lane):
-    source = add_missing_additional_targets(LANE_PATH.read_text())
+    source = normalize_pin_assignments(LANE_PATH.read_text())
+    source = add_missing_additional_targets(source)
     lane.ADDITIONAL_TESTS = assignment_value(source, 'ADDITIONAL_TESTS')
     values = populate(lane)
     for name, value in zip(PIN_NAMES, values):

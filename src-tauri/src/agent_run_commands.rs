@@ -14,6 +14,7 @@ use shared_types::agent_runtime::{
 };
 use shared_types::microvm::SessionDescription;
 use shared_types::model_pool_history::ModelPoolObservability;
+use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -351,6 +352,47 @@ pub async fn list_agent_runs(
     services: State<'_, Arc<RunServices>>,
 ) -> std::result::Result<AgentRunPage, IpcError> {
     services.list(repository_path, cursor, limit).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_agent_run_stats(
+    repository_path: String,
+    services: State<'_, Arc<RunServices>>,
+    cache: State<'_, Arc<store::StoreHandle>>,
+) -> std::result::Result<RepositoryAgentRunStatsOutcome, IpcError> {
+    let outcome = workspace_runtime::agent_stats::repository_agent_run_stats(
+        services.inner(),
+        repository_path,
+    )
+    .await
+    .map_err(IpcError::from);
+    let outcome = classify_agent_run_stats(outcome)?;
+    if let RepositoryAgentRunStatsOutcome::Ready(stats) = &outcome {
+        match store::get_agent_run_stats_cache(cache.inner().as_ref(), &stats.repository_id) {
+            Ok(Some(cached)) if &cached == stats => {
+                return Ok(RepositoryAgentRunStatsOutcome::Ready(cached));
+            }
+            Ok(_) => {}
+            Err(error) => eprintln!("agent run stats cache read unavailable: {error}"),
+        }
+        if let Err(error) = store::put_agent_run_stats_cache(cache.inner().as_ref(), stats) {
+            eprintln!("agent run stats cache unavailable: {error}");
+        }
+    }
+    Ok(outcome)
+}
+
+pub fn classify_agent_run_stats(
+    result: std::result::Result<RepositoryAgentRunStatsOutcome, IpcError>,
+) -> std::result::Result<RepositoryAgentRunStatsOutcome, IpcError> {
+    match result {
+        Ok(outcome) => Ok(outcome),
+        Err(error) => match crate::repository_insights_commands::insight_loss(&error) {
+            Some(_) => Ok(RepositoryAgentRunStatsOutcome::RepositoryUnavailable),
+            None => Err(error),
+        },
+    }
 }
 
 #[tauri::command]

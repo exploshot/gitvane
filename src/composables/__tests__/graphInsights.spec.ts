@@ -9,11 +9,11 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 it('routes graph insight reads through typed IPC requests and propagates unavailability', async () => {
   const map = { snapshot: 'snapshot', indexedCount: 0, earliestTimestamp: 0, latestTimestamp: 0, bins: [] }
-  commands.getGraphDateMap.mockResolvedValueOnce({ status: 'ok', data: map })
-  commands.getGraphDateSelection.mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'snapshot' } })
+  commands.getGraphDateMap.mockResolvedValueOnce({ status: 'ok', data: { status: 'ready', data: map } })
+  commands.getGraphDateSelection.mockResolvedValueOnce({ status: 'ok', data: { status: 'ready', data: { snapshot: 'snapshot' } } })
   commands.getGraphHeatRange.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'unavailable' } })
-  expect(await graphInsightsIpc.dateMap('/repo', 'snapshot')).toEqual(map)
-  expect(await graphInsightsIpc.dateSelection('/repo', 'snapshot', 1, 2)).toEqual({ snapshot: 'snapshot' })
+  expect(await graphInsightsIpc.dateMap('/repo', 'snapshot')).toEqual({ status: 'ready', data: map })
+  expect(await graphInsightsIpc.dateSelection('/repo', 'snapshot', 1, 2)).toEqual({ status: 'ready', data: { snapshot: 'snapshot' } })
   await expect(graphInsightsIpc.heatRange('/repo', 'snapshot', 0, 1, 'churn')).rejects.toMatchObject({
     ipcError: { code: 'ipc', message: 'unavailable' },
   })

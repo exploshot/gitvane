@@ -1,5 +1,6 @@
 use shared_types::JobId;
-use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest};
+use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
+use shared_types::repository_insights::{HistorySizeOutcome, HistorySizeUnavailable};
 use tauri::State;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
@@ -7,6 +8,7 @@ use workspace_runtime::reads::{ReadOperation, ReadServices};
 use crate::error::IpcError;
 use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::service::RemoteConnectionService;
+use crate::repository_insights_commands::{InsightLoss, insight_loss};
 
 use super::dispatch::{run_repository_mutation, run_repository_read};
 use super::route;
@@ -90,4 +92,46 @@ pub async fn list_history_purges(
     .await?
     .into_list_history_purges()
     .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_history_size(
+    repo_path: String,
+    scope: RefScope,
+    job: JobId,
+    graph_cache: State<'_, std::sync::Arc<crate::graph_cache::GraphCacheService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<HistorySizeOutcome, IpcError> {
+    let read = run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::HistorySize { scope },
+        ReadServices {
+            graph_cache: Some(std::sync::Arc::clone(graph_cache.inner())),
+            ..ReadServices::default()
+        },
+        Some(job),
+    )
+    .await;
+    classify_history_size_read(read)
+}
+
+pub fn classify_history_size_read(
+    read: Result<workspace_runtime::reads::ReadResult, IpcError>,
+) -> Result<HistorySizeOutcome, IpcError> {
+    match read {
+        Ok(result) => result.into_history_size().map_err(IpcError::from),
+        Err(error) => match insight_loss(&error) {
+            Some(InsightLoss::Repository) => {
+                Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Repository })
+            }
+            Some(InsightLoss::RemoteSession) => Ok(HistorySizeOutcome::Unavailable {
+                reason: HistorySizeUnavailable::RemoteSession,
+            }),
+            None => Err(error),
+        },
+    }
 }

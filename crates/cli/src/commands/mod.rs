@@ -66,6 +66,7 @@ const CHANGELOG_ABOUT: &str = "Group conventional commits between two revisions"
 const CHANGELOG_RANGE_HELP: &str = "Revision range FROM..TO";
 const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
 const HISTORY_ABOUT: &str = "Purge paths and secrets from repository history";
+const INSIGHTS_ABOUT: &str = "Inspect repository history and conventions";
 const GRAPH_LIMIT_HELP: &str = "Maximum number of commits in this graph page";
 const GRAPH_CURSOR_HELP: &str = "Continue a previous graph page (SNAPSHOT:POSITION)";
 const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page; enables cursor paging";
@@ -138,15 +139,9 @@ const MCP_RETENTION_AUTHORIZATION_HELP: &str =
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
-const INSIGHTS_ABOUT: &str = "Inspect repository insights";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
-    #[command(about = INSIGHTS_ABOUT)]
-    Insights {
-        #[command(subcommand)]
-        command: insights::InsightsCommand,
-    },
     #[command(about = ACCOUNT_ABOUT)]
     Account {
         #[command(subcommand)]
@@ -157,7 +152,7 @@ pub enum Command {
         #[command(subcommand)]
         command: dependency::DependencyCommand,
     },
-    #[command(about = AGENT_ABOUT)]
+    #[command(about = AGENT_ABOUT, alias = "agents")]
     Agent {
         #[command(subcommand)]
         command: agent::AgentCommand,
@@ -300,6 +295,11 @@ pub enum Command {
     History {
         #[command(subcommand)]
         command: history::HistoryCommand,
+    },
+    #[command(about = INSIGHTS_ABOUT)]
+    Insights {
+        #[command(subcommand)]
+        command: insights::InsightsCommand,
     },
     #[command(about = DIFF_ABOUT)]
     Diff {
@@ -641,12 +641,22 @@ where
         return dependency::run_global(command.clone(), host_network_allowed).await;
     }
     if let Command::Insights { command: insights::InsightsCommand::Ci { number } } = &command {
-        return insights::run(*number, global).await;
+        return insights::run_ci(*number, global).await;
     }
     if let Command::Agent { command: agent::AgentCommand::Model { command } } = &command {
         return agent::model(command.clone(), global).await;
     }
-    let agent_run = matches!(&command, Command::Agent { command: agent::AgentCommand::Run { .. } });
+    let agent_run = matches!(
+        &command,
+        Command::Agent { command: agent::AgentCommand::Run { .. } | agent::AgentCommand::Stats }
+    );
+    let agent_stats = matches!(
+        &command,
+        Command::Agent {
+            command: agent::AgentCommand::Stats
+                | agent::AgentCommand::Run { command: agent::RunCommand::Stats },
+        }
+    );
     if let Command::Agent { command: agent::AgentCommand::Bus { command } } = &command {
         if global.remote.is_some() {
             return Err(shared_errors::Error::Validation {
@@ -678,21 +688,49 @@ where
         Command::Insights { command } => Some(command.clone()),
         _ => None,
     };
+    let graph_insight = match &command {
+        Command::Graph { command: Some(command), .. } => graph::insight_kind(command),
+        _ => None,
+    };
     let target = match Target::open_leased(global, lease).await {
         Ok(target) => target,
-        Err(error) if agent_run && error.class() == shared_errors::ErrorClass::Transport => {
-            return Err(agent::host_unavailable());
+        Err(error) => {
+            if let Some(kind) = graph_insight {
+                return graph::unavailable_insight(kind, error);
+            }
+            if let Command::Insights { command } = &command {
+                return match command.kind() {
+                    insights::InsightsKind::Messages | insights::InsightsKind::Size => {
+                        insights::unavailable_open(error, global, command.kind())
+                    }
+                    insights::InsightsKind::Hotspots
+                    | insights::InsightsKind::Coupling
+                    | insights::InsightsKind::Other => insights::unavailable_for(command, error),
+                };
+            }
+            if agent_stats && agent::stats_loss(&error) {
+                return agent::stats_unavailable();
+            }
+            if agent_run && error.class() == shared_errors::ErrorClass::Transport {
+                return Err(agent::host_unavailable());
+            }
+            return Err(error);
         }
-        Err(error) => match insights_command.as_ref() {
-            Some(command) => return insights::unavailable_for(command, error),
-            None => return Err(error),
-        },
     };
     let output = dispatch(command, &target, global, placement, mcp, host_network_allowed).await;
     let closed = close(target).await;
     match insights_command {
+        Some(insights::InsightsCommand::Messages) => {
+            insights::settle_messages_size(output, closed, insights::InsightsKind::Messages)
+        }
+        Some(insights::InsightsCommand::Size { .. }) => {
+            insights::settle_messages_size(output, closed, insights::InsightsKind::Size)
+        }
         Some(command) => insights::settle(&command, output, closed),
-        None => Failure::settle(output, closed),
+        None => match graph_insight {
+            Some(kind) => graph::settle_insight(kind, output, closed),
+            None => Failure::settle(output, closed),
+        },
     }
 }
 
@@ -706,7 +744,7 @@ async fn dispatch(
 ) -> Result<Output, Failure> {
     match command {
         Command::Insights { command: insights::InsightsCommand::Ci { number } } => {
-            insights::run(number, global).await
+            insights::run_ci(number, global).await
         }
         Command::Insights {
             command:
@@ -831,6 +869,7 @@ async fn dispatch(
         Command::Insights { command: insights::InsightsCommand::Prs } => {
             insights::prs(global).await
         }
+        Command::Insights { command } => insights::run(command, target).await,
         Command::Diff { staged, commit, range, hunks: true, paths, literal_first_path, .. } => {
             diff::hunks(target, staged, commit, range, paths, literal_first_path).await
         }

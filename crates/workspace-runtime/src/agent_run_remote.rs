@@ -5,6 +5,7 @@ use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunReplay, AgentRunRequest,
 };
+use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::path::Path;
 
 pub const PERSISTENT_AGENT_RUN_HOST: &str = "persistent agent run host";
@@ -16,6 +17,7 @@ pub enum AgentRunOperation {
     Show { run_id: AgentRunId },
     ReadOutput { run_id: AgentRunId },
     List { cursor: Option<String>, limit: u32 },
+    Stats,
     Replay { since_sequence: u64 },
     Pause { run_id: AgentRunId, revision: u64, expected_fence: Option<u64> },
     Resume { run_id: AgentRunId, revision: u64, expected_fence: Option<u64> },
@@ -28,6 +30,7 @@ pub enum AgentRunResult {
     Run(AgentRun),
     Output(AgentRunOutput),
     List(AgentRunPage),
+    Stats(RepositoryAgentRunStatsOutcome),
     Replay(AgentRunReplay),
 }
 
@@ -42,6 +45,7 @@ impl AgentRunResult {
                 | (Self::Run(_), AgentRunOperation::Cancel { .. })
                 | (Self::Output(_), AgentRunOperation::ReadOutput { .. })
                 | (Self::List(_), AgentRunOperation::List { .. })
+                | (Self::Stats(_), AgentRunOperation::Stats)
                 | (Self::Replay(_), AgentRunOperation::Replay { .. })
         )
     }
@@ -94,6 +98,11 @@ pub async fn execute(
             .list(repository_path(admission)?, cursor, limit)
             .await
             .map(AgentRunResult::List),
+        AgentRunOperation::Stats => {
+            crate::agent_stats::repository_agent_run_stats(services, repository_path(admission)?)
+                .await
+                .map(AgentRunResult::Stats)
+        }
         AgentRunOperation::Replay { since_sequence } => services
             .replay_events_since(repository_path(admission)?, since_sequence)
             .await

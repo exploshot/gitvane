@@ -165,8 +165,10 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 65;
-const TYPED_READ_COMMANDS: usize = 37;
+const READ_REGISTRY_COMMANDS: usize = 69;
+const TYPED_READ_COMMANDS: usize = 39;
+const REMOTE_SAMPLE_VARIANT: &str = "MessageInsightsSample";
+const REMOTE_SAMPLE_COMMANDS: usize = 1;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
     "BranchHygiene",
@@ -188,7 +190,9 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "GraphPage",
     "HistorySearch",
     "HistoryPurges",
+    "HistorySize",
     "MergeConflicts",
+    "MessageInsights",
     "ParseRebase",
     "RebaseAvailability",
     "RebaseRecoveries",
@@ -206,7 +210,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "WorktreeWipDiff",
     "Worktrees",
 ];
-const INDEXED_HISTORY_COMMANDS: usize = 10;
+const INDEXED_HISTORY_COMMANDS: usize = 11;
 const CLI_TYPED_READ_COMMANDS: usize = 18;
 const STATUS_SNAPSHOT_HELPER: &str = "status_snapshot";
 const STATUS_SNAPSHOT_CHUNK_HELPER: &str = "status_snapshot_chunk";
@@ -5295,7 +5299,11 @@ fn registry_command_names(file: &File, operation: &str) -> BTreeMap<String, Stri
     let shared: BTreeMap<_, _> =
         variants_by_command.into_iter().filter(|(_, variants)| variants.len() > 1).collect();
     if operation == "ReadOperation" {
-        assert_eq!(shared.len(), 1);
+        assert_eq!(shared.len(), 2);
+        assert_eq!(
+            shared.get("get_message_insights"),
+            Some(&vec!["MessageInsights".to_owned(), "MessageInsightsSample".to_owned()])
+        );
         assert_eq!(
             shared.get("get_file_hotspots"),
             Some(&vec!["CurrentFileHotspots".to_owned(), "FileHotspots".to_owned()])
@@ -5460,9 +5468,14 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         "status snapshot must route both its first and remaining chunks through the admitted read"
     );
     assert!(!snapshot_calls.calls.iter().any(|call| call == "read"));
+    assert!(variants.contains(REMOTE_SAMPLE_VARIANT));
+    assert_eq!(
+        command_names.get(REMOTE_SAMPLE_VARIANT).map(String::as_str),
+        Some("get_message_insights")
+    );
     let indexed: BTreeSet<String> = variants
         .difference(&operations)
-        .filter(|variant| !cli_only.contains(*variant))
+        .filter(|variant| !cli_only.contains(*variant) && variant.as_str() != REMOTE_SAMPLE_VARIANT)
         .cloned()
         .collect();
     assert_eq!(
@@ -5500,7 +5513,12 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         }
     }
     assert_eq!(
-        operations.union(&indexed).chain(&cli_only).cloned().collect::<BTreeSet<_>>(),
+        operations
+            .union(&indexed)
+            .chain(&cli_only)
+            .cloned()
+            .chain([REMOTE_SAMPLE_VARIANT.to_owned()])
+            .collect::<BTreeSet<_>>(),
         variants,
         "every read variant must be reached by a typed command, CLI helper, or admitted history adapter"
     );
@@ -5514,7 +5532,10 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
 #[test]
 fn typed_reads_preserve_admission_before_dispatch() {
     assert_eq!(
-        TYPED_READ_COMMANDS + INDEXED_HISTORY_COMMANDS + CLI_TYPED_READ_COMMANDS,
+        TYPED_READ_COMMANDS
+            + INDEXED_HISTORY_COMMANDS
+            + CLI_TYPED_READ_COMMANDS
+            + REMOTE_SAMPLE_COMMANDS,
         READ_REGISTRY_COMMANDS
     );
     let read_commands =

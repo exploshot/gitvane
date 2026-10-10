@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { unwrapIpc } from '@/api/ipcResult'
 import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
 import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
+import { errorMessage } from '@/utils/ipcError'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -116,10 +117,11 @@ const view = useReviewDensity(
 )
 const hotspotResult = ref<FileHotspots | null>(null)
 const ownership = useOwnershipGaps(() => props.repositoryPath)
+const hotspotError = ref<string | null>(null)
 let hotspotRequest = 0
 watch(() => [props.repositoryPath, props.analysis?.scope.headOid,
   ownership.repositoryAvailable.value, ownership.repositoryRevision.value] as const,
-async ([path, , repositoryAvailable], _previous, onCleanup) => {
+async ([path, , repositoryAvailable], previous, onCleanup) => {
   const request = ++hotspotRequest
   let timer: ReturnType<typeof setTimeout> | null = null
   onCleanup(() => {
@@ -128,7 +130,8 @@ async ([path, , repositoryAvailable], _previous, onCleanup) => {
   })
   hotspotResult.value = path === null || path === undefined || !repositoryAvailable
     ? { state: 'unavailable', reason: copy.hotspotsRepositoryUnavailable }
-    : null
+    : previous?.[0] === path && hotspotResult.value?.state === 'unavailable' ? hotspotResult.value : null
+  if (previous?.[0] !== path) hotspotError.value = null
   if (path === null || path === undefined || !repositoryAvailable) return
   const repositoryPath = path
   const current = (): boolean => request === hotspotRequest
@@ -138,11 +141,15 @@ async ([path, , repositoryAvailable], _previous, onCleanup) => {
       const result = unwrapIpc(await commands.getFileHotspots(repositoryPath, since))
       if (!current()) return
       hotspotResult.value = result
+      hotspotError.value = null
       if (result.state === 'indexBuilding' || result.state === 'snapshotReplaced') {
         timer = setTimeout(() => { timer = null; void readHotspots() }, REVIEW_HOTSPOT_INDEX_POLL_MS)
       }
-    } catch {
-      if (current()) hotspotResult.value = { state: 'unavailable', reason: copy.hotspotsUnavailable }
+    } catch (reason: unknown) {
+      if (current()) {
+        hotspotResult.value = null
+        hotspotError.value = errorMessage(reason, copy.hotspotsUnavailable)
+      }
     }
   }
   await readHotspots()
@@ -367,6 +374,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
     <template v-if="analysis !== null && !needsRepository">
       <p v-if="hotspotResult?.state === 'unavailable'" class="review-analysis-unavailable" role="status">{{ copy.hotspotsUnavailable }}</p>
       <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" />
+      <p v-if="hotspotError !== null" class="review-analysis-error" role="alert">{{ hotspotError }}</p>
       <section class="review-analysis-intent">
         <p class="review-analysis-label">{{ copy.intent }}</p>
         <p>{{ analysis.summary }}</p>

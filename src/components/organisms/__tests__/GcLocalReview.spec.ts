@@ -317,6 +317,25 @@ describe('GcLocalReview', () => {
     expect(wrapper.find('[data-ui="local-review.check-status"]').exists()).toBe(false)
   })
 
+  it('clears cached agent reports when a later agent run becomes unavailable', async () => {
+    const activeReview = reactive(review('agent'))
+    vi.spyOn(useLocalPullRequestsStore(), 'runChecks').mockResolvedValue(false)
+    agentApi.listLocalAgentReviews.mockResolvedValue({ kind: 'available', data: { reports: [{
+      runId: 'run-1', sourceRevisionOid: activeReview.record!.revision_oid,
+      dependencyAudit: 'Previous dependency audit', apiAudit: 'Previous API audit', suggestions: [],
+    }] } })
+    agentApi.startLocalAgentReview.mockResolvedValue({ kind: 'unavailable', data: 'runtimeUnavailable' })
+    const wrapper = mountReview(activeReview)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="local-review.agent-report"]').text()).toContain('Previous dependency audit')
+    await wrapper.get('[data-ui="local-review.agent-start"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="local-review.agent-unavailable"]').text()).toBe(
+      LOCAL_AGENT_REVIEW_COPY.unavailable.runtimeUnavailable,
+    )
+    expect(wrapper.find('[data-ui="local-review.agent-report"]').exists()).toBe(false)
+  })
+
   it('keeps stale suggestions pending for triage without accepting them', async () => {
     const activeReview = reactive(review('agent'))
     agentApi.listLocalAgentReviews.mockResolvedValue({ kind: 'available', data: { reports: [{

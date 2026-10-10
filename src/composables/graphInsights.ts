@@ -1,8 +1,9 @@
-import { commands, type GraphDateMap, type GraphDateSelection, type GraphHeatMetric, type GraphHeatRange } from '@/types/generated/bindings'
+import { commands } from '@/types/generated/bindings'
 import { unwrapIpc } from '@/api/ipcResult'
+import type { GraphDateMap, GraphDateMapOutcome, GraphDateSelection, GraphDateSelectionOutcome, GraphHeatMetric, GraphHeatRangeOutcome } from '@/types/generated/bindings'
 import { GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 
-export type { GraphHeatMetric, GraphHeatRange, GraphDateMap, GraphDateSelection } from '@/types/generated/bindings'
+export type { GraphHeatMetric, GraphHeatRangeOutcome, GraphDateMap, GraphDateSelection } from '@/types/generated/bindings'
 
 export function graphDateBinCount(map: GraphDateMap): number | null {
   if (!Number.isSafeInteger(map.earliestTimestamp) || !Number.isSafeInteger(map.latestTimestamp)
@@ -35,10 +36,10 @@ export function graphDateWindow(selection: GraphDateSelection | null): { first: 
 }
 
 export const graphInsightsIpc = {
-  dateMap: async (repoPath: string, snapshot: string): Promise<GraphDateMap> =>
+  dateMap: async (repoPath: string, snapshot: string): Promise<GraphDateMapOutcome> =>
     unwrapIpc(await commands.getGraphDateMap(repoPath, snapshot)),
-  dateSelection: async (repoPath: string, snapshot: string, fromTimestamp: number, toTimestamp: number): Promise<GraphDateSelection> =>
+  dateSelection: async (repoPath: string, snapshot: string, fromTimestamp: number, toTimestamp: number): Promise<GraphDateSelectionOutcome> =>
     unwrapIpc(await commands.getGraphDateSelection(repoPath, { snapshot, fromTimestamp, toTimestamp })),
-  heatRange: async (repoPath: string, snapshot: string, start: number, count: number, metric: GraphHeatMetric): Promise<GraphHeatRange> =>
+  heatRange: async (repoPath: string, snapshot: string, start: number, count: number, metric: GraphHeatMetric): Promise<GraphHeatRangeOutcome> =>
     unwrapIpc(await commands.getGraphHeatRange(repoPath, { snapshot, start, count, metric })),
 }

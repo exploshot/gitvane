@@ -10,7 +10,7 @@ use gitvane_cli::{
     },
 };
 use serde_json::Value;
-use shared_types::history_purge::{PurgeReport, RemoteRef};
+use shared_types::history_purge::{PurgeReport, RefScope, RemoteRef};
 use std::io::Cursor;
 use std::path::Path;
 
@@ -20,6 +20,143 @@ const CRLF_REGEX_SECRET_CONTENT: &str = "regex-secret42\n";
 const CRLF_REPLACE_TEXT: &[u8] = b"literal-secret\r\nregex:regex-secret[0-9]+\r\n";
 const CRLF_REPLACE_TEXT_FILE: &str = "replace-text.txt";
 const EXPECTED_REDACTED_CRLF_BLOBS: u64 = 2;
+
+#[test]
+fn insights_size_json_reports_repository_scoped_blobs() {
+    let fixture = repository();
+    let (exit, reply) = json_in(&fixture.path, ["insights", "size"]);
+    let blobs = reply["result"]["data"]["blobs"].as_array().unwrap();
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
+    assert!(!head.is_empty());
+    assert!(blobs.len() >= head.len());
+    assert_eq!(exit, 0);
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["command"], "insights.size");
+    assert_eq!(reply["result"]["status"], "ready");
+    assert_eq!(blobs[0]["path"], common::TRACKED);
+}
+
+#[test]
+fn insights_size_json_excludes_remote_only_history_by_default() {
+    let fixture = repository();
+    std::fs::write(fixture.path.join("remote.bin"), b"remote only bytes").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new("remote.bin")).unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let remote = fixture
+        .repo
+        .commit(None, &signature, &signature, "remote only", &tree, &[&parent])
+        .unwrap();
+    fixture.repo.reference("refs/remotes/origin/only", remote, false, "fixture").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["insights", "size"]);
+    let blobs = reply["result"]["data"]["blobs"].as_array().unwrap();
+    assert_eq!(exit, 0);
+    assert_eq!(reply["result"]["status"], "ready");
+    assert!(!blobs.is_empty());
+    assert!(!blobs.iter().any(|blob| blob["path"] == "remote.bin"));
+}
+
+#[test]
+fn insights_size_json_audits_each_explicit_ref() {
+    let fixture = repository();
+    let mut index = fixture.repo.index().unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+
+    std::fs::write(fixture.path.join("remote.bin"), b"remote only bytes").unwrap();
+    index.add_path(Path::new("remote.bin")).unwrap();
+    let remote_tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let remote = fixture
+        .repo
+        .commit(None, &signature, &signature, "remote only", &remote_tree, &[&parent])
+        .unwrap();
+    fixture.repo.reference("refs/remotes/origin/only", remote, false, "fixture").unwrap();
+
+    index.remove_path(Path::new("remote.bin")).unwrap();
+    std::fs::write(fixture.path.join("custom.bin"), b"custom only bytes").unwrap();
+    index.add_path(Path::new("custom.bin")).unwrap();
+    let custom_tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let custom = fixture
+        .repo
+        .commit(None, &signature, &signature, "custom only", &custom_tree, &[&parent])
+        .unwrap();
+    fixture.repo.reference("refs/custom/only", custom, false, "fixture").unwrap();
+
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["insights", "size", "--ref", "refs/remotes/origin/only", "--ref", "refs/custom/only"],
+    );
+    let blobs = reply["result"]["data"]["blobs"].as_array().unwrap();
+    assert!(blobs.len() >= 3);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["result"]["status"], "ready");
+    assert!(blobs.iter().any(|blob| blob["path"] == "remote.bin"));
+    assert!(blobs.iter().any(|blob| blob["path"] == "custom.bin"));
+}
+
+#[test]
+fn insights_size_text_marks_scoped_blob_retained_at_another_head_path() {
+    let fixture = repository();
+    std::fs::write(fixture.path.join("old.bin"), b"shared retained blob").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new("old.bin")).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let scoped = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "scoped path", &tree, &[&parent])
+        .unwrap();
+    fixture.repo.reference("refs/custom/audit", scoped, false, "fixture").unwrap();
+    std::fs::remove_file(fixture.path.join("old.bin")).unwrap();
+    index.remove_path(Path::new("old.bin")).unwrap();
+    std::fs::write(fixture.path.join("new.bin"), b"shared retained blob").unwrap();
+    index.add_path(Path::new("new.bin")).unwrap();
+    let head_tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let scoped_commit = fixture.repo.find_commit(scoped).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "head path", &head_tree, &[&scoped_commit])
+        .unwrap();
+
+    let output = gv_in(&fixture.path, ["insights", "size", "--ref", "refs/custom/audit"]);
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("old.bin\t"));
+    assert!(text.contains("retained at HEAD under another path"));
+    assert!(text.contains("Estimated recoverable bytes for listed unique blobs: 0"));
+}
+
+#[test]
+fn insights_size_json_marks_a_missing_repository_unavailable() {
+    let fixture = repository();
+    let missing = fixture.path.join("missing");
+    let (exit, reply) = json_in(&missing, ["insights", "size"]);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["result"]["status"], "unavailable");
+    assert_eq!(reply["result"]["data"]["reason"], "repository");
+}
+
+#[test]
+fn insights_subcommands_keep_distinct_unavailable_shapes() {
+    let fixture = repository();
+    let missing = fixture.path.join("missing-insights");
+    let (size_exit, size) = json_in(&missing, ["insights", "size"]);
+    let (messages_exit, messages) = json_in(&missing, ["insights", "messages"]);
+
+    assert_eq!(size_exit, 0);
+    assert_eq!(size["command"], "insights.size");
+    assert_eq!(size["result"]["status"], "unavailable");
+    assert_eq!(size["result"]["data"]["reason"], "repository");
+    assert_eq!(messages_exit, 0);
+    assert_eq!(messages["command"], "insights.messages");
+    assert_eq!(messages["result"]["availability"], "unavailable");
+    assert_eq!(messages["result"]["unavailableReason"], "repository");
+}
 
 #[test]
 fn history_confirmation_rejects_oversized_input_after_bounded_read() {
@@ -107,7 +244,7 @@ fn purge_options_preserve_explicit_ref_and_preview() {
         panic!("expected history purge");
     };
     assert_eq!(paths.len(), 1);
-    assert_eq!(refs, ["refs/heads/main"]);
+    assert_eq!(refs.into_scope(), RefScope::Explicit { refs: vec!["refs/heads/main".to_owned()] });
     assert!(dry_run && keep_empty && add_to_gitignore);
 }
 

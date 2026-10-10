@@ -7,6 +7,10 @@ const ACTIVITY_DAYS_PER_WEEK: usize = 7;
 const ACTIVITY_HOURS_PER_DAY: usize = 24;
 const ACTIVITY_LARGEST_LIMIT: usize = 20;
 const ACTIVITY_SECONDS_PER_DAY: i64 = 86_400;
+use shared_types::repository_insights::{
+    HistorySizeOutcome, LargeHistoryBlob, SIZE_INSIGHT_LIMIT, SIZE_INSIGHT_PATH_BYTES,
+    SIZE_INSIGHT_SCHEMA_VERSION,
+};
 
 const SNAPSHOT_BYTES: usize = 1024;
 const RANGE_COUNT: u32 = 5000;
@@ -15,6 +19,10 @@ const DATE_BIN_COUNT: usize = 64;
 const FILTER_REFS: usize = 10_000;
 const REF_BYTES: usize = 4096;
 const REVISION_BYTES: usize = 4096;
+const SUBJECT_BYTES: usize = 16_384;
+const STAGED_PATHS: usize = 10_000;
+const STAGED_PATH_BYTES: usize = 4096;
+const INSIGHT_SNAPSHOT_BYTES: usize = 64;
 const FILE_PATH_BYTES: usize = 4096;
 const SHA_LENGTHS: [usize; 2] = [40, 64];
 const REF_PREFIX: &str = "refs/";
@@ -63,9 +71,67 @@ fn owner_gap_directories(
     }
     Some(directories)
 }
+fn history_size(outcome: &HistorySizeOutcome) -> bool {
+    let HistorySizeOutcome::Ready(report) = outcome else {
+        return true;
+    };
+    if report.schema_version != SIZE_INSIGHT_SCHEMA_VERSION
+        || report.snapshot.len() != INSIGHT_SNAPSHOT_BYTES
+        || !sha(&report.snapshot)
+        || report.blobs.len() > SIZE_INSIGHT_LIMIT
+    {
+        return false;
+    }
+    let mut paths = std::collections::BTreeSet::new();
+    let mut oids = std::collections::BTreeSet::new();
+    let head_oids: std::collections::BTreeSet<_> =
+        report.blobs.iter().filter(|blob| blob.retained_at_head).map(|blob| &blob.oid).collect();
+    let mut estimated = 0u64;
+    for blob in &report.blobs {
+        if !history_blob(blob)
+            || (blob.at_head && !blob.retained_at_head)
+            || blob.retained_at_head != head_oids.contains(&blob.oid)
+            || !paths.insert((&blob.path, &blob.oid))
+        {
+            return false;
+        }
+        if !head_oids.contains(&blob.oid) && oids.insert(&blob.oid) {
+            estimated = estimated.saturating_add(blob.size_bytes);
+        }
+    }
+    report.blobs.windows(2).all(|pair| {
+        pair[0].size_bytes > pair[1].size_bytes
+            || (pair[0].size_bytes == pair[1].size_bytes
+                && (&pair[0].path, &pair[0].oid) <= (&pair[1].path, &pair[1].oid))
+    }) && estimated == report.estimated_reclaimable_bytes
+}
+
+fn history_blob(blob: &LargeHistoryBlob) -> bool {
+    !blob.path.is_empty()
+        && blob.path.len() <= SIZE_INSIGHT_PATH_BYTES
+        && blob.path.trim() == blob.path
+        && !blob.path.chars().any(char::is_control)
+        && !blob.path.contains('\\')
+        && blob.path.split('/').all(|segment| !matches!(segment, "" | "." | ".."))
+        && sha(&blob.oid)
+        && sha(&blob.first_commit)
+        && sha(&blob.last_commit)
+}
 impl ReadOperation {
+    pub fn remote_history_request(&self) -> Result<Self> {
+        self.validate_indexed_history()?;
+        Ok(match self {
+            Self::MessageInsights { .. } => Self::MessageInsightsSample {},
+            operation => operation.clone(),
+        })
+    }
+
     pub fn validate_indexed_history(&self) -> Result<()> {
         let valid = match self {
+            Self::MessageInsights { message } => message
+                .as_ref()
+                .is_none_or(|value| value.len() <= crate::message_insights::MESSAGE_MAX_BYTES),
+            Self::MessageInsightsSample {} => true,
             Self::CurrentFileHotspots { .. } | Self::CurrentOwnershipGaps { .. } => true,
             Self::FileHotspots { snapshot: value, .. } => snapshot(value),
             Self::Coupling { paths } => {
@@ -176,7 +242,8 @@ impl ReadOperation {
             | Self::LogPage { .. }
             | Self::Changelog { .. }
             | Self::HistorySearch { .. }
-            | Self::HistoryPurges {} => true,
+            | Self::HistoryPurges {}
+            | Self::HistorySize { .. } => true,
             Self::ResolveRevision { revision, .. } => {
                 !revision.is_empty()
                     && revision.len() <= REVISION_BYTES
@@ -187,12 +254,33 @@ impl ReadOperation {
     }
 }
 impl ReadResult {
+    pub fn settle_remote_history(self, request: &ReadOperation) -> Result<Self> {
+        self.validate_indexed_history(&request.remote_history_request()?)?;
+        Ok(match (self, request) {
+            (Self::MessageInsightsSample(sample), ReadOperation::MessageInsights { message }) => {
+                Self::MessageInsights(crate::message_insights::analyze_sample(
+                    &sample,
+                    message.as_deref(),
+                ))
+            }
+            (result, _) => result,
+        })
+    }
+
     pub fn validate_indexed_history(&self, request: &ReadOperation) -> Result<()> {
         request.validate_indexed_history()?;
         if !self.matches(request) {
             return Err(invalid(INVALID_RESPONSE));
         }
         let valid = match (self, request) {
+            (Self::MessageInsights(_), ReadOperation::MessageInsights { .. }) => true,
+            (Self::MessageInsightsSample(value), ReadOperation::MessageInsightsSample {}) => {
+                value.bound == crate::message_insights::SAMPLE_LIMIT
+                    && value.subjects.len() <= value.bound as usize
+                    && value.subjects.iter().all(|subject| subject.len() <= SUBJECT_BYTES)
+                    && value.staged_paths.len() <= STAGED_PATHS
+                    && value.staged_paths.iter().all(|path| path.len() <= STAGED_PATH_BYTES)
+            }
             (
                 Self::OwnershipGaps(shared_types::repository_insights::OwnershipGaps::Available {
                     since,
@@ -464,6 +552,9 @@ impl ReadResult {
             }
             (Self::ResolveRevision(oid), ReadOperation::ResolveRevision { .. }) => sha(oid),
             (Self::ResolveMergeBase(oid), ReadOperation::ResolveMergeBase { .. }) => sha(oid),
+            (Self::HistorySize(outcome), ReadOperation::HistorySize { .. }) => {
+                history_size(outcome)
+            }
             (Self::HistorySearch(value), ReadOperation::HistorySearch { .. }) => {
                 value.examined <= git_engine::MAX_HISTORY_SEARCH_COMMITS
                     && value.hits.len() <= git_engine::MAX_HISTORY_SEARCH_HITS

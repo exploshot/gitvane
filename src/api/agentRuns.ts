@@ -12,7 +12,7 @@ import {
   AGENT_EGRESS_HOST_PATTERN, AGENT_EGRESS_PORT_MAX,
 } from '@/constants/agentRuns'
 import { LOCAL_PULL_REQUEST_ID_MAX_LENGTH, LOCAL_PULL_REQUEST_ID_PATTERN, LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
-import type { AgentArtifactChunk, AgentRun, AgentRunDetail, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest, AgentWorktreeOwnershipSnapshot, AuthorArtifact, ModelPoolObservability } from '@/types/generated/bindings'
+import type { AgentArtifactChunk, AgentRun, AgentRunDetail, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest, AgentWorktreeOwnershipSnapshot, AuthorArtifact, ModelPoolObservability, RepositoryAgentRunStatsOutcome } from '@/types/generated/bindings'
 
 export class AgentRunApiError extends IpcApiError {}
 export class InvalidAuthorArtifactError extends Error {}
@@ -130,6 +130,10 @@ export async function listAgentRuns(
   limit: number,
 ): Promise<AgentRunPage> {
   return unwrapIpc(await commands.listAgentRuns(repositoryPath, cursor, limit), AgentRunApiError)
+}
+
+export async function getAgentRunStats(repositoryPath: string): Promise<RepositoryAgentRunStatsOutcome> {
+  return unwrapIpc(await commands.getAgentRunStats(repositoryPath), AgentRunApiError)
 }
 
 export async function getAgentRunReplay(repositoryPath: string, sinceSequence: number): Promise<AgentRunReplay> {

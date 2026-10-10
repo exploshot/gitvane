@@ -49,6 +49,33 @@ beforeEach(() => {
 })
 
 describe('history purge wizard state', () => {
+  it('keeps audited filenames with glob characters exact through the purge request', () => {
+    const store = useHistoryPurgeStore()
+    store.open(REPO)
+    store.addAuditedPaths(['assets/*.bin'])
+    expect(store.request(true).paths).toEqual([{ kind: 'exact', path: Array.from(new TextEncoder().encode('assets/*.bin')) }])
+    store.pathsText = 'other*.bin'
+    expect(store.request(true).paths).toEqual([
+      { kind: 'glob', pattern: Array.from(new TextEncoder().encode('other*.bin')) },
+      { kind: 'exact', path: Array.from(new TextEncoder().encode('assets/*.bin')) },
+    ])
+    store.removeAuditedPath('assets/*.bin')
+    expect(store.request(true).paths).toEqual([{ kind: 'glob', pattern: Array.from(new TextEncoder().encode('other*.bin')) }])
+  })
+  it('adds an audited literal beside an existing identical glob', () => {
+    const store = useHistoryPurgeStore()
+    store.open(REPO, ['*.bin'])
+    store.addAuditedPaths(['*.bin'])
+    const bytes = Array.from(new TextEncoder().encode('*.bin'))
+    expect(store.pathsText).toBe('*.bin')
+    expect(store.exactAuditPaths).toEqual(['*.bin'])
+    expect(store.request(true).paths).toEqual([
+      { kind: 'glob', pattern: bytes },
+      { kind: 'exact', path: bytes },
+    ])
+    store.removeAuditedPath('*.bin')
+    expect(store.request(true).paths).toEqual([{ kind: 'glob', pattern: bytes }])
+  })
   it('encodes exact paths, directories, globs and literal secret bytes', () => {
     const store = useHistoryPurgeStore()
     store.open(REPO, ['.env', 'config/', '**/.env'])

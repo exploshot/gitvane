@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcIssueHoverWorkspace from '@/components/organisms/GcIssueHoverWorkspace.vue'
@@ -32,6 +32,7 @@ import { matchesKeyboardShortcut, OPEN_SETTINGS_SHORTCUT, OPEN_SHORTCUTS_MODAL_S
 import { useAgentBusStore } from '@/stores/agentBus'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
+import { useProvidersStore } from '@/stores/providers'
 import { useShellStore } from '@/stores/shell'
 import { getGuiBusPrincipal } from '@/api/agentBus'
 import type { BusPrincipalId } from '@/types/generated/bindings'
@@ -48,6 +49,8 @@ dependencyInsights.startCorpusEvents()
 const factRefreshReady = usePullRequestFactRefresh()
 const shell = useShellStore()
 const settings = useSettingsStore()
+const providers = useProvidersStore()
+watch(() => providers.accountChangeRevision, () => { void bootstrapProviderAccounts(true) })
 settings.initializeAppearance()
 const recentRepositories = useRecentRepositories()
 const { activeView, shortcutsModalOpen } = storeToRefs(shell)

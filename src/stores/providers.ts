@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 
+import { invalidateProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { errorMessage } from '@/utils/ipcError'
 import {
   PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL,
@@ -14,8 +15,10 @@ import type {
 interface ProviderState {
   accounts: ProviderAccountView[]
   accountsLoading: boolean
+  accountsLoaded: boolean
   accountLoadGeneration: number
   accountMutationGeneration: number
+  accountChangeRevision: number
   unavailable: ProviderAccountUnavailable[]
   error: string | null
   accountLoadDetails: string | null
@@ -48,7 +51,7 @@ function pause(milliseconds: number): Promise<void> {
 
 export const useProvidersStore = defineStore('providers', {
   state: (): ProviderState => ({
-    accounts: [], accountsLoading: false, accountLoadGeneration: 0, accountMutationGeneration: 0,
+    accounts: [], accountsLoading: false, accountsLoaded: false, accountLoadGeneration: 0, accountMutationGeneration: 0, accountChangeRevision: 0,
     unavailable: [], error: null, accountLoadDetails: null,
     busy: false, connecting: false,
     availability: null, signIn: null, signInGeneration: 0, signInStarting: null, signInCancelling: false,
@@ -73,19 +76,25 @@ export const useProvidersStore = defineStore('providers', {
         const result = await commands.listProviderAccounts()
         if (request !== this.accountLoadGeneration) return
         if (result.status === 'error') {
+          this.accountsLoaded = false
           const message = PROVIDER_COPY.operationFailed
           this.accountLoadDetails = result.error.message
           this.error = message
           toasts.show({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, kind: 'error', message })
           return
         }
+        const previousAccounts = JSON.stringify(this.accounts)
+        const hadLoadedAccounts = this.accountsLoaded
         this.accounts = result.data.accounts
+        if (hadLoadedAccounts && previousAccounts !== JSON.stringify(this.accounts)) invalidateProviderMapping()
+        this.accountsLoaded = true
         this.unavailable = result.data.unavailable
         this.accountLoadDetails = null
         this.error = null
         toasts.remove(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
       } catch (reason: unknown) {
         if (request === this.accountLoadGeneration) {
+          this.accountsLoaded = false
           const message = PROVIDER_COPY.operationFailed
           this.accountLoadDetails = errorMessage(reason, message)
           this.error = message
@@ -115,6 +124,8 @@ export const useProvidersStore = defineStore('providers', {
         ++this.accountLoadGeneration
         this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== result.data.connectionId)
         this.accounts = [...this.accounts.filter((account) => account.connectionId !== result.data.connectionId), result.data]
+        this.accountChangeRevision += 1
+        invalidateProviderMapping()
         return true
       } catch {
         if (generation === this.accountMutationGeneration) this.error = PROVIDER_COPY.connectFailed
@@ -181,6 +192,8 @@ export const useProvidersStore = defineStore('providers', {
     adoptSignedInAccount(account: ProviderAccountView): void {
       this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== account.connectionId)
       this.accounts = [...this.accounts.filter((entry) => entry.connectionId !== account.connectionId), account]
+      this.accountChangeRevision += 1
+      invalidateProviderMapping()
     },
     async cancelAttempt(current: ProviderSignInStatus): Promise<void> {
       const generation = this.signInGeneration
@@ -237,6 +250,8 @@ export const useProvidersStore = defineStore('providers', {
         ++this.accountLoadGeneration
         this.accounts = this.accounts.filter((account) => account.connectionId !== connectionId)
         this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== connectionId)
+        this.accountChangeRevision += 1
+        invalidateProviderMapping()
       } catch (reason: unknown) {
         if (mutationGeneration === this.accountMutationGeneration) await this.loadAccounts()
         this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)

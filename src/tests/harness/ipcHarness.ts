@@ -24,6 +24,7 @@ function notFixtured<K extends CommandName>(name: K): CommandFixture<K> {
 }
 
 const DEFAULT_FIXTURES: CommandFixtures = {
+  searchHistory: notFixtured('searchHistory'),
   getGuiBusPrincipal: notFixtured('getGuiBusPrincipal'),
   revokePreviewAuthorization: notFixtured('revokePreviewAuthorization'),
   adoptStackCandidate: notFixtured('adoptStackCandidate'),

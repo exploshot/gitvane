@@ -319,6 +319,30 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             checked.insert(stringify!($ty));
         }};
     }
+    check!(HistorySearchMode, HistorySearchMode::Occurrences, []);
+    check!(
+        HistorySearchRequest,
+        HistorySearchRequest {
+            mode: HistorySearchMode::ChangedLines,
+            pattern: "needle".into(),
+            path: Some("code.txt".into())
+        },
+        ["mode", "path", "pattern"]
+    );
+    check!(
+        HistorySearchHit,
+        HistorySearchHit { sha: "a".repeat(40), summary: "add needle".into() },
+        ["sha", "summary"]
+    );
+    check!(
+        HistorySearchOutcome,
+        HistorySearchOutcome {
+            hits: vec![HistorySearchHit { sha: "a".repeat(40), summary: "add needle".into() }],
+            examined: 1,
+            truncated: false
+        },
+        ["examined", "hits", "truncated"]
+    );
     check!(
         ContextTargetState,
         ContextTargetState {
@@ -1051,6 +1075,14 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             inputs_checked.insert(stringify!($ty));
         }};
     }
+    check_input!(
+        HistorySearchRequest,
+        HistorySearchRequest {
+            mode: HistorySearchMode::Occurrences,
+            pattern: "needle".into(),
+            path: None
+        }
+    );
     check_input!(
         FetchRequest,
         FetchRequest {

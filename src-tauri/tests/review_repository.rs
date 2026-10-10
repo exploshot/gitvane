@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 
 use syn::{FnArg, Item, Type};
 
-const EXPECTED_COMMAND_COUNT: usize = 340;
 mod ipc_registration {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/ipc_registration.rs"));
 }
@@ -16,7 +15,8 @@ const PROGRESS_ARGUMENT: &str = "progress";
 fn ipc_inventory_matches_registered_commands() {
     let registrations = ipc_registration::registered_source_commands();
     assert!(registrations.len() >= MINIMUM_COMMAND_POPULATION);
-    assert_eq!(registrations.len(), EXPECTED_COMMAND_COUNT);
+    let signatures = include_str!("fixtures/ipc_command_signatures.txt").lines().count();
+    assert_eq!(registrations.len(), signatures);
     let unique: BTreeSet<_> = registrations.iter().collect();
     assert_eq!(unique.len(), registrations.len());
     for command in [
@@ -65,6 +65,17 @@ fn ipc_inventory_matches_registered_commands() {
         "get_graph_heat_range",
         "resolve_preview_identity",
         "revoke_preview_authorization",
+        "save_preview_proposal",
+        "authorize_preview_configuration",
+        "get_preview_configuration",
+        "start_preview",
+        "get_preview_session",
+        "stop_preview",
+        "open_preview_webview",
+        "set_preview_viewport",
+        "navigate_preview",
+        "close_preview_webview",
+        "search_history",
         "inspect_context_target",
         "get_file_history",
         "get_file_blame",

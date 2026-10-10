@@ -1,0 +1,118 @@
+import { ref } from 'vue'
+
+import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
+import { commands } from '@/types/generated/bindings'
+import type { LinkedProviderRepository, MappedProviderRepository } from '@/types/generated/bindings'
+import { errorMessage } from '@/utils/ipcError'
+
+export const PROVIDER_REPOSITORY_REVALIDATION_TTL_MS = 60_000
+
+export type ProviderMapping =
+  | { kind: 'resolved'; mapped: MappedProviderRepository }
+  | { kind: 'unavailable'; scope: 'provider'; message: string }
+
+type Entry = { key: string; value: ProviderMapping; checkedAt: number; remoteSignature: string | null }
+
+const entries = new Map<string, Entry>()
+const pending = new Map<string, { key: string; remoteSignature: string | null; request: Promise<ProviderMapping> }>()
+const generations = new Map<string, number>()
+const identities = new Map<string, string>()
+export const providerMappingInvalidationRevision = ref(0)
+
+export function providerMappingKey(connectionId: string, linked: LinkedProviderRepository, linkedRemoteId?: string): string {
+  return JSON.stringify([connectionId, linked.providerAccountId, linked.fullPath, linkedRemoteId ?? null])
+}
+
+function identityKey(repoPath: string, identity: string): string {
+  return JSON.stringify([repoPath, identity])
+}
+
+function bindIdentity(repoPath: string, identity: string): string {
+  const previous = identities.get(repoPath)
+  if (previous !== undefined && previous !== identity) invalidateProviderMapping(repoPath, false)
+  identities.set(repoPath, identity)
+  return identityKey(repoPath, identity)
+}
+
+export function cachedProviderMapping(repoPath: string, identity: string, key?: string, remoteSignature: string | null = null): Entry | null {
+  const entry = entries.get(bindIdentity(repoPath, identity))
+  return entry !== undefined && (key === undefined || key === entry.key)
+    && (remoteSignature === null || remoteSignature === entry.remoteSignature) ? entry : null
+}
+
+export function providerMappingDue(repoPath: string, identity: string, key: string, remoteSignature: string | null): boolean {
+  const entry = cachedProviderMapping(repoPath, identity, key, remoteSignature)
+  return entry === null || Date.now() - entry.checkedAt >= PROVIDER_REPOSITORY_REVALIDATION_TTL_MS
+}
+
+export function invalidateProviderMapping(repoPath?: string, notify = true): void {
+  if (repoPath === undefined) {
+    for (const path of identities.keys()) {
+      generations.set(path, (generations.get(path) ?? 0) + 1)
+    }
+    entries.clear()
+    pending.clear()
+    identities.clear()
+    if (notify) providerMappingInvalidationRevision.value += 1
+    return
+  }
+  generations.set(repoPath, (generations.get(repoPath) ?? 0) + 1)
+  const identity = identities.get(repoPath)
+  if (identity !== undefined) {
+    const cacheKey = identityKey(repoPath, identity)
+    entries.delete(cacheKey)
+    pending.delete(cacheKey)
+    identities.delete(repoPath)
+  }
+  if (notify) providerMappingInvalidationRevision.value += 1
+}
+
+export function resetProviderMappingCache(): void {
+  entries.clear()
+  pending.clear()
+  generations.clear()
+  identities.clear()
+  providerMappingInvalidationRevision.value = 0
+}
+
+export function revalidateProviderMapping(
+  repoPath: string,
+  identity: string,
+  key: string,
+  connectionId: string,
+  linked: LinkedProviderRepository,
+  linkedRemoteId?: string,
+  remoteSignature: string | null = null,
+): Promise<ProviderMapping> {
+  const cacheKey = bindIdentity(repoPath, identity)
+  const current = pending.get(cacheKey)
+  if (current !== undefined && current.key === key
+    && current.remoteSignature === remoteSignature) return current.request
+  if (current !== undefined) {
+    invalidateProviderMapping(repoPath, false)
+    bindIdentity(repoPath, identity)
+  }
+  const generation = generations.get(repoPath) ?? 0
+  const request = (async (): Promise<ProviderMapping> => {
+    let value: ProviderMapping
+    try {
+      const result = await commands.mapLinkedProviderRepository(
+        connectionId, linked.providerAccountId, linked.fullPath, linkedRemoteId ?? null,
+      )
+      value = result.status === 'ok'
+        ? { kind: 'resolved', mapped: result.data }
+        : { kind: 'unavailable', scope: 'provider', message: result.error.message }
+    } catch (reason: unknown) {
+      value = { kind: 'unavailable', scope: 'provider', message: errorMessage(reason, REPOSITORY_PULL_REQUESTS_PANEL_COPY.unavailableHeading) }
+    }
+    if ((generations.get(repoPath) ?? 0) === generation) {
+      entries.set(cacheKey, { key, value, checkedAt: Date.now(), remoteSignature })
+    }
+    return value
+  })()
+  pending.set(cacheKey, { key, remoteSignature, request })
+  void request.finally(() => {
+    if (pending.get(cacheKey)?.request === request) pending.delete(cacheKey)
+  })
+  return request
+}

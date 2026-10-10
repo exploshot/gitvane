@@ -978,10 +978,10 @@ async fn closed_and_replaced_sessions_fence_pending_and_stale_requests() {
         result
     };
     let shutdown = JobCancellationReason::SchedulerShutdown;
-    assert_eq!(result.unwrap_err(), cancelled_error(&job, shutdown));
+    assert_eq!(result.unwrap_err().code, IpcErrorCode::RemotePeerClosed);
     assert_eq!(poll_job(route, &job).unwrap().phase, cancelled_phase(shutdown));
     let error = dispatched(route, &old, ReadOperation::Branches {}).await.unwrap_err();
-    assert_eq!(error.code, IpcErrorCode::RemoteSessionUnavailable);
+    assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
     let activity = crate::repository_insights_commands::unavailable_activity_read(Err(error))
         .expect("closed session must be unavailable");
     assert!(matches!(
@@ -990,6 +990,9 @@ async fn closed_and_replaced_sessions_fence_pending_and_stale_requests() {
             reason: shared_types::repository_insights::ActivityUnavailableReason::Repository,
         }
     ));
+    let never_granted = old.replace(FIXTURE_HOST, OUT_OF_SCOPE_HOST);
+    let error = dispatched(route, &never_granted, ReadOperation::Branches {}).await.unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
     let error = staged(route, &old, CHANGED_FILE, None).await.unwrap_err();
     assert_eq!(error, transport_error(REGISTRY_CLOSED));
 
@@ -1000,13 +1003,57 @@ async fn closed_and_replaced_sessions_fence_pending_and_stale_requests() {
     assert_ne!(endpoint, old);
     let route = harness.route(MAIN);
     let error = dispatched(route, &old, ReadOperation::Branches {}).await.unwrap_err();
-    assert_eq!(error.code, IpcErrorCode::RemoteSessionUnavailable);
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
     let operation = ReadOperation::CommitGraph { seed_filter: None };
     let graph = dispatched(route, &endpoint, operation).await.unwrap().into_commit_graph().unwrap();
     assert_eq!(graph.len(), 1);
 
     assert_eq!(harness.observed(0), [STASHES_COMMAND]);
     assert_eq!(harness.observed(1), [GRAPH_COMMAND]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn retired_session_reconnects_on_the_same_window_and_preserves_grant_history() {
+    let harness = Harness::new(2).await;
+    let old = harness.endpoint.clone();
+    let session = recover(&harness.registry.state).endpoints[&old].session.clone();
+    session.request_stop();
+    tokio::time::timeout(WAIT, async {
+        while session.alive.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let endpoint = connect(&harness.service, &harness.main, &harness.release).await;
+    assert_ne!(endpoint, old);
+    let route = harness.route(MAIN);
+    let error = dispatched(route, &old, ReadOperation::Branches {}).await.unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
+    let current = dispatched(route, &endpoint, ReadOperation::Branches {}).await.unwrap();
+    assert_eq!(current.into_branches().unwrap().len(), 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn supervisor_retirement_fences_a_pending_read() {
+    let harness = Harness::new(1).await;
+    let route = harness.route(MAIN);
+    let endpoint = harness.endpoint.as_str();
+    let script = &harness.scripts[0].0;
+    let pending =
+        read(route, endpoint, ReadOperation::CommitIndexProgress { snapshot: SNAPSHOT.to_owned() });
+    tokio::pin!(pending);
+    tokio::select! {
+        () = script.blocked.notified() => {}
+        result = &mut pending => panic!("read finished before the host: {result:?}"),
+    }
+    let session = recover(&harness.registry.state).endpoints[endpoint].session.clone();
+    session.request_stop();
+    script.gate.notify_one();
+    let error = tokio::time::timeout(WAIT, pending).await.unwrap().unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
     harness.finish().await;
 }
 
@@ -1323,7 +1370,7 @@ async fn no_job_index_reads_are_fenced_after_the_response_arrives() {
         }
         recover(&harness.registry.state).closed = true;
         script.gate.notify_one();
-        assert_eq!(pending.await.unwrap_err().code, IpcErrorCode::RemoteSessionUnavailable);
+        assert_eq!(pending.await.unwrap_err().code, IpcErrorCode::RemotePeerClosed);
         recover(&harness.registry.state).closed = false;
 
         let pending = read(route, endpoint, progress());
@@ -1336,7 +1383,7 @@ async fn no_job_index_reads_are_fenced_after_the_response_arrives() {
         retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
             .unwrap();
         script.gate.notify_one();
-        assert_eq!(pending.await.unwrap_err().code, IpcErrorCode::RemoteSessionUnavailable);
+        assert_eq!(pending.await.unwrap_err().code, IpcErrorCode::RemotePeerClosed);
         session.request_stop();
     }
 
@@ -1364,7 +1411,7 @@ async fn read_job_returns_the_fence_error_after_the_host_response() {
         recover(&harness.registry.state).closed = true;
         script.gate.notify_one();
 
-        assert_eq!(pending.await.unwrap_err().code, IpcErrorCode::RemoteSessionUnavailable);
+        assert_eq!(pending.await.unwrap_err().code, IpcErrorCode::RemotePeerClosed);
         assert_eq!(
             poll_job(route, &job).unwrap().phase,
             cancelled_phase(JobCancellationReason::SchedulerShutdown)

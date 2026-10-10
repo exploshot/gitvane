@@ -171,6 +171,7 @@ struct Binding {
 struct Connections {
     sessions: HashMap<(String, String), Arc<Session>>,
     endpoints: HashMap<String, Binding>,
+    retired_endpoints: HashMap<String, Weak<()>>,
     jobs: read_jobs::ReadJobs,
     closed: bool,
 }
@@ -192,28 +193,36 @@ impl Connections {
         Ok(binding.clone())
     }
     fn admit_repository(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<()> {
-        if self.closed || owner.closed.load(Ordering::Acquire) {
-            return Err(Error::RemoteSessionUnavailable);
-        }
+        self.read_binding(owner, endpoint).map(|_| ())
+    }
+    fn read_binding(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<Binding> {
         if let Some(binding) = self.endpoints.get(endpoint) {
             if !Arc::ptr_eq(&owner.identity, &binding.session.owner.identity) {
                 return Err(Error::RepositoryNotInSession { path: None });
             }
-            if binding.session.active.load(Ordering::Acquire) {
-                return Ok(());
+            if !binding.session.published.load(Ordering::Acquire) {
+                return Err(Error::RemoteSessionUnavailable);
             }
-            return Err(Error::RemoteSessionUnavailable);
+            if !self.closed
+                && !owner.closed.load(Ordering::Acquire)
+                && binding.session.active.load(Ordering::Acquire)
+            {
+                return Ok(binding.clone());
+            }
+            return Err(Error::RemotePeerClosed);
         }
         let RepositoryEndpoint::Remote { .. } = parse_repository_endpoint(endpoint)? else {
             return Err(transport("local endpoint cannot use remote routing"));
         };
-        if self.endpoints.values().any(|binding| {
-            Arc::ptr_eq(&owner.identity, &binding.session.owner.identity)
-                && binding.session.active.load(Ordering::Acquire)
-        }) {
-            return Err(Error::RepositoryNotInSession { path: None });
+        if self
+            .retired_endpoints
+            .get(endpoint)
+            .and_then(Weak::upgrade)
+            .is_some_and(|identity| Arc::ptr_eq(&owner.identity, &identity))
+        {
+            return Err(Error::RemotePeerClosed);
         }
-        Err(Error::RemoteSessionUnavailable)
+        Err(Error::RepositoryNotInSession { path: None })
     }
     fn fence(
         &self,
@@ -222,14 +231,29 @@ impl Connections {
         session: &Arc<Session>,
     ) -> shared_errors::Result<()> {
         if self.closed || owner.closed.load(Ordering::Acquire) {
-            return Err(Error::RemoteSessionUnavailable);
+            return Err(Error::RemotePeerClosed);
         }
         if !Arc::ptr_eq(&owner.identity, &session.owner.identity)
             || !self.current(endpoint, session)
         {
-            return Err(Error::RemoteSessionUnavailable);
+            return Err(Error::RemotePeerClosed);
         }
         Ok(())
+    }
+    fn retire_endpoints(&mut self, session: &Arc<Session>) {
+        let retired: Vec<_> = self
+            .endpoints
+            .iter()
+            .filter(|(_, binding)| Arc::ptr_eq(&binding.session, session))
+            .map(|(endpoint, _)| (endpoint.clone(), Arc::downgrade(&session.owner.identity)))
+            .collect();
+        for (endpoint, owner) in retired {
+            self.endpoints.remove(&endpoint);
+            if session.published.load(Ordering::Acquire) {
+                self.retired_endpoints.insert(endpoint, owner);
+            }
+        }
+        self.retired_endpoints.retain(|_, owner| owner.strong_count() != 0);
     }
     fn current(&self, endpoint: &str, session: &Arc<Session>) -> bool {
         session.active.load(Ordering::Acquire)
@@ -432,9 +456,10 @@ impl RemoteConnections {
         let binding = {
             let state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
             if fenced(&operation) {
-                state.admit_repository(owner, endpoint)?;
+                state.read_binding(owner, endpoint)?
+            } else {
+                state.bound(owner, endpoint)?
             }
-            state.bound(owner, endpoint)?
         };
         if launches(&operation) {
             owner.output_ready()?;
@@ -469,8 +494,7 @@ impl RemoteConnections {
         }
         let (binding, stop, registration) = {
             let mut state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
-            state.admit_repository(owner, endpoint)?;
-            let binding = state.bound(owner, endpoint)?;
+            let binding = state.read_binding(owner, endpoint)?;
             let local_known = crate::ipc::dispatch::local_job_known(&job)?;
             let session = Arc::downgrade(&binding.session);
             let (stop, registration) = state.jobs.register(
@@ -487,12 +511,14 @@ impl RemoteConnections {
         let request = binding.session.client.request(binding.grant.clone(), operation.clone());
         let response = tokio::select! {
             biased;
-            () = stop.cancelled() => None,
             response = request => Some(response),
+            () = stop.cancelled() => None,
         };
         let mut state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
         let Some(response) = response else {
-            return Err(state.jobs.interrupted(&job, registration)?);
+            let interruption = state.jobs.interrupted(&job, registration)?;
+            state.fence(owner, endpoint, &binding.session)?;
+            return Err(interruption);
         };
         let fence = state.fence(owner, endpoint, &binding.session);
         let response = response.and_then(|response| matched(response, &operation));
@@ -502,6 +528,9 @@ impl RemoteConnections {
             Err(error) => Some(error.to_string()),
         };
         let completion = state.jobs.complete(&job, registration, fence.is_ok(), failure);
+        if matches!(&response, Err(Error::RemoteTransport { .. } | Error::RemoteProtocol { .. })) {
+            return response;
+        }
         fence?;
         completion?;
         response
@@ -745,11 +774,9 @@ impl RemoteConnections {
                 .collect();
             for session in &sessions {
                 session.request_stop();
+                state.retire_endpoints(session);
             }
             state.jobs.stop_owner(owner.map(|owner| &owner.identity));
-            state.endpoints.retain(|_, binding| {
-                !sessions.iter().any(|session| Arc::ptr_eq(session, &binding.session))
-            });
             sessions
         };
         self.observe_sessions(sessions).await
@@ -794,7 +821,7 @@ fn retire_session(
         LockPoison::Propagate => lock(&state)?,
         LockPoison::Recover => recover(&state),
     };
-    guard.endpoints.retain(|_, binding| !Arc::ptr_eq(&binding.session, session));
+    guard.retire_endpoints(session);
     guard.jobs.stop_session(session);
     Ok(())
 }

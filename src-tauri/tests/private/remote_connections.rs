@@ -235,7 +235,7 @@ async fn repository_pr_insights_reports_session_loss_after_peer_closes_during_re
         loop {
             if matches!(
                 service.admit_repository(&registered, &endpoint),
-                Err(Error::RemoteSessionUnavailable)
+                Err(Error::RemotePeerClosed)
             ) {
                 break;
             }
@@ -829,7 +829,7 @@ async fn only_catalog_endpoints_route_and_unknown_mutation_outcomes_remain_typed
         .request(&owner, &endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
         .await;
     let Err(error) = after_shutdown else { panic!("closed registry must refuse routing") };
-    assert!(matches!(error, Error::RemoteSessionUnavailable));
+    assert!(matches!(error, Error::RemotePeerClosed));
     assert_eq!(handler.0.effects.load(Ordering::SeqCst), 2);
     {
         let events = emitted.lock().unwrap();
@@ -961,7 +961,7 @@ async fn closing_one_window_preserves_other_populated_route_and_bound_disconnect
             RepositoryOperation::Read(ReadOperation::Branches {}),
         )
         .await;
-    assert!(matches!(after_close, Err(Error::RemoteSessionUnavailable)));
+    assert!(matches!(after_close, Err(Error::RemotePeerClosed)));
     let response = registry
         .request(
             &owner_b,
@@ -1017,10 +1017,7 @@ async fn cancelled_shutdown_observer_retains_actual_owned_cleanup_for_retry() {
         )
         .await;
     let Err(error) = mid_shutdown else { panic!("registry mid-shutdown must refuse routing") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "remote registry closed");
+    assert!(matches!(error, Error::RemotePeerClosed));
     let pending = tokio::time::timeout(Duration::from_millis(20), registry.shutdown()).await;
     std::fs::write(root.path().join("launcher-release"), "release").unwrap();
     assert!(pending.is_err());
@@ -1133,7 +1130,7 @@ async fn panicked_emitter_retirement_removes_retained_endpoint_bindings() {
     let refused = registry
         .request(&owner, endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
         .await;
-    assert!(matches!(refused, Err(Error::RemoteSessionUnavailable)));
+    assert!(matches!(refused, Err(Error::RemotePeerClosed)));
     assert!(matches!(registry.reap_finished().await, Err(ConnectError::SupervisorStopped)));
     assert!(lock(&registry.state).unwrap().sessions.is_empty());
     assert!(lock(&registry.state).unwrap().endpoints.is_empty());

@@ -360,7 +360,7 @@ fn repository_lease_insert_prunes_dead_entries() {
     let entries = lock(&binding.worker_repository_leases.state).unwrap();
     let live = entries.held.values().filter(|lease| lease.strong_count() > 0).count();
     assert_eq!(live, 1);
-    assert_eq!(entries.len(), 1);
+    assert_eq!(entries.held.len(), 1);
     drop(entries);
     drop(retained);
 }

@@ -34,7 +34,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIsNotNone(spec.loader)
         repin = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(repin)
-        consolidated, _, feature, digests, _, _, _, _ = repin.populate(module)
+        consolidated, _, _, feature, digests, _, _, _, _, _ = repin.populate(module)
         self.assertGreater(consolidated['workspace-runtime'][1], 0)
         self.assertGreater(feature[3], 0)
         self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], consolidated['workspace-runtime'])
@@ -128,32 +128,21 @@ pub(crate) fn conditional() {}
     def test_ngg_inventory_matches_default_feature_source(self):
         root = Path(__file__).resolve().parents[3]
         main = root / 'src-tauri/tests/ngg/main.rs'
-        declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:pub\s+)?(?:async\s+)?fn\s+(\w+)')
-        modules = re.findall(r'((?:#\[[^\n]*\]\s*)+)mod\s+\w+;', main.read_text())
-        self.assertGreater(len(modules), 0)
-        names = []
-        for attributes in modules:
-            if 'feature = "mcp-bridge"' in attributes:
-                continue
-            path = re.search(r'path = "([^"]+)"', attributes)
-            self.assertIsNotNone(path)
-            source = (main.parent / path.group(1)).read_text()
-            names.extend(
-                name
-                for test_attributes, name in declarations.findall(source)
-                if re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', test_attributes)
-                and '#[cfg(feature = "mcp-bridge")]' not in test_attributes
-            )
-        self.assertGreater(len(names), 0)
-        self.assertEqual(len(names), len(set(names)))
-        self.assertIn('local_check_ipc_reports_unavailable_without_vm', names)
-        self.assertIn('local_check_ipc_records_only_settled_run', names)
-        self.assertIn('local_check_ipc_uses_each_preflight_program_once', names)
-        self.assertEqual(len(names), module.CONSOLIDATED_TESTS['ngg'][1])
-        self.assertEqual(
-            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
-            module.EXPECTED_NAME_DIGESTS['ngg'],
+        parser = module.source_parser()
+        inventories = (
+            ('x86_64-unknown-linux-gnu', module.CONSOLIDATED_TESTS['ngg'][1], module.EXPECTED_NAME_DIGESTS['ngg']),
+            ('aarch64-apple-darwin', module.MACOS_CONSOLIDATED_TESTS['ngg'], module.MACOS_NAME_DIGESTS['ngg']),
         )
+        self.assertEqual(len(inventories), 2)
+        for target, count, digest in inventories:
+            with self.subTest(target=target):
+                names = parser.target_tests(main, target)
+                self.assertGreater(len(names), 0)
+                self.assertEqual(len(names), len(set(names)))
+                self.assertIn('preview_isolation::preview_reopened_child_survives_stale_installation_and_cleanup', names)
+                self.assertIn('local_checks_ipc::local_check_ipc_reports_unavailable_without_vm', names)
+                self.assertEqual(len(names), count)
+                self.assertEqual(parser.digest(names, 'ngg'), digest)
 
     def test_tools_ci_python_inventory_matches_pin(self):
         directory = Path(__file__).resolve().parent

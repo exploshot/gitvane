@@ -1,4 +1,7 @@
-const EXPECTED_COMMAND_COUNT: usize = 339;
+mod ipc_registration {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/ipc_registration.rs"));
+}
+
 const MINIMUM_COMMAND_POPULATION: usize = 300;
 const SYNTHETIC_COMMAND_POPULATION: usize = 334;
 const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;
@@ -25,7 +28,6 @@ fn assert_registered_signature_counts(registered: &[String], fixture: &[&str], e
 fn list_bus_inbox_fixture_uses_conversation_page() {
     let registered = ipc_registration::registered_source_commands();
     assert!(registered.len() >= MINIMUM_COMMAND_POPULATION);
-    assert_eq!(registered.len(), EXPECTED_COMMAND_COUNT);
     let signatures: Vec<&str> =
         include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
     assert_eq!(signatures.len(), registered.len());
@@ -55,7 +57,6 @@ fn unused_ipc_regression_is_in_the_integration_target() {
 fn registered_command_signatures_match_the_specta_export() {
     let registered = ipc_registration::registered_source_commands();
     assert!(registered.len() >= MINIMUM_COMMAND_POPULATION);
-    assert_eq!(registered.len(), EXPECTED_COMMAND_COUNT);
     let expected: Vec<&str> = include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
     let expansion_signatures: Vec<&str> =
         expected.iter().copied().filter(|line| line.contains("ReviewNode")).collect();
@@ -75,9 +76,11 @@ fn registered_command_signatures_match_the_specta_export() {
 }
 #[test]
 fn graph_insight_signatures_are_pinned_in_the_registered_order() {
+    let registered = ipc_registration::registered_source_commands();
+    assert!(registered.len() >= MINIMUM_COMMAND_POPULATION);
     let signatures: Vec<&str> =
         include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
-    assert_eq!(signatures.len(), EXPECTED_COMMAND_COUNT);
+    assert_eq!(signatures.len(), registered.len());
     let insights = signatures
         .iter()
         .copied()

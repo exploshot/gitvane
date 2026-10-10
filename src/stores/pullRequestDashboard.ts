@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { markRaw } from 'vue'
 
 import { PullRequestApiError, listCachedPullRequests, syncPullRequests } from '@/api/pullRequests'
+import { invalidateProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { IpcApiError } from '@/api/ipcResult'
 import { remoteMatchesWebOrigin, repositoryPathFromSanitizedRemoteUrl } from '@/composables/useRemoteProvider'
 import { listSavedPrViewMatches } from '@/api/savedPrViews'
@@ -458,6 +459,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
           if (this.repository !== null && repositoryKey(this.repository) === key) {
             this.syncState = this.syncError === null ? 'idle' : 'error'
           }
+          if (!automatic) invalidateProviderMapping(repoPath ?? undefined)
         }
       })()
       schedule.inFlight = markRaw(run)

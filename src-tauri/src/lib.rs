@@ -288,6 +288,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             ipc::get_graph_date_selection,
             ipc::get_graph_heat_range,
             ipc::get_commit_graph_page,
+            ipc::search_history,
             ipc::issue_job_sequence,
             ipc::get_job_progress,
             ipc::cancel_job,

@@ -489,6 +489,7 @@ export const useStacksStore = defineStore('stacks', {
     },
     async refreshOverlaps(repoPath: string): Promise<void> {
       const state = this.repoState(repoPath)
+      if (state.discoveryState !== 'available') return
       const generation = (this.overlapGenerations[repoPath] ?? 0) + 1
       this.overlapGenerations[repoPath] = generation
       try {
@@ -508,6 +509,8 @@ export const useStacksStore = defineStore('stacks', {
     },
     async readBranchSummaries(repoPath: string, stack: Stack): Promise<void> {
       const state = this.repoState(repoPath)
+      if (state.discoveryState !== 'available') return
+      const repositoryGeneration = this.generations[repoPath]
       const key = JSON.stringify([repoPath, stack.id])
       const generation = (this.branchSummaryGenerations[key] ?? 0) + 1
       this.branchSummaryGenerations[key] = generation
@@ -516,14 +519,16 @@ export const useStacksStore = defineStore('stacks', {
       state.branchSummaryError = null
       try {
         const result = await commands.readStackBranchSummaries(repoPath, stack)
-        if (this.branchSummaryGenerations[key] !== generation || state.selectedStackId !== stack.id) return
+        if (this.branchSummaryGenerations[key] !== generation || this.generations[repoPath] !== repositoryGeneration
+          || state.selectedStackId !== stack.id || state.discoveryState !== 'available') return
         if (result.status === 'error') throw result.error
         if (!isStackBranchSummaryList(result.data, stack)) throw malformedPayloadError()
         state.branchSummaries = result.data
         state.branchSummaryState = 'ready'
         state.lastRefreshedAt = Date.now()
       } catch (reason: unknown) {
-        if (this.branchSummaryGenerations[key] !== generation || state.selectedStackId !== stack.id) return
+        if (this.branchSummaryGenerations[key] !== generation || this.generations[repoPath] !== repositoryGeneration
+          || state.selectedStackId !== stack.id || state.discoveryState !== 'available') return
         state.branchSummaryError = toIpcError(reason, STACK_COPY.ipcFailed)
         state.branchSummaryState = 'error'
       }
@@ -699,8 +704,29 @@ export const useStacksStore = defineStore('stacks', {
         state.loadState = 'ready'
         if (state.discoveryState === 'available') void this.refreshOverlaps(repoPath)
         else {
+          this.selectStack(repoPath, state.selectedStackId)
           state.overlapReport = null
           state.overlapError = null
+          this.overlapGenerations[repoPath] = (this.overlapGenerations[repoPath] ?? 0) + 1
+          state.reconciliationByStack = {}
+          state.reconciliationErrors = {}
+          state.reconciliationPending = {}
+          state.lastRefreshedAt = null
+          state.upstreamMergeBanner = null
+          state.upstreamMergeError = null
+          state.upstreamMergeChecked.clear()
+          state.upstreamMergeScanIncomplete = false
+          state.joinNavigation = {}
+          state.joinNavigationError = null
+          this.joinGenerations[repoPath] = (this.joinGenerations[repoPath] ?? 0) + 1
+          state.recoveryLoadState = 'idle'
+          state.recoveryError = null
+          state.incompleteOperations = []
+          state.recoverableOperations = []
+          state.importDetection = { kind: 'none' }
+          state.importDetectionError = null
+          state.importDetectionBusy = false
+          this.importDetectionGenerations[repoPath] = (this.importDetectionGenerations[repoPath] ?? 0) + 1
         }
         if (!listing.stacks.some((stack) => stack.id === state.selectedStackId)) this.selectStack(repoPath, listing.stacks[0]?.id ?? null)
       } catch (reason: unknown) {
@@ -758,6 +784,8 @@ export const useStacksStore = defineStore('stacks', {
     },
     async reconcile(repoPath: string, stack: Stack): Promise<void> {
       const state = this.repoState(repoPath)
+      if (state.discoveryState !== 'available') return
+      const repositoryGeneration = this.generations[repoPath]
       const key = JSON.stringify([repoPath, stack.id])
       const generation = (this.reconciliationGenerations[key] ?? 0) + 1
       this.reconciliationGenerations[key] = generation
@@ -766,7 +794,8 @@ export const useStacksStore = defineStore('stacks', {
       delete state.reconciliationErrors[stack.id]
       try {
         const result = await commands.reconcileStack(repoPath, stack)
-        if (this.reconciliationGenerations[key] !== generation) return
+        if (this.reconciliationGenerations[key] !== generation || this.generations[repoPath] !== repositoryGeneration
+          || state.discoveryState !== 'available') return
         if (result.status === 'error') {
           state.reconciliationErrors[stack.id] = result.error
           return
@@ -778,7 +807,8 @@ export const useStacksStore = defineStore('stacks', {
         delete state.reconciliationErrors[stack.id]
         state.reconciliationByStack[stack.id] = result.data
       } catch (reason: unknown) {
-        if (this.reconciliationGenerations[key] !== generation) return
+        if (this.reconciliationGenerations[key] !== generation || this.generations[repoPath] !== repositoryGeneration
+          || state.discoveryState !== 'available') return
         state.reconciliationErrors[stack.id] = toIpcError(reason, STACK_COPY.ipcFailed)
       } finally {
         if (this.reconciliationGenerations[key] === generation) delete state.reconciliationPending[stack.id]
@@ -1146,6 +1176,8 @@ export const useStacksStore = defineStore('stacks', {
     },
     async loadRecoveries(repoPath: string): Promise<void> {
       const state = this.repoState(repoPath)
+      if (state.discoveryState !== 'available') return
+      const repositoryGeneration = this.generations[repoPath]
       state.recoveryLoadState = 'loading'
       state.recoveryError = null
       try {
@@ -1153,6 +1185,7 @@ export const useStacksStore = defineStore('stacks', {
           commands.listIncompleteStackOperations(repoPath),
           commands.listRecoverableStackOperations(repoPath),
         ])
+        if (this.generations[repoPath] !== repositoryGeneration || state.discoveryState !== 'available') return
         if (incomplete.status === 'error') {
           state.recoveryError = incomplete.error
           state.recoveryLoadState = 'error'
@@ -1174,6 +1207,7 @@ export const useStacksStore = defineStore('stacks', {
         state.recoverableOperations = recoverable.data.filter((operation) => !incompleteIds.has(operation.id))
         state.recoveryLoadState = 'ready'
       } catch (reason: unknown) {
+        if (this.generations[repoPath] !== repositoryGeneration || state.discoveryState !== 'available') return
         state.recoveryError = toIpcError(reason, STACK_COPY.ipcFailed)
         state.recoveryLoadState = 'error'
       }
@@ -1187,8 +1221,11 @@ export const useStacksStore = defineStore('stacks', {
       providerHint: StackMergeProviderHint = DEFAULT_MERGE_PROVIDER_HINT,
     ): Promise<boolean> {
       const state = this.repoState(repoPath)
+      if (state.discoveryState !== 'available') return false
+      const repositoryGeneration = this.generations[repoPath]
       try {
         const result = await commands.detectStackMerge(repoPath, probe.parentTipOid, probe.forkOid, probe.upstreamTipOid, providerHint)
+        if (this.generations[repoPath] !== repositoryGeneration || state.discoveryState !== 'available') return false
         if (result.status === 'error') {
           state.upstreamMergeError = result.error
           return false
@@ -1209,6 +1246,7 @@ export const useStacksStore = defineStore('stacks', {
         }
         return true
       } catch (reason: unknown) {
+        if (this.generations[repoPath] !== repositoryGeneration || state.discoveryState !== 'available') return false
         state.upstreamMergeError = toIpcError(reason, STACK_COPY.ipcFailed)
         return false
       }
@@ -1219,6 +1257,8 @@ export const useStacksStore = defineStore('stacks', {
     // never overwrites it, so retrying a failed probe still runs.
     async checkUpstreamMerges(repoPath: string, branchTips: ReadonlyMap<string, string>): Promise<void> {
       const state = this.repoState(repoPath)
+      if (state.discoveryState !== 'available') return
+      const repositoryGeneration = this.generations[repoPath]
       const bannerAtStart = state.upstreamMergeBanner
       state.upstreamMergeError = null
       state.upstreamMergeScanIncomplete = false
@@ -1234,6 +1274,7 @@ export const useStacksStore = defineStore('stacks', {
           }
           scanned += 1
           if (await this.checkUpstreamMerge(repoPath, stack.id, probe)) state.upstreamMergeChecked.add(digest)
+          if (this.generations[repoPath] !== repositoryGeneration || state.discoveryState !== 'available') return
           if (state.upstreamMergeBanner !== bannerAtStart) return
         }
       }
@@ -1242,6 +1283,7 @@ export const useStacksStore = defineStore('stacks', {
     // the engine reply and never recomputed here.
     async loadJoinNavigation(repoPath: string, stack: Stack): Promise<void> {
       const state = this.repoState(repoPath)
+      if (state.discoveryState !== 'available') return
       const generation = (this.joinGenerations[repoPath] ?? 0) + 1
       this.joinGenerations[repoPath] = generation
       state.joinNavigationError = null

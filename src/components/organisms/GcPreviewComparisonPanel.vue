@@ -77,6 +77,7 @@ function canStart(side: 'base' | 'head'): boolean {
 }
 
 const configurationMatch = computed(() => {
+  if (baseState.value?.unavailable === 'repository' || headState.value?.unavailable === 'repository') return null
   const before = baseState.value?.settings?.proposal
   const after = headState.value?.settings?.proposal
   if (before === undefined || after === undefined) return null
@@ -86,7 +87,8 @@ const copySettingsMatch = computed(() => configurationMatch.value === true
   && JSON.stringify(baseState.value?.settings?.localAuthorization)
     === JSON.stringify(headState.value?.settings?.localAuthorization))
 const seedData = computed(() => [baseState.value?.settings?.proposal, headState.value?.settings?.proposal]
-  .some(proposal => proposal?.requirements.some(requirement => requirement.seedData)))
+  .some(proposal => proposal?.requirements.some(requirement => requirement.seedData))
+  && baseState.value?.unavailable !== 'repository' && headState.value?.unavailable !== 'repository')
 
 async function stopBoth(): Promise<boolean> {
   const sides = identicalRevisions.value
@@ -138,7 +140,8 @@ async function retryStop(): Promise<void> {
 
 function requestCopyConfiguration(): void {
   const before = baseState.value
-  if (stale.value || copying.value || beforeSessionBlocked.value || !before?.identity || !headState.value?.settings
+  if (stale.value || copying.value || beforeSessionBlocked.value || headState.value?.unavailable === 'repository'
+    || !before?.identity || !headState.value?.settings
     || copySettingsMatch.value) return
   if (before.settings !== null) {
     confirmingOverwrite.value = true
@@ -153,7 +156,8 @@ async function copyConfiguration(): Promise<void> {
   const requestedPair = pair.value
   const currentCopy = () => !stale.value && !closing.value && pair.value === requestedPair
   if (identity === undefined || identity === null || source === undefined || source === null
-    || stale.value || copying.value || beforeSessionBlocked.value || copySettingsMatch.value) return
+    || stale.value || copying.value || beforeSessionBlocked.value || headState.value?.unavailable === 'repository'
+    || copySettingsMatch.value) return
   confirmingOverwrite.value = false
   copying.value = true
   copiedFrom.value = null
@@ -204,7 +208,7 @@ async function copyConfiguration(): Promise<void> {
 }
 
 async function syncRoute(): Promise<void> {
-  if (stale.value) return
+  if (stale.value || baseState.value?.unavailable === 'repository' || headState.value?.unavailable === 'repository') return
   await Promise.allSettled([
     basePane.value?.openRoute(route.value),
     headPane.value?.openRoute(route.value),
@@ -246,9 +250,9 @@ defineExpose({
     <p v-if="!identicalRevisions">{{ copy.independentState }}</p>
     <div v-if="!identicalRevisions" class="comparison-route">
       <input v-model="route" :aria-label="copy.routeToSync" />
-      <GcButton :disabled="stale || pair.baseRevision === null || view !== 'sideBySide'" @click="syncRoute">{{ copy.syncRoute }}</GcButton>
+      <GcButton :disabled="stale || pair.baseRevision === null || view !== 'sideBySide' || baseState?.unavailable === 'repository' || headState?.unavailable === 'repository'" @click="syncRoute">{{ copy.syncRoute }}</GcButton>
     </div>
-    <p v-if="copiedFrom !== null" data-ui="preview.configuration-source">{{ copy.configurationSource(copiedFrom) }}</p>
+    <p v-if="copiedFrom !== null && baseState?.unavailable !== 'repository' && headState?.unavailable !== 'repository'" data-ui="preview.configuration-source">{{ copy.configurationSource(copiedFrom) }}</p>
     <p v-if="configurationError !== null" role="status">{{ configurationError }}</p>
     <div class="comparison-sides" :class="{ 'comparison-sides--single': identicalRevisions || view !== 'sideBySide' }">
       <section v-if="!identicalRevisions" v-show="view !== 'after'" class="comparison-side" :aria-label="copy.before" data-ui="preview.before">
@@ -259,7 +263,7 @@ defineExpose({
             :revision="pair.baseRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
             :side-label="copy.before" :comparison-stale="stale" :start-allowed="canStart('base')"
             :comparison-viewport="viewport" :browser-visible="view !== 'after'" @viewport-change="viewport = $event" @close="closeComparison" />
-          <GcButton v-if="baseState?.identity && headState?.settings && !copySettingsMatch && !stale && !beforeSessionBlocked"
+          <GcButton v-if="baseState?.identity && headState?.settings && headState?.unavailable !== 'repository' && !copySettingsMatch && !stale && !beforeSessionBlocked"
             :disabled="copying" data-ui="preview.copy-configuration" @click="requestCopyConfiguration">
             {{ copy.copyConfiguration }}
           </GcButton>
@@ -273,7 +277,7 @@ defineExpose({
           :comparison-viewport="viewport" :browser-visible="identicalRevisions || view !== 'before'" @viewport-change="viewport = $event" @close="closeComparison" />
       </section>
     </div>
-    <GcModal v-if="confirmingOverwrite && !stale" open role="alertdialog" :title="copy.overwriteTitle" @close="confirmingOverwrite = false">
+    <GcModal v-if="confirmingOverwrite && !stale && baseState?.unavailable !== 'repository' && headState?.unavailable !== 'repository'" open role="alertdialog" :title="copy.overwriteTitle" @close="confirmingOverwrite = false">
       <p>{{ copy.overwriteDescription }}</p>
       <div class="flex gap-gc-8">
         <GcButton data-ui="preview.cancel-overwrite" variant="secondary" autofocus @click="confirmingOverwrite = false">{{ copy.cancelOverwrite }}</GcButton>

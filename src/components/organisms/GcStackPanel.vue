@@ -220,6 +220,11 @@ const confirmingRestorePointRefreshId = ref<string | null>(null)
 
 const selectedBranch = ref<string | null>(null)
 const importReview = ref(false)
+watch(() => state.value.discoveryState, (discoveryState) => {
+  if (discoveryState === 'available') return
+  importReview.value = false
+  showRecoveries.value = false
+})
 const previewDismissed = ref(false)
 const resolverOpen = ref(false)
 const showRestackPreview = computed(() => state.value.preview !== null && !previewDismissed.value && state.value.submissionPreview === null && state.value.submissionPreviewState !== 'loading')
@@ -300,6 +305,7 @@ watch(() => props.repoPath, async (repoPath, _, onCleanup) => {
   const repositoryBranchTips = new Map(branchTips.value)
   await stacks.reload(repoPath)
   if (!current) return
+  if (state.value.discoveryState !== 'available') return
   await stacks.loadRecoveries(repoPath)
   if (!current) return
   await stacks.loadRestorePoints(repoPath)
@@ -310,12 +316,13 @@ watch(() => props.repoPath, async (repoPath, _, onCleanup) => {
 }, { immediate: true })
 
 watch([stack, branchTips], async () => {
-  if (props.repoPath === null || stack.value === null) return
+  if (props.repoPath === null || stack.value === null || state.value.discoveryState !== 'available') return
   await stacks.loadJoinNavigation(props.repoPath, stack.value)
 }, { immediate: true, deep: true })
 
 watch([stack, () => state.value.operation?.updatedAtUnixMs], async () => {
-  if (props.repoPath !== null && stack.value !== null && !stacks.reloading[props.repoPath]) await stacks.reconcile(props.repoPath, stack.value)
+  if (props.repoPath !== null && stack.value !== null && state.value.discoveryState === 'available'
+    && !stacks.reloading[props.repoPath]) await stacks.reconcile(props.repoPath, stack.value)
 }, { immediate: true, deep: true })
 
 const orderedNodes = computed(() => stack.value === null ? [] : orderStackTreeNodes(stack.value))
@@ -580,12 +587,12 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                   <span data-stack-trunk class="block text-gc-11_5 text-tx3">{{ STACK_COPY.trunkBranch(candidate.trunkBranch) }}</span>
                 </span>
                 <span class="shrink-0 text-tx3">{{ shapeLabel(candidate) }} · {{ STACK_COPY.nodeCount(candidate.nodes.length) }}</span>
-                <GcStatusPill v-for="latest in (state.operationsByStack[candidate.id] ?? []).slice(0, 1)" :key="latest.id" :tone="STACK_OPERATION_STATE_TONES[latest.state.kind]" :label="operationLabel(latest)" />
+                <GcStatusPill v-for="latest in (state.discoveryState === 'available' ? state.operationsByStack[candidate.id] ?? [] : []).slice(0, 1)" :key="latest.id" :tone="STACK_OPERATION_STATE_TONES[latest.state.kind]" :label="operationLabel(latest)" />
               </button>
             </nav>
 
-      <GcStackRecoveryBanner :repo-path="repoPath" @review="showRecoveries = true" />
-            <div v-if="showRecoveries" data-ui="stacks.recoveries" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
+      <GcStackRecoveryBanner v-if="state.discoveryState === 'available'" :repo-path="repoPath" @review="showRecoveries = true" />
+            <div v-if="showRecoveries && state.discoveryState === 'available'" data-ui="stacks.recoveries" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
               <GcSectionLabel :label="STACK_COPY.recoveryBannerHeading" />
               <p v-if="state.recoveryLoadState === 'error'" role="alert" data-stack-recovery-load-error class="text-gc-12 text-red">
                 {{ errorMessage(state.recoveryError) ?? STACK_COPY.recoveryLoadFailed }}
@@ -614,7 +621,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
           <p v-if="state.loadState === 'error' && restoredNotice !== null" role="status" data-stack-undo-restored class="text-gc-12 text-tx2">
             {{ restoredNotice }}
           </p>
-          <div v-if="state.loadState === 'ready' && state.discoveryRejected.length > 0" role="status" data-stack-discovery-rejected>
+          <div v-if="state.loadState === 'ready' && state.discoveryState === 'available' && state.discoveryRejected.length > 0" role="status" data-stack-discovery-rejected>
             <p>{{ STACK_COPY.discoveryRejected }}</p>
             <ul><li v-for="(candidate, index) in state.discoveryRejected" :key="index">
               {{ candidate.branchNames.join(', ') }}: {{ candidate.reason }}
@@ -623,7 +630,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
           <p v-if="state.loadState === 'ready' && state.discoveryState === 'repositoryUnavailable'" role="status" data-stack-discovery-unavailable>
             {{ STACK_COPY.discoveryRepositoryUnavailable }}
           </p>
-          <section v-if="state.loadState === 'ready' && state.discoveryCandidates.length > 0" data-stack-candidates>
+          <section v-if="state.loadState === 'ready' && state.discoveryState === 'available' && state.discoveryCandidates.length > 0" data-stack-candidates>
             <h3>{{ STACK_COPY.discoveryCandidates }}</h3>
             <div v-for="candidate in state.discoveryCandidates" :key="candidate.stack.id" :data-stack-candidate="candidate.stack.id">
               <span>{{ candidate.stack.nodes.map((node) => node.branchName).join(', ') }}</span>
@@ -637,12 +644,12 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
             </div>
           </section>
           <GcEmptyState
-            v-else-if="state.loadState === 'ready' && state.stacks.length === 0 && state.discoveryCandidates.length === 0" icon="branch"
+            v-else-if="state.loadState === 'ready' && state.discoveryState === 'available' && state.stacks.length === 0 && state.discoveryCandidates.length === 0" icon="branch"
             :line="state.importDetection.kind === 'importable' ? STACK_COPY.emptyWithImportOffer : STACK_COPY.empty"
             data-stack-empty
           />
 
-      <template v-if="stack !== null">
+      <template v-if="stack !== null && state.discoveryState === 'available'">
         <header class="sp-title"><h2>{{ stackRootLabel(stack) }}</h2><div class="sp-tools">
           <GcStatusPill data-stack-provenance-badge tone="neutral" :label="provenanceLabel(stack)" />
           <GcStatusPill tone="neutral" :label="shapeLabel(stack)" /><GcStatusPill tone="neutral" :label="modeLabel" />

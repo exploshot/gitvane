@@ -65,6 +65,20 @@ describe('GcPreviewPanel', () => {
     expect(wrapper.emitted('resize')?.[0]).toEqual([PREVIEW_PANEL_DEFAULT_WIDTH_PX + PREVIEW_RESIZE_STEP_PX])
   })
 
+  it('hides a prior live preview when its repository becomes unavailable while keeping Stop', () => {
+    runningSession()
+    const record = preview.records.review as { unavailable: string | null }
+    record.unavailable = 'repository'
+    const wrapper = mount(GcPreviewPanel, { props })
+
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toContain(PREVIEW_COPY.unavailableReason('repository'))
+    expect(wrapper.find('.preview-meta').exists()).toBe(false)
+    expect((wrapper.get('input[readonly]').element as HTMLInputElement).value).toBe(PREVIEW_COPY.browserUnavailable)
+    expect(wrapper.get('.preview-logs pre').text()).toBe('')
+    expect(browser.openPreviewWebview).not.toHaveBeenCalled()
+    expect(wrapper.findAll('button').some(button => button.text() === PREVIEW_COPY.stop)).toBe(true)
+  })
+
   it('offers stop retry for an unconfirmed guest even when its phase is stopped', async () => {
     runningSession()
     const record = preview.records.review as { stopPendingConfirmation?: boolean;

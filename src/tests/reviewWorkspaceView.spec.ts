@@ -285,7 +285,7 @@ describe('GcReviewWorkspaceView', () => {
     await flushPromises()
 
     expect(wrapper.get('[data-ui="preview.stale-pair"]').text()).toBe(PREVIEW_COPY.stalePair)
-    expect(wrapper.get('[data-ui="preview.refresh-pair"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="preview.refresh-pair"]').exists()).toBe(true)
     await wrapper.get('[data-ui="preview.refresh-pair"]').trigger('click')
     await flushPromises()
 

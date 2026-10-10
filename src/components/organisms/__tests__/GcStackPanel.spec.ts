@@ -328,6 +328,38 @@ it('shows typed repository discovery unavailability while keeping saved stacks v
   expect(wrapper.find('[data-stack-load-error]').exists()).toBe(false)
 })
 
+it('clears checked live stack data when discovery loses the repository and a stack is removed', async () => {
+  const removed = diamondStackFixture()
+  const retained = linearStackFixture()
+  mockCommands.listStacksForRepository.mockResolvedValueOnce(listing([removed, retained]))
+    .mockResolvedValueOnce(ok({
+      stacks: [retained], candidates: [], rejected: [], discoveryState: 'repositoryUnavailable',
+    }))
+  const { wrapper, store } = panel(liveTips([removed, retained]))
+  await flushPromises()
+  expect(store.stateFor(repoPath).reconciliationByStack[removed.id]).toHaveLength(removed.nodes.length)
+
+  store.selectStack(repoPath, retained.id)
+  await store.reconcile(repoPath, retained)
+  await flushPromises()
+  expect(wrapper.get('[data-stack-summary]').text()).toContain(STACK_ROW_COPY.inSyncCount(retained.nodes.length))
+
+  await store.reload(repoPath)
+  await flushPromises()
+
+  const state = store.stateFor(repoPath)
+  expect(state.discoveryState).toBe('repositoryUnavailable')
+  expect(state.reconciliationByStack).toEqual({})
+  expect(state.reconciliationPending).toEqual({})
+  expect(state.reconciliationErrors).toEqual({})
+  expect(state.branchSummaries).toEqual([])
+  expect(state.lastRefreshedAt).toBeNull()
+  expect(wrapper.get('[data-stack-discovery-unavailable]').text()).toContain('automatic discovery is unavailable')
+  expect(wrapper.find('[data-stack-summary]').exists()).toBe(false)
+  expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
+  expect(wrapper.find('[data-stack-id]').exists()).toBe(true)
+})
+
 it('shows a candidate and adopts it through the stack store', async () => {
   const stack = diamondStackFixture()
   mockCommands.listStacksForRepository.mockResolvedValueOnce(ok({

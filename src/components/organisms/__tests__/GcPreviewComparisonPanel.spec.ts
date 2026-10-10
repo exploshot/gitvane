@@ -59,6 +59,26 @@ beforeEach(() => {
 })
 
 describe('GcPreviewComparisonPanel', () => {
+  it('hides prior comparison data and route controls when a repository becomes unavailable', async () => {
+    const settings = { proposal: { requirements: [{ name: 'database', seedData: true }] }, localAuthorization: null }
+    store.records[baseId] = { settings, unavailable: null, session: null }
+    store.records[headId] = { settings, unavailable: null, session: null }
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    expect(wrapper.find('[data-ui="preview.configuration-comparison"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="preview.data-difference"]').exists()).toBe(true)
+
+    const base = store.records[baseId] as { unavailable: string | null }
+    base.unavailable = 'repository'
+    await flushPromises()
+
+    expect(wrapper.find('[data-ui="preview.configuration-comparison"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="preview.data-difference"]').exists()).toBe(false)
+    expect(wrapper.get('.comparison-route button').attributes('disabled')).toBeDefined()
+    await wrapper.get('.comparison-route button').trigger('click')
+    expect(routes.before).not.toHaveBeenCalled()
+    expect(routes.after).not.toHaveBeenCalled()
+  })
+
   it('routes the review toolbar through confirmed comparison close', () => {
     const source = readFileSync(resolve(process.cwd(), 'src/components/views/GcReviewWorkspaceView.vue'), 'utf8')
 

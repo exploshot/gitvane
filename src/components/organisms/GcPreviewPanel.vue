@@ -35,7 +35,9 @@ const route = ref('/')
 type RouteAvailability = 'available' | 'notFoundByProbe' | 'unknown' | 'unavailable'
 const routeResult = ref<{ route: string; sessionId: string | null; revision: string; availability: RouteAvailability } | null>(null)
 const webviewOwner = nextPreviewWebviewOwner()
+const repositoryUnavailable = computed(() => state.value?.unavailable === 'repository')
 const logs = computed(() => {
+  if (repositoryUnavailable.value) return ''
   const bytes = state.value?.session?.logs
   if (bytes === undefined) return ''
   return new TextDecoder().decode(new Uint8Array(bytes)).slice(-PREVIEW_LOG_CHAR_LIMIT)
@@ -47,7 +49,7 @@ const needsStop = computed(() => active.value || state.value?.session?.phase ===
 const endpoint = computed(() => {
   const current = state.value
   const session = current?.session
-  if (current === null || session === null || session === undefined || !active.value
+  if (current === null || session === null || session === undefined || repositoryUnavailable.value || !active.value
     || current.revision !== props.revision || session.identity.revision !== props.revision
     || session.connection !== 'connected') return null
   return session.endpoint
@@ -309,7 +311,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <h2>{{ sideLabel ?? copy.title }}</h2>
       <GcButton ref="closeButton" :aria-label="copy.close" @click="closePanel">{{ copy.close }}</GcButton>
     </header>
-    <div class="preview-meta">
+    <div v-if="!repositoryUnavailable" class="preview-meta">
       <p>{{ copy.revision }} <code>{{ revision }}</code></p>
       <p v-if="state?.session || state?.staleRevision">{{ copy.sessionRevision }} <code>{{ state?.session?.identity.revision ?? state?.staleRevision }}</code></p>
       <p v-if="stale">{{ copy.stale }}</p>
@@ -329,7 +331,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <p v-if="state?.identity">{{ copy.identity }} <code>{{ state.identity.repositoryIdentity }}</code></p>
     </div>
     <div class="preview-controls">
-      <GcButton v-if="!needsStop" data-ui="preview.start" :disabled="state?.starting || state?.loading || state?.settings?.localAuthorization == null || !state?.settings?.proposal.capabilities.browser || stale || startAllowed === false"
+      <GcButton v-if="!needsStop" data-ui="preview.start" :disabled="state?.starting || state?.loading || state?.unavailable != null || state?.settings?.localAuthorization == null || !state?.settings?.proposal.capabilities.browser || stale || startAllowed === false"
         @click="start">{{ copy.start }}</GcButton>
       <GcButton v-if="needsStop || state?.starting" :disabled="state?.stopping" @click="store.stop(tabId)">{{ copy.stop }}</GcButton>
       <GcButton :disabled="state?.loading || state?.starting" @click="retry">{{ copy.retry }}</GcButton>
@@ -360,7 +362,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
     </div>
     <section class="preview-logs" :aria-label="copy.logs">
       <h3>{{ copy.logs }}</h3>
-      <p v-if="state?.session?.droppedLogBytes">{{ copy.dropped(state.session.droppedLogBytes) }}</p>
+      <p v-if="!repositoryUnavailable && state?.session?.droppedLogBytes">{{ copy.dropped(state.session.droppedLogBytes) }}</p>
       <pre>{{ logs }}</pre>
     </section>
   </aside>

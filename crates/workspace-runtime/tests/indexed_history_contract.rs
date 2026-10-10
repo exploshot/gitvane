@@ -140,7 +140,6 @@ fn remote_message_sample_matches_local_analysis_for_poisoned_input() {
         ReadOperation::MessageInsightsSample {}
     ));
     let subjects = ["feat(editor): keep draft", "fix(api): repair call", "feat\nInjected: false"];
-    assert!(!subjects.is_empty());
     let nodes: Vec<_> = subjects
         .iter()
         .enumerate()
@@ -150,6 +149,8 @@ fn remote_message_sample_matches_local_analysis_for_poisoned_input() {
             value
         })
         .collect();
+    assert!(!nodes.is_empty());
+    assert_eq!(nodes.len(), subjects.len());
     let status = RepositoryStatus {
         head: None,
         head_sha: None,
@@ -206,13 +207,16 @@ fn remote_message_sample_wire_rejects_derived_fields() {
         "suggestedScope",
         "warnings",
     ];
-    assert!(!fields.is_empty());
+    let mut checked = 0;
     for field in fields {
+        checked += 1;
         assert!(data.get(field).is_none(), "{field}");
         let mut forged = wire.clone();
         forged["data"][field] = serde_json::json!("poisoned");
         assert!(serde_json::from_value::<ReadResult>(forged).is_err(), "{field}");
     }
+    assert!(checked > 0);
+    assert_eq!(checked, fields.len());
 }
 
 #[test]

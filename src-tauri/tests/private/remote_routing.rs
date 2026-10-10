@@ -1043,49 +1043,54 @@ async fn closed_and_replaced_sessions_fence_pending_and_stale_requests() {
 #[tokio::test]
 async fn registry_shutdown_fences_a_granted_read_and_refuses_an_unknown_endpoint() {
     let harness = Harness::new(1).await;
-    let route = harness.route(MAIN);
-    let endpoint = harness.endpoint.as_str();
-    let pending = read(route, endpoint, ReadOperation::Stashes {});
-    tokio::pin!(pending);
-    tokio::select! {
-        () = harness.scripts[0].0.blocked.notified() => {}
-        result = &mut pending => panic!("read finished before shutdown: {result:?}"),
+    {
+        let route = harness.route(MAIN);
+        let endpoint = harness.endpoint.as_str();
+        let pending = read(route, endpoint, ReadOperation::Stashes {});
+        tokio::pin!(pending);
+        tokio::select! {
+            () = harness.scripts[0].0.blocked.notified() => {}
+            result = &mut pending => panic!("read finished before shutdown: {result:?}"),
+        }
+        let (closed, result) = tokio::join!(harness.registry.shutdown(), pending);
+        closed.unwrap();
+        assert_eq!(result.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
+        let error = read(route, endpoint, ReadOperation::Branches {}).await.unwrap_err();
+        assert_eq!(error, IpcError::from(Error::RemotePeerClosed));
+        let unknown = read(route, "remote://unknown/repository", ReadOperation::Branches {})
+            .await
+            .unwrap_err();
+        assert_eq!(unknown, transport_error(ENDPOINT_UNREGISTERED));
     }
-    let (closed, result) = tokio::join!(harness.registry.shutdown(), pending);
-    closed.unwrap();
-    assert_eq!(result.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
-    let error = read(route, endpoint, ReadOperation::Branches {}).await.unwrap_err();
-    assert_eq!(error, IpcError::from(Error::RemotePeerClosed));
-    let unknown =
-        read(route, "remote://unknown/repository", ReadOperation::Branches {}).await.unwrap_err();
-    assert_eq!(unknown, transport_error(ENDPOINT_UNREGISTERED));
     harness.finish().await;
 }
 
 #[tokio::test]
 async fn replacement_connection_keeps_retired_grants_unavailable_to_the_original_owner() {
     let harness = Harness::new(2).await;
-    let route = harness.route(MAIN);
-    let old = harness.endpoint.clone();
-    let pending = read(route, &old, ReadOperation::Stashes {});
-    tokio::pin!(pending);
-    tokio::select! {
-        () = harness.scripts[0].0.blocked.notified() => {}
-        result = &mut pending => panic!("read finished before retirement: {result:?}"),
+    {
+        let route = harness.route(MAIN);
+        let old = harness.endpoint.clone();
+        let pending = read(route, &old, ReadOperation::Stashes {});
+        tokio::pin!(pending);
+        tokio::select! {
+            () = harness.scripts[0].0.blocked.notified() => {}
+            result = &mut pending => panic!("read finished before retirement: {result:?}"),
+        }
+        let session = recover(&harness.registry.state).endpoints[&old].session.clone();
+        retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
+            .unwrap();
+        session.request_stop();
+        assert_eq!(pending.await.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
+        let replacement = connect(&harness.service, &harness.main, &harness.release).await;
+        assert_ne!(replacement, old);
+        let stale = read(route, &old, ReadOperation::Branches {}).await.unwrap_err();
+        assert_eq!(stale, IpcError::from(Error::RemotePeerClosed));
+        let current = read(route, &replacement, ReadOperation::Branches {}).await.unwrap();
+        assert_eq!(current.into_branches().unwrap().len(), 1);
+        assert_eq!(harness.observed(0), [STASHES_COMMAND]);
+        assert_eq!(harness.observed(1), [BRANCHES_COMMAND]);
     }
-    let session = recover(&harness.registry.state).endpoints[&old].session.clone();
-    retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
-        .unwrap();
-    session.request_stop();
-    assert_eq!(pending.await.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
-    let replacement = connect(&harness.service, &harness.main, &harness.release).await;
-    assert_ne!(replacement, old);
-    let stale = read(route, &old, ReadOperation::Branches {}).await.unwrap_err();
-    assert_eq!(stale, IpcError::from(Error::RemotePeerClosed));
-    let current = read(route, &replacement, ReadOperation::Branches {}).await.unwrap();
-    assert_eq!(current.into_branches().unwrap().len(), 1);
-    assert_eq!(harness.observed(0), [STASHES_COMMAND]);
-    assert_eq!(harness.observed(1), [BRANCHES_COMMAND]);
     harness.finish().await;
 }
 
@@ -1415,7 +1420,7 @@ async fn no_job_index_reads_are_fenced_after_the_response_arrives() {
         retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
             .unwrap();
         script.gate.notify_one();
-        assert!(matches!(pending.await, Err(Error::RemotePeerClosed)));
+        assert_eq!(pending.await.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
         session.request_stop();
     }
 
@@ -1461,32 +1466,36 @@ async fn retired_granted_insight_is_unavailable_through_ipc_dispatch() {
 #[tokio::test]
 async fn fenced_insight_is_unavailable_through_ipc_dispatch() {
     let harness = Harness::new(1).await;
-    let endpoint = harness.endpoint.as_str();
-    let pending = dispatched(
-        harness.route(MAIN),
-        endpoint,
-        ReadOperation::GraphDateMap { snapshot: SNAPSHOT.to_owned() },
-    );
-    tokio::pin!(pending);
-    tokio::select! {
-        () = harness.scripts[0].0.blocked.notified() => {}
-        result = &mut pending => panic!("insight read finished before the host: {result:?}"),
+    {
+        let endpoint = harness.endpoint.as_str();
+        let pending = dispatched(
+            harness.route(MAIN),
+            endpoint,
+            ReadOperation::GraphDateMap { snapshot: SNAPSHOT.to_owned() },
+        );
+        tokio::pin!(pending);
+        tokio::select! {
+            () = harness.scripts[0].0.blocked.notified() => {}
+            result = &mut pending => panic!("insight read finished before the host: {result:?}"),
+        }
+        let session = recover(&harness.registry.state).endpoints[endpoint].session.clone();
+        retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
+            .unwrap();
+        harness.scripts[0].0.gate.notify_one();
+        let error = pending.await.unwrap_err();
+        assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
+        let outcome = crate::ipc::classify_graph_date_map_read(Err(error)).unwrap();
+        assert!(matches!(
+            outcome,
+            GraphDateMapOutcome::Unavailable {
+                reason: GraphInsightUnavailableReason::RemoteSession
+            }
+        ));
+        let observed = harness.observed(0);
+        assert_eq!(observed.len(), 1, "expected vs actual host insight reads");
+        assert_eq!(observed, ["get_graph_date_map"]);
+        session.request_stop();
     }
-    let session = recover(&harness.registry.state).endpoints[endpoint].session.clone();
-    retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
-        .unwrap();
-    harness.scripts[0].0.gate.notify_one();
-    let error = pending.await.unwrap_err();
-    assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
-    let outcome = crate::ipc::classify_graph_date_map_read(Err(error)).unwrap();
-    assert!(matches!(
-        outcome,
-        GraphDateMapOutcome::Unavailable { reason: GraphInsightUnavailableReason::RemoteSession }
-    ));
-    let observed = harness.observed(0);
-    assert_eq!(observed.len(), 1, "expected vs actual host insight reads");
-    assert_eq!(observed, ["get_graph_date_map"]);
-    session.request_stop();
     harness.finish().await;
 }
 

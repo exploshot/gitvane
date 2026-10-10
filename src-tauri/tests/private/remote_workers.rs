@@ -403,7 +403,7 @@ fn out_of_range() -> IpcError {
     IpcError::from(Error::Validation { reason: ACKNOWLEDGEMENT_OUT_OF_RANGE.to_owned() })
 }
 async fn retired(route: Option<RemoteRoute<'_>>, endpoint: &str) -> IpcError {
-    let retired = [transport_error(ENDPOINT_UNREGISTERED), transport_error(SESSION_RETIRED)];
+    let retired = [transport_error(ENDPOINT_UNREGISTERED), IpcError::from(Error::RemotePeerClosed)];
     let error = tokio::time::timeout(WAIT, async {
         loop {
             match list_worker_profiles(route, endpoint).await {
@@ -766,7 +766,7 @@ async fn profile_lists_are_fenced_after_the_response_arrives() {
         retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
             .unwrap();
         script.gate.notify_one();
-        assert_eq!(pending.await.unwrap_err(), transport_error(SESSION_RETIRED));
+        assert_eq!(pending.await.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
         session.request_stop();
     }
 

@@ -36,10 +36,10 @@ fn registered_repository_metadata_errors_mark_missing_and_nondirectory_paths_una
     let selected = Path::new("registered-repository");
     let unavailable_kinds = [std::io::ErrorKind::NotFound, std::io::ErrorKind::NotADirectory];
     let registration_states = [true, false];
-    assert!(!unavailable_kinds.is_empty());
-    assert!(!registration_states.is_empty());
+    let mut checked = 0;
     for kind in unavailable_kinds {
         for registered in registration_states {
+            checked += 1;
             let unavailable = classify_registered_repository_metadata_error(
                 selected,
                 std::io::Error::from(kind),
@@ -51,6 +51,8 @@ fn registered_repository_metadata_errors_mark_missing_and_nondirectory_paths_una
             ));
         }
     }
+    assert!(checked > 0);
+    assert_eq!(checked, unavailable_kinds.len() * registration_states.len());
 
     let error = classify_registered_repository_metadata_error(
         selected,

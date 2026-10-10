@@ -31,10 +31,9 @@ pub async fn repository_pr_insights_state(
     cache: &Arc<store::StoreHandle>,
 ) -> Result<RepositoryPrInsightsState, IpcError> {
     if crate::remote_routing::is_remote(repo_path)? {
-        return Err(shared_errors::Error::RepositoryEndpointUnsupported {
-            scheme: shared_types::endpoint::REMOTE_SCHEME,
-        }
-        .into());
+        return Ok(RepositoryPrInsightsState::Unavailable {
+            reason: PrInsightsUnavailableReason::RemoteSession,
+        });
     }
     let sql = Arc::clone(sql);
     let cache = Arc::clone(cache);
@@ -94,7 +93,13 @@ pub fn unavailable_hotspots_read(
 }
 
 fn repository_is_unavailable(error: &IpcError) -> bool {
-    matches!(error.code, IpcErrorCode::RepositoryNotFound | IpcErrorCode::RepositoryPathUnavailable)
+    matches!(
+        error.code,
+        IpcErrorCode::RepositoryNotFound
+            | IpcErrorCode::RepositoryPathUnavailable
+            | IpcErrorCode::Transport
+            | IpcErrorCode::RemoteConnect
+    )
 }
 
 pub fn validate_coupling_read(

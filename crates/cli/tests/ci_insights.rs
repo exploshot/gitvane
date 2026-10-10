@@ -198,19 +198,33 @@ async fn absent_repository_returns_typed_unavailable_result() {
     assert_eq!(output.result["kind"], "unavailable");
     assert_eq!(output.result["data"]["reason"], "repositoryUnavailable");
     assert_invalid_remote_token().await;
-    assert_invalid_remote_grant().await;
+    assert_invalid_remote_grant(&["insights", "ci"]).await;
+    assert_invalid_remote_grant(&["insights", "prs"]).await;
 }
 
 #[tokio::test]
-async fn pr_insights_remote_session_is_a_typed_unsupported_endpoint() {
+async fn pr_insights_closed_remote_session_is_typed_unavailable() {
+    let global = GlobalArgs {
+        remote: Some(std::path::PathBuf::from("/missing-runtime")),
+        grant: Some(REMOTE_LABEL.to_owned()),
+        ..GlobalArgs::default()
+    };
+    let output = gitvane_cli::commands::insights::prs(&global)
+        .await
+        .expect("remote PR insights must be unavailable");
+    assert_eq!(output.result["kind"], "unavailable");
+    assert_eq!(output.result["reason"], "remoteSession");
+}
+
+#[tokio::test]
+async fn pr_insights_missing_grant_is_an_authorization_error() {
     let global = GlobalArgs {
         remote: Some(std::path::PathBuf::from("/missing-runtime")),
         ..GlobalArgs::default()
     };
-    let failure = gitvane_cli::commands::insights::prs(&global)
-        .await
-        .expect_err("remote PR insights must fail");
-    assert_eq!(failure.code(), "repository_endpoint_unsupported");
+    let failure =
+        gitvane_cli::commands::insights::prs(&global).await.expect_err("missing grant must fail");
+    assert_eq!(failure.code(), "repository_not_in_session");
 }
 
 async fn assert_invalid_remote_token() {
@@ -231,7 +245,7 @@ async fn assert_invalid_remote_token() {
     assert_eq!(failure.class(), shared_errors::ErrorClass::InvalidInput);
 }
 
-async fn assert_invalid_remote_grant() {
+async fn assert_invalid_remote_grant(command: &[&str]) {
     let directory = tempfile::tempdir().expect("directory");
     let runtime = directory.path().join("runtime");
     std::fs::create_dir(&runtime).expect("runtime directory");
@@ -251,11 +265,13 @@ async fn assert_invalid_remote_grant() {
         let (stream, _) = listener.accept().await.expect("client connection");
         server.serve_private_stream(stream).await
     });
+    let arguments = command.iter().map(|argument| (*argument).to_owned()).collect::<Vec<_>>();
     let output = tokio::task::spawn_blocking(move || {
         Process::new(env!("CARGO_BIN_EXE_gv"))
             .arg("--remote")
             .arg(runtime)
-            .args(["--grant", INVALID_REMOTE_GRANT, "--json", "insights", "ci"])
+            .args(["--grant", INVALID_REMOTE_GRANT, "--json"])
+            .args(arguments)
             .output()
             .expect("gv output")
     })
@@ -387,9 +403,9 @@ async fn remote_ci_command_dispatch_reads_session_before_provider_unavailable() 
     let interrupted =
         interrupted_remote_command(&["insights", "ci", "--number", "17"], InterruptedRead::First)
             .await;
-    assert_eq!(interrupted["status"], "failure");
-    assert_eq!(interrupted["class"], "transport");
-    assert!(interrupted.get("result").is_none());
+    assert_eq!(interrupted["status"], "success");
+    assert_eq!(interrupted["result"]["kind"], "unavailable");
+    assert_eq!(interrupted["result"]["data"]["reason"], "repositoryUnavailable");
 }
 
 pub(super) async fn interrupted_remote_command(
@@ -439,6 +455,6 @@ pub(super) async fn interrupted_remote_command(
         .await
         .expect("gv must finish")
         .expect("gv task");
-    assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_TRANSPORT)));
+    assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_SUCCESS)));
     serde_json::from_slice(&output.stdout).expect("gv reply")
 }

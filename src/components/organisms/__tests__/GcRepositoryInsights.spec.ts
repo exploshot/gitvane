@@ -118,15 +118,15 @@ describe('repository insights', () => {
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
   })
 
-  it('renders a transport failure when the remote session closes during an activity read', async () => {
+  it('renders unavailable when the remote session closes during an activity read', async () => {
     commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'error', error: {
       code: 'transport', message: 'Remote session closed',
     } })
     const wrapper = mountInsights()
     await flushPromises()
     expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(1)
-    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
-    expect(wrapper.find('[data-ui="insights.failure"]').text()).toContain('transport: Remote session closed')
+    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="insights.failure"]').exists()).toBe(false)
   })
 
   it('preserves a session scope refusal on an activity read', async () => {

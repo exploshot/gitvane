@@ -111,7 +111,9 @@ fn hotspots_remote_loss_during_shutdown_returns_failure() {
         detail: "connection reset".to_owned(),
     };
 
-    let failure = insights::settle(Ok(initial), Err(shutdown)).expect_err("shutdown must fail");
+    let failure =
+        insights::settle(&InsightsCommand::Hotspots { since: None }, Ok(initial), Err(shutdown))
+            .expect_err("shutdown must fail");
     assert!(failure.message().contains("connection reset"));
 }
 
@@ -129,7 +131,9 @@ fn hotspots_shutdown_failure_does_not_report_available_files() {
         detail: "connection reset".to_owned(),
     };
 
-    let failure = insights::settle(Ok(available), Err(shutdown)).expect_err("shutdown must fail");
+    let failure =
+        insights::settle(&InsightsCommand::Hotspots { since: None }, Ok(available), Err(shutdown))
+            .expect_err("shutdown must fail");
     assert!(failure.message().contains("connection reset"));
 }
 
@@ -147,7 +151,12 @@ fn coupling_shutdown_failure_does_not_report_ready_relations() {
         detail: "connection reset".to_owned(),
     };
 
-    let failure = insights::settle(Ok(ready), Err(shutdown)).expect_err("shutdown must fail");
+    let failure = insights::settle(
+        &InsightsCommand::Coupling { path: "src/a.ts".to_owned() },
+        Ok(ready),
+        Err(shutdown),
+    )
+    .expect_err("shutdown must fail");
     assert!(failure.message().contains("connection reset"));
 }
 
@@ -182,12 +191,12 @@ fn coupling_remote_repository_loss_is_typed_unavailable() {
 }
 
 #[tokio::test]
-async fn coupling_remote_session_loss_is_a_transport_failure() {
+async fn coupling_remote_session_loss_is_typed_unavailable() {
     let lost = shared_errors::Error::RemoteTransport { reason: "remote connection closed" };
 
-    let failure = insights::present_coupling(Err(lost.into()), "src/a.ts")
-        .expect_err("session loss must fail");
-    assert_eq!(failure.code(), "remote_transport");
+    let output = insights::present_coupling(Err(lost.into()), "src/a.ts")
+        .expect("session loss must be unavailable");
+    assert_eq!(output.result["status"], "unavailable");
 
     let directory = tempfile::tempdir().expect("directory");
     let runtime = directory.path().join("missing-runtime");
@@ -203,19 +212,19 @@ async fn coupling_remote_session_loss_is_a_transport_failure() {
         &global,
     )
     .await
-    .expect_err("opening a missing remote session must fail");
+    .expect("opening a missing remote session must be unavailable");
 
-    assert_eq!(opened.class(), shared_errors::ErrorClass::Transport);
+    assert_eq!(opened.result["status"], "unavailable");
 }
 
 #[test]
-fn coupling_remote_connection_loss_is_a_transport_failure() {
+fn coupling_remote_connection_loss_is_typed_unavailable() {
     let lost =
         shared_errors::Error::RemoteConnection { message: "remote session unavailable".to_owned() };
 
-    let failure = insights::present_coupling(Err(lost.into()), "src/a.ts")
-        .expect_err("session loss must fail");
-    assert_eq!(failure.code(), "remote_connect");
+    let output = insights::present_coupling(Err(lost.into()), "src/a.ts")
+        .expect("session loss must be unavailable");
+    assert_eq!(output.result["status"], "unavailable");
 }
 
 #[test]

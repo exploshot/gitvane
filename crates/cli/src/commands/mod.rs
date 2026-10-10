@@ -651,26 +651,25 @@ where
     {
         return agent_tool::scope(*set, global).await;
     }
-    let insights_command = matches!(&command, Command::Insights { .. });
+    let insights_command = match &command {
+        Command::Insights { command } => Some(command.clone()),
+        _ => None,
+    };
     let target = match Target::open_leased(global, lease).await {
         Ok(target) => target,
         Err(error) if agent_run && error.class() == shared_errors::ErrorClass::Transport => {
             return Err(agent::host_unavailable());
         }
-        Err(error) if insights_command => {
-            let Command::Insights { command } = &command else {
-                return Err(error);
-            };
-            return insights::unavailable_for(command, error);
-        }
-        Err(error) => return Err(error),
+        Err(error) => match insights_command.as_ref() {
+            Some(command) => return insights::unavailable_for(command, error),
+            None => return Err(error),
+        },
     };
     let output = dispatch(command, &target, global, placement, mcp, host_network_allowed).await;
     let closed = close(target).await;
-    if insights_command {
-        insights::settle(output, closed)
-    } else {
-        Failure::settle(output, closed)
+    match insights_command {
+        Some(command) => insights::settle(&command, output, closed),
+        None => Failure::settle(output, closed),
     }
 }
 

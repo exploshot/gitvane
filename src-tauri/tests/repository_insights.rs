@@ -5,7 +5,7 @@ use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::ReadResult;
 
 #[tokio::test]
-async fn remote_repository_pr_insights_refuses_unsupported_endpoint() {
+async fn remote_repository_pr_insights_reports_unavailable_session() {
     let directory = tempfile::tempdir().expect("directory");
     let sql = store::open_peer_sql_store(directory.path()).expect("SQL store");
     let instance = store::CacheInstance::cli().expect("cache instance");
@@ -14,15 +14,20 @@ async fn remote_repository_pr_insights_refuses_unsupported_endpoint() {
     assert!(app.manage(std::sync::Arc::new(sql)));
     assert!(app.manage(std::sync::Arc::new(cache)));
 
-    let error = ngg::repository_insights_commands::get_repository_pr_insights(
+    let state = ngg::repository_insights_commands::get_repository_pr_insights(
         "remote://review-host/worktree".to_owned(),
         app.state::<std::sync::Arc<store::SqlStore>>(),
         app.state::<std::sync::Arc<store::StoreHandle>>(),
     )
     .await
-    .expect_err("remote endpoint must fail");
+    .expect("remote session must be unavailable");
 
-    assert_eq!(error.code, IpcErrorCode::RepositoryEndpointUnsupported);
+    assert!(matches!(
+        state,
+        shared_types::RepositoryPrInsightsState::Unavailable {
+            reason: shared_types::PrInsightsUnavailableReason::RemoteSession,
+        }
+    ));
 }
 
 #[test]
@@ -51,6 +56,21 @@ fn repository_insight_reads_report_missing_paths_without_hiding_denials() {
     });
     let hotspots = ngg::repository_insights_commands::unavailable_hotspots_read(Err(missing))
         .expect("typed hotspots");
+    assert!(matches!(hotspots, FileHotspots::Unavailable { .. }));
+
+    let closed = IpcError::from(shared_errors::Error::RemotePeerClosed);
+    let activity = ngg::repository_insights_commands::unavailable_activity_read(Err(closed))
+        .expect("closed remote activity");
+    assert!(matches!(
+        activity,
+        shared_types::repository_insights::RepositoryActivity::Unavailable {
+            reason: shared_types::repository_insights::ActivityUnavailableReason::Repository,
+        }
+    ));
+
+    let closed = IpcError::from(shared_errors::Error::RemotePeerClosed);
+    let hotspots = ngg::repository_insights_commands::unavailable_hotspots_read(Err(closed))
+        .expect("closed remote hotspots");
     assert!(matches!(hotspots, FileHotspots::Unavailable { .. }));
 
     let denied = IpcError::from(shared_errors::Error::RepositoryNotInSession { path: None });
@@ -92,6 +112,19 @@ fn remote_repository_loss_is_typed_unavailable() {
         report,
         shared_types::repository_insights::CouplingReport::Unavailable {
             reason: shared_types::repository_insights::CouplingUnavailableReason::Repository
+        }
+    ));
+}
+
+#[test]
+fn closed_remote_coupling_read_is_typed_unavailable() {
+    let selected = vec!["src/a.ts".to_owned()];
+    let closed = Err(IpcError::from(shared_errors::Error::RemotePeerClosed));
+    let report = validate_coupling_read(closed, &selected).expect("closed remote report");
+    assert!(matches!(
+        report,
+        shared_types::repository_insights::CouplingReport::Unavailable {
+            reason: shared_types::repository_insights::CouplingUnavailableReason::Repository,
         }
     ));
 }

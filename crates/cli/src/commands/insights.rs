@@ -57,7 +57,7 @@ impl From<GroupBy> for ActivityGrouping {
     }
 }
 
-#[derive(Debug, Subcommand, PartialEq, Eq)]
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
 pub enum InsightsCommand {
     #[command(about = "Show flaky checks, duration trends and slowest CI jobs")]
     Ci {
@@ -216,17 +216,17 @@ pub fn settle_activity(
     output: Result<Output, Failure>,
     closed: Result<(), Error>,
 ) -> Result<Output, Failure> {
-    Failure::settle(output, closed)
+    match Failure::settle(output, closed) {
+        Err(error) => activity_read_failure(error),
+        other => other,
+    }
 }
 
 pub fn activity_read_failure(failure: Failure) -> Result<Output, Failure> {
-    match failure.code() {
-        "repository_not_found"
-        | "repository_path_unavailable"
-        | "transport_repository_not_found" => {
-            unavailable_activity(ActivityUnavailableReason::Repository)
-        }
-        _ => Err(failure),
+    if repository_gone(&failure) {
+        unavailable_activity(ActivityUnavailableReason::Repository)
+    } else {
+        Err(failure)
     }
 }
 
@@ -287,10 +287,25 @@ async fn local_prs(global: &GlobalArgs) -> Result<RepositoryPrInsightsState, Fai
 
 pub async fn prs(global: &GlobalArgs) -> Result<Output, Failure> {
     let state = if global.remote.is_some() {
-        return Err(Error::RepositoryEndpointUnsupported {
-            scheme: shared_types::endpoint::REMOTE_SCHEME,
+        if global.grant.is_none() {
+            return Err(Error::RepositoryNotInSession { path: None }.into());
         }
-        .into());
+        match Target::open(global).await {
+            Ok(target) => {
+                let state = RepositoryPrInsightsState::Unavailable {
+                    reason: PrInsightsUnavailableReason::RemoteSession,
+                };
+                match target.close().await {
+                    Ok(()) => state,
+                    Err(error) if remote_session_lost(&Failure::from(&error)) => state,
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            Err(error) if remote_session_lost(&error) => RepositoryPrInsightsState::Unavailable {
+                reason: PrInsightsUnavailableReason::RemoteSession,
+            },
+            Err(error) => return Err(error),
+        }
     } else {
         local_prs(global).await?
     };
@@ -321,17 +336,17 @@ pub async fn run(number: Option<u64>, global: &GlobalArgs) -> Result<Output, Fai
         Ok(report) => output(&report),
         Err(error) => ci_collect_failure(error),
     };
-    Failure::settle(output, target.close().await)
+    match Failure::settle(output, target.close().await) {
+        Err(error) => ci_collect_failure(error),
+        other => other,
+    }
 }
 
 fn ci_collect_failure(error: Failure) -> Result<Output, Failure> {
-    match error.code() {
-        "repository_not_found"
-        | "repository_path_unavailable"
-        | "transport_repository_not_found" => {
-            output(&unavailable_ci(CiInsightsUnavailableReason::RepositoryUnavailable))
-        }
-        _ => Err(error),
+    if repository_gone(&error) {
+        output(&unavailable_ci(CiInsightsUnavailableReason::RepositoryUnavailable))
+    } else {
+        Err(error)
     }
 }
 
@@ -477,7 +492,11 @@ fn repository_gone(error: &Failure) -> bool {
     matches!(
         error.code(),
         "repository_not_found" | "repository_path_unavailable" | "transport_repository_not_found"
-    )
+    ) || remote_session_lost(error)
+}
+
+fn remote_session_lost(error: &Failure) -> bool {
+    matches!(error.code(), "remote_transport" | "remote_peer_closed" | "remote_connect")
 }
 
 pub fn present(hotspots: FileHotspots) -> Result<Output, Failure> {
@@ -499,10 +518,14 @@ pub fn present(hotspots: FileHotspots) -> Result<Output, Failure> {
 }
 
 pub fn settle(
+    command: &InsightsCommand,
     outcome: Result<Output, Failure>,
     released: Result<(), Error>,
 ) -> Result<Output, Failure> {
-    Failure::settle(outcome, released)
+    match Failure::settle(outcome, released) {
+        Err(error) => unavailable_for(command, error),
+        other => other,
+    }
 }
 
 pub async fn run_history(command: InsightsCommand, target: &Target) -> Result<Output, Failure> {

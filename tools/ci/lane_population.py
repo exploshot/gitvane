@@ -48,7 +48,7 @@ ADDITIONAL_TESTS = (
     ('daemon-binding', 'binding_unit', 58),
     ('gitvane-daemon', 'daemon_unit', 31),
     ('gitvane-daemon', 'owned_process', 19),
-    ('gitvane-core', 'review_analysis', 13),
+    ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
 TOOLS_CI_TEST_COUNT = 316
@@ -77,7 +77,7 @@ EXPECTED_NAME_DIGESTS = {
     'agents': 'bc6f719e3414b132f5b9d9c8702ac517dc6cdaa67a6d0113f7081901c2782830',
     'ngg': '6c56d03ca9924d8fc5be4844d1c700e9c5e42dda07cd80ac505994968bf41443',
     'gitvane-core': '58f35c144b2f16db5c42158042cc42f4c474674db17327a4688e95a42ed6e5e1',
-    'gitvane-core/review_analysis': '35b2b5d29bceb1d13e0e0d26c8a8f99040a9305e02ef4faa421c3f9cd7b58383',
+    'gitvane-core/review_analysis': '9a9f53c062aa55690e903be28388164a4ecbf8ad82cf1f4cc025d7ea3fc43e32',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
     'gitvane-core/stack_import_binding': '74fbd6048733c71e398f8e9adc448a3b880f6ed85f6a8c93509f71603ef963f7',
     'agents/process': '095103a7346b2d521c5090df5747a7d0e2e0a8adbc686ec058ba620bf8d9963b',

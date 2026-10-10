@@ -5,9 +5,9 @@ use gitvane_core::ci_insights::{CiInsightReadFailure, head_attempts};
 use gitvane_core::provider_adapter::Adapter;
 use gitvane_core::provider_service::{Connection, ProviderService};
 use gitvane_core::review_analysis::{
-    ReviewFileRepository, get_review_analysis_manifest, get_review_analysis_page,
-    get_review_precompute_progress, project_review_file, rank_pull_request_inbox,
-    resolve_review_file_repository, resolve_review_pull_request_id,
+    ReviewFileRepository, ensure_stored_review_link_available, get_review_analysis_manifest,
+    get_review_analysis_page, get_review_precompute_progress, project_review_file,
+    rank_pull_request_inbox, resolve_review_file_repository, resolve_review_pull_request_id,
 };
 use gitvane_core::review_hotspots::{ReviewHotspotWindow, analyze_with_repository_hotspots};
 use providers::contract::{
@@ -801,6 +801,74 @@ fn unavailable_review_file_projection_does_not_open_missing_checkout() {
     let diff = project_review_file(MISSING_CHECKOUT, &scope, &file, &|| Ok(()))
         .expect("unavailable diff projection");
     assert!(diff.is_none());
+}
+
+async fn linked_repository_fixture()
+-> (tempfile::TempDir, Arc<store::SqlStore>, store::RecordId, std::path::PathBuf) {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let store = Arc::new(
+        store::open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("sql store"),
+    );
+    let account_id = store::RecordId::generate().expect("account id");
+    let repository_id = store::RecordId::generate().expect("repository id");
+    let account = store::ProviderAccountRecord {
+        id: account_id.clone(),
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse(HOST).expect("host"),
+        origin: InstanceOrigin::parse(WEB_ORIGIN).expect("origin").canonical(),
+        remote_account_id: REMOTE_ACCOUNT_ID.to_owned(),
+        credential_reference: store::CredentialReference::parse(CREDENTIAL_REFERENCE)
+            .expect("credential reference"),
+        login: Some("fixture".to_owned()),
+    };
+    store.upsert_provider_account(account).await.expect("account stored");
+    let repository = store::ProviderRepositoryRecord {
+        id: repository_id.clone(),
+        provider_account_id: account_id,
+        remote_repository_id: REMOTE_ID.to_owned(),
+        display_name: FULL_PATH.to_owned(),
+        full_path: FULL_PATH.to_owned(),
+    };
+    store.upsert_provider_repository(repository.clone()).await.expect("repository stored");
+    let checkout = directory.path().join("checkout");
+    git2::Repository::init(&checkout).expect("local repository");
+    let git_dir = git_engine::repository_identity(checkout.to_str().expect("checkout path"))
+        .expect("repository identity");
+    let local = store::RepositoryRecord {
+        id: store::RecordId::generate().expect("local repository id"),
+        canonical_git_dir: store::LocalDirectoryPath::parse(
+            git_dir.to_str().expect("git directory"),
+        )
+        .expect("local path"),
+        display_name: "checkout".to_owned(),
+        last_opened_at: 1,
+        pinned_rank: None,
+    };
+    store.upsert_repository(local.clone()).await.expect("local repository stored");
+    store.persist_repository_provider_link(local, repository, 1).await.expect("repository linked");
+    (directory, store, repository_id, git_dir)
+}
+
+#[tokio::test]
+async fn required_review_link_reports_missing_session_grant() {
+    let (_directory, store, repository_id, git_dir) = linked_repository_fixture().await;
+    let scope = RepositoryScope::default();
+    let error = ensure_stored_review_link_available(&repository_id, &store, &scope)
+        .await
+        .expect_err("ungranted linked repository is unavailable");
+    assert!(matches!(error, Error::RepositoryNotInSession { path: Some(path) } if path == git_dir));
+}
+
+#[tokio::test]
+async fn required_review_link_reports_removed_checkout() {
+    let (directory, store, repository_id, git_dir) = linked_repository_fixture().await;
+    std::fs::remove_dir_all(directory.path().join("checkout")).expect("checkout removed");
+    let scope = RepositoryScope::default();
+    let error = ensure_stored_review_link_available(&repository_id, &store, &scope)
+        .await
+        .expect_err("removed linked repository is unavailable");
+    assert!(matches!(error, Error::RepositoryPathUnavailable { path } if path == git_dir));
 }
 
 #[tokio::test]

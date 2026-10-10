@@ -508,7 +508,9 @@ pub enum Error {
     #[error("repository endpoint scheme '{scheme}' is not supported")]
     RepositoryEndpointUnsupported { scheme: &'static str },
 
-    #[error("repository is not open in this session; reopen it to grant access")]
+    #[error(
+        "Repository access is unavailable in this session. Reopen the repository to grant access."
+    )]
     RepositoryNotInSession { path: Option<PathBuf> },
 
     #[error("provider repository {repository} is not admitted by the selected grant")]

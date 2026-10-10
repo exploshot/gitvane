@@ -149,6 +149,31 @@ pub async fn admitted_linked_review_repository(
     Ok(admitted_linked_repository(repository_scope, &common)?.map(|admission| (link, admission)))
 }
 
+pub async fn ensure_stored_review_link_available(
+    repository_id: &store::RecordId,
+    store: &store::SqlStore,
+    repository_scope: &RepositoryScope,
+) -> Result<(), Error> {
+    let Some(link) =
+        store.find_repository_provider_link_by_provider_repository(repository_id.clone()).await?
+    else {
+        return Ok(());
+    };
+    let local = store
+        .find_repository(link.local_repository_id)
+        .await?
+        .ok_or(Error::RepositoryNotInSession { path: None })?;
+    let common = PathBuf::from(local.canonical_git_dir.as_str());
+    std::fs::metadata(&common)
+        .map_err(|_| Error::RepositoryPathUnavailable { path: common.clone() })?;
+    let path = repository_scope.admitted_worktree_for_common_directory(&common)?;
+    let admission = repository_scope.admit(&path)?;
+    if admission.common() != common.as_path() {
+        return Err(Error::RepositoryNotInSession { path: Some(common) });
+    }
+    Ok(())
+}
+
 pub async fn resolve_review_file_repository(
     scope: &ReviewAnalysisScope,
     repository: &store::ProviderRepositoryRecord,

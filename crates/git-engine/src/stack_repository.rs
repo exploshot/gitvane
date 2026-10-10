@@ -726,12 +726,17 @@ impl StackRepository {
         branch_name: &str,
         tip: Oid,
     ) -> Result<(Vec<Oid>, BTreeSet<Oid>), Error> {
-        let reflog = self
-            .repository
-            .reflog(&format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}"))
-            .map_err(|err| git_err(OPERATION, err))?;
         let mut positions: Vec<Oid> = vec![tip];
         let mut committed_positions: BTreeSet<Oid> = BTreeSet::new();
+        let reflog =
+            match self.repository.reflog(&format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}")) {
+                Ok(reflog) => Some(reflog),
+                Err(error) if error.code() == ErrorCode::NotFound => None,
+                Err(error) => return Err(git_err(OPERATION, error)),
+            };
+        let Some(reflog) = reflog else {
+            return Ok((positions, committed_positions));
+        };
         for entry in reflog.iter() {
             positions.push(entry.id_new());
             if !entry.id_old().is_zero() {

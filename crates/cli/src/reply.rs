@@ -29,6 +29,7 @@ const TRUNCATED_GIT_STDERR_MARKER: &str = "[git stderr truncated: bytes omitted]
 pub(crate) const INCOMPLETE_CODE: &str = "incomplete_outcome";
 const INCOMPLETE_MESSAGE: &str = "command did not complete";
 const LIVE_CLEANUP_FAILED: &str = "live controller cleanup failed";
+const REVISION_FILE_NOT_FOUND_CODE: &str = "revision_file_not_found";
 
 pub fn settle_live<T>(
     outcome: Result<T, Failure>,
@@ -172,6 +173,9 @@ impl Failure {
 
     pub fn exit_code(&self) -> u8 {
         match self {
+            Self::Local(Error::RevisionFileNotFound { .. }) => EXIT_REFUSED,
+            Self::Remote { code: REVISION_FILE_NOT_FOUND_CODE, .. } => EXIT_REFUSED,
+            Self::Host { code, .. } if code == REVISION_FILE_NOT_FOUND_CODE => EXIT_REFUSED,
             Self::Local(Error::StagePathspecUnmatched { .. }) => EXIT_GIT_PATHSPEC_UNMATCHED,
             Self::LocalWithWarning { error, .. }
                 if matches!(error.as_ref(), Error::StagePathspecUnmatched { .. }) =>

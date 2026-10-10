@@ -121,6 +121,7 @@ async fn run() -> Result<ExitCode, Error> {
             cursor: None,
             follow: None,
             path: None,
+            paths: [],
             pickaxe_string: None,
             pickaxe_regex: None,
             ..

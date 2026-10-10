@@ -99,6 +99,13 @@ tooling reads, and conflict reads. Starting `gv mcp` with
 Tool grant approval, approval scope changes, and server activation changes are
 CLI only.
 
+`gv log [OPTIONS] [REF]... -- <PATH>...` limits history to commits that changed
+the selected paths, following the GUI file-history behavior across renames.
+Path-filtered logs support `--oneline`, `--limit`, `--cursor`, refs, and `--json`.
+The JSON data includes the request paths and refs, matching commits, and an
+optional next cursor. `gv show <REV>:<PATH>` prints a text file from a revision;
+binary files are refused and absent paths return a typed not-found error.
+
 Orchestrator validation on the sanctioned remote gate:
 
 ```sh

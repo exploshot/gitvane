@@ -279,6 +279,7 @@ define_error_codes! {
     Error::HistoryIndexRetry { .. } => "history_index_retry", Busy,
     Error::ProviderResponseField { .. } => "provider_response_field", Transport,
     Error::RevisionNotFound { .. } => "revision_not_found", NotFound,
+    Error::RevisionFileNotFound { .. } => "revision_file_not_found", NotFound,
     Error::RevisionInvalid { .. } => "revision_invalid", InvalidInput,
     Error::RevisionAmbiguous { .. } => "revision_ambiguous", InvalidInput,
     Error::RevisionNotCommit { .. } => "revision_not_commit", InvalidInput,

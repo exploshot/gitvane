@@ -241,6 +241,10 @@ pub enum ReadOperation {
         path: String,
         revision: Option<String>,
     },
+    FileAtRevision {
+        path: String,
+        revision: String,
+    },
     FileBlame {
         path: String,
         revision: Option<String>,
@@ -334,6 +338,7 @@ pub enum ReadResult {
     DiffContext(Vec<DiffLine>),
     WorkingFile(WorkingFileRead),
     FileHistory(Vec<FileHistoryEntry>),
+    FileAtRevision(Vec<u8>),
     FileBlame(FileBlame),
     GraphPage(GraphPage),
     LogPage { page: GraphPage, text: Option<String> },
@@ -412,6 +417,7 @@ impl ReadOperation {
             Self::DiffContext { .. } => "get_diff_context",
             Self::WorkingFile { .. } => "read_working_file",
             Self::FileHistory { .. } => "get_file_history",
+            Self::FileAtRevision { .. } => "get_file_at_revision",
             Self::FileBlame { .. } => "get_file_blame",
             Self::GraphPage { .. } => "get_commit_graph_page",
             Self::LogPage { .. } => "get_log_page",
@@ -488,7 +494,9 @@ impl ReadOperation {
             Self::DiffPath { .. } => GitOperationKind::HeavyRead,
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
             Self::WorkingFile { .. } => GitOperationKind::Read,
-            Self::FileHistory { .. } | Self::FileBlame { .. } => GitOperationKind::HeavyRead,
+            Self::FileHistory { .. } | Self::FileAtRevision { .. } | Self::FileBlame { .. } => {
+                GitOperationKind::HeavyRead
+            }
             Self::GraphPage { .. } => GitOperationKind::HeavyRead,
             Self::LogPage { .. } => GitOperationKind::HeavyRead,
             Self::Changelog { .. } => GitOperationKind::HeavyRead,
@@ -557,6 +565,7 @@ impl ReadResult {
         into_diff_context => DiffContext: Vec<DiffLine>,
         into_working_file => WorkingFile: WorkingFileRead,
         into_file_history => FileHistory: Vec<FileHistoryEntry>,
+        into_file_at_revision => FileAtRevision: Vec<u8>,
         into_file_blame => FileBlame: FileBlame,
         into_graph_page => GraphPage: GraphPage,
         into_changelog => Changelog: crate::changelog::ChangelogReport,
@@ -659,6 +668,7 @@ impl ReadResult {
                 | (Self::DiffContext(_), ReadOperation::DiffContext { .. })
                 | (Self::WorkingFile(_), ReadOperation::WorkingFile { .. })
                 | (Self::FileHistory(_), ReadOperation::FileHistory { .. })
+                | (Self::FileAtRevision(_), ReadOperation::FileAtRevision { .. })
                 | (Self::FileBlame(_), ReadOperation::FileBlame { .. })
                 | (Self::GraphPage(_), ReadOperation::GraphPage { .. })
                 | (Self::LogPage { .. }, ReadOperation::LogPage { .. })
@@ -1285,6 +1295,9 @@ fn dispatch_read(
                 history_admission.as_ref(),
                 checkpoint,
             )?))
+        }
+        ReadOperation::FileAtRevision { path: file, revision } => {
+            Ok(ReadResult::FileAtRevision(git_engine::file_at_revision(path, &revision, &file)?))
         }
         ReadOperation::FileBlame { path: file, revision } => Ok(ReadResult::FileBlame(
             crate::file_inspection::blame(path, &file, revision.as_deref(), checkpoint)?,

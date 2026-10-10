@@ -80,6 +80,7 @@ const LOG_UNTIL_HELP: &str = "Select commits older than this Git date";
 const LOG_ONELINE_HELP: &str = "Show abbreviated commit ids and subjects";
 const LOG_FOLLOW_HELP: &str = "Show commits affecting a file across renames";
 const LOG_PATH_HELP: &str = "Follow a file, or filter -S and -G search to this path";
+const LOG_PATHS_HELP: &str = "Show commits that changed these paths";
 const LOG_PICKAXE_STRING_HELP: &str = "Select commits that change the number of STRING occurrences";
 const LOG_PICKAXE_REGEX_HELP: &str = "Select commits with added or removed lines matching REGEX";
 const BLAME_ABOUT: &str = "Show the commit responsible for each file line";
@@ -273,6 +274,8 @@ pub enum Command {
         follow: Option<String>,
         #[arg(value_name = "REF", help = LOG_REF_HELP)]
         refs: Vec<String>,
+        #[arg(value_name = "PATH", help = LOG_PATHS_HELP, last = true, num_args = 1.., value_parser = crate::parse_text)]
+        paths: Vec<String>,
     },
     #[command(about = CHANGELOG_ABOUT)]
     Changelog {
@@ -492,6 +495,7 @@ pub async fn stream_log(
         pickaxe_string: None,
         pickaxe_regex: None,
         path: None,
+        paths: [],
     } = command
     else {
         return Err(shared_errors::Error::Validation {
@@ -531,6 +535,7 @@ pub async fn stream_log_json(
         pickaxe_string: None,
         pickaxe_regex: None,
         path: None,
+        paths: [],
     } = command
     else {
         return Err(shared_errors::Error::Validation {
@@ -815,6 +820,7 @@ async fn dispatch(
             pickaxe_string,
             pickaxe_regex,
             path,
+            paths,
         } => {
             if let Some(pattern) = pickaxe_string.or(pickaxe_regex.clone()) {
                 if limit.is_some()
@@ -825,6 +831,7 @@ async fn dispatch(
                     || until.is_some()
                     || follow.is_some()
                     || !refs.is_empty()
+                    || !paths.is_empty()
                 {
                     return Err(shared_errors::Error::Validation {
                         reason: "pickaxe search cannot be combined with log filters or pagination"
@@ -853,6 +860,7 @@ async fn dispatch(
                     || until.is_some()
                     || oneline
                     || !refs.is_empty()
+                    || !paths.is_empty()
                 {
                     return Err(shared_errors::Error::Validation {
                         reason: LOG_FOLLOW_OPTIONS_ERROR.to_owned(),
@@ -869,6 +877,7 @@ async fn dispatch(
                 git_engine::LogFilter { author, since, until },
                 oneline,
                 refs,
+                paths,
             )
             .await
         }

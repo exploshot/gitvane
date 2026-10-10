@@ -186,6 +186,12 @@ impl ReadOperation {
                             && !value.chars().any(char::is_control)
                     })
             }
+            Self::FileAtRevision { path, revision } => {
+                file_path(path)
+                    && !revision.is_empty()
+                    && revision.len() <= REVISION_BYTES
+                    && !revision.chars().any(char::is_control)
+            }
             Self::FileBlame { path, revision } => {
                 file_path(path)
                     && revision.as_ref().is_none_or(|value| {
@@ -618,6 +624,7 @@ impl ReadResult {
                 | Self::DiffContext(_)
                 | Self::WorkingFile(_)
                 | Self::FileHistory(_)
+                | Self::FileAtRevision(_)
                 | Self::FileBlame(_)
                 | Self::Stashes(_)
                 | Self::StashShowConfig(_)

@@ -8596,12 +8596,13 @@ fn continued_modify_delete_resolution_records_the_removed_upstream_entity() {
     const SOURCE_PATH: &str = "module.rs";
     const BASE: &str = "fn value() { old(); }\n";
     const UPSTREAM: &str = "fn value() { upstream(); }\n";
-    let scenario = source_conflict_scenario_with_branch(
+    let scenario = source_conflict_scenario_with_policy(
         "restack-dropped-modify-delete",
         SOURCE_PATH,
         BASE,
         UPSTREAM,
         None,
+        git_engine::StructuralPolicy::Enabled,
     );
     let mut journal = RecordingJournal::default();
     let operation = apply_conflicted(&scenario, &mut journal);
@@ -8642,7 +8643,14 @@ fn continued_json_and_vue_deletions_record_upstream_entities() {
     ];
     assert_eq!(CASES.len(), 2);
     for (path, base, upstream, dropped_text) in CASES {
-        let scenario = source_conflict_scenario_with_branch(path, path, base, upstream, None);
+        let scenario = source_conflict_scenario_with_policy(
+            path,
+            path,
+            base,
+            upstream,
+            None,
+            git_engine::StructuralPolicy::Enabled,
+        );
         let mut journal = RecordingJournal::default();
         let operation = apply_conflicted(&scenario, &mut journal);
         let pauses = paused(&operation);
@@ -8670,12 +8678,13 @@ fn continued_pause_records_an_incomplete_inspection_when_file_budget_is_exceeded
     const SOURCE_PATH: &str = "module.rs";
     const BASE: &str = "fn value() { old(); }\n";
     const UPSTREAM: &str = "fn value() { upstream(); }\n";
-    let mut scenario = source_conflict_scenario_with_branch(
+    let mut scenario = source_conflict_scenario_with_policy(
         "restack-drop-inspection-budget",
         SOURCE_PATH,
         BASE,
         UPSTREAM,
         None,
+        git_engine::StructuralPolicy::Enabled,
     );
     let trunk = {
         let repo = scenario.repo();

@@ -185,6 +185,7 @@ fn simple_case(fixture: BareRemoteFixture, history: History) -> Case {
             validated,
             originals: vec![(BRANCH_A.to_string(), branch)],
             trunk,
+            structural_policy: git_engine::StructuralPolicy::Enabled,
         },
         primitive: [base_tree, ours, theirs],
         expected,
@@ -326,7 +327,7 @@ fn measure_project_histories() {
             let mut journal = RecordingJournal::default();
             let start = Instant::now();
             let operation = apply_restack(
-                context(scenario.repo_path(), &root),
+                scenario.context(&root),
                 &scenario.operation_id(),
                 &scenario.validated,
                 &preview,

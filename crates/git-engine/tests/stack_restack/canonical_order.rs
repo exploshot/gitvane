@@ -29,7 +29,7 @@ fn reconciliation_exposes_restack_step_order_for_siblings_recorded_c_before_b() 
     let root = scenario.pause_root();
     let mut journal = RecordingJournal::default();
     let operation = apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,

@@ -84,7 +84,7 @@ fn apply_requires_refresh_when_parent_moves_after_an_unchanged_preview() {
     let mut journal = RecordingJournal::default();
     let root = scenario.pause_root();
     let error = apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,

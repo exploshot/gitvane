@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -77,11 +77,19 @@ struct ScopedStubFlowRunner {
     identity: String,
     revoke_during_plan: bool,
     remove_during_plan: bool,
+    remove_after_authorization: AtomicBool,
 }
 
 impl FlowNodeRunner for ScopedStubFlowRunner {
     fn admit_repository(&self, repository_path: &str) -> shared_errors::Result<()> {
-        let admission = self.scope.admit(std::path::Path::new(repository_path))?;
+        let path = std::path::Path::new(repository_path);
+        let admission = if self.remove_after_authorization.swap(false, Ordering::SeqCst) {
+            self.scope.admit_with_authorization_checkpoint(path, || {
+                std::fs::remove_dir_all(path).expect("remove repository after authorization");
+            })?
+        } else {
+            self.scope.admit(path)?
+        };
         self.scope.with_valid_admission(&admission, || admission.with_binding(|| Ok(())))
     }
 
@@ -139,6 +147,7 @@ fn scoped_flow_fixture(
         identity: identity.as_str().to_owned(),
         revoke_during_plan,
         remove_during_plan,
+        remove_after_authorization: AtomicBool::new(false),
     });
     let mut package = package();
     package.repository_path = repository.to_str().expect("repository path").to_owned();
@@ -149,6 +158,20 @@ fn scoped_flow_fixture(
 async fn vanished_repository_before_flow_start_persists_unavailable() {
     let (_directory, store, runner, package) = scoped_flow_fixture(false, false);
     std::fs::remove_dir_all(&package.repository_path).expect("remove repository");
+    let service = FlowService::new(Arc::clone(&store), runner);
+    let unavailable =
+        service.start(built_in_definition().id, 1, package).await.expect("unavailable execution");
+    assert_eq!(unavailable.state, FlowExecutionState::Unavailable);
+    assert_eq!(
+        store.get_flow_execution(unavailable.id.clone()).await.expect("persisted execution"),
+        unavailable
+    );
+}
+
+#[tokio::test]
+async fn vanished_repository_after_authorization_during_flow_start_persists_unavailable() {
+    let (_directory, store, runner, package) = scoped_flow_fixture(false, false);
+    runner.remove_after_authorization.store(true, Ordering::SeqCst);
     let service = FlowService::new(Arc::clone(&store), runner);
     let unavailable =
         service.start(built_in_definition().id, 1, package).await.expect("unavailable execution");

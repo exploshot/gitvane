@@ -52,11 +52,19 @@ pub fn classify_registered_repository_metadata_error(
     if !registered {
         return refuse_repository(path);
     }
+    classify_authorized_repository_path_error(path, error, REPOSITORY_SCOPE_METADATA_OPERATION)
+}
+
+fn classify_authorized_repository_path_error(
+    path: &Path,
+    error: std::io::Error,
+    operation: &'static str,
+) -> shared_errors::Error {
     if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) {
         return shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() };
     }
     shared_errors::Error::Repo {
-        operation: REPOSITORY_SCOPE_METADATA_OPERATION,
+        operation,
         path: Some(path.to_path_buf()),
         detail: error.to_string(),
     }
@@ -1012,6 +1020,23 @@ impl RepositoryScope {
     }
 
     pub fn admit(&self, path: &Path) -> shared_errors::Result<RepositoryAdmission> {
+        self.admit_after_authorization(path, || {})
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn admit_with_authorization_checkpoint(
+        &self,
+        path: &Path,
+        checkpoint: impl FnOnce(),
+    ) -> shared_errors::Result<RepositoryAdmission> {
+        self.admit_after_authorization(path, checkpoint)
+    }
+
+    fn admit_after_authorization(
+        &self,
+        path: &Path,
+        checkpoint: impl FnOnce(),
+    ) -> shared_errors::Result<RepositoryAdmission> {
         let grant = match self.authorize_repository(path) {
             Ok(grant) => grant,
             Err(shared_errors::Error::RepositoryNotInSession { .. }) => {
@@ -1020,10 +1045,9 @@ impl RepositoryScope {
             }
             Err(error) => return Err(error),
         };
-        let canonical = path.canonicalize().map_err(|error| shared_errors::Error::Repo {
-            operation: REPOSITORY_IDENTITY_OPERATION,
-            path: Some(path.to_path_buf()),
-            detail: error.to_string(),
+        checkpoint();
+        let canonical = path.canonicalize().map_err(|error| {
+            classify_authorized_repository_path_error(path, error, REPOSITORY_IDENTITY_OPERATION)
         })?;
         let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
@@ -1094,6 +1118,23 @@ impl RepositoryScope {
         &self,
         admission: &RepositoryAdmission,
     ) -> shared_errors::Result<()> {
+        self.validate_repository_admission_after_authorization(admission, || {})
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn validate_repository_admission_with_authorization_checkpoint(
+        &self,
+        admission: &RepositoryAdmission,
+        checkpoint: impl FnOnce(),
+    ) -> shared_errors::Result<()> {
+        self.validate_repository_admission_after_authorization(admission, checkpoint)
+    }
+
+    fn validate_repository_admission_after_authorization(
+        &self,
+        admission: &RepositoryAdmission,
+        checkpoint: impl FnOnce(),
+    ) -> shared_errors::Result<()> {
         if !std::sync::Arc::ptr_eq(&self.authority, &admission.authority) {
             return Err(refuse_repository(&admission.local));
         }
@@ -1101,15 +1142,17 @@ impl RepositoryScope {
         if current_grant != admission.grant {
             return Err(refuse_repository(&admission.local));
         }
+        checkpoint();
         let text = admission.canonical.to_str().ok_or_else(|| {
             shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
         })?;
-        let current =
-            admission.local.canonicalize().map_err(|error| shared_errors::Error::Repo {
-                operation: REPOSITORY_IDENTITY_OPERATION,
-                path: Some(admission.local.clone()),
-                detail: error.to_string(),
-            })?;
+        let current = admission.local.canonicalize().map_err(|error| {
+            classify_authorized_repository_path_error(
+                &admission.local,
+                error,
+                REPOSITORY_IDENTITY_OPERATION,
+            )
+        })?;
         let metadata = git_engine::repository_metadata(text)?;
         let directory_identity = RepositoryIdentity::from_directory(&admission.canonical)
             .map_err(|_| refuse_repository(&admission.local))?;

@@ -79,6 +79,39 @@ fn admission_marks_missing_git_directory_unavailable() {
     ));
 }
 
+#[test]
+fn admission_marks_repository_lost_after_authorization_unavailable() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let checkout = root.path().join("checkout");
+    git2::Repository::init(&checkout).expect("checkout");
+    let scope = RepositoryScope::default();
+    enroll(&scope, &checkout);
+
+    assert!(matches!(
+        scope.admit_with_authorization_checkpoint(&checkout, || {
+            std::fs::remove_dir_all(&checkout).expect("remove authorized repository");
+        }),
+        Err(Error::RepositoryPathUnavailable { path }) if path == checkout
+    ));
+}
+
+#[test]
+fn validation_marks_repository_lost_after_authorization_unavailable() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let checkout = root.path().join("checkout");
+    git2::Repository::init(&checkout).expect("checkout");
+    let scope = RepositoryScope::default();
+    enroll(&scope, &checkout);
+    let admission = scope.admit(&checkout).expect("admission");
+
+    assert!(matches!(
+        scope.validate_repository_admission_with_authorization_checkpoint(&admission, || {
+            std::fs::remove_dir_all(&checkout).expect("remove authorized repository");
+        }),
+        Err(Error::RepositoryPathUnavailable { path }) if path == checkout
+    ));
+}
+
 #[cfg(unix)]
 #[test]
 fn re_admission_refuses_replaced_git_directory_with_same_worktree_identity() {

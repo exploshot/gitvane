@@ -308,9 +308,9 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
       </GcButton>
       <p v-if="!agentCapable && !agentLoading && agentUnavailable === null" role="status">{{ agentCopy.capabilityUnavailable }}</p>
       <p v-if="agentUnavailable" role="status" data-ui="local-review.agent-unavailable">{{ agentCopy.unavailable[agentUnavailable] }}</p>
-      <p>{{ agentCopy.checkNotice }}</p>
-      <p v-if="!agentLoading && agentReports.length === 0">{{ agentCopy.noReports }}</p>
-      <article v-for="report in agentReports" :key="report.runId" class="local-review-thread" data-ui="local-review.agent-report">
+      <p v-if="agentUnavailable !== 'repositoryUnavailable'">{{ agentCopy.checkNotice }}</p>
+      <p v-if="agentUnavailable !== 'repositoryUnavailable' && !agentLoading && agentReports.length === 0">{{ agentCopy.noReports }}</p>
+      <article v-for="report in agentUnavailable === 'repositoryUnavailable' ? [] : agentReports" :key="report.runId" class="local-review-thread" data-ui="local-review.agent-report">
         <strong>{{ agentCopy.apiAudit }}</strong>
         <p>{{ report.apiAudit }}</p>
         <strong>{{ agentCopy.dependencyAudit }}</strong>

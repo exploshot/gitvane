@@ -706,6 +706,18 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.emitted('analyze')).toBeUndefined()
   })
 
+  it('hides retained review cards while repository linking is required and restores them after recovery', async () => {
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: analysis(), density: '1x',
+      error: null, recovery: null } })
+    expect(wrapper.find('.review-rail-stacks').exists()).toBe(true)
+    await wrapper.setProps({ error: 'Local clone required', recovery: 'linkLocalRepository' })
+    expect(wrapper.find('.review-rail-stacks').exists()).toBe(false)
+    expect(wrapper.find('.review-canvas-stage').exists()).toBe(false)
+    expect(wrapper.get('.review-constellation-empty').text()).toContain('Local clone required')
+    await wrapper.setProps({ error: null, recovery: null })
+    expect(wrapper.find('.review-rail-stacks').exists()).toBe(true)
+  })
+
   it('offers sync-and-retry instead of retry once the store flags the plan as recoverable', async () => {
     const wrapper = mount(GcReviewConstellation, {
       props: { analysis: null, density: '1x', canRecover: true },

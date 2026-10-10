@@ -65,18 +65,31 @@ describe('GcPreviewPanel', () => {
     expect(wrapper.emitted('resize')?.[0]).toEqual([PREVIEW_PANEL_DEFAULT_WIDTH_PX + PREVIEW_RESIZE_STEP_PX])
   })
 
-  it('hides a prior live preview when its repository becomes unavailable while keeping Stop', () => {
+  it('hides stale preview controls, route guidance and error during repository loss, then recovers', async () => {
     runningSession()
-    const record = preview.records.review as { unavailable: string | null }
-    record.unavailable = 'repository'
+    const record = reactive(preview.records.review as { unavailable: string | null; error: string | null })
+    preview.records.review = record
     const wrapper = mount(GcPreviewPanel, { props })
+    await wrapper.vm.openRoute('/missing')
+    expect(wrapper.get('[data-ui="preview.route-unavailable"]').text()).toBe(PREVIEW_COPY.routeUnavailable)
+    record.error = 'Earlier failure'
+    record.unavailable = 'repository'
+    await flushPromises()
 
-    expect(wrapper.get('[data-ui="preview.surface"]').text()).toContain(PREVIEW_COPY.unavailableReason('repository'))
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe(PREVIEW_COPY.unavailableReason('repository'))
     expect(wrapper.find('.preview-meta').exists()).toBe(false)
-    expect((wrapper.get('input[readonly]').element as HTMLInputElement).value).toBe(PREVIEW_COPY.browserUnavailable)
-    expect(wrapper.get('.preview-logs pre').text()).toBe('')
-    expect(browser.openPreviewWebview).not.toHaveBeenCalled()
+    expect(wrapper.find('.preview-browser-controls').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="preview.route-unavailable"]').exists()).toBe(false)
+    expect(wrapper.find('.preview-logs').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Earlier failure')
     expect(wrapper.findAll('button').some(button => button.text() === PREVIEW_COPY.stop)).toBe(true)
+
+    record.unavailable = null
+    record.error = null
+    await flushPromises()
+    expect(wrapper.find('.preview-browser-controls').exists()).toBe(true)
+    expect(wrapper.find('.preview-logs').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="preview.route-unavailable"]').exists()).toBe(false)
   })
 
   it('offers stop retry for an unconfirmed guest even when its phase is stopped', async () => {

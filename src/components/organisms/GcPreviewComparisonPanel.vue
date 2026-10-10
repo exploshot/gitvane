@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
@@ -30,6 +30,8 @@ const identicalRevisions = computed(() => pair.value.baseRevision !== null
   && pair.value.baseRevision === pair.value.headRevision)
 const baseState = computed(() => store.records[baseId.value] ?? null)
 const headState = computed(() => store.records[headId.value] ?? null)
+const repositoryUnavailable = computed(() => baseState.value?.unavailable === 'repository'
+  || headState.value?.unavailable === 'repository')
 const basePane = ref<InstanceType<typeof GcPreviewPanel> | null>(null)
 const headPane = ref<InstanceType<typeof GcPreviewPanel> | null>(null)
 const view = ref<'sideBySide' | 'before' | 'after'>('sideBySide')
@@ -37,12 +39,20 @@ const viewport = ref<'desktop' | 'tablet' | 'mobile'>('desktop')
 const route = ref('/')
 const copiedFrom = ref<string | null>(null)
 const configurationError = ref<string | null>(null)
+let repositoryEpoch = 0
 const copying = ref(false)
 const beforeSessionPending = computed(() => baseState.value?.loading === true
   || (baseState.value?.sessionLookups ?? 0) > 0)
 const beforeSessionBlocked = computed(() => beforeSessionPending.value
   || baseState.value?.unavailable != null || baseState.value?.error != null)
 const confirmingOverwrite = ref(false)
+watch(repositoryUnavailable, unavailable => {
+  if (!unavailable) return
+  ++repositoryEpoch
+  copiedFrom.value = null
+  configurationError.value = null
+  confirmingOverwrite.value = false
+}, { flush: 'sync' })
 const closing = ref(false)
 const stopError = ref(false)
 const pendingStops = new Set<string>()
@@ -77,7 +87,7 @@ function canStart(side: 'base' | 'head'): boolean {
 }
 
 const configurationMatch = computed(() => {
-  if (baseState.value?.unavailable === 'repository' || headState.value?.unavailable === 'repository') return null
+  if (repositoryUnavailable.value) return null
   const before = baseState.value?.settings?.proposal
   const after = headState.value?.settings?.proposal
   if (before === undefined || after === undefined) return null
@@ -88,7 +98,7 @@ const copySettingsMatch = computed(() => configurationMatch.value === true
     === JSON.stringify(headState.value?.settings?.localAuthorization))
 const seedData = computed(() => [baseState.value?.settings?.proposal, headState.value?.settings?.proposal]
   .some(proposal => proposal?.requirements.some(requirement => requirement.seedData))
-  && baseState.value?.unavailable !== 'repository' && headState.value?.unavailable !== 'repository')
+  && !repositoryUnavailable.value)
 
 async function stopBoth(): Promise<boolean> {
   const sides = identicalRevisions.value
@@ -154,7 +164,9 @@ async function copyConfiguration(): Promise<void> {
   const identity = baseState.value?.identity
   const source = headState.value?.settings
   const requestedPair = pair.value
-  const currentCopy = () => !stale.value && !closing.value && pair.value === requestedPair
+  const requestedRepositoryEpoch = repositoryEpoch
+  const currentCopy = () => !stale.value && !closing.value && !repositoryUnavailable.value
+    && repositoryEpoch === requestedRepositoryEpoch && pair.value === requestedPair
   if (identity === undefined || identity === null || source === undefined || source === null
     || stale.value || copying.value || beforeSessionBlocked.value || headState.value?.unavailable === 'repository'
     || copySettingsMatch.value) return
@@ -229,34 +241,34 @@ defineExpose({
     </header>
     <div class="comparison-controls">
       <template v-if="!identicalRevisions">
-        <GcButton :aria-pressed="view === 'sideBySide'" data-ui="preview.show-both" @click="view = 'sideBySide'">{{ copy.sideBySide }}</GcButton>
-        <GcButton :aria-pressed="view === 'before'" data-ui="preview.show-before" @click="view = 'before'">{{ copy.beforeOnly }}</GcButton>
-        <GcButton :aria-pressed="view === 'after'" data-ui="preview.show-after" @click="view = 'after'">{{ copy.afterOnly }}</GcButton>
+        <GcButton v-if="!repositoryUnavailable" :aria-pressed="view === 'sideBySide'" data-ui="preview.show-both" @click="view = 'sideBySide'">{{ copy.sideBySide }}</GcButton>
+        <GcButton v-if="!repositoryUnavailable" :aria-pressed="view === 'before'" data-ui="preview.show-before" @click="view = 'before'">{{ copy.beforeOnly }}</GcButton>
+        <GcButton v-if="!repositoryUnavailable" :aria-pressed="view === 'after'" data-ui="preview.show-after" @click="view = 'after'">{{ copy.afterOnly }}</GcButton>
         <GcButton v-if="active(baseState)" @click="store.stop(baseId)">{{ copy.stopBefore }}</GcButton>
         <GcButton v-if="active(headState)" @click="store.stop(headId)">{{ copy.stopAfter }}</GcButton>
       </template>
       <GcButton v-if="stale" data-ui="preview.refresh-pair" @click="refreshPair">{{ copy.refreshPair }}</GcButton>
     </div>
-    <p v-if="stale" role="status" data-ui="preview.stale-pair">{{ copy.stalePair }}</p>
+    <p v-if="stale && !repositoryUnavailable" role="status" data-ui="preview.stale-pair">{{ copy.stalePair }}</p>
     <p v-if="stopError" role="status" data-ui="preview.stop-required">{{ copy.stopRequired }}</p>
     <GcButton v-if="stopError" data-ui="preview.retry-stop" @click="retryStop">{{ copy.retryStop }}</GcButton>
-    <p v-if="identicalRevisions" data-ui="preview.identical-revisions">{{ copy.sharedSession }}</p>
-    <p v-if="onDemand && !identicalRevisions" data-ui="preview.on-demand">{{ copy.onDemand }}</p>
-    <p v-if="!identicalRevisions && configurationMatch !== null" data-ui="preview.configuration-comparison">
+    <p v-if="!repositoryUnavailable && identicalRevisions" data-ui="preview.identical-revisions">{{ copy.sharedSession }}</p>
+    <p v-if="!repositoryUnavailable && onDemand && !identicalRevisions" data-ui="preview.on-demand">{{ copy.onDemand }}</p>
+    <p v-if="!repositoryUnavailable && !identicalRevisions && configurationMatch !== null" data-ui="preview.configuration-comparison">
       {{ !configurationMatch ? copy.configurationDifference
         : copySettingsMatch ? copy.configurationMatch : copy.configurationApprovalDifference }}
     </p>
-    <p v-if="!identicalRevisions && seedData" data-ui="preview.data-difference">{{ copy.dataDifference }}</p>
-    <p v-if="!identicalRevisions">{{ copy.independentState }}</p>
-    <div v-if="!identicalRevisions" class="comparison-route">
+    <p v-if="!repositoryUnavailable && !identicalRevisions && seedData" data-ui="preview.data-difference">{{ copy.dataDifference }}</p>
+    <p v-if="!repositoryUnavailable && !identicalRevisions">{{ copy.independentState }}</p>
+    <div v-if="!repositoryUnavailable && !identicalRevisions" class="comparison-route">
       <input v-model="route" :aria-label="copy.routeToSync" />
       <GcButton :disabled="stale || pair.baseRevision === null || view !== 'sideBySide' || baseState?.unavailable === 'repository' || headState?.unavailable === 'repository'" @click="syncRoute">{{ copy.syncRoute }}</GcButton>
     </div>
-    <p v-if="copiedFrom !== null && baseState?.unavailable !== 'repository' && headState?.unavailable !== 'repository'" data-ui="preview.configuration-source">{{ copy.configurationSource(copiedFrom) }}</p>
-    <p v-if="configurationError !== null" role="status">{{ configurationError }}</p>
+    <p v-if="!repositoryUnavailable && copiedFrom !== null" data-ui="preview.configuration-source">{{ copy.configurationSource(copiedFrom) }}</p>
+    <p v-if="!repositoryUnavailable && configurationError !== null" role="status" data-ui="preview.configuration-error">{{ configurationError }}</p>
     <div class="comparison-sides" :class="{ 'comparison-sides--single': identicalRevisions || view !== 'sideBySide' }">
       <section v-if="!identicalRevisions" v-show="view !== 'after'" class="comparison-side" :aria-label="copy.before" data-ui="preview.before">
-        <p v-if="pair.baseRevision === null" role="status">{{ copy.baseAbsent }}</p>
+        <p v-if="pair.baseRevision === null && !repositoryUnavailable" role="status">{{ copy.baseAbsent }}</p>
         <template v-else>
           <GcPreviewPanel ref="basePane" :key="baseId" :tab-id="baseId"
             :repository-path="pair.repositoryPath" :pull-request-id="pair.pullRequestId"

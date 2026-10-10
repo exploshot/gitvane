@@ -152,7 +152,8 @@ const confidence = computed(() => props.analysis?.confidence === null || props.a
   ? null
   : `${Math.round(props.analysis.confidence * 100)}%`)
 const needsRepository = computed(() => props.recovery === 'linkLocalRepository')
-const panelTitle = computed(() => props.analysis?.intent ?? (props.error === null || needsRepository.value ? copy.noPlanTitle : copy.unavailableTitle))
+const panelTitle = computed(() => needsRepository.value ? copy.noPlanTitle
+  : props.analysis?.intent ?? (props.error === null ? copy.noPlanTitle : copy.unavailableTitle))
 const emptyDetail = computed(() => {
   if (needsRepository.value) return props.showFailureDetail ? props.error ?? undefined : undefined
   return props.error === null ? copy.noPlanBody : copy.unavailableBody
@@ -330,6 +331,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
         <h2>{{ panelTitle }}</h2>
       </div>
       <GcSettingsSegmented
+        v-if="!needsRepository"
         :label="copy.density"
         :model-value="density"
         :options="REVIEW_DENSITY_OPTIONS"
@@ -344,9 +346,9 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
         :disabled="busy"
         @click="emit('analyze')"
       >{{ actionLabel }}</GcButton>
-      <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null ? '' : announcement }}</p>
+      <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null || needsRepository ? '' : announcement }}</p>
     </div>
-    <div v-if="analysis === null && !busy" class="review-analysis-empty">
+    <div v-if="(analysis === null || needsRepository) && !busy" class="review-analysis-empty">
       <GcEmptyState
         :icon="REVIEW_ANALYSIS_ICONS.noPlan"
         :line="needsRepository || error === null ? copy.noPlanTitle : copy.unavailableTitle"
@@ -354,7 +356,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
       />
       <GcButton v-if="needsRepository" variant="primary" @click="emit('linkRepository')">{{ copy.linkLocalRepository }}</GcButton>
     </div>
-    <template v-if="analysis !== null">
+    <template v-if="analysis !== null && !needsRepository">
       <p v-if="hotspotResult?.state === 'unavailable'" class="review-analysis-unavailable" role="status">{{ copy.hotspotsUnavailable }}</p>
       <section class="review-analysis-intent">
         <p class="review-analysis-label">{{ copy.intent }}</p>

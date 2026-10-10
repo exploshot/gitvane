@@ -28,7 +28,9 @@ vi.mock('@/components/organisms/GcPreviewPanel.vue', async () => {
     setup(props, { expose }) {
       expose({ openRoute: (path: string) => props.sideLabel === PREVIEW_COPY.before
         ? routes.before(path) : routes.after(path) })
-      return () => h('div', { 'data-side': props.sideLabel }, props.revision as string)
+      return () => h('div', { 'data-side': props.sideLabel },
+        (store.records[props.tabId as string] as { unavailable?: string } | undefined)?.unavailable === 'repository'
+          ? PREVIEW_COPY.unavailableReason('repository') : props.revision as string)
     },
   }) }
 })
@@ -59,24 +61,66 @@ beforeEach(() => {
 })
 
 describe('GcPreviewComparisonPanel', () => {
-  it('hides prior comparison data and route controls when a repository becomes unavailable', async () => {
+  it.each(['base', 'head'] as const)('hides comparison guidance and an earlier error when %s becomes unavailable, then recovers', async side => {
     const settings = { proposal: { requirements: [{ name: 'database', seedData: true }] }, localAuthorization: null }
-    store.records[baseId] = { settings, unavailable: null, session: null }
+    store.records[baseId] = { identity: { revision: BASE }, settings: null, unavailable: null, session: null }
     store.records[headId] = { settings, unavailable: null, session: null }
     const wrapper = mount(GcPreviewComparisonPanel, { props })
+    api.savePreviewProposal.mockRejectedValueOnce(new Error('save failed'))
+    await wrapper.get('[data-ui="preview.copy-configuration"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.configuration-error"]').text()).toBe(PREVIEW_COPY.copyConfigurationFailed)
+    store.records[baseId] = { settings, unavailable: null, session: null }
+    await flushPromises()
     expect(wrapper.find('[data-ui="preview.configuration-comparison"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="preview.data-difference"]').exists()).toBe(true)
+    expect(wrapper.find('.comparison-route').exists()).toBe(true)
+    expect(wrapper.text()).toContain(PREVIEW_COPY.independentState)
 
-    const base = store.records[baseId] as { unavailable: string | null }
-    base.unavailable = 'repository'
+    const record = store.records[side === 'base' ? baseId : headId] as { unavailable: string | null }
+    record.unavailable = 'repository'
     await flushPromises()
 
     expect(wrapper.find('[data-ui="preview.configuration-comparison"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="preview.data-difference"]').exists()).toBe(false)
-    expect(wrapper.get('.comparison-route button').attributes('disabled')).toBeDefined()
-    await wrapper.get('.comparison-route button').trigger('click')
+    expect(wrapper.find('.comparison-route').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(PREVIEW_COPY.independentState)
+    expect(wrapper.find('[data-ui="preview.configuration-error"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain(PREVIEW_COPY.unavailableReason('repository'))
     expect(routes.before).not.toHaveBeenCalled()
     expect(routes.after).not.toHaveBeenCalled()
+
+    record.unavailable = null
+    await flushPromises()
+    expect(wrapper.find('.comparison-route').exists()).toBe(true)
+    expect(wrapper.text()).toContain(PREVIEW_COPY.independentState)
+    expect(wrapper.find('[data-ui="preview.configuration-comparison"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="preview.data-difference"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="preview.configuration-error"]').exists()).toBe(false)
+  })
+
+  it('discards a configuration copy that settles after repository loss and recovery', async () => {
+    const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
+      pullRequestId: props.pullRequestId, revision: BASE }
+    const proposal = { image: 'sha256:fixture', toolchain: 'fixture', requirements: [] }
+    store.records[baseId] = { identity, settings: null, unavailable: null }
+    store.records[headId] = { settings: { proposal, localAuthorization: null }, unavailable: null }
+    let finishSave: (() => void) | undefined
+    api.savePreviewProposal.mockReturnValueOnce(new Promise<void>(resolve => { finishSave = resolve }))
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    await wrapper.get('[data-ui="preview.copy-configuration"]').trigger('click')
+    expect(finishSave).toBeDefined()
+    const base = store.records[baseId] as { unavailable: string | null }
+    base.unavailable = 'repository'
+    await flushPromises()
+    base.unavailable = null
+    await flushPromises()
+    finishSave?.()
+    await flushPromises()
+    expect(api.authorizePreviewConfiguration).not.toHaveBeenCalled()
+    expect(api.revokePreviewAuthorization).not.toHaveBeenCalled()
+    expect(store.open).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-ui="preview.configuration-error"]').exists()).toBe(false)
   })
 
   it('routes the review toolbar through confirmed comparison close', () => {
@@ -706,7 +750,7 @@ describe('GcPreviewComparisonPanel', () => {
     expect(api.revokePreviewAuthorization).toHaveBeenCalledWith(identity)
     expect(store.records[baseId]).toMatchObject({ unavailable: 'repository', settings: null })
     expect(wrapper.find('[data-ui="preview.configuration-source"]').exists()).toBe(false)
-    expect(wrapper.get('[role="status"]').text()).toBe(PREVIEW_COPY.copyConfigurationFailed)
+    expect(wrapper.find('[data-ui="preview.configuration-error"]').exists()).toBe(false)
   })
 
   it('does not report a copy when Before reloads an outdated configuration', async () => {

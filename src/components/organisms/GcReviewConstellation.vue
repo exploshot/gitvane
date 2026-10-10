@@ -234,8 +234,9 @@ const actionLabel = computed(() => {
   return props.analysis === null ? REVIEW_ANALYSIS_COPY.analyze : REVIEW_ANALYSIS_COPY.reanalyze
 })
 const actionDisabled = computed(() => busy.value || props.recovering)
-const emptyLine = computed(() => props.analysis === null
-  ? (props.error === null || props.recovery === 'linkLocalRepository' ? REVIEW_ANALYSIS_COPY.noPlanTitle : REVIEW_ANALYSIS_COPY.unavailableTitle)
+const emptyLine = computed(() => props.recovery === 'linkLocalRepository' ? REVIEW_ANALYSIS_COPY.noPlanTitle
+  : props.analysis === null
+  ? (props.error === null ? REVIEW_ANALYSIS_COPY.noPlanTitle : REVIEW_ANALYSIS_COPY.unavailableTitle)
   : copy.noSteps)
 const emptyDetail = computed(() => props.recovery === 'linkLocalRepository' ? props.error ?? undefined
   : props.analysis === null
@@ -869,6 +870,7 @@ defineExpose({
     :aria-label="copy.canvas"
   >
     <aside
+      v-if="recovery !== 'linkLocalRepository'"
       class="review-rail"
       role="group"
       :aria-label="copy.toolbar"
@@ -902,7 +904,11 @@ defineExpose({
       class="review-canvas"
       :aria-busy="progress !== null && progress.phase !== 'complete'"
     >
-      <div v-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
+      <div v-if="recovery === 'linkLocalRepository'" class="review-constellation-empty">
+        <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" :detail="emptyDetail" />
+        <GcButton variant="ghost" @click="emit('linkRepository')">{{ actionLabel }}</GcButton>
+      </div>
+      <div v-else-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
         class="review-constellation-empty">
         <p v-if="pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1]">{{ copy.pageUnavailable }}</p>
         <GcButton v-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'retry'" @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.pageRetry }}</GcButton>

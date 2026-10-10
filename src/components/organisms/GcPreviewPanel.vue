@@ -68,7 +68,9 @@ const visibleRouteResult = computed(() => {
 })
 const status = computed(() => {
   const current = state.value
-  if (current === null || current.loading) return ''
+  if (current === null) return ''
+  if (repositoryUnavailable.value) return copy.unavailableReason('repository')
+  if (current.loading) return ''
   if (current.error !== null) return current.error
   if (current.unavailable !== null) return copy.unavailableReason(current.unavailable)
   if (current.session?.phase === 'failed') return copy.failure(current.session.failure ?? 'unknown')
@@ -197,6 +199,11 @@ watch(() => props.browserVisible, async visible => {
   else void attachBrowser(id, browserEpoch)
 })
 watch(route, () => { ++routeEpoch; routeResult.value = null }, { flush: 'sync' })
+watch(repositoryUnavailable, unavailable => {
+  if (!unavailable) return
+  ++routeEpoch
+  routeResult.value = null
+}, { flush: 'sync' })
 watch(viewport, value => emit('viewportChange', value))
 watch(() => props.comparisonViewport, value => {
   if (value !== undefined && viewport.value !== value) viewport.value = value
@@ -331,12 +338,12 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <p v-if="state?.identity">{{ copy.identity }} <code>{{ state.identity.repositoryIdentity }}</code></p>
     </div>
     <div class="preview-controls">
-      <GcButton v-if="!needsStop" data-ui="preview.start" :disabled="state?.starting || state?.loading || state?.unavailable != null || state?.settings?.localAuthorization == null || !state?.settings?.proposal.capabilities.browser || stale || startAllowed === false"
+      <GcButton v-if="!needsStop && !repositoryUnavailable" data-ui="preview.start" :disabled="state?.starting || state?.loading || state?.unavailable != null || state?.settings?.localAuthorization == null || !state?.settings?.proposal.capabilities.browser || stale || startAllowed === false"
         @click="start">{{ copy.start }}</GcButton>
       <GcButton v-if="needsStop || state?.starting" :disabled="state?.stopping" @click="store.stop(tabId)">{{ copy.stop }}</GcButton>
       <GcButton :disabled="state?.loading || state?.starting" @click="retry">{{ copy.retry }}</GcButton>
     </div>
-    <div class="preview-browser-controls" role="group" :aria-label="copy.title">
+    <div v-if="!repositoryUnavailable" class="preview-browser-controls" role="group" :aria-label="copy.title">
       <GcButton :disabled="!browserReady" :aria-label="copy.back" @click="navigate('back')">{{ copy.back }}</GcButton>
       <GcButton :disabled="!browserReady" :aria-label="copy.forward" @click="navigate('forward')">{{ copy.forward }}</GcButton>
       <GcButton :disabled="!browserReady" :aria-label="copy.reload" @click="navigate('reload')">{{ copy.reload }}</GcButton>
@@ -353,16 +360,16 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       </label>
       <GcButton :disabled="!browserReady" :aria-label="copy.openRoute" @click="navigateRoute">{{ copy.openRoute }}</GcButton>
     </div>
-    <p v-if="visibleRouteResult?.availability === 'notFoundByProbe'" role="status" data-ui="preview.route-not-found-by-probe">{{ copy.routeNotFoundByProbe(visibleRouteResult.route) }}</p>
-    <p v-else-if="visibleRouteResult?.availability === 'unknown'" role="status" data-ui="preview.route-unknown">{{ copy.routeUnknown }}</p>
-    <p v-else-if="visibleRouteResult?.availability === 'unavailable'" role="status" data-ui="preview.route-unavailable">{{ copy.routeUnavailable }}</p>
+    <p v-if="!repositoryUnavailable && visibleRouteResult?.availability === 'notFoundByProbe'" role="status" data-ui="preview.route-not-found-by-probe">{{ copy.routeNotFoundByProbe(visibleRouteResult.route) }}</p>
+    <p v-else-if="!repositoryUnavailable && visibleRouteResult?.availability === 'unknown'" role="status" data-ui="preview.route-unknown">{{ copy.routeUnknown }}</p>
+    <p v-else-if="!repositoryUnavailable && visibleRouteResult?.availability === 'unavailable'" role="status" data-ui="preview.route-unavailable">{{ copy.routeUnavailable }}</p>
     <div ref="surface" class="preview-surface" role="status" data-ui="preview.surface">
-      <p v-if="status && !browserReady">{{ status }}</p>
+      <p v-if="status && (!browserReady || repositoryUnavailable)">{{ status }}</p>
       <p v-if="active && endpoint !== null && browserUnavailable">{{ copy.browserUnavailable }}</p>
     </div>
-    <section class="preview-logs" :aria-label="copy.logs">
+    <section v-if="!repositoryUnavailable" class="preview-logs" :aria-label="copy.logs">
       <h3>{{ copy.logs }}</h3>
-      <p v-if="!repositoryUnavailable && state?.session?.droppedLogBytes">{{ copy.dropped(state.session.droppedLogBytes) }}</p>
+      <p v-if="state?.session?.droppedLogBytes">{{ copy.dropped(state.session.droppedLogBytes) }}</p>
       <pre>{{ logs }}</pre>
     </section>
   </aside>

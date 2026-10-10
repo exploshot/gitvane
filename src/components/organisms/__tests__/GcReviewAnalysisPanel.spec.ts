@@ -537,6 +537,19 @@ describe('GcReviewAnalysisPanel', () => {
     expect(refused.find('.review-analysis-actions button').exists()).toBe(false)
   })
 
+  it('hides retained analysis while repository linking is required and restores it after recovery', async () => {
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: twoStackAnalysis(), density: '1x', error: null, recovery: null,
+    } })
+    expect(wrapper.text()).toContain('The runtime path establishes the expected behavior.')
+    await wrapper.setProps({ error: 'Link a local repository.', recovery: 'linkLocalRepository' })
+    expect(wrapper.find('.review-analysis-intent').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('The runtime path establishes the expected behavior.')
+    expect(wrapper.get('.review-analysis-empty').text()).toContain('Link a local repository.')
+    await wrapper.setProps({ error: null, recovery: null })
+    expect(wrapper.text()).toContain('The runtime path establishes the expected behavior.')
+  })
+
   it('offers re-analysis beside a loaded plan', () => {
     const labels = panel().findAll('button').map((button) => button.text())
     expect(labels).toContain(REVIEW_ANALYSIS_COPY.reanalyze)

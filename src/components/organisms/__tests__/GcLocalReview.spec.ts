@@ -275,6 +275,15 @@ describe('GcLocalReview', () => {
     )
     expect(wrapper.get('[data-ui="local-review.agent-start"]').attributes('disabled')).toBeDefined()
     expect(agentApi.startLocalAgentReview).not.toHaveBeenCalled()
+    expect(wrapper.text()).not.toContain(LOCAL_AGENT_REVIEW_COPY.checkNotice)
+    expect(wrapper.text()).not.toContain(LOCAL_AGENT_REVIEW_COPY.noReports)
+    agentApi.listLocalAgentReviews.mockResolvedValue({ kind: 'available', data: { reports: [] } })
+    activeReview.section = 'comments'
+    await flushPromises()
+    activeReview.section = 'agent'
+    await flushPromises()
+    expect(wrapper.text()).toContain(LOCAL_AGENT_REVIEW_COPY.checkNotice)
+    expect(wrapper.text()).toContain(LOCAL_AGENT_REVIEW_COPY.noReports)
   })
 
   it('disables agent review when the isolated runtime is unavailable', async () => {

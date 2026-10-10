@@ -89,6 +89,8 @@ endif
 CLI_TARGET ?= $(CLI_HOST_TARGET)
 export MACOS_SDK
 export CLI_TARGET
+CLI_INSTALL_DIR ?= ../ngg-tools
+export CLI_INSTALL_DIR
 .PHONY: print-cli-target
 print-cli-target:
 	@printf '%s\n' "$${CLI_TARGET:-}"
@@ -97,7 +99,7 @@ print-cli-target:
 build-cli: gate-lock-acquire
 	@set -eu; temporary=; \
 	cleanup() { status=$$?; trap - EXIT INT TERM HUP; \
-		if [ -n "$$temporary" ]; then rm -f "$$temporary" || status=1; fi; \
+		if [ -n "$$temporary" ]; then rm -rf "$$temporary" || status=1; fi; \
 		python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" || status=1; exit "$$status"; }; \
 	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
 	target="$${CLI_TARGET:-}"; \
@@ -112,11 +114,14 @@ build-cli: gate-lock-acquire
 		*) echo "build-cli: unsupported CLI_TARGET $$target" >&2; exit 1 ;; \
 	esac; \
 	mkdir -p "dist/cli/$$target"; \
-	temporary=$$(mktemp "dist/cli/$$target/.gv.XXXXXX"); \
+	temporary=$$(mktemp -d "dist/cli/$$target/.bundle.XXXXXX"); \
 	$(DAGGER_RUN) "$$@" export --path="$$temporary"; \
-	test -s "$$temporary"; chmod +x "$$temporary"; \
-	mv "$$temporary" "dist/cli/$$target/gv"; \
-	echo "CLI exported to dist/cli/$$target/gv"
+	python3 tools/ci/install_cli.py "$$temporary" "dist/cli/$$target"; \
+	echo "CLI exported to dist/cli/$$target"
+
+.PHONY: install-cli
+install-cli: build-cli
+	@python3 tools/ci/install_cli.py "dist/cli/$$CLI_TARGET" "$$CLI_INSTALL_DIR"
 
 lint:
 	$(DAGGER_RUN) fmt-check --source=.

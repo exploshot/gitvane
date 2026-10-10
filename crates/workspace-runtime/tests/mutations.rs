@@ -218,6 +218,7 @@ fn merge_cleanup_ignores_an_unrelated_missing_worktree() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
 
@@ -254,6 +255,7 @@ fn merge_cleanup_prunes_a_missing_target_worktree() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
 
@@ -335,6 +337,7 @@ fn merge_cleanup_hook_rejection_preserves_branch_and_linked_worktree() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let hook = repo.path().join("hooks/reference-transaction");
@@ -375,6 +378,7 @@ fn merge_cleanup_removes_clean_linked_checkout_without_unborn_head() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
 
@@ -416,6 +420,7 @@ fn hygiene_cleanup_removes_ignored_paths_while_general_cleanup_preserves_them() 
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
 
@@ -483,6 +488,7 @@ fn merge_cleanup_preserves_untracked_file_created_by_reference_hook() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     repo.config().unwrap().set_str("status.showUntrackedFiles", "no").unwrap();
@@ -529,6 +535,7 @@ fn merge_cleanup_keeps_linked_checkout_registered_when_directory_removal_fails()
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let checkout = std::path::Path::new(&linked.worktree.path);
@@ -567,6 +574,7 @@ fn merge_cleanup_refuses_locked_registration_before_removing_checkout() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let registration = repo.find_worktree("finished-worktree").unwrap();
@@ -612,6 +620,7 @@ fn merge_cleanup_refuses_unremovable_admin_before_removing_checkout() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let admin = repo.path().join("worktrees/finished-worktree");
@@ -661,6 +670,7 @@ fn merge_cleanup_preserves_checkout_when_a_tracked_file_is_immutable() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let checkout = std::path::Path::new(&linked.worktree.path);
@@ -709,6 +719,7 @@ fn merge_cleanup_accepts_disabled_reference_transaction_hook() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let hook = repo.path().join("hooks/reference-transaction");
@@ -748,6 +759,7 @@ fn merge_cleanup_refuses_hook_before_detaching_linked_checkout() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let hook = repo.path().join("hooks/reference-transaction");

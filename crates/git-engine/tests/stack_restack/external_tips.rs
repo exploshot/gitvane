@@ -49,6 +49,7 @@ fn refuses_external_parent_preview(name: &str, forked: bool) {
         scenario.repo_path(),
         &scenario.validated,
         STACK_RESTACK_MAX_REPLAY_COMMITS,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert_refresh_required(error, BRANCH_A);

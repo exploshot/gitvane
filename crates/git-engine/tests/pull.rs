@@ -66,6 +66,7 @@ fn caller_pull_upstream_and_refspec_match_stock_git() {
         &Credentials::default(),
         &|| false,
         git_engine::GitEnvironmentPolicy::HonourCaller,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(outcome.status, PullStatus::FastForwarded);
@@ -137,6 +138,7 @@ fn pull(fixture: &BareRemoteFixture, policy: PullPolicy) -> shared_types::PullOu
         &Credentials::default(),
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap()
 }
@@ -434,6 +436,7 @@ fn dirty_fast_forward_uses_the_checked_commit_when_tracking_advances() {
             false
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(later.get().is_some());
@@ -476,6 +479,7 @@ fn dirty_fast_forward_refuses_a_branch_switch_after_preflight() {
             false
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(switched.get());
@@ -605,6 +609,7 @@ fn gui_pull_conflict_restores_original_checkout() {
         &Credentials::default(),
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     );
 
     assert!(matches!(result, Err(Error::RebaseConflict { .. })), "{result:?}");
@@ -1024,6 +1029,7 @@ fn cancellation_before_and_after_fetch_never_moves_head() {
         &source,
         &|| true,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(cancelled.status, PullStatus::Cancelled);
@@ -1037,6 +1043,7 @@ fn cancellation_before_and_after_fetch_never_moves_head() {
             fixture.local.refname_to_id("refs/remotes/origin/main").unwrap() == target
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(outcome.status, PullStatus::Cancelled);
@@ -1057,6 +1064,7 @@ fn remote_failure_is_reported_without_resetting_the_checkout() {
         &Credentials::default(),
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert!(matches!(error, Error::Transport { .. }), "expected typed transport error: {error:?}");
@@ -1093,6 +1101,7 @@ fn fast_forward_respects_concurrent_head_lock_and_can_retry_publication() {
         &Credentials::default(),
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert!(matches!(error, Error::Rebase { .. }));
@@ -1136,6 +1145,7 @@ fn checkout_switch_during_fetch_cannot_publish_into_the_other_branch() {
             false
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(switched.get());
@@ -1165,6 +1175,7 @@ fn fast_forward_ref_publication_failure_retains_a_discoverable_retry() {
         &Credentials::default(),
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert!(matches!(error, Error::Rebase { .. }));
@@ -1243,6 +1254,7 @@ fn fast_forward_refuses_to_overwrite_a_colliding_ignored_file() {
         &Credentials::default(),
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert!(matches!(error, Error::Rebase { .. }));
@@ -1258,6 +1270,7 @@ fn fast_forward_refuses_to_overwrite_a_colliding_ignored_file() {
         &Credentials::default(),
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let target_oid = target.to_string();

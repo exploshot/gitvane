@@ -20,6 +20,7 @@ use shared_types::{
     StackStepAction, StackStepState,
 };
 
+use crate::StructuralPolicy;
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{ValidatedStack, rejected};
 use crate::structural_replay::DroppedEntity;
@@ -248,6 +249,7 @@ pub struct StackRestackContext<'a> {
     pub worktree_root: &'a Path,
     pub now_unix_ms: i64,
     pub synthetic_anchor_max_commits: usize,
+    pub structural_policy: StructuralPolicy,
 }
 
 enum Target {
@@ -291,8 +293,9 @@ pub fn preview_restack(
     repo_path: &str,
     validated: &ValidatedStack,
     synthetic_anchor_max_commits: usize,
+    policy: StructuralPolicy,
 ) -> Result<StackPreview, Error> {
-    preview_subtree_restack(repo_path, validated, synthetic_anchor_max_commits, None)
+    preview_subtree_restack(repo_path, validated, synthetic_anchor_max_commits, None, policy)
 }
 
 pub fn preview_subtree_restack(
@@ -300,9 +303,16 @@ pub fn preview_subtree_restack(
     validated: &ValidatedStack,
     synthetic_anchor_max_commits: usize,
     root_branch: Option<&str>,
+    policy: StructuralPolicy,
 ) -> Result<StackPreview, Error> {
     capture_dropped_entities(|| {
-        preview_restack_inner(repo_path, validated, synthetic_anchor_max_commits, root_branch)
+        preview_restack_inner(
+            repo_path,
+            validated,
+            synthetic_anchor_max_commits,
+            root_branch,
+            policy,
+        )
     })
     .0
 }
@@ -312,6 +322,7 @@ fn preview_restack_inner(
     validated: &ValidatedStack,
     synthetic_anchor_max_commits: usize,
     root_branch: Option<&str>,
+    policy: StructuralPolicy,
 ) -> Result<StackPreview, Error> {
     let repository = open_repository(repo_path)?;
     let odb = repository.odb().map_err(|err| git_err(OPERATION, err))?;
@@ -327,6 +338,7 @@ fn preview_restack_inner(
         &lines,
         &(),
         root_branch,
+        policy,
     )?;
     let mut preview = build_preview(&repository, validated, &driven.outcomes, &collapses)?;
     preview.root_branch = root_branch.map(str::to_string);
@@ -365,6 +377,7 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
         &lines,
         cancellation,
         preview.root_branch.as_deref(),
+        context.structural_policy,
     )?;
     for entry in &outcomes {
         if !matches!(entry.outcome, Outcome::Unchanged(_)) {
@@ -535,6 +548,7 @@ fn continue_restack_inner<J: StackOperationJournal + ?Sized>(
             lines: &session.lines,
             line: &line,
             reason,
+            policy: context.structural_policy,
         },
         &mut *session.journal,
     )? {
@@ -1153,6 +1167,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             self.validated,
             &self.lines,
             seeds,
+            self.context.structural_policy,
         )?;
         let mut moves = self.branch_moves(&outcomes, target_line, &target, &blocked)?;
         let staged = provisional_targets(&self.repository, &self.operation.id)?;
@@ -1963,14 +1978,23 @@ fn drive_from_trunk<'l>(
     lines: &'l [RestackLine],
     cancellation: &dyn StackRestackCancellation,
     root_branch: Option<&str>,
+    policy: StructuralPolicy,
 ) -> Result<(replay::Driven<'l>, BTreeMap<String, StackMergeBaseCollapse>), Error> {
     let trunk_branch = &validated.stack().trunk_branch;
     let trunk_tip = branch_tip(repository, trunk_branch)?;
     let mut anchors =
         Anchors::open(repo_path, trunk_branch, trunk_tip, synthetic_anchor_max_commits)?;
     let selected = crate::stack_subtree_branches(validated, root_branch)?;
-    let driven =
-        drive(repository, &mut anchors, trunk_branch, trunk_tip, lines, cancellation, &selected)?;
+    let driven = drive(
+        repository,
+        &mut anchors,
+        trunk_branch,
+        trunk_tip,
+        lines,
+        cancellation,
+        &selected,
+        policy,
+    )?;
     Ok((driven, anchors.take_collapses()))
 }
 
@@ -1981,12 +2005,13 @@ fn drive_seeded_from_trunk<'l>(
     validated: &ValidatedStack,
     lines: &'l [RestackLine],
     seeds: BTreeMap<String, Seed>,
+    policy: StructuralPolicy,
 ) -> Result<Driven<'l>, Error> {
     let trunk_branch = &validated.stack().trunk_branch;
     let trunk_tip = branch_tip(repository, trunk_branch)?;
     let mut anchors =
         Anchors::open(repo_path, trunk_branch, trunk_tip, synthetic_anchor_max_commits)?;
-    drive_seeded(repository, &mut anchors, trunk_branch, trunk_tip, lines, seeds)
+    drive_seeded(repository, &mut anchors, trunk_branch, trunk_tip, lines, seeds, policy)
 }
 
 fn descendants(lines: &[RestackLine], branch_name: &str) -> Vec<String> {

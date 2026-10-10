@@ -2,6 +2,7 @@
 import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
+import { unwrapIpc } from '@/api/ipcResult'
 import GcIssueTrackerSettings from '@/components/organisms/GcIssueTrackerSettings.vue'
 import GcRepositoryGrantsPanel from '@/components/organisms/GcRepositoryGrantsPanel.vue'
 import GcRepositorySubmoduleSettings from '@/components/organisms/GcRepositorySubmoduleSettings.vue'
@@ -13,6 +14,7 @@ import { REPO_SETTINGS_TABS, WORKBENCH_COPY as copy } from '@/constants/reposito
 import type { RepoSettingsTab } from '@/constants/repositoryWorkbench'
 import { useRepositoryStore } from '@/stores/repository'
 import { useProvidersStore } from '@/stores/providers'
+import { commands } from '@/api/ipcCommands'
 import type {
   IpcError, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry,
 } from '@/types/generated/bindings'
@@ -56,6 +58,40 @@ const emit = defineEmits<{
 const { repoPath, displayRepositoryPath, repositoryName, currentBranch, branchesLoaded, branchLoadError, loadState, remoteEntries, remoteEntriesLoaded, remoteEntriesError } = storeToRefs(useRepositoryStore())
 const { accounts, accountsLoading, accountLoadDetails } = storeToRefs(useProvidersStore())
 const tab = ref<RepoSettingsTab>('general')
+const structuralMergeEnabled = ref<boolean | null>(null)
+const structuralMergePending = ref(false)
+const structuralMergeError = ref(false)
+async function loadStructuralMergeSetting(path: string | null): Promise<void> {
+  structuralMergeEnabled.value = null
+  structuralMergeError.value = false
+  if (path === null) return
+  try {
+    const setting = unwrapIpc(await commands.getRepositorySettings(path))
+    if (repoPath.value === path) structuralMergeEnabled.value = setting.structuralMergeEnabled
+  } catch {
+    if (repoPath.value === path) {
+      structuralMergeEnabled.value = null
+      structuralMergeError.value = true
+    }
+  }
+}
+async function toggleStructuralMergeSetting(): Promise<void> {
+  const path = repoPath.value
+  if (path === null || structuralMergeEnabled.value === null || structuralMergePending.value) return
+  structuralMergePending.value = true
+  try {
+    const setting = unwrapIpc(await commands.setRepositorySettings(path, !structuralMergeEnabled.value))
+    if (repoPath.value === path) structuralMergeEnabled.value = setting.structuralMergeEnabled
+  } catch {
+    if (repoPath.value === path) {
+      structuralMergeEnabled.value = null
+      structuralMergeError.value = true
+    }
+  } finally {
+    structuralMergePending.value = false
+  }
+}
+watch(repoPath, path => { void loadStructuralMergeSetting(path) }, { immediate: true })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => accountsLoading.value,
   repoPath: () => repoPath.value, subject: () => copy.providerLoading,
   failure: () => accountLoadDetails.value })
@@ -98,6 +134,7 @@ watch(tab, selected => {
         <dt>{{ copy.path }}</dt><dd>{{ displayRepositoryPath }}</dd>
         <dt>{{ copy.branch }}</dt><dd>{{ loadState === 'error' || branchLoadError ? copy.repositoryUnavailable : !branchesLoaded ? '' : currentBranch?.name ?? copy.detached }}</dd>
         <dt>{{ copy.remotes }}</dt><dd>{{ loadState === 'error' || branchLoadError || remoteEntriesError ? copy.repositoryUnavailable : !remoteEntriesLoaded ? '' : remoteEntries.length ? remoteEntries.map(remote => remote.name).join(', ') : copy.noRemotes }}</dd>
+        <dt>{{ copy.structuralMerge }}</dt><dd><button type="button" data-ui="repo.settings.structural-merge" :aria-pressed="structuralMergeEnabled === true" :disabled="structuralMergeEnabled === null || structuralMergePending" @click="toggleStructuralMergeSetting">{{ structuralMergeEnabled === null ? structuralMergeError ? copy.structuralMergeFailed : copy.structuralMergeLoading : structuralMergeEnabled ? copy.structuralMergeEnabled : copy.structuralMergeDisabled }}</button></dd>
       </dl>
       <template v-else-if="tab === 'integrations'">
         <p v-if="loadState === 'error' || branchLoadError || remoteEntriesError" role="status">{{ copy.repositoryUnavailable }}</p>

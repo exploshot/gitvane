@@ -353,6 +353,8 @@ pub fn specta_builder() -> StableSpectaBuilder {
             provider_commands::start_pull_request_in_browser,
             ipc::pull_branch,
             ipc::get_repository_status,
+            ipc::get_repository_settings,
+            ipc::set_repository_settings,
             ipc::get_repository_change_token,
             ipc::watch_repository,
             ipc::unwatch_repository,

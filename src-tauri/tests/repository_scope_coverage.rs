@@ -581,7 +581,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 176] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 177] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -594,6 +594,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 176] = [
     (MANAGED_REVIEW_DISPATCH_SOURCE, "prepare_review_sandbox"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "initialize_git_network"),
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
+    ("../crates/workspace-runtime/src/repository_settings.rs", "policy_at"),
     ("../crates/workspace-runtime/src/preview.rs", "PreviewService::check_source"),
     ("../crates/workspace-runtime/src/preview.rs", "PreviewService::discard_preparation"),
     ("../crates/workspace-runtime/src/preview.rs", "prepare_preview_workspace_recorded"),
@@ -4847,6 +4848,34 @@ fn indexed_history_engine_helpers_stay_inside_the_admitted_read_dispatch() {
         .get("validated")
         .unwrap_or_else(|| panic!("validated must retain response validation"));
     assert!(history_call_names(&validated.block).contains("validate_indexed_history"));
+}
+
+#[test]
+fn repository_settings_commands_use_admitted_identity_and_runtime_store_operations() {
+    let commands = parse(IPC_COMMAND_MODULE);
+    let functions = free_functions(&commands);
+    let operations = [
+        ("get_repository_settings", "read", "run_repository_identity_operation"),
+        ("set_repository_settings", "set", "run_custom_repository_identity_mutation"),
+    ];
+    for (name, operation, chokepoint) in operations {
+        let command = functions.get(name).expect("repository settings command");
+        assert!(takes_repository_path(&command.sig));
+        let calls = history_call_names(&command.block);
+        assert!(calls.contains(chokepoint));
+        assert!(calls.contains(operation));
+    }
+    let runtime = parse("../crates/workspace-runtime/src/repository_settings.rs");
+    let runtime_functions = free_functions(&runtime);
+    assert!(runtime_functions.len() >= operations.len());
+    assert!(
+        history_call_names(&runtime_functions.get("read").expect("read").block)
+            .contains("get_repository_settings")
+    );
+    assert!(
+        history_call_names(&runtime_functions.get("set").expect("set").block)
+            .contains("put_repository_settings")
+    );
 }
 
 #[test]

@@ -8,7 +8,9 @@ import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { useRepositoryStore } from '@/stores/repository'
 import type { ProviderAccountView, RemoteEntry } from '@/types/generated/bindings'
 
-const commands = vi.hoisted(() => ({ listProviderAccounts: vi.fn() }))
+const commands = vi.hoisted(() => ({
+  listProviderAccounts: vi.fn(), getRepositorySettings: vi.fn(), setRepositorySettings: vi.fn(),
+}))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const REMOTES: RemoteEntry[] = [
@@ -42,9 +44,27 @@ beforeEach(() => {
   resetProviderAccountsBootstrap()
   setActivePinia(createPinia())
   commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [GITHUB_ACCOUNT], unavailable: [] } })
+  commands.getRepositorySettings.mockResolvedValue({ status: 'ok', data: { structuralMergeEnabled: true } })
+  commands.setRepositorySettings.mockResolvedValue({ status: 'ok', data: { structuralMergeEnabled: false } })
 })
 
 describe('GcRepositorySettings integrations', () => {
+  it('reads and toggles structural merge resolution', async () => {
+    const repository = useRepositoryStore()
+    repository.repoPath = '/repo/main'
+    const wrapper = mountSettings()
+    await flushPromises()
+    const toggle = wrapper.find('[data-ui="repo.settings.structural-merge"]')
+
+    expect(commands.getRepositorySettings).toHaveBeenCalledWith('/repo/main')
+    expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeEnabled)
+    await toggle.trigger('click')
+    await flushPromises()
+
+    expect(commands.setRepositorySettings).toHaveBeenCalledWith('/repo/main', false)
+    expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeDisabled)
+  })
+
   it('keeps unloaded repository metadata out of the detached and no-remotes states', async () => {
     const repository = useRepositoryStore()
     repository.repoPath = '/repo/main'

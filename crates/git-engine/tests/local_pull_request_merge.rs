@@ -26,7 +26,6 @@ const ROOT_REF: &str = "refs/heads/root";
 const FILE_NAME: &str = "fixture.txt";
 const STRUCTURAL_FILE_NAME: &str = "sample.rs";
 const STRUCTURAL_CORPUS: &str = "tests/fixtures/stack_restack_source/rs_adjacent_functions";
-const STRUCTURAL_ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
 const MANIFEST_NAME: &str = "manifest.json";
 const FILE_MODE: i32 = 0o100644;
 const ID: &str = "merge-review";
@@ -86,7 +85,7 @@ impl Fixture {
         Self::new(true)
     }
 
-    fn structural(enabled: bool) -> Self {
+    fn structural() -> Self {
         let directory = tempfile::tempdir().expect("fixture directory");
         let path = directory.path().join("repository");
         let repository = Repository::init(&path).expect("repository");
@@ -120,11 +119,6 @@ impl Fixture {
             "review",
         );
         repository.set_head(HEAD_REF).expect("head");
-        repository
-            .config()
-            .expect("config")
-            .set_bool(STRUCTURAL_ENABLEMENT_KEY, enabled)
-            .expect("structural enablement");
         let fixture = Self { _directory: directory, repository, path, root, base, head };
         fixture.create_pull_request();
         fixture
@@ -301,7 +295,7 @@ fn commit_named(
 
 #[test]
 fn desktop_merge_resolves_independent_functions_only_when_enabled() {
-    let fixture = Fixture::structural(true);
+    let fixture = Fixture::structural();
     let before_index = fixture.repository.index().expect("index").write_tree().expect("tree");
     let expected = fs::read(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(STRUCTURAL_CORPUS).join("expected.rs"),
@@ -313,6 +307,7 @@ fn desktop_merge_resolves_independent_functions_only_when_enabled() {
             &fixture.request(LocalMergeStrategy::Merge),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("desktop merge"),
     );
@@ -327,7 +322,7 @@ fn desktop_merge_resolves_independent_functions_only_when_enabled() {
     );
     assert!(!fixture.path.join(STRUCTURAL_FILE_NAME).exists());
 
-    let disabled = Fixture::structural(false);
+    let disabled = Fixture::structural();
     let target = disabled.target_oid();
     let reason = refused(
         merge_local_pull_request(
@@ -335,6 +330,7 @@ fn desktop_merge_resolves_independent_functions_only_when_enabled() {
             &disabled.request(LocalMergeStrategy::Merge),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Disabled,
         )
         .expect("stock conflict"),
     );
@@ -344,7 +340,7 @@ fn desktop_merge_resolves_independent_functions_only_when_enabled() {
 
 #[test]
 fn structurally_resolved_desktop_merge_uses_repository_user_identity() {
-    let fixture = Fixture::structural(true);
+    let fixture = Fixture::structural();
     let mut config = fixture.repository.config().expect("config");
     config.set_str("user.name", USER_NAME).expect("user name");
     config.set_str("user.email", USER_EMAIL).expect("user email");
@@ -354,6 +350,7 @@ fn structurally_resolved_desktop_merge_uses_repository_user_identity() {
             &fixture.request(LocalMergeStrategy::Merge),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("structural desktop merge"),
     );
@@ -368,7 +365,7 @@ fn structurally_resolved_desktop_merge_uses_repository_user_identity() {
 fn desktop_merges_ignore_daemon_identity_and_dates() {
     if std::env::var_os(IDENTITY_OVERRIDE_CHILD).is_some() {
         for (fixture, strategy) in [
-            (Fixture::structural(true), LocalMergeStrategy::Merge),
+            (Fixture::structural(), LocalMergeStrategy::Merge),
             (Fixture::linear(), LocalMergeStrategy::Squash),
         ] {
             let oid = merged_oid(
@@ -377,6 +374,7 @@ fn desktop_merges_ignore_daemon_identity_and_dates() {
                     &fixture.request(strategy),
                     &green_gate(),
                     git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    git_engine::StructuralPolicy::Enabled,
                 )
                 .expect("desktop merge"),
             );
@@ -416,7 +414,7 @@ fn desktop_merges_ignore_daemon_identity_and_dates() {
 #[cfg(unix)]
 #[test]
 fn structurally_resolved_desktop_merge_respects_rejecting_commit_hook() {
-    let fixture = Fixture::structural(true);
+    let fixture = Fixture::structural();
     let hooks = fixture._directory.path().join("hooks");
     fs::create_dir(&hooks).expect("hooks directory");
     let hook = hooks.join(HOOK_FILE);
@@ -434,6 +432,7 @@ fn structurally_resolved_desktop_merge_respects_rejecting_commit_hook() {
         &fixture.request(LocalMergeStrategy::Merge),
         &green_gate(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     );
     assert!(result.is_err(), "rejecting hook must stop the merge: {result:?}");
     assert_unchanged(&fixture, target, &revision);
@@ -474,6 +473,7 @@ fn desktop_merge_uses_target_worktree_identity_and_hooks() {
             &fixture.request(LocalMergeStrategy::Merge),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("desktop merge"),
     );
@@ -567,12 +567,6 @@ fn configured_target_worktree(fixture: &Fixture) -> (PathBuf, PathBuf) {
 #[test]
 fn desktop_merge_refuses_remaining_conflicts_when_enabled() {
     let fixture = Fixture::conflicting();
-    fixture
-        .repository
-        .config()
-        .expect("config")
-        .set_bool(STRUCTURAL_ENABLEMENT_KEY, true)
-        .expect("structural enablement");
     let target = fixture.target_oid();
     let reason = refused(
         merge_local_pull_request(
@@ -580,6 +574,7 @@ fn desktop_merge_refuses_remaining_conflicts_when_enabled() {
             &fixture.request(LocalMergeStrategy::Merge),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("remaining conflict"),
     );
@@ -625,6 +620,7 @@ fn independent_task_pull_requests_merge_in_order_after_partial_delivery_retry() 
             &fixture.request(LocalMergeStrategy::Merge),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("merge first task"),
     );
@@ -635,6 +631,7 @@ fn independent_task_pull_requests_merge_in_order_after_partial_delivery_retry() 
             &fixture.base.to_string(),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("stale target refusal"),
     );
@@ -650,6 +647,7 @@ fn independent_task_pull_requests_merge_in_order_after_partial_delivery_retry() 
             &first_merge.to_string(),
             &red_gate,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("failed second gate"),
     );
@@ -662,6 +660,7 @@ fn independent_task_pull_requests_merge_in_order_after_partial_delivery_retry() 
             &first_merge.to_string(),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("retry second task"),
     );
@@ -672,6 +671,7 @@ fn independent_task_pull_requests_merge_in_order_after_partial_delivery_retry() 
             &second_merge.to_string(),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("merge third task"),
     );
@@ -703,6 +703,7 @@ fn cancelled_on_target_merge_keeps_target_and_pull_request_open() {
         &green_gate(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Err(Error::Flow { reason: FlowRejection::ExecutionChanged }),
+        git_engine::StructuralPolicy::Enabled,
     );
     assert!(matches!(result, Err(Error::Flow { reason: FlowRejection::ExecutionChanged })));
     assert_unchanged(&fixture, target, &revision);
@@ -723,6 +724,7 @@ fn merge_commit_has_two_parents_and_moves_the_target_branch() {
         &fixture.request(LocalMergeStrategy::Merge),
         &green_gate(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("merge");
     let oid = merged_oid(outcome);
@@ -751,6 +753,7 @@ fn squash_creates_one_commit_with_requested_message_and_pr_tree() {
             &request,
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("squash"),
     );
@@ -801,6 +804,7 @@ fn merge_metadata_preserves_review_threads() {
             &fixture.request(LocalMergeStrategy::Merge),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("merge"),
     );
@@ -835,6 +839,7 @@ fn red_checks_refuse_without_moving_refs() {
             &fixture.request(LocalMergeStrategy::Merge),
             &gate,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("refusal"),
     );
@@ -854,6 +859,7 @@ fn checks_not_run_refuse_without_moving_refs() {
             &fixture.request(LocalMergeStrategy::Merge),
             &gate,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("refusal"),
     );
@@ -873,6 +879,7 @@ fn unresolved_threads_refuse_without_moving_refs() {
             &fixture.request(LocalMergeStrategy::Merge),
             &gate,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("refusal"),
     );
@@ -915,6 +922,7 @@ fn thread_committed_after_gate_read_refuses_merge_without_moving_refs() {
             &fixture.request(LocalMergeStrategy::Merge),
             &stale_gate,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("merge refusal"),
     );
@@ -958,6 +966,7 @@ fn thread_committed_after_engine_count_refuses_merge_without_moving_target() {
             assert!(matches!(result, LocalReviewThreadMutationOutcome::Updated { .. }));
             Ok(())
         },
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("merge refusal");
     assert_eq!(refused(outcome), LocalMergeRefusal::UnresolvedThreads { count: 1 });
@@ -975,6 +984,7 @@ fn merged_pull_request_refuses_a_second_merge_without_moving_refs() {
             &request,
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("merge"),
     );
@@ -986,6 +996,7 @@ fn merged_pull_request_refuses_a_second_merge_without_moving_refs() {
             &request,
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("refusal"),
     );
@@ -1006,6 +1017,7 @@ fn moved_manifest_base_refuses_without_moving_refs() {
             &request,
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("refusal"),
     );
@@ -1026,6 +1038,7 @@ fn moved_manifest_head_refuses_without_moving_refs() {
             &request,
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("refusal"),
     );
@@ -1045,6 +1058,7 @@ fn moved_target_branch_refuses_without_moving_metadata() {
             &fixture.request(LocalMergeStrategy::Merge),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("refusal"),
     );
@@ -1063,6 +1077,7 @@ fn conflict_reports_bounded_paths_without_moving_refs() {
             &fixture.request(LocalMergeStrategy::Merge),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("refusal"),
     );
@@ -1090,6 +1105,7 @@ fn dirty_checked_out_target_refuses() {
             &fixture.request(LocalMergeStrategy::Merge),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("refusal"),
     );
@@ -1115,6 +1131,7 @@ fn clean_checked_out_target_merges_without_touching_index_or_workdir() {
             &fixture.request(LocalMergeStrategy::Merge),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("merge"),
     );

@@ -126,6 +126,8 @@ mod repository_lease_admin;
 mod repository_leases;
 #[path = "../repository_scope.rs"]
 mod repository_scope;
+#[path = "../repository_settings.rs"]
+mod repository_settings;
 #[path = "../repository_watch.rs"]
 mod repository_watch;
 #[path = "../repository_watch_topology.rs"]

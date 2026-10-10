@@ -1,0 +1,27 @@
+use git_engine::StructuralPolicy;
+use shared_types::RepositorySettings;
+
+#[test]
+fn unknown_repository_uses_enabled_policy_until_a_setting_is_saved() {
+    let directory = tempfile::tempdir().expect("fixture");
+    let common = directory.path().join("repository-identity");
+    std::fs::create_dir(&common).expect("repository identity");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+
+    let initial = workspace_runtime::repository_settings::read(&store, &common).expect("default");
+    assert_eq!(initial, RepositorySettings::default());
+    assert_eq!(
+        workspace_runtime::repository_settings::policy(&store, &common).expect("default policy"),
+        StructuralPolicy::Enabled
+    );
+
+    let disabled = workspace_runtime::repository_settings::set(&store, &common, false)
+        .expect("disable structural merge");
+    assert!(!disabled.structural_merge_enabled);
+    let loaded = workspace_runtime::repository_settings::read(&store, &common).expect("reload");
+    assert_eq!(loaded, disabled);
+    assert_eq!(
+        workspace_runtime::repository_settings::policy(&store, &common).expect("saved policy"),
+        StructuralPolicy::Disabled
+    );
+}

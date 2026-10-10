@@ -59,6 +59,14 @@ connection to the app data store. Bus commands address the registered human
 principal; conflict acceptance uses the repository mutation gate and applies
 validated resolutions to the paused worktree.
 
+`gv --repo PATH repo settings show` displays application settings under `app`
+and the selected repository's settings under `repository`. Structural merge
+resolution is enabled when a repository has no saved settings row. Use
+`gv --repo PATH repo settings set repository.structuralMergeEnabled false` to
+disable it for that repository. Application keys use the `app.` prefix, such as
+`app.appearance.fontSizePx` and `app.branchIntegration.defaultOperation`.
+`set` accepts one typed key and value at a time.
+
 Human `status` and `conflicts list` paths are relative to the invocation
 directory when `status.relativePaths` is true (the Git default). Setting it to
 false prints repository-root-relative paths. Their `--json` paths always stay

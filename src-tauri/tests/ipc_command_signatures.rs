@@ -3,6 +3,10 @@ mod ipc_registration {
 }
 
 const MINIMUM_COMMAND_POPULATION: usize = 300;
+const REPOSITORY_SETTINGS_SIGNATURES: [&str; 2] = [
+    "async getRepositorySettings(repoPath: string) : Promise<Result<RepositorySettings, IpcError>> {",
+    "async setRepositorySettings(repoPath: string, structuralMergeEnabled: boolean) : Promise<Result<RepositorySettings, IpcError>> {",
+];
 const EXPECTED_SET_PREVIEW_VIEWPORT_SIGNATURE_COUNT: usize = 1;
 const SET_PREVIEW_VIEWPORT_SIGNATURE: &str = "async setPreviewViewport(sessionId: string, bounds: PreviewBounds | null, owner: number) : Promise<Result<null, IpcError>> {";
 const REPOSITORY_PR_INSIGHTS_SIGNATURE: &str = "async getRepositoryPrInsights(repoPath: string) : Promise<Result<RepositoryPrInsightsState, IpcError>> {";
@@ -48,6 +52,21 @@ fn list_bus_inbox_fixture_uses_conversation_page() {
         signatures.into_iter().filter(|line| line.starts_with("async listBusInbox(")).collect();
     assert_eq!(inbox.len(), EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT);
     assert_eq!(inbox, [LIST_BUS_INBOX_SIGNATURE]);
+}
+
+#[test]
+fn repository_settings_commands_have_scoped_typed_signatures() {
+    let registered = ipc_registration::registered_source_commands();
+    assert!(registered.len() >= MINIMUM_COMMAND_POPULATION);
+    let signatures: Vec<&str> =
+        include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
+    assert_eq!(signatures.len(), registered.len());
+    let settings: Vec<&str> = signatures
+        .into_iter()
+        .filter(|line| REPOSITORY_SETTINGS_SIGNATURES.contains(line))
+        .collect();
+    assert_eq!(settings.len(), REPOSITORY_SETTINGS_SIGNATURES.len());
+    assert_eq!(settings, REPOSITORY_SETTINGS_SIGNATURES);
 }
 
 #[test]

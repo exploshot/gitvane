@@ -5,6 +5,7 @@ pub use shared_types::{MergeCleanup, MergeOutcome, MergeStatus};
 use std::io::{Read, Write};
 use std::process::{Command, Output, Stdio};
 
+use crate::StructuralPolicy;
 use crate::command_failure::bounded_failure_detail;
 use crate::git_environment::{
     GitEnvironmentPolicy, capture_capped_output, select_repository_location,
@@ -58,6 +59,7 @@ pub fn start_merge(
     no_ff: bool,
     message: Option<&str>,
     environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<MergeOutcome, Error> {
     if message.is_some_and(|value| value.contains('\0')) {
         return Err(Error::Validation { reason: INVALID_MESSAGE.to_owned() });
@@ -81,7 +83,7 @@ pub fn start_merge(
         capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
     let after = open_repository(repo_path)?;
     if !output.status.success() {
-        return paused_merge_or_error(&after, &output);
+        return paused_merge_or_error(&after, &output, policy);
     }
     let oid = head_oid(&after)?;
     let status = if after.state() == RepositoryState::Merge {
@@ -129,6 +131,7 @@ pub(crate) fn fast_forward_merge(
 pub fn continue_merge(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
+    _policy: StructuralPolicy,
 ) -> Result<MergeOutcome, Error> {
     let repo = open_repository(repo_path)?;
     if repo.state() != RepositoryState::Merge {
@@ -188,7 +191,11 @@ pub(crate) fn command(
     Ok(command)
 }
 
-fn paused_merge_or_error(repo: &Repository, output: &Output) -> Result<MergeOutcome, Error> {
+fn paused_merge_or_error(
+    repo: &Repository,
+    output: &Output,
+    policy: StructuralPolicy,
+) -> Result<MergeOutcome, Error> {
     if repo.state() != RepositoryState::Merge {
         return Err(output_error(output));
     }
@@ -196,7 +203,7 @@ fn paused_merge_or_error(repo: &Repository, output: &Output) -> Result<MergeOutc
     if !index.has_conflicts() {
         return Err(output_error(output));
     }
-    let structurally_resolved_paths = if structural_replay::enabled(repo)? {
+    let structurally_resolved_paths = if policy.is_enabled() {
         structural_replay::resolve_merge_conflicts(repo, &mut index)?
     } else {
         Vec::new()

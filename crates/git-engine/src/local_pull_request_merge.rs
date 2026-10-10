@@ -122,8 +122,16 @@ pub fn merge_local_pull_request(
     request: &MergeLocalPullRequestRequest,
     gate: &LocalMergeGate,
     environment: GitEnvironmentPolicy,
+    policy: crate::StructuralPolicy,
 ) -> Result<MergeLocalPullRequestOutcome, Error> {
-    merge_local_pull_request_with_rendezvous(repo_path, request, gate, environment, || Ok(()))
+    merge_local_pull_request_with_rendezvous(
+        repo_path,
+        request,
+        gate,
+        environment,
+        || Ok(()),
+        policy,
+    )
 }
 
 pub fn merge_local_pull_request_on_target(
@@ -132,6 +140,7 @@ pub fn merge_local_pull_request_on_target(
     expected_target_oid: &str,
     gate: &LocalMergeGate,
     environment: GitEnvironmentPolicy,
+    policy: crate::StructuralPolicy,
 ) -> Result<MergeLocalPullRequestOutcome, Error> {
     merge_local_pull_request_on_target_with_rendezvous(
         repo_path,
@@ -140,6 +149,7 @@ pub fn merge_local_pull_request_on_target(
         gate,
         environment,
         || Ok(()),
+        policy,
     )
 }
 
@@ -150,6 +160,7 @@ pub fn merge_local_pull_request_on_target_with_rendezvous<F>(
     gate: &LocalMergeGate,
     environment: GitEnvironmentPolicy,
     rendezvous: F,
+    policy: crate::StructuralPolicy,
 ) -> Result<MergeLocalPullRequestOutcome, Error>
 where
     F: FnOnce() -> Result<(), Error>,
@@ -161,6 +172,7 @@ where
         gate,
         environment,
         rendezvous,
+        policy,
     )
 }
 
@@ -171,6 +183,7 @@ pub fn merge_local_pull_request_with_rendezvous<F>(
     gate: &LocalMergeGate,
     environment: GitEnvironmentPolicy,
     rendezvous: F,
+    policy: crate::StructuralPolicy,
 ) -> Result<MergeLocalPullRequestOutcome, Error>
 where
     F: FnOnce() -> Result<(), Error>,
@@ -182,6 +195,7 @@ where
         gate,
         environment,
         rendezvous,
+        policy,
     )
 }
 
@@ -192,6 +206,7 @@ fn merge_local_pull_request_at_target<F>(
     gate: &LocalMergeGate,
     environment: GitEnvironmentPolicy,
     rendezvous: F,
+    policy: crate::StructuralPolicy,
 ) -> Result<MergeLocalPullRequestOutcome, Error>
 where
     F: FnOnce() -> Result<(), Error>,
@@ -285,7 +300,7 @@ where
     if index.len() > MAX_LOCAL_MERGE_INDEX_ENTRIES {
         return Err(validation("local merge index exceeds its entry limit"));
     }
-    if index.has_conflicts() && structural_replay::enabled(&repository)? {
+    if index.has_conflicts() && policy.is_enabled() {
         structural_replay::resolve_merge_conflicts_in_memory(&repository, &mut index)?;
     }
     if index.has_conflicts() {

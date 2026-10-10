@@ -143,8 +143,17 @@ pub fn pull_branch(
     source: &dyn CredentialSource,
     cancelled: &dyn Fn() -> bool,
     environment: crate::GitEnvironmentPolicy,
+    policy: crate::StructuralPolicy,
 ) -> Result<PullOutcome, Error> {
-    pull_branch_with_conflict_policy(repo_path, request, source, cancelled, false, environment)
+    pull_branch_with_conflict_policy(
+        repo_path,
+        request,
+        source,
+        cancelled,
+        false,
+        environment,
+        policy,
+    )
 }
 
 pub fn pull_branch_aborting_conflicts(
@@ -153,8 +162,17 @@ pub fn pull_branch_aborting_conflicts(
     source: &dyn CredentialSource,
     cancelled: &dyn Fn() -> bool,
     environment: crate::GitEnvironmentPolicy,
+    policy: crate::StructuralPolicy,
 ) -> Result<PullOutcome, Error> {
-    pull_branch_with_conflict_policy(repo_path, request, source, cancelled, true, environment)
+    pull_branch_with_conflict_policy(
+        repo_path,
+        request,
+        source,
+        cancelled,
+        true,
+        environment,
+        policy,
+    )
 }
 
 fn pull_branch_with_conflict_policy(
@@ -164,6 +182,7 @@ fn pull_branch_with_conflict_policy(
     cancelled: &dyn Fn() -> bool,
     abort_conflicts: bool,
     environment: crate::GitEnvironmentPolicy,
+    policy: crate::StructuralPolicy,
 ) -> Result<PullOutcome, Error> {
     let repo = open_repository(repo_path)?;
     let mut outcome = PullOutcome {
@@ -322,7 +341,8 @@ fn pull_branch_with_conflict_policy(
         if !head_matches(&repo, &branch_ref, previous)? {
             return Ok(refused(outcome, PullRefusalReason::HeadChanged));
         }
-        let merged = start_merge(repo_path, &target.id().to_string(), no_ff, None, environment)?;
+        let merged =
+            start_merge(repo_path, &target.id().to_string(), no_ff, None, environment, policy)?;
         if abort_conflicts
             && matches!(
                 merged.status,

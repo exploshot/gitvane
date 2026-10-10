@@ -898,6 +898,7 @@ fn dispatch_mutation(
                 no_ff,
                 message.as_deref(),
                 environment,
+                crate::repository_settings::policy_at(path)?,
             )?;
             if let Some(candidate) = candidate {
                 if matches!(
@@ -922,7 +923,11 @@ fn dispatch_mutation(
                 None if cleanup => Some(git_engine::merge_cleanup_candidate(path)?),
                 None => None,
             };
-            let mut outcome = git_engine::continue_merge(path, environment)?;
+            let mut outcome = git_engine::continue_merge(
+                path,
+                environment,
+                crate::repository_settings::policy_at(path)?,
+            )?;
             if let Some(candidate) = candidate {
                 outcome.cleanup = git_engine::cleanup_merged_branch(path, &candidate, environment)?;
             }
@@ -1350,8 +1355,15 @@ pub fn merge_local_pull_request_mutation_on_target_with_checkpoint(
             &gate,
             environment,
             checkpoint,
+            crate::repository_settings::policy_at(path)?,
         )?,
-        None => git_engine::merge_local_pull_request(path, &engine_request, &gate, environment)?,
+        None => git_engine::merge_local_pull_request(
+            path,
+            &engine_request,
+            &gate,
+            environment,
+            crate::repository_settings::policy_at(path)?,
+        )?,
     };
     Ok(merge_outcome(outcome))
 }

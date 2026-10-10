@@ -246,7 +246,6 @@ const SOURCE_CORPUS_METADATA: &str = "case.json";
 const SOURCE_CORPUS_STATES: [&str; 4] = ["base", "ours", "theirs", "expected"];
 const STRUCTURAL_HELPER: &str = env!("CARGO_BIN_EXE_gitvane-structural-helper");
 const STRUCTURAL_HELPER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
-const STRUCTURAL_ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
 const MIN_SOURCE_CORPUS_POPULATION: usize = 1;
 const HELD_OUT_CORPUS_CASES: usize = 4;
 const EXPECTED_FALSE_POSITIVES: usize = 8;
@@ -503,6 +502,7 @@ struct Scenario {
     validated: ValidatedStack,
     originals: Vec<(String, Oid)>,
     trunk: Oid,
+    structural_policy: git_engine::StructuralPolicy,
 }
 
 impl Scenario {
@@ -527,8 +527,28 @@ impl Scenario {
     }
 
     fn preview(&self) -> StackPreview {
-        preview_restack(self.repo_path(), &self.validated, STACK_RESTACK_MAX_REPLAY_COMMITS)
-            .unwrap()
+        preview_restack(
+            self.repo_path(),
+            &self.validated,
+            STACK_RESTACK_MAX_REPLAY_COMMITS,
+            self.structural_policy,
+        )
+        .unwrap()
+    }
+
+    fn context<'a>(&'a self, pause_root: &'a Path) -> StackRestackContext<'a> {
+        StackRestackContext {
+            repo_path: self.repo_path(),
+            worktree_root: pause_root,
+            now_unix_ms: NOW_UNIX_MS,
+            synthetic_anchor_max_commits: STACK_RESTACK_MAX_REPLAY_COMMITS,
+            structural_policy: self.structural_policy,
+        }
+    }
+
+    fn with_policy(mut self, policy: git_engine::StructuralPolicy) -> Self {
+        self.structural_policy = policy;
+        self
     }
 
     fn assert_refs_at_originals(&self) {
@@ -536,15 +556,6 @@ impl Scenario {
         for (branch_name, original) in &self.originals {
             assert_eq!(tip(self.repo(), branch_name), *original, "{branch_name} must not move");
         }
-    }
-}
-
-fn context<'a>(repo_path: &'a str, pause_root: &'a Path) -> StackRestackContext<'a> {
-    StackRestackContext {
-        repo_path,
-        worktree_root: pause_root,
-        now_unix_ms: NOW_UNIX_MS,
-        synthetic_anchor_max_commits: STACK_RESTACK_MAX_REPLAY_COMMITS,
     }
 }
 
@@ -609,7 +620,13 @@ fn scenario(name: &str, branches: &[&str], build: impl Fn(&Repository, Oid)) -> 
         .map(|branch_name| (branch_name.to_string(), tip(&fixture.local, branch_name)))
         .collect();
     let trunk = advance_trunk(&fixture.local);
-    Scenario { fixture, validated, originals, trunk }
+    Scenario {
+        fixture,
+        validated,
+        originals,
+        trunk,
+        structural_policy: git_engine::StructuralPolicy::Enabled,
+    }
 }
 
 fn linear_scenario(name: &str) -> Scenario {
@@ -663,7 +680,13 @@ fn nested_blob_removal_scenario(name: &str) -> Scenario {
         repo.reference(MAIN_REF, trunk, true, REF_LOG).unwrap();
         (validated, originals, trunk)
     };
-    Scenario { fixture, validated, originals, trunk }
+    Scenario {
+        fixture,
+        validated,
+        originals,
+        trunk,
+        structural_policy: git_engine::StructuralPolicy::Enabled,
+    }
 }
 
 fn forked_scenario(name: &str) -> Scenario {
@@ -688,7 +711,13 @@ fn up_to_date_linear_scenario(name: &str) -> Scenario {
         .map(|branch_name| (branch_name.to_string(), tip(&fixture.local, branch_name)))
         .collect();
     let trunk = fixture.local.refname_to_id(MAIN_REF).unwrap();
-    Scenario { fixture, validated, originals, trunk }
+    Scenario {
+        fixture,
+        validated,
+        originals,
+        trunk,
+        structural_policy: git_engine::StructuralPolicy::Enabled,
+    }
 }
 
 fn ordered_branches(scenario: &Scenario) -> Vec<String> {
@@ -777,7 +806,13 @@ fn conflicted_diamond_carry_scenario(name: &str) -> Scenario {
     assert_eq!(validated.ordered_nodes().len(), CARRY_BRANCHES.len());
     let originals = tips.iter().map(|(branch_name, oid)| (branch_name.to_string(), *oid)).collect();
     let trunk = advance_trunk(repo);
-    Scenario { fixture, validated, originals, trunk }
+    Scenario {
+        fixture,
+        validated,
+        originals,
+        trunk,
+        structural_policy: git_engine::StructuralPolicy::Enabled,
+    }
 }
 
 fn stack_rejection(error: Error) -> StackRejection {
@@ -954,7 +989,7 @@ fn apply_with(
     let preview = scenario.preview();
     let root = scenario.pause_root();
     apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
@@ -974,7 +1009,7 @@ fn gui_resolves_a_restack_conflict_in_a_worktree_under_the_git_directory() {
     let preview = scenario.preview();
     let mut journal = RecordingJournal::default();
     let operation = apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
@@ -1034,7 +1069,7 @@ fn gui_resolves_a_restack_conflict_in_a_worktree_under_the_git_directory() {
         .collect::<Vec<_>>();
     git_engine::resolve_merge_conflicts(&pause.worktree_path, &resolutions).unwrap();
     let completed = continue_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.validated,
         &operation,
         &pause.branch_name,
@@ -1056,7 +1091,7 @@ fn repeat_original_restack(scenario: &Scenario, journal: &mut RecordingJournal) 
     let preview = scenario.preview();
     let root = scenario.pause_root();
     apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &StackOperationId::new(SECOND_RESTACK_OPERATION_ID.to_string()),
         &scenario.validated,
         &preview,
@@ -1072,18 +1107,15 @@ fn apply_under(
     validated: &ValidatedStack,
     journal: &mut RecordingJournal,
 ) -> StackOperation {
-    let preview =
-        preview_restack(scenario.repo_path(), validated, STACK_RESTACK_MAX_REPLAY_COMMITS).unwrap();
-    let root = scenario.pause_root();
-    apply_restack(
-        context(scenario.repo_path(), &root),
-        operation_id,
+    let preview = preview_restack(
+        scenario.repo_path(),
         validated,
-        &preview,
-        &(),
-        journal,
+        STACK_RESTACK_MAX_REPLAY_COMMITS,
+        git_engine::StructuralPolicy::Enabled,
     )
-    .unwrap()
+    .unwrap();
+    let root = scenario.pause_root();
+    apply_restack(scenario.context(&root), operation_id, validated, &preview, &(), journal).unwrap()
 }
 
 struct CancelAfter {
@@ -1138,13 +1170,7 @@ fn run_continue(
     journal: &mut RecordingJournal,
 ) -> Result<StackOperation, Error> {
     let root = scenario.pause_root();
-    continue_restack(
-        context(scenario.repo_path(), &root),
-        &scenario.validated,
-        operation,
-        branch_name,
-        journal,
-    )
+    continue_restack(scenario.context(&root), &scenario.validated, operation, branch_name, journal)
 }
 
 fn run_skip(
@@ -1154,13 +1180,7 @@ fn run_skip(
     journal: &mut RecordingJournal,
 ) -> Result<StackOperation, Error> {
     let root = scenario.pause_root();
-    skip_restack_node(
-        context(scenario.repo_path(), &root),
-        &scenario.validated,
-        operation,
-        branch_name,
-        journal,
-    )
+    skip_restack_node(scenario.context(&root), &scenario.validated, operation, branch_name, journal)
 }
 
 fn run_abort(
@@ -1169,7 +1189,7 @@ fn run_abort(
     journal: &mut RecordingJournal,
 ) -> Result<StackOperation, Error> {
     let root = scenario.pause_root();
-    abort_restack(context(scenario.repo_path(), &root), &scenario.validated, operation, journal)
+    abort_restack(scenario.context(&root), &scenario.validated, operation, journal)
 }
 
 fn resolve_pause_file(
@@ -1708,7 +1728,13 @@ fn anchor_fixture_in(fixture: BareRemoteFixture, layers: AnchorLayers<'_>) -> Sc
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
     let validated = validate_stack(&stack, &ancestry).unwrap();
     let originals = vec![(PR3_BRANCH.to_string(), pr3_tip), (PR4_BRANCH.to_string(), pr4_tip)];
-    Scenario { fixture, validated, originals, trunk: trunk_tip }
+    Scenario {
+        fixture,
+        validated,
+        originals,
+        trunk: trunk_tip,
+        structural_policy: git_engine::StructuralPolicy::Enabled,
+    }
 }
 
 struct PartialAnchorLayers<'c> {
@@ -1829,7 +1855,13 @@ fn partially_merged_anchor_fixture(
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
     let validated = validate_stack(&stack, &ancestry).unwrap();
     let originals = vec![(PR3_BRANCH.to_string(), pr3_tip), (PR4_BRANCH.to_string(), pr4_tip)];
-    Scenario { fixture, validated, originals, trunk: trunk_tip }
+    Scenario {
+        fixture,
+        validated,
+        originals,
+        trunk: trunk_tip,
+        structural_policy: git_engine::StructuralPolicy::Enabled,
+    }
 }
 
 // NGG-404: rebase both layers onto an independent landing commit.
@@ -1933,7 +1965,13 @@ fn anchor_landing_fixture(name: &str, landing: AnchorLanding) -> Scenario {
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
     let validated = validate_stack(&stack, &ancestry).unwrap();
     let originals = vec![(PR3_BRANCH.to_string(), pr3_tip), (PR4_BRANCH.to_string(), pr4_tip)];
-    Scenario { fixture, validated, originals, trunk: trunk_tip }
+    Scenario {
+        fixture,
+        validated,
+        originals,
+        trunk: trunk_tip,
+        structural_policy: git_engine::StructuralPolicy::Enabled,
+    }
 }
 
 fn ancestor_fork_conflict_fixture(name: &str) -> Scenario {
@@ -1973,7 +2011,13 @@ fn ancestor_fork_conflict_fixture(name: &str) -> Scenario {
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
     let validated = validate_stack(&stack, &ancestry).unwrap();
     let originals = vec![(PR3_BRANCH.to_string(), branch_tip)];
-    Scenario { fixture, validated, originals, trunk: trunk_tip }
+    Scenario {
+        fixture,
+        validated,
+        originals,
+        trunk: trunk_tip,
+        structural_policy: git_engine::StructuralPolicy::Enabled,
+    }
 }
 
 fn detection_synthetic_anchor_would_see(scenario: &Scenario) -> (Oid, Oid, StackMergeDetection) {
@@ -2169,7 +2213,13 @@ fn diamond_scenario(
         (BRANCH_D.to_string(), d),
     ];
     let trunk = advance_trunk(&fixture.local);
-    Scenario { fixture, validated, originals, trunk }
+    Scenario {
+        fixture,
+        validated,
+        originals,
+        trunk,
+        structural_policy: git_engine::StructuralPolicy::Enabled,
+    }
 }
 
 fn external_join_scenario(name: &str, join: fn(&Repository, Oid, Oid, &str) -> Oid) -> Scenario {
@@ -2210,7 +2260,13 @@ fn external_join_scenario(name: &str, join: fn(&Repository, Oid, Oid, &str) -> O
     let validated = validate_stack(&stack, &ancestry).unwrap();
     let originals = vec![(BRANCH_A.to_string(), a), (BRANCH_B.to_string(), b)];
     let trunk = advance_trunk(&fixture.local);
-    Scenario { fixture, validated, originals, trunk }
+    Scenario {
+        fixture,
+        validated,
+        originals,
+        trunk,
+        structural_policy: git_engine::StructuralPolicy::Enabled,
+    }
 }
 
 fn diamond_join_scenario(name: &str) -> Scenario {
@@ -2336,7 +2392,13 @@ fn joined_sibling_conflict_scenario(name: &str) -> Scenario {
     assert_eq!(validated.ordered_nodes().len(), JOINED_SIBLING_BRANCHES.len());
     let originals = tips.iter().map(|(branch_name, oid)| (branch_name.to_string(), *oid)).collect();
     let trunk = advance_trunk(&fixture.local);
-    Scenario { fixture, validated, originals, trunk }
+    Scenario {
+        fixture,
+        validated,
+        originals,
+        trunk,
+        structural_policy: git_engine::StructuralPolicy::Enabled,
+    }
 }
 
 fn join_merge_gate_scenario(name: &str) -> Scenario {
@@ -2413,7 +2475,13 @@ fn join_merge_gate_scenario(name: &str) -> Scenario {
     let validated = validate_stack(&stack, &ancestry).unwrap();
     let originals =
         vec![(BRANCH_B.to_string(), b), (BRANCH_C.to_string(), c), (BRANCH_D.to_string(), d)];
-    Scenario { fixture, validated, originals, trunk: trunk_after_merge }
+    Scenario {
+        fixture,
+        validated,
+        originals,
+        trunk: trunk_after_merge,
+        structural_policy: git_engine::StructuralPolicy::Enabled,
+    }
 }
 
 fn lca_of_fork_and_trunk(scenario: &Scenario) -> Oid {
@@ -2492,7 +2560,8 @@ fn linear_preview_rewrites_every_layer_onto_the_moved_trunk_without_writing() {
         preview_restack(
             scenario.repo_path(),
             &scenario.validated,
-            STACK_RESTACK_MAX_REPLAY_COMMITS
+            STACK_RESTACK_MAX_REPLAY_COMMITS,
+            git_engine::StructuralPolicy::Enabled
         )
         .unwrap(),
         preview
@@ -2531,7 +2600,7 @@ fn apply_moves_every_linear_ref_and_refreshes_a_clean_checkout() {
     let mut journal = RecordingJournal::default();
 
     let operation = apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
@@ -2569,7 +2638,7 @@ fn apply_refuses_before_any_write_when_a_branch_moved_after_preview() {
     let mut journal = RecordingJournal::default();
 
     let error = apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
@@ -2596,7 +2665,7 @@ fn apply_refuses_a_dirty_checked_out_branch() {
     let mut journal = RecordingJournal::default();
 
     let error = apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
@@ -2852,7 +2921,7 @@ fn continue_after_resolution_restacks_the_paused_subtree_and_completes() {
     let root = scenario.pause_root();
 
     let unfinished = continue_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.validated,
         &operation,
         BRANCH_B,
@@ -2867,7 +2936,7 @@ fn continue_after_resolution_restacks_the_paused_subtree_and_completes() {
         }
     );
     let not_paused = continue_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.validated,
         &operation,
         BRANCH_C,
@@ -2882,7 +2951,7 @@ fn continue_after_resolution_restacks_the_paused_subtree_and_completes() {
     assert_eq!(resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT), pause_path);
 
     let completed = continue_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.validated,
         &operation,
         BRANCH_B,
@@ -2939,7 +3008,7 @@ fn a_recorded_resolution_prefills_the_same_three_way_conflict_on_a_later_restack
     let preview = scenario.preview();
     let root = scenario.pause_root();
     let second = apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &StackOperationId::new(SECOND_RESTACK_OPERATION_ID.to_string()),
         &scenario.validated,
         &preview,
@@ -3002,7 +3071,7 @@ fn a_pruned_recorded_tree_returns_to_normal_conflict_handling() {
     assert!(Repository::open(scenario.repo_path()).unwrap().find_tree(recorded_tree).is_err());
     journal.operation = None;
     let second = apply_restack(
-        context(scenario.repo_path(), &scenario.pause_root()),
+        scenario.context(&scenario.pause_root()),
         &StackOperationId::new(SECOND_RESTACK_OPERATION_ID.to_string()),
         &scenario.validated,
         &scenario.preview(),
@@ -3101,7 +3170,7 @@ fn a_recorded_join_resolution_prefills_the_same_merge_on_a_later_restack() {
     let preview = scenario.preview();
     let root = scenario.pause_root();
     let second = apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &StackOperationId::new(SECOND_RESTACK_OPERATION_ID.to_string()),
         &scenario.validated,
         &preview,
@@ -3135,7 +3204,7 @@ fn skip_leaves_the_conflicted_subtree_in_place_and_completes() {
     let root = scenario.pause_root();
 
     let completed = skip_restack_node(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.validated,
         &operation,
         BRANCH_B,
@@ -3185,13 +3254,9 @@ fn abort_restores_every_ref_and_removes_backups_and_pause_worktrees() {
     assert_eq!(applied, clean + carried);
     let root = scenario.pause_root();
 
-    let aborted = abort_restack(
-        context(scenario.repo_path(), &root),
-        &scenario.validated,
-        &operation,
-        &mut journal,
-    )
-    .unwrap();
+    let aborted =
+        abort_restack(scenario.context(&root), &scenario.validated, &operation, &mut journal)
+            .unwrap();
 
     assert_eq!(aborted.state, StackOperationState::Aborted);
     assert_eq!(journal.operation.as_ref(), Some(&aborted));
@@ -3201,7 +3266,7 @@ fn abort_restores_every_ref_and_removes_backups_and_pause_worktrees() {
     assert_no_restack_residue(&scenario, &[]);
 
     let finished = continue_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.validated,
         &aborted,
         BRANCH_B,
@@ -3423,7 +3488,7 @@ fn a_journal_failure_after_refs_moved_records_the_operation_as_failed() {
     let mut journal = RecordingJournal { fault: Some(Fault::StepState), ..Default::default() };
 
     let error = apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
@@ -4090,7 +4155,7 @@ fn squash_and_revert_layers_restack_cleanly_when_only_a_nearby_edit_is_concurren
     let mut journal = RecordingJournal::default();
     let root = scenario.pause_root();
     let operation = apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
@@ -4255,12 +4320,18 @@ fn a_synthetic_anchor_walk_past_its_bound_declines_and_names_the_bound() {
         scenario.repo_path(),
         &scenario.validated,
         STACK_RESTACK_MAX_REPLAY_COMMITS,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(verdict(&within_bound, PR3_BRANCH), StackNodePreviewVerdict::NeedsResolution);
 
-    let error = preview_restack(scenario.repo_path(), &scenario.validated, SMALL_ANCHOR_WALK_BOUND)
-        .unwrap_err();
+    let error = preview_restack(
+        scenario.repo_path(),
+        &scenario.validated,
+        SMALL_ANCHOR_WALK_BOUND,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap_err();
     let rendered = error.to_string();
     match stack_rejection(error) {
         StackRejection::RestackSyntheticAnchorBoundExceeded {
@@ -4470,7 +4541,7 @@ fn squash_and_revert_layers_restack_cleanly_across_a_trunk_line_insertion() {
     let mut journal = RecordingJournal::default();
     let root = scenario.pause_root();
     let operation = apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
@@ -4502,7 +4573,7 @@ fn squash_and_revert_layers_preserve_picked_commit_whitespace_through_restack() 
     let mut journal = RecordingJournal::default();
     let root = scenario.pause_root();
     let operation = apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
@@ -5305,7 +5376,7 @@ fn diamond_apply_moves_every_ref_including_the_rebuilt_join() {
     let root = scenario.pause_root();
 
     let operation = apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
@@ -5479,6 +5550,7 @@ fn a_join_whose_external_secondary_branch_was_deleted_refuses_by_name() {
         scenario.repo_path(),
         &scenario.validated,
         STACK_RESTACK_MAX_REPLAY_COMMITS,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     match stack_rejection(error) {
@@ -5546,7 +5618,7 @@ fn a_join_merge_preceded_by_its_own_commit_is_rebuilt_in_place() {
     let root = scenario.pause_root();
 
     let operation = apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
@@ -5796,7 +5868,7 @@ fn a_discovered_diamond_restacks_the_join_over_its_discovered_parents() {
     let root = discovered.pause_root();
 
     let operation = apply_restack(
-        context(discovered.repo_path(), &root),
+        discovered.context(&root),
         &discovered.operation_id(),
         &discovered.validated,
         &preview,
@@ -7291,13 +7363,17 @@ fn repeated_restacks_accumulate_restore_scopes_until_pruned_to_a_bounded_count()
     let mut validated = discover(&scenario.fixture);
     for index in 0..RETENTION_ATTEMPTS {
         let operation_id = StackOperationId::new(format!("retention-op-{index}"));
-        let preview =
-            preview_restack(scenario.repo_path(), &validated, STACK_RESTACK_MAX_REPLAY_COMMITS)
-                .unwrap();
+        let preview = preview_restack(
+            scenario.repo_path(),
+            &validated,
+            STACK_RESTACK_MAX_REPLAY_COMMITS,
+            git_engine::StructuralPolicy::Enabled,
+        )
+        .unwrap();
         let root = scenario.pause_root();
         let mut journal = RecordingJournal::default();
         let operation = apply_restack(
-            context(scenario.repo_path(), &root),
+            scenario.context(&root),
             &operation_id,
             &validated,
             &preview,
@@ -7924,15 +8000,23 @@ fn source_conflict_scenario(
     ours: &str,
     theirs: &str,
 ) -> Scenario {
-    source_conflict_scenario_with_branch(name, source_file, base, ours, Some(theirs))
+    source_conflict_scenario_with_policy(
+        name,
+        source_file,
+        base,
+        ours,
+        Some(theirs),
+        git_engine::StructuralPolicy::Disabled,
+    )
 }
 
-fn source_conflict_scenario_with_branch(
+fn source_conflict_scenario_with_policy(
     name: &str,
     source_file: &str,
     base: &str,
     ours: &str,
     theirs: Option<&str>,
+    structural_policy: git_engine::StructuralPolicy,
 ) -> Scenario {
     let fixture = BareRemoteFixture::new(name);
     let repo = &fixture.local;
@@ -7981,6 +8065,7 @@ fn source_conflict_scenario_with_branch(
         validated,
         originals: vec![(SOURCE_CORPUS_BRANCH.to_string(), original)],
         trunk,
+        structural_policy,
     }
 }
 
@@ -8033,7 +8118,6 @@ fn source_language_conflict_corpus_replays_through_restack() {
         }
 
         let scenario = source_conflict_scenario(name, &case.source_file, &base, &ours, &theirs);
-        scenario.repo().config().unwrap().set_bool("gitvane.structuralMerge", false).unwrap();
         let original =
             scenario.repo().find_commit(scenario.original(SOURCE_CORPUS_BRANCH)).unwrap();
         let trunk = scenario.repo().find_commit(scenario.trunk).unwrap();
@@ -8157,12 +8241,7 @@ fn structural_source_corpus_verdict_and_linear_replay() {
                     std::str::from_utf8(&ours).unwrap(),
                     std::str::from_utf8(&theirs).unwrap(),
                 );
-                scenario
-                    .repo()
-                    .config()
-                    .unwrap()
-                    .set_bool(STRUCTURAL_ENABLEMENT_KEY, true)
-                    .unwrap();
+                let scenario = scenario.with_policy(git_engine::StructuralPolicy::Enabled);
                 let preview = scenario.preview();
                 let original =
                     scenario.repo().find_commit(scenario.original(SOURCE_CORPUS_BRANCH)).unwrap();
@@ -8270,23 +8349,27 @@ fn structural_source_corpus_verdict_and_linear_replay() {
 }
 
 #[test]
-fn restack_result_carries_structural_drop_records() {
+fn enabled_structural_policy_resolves_restack_and_carries_drop_records() {
     const CASE_DIRECTORY: &str = "rs_adjacent_functions";
     const SOURCE_PATH: &str = "module.rs";
-    const ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
     let directory =
         Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE_CORPUS_DIRECTORY).join(CASE_DIRECTORY);
     let base = fs::read_to_string(directory.join("base.rs")).unwrap();
     let ours = fs::read_to_string(directory.join("ours.rs")).unwrap();
     let theirs = fs::read_to_string(directory.join("theirs.rs")).unwrap();
-    let scenario =
-        source_conflict_scenario("structural-dropped-result", SOURCE_PATH, &base, &ours, &theirs);
-    scenario.repo().config().unwrap().set_bool(ENABLEMENT_KEY, true).unwrap();
+    let scenario = source_conflict_scenario_with_policy(
+        "structural-dropped-result",
+        SOURCE_PATH,
+        &base,
+        &ours,
+        Some(&theirs),
+        git_engine::StructuralPolicy::Enabled,
+    );
     let preview = scenario.preview();
     let mut journal = RecordingJournal::default();
     let root = scenario.pause_root();
     let result = apply_restack_with_drops(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
@@ -8319,7 +8402,7 @@ fn continued_entity_winner_records_the_dropped_upstream_edit() {
     resolve_pause_file(&paused_operation, SOURCE_CORPUS_BRANCH, SOURCE_PATH, BRANCH);
     let root = scenario.pause_root();
     let result = continue_restack_with_drops(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.validated,
         &paused_operation,
         SOURCE_CORPUS_BRANCH,
@@ -8401,7 +8484,7 @@ fn failed_partial_drop_move(name: &str) -> (Scenario, RecordingJournal, StackOpe
     fs::write(blocked_reflog.join(REFLOG_BLOCKER), b"").unwrap();
     let root = scenario.pause_root();
     let failed = continue_restack_with_drops(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.validated,
         &paused_operation,
         SOURCE_CORPUS_BRANCH,
@@ -8441,7 +8524,7 @@ fn partially_committed_ref_move_replaces_drops_after_changed_resolution() {
     resolve_pause_file(&retry_operation, SOURCE_CORPUS_BRANCH, SOURCE_PATH, UPSTREAM);
     let root = scenario.pause_root();
     let retried = continue_restack_with_drops(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.validated,
         &retry_operation,
         SOURCE_CORPUS_BRANCH,
@@ -8470,7 +8553,7 @@ fn partially_committed_ref_move_keeps_each_moved_ref_drop_once_on_retry() {
     let retry_operation = journal.recorded().clone();
     let root = scenario.pause_root();
     let retried = continue_restack_with_drops(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.validated,
         &retry_operation,
         SOURCE_CORPUS_BRANCH,
@@ -8532,7 +8615,7 @@ fn continued_modify_delete_resolution_records_the_removed_upstream_entity() {
     assert!(!index.has_conflicts());
     index.write().unwrap();
     let result = continue_restack_with_drops(
-        context(scenario.repo_path(), &scenario.pause_root()),
+        scenario.context(&scenario.pause_root()),
         &scenario.validated,
         &operation,
         SOURCE_CORPUS_BRANCH,
@@ -8569,7 +8652,7 @@ fn continued_json_and_vue_deletions_record_upstream_entities() {
         index.conflict_remove(Path::new(path)).unwrap();
         index.write().unwrap();
         let result = continue_restack_with_drops(
-            context(scenario.repo_path(), &scenario.pause_root()),
+            scenario.context(&scenario.pause_root()),
             &scenario.validated,
             &operation,
             SOURCE_CORPUS_BRANCH,
@@ -8620,7 +8703,7 @@ fn continued_pause_records_an_incomplete_inspection_when_file_budget_is_exceeded
     index.conflict_remove(Path::new(SOURCE_PATH)).unwrap();
     index.write().unwrap();
     let result = continue_restack_with_drops(
-        context(scenario.repo_path(), &scenario.pause_root()),
+        scenario.context(&scenario.pause_root()),
         &scenario.validated,
         &operation,
         SOURCE_CORPUS_BRANCH,
@@ -8673,7 +8756,7 @@ fn continued_clean_join_divergence_records_the_removed_upstream_entity() {
     assert!(pauses[0].conflicted_paths.is_empty());
     resolve_pause_file(&operation, BRANCH_D, SOURCE_PATH, BASE);
     let result = continue_restack_with_drops(
-        context(scenario.repo_path(), &scenario.pause_root()),
+        scenario.context(&scenario.pause_root()),
         &scenario.validated,
         &operation,
         BRANCH_D,
@@ -8696,7 +8779,7 @@ fn a_failed_ref_move_does_not_persist_dropped_entities() {
     let mut journal = RecordingJournal::default();
     let root = scenario.pause_root();
     let result = apply_restack_with_drops(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
@@ -8725,7 +8808,7 @@ fn partially_committed_apply_ref_move_restores_moved_branches() {
         let mut journal = RecordingJournal::default();
         let root = scenario.pause_root();
         let result = apply_restack_with_drops(
-            context(scenario.repo_path(), &root),
+            scenario.context(&root),
             &scenario.operation_id(),
             &scenario.validated,
             &preview,
@@ -8801,7 +8884,6 @@ fn skipping_a_paused_node_discards_its_drops() {
 #[test]
 fn skipping_a_paused_node_commits_a_drop_from_replayed_descendants() {
     const CASE_DIRECTORY: &str = "rs_rename_vs_edit";
-    const ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
     const SOURCE_PATH: &str = "module.rs";
     let directory =
         Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE_CORPUS_DIRECTORY).join(CASE_DIRECTORY);
@@ -8833,7 +8915,8 @@ fn skipping_a_paused_node_commits_a_drop_from_replayed_descendants() {
     drop(primary);
     drop(secondary);
     let scenario = diamond_scenario(fixture, fork, a, b, c, d);
-    scenario.repo().config().unwrap().set_bool(ENABLEMENT_KEY, true).unwrap();
+
+    let scenario = scenario.with_policy(git_engine::StructuralPolicy::Enabled);
     let mut journal = RecordingJournal::default();
     let paused_operation = cancelled_operation(&scenario, ONE_BOUNDARY, &mut journal);
     assert_eq!(paused_branches(&paused_operation), vec![BRANCH_B]);
@@ -8841,7 +8924,7 @@ fn skipping_a_paused_node_commits_a_drop_from_replayed_descendants() {
     let root = scenario.pause_root();
 
     let result = skip_restack_node_with_drops(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.validated,
         &paused_operation,
         BRANCH_B,
@@ -8900,7 +8983,8 @@ fn structural_join_scenario(name: &str, original_join_content: &str) -> (Scenari
     drop(primary);
     drop(secondary);
     let scenario = diamond_scenario(fixture, fork, a, b, c, d);
-    scenario.repo().config().unwrap().set_bool("gitvane.structuralMerge", true).unwrap();
+
+    let scenario = scenario.with_policy(git_engine::StructuralPolicy::Enabled);
     (scenario, path)
 }
 
@@ -8975,7 +9059,8 @@ fn structural_enablement_keeps_clean_libgit2_picks_unchanged() {
         "fn first() -> i32 {\n    3\n}\n\n\n\n\n\n\n\n\n\nfn second() -> i32 {\n    4\n}\n";
     let scenario =
         source_conflict_scenario("structural-clean-pick", SOURCE_PATH, BASE, OURS, THEIRS);
-    scenario.repo().config().unwrap().set_bool("gitvane.structuralMerge", true).unwrap();
+
+    let scenario = scenario.with_policy(git_engine::StructuralPolicy::Enabled);
     let original = scenario.repo().find_commit(scenario.original(SOURCE_CORPUS_BRANCH)).unwrap();
     let trunk = scenario.repo().find_commit(scenario.trunk).unwrap();
     let index = scenario.repo().cherrypick_commit(&original, &trunk, 0, None).unwrap();
@@ -9004,7 +9089,8 @@ fn changed_structural_input_rejects_the_old_preview() {
     let theirs = fs::read_to_string(directory.join("theirs.rs")).unwrap();
     let scenario =
         source_conflict_scenario("structural-stale-preview", "module.rs", &base, &ours, &theirs);
-    scenario.repo().config().unwrap().set_bool("gitvane.structuralMerge", true).unwrap();
+
+    let scenario = scenario.with_policy(git_engine::StructuralPolicy::Enabled);
     let preview = scenario.preview();
     assert_eq!(verdict(&preview, SOURCE_CORPUS_BRANCH), StackNodePreviewVerdict::AutoResolved);
     let changed = format!("{ours}\nfn changed_after_preview() -> i32 {{ 5 }}\n");
@@ -9013,7 +9099,7 @@ fn changed_structural_input_rejects_the_old_preview() {
     let mut journal = RecordingJournal::default();
     let root = scenario.pause_root();
     let error = apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
@@ -9055,7 +9141,8 @@ fn structural_budget_decline_is_repeatable_under_concurrent_load() {
 #[test]
 fn synthetic_anchor_keeps_precedence_when_structural_merge_is_enabled() {
     let scenario = resolvable_synthetic_anchor_fixture("structural-synthetic-precedence");
-    scenario.repo().config().unwrap().set_bool("gitvane.structuralMerge", true).unwrap();
+
+    let scenario = scenario.with_policy(git_engine::StructuralPolicy::Enabled);
     let branches = scenario.validated.ordered_nodes();
     assert!(!branches.is_empty());
     assert!(tier1_direct_merge_conflicts(&scenario));
@@ -9167,8 +9254,10 @@ fn a_declined_structural_path_leaves_every_index_conflict_for_the_pause() {
         validated,
         originals: vec![(SOURCE_CORPUS_BRANCH.to_string(), original)],
         trunk,
+        structural_policy: git_engine::StructuralPolicy::Enabled,
     };
-    scenario.repo().config().unwrap().set_bool("gitvane.structuralMerge", true).unwrap();
+
+    let scenario = scenario.with_policy(git_engine::StructuralPolicy::Enabled);
     let preview = scenario.preview();
     assert_eq!(verdict(&preview, SOURCE_CORPUS_BRANCH), StackNodePreviewVerdict::NeedsResolution);
     let mut journal = RecordingJournal::default();
@@ -9193,6 +9282,7 @@ fn subtree_restack_preserves_the_parent_and_sibling_and_replays_descendants() {
         &scenario.validated,
         STACK_RESTACK_MAX_REPLAY_COMMITS,
         Some(BRANCH_B),
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(preview.root_branch.as_deref(), Some(BRANCH_B));
@@ -9206,7 +9296,7 @@ fn subtree_restack_preserves_the_parent_and_sibling_and_replays_descendants() {
     );
     let mut journal = RecordingJournal::default();
     let operation = apply_restack(
-        context(scenario.repo_path(), &scenario.pause_root()),
+        scenario.context(&scenario.pause_root()),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
@@ -9250,7 +9340,8 @@ fn subtree_restack_rejects_an_unknown_root() {
             scenario.repo_path(),
             &scenario.validated,
             STACK_RESTACK_MAX_REPLAY_COMMITS,
-            Some("missing")
+            Some("missing"),
+            git_engine::StructuralPolicy::Enabled
         )
         .is_err()
     );
@@ -9272,11 +9363,12 @@ fn subtree_restack_recovers_cancelled_scope_without_replaying_siblings() {
         &scenario.validated,
         STACK_RESTACK_MAX_REPLAY_COMMITS,
         Some(BRANCH_B),
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let mut journal = RecordingJournal::default();
     let result = apply_restack(
-        context(scenario.repo_path(), &scenario.pause_root()),
+        scenario.context(&scenario.pause_root()),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
@@ -9320,12 +9412,13 @@ fn subtree_conflict_continue_and_skip_preserve_parent_and_sibling_refs() {
             &scenario.validated,
             STACK_RESTACK_MAX_REPLAY_COMMITS,
             Some(BRANCH_B),
+            git_engine::StructuralPolicy::Enabled,
         )
         .unwrap();
         assert_eq!(verdict(&preview, BRANCH_B), StackNodePreviewVerdict::NeedsResolution);
         let mut journal = RecordingJournal::default();
         let operation = apply_restack(
-            context(scenario.repo_path(), &scenario.pause_root()),
+            scenario.context(&scenario.pause_root()),
             &scenario.operation_id(),
             &scenario.validated,
             &preview,

@@ -648,6 +648,7 @@ fn merge_uses_repository_identity_and_current_dates() {
         true,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("merge");
     assert_configured_commit(

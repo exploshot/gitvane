@@ -27,11 +27,7 @@ pub fn insight_loss(error: &IpcError) -> Option<InsightLoss> {
         IpcErrorCode::RepositoryPathUnavailable
         | IpcErrorCode::RepositoryNotFound
         | IpcErrorCode::WorktreeNotAWorkingTree => Some(InsightLoss::Repository),
-        IpcErrorCode::Transport
-        | IpcErrorCode::RemoteConnect
-        | IpcErrorCode::RemoteProtocol
-        | IpcErrorCode::RemoteDaemonArtifactUnavailable
-        | IpcErrorCode::RemoteRequestCapacityBusy => Some(InsightLoss::RemoteSession),
+        IpcErrorCode::RemotePeerClosed => Some(InsightLoss::RemoteSession),
         _ => None,
     }
 }

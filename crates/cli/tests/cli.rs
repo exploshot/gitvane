@@ -253,7 +253,7 @@ fn coupling_remote_shutdown_loss_is_typed_unavailable() {
         "Coupling based on recent commits\n".to_owned(),
     )
     .expect("ready output");
-    let lost = shared_errors::Error::RemoteTransport { reason: "remote connection closed" };
+    let lost = shared_errors::Error::RemotePeerClosed;
 
     let output = insights::settle(Ok(ready), Err(lost)).expect("unavailable coupling");
 
@@ -293,7 +293,7 @@ fn coupling_remote_repository_loss_is_typed_unavailable() {
 
 #[tokio::test]
 async fn coupling_remote_session_loss_is_typed_unavailable() {
-    let lost = shared_errors::Error::RemoteTransport { reason: "remote connection closed" };
+    let lost = shared_errors::Error::RemotePeerClosed;
 
     let output = insights::present_coupling(Err(lost.into()), "src/a.ts")
         .expect("transport loss must be unavailable");
@@ -307,17 +307,15 @@ async fn coupling_remote_session_loss_is_typed_unavailable() {
         grant: Some("main".to_owned()),
         ..GlobalArgs::default()
     };
-    let output = commands::run(
+    let error = commands::run(
         Command::Insights {
             command: InsightsCommand::Coupling { path: common::TRACKED.to_owned() },
         },
         &global,
     )
     .await
-    .expect("remote session loss must be unavailable");
-
-    assert_eq!(output.result["status"], "unavailable");
-    assert_eq!(output.result["reason"], "remoteSession");
+    .expect_err("missing runtime is a transport error");
+    assert_eq!(error.code(), "remote_transport");
 }
 
 #[test]
@@ -328,10 +326,8 @@ fn gv_insights_preserve_loss_and_refusal_across_commands() {
         ("repository_not_found", ErrorClass::NotFound, false),
         ("worktree_not_a_working_tree", ErrorClass::NotFound, false),
         ("remote_peer_closed", ErrorClass::Transport, true),
-        ("remote_connect", ErrorClass::Transport, true),
-        ("remote_protocol", ErrorClass::Transport, true),
     ];
-    assert_eq!(cases.len(), 6);
+    assert_eq!(cases.len(), 4);
     let global = GlobalArgs {
         remote: Some(Path::new("/run/gitvane").to_path_buf()),
         ..GlobalArgs::default()
@@ -367,6 +363,31 @@ fn gv_insights_preserve_loss_and_refusal_across_commands() {
             let graph = gitvane_cli::commands::graph::unavailable_insight(kind, failure())
                 .expect("graph insight unavailable");
             assert_eq!(graph.result["status"], "unavailable");
+        }
+    }
+    let errors =
+        ["remote_transport", "remote_connect", "remote_protocol", "remote_request_capacity_busy"];
+    assert_eq!(errors.len(), 4);
+    for code in errors {
+        let failure = || gitvane_cli::Failure::Remote {
+            code,
+            class: ErrorClass::Transport,
+            message: "remote read failed".to_owned(),
+        };
+        assert!(insights::present_coupling(Err(failure()), common::TRACKED).is_err());
+        assert!(
+            insights::unavailable_for(&InsightsCommand::Hotspots { since: Some(0) }, failure())
+                .is_err()
+        );
+        assert!(insights::unavailable_open(failure(), &global, InsightsKind::Messages).is_err());
+        assert!(insights::unavailable_open(failure(), &global, InsightsKind::Size).is_err());
+        assert!(!gitvane_cli::commands::agent::stats_loss(&failure()));
+        for kind in [
+            gitvane_cli::commands::graph::GraphInsightKind::DateMap,
+            gitvane_cli::commands::graph::GraphInsightKind::DateSelection,
+            gitvane_cli::commands::graph::GraphInsightKind::HeatRange,
+        ] {
+            assert!(gitvane_cli::commands::graph::unavailable_insight(kind, failure()).is_err());
         }
     }
     let refused = || gitvane_cli::Failure::Remote {

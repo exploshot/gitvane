@@ -123,10 +123,11 @@ describe('GcReviewAnalysisPanel', () => {
     expect(wrapper.get('.review-analysis-error').text()).toContain('not open in this session')
   })
 
-  it('shows hotspot losses as unavailable without an alert', async () => {
+  it('shows rejected hotspot reads as errors', async () => {
     const cases = [
       'repository_not_found', 'repository_path_unavailable', 'worktree_not_a_working_tree',
-      'transport', 'remote_connect', 'remote_protocol',
+      'remote_peer_closed', 'transport', 'remote_connect', 'remote_protocol',
+      'remote_request_capacity_busy',
     ] as const
     expect(cases.length).toBeGreaterThan(0)
     for (const code of cases) {
@@ -137,8 +138,8 @@ describe('GcReviewAnalysisPanel', () => {
         analysis: analysis(), density: '10x', repositoryPath: '/repo',
       } })
       await flushPromises()
-      expect(wrapper.get('.review-analysis-unavailable[role="status"]').text()).toBe(REVIEW_ANALYSIS_COPY.hotspotsUnavailable)
-      expect(wrapper.find('.review-analysis-error').exists()).toBe(false)
+      expect(wrapper.get('.review-analysis-error').text()).toContain('insight source unavailable')
+      expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
       wrapper.unmount()
       vi.restoreAllMocks()
     }

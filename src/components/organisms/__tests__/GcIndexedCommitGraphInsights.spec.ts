@@ -9,6 +9,7 @@ import { INDEX_ROW_HEIGHT, physicalScroll } from '@/composables/useIndexedHistor
 import { INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
 import { GRAPH_HEAT_RANGE_LIMIT, GRAPH_INSIGHTS_COPY, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 import { graphDateBounds } from '@/composables/graphInsights'
+import { IpcApiError } from '@/api/ipcResult'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn(), getCommitPosition: vi.fn() }))
@@ -124,18 +125,54 @@ it('loads optional heat only for visible indexed rows and brushes dates without 
   expect(wrapper.find('[data-commit-sha="0000000000000000000000000000000000000000"]').exists()).toBe(false)
 })
 
-it('renders an unavailable insight state once when the repository read fails', async () => {
+it('renders an insight error once when the repository read fails', async () => {
   readyHistory()
   insights.dateMap.mockRejectedValue(new Error('repository missing'))
   const wrapper = graph()
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(true)
+  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toContain('repository missing')
+  expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(false)
   await wrapper.get('[data-ui="indexed-history-scroll"]').trigger('scroll')
   await vi.advanceTimersByTimeAsync(500)
   expect(insights.dateMap).toHaveBeenCalledTimes(1)
   expect(insights.heatRange).not.toHaveBeenCalled()
+})
+
+const insightReadStages = ['dateMap', 'dateSelection', 'heatRange'] as const
+it('covers every graph insight read stage', () => {
+  expect(insightReadStages.length).toBeGreaterThan(0)
+})
+
+it.each(insightReadStages)('shows %s protocol rejection as an error', async insight => {
+  readyHistory()
+  insights[insight].mockRejectedValueOnce(new IpcApiError({ code: 'remote_protocol', message: 'protocol mismatch' }))
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(50)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  if (insight === 'dateSelection') {
+    await wrapper.get('[data-ui="graph-insights.to"]').setValue(String(MIDDLE_DATE_BIN))
+    await vi.advanceTimersByTimeAsync(100)
+  }
+  if (insight === 'heatRange') {
+    await wrapper.get('[data-ui="graph-insights.metric"]').setValue('churn')
+    await vi.advanceTimersByTimeAsync(100)
+  }
+  expect(wrapper.get('[data-ui="graph-insights.error"][role="alert"]').text()).toContain('protocol mismatch')
+  expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(false)
+})
+
+it('shows a date map scope refusal as an error', async () => {
+  readyHistory()
+  insights.dateMap.mockRejectedValueOnce(new IpcApiError({ code: 'repository_not_in_session', message: 'scope refused' }))
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(50)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toContain('scope refused')
+  expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(false)
 })
 
 it('renders a typed unavailable heat outcome', async () => {
@@ -213,7 +250,7 @@ it('rejects an inconsistent minimap response before showing repository data', as
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(true)
+  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toBe(GRAPH_INSIGHTS_COPY.invalid)
   expect(wrapper.find('[data-ui="graph-insights.minimap"]').exists()).toBe(false)
 })
 
@@ -230,7 +267,7 @@ it('rejects an unordered minimap before applying date bounds', async () => {
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(true)
+  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toBe(GRAPH_INSIGHTS_COPY.invalid)
   expect(insights.dateSelection).not.toHaveBeenCalled()
 })
 
@@ -244,7 +281,7 @@ it('rejects a floor rounded minimap start before showing repository data', async
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(true)
+  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toBe(GRAPH_INSIGHTS_COPY.invalid)
   expect(wrapper.find('[data-ui="graph-insights.minimap"]').exists()).toBe(false)
 })
 

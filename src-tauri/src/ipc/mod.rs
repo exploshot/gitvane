@@ -2379,11 +2379,7 @@ pub fn unavailable_message_insights(error: IpcError) -> Result<MessageInsights, 
             MessageUnavailableReason::Repository
         }
         IpcErrorCode::WorktreeNotAWorkingTree => MessageUnavailableReason::Worktree,
-        IpcErrorCode::Transport
-        | IpcErrorCode::RemoteConnect
-        | IpcErrorCode::RemoteProtocol
-        | IpcErrorCode::RemoteDaemonArtifactUnavailable
-        | IpcErrorCode::RemoteRequestCapacityBusy => MessageUnavailableReason::RemoteSession,
+        IpcErrorCode::RemotePeerClosed => MessageUnavailableReason::RemoteSession,
         IpcErrorCode::Repo | IpcErrorCode::Git => MessageUnavailableReason::ReadFailure,
         _ => return Err(error),
     };

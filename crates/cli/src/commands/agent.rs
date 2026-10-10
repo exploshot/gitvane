@@ -579,7 +579,7 @@ pub fn stats_loss(error: &Failure) -> bool {
     matches!(
         error.code(),
         "repository_path_unavailable" | "repository_not_found" | "worktree_not_a_working_tree"
-    ) || error.class() == ErrorClass::Transport
+    ) || error.code() == Error::RemotePeerClosed.code()
         || matches!(error, Failure::Local(Error::Repo { .. }))
 }
 

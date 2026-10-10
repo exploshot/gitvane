@@ -3,7 +3,7 @@ use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views::sanitize;
 use clap::Subcommand;
-use shared_errors::{Error, ErrorClass};
+use shared_errors::Error;
 use shared_types::repository_insights::{
     CouplingReport, CouplingUnavailableReason, HistorySizeOutcome, HistorySizeUnavailable,
 };
@@ -91,21 +91,8 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
             let result =
                 match target.read(ReadOperation::HistorySize { scope: refs.into_scope() }).await {
                     Ok(result) => result,
-                    Err(error)
-                        if unavailable_size_read(&error, matches!(target, Target::Remote(_))) =>
-                    {
-                        return unavailable(
-                            if matches!(
-                                error.code(),
-                                "repository_path_unavailable" | "repository_not_found"
-                            ) {
-                                HistorySizeUnavailable::Repository
-                            } else if matches!(target, Target::Remote(_)) {
-                                HistorySizeUnavailable::RemoteSession
-                            } else {
-                                HistorySizeUnavailable::Repository
-                            },
-                        );
+                    Err(error) if unavailable_size_read(&error) => {
+                        return unavailable(size_unavailable_reason(&error));
                     }
                     Err(error) => return Err(error),
                 };
@@ -119,30 +106,30 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
 
 pub fn unavailable_open(
     error: Failure,
-    global: &GlobalArgs,
+    _global: &GlobalArgs,
     kind: InsightsKind,
 ) -> Result<Output, Failure> {
     if !(if matches!(kind, InsightsKind::Size) {
-        unavailable_size_read(&error, global.remote.is_some())
+        unavailable_size_read(&error)
     } else {
         unavailable_read(&error)
     }) {
         return Err(error);
     }
     if matches!(kind, InsightsKind::Size) {
-        return unavailable(size_unavailable_reason(&error, global));
+        return unavailable(size_unavailable_reason(&error));
     }
     render(unavailable_message_insights(&error))
 }
 
 pub fn unavailable_close(
     error: shared_errors::Error,
-    global: &GlobalArgs,
+    _global: &GlobalArgs,
     kind: InsightsKind,
 ) -> Result<Output, Failure> {
     let failure = Failure::Local(error);
     if !(if matches!(kind, InsightsKind::Size | InsightsKind::Coupling) {
-        unavailable_size_read(&failure, global.remote.is_some())
+        unavailable_size_read(&failure)
     } else {
         unavailable_read(&failure)
     }) {
@@ -150,16 +137,14 @@ pub fn unavailable_close(
     }
     match kind {
         InsightsKind::Messages => render(unavailable_message_insights(&failure)),
-        InsightsKind::Size => unavailable(size_unavailable_reason(&failure, global)),
+        InsightsKind::Size => unavailable(size_unavailable_reason(&failure)),
         InsightsKind::Hotspots => hotspots_unavailable(failure.message()),
         InsightsKind::Coupling => unavailable_for_coupling(failure),
     }
 }
 
-fn size_unavailable_reason(error: &Failure, global: &GlobalArgs) -> HistorySizeUnavailable {
-    if matches!(error.code(), "repository_path_unavailable" | "repository_not_found") {
-        HistorySizeUnavailable::Repository
-    } else if global.remote.is_some() || error.class() == ErrorClass::Transport {
+fn size_unavailable_reason(error: &Failure) -> HistorySizeUnavailable {
+    if error.code() == Error::RemotePeerClosed.code() {
         HistorySizeUnavailable::RemoteSession
     } else {
         HistorySizeUnavailable::Repository
@@ -213,16 +198,15 @@ pub fn unavailable_message_insights(error: &Failure) -> MessageInsights {
             MessageUnavailableReason::Repository
         }
         "worktree" | "worktree_not_a_working_tree" => MessageUnavailableReason::Worktree,
-        _ if matches!(error.class(), ErrorClass::Transport | ErrorClass::Busy) => {
-            MessageUnavailableReason::RemoteSession
-        }
+        code if code == Error::RemotePeerClosed.code() => MessageUnavailableReason::RemoteSession,
         _ => MessageUnavailableReason::ReadFailure,
     };
     MessageInsights::unavailable(reason)
 }
 
 fn unavailable_read(error: &Failure) -> bool {
-    matches!(error.class(), ErrorClass::NotFound | ErrorClass::Unavailable | ErrorClass::Transport)
+    repository_gone(error)
+        || error.code() == Error::RemotePeerClosed.code()
         || matches!(error, Failure::Local(Error::Repo { .. } | Error::Git { .. }))
 }
 
@@ -236,16 +220,15 @@ fn repository_gone(error: &Failure) -> bool {
 fn coupling_loss(error: &Failure) -> Option<CouplingUnavailableReason> {
     if repository_gone(error) {
         Some(CouplingUnavailableReason::Repository)
-    } else if error.class() == ErrorClass::Transport {
+    } else if error.code() == Error::RemotePeerClosed.code() {
         Some(CouplingUnavailableReason::RemoteSession)
     } else {
         None
     }
 }
 
-fn unavailable_size_read(error: &Failure, remote: bool) -> bool {
-    repository_gone(error)
-        || remote && matches!(error.class(), ErrorClass::Transport | ErrorClass::Unavailable)
+fn unavailable_size_read(error: &Failure) -> bool {
+    repository_gone(error) || error.code() == Error::RemotePeerClosed.code()
 }
 
 pub fn unavailable(reason: HistorySizeUnavailable) -> Result<Output, Failure> {

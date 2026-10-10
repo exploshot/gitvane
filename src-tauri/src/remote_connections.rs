@@ -1509,7 +1509,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "repository_lease_handoff_refused" => Ok(IpcErrorCode::RepositoryLeaseHandoffRefused),
         "agent_lease_not_found" => Ok(IpcErrorCode::AgentLeaseNotFound),
         "remote_transport" => Ok(IpcErrorCode::Transport),
-        "remote_peer_closed" => Ok(IpcErrorCode::Transport),
+        "remote_peer_closed" => Ok(IpcErrorCode::RemotePeerClosed),
         "remote_connect" => Ok(IpcErrorCode::RemoteConnect),
         "remote_connect_invalid_intent"
         | "remote_connect_input_too_large"

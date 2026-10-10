@@ -2,6 +2,8 @@ export const GRAPH_INSIGHTS_COPY = {
   show: 'Show history insights',
   hide: 'Hide history insights',
   unavailable: 'History insights are unavailable for this repository',
+  failed: 'History insights could not be loaded',
+  invalid: 'The application returned invalid history insights',
   loading: 'Loading history insights…',
   brushing: 'Filtering commit dates',
   none: 'No commits in this date range',

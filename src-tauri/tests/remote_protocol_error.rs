@@ -11,7 +11,7 @@ fn remote_protocol_refusal_has_a_stable_shell_code() {
 }
 
 #[test]
-fn remote_peer_closed_maps_to_the_transport_shell_code() {
+fn remote_peer_closed_maps_to_a_distinct_shell_code() {
     let error = IpcError::from(Error::RemotePeerClosed);
-    assert_eq!(error.code, IpcErrorCode::Transport);
+    assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
 }

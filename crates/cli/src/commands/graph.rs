@@ -3,7 +3,7 @@ use crate::target::Target;
 use crate::views;
 use clap::{Subcommand, ValueEnum};
 use serde::Serialize;
-use shared_errors::{Error, ErrorClass};
+use shared_errors::Error;
 use shared_types::repository_insights::{
     GraphDateMapOutcome, GraphDateSelectionOutcome, GraphHeatRangeOutcome,
     GraphInsightUnavailableReason,
@@ -61,7 +61,7 @@ fn insight_loss(error: &Failure) -> Option<GraphInsightUnavailableReason> {
         "repository_path_unavailable" | "repository_not_found" | "worktree_not_a_working_tree"
     ) {
         Some(GraphInsightUnavailableReason::Repository)
-    } else if error.class() == ErrorClass::Transport {
+    } else if error.code() == Error::RemotePeerClosed.code() {
         Some(GraphInsightUnavailableReason::RemoteSession)
     } else {
         None

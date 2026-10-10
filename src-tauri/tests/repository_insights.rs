@@ -145,13 +145,9 @@ fn every_insight_classifies_repository_and_remote_loss() {
         (IpcErrorCode::RepositoryPathUnavailable, false),
         (IpcErrorCode::RepositoryNotFound, false),
         (IpcErrorCode::WorktreeNotAWorkingTree, false),
-        (IpcErrorCode::Transport, true),
-        (IpcErrorCode::RemoteConnect, true),
-        (IpcErrorCode::RemoteProtocol, true),
-        (IpcErrorCode::RemoteDaemonArtifactUnavailable, true),
-        (IpcErrorCode::RemoteRequestCapacityBusy, true),
+        (IpcErrorCode::RemotePeerClosed, true),
     ];
-    assert_eq!(cases.len(), 8);
+    assert_eq!(cases.len(), 4);
     for (code, remote) in cases {
         let coupling = validate_coupling_read(Err(insight_error(code)), &["src/a.ts".to_owned()])
             .expect("coupling unavailable");
@@ -180,6 +176,59 @@ fn every_insight_classifies_repository_and_remote_loss() {
         let stats =
             classify_agent_run_stats(Err(insight_error(code))).expect("agent stats unavailable");
         assert_eq!(stats, RepositoryAgentRunStatsOutcome::RepositoryUnavailable);
+    }
+}
+
+#[test]
+fn every_insight_preserves_transport_and_protocol_errors() {
+    let codes = [
+        IpcErrorCode::Transport,
+        IpcErrorCode::RemoteConnect,
+        IpcErrorCode::RemoteProtocol,
+        IpcErrorCode::RemoteDaemonArtifactUnavailable,
+        IpcErrorCode::RemoteRequestCapacityBusy,
+    ];
+    assert_eq!(codes.len(), 5);
+    for code in codes {
+        let selected = &["src/a.ts".to_owned()];
+        assert_eq!(
+            validate_coupling_read(Err(insight_error(code)), selected)
+                .expect_err("coupling error")
+                .code,
+            code
+        );
+        assert_eq!(
+            classify_file_hotspots_read(Err(insight_error(code))).expect_err("hotspot error").code,
+            code
+        );
+        assert_eq!(
+            classify_graph_date_map_read(Err(insight_error(code)))
+                .expect_err("date map error")
+                .code,
+            code
+        );
+        assert_eq!(
+            classify_graph_date_selection_read(Err(insight_error(code)))
+                .expect_err("date selection error")
+                .code,
+            code
+        );
+        assert_eq!(
+            classify_graph_heat_read(Err(insight_error(code))).expect_err("heat error").code,
+            code
+        );
+        assert_eq!(
+            classify_history_size_read(Err(insight_error(code))).expect_err("size error").code,
+            code
+        );
+        assert_eq!(
+            unavailable_message_insights(insight_error(code)).expect_err("message error").code,
+            code
+        );
+        assert_eq!(
+            classify_agent_run_stats(Err(insight_error(code))).expect_err("stats error").code,
+            code
+        );
     }
 }
 

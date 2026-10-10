@@ -198,6 +198,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   getFeedbackKinds: notFixtured('getFeedbackKinds'),
   submitFeedback: notFixtured('submitFeedback'),
   getCommitGraph: notFixtured('getCommitGraph'),
+  getChangelog: notFixtured('getChangelog'),
   getRepositoryCoupling: notFixtured('getRepositoryCoupling'),
   getFileHotspots: notFixtured('getFileHotspots'),
   inspectContextTarget: notFixtured('inspectContextTarget'),

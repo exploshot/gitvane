@@ -165,13 +165,14 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 63;
-const TYPED_READ_COMMANDS: usize = 36;
+const READ_REGISTRY_COMMANDS: usize = 64;
+const TYPED_READ_COMMANDS: usize = 37;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
     "BranchHygiene",
     "BuildRebase",
     "ChangeToken",
+    "Changelog",
     "CommitGraph",
     "CommitIdentity",
     "CommitPatch",
@@ -492,7 +493,7 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 36] = [
     "continue_branch_integration_rebase",
     "abort_branch_integration_rebase",
 ];
-const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 23] = [
+const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 21] = [
     "save_workspace_session",
     "load_recent_repositories",
     "replace_recent_repositories",
@@ -503,8 +504,6 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 23] = [
     "list_cached_pull_requests",
     "sync_pull_requests",
     "save_review_draft",
-    "submit_review_draft",
-    "reconcile_review_draft_submission",
     "analyze_pull_request",
     "get_review_analysis_manifest",
     "get_review_analysis_page",
@@ -532,6 +531,9 @@ const LINK_REVIEW_TAB_IMPL: &str = "link_review_tab_repository_impl";
 const RETAINED_ADMISSION_PAYLOAD_COMMANDS: [&str; 3] =
     [REMOTE_BRANCH_REVIEW_COMMAND, "check_start_pull_request", "start_pull_request_in_browser"];
 const RETAINED_ADMISSION_PAYLOAD_COMMAND_FLOOR: usize = 1;
+const STORED_DRAFT_ADMISSION_PAYLOAD_COMMANDS: [&str; 2] =
+    ["submit_review_draft", "reconcile_review_draft_submission"];
+const STORED_DRAFT_ADMISSION_PAYLOAD_COMMAND_FLOOR: usize = 1;
 // see NGG-271: paths on the remote SSH host, not the local repository the
 // grant chokepoint guards; verified against the shared trust anchor below.
 const CONNECT_COMMAND: &str = "connect";
@@ -4134,6 +4136,8 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
         PERSISTED_OPAQUE_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
     let retained_admission: BTreeSet<String> =
         RETAINED_ADMISSION_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
+    let stored_draft_admission: BTreeSet<String> =
+        STORED_DRAFT_ADMISSION_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
     let remote_host: BTreeSet<String> =
         REMOTE_HOST_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
     let local_clone_destination: BTreeSet<String> =
@@ -4157,6 +4161,12 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
         retained_admission.len()
     );
     assert!(
+        stored_draft_admission.len() >= STORED_DRAFT_ADMISSION_PAYLOAD_COMMAND_FLOOR,
+        "{} commands classified as STORED_DRAFT_ADMISSION_PAYLOAD_COMMANDS; the floor is \
+         {STORED_DRAFT_ADMISSION_PAYLOAD_COMMAND_FLOOR}",
+        stored_draft_admission.len()
+    );
+    assert!(
         scoped_target.is_disjoint(&persisted_opaque),
         "SCOPED_TARGET_PAYLOAD_COMMANDS and PERSISTED_OPAQUE_PAYLOAD_COMMANDS overlap"
     );
@@ -4174,6 +4184,14 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
             && remote_host.is_disjoint(&retained_admission)
             && local_clone_destination.is_disjoint(&retained_admission),
         "RETAINED_ADMISSION_PAYLOAD_COMMANDS overlap another payload classification"
+    );
+    assert!(
+        scoped_target.is_disjoint(&stored_draft_admission)
+            && persisted_opaque.is_disjoint(&stored_draft_admission)
+            && retained_admission.is_disjoint(&stored_draft_admission)
+            && remote_host.is_disjoint(&stored_draft_admission)
+            && local_clone_destination.is_disjoint(&stored_draft_admission),
+        "STORED_DRAFT_ADMISSION_PAYLOAD_COMMANDS overlap another payload classification"
     );
     assert!(
         scoped_target.is_disjoint(&local_clone_destination),
@@ -4200,12 +4218,16 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
         .collect::<BTreeSet<String>>()
         .union(&retained_admission)
         .cloned()
+        .collect::<BTreeSet<String>>()
+        .union(&stored_draft_admission)
+        .cloned()
         .collect();
     assert_eq!(
         payload_carrying, classified,
         "a command now carries a path-bearing payload without being classified as \
          SCOPED_TARGET_PAYLOAD_COMMANDS, PERSISTED_OPAQUE_PAYLOAD_COMMANDS, \
-         RETAINED_ADMISSION_PAYLOAD_COMMANDS, REMOTE_HOST_PAYLOAD_COMMANDS or \
+         RETAINED_ADMISSION_PAYLOAD_COMMANDS, STORED_DRAFT_ADMISSION_PAYLOAD_COMMANDS, \
+         REMOTE_HOST_PAYLOAD_COMMANDS or \
          LOCAL_CLONE_DESTINATION_PAYLOAD_COMMANDS"
     );
 
@@ -4227,6 +4249,90 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
             !dispatched.contains(name),
             "{name} carries a persisted-opaque payload and must not be dispatched through the \
              repository-grant chokepoint"
+        );
+    }
+    let review_drafts = parse("src/review_draft_commands.rs");
+    let draft_helpers = free_functions(&review_drafts);
+    let interrupted = draft_helpers
+        .get("interrupted_submission_path")
+        .expect("interrupted submission path helper is defined");
+    let interrupted_calls = history_call_names(&interrupted.block);
+    assert!(interrupted_calls.contains("find_review_draft"));
+    assert!(interrupted_calls.contains("review_draft_repository_path"));
+    let stored_path = draft_helpers
+        .get("review_draft_repository_path")
+        .expect("stored draft repository path helper is defined");
+    let stored_path_calls = history_call_names(&stored_path.block);
+    assert!(stored_path_calls.contains("find_repository"));
+    assert!(stored_path_calls.contains("admitted_worktree_for_common_directory"));
+    let stored_draft_commands: BTreeSet<String> = stored_draft_admission
+        .iter()
+        .cloned()
+        .chain(std::iter::once("discard_review_draft".to_owned()))
+        .collect();
+    for name in &stored_draft_commands {
+        let (_, command) = universe
+            .commands
+            .get(name)
+            .unwrap_or_else(|| panic!("{name} is not a registered command"));
+        let (path_lookup, ownership_check, operation) = match name.as_str() {
+            "submit_review_draft" => (
+                "review_draft_repository_path",
+                "require_draft_for_checkout_impl",
+                "submit_review_draft_impl",
+            ),
+            "reconcile_review_draft_submission" => (
+                "interrupted_submission_path",
+                "recover_interrupted_submission_for_checkout_impl",
+                "reconcile_review_draft_submission_impl",
+            ),
+            "discard_review_draft" => (
+                "interrupted_submission_path",
+                "recover_interrupted_submission_for_checkout_impl",
+                "discard_review_draft_impl",
+            ),
+            _ => panic!("{name} has no stored draft admission mapping"),
+        };
+        let calls = history_call_names(command);
+        assert!(calls.contains(path_lookup), "{name} must load its stored checkout path");
+        assert!(
+            !calls.contains("recover_interrupted_review_draft_submission"),
+            "{name} must not recover SQL state outside checkout admission"
+        );
+        assert!(dispatched.contains(name), "{name} must retain the repository grant chokepoint");
+        struct StackDispatches<'ast>(Vec<&'ast syn::ExprCall>);
+        impl<'ast> Visit<'ast> for StackDispatches<'ast> {
+            fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+                if called_name(&call.func).as_deref() == Some(STACK_MUTATION_HELPER) {
+                    self.0.push(call);
+                }
+                syn::visit::visit_expr_call(self, call);
+            }
+        }
+        let mut dispatches = StackDispatches(Vec::new());
+        dispatches.visit_block(command);
+        assert_eq!(dispatches.0.len(), 1, "{name} must use one admitted stack mutation");
+        let dispatch = dispatches.0[0];
+        assert!(
+            matches!(dispatch.args.iter().nth(1), Some(Expr::Path(path))
+                if path.path.is_ident("repo_path")),
+            "{name} must dispatch the stored checkout path"
+        );
+        let Some(Expr::Closure(closure)) = dispatch.args.last() else {
+            panic!("{name} must retain the admitted mutation closure");
+        };
+        let Expr::Block(body) = closure.body.as_ref() else {
+            panic!("{name} must perform draft work inside the admission");
+        };
+        let mut ordered = OrderedReadCalls::default();
+        ordered.visit_block(&body.block);
+        let admission = ordered.calls.iter().position(|call| call == "admit");
+        let ownership = ordered.calls.iter().position(|call| call == ownership_check);
+        let mutation = ordered.calls.iter().position(|call| call == operation);
+        assert!(
+            matches!((admission, ownership, mutation), (Some(a), Some(o), Some(m))
+                if a < o && o < m),
+            "{name} must admit the checkout and match the draft before {operation}"
         );
     }
     for name in &remote_host {

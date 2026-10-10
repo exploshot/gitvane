@@ -4,6 +4,7 @@ mod ipc_registration {
 
 const MINIMUM_COMMAND_POPULATION: usize = 300;
 const SYNTHETIC_COMMAND_POPULATION: usize = 334;
+const CHANGELOG_SIGNATURE: &str = "async getChangelog(repoPath: string, fromRef: string, toRef: string) : Promise<Result<ChangelogReport, IpcError>> {";
 const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;
 const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {";
 const EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT: usize = 3;
@@ -58,6 +59,8 @@ fn registered_command_signatures_match_the_specta_export() {
     let registered = ipc_registration::registered_source_commands();
     assert!(registered.len() >= MINIMUM_COMMAND_POPULATION);
     let expected: Vec<&str> = include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
+    assert_eq!(expected.len(), registered.len());
+    assert_eq!(expected.iter().filter(|signature| **signature == CHANGELOG_SIGNATURE).count(), 1);
     let expansion_signatures: Vec<&str> =
         expected.iter().copied().filter(|line| line.contains("ReviewNode")).collect();
     assert_eq!(expansion_signatures.len(), EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT);

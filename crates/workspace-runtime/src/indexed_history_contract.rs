@@ -165,6 +165,7 @@ impl ReadOperation {
             | Self::StashShowPatch { .. }
             | Self::GraphPage { .. }
             | Self::LogPage { .. }
+            | Self::Changelog { .. }
             | Self::HistorySearch { .. }
             | Self::HistoryPurges {} => true,
             Self::ResolveRevision { revision, .. } => {

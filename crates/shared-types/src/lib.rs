@@ -51,7 +51,8 @@ mod commit_index;
 pub use commit_index::{CommitIndexStatus, CommitRange, HistoryIndexStatus};
 pub mod repository_insights;
 pub use repository_insights::{
-    GraphDateBin, GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatPoint, GraphHeatRange,
+    ChangelogEntry, ChangelogGroup, ChangelogReport, GraphDateBin, GraphDateMap,
+    GraphDateSelection, GraphHeatMetric, GraphHeatPoint, GraphHeatRange,
 };
 pub mod overlap;
 pub use overlap::{

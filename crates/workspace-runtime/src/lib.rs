@@ -11,6 +11,7 @@ pub mod agent_tooling;
 pub mod app_data;
 pub mod branch_hygiene;
 pub mod branch_integration;
+pub mod changelog;
 pub mod conflict_agent;
 pub mod credential_settlement;
 pub mod data_dir;

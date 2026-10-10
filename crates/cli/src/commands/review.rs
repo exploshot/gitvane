@@ -4,7 +4,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::Subcommand;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
-use shared_types::review_draft_ipc::{SaveReviewDraftRequest, SubmitReviewDraftRequest};
+use shared_types::review_draft_ipc::{
+    SaveReviewDraftRequest, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
+};
 use workspace_runtime::jobs::MutationInterruption;
 
 use crate::GlobalArgs;
@@ -59,6 +61,15 @@ const FILE_HELP: &str = "File to anchor a new thread to; requires --line";
 const LINE_HELP: &str = "Line to anchor a new thread to; requires --file";
 const OLD_HELP: &str = "Anchor the new thread to the old side of the diff";
 const LOCAL_ABOUT: &str = "Manage local review quality gates";
+
+pub fn submit_review_output(result: SubmitReviewDraftReceipt) -> Result<Output, Failure> {
+    if result.confirmed {
+        Output::new(SUBMIT_COMMAND, &result, REVIEW_SUBMITTED.to_owned())
+    } else {
+        Ok(Output::new(SUBMIT_COMMAND, &result, REVIEW_UNCONFIRMED.to_owned())?
+            .with_exit_class(ErrorClass::Conflict))
+    }
+}
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -458,12 +469,7 @@ pub async fn run(
                     ))
                 })
                 .await?;
-            if result.confirmed {
-                Output::new(SUBMIT_COMMAND, &result, REVIEW_SUBMITTED.to_owned())
-            } else {
-                Ok(Output::new(SUBMIT_COMMAND, &result, REVIEW_UNCONFIRMED.to_owned())?
-                    .with_exit_class(ErrorClass::Conflict))
-            }
+            submit_review_output(result)
         }
         ReviewCommand::Provider { command } => review_provider::run(command, target).await,
         ReviewCommand::Mark { command } => review_mark::run(command).await,

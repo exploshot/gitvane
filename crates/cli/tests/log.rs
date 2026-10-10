@@ -40,6 +40,119 @@ const PICKAXE_BLOB_MODE: i32 = 0o100644;
 const PATH_LOG_LIMIT: &str = "1";
 const PATH_LOG_CURSOR_FIELD: &str = "nextCursor";
 const PATH_LOG_TIME_STEP: i64 = 10;
+const FILTERED_PATH_HISTORY_COMMITS: usize = 2;
+const FILTERED_PATH_SINCE: &str = "--since=2023-12-01";
+const FILTERED_PATH_UNTIL: &str = "--until=2024-08-01";
+
+#[test]
+fn path_log_combines_graph_author_and_dates_in_text_and_json_pages() {
+    let fixture = common::repository();
+    let older = append_dated_commit(
+        &fixture.repo,
+        &fixture.path,
+        "older\n",
+        "older Alice",
+        "Alice",
+        1_704_067_200,
+    );
+    append_dated_commit(
+        &fixture.repo,
+        &fixture.path,
+        "middle\n",
+        "middle Bob",
+        "Bob",
+        1_709_251_200,
+    );
+    append_dated_path_commit(
+        &fixture.repo,
+        &fixture.path,
+        "unrelated.txt",
+        "unrelated\n",
+        "unrelated Alice",
+        "Alice",
+        1_711_929_600,
+    );
+    let newer = append_dated_commit(
+        &fixture.repo,
+        &fixture.path,
+        "newer\n",
+        "newer Alice",
+        "Alice",
+        1_719_792_000,
+    );
+    let selection =
+        ["--graph", "--oneline", "--author=Alice", FILTERED_PATH_SINCE, FILTERED_PATH_UNTIL];
+    let expected = git_log_shas(
+        &fixture.path,
+        &[
+            "--topo-order",
+            "--author=Alice",
+            FILTERED_PATH_SINCE,
+            FILTERED_PATH_UNTIL,
+            "--",
+            TRACKED,
+        ],
+    );
+    assert_eq!(expected.len(), FILTERED_PATH_HISTORY_COMMITS);
+    assert_eq!(expected, vec![newer.to_string(), older.to_string()]);
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["log", "--no-decorate"])
+        .args(selection)
+        .args(["--", TRACKED])
+        .output()
+        .unwrap();
+    assert!(stock.status.success());
+    let mut args = vec!["log"];
+    args.extend(selection);
+    args.extend(["--", TRACKED]);
+    let human = gv_in(&fixture.path, args);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    assert_eq!(human.stdout, stock.stdout);
+
+    let mut actual = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut args = vec!["log", "--limit", PATH_LOG_LIMIT];
+        args.extend(selection);
+        if let Some(value) = cursor.as_deref() {
+            args.extend(["--cursor", value]);
+        }
+        args.extend(["--", TRACKED]);
+        let (exit, reply) = json_in(&fixture.path, args);
+        assert_eq!(exit, 0, "{reply}");
+        assert_success(&reply, "log", "graphPage");
+        let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 1);
+        actual.push(nodes[0]["sha"].as_str().unwrap().to_owned());
+        cursor = reply["result"]["data"]["nextCursor"].as_object().map(|value| {
+            format!(
+                "{}:{}",
+                value["snapshotId"].as_str().unwrap(),
+                value["position"].as_str().unwrap()
+            )
+        });
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(actual.len(), FILTERED_PATH_HISTORY_COMMITS);
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn path_log_filtered_empty_selection_distinguishes_missing_path() {
+    let fixture = common::repository();
+    let (exit, missing) = json_in(&fixture.path, ["log", "--author=Nobody", "--", "missing.txt"]);
+    assert_eq!(exit, 4, "{missing}");
+    assert_failure(&missing, "revision_file_not_found", "not_found");
+
+    let (exit, present) = json_in(&fixture.path, ["log", "--author=Nobody", "--", TRACKED]);
+    assert_eq!(exit, 0, "{present}");
+    assert_success(&present, "log", "graphPage");
+    assert_eq!(present["result"]["data"]["nodes"].as_array().unwrap().len(), 0);
+}
 
 #[test]
 fn path_log_filters_history_and_pages_with_json_request_echo() {
@@ -711,9 +824,21 @@ fn append_dated_commit(
     author: &str,
     timestamp: i64,
 ) -> git2::Oid {
-    std::fs::write(directory.join(TRACKED), contents).unwrap();
+    append_dated_path_commit(repo, directory, TRACKED, contents, message, author, timestamp)
+}
+
+fn append_dated_path_commit(
+    repo: &git2::Repository,
+    directory: &Path,
+    path: &str,
+    contents: &str,
+    message: &str,
+    author: &str,
+    timestamp: i64,
+) -> git2::Oid {
+    std::fs::write(directory.join(path), contents).unwrap();
     let mut index = repo.index().unwrap();
-    index.add_path(Path::new(TRACKED)).unwrap();
+    index.add_path(Path::new(path)).unwrap();
     index.write().unwrap();
     let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
     let signature = git2::Signature::new(author, EMAIL, &git2::Time::new(timestamp, 0)).unwrap();

@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FlowApiError } from '@/api/flows'
 import GcFlowsView from '@/components/organisms/GcFlowsView.vue'
 import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
 import type { AgentRunDetail, FlowDefinition, FlowExecution, FlowRecord, FlowSimulation } from '@/types/generated/bindings'
@@ -102,6 +103,27 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('GcFlowsView', () => {
+  it.each([
+    { code: 'repository_path_unavailable' as const, message: 'unrelated diagnostic', expected: 'The repository is unavailable. Reopen it before starting this flow.' },
+    { code: 'ipc' as const, message: 'repository path unavailable', expected: 'The flow operation failed.' },
+  ])('classifies a start failure with code $code', async ({ code, message, expected }) => {
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    mocks.startFlowExecution.mockRejectedValue(new FlowApiError({ code, message }))
+    const wrapper = mount(GcFlowsView, { props: {
+      repositoryPath: '/tmp/example', targetBranch: 'main',
+    } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('input[aria-label="Package title"]').setValue('Implement issue')
+    await wrapper.get('textarea[aria-label="Package brief"]').setValue('Change code')
+    await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain(expected)
+  })
+
   it('drops the latest execution when its refresh becomes unavailable', async () => {
     const saved = fixture()
     saved.versions = [{ number: 1, definition: saved.draft }]

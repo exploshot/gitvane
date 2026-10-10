@@ -349,6 +349,7 @@ function startExecution(): void {
     || targetBranch === null || targetBranch === undefined || !title || !brief || checkpointPending.value) return
   const plan = packagePlan.value.split('\n').map(line => line.trim()).filter(Boolean)
   checkpointPending.value = true
+  operationError.value = null
   executionPoll = setInterval(() => { void refreshExecutions(flow.summary.id) }, FLOW_EXECUTION_POLL_MS)
   void backgroundTasks.track({ kind: 'flows', repoPath: repositoryPath, subject: flow.summary.name },
     () => startFlowExecution(flow.summary.id, version, {
@@ -357,7 +358,7 @@ function startExecution(): void {
       selectedExecutionId.value = execution.id
       tab.value = 'runs'
       return refreshExecutions(flow.summary.id)
-    }).catch(() => {}).finally(() => {
+    }).catch(error => { operationError.value = errorText(error) }).finally(() => {
       checkpointPending.value = false
       if (executionPoll !== null) clearInterval(executionPoll)
       executionPoll = null
@@ -368,6 +369,7 @@ function actOnCheckpoint(action: 'approve' | 'reject' | 'stop', nodeId: string):
   const execution = selectedExecution.value
   if (execution === null || execution.currentNodeId !== nodeId || checkpointPending.value) return
   checkpointPending.value = true
+  operationError.value = null
   executionPoll = setInterval(() => { void refreshExecutions(execution.flowId) }, FLOW_EXECUTION_POLL_MS)
   const run = action === 'approve' ? approveFlowExecution
     : action === 'reject' ? rejectFlowExecution : stopFlowExecution
@@ -380,7 +382,7 @@ function actOnCheckpoint(action: 'approve' | 'reject' | 'stop', nodeId: string):
         }
       }
       return refreshExecutions(execution.flowId)
-    }).catch(() => {}).finally(() => {
+    }).catch(error => { operationError.value = errorText(error) }).finally(() => {
       checkpointPending.value = false
       if (executionPoll !== null) clearInterval(executionPoll)
       executionPoll = null

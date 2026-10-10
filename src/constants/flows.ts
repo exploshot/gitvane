@@ -193,4 +193,5 @@ export const FLOW_VALIDATION_COPY: Record<string, string> = {
   flow_checkpoint: 'This checkpoint is no longer waiting for a decision.',
   flow_execution_changed: 'This execution changed. Reload it and try again.',
   flow_execution_unavailable: 'A flow execution resource is unavailable.',
+  repository_path_unavailable: 'The repository is unavailable. Reopen it before starting this flow.',
 }

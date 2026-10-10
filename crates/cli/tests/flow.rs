@@ -152,10 +152,48 @@ fn gv_flow_run_start_status_and_stop_preserve_unavailable_execution() {
     assert_eq!(status["command"], "flow.run.status");
     assert_eq!(status["result"]["id"], id);
     assert_eq!(status["result"]["state"], "unavailable");
-    let stopped =
+    let stop_result =
         run_flow_json(directory.path(), &["flow", "run", "stop", id, "--revision", &revision]);
+    assert_eq!(stop_result["command"], "flow.run.stop");
+    assert_eq!(stop_result["result"]["state"], "unavailable");
+    assert_eq!(stop_result["result"]["revision"], started["result"]["revision"]);
+}
+
+#[tokio::test]
+async fn gv_flow_run_stop_cannot_complete_cleanup_for_a_missing_repository() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let sql = store::open_app_sql_store(directory.path()).expect("open flow store");
+    workspace_runtime::flows::ensure_builtin(&sql).await.expect("built-in flow");
+    let id = shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex();
+    let package = FlowPackage {
+        repository_path: directory
+            .path()
+            .join("missing-repository")
+            .to_str()
+            .expect("repository path")
+            .to_owned(),
+        title: "CLI execution".to_owned(),
+        brief: "Implement the package".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: Some(vec!["Implement task".to_owned()]),
+    };
+    let execution = workspace_runtime::flow_execution::start(
+        id.clone(),
+        1,
+        workspace_runtime::flows::built_in_definition(),
+        package,
+        1,
+    )
+    .expect("running execution");
+    assert_eq!(execution.state, FlowExecutionState::Running);
+    sql.create_flow_execution(execution).await.expect("save execution");
+    drop(sql);
+
+    let stopped = run_flow_json(directory.path(), &["flow", "run", "stop", &id, "--revision", "0"]);
     assert_eq!(stopped["command"], "flow.run.stop");
-    assert_eq!(stopped["result"]["state"], "stopped");
+    assert_eq!(stopped["result"]["state"], "unavailable");
+    let saved = run_flow_json(directory.path(), &["flow", "run", "status", &id]);
+    assert_eq!(saved["result"]["state"], "unavailable");
 }
 
 #[tokio::test]

@@ -171,6 +171,20 @@ impl FlowNodeRunner for UnavailableRunner {
             Err(flow_error(FlowRejection::ExecutionUnavailable))
         })
     }
+
+    fn cleanup_stopped<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            if self.repository_missing {
+                return Err(Error::RepositoryPathUnavailable {
+                    path: PathBuf::from(&execution.package.repository_path),
+                });
+            }
+            Err(flow_error(FlowRejection::ExecutionUnavailable))
+        })
+    }
 }
 
 fn parse_package(value: &str) -> Result<FlowPackage, Error> {
@@ -223,10 +237,13 @@ async fn runner_for_execution_path(
     store: Arc<store::SqlStore>,
     repository_path: &str,
 ) -> Result<Arc<dyn FlowNodeRunner>, Failure> {
-    if git_engine::repository_metadata(repository_path).is_err() {
-        return Ok(Arc::new(UnavailableRunner { repository_missing: true }));
+    match git_engine::repository_metadata(repository_path) {
+        Ok(_) => live_runner(store, repository_path).await,
+        Err(Error::RepositoryPathUnavailable { .. }) => {
+            Ok(Arc::new(UnavailableRunner { repository_missing: true }))
+        }
+        Err(error) => Err(error.into()),
     }
-    live_runner(store, repository_path).await
 }
 
 async fn run_execution(
@@ -276,8 +293,11 @@ async fn run_execution(
             execution_output(FLOW_RUN_RESUME, &execution)
         }
         FlowRunCommand::Stop { id, revision } => {
-            let service =
-                FlowService::new(store, Arc::new(UnavailableRunner { repository_missing: false }));
+            let execution = store.get_flow_execution(id.clone()).await?;
+            let runner =
+                runner_for_execution_path(Arc::clone(&store), &execution.package.repository_path)
+                    .await?;
+            let service = FlowService::new(store, runner);
             let execution = service.stop(id, revision).await?;
             execution_output(FLOW_RUN_STOP, &execution)
         }

@@ -4466,10 +4466,10 @@ fn flow_package_repository_is_admitted_before_execution() {
                     if called_name(&path.func).as_deref() == Some("new")
                         && matches!(path.args.first(), Some(Expr::Reference(reference))
                             if matches!(reference.expr.as_ref(), Expr::Field(field)
-                                if matches!(field.base.as_ref(), Expr::Path(path))
+                                if matches!(field.base.as_ref(), Expr::Path(path)
                                     if path.path.is_ident("package"))
                                     && matches!(&field.member, syn::Member::Named(name)
-                                        if name == "repository_path"))))));
+                                        if name == "repository_path")))))));
 }
 
 // see NGG-346 (G6): inspect the registry gate reached by the command.

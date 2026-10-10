@@ -77,6 +77,10 @@ struct ProbeDriver {
 
 #[cfg(target_os = "linux")]
 impl BackendDriver for ProbeDriver {
+    fn probe_liveness(&self) -> shared_errors::Result<bool> {
+        Ok(true)
+    }
+
     fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
         Ok(GuestExit::Code { code: PROBE_SUCCESS_CODE })
     }

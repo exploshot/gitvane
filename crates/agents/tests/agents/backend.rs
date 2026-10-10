@@ -864,6 +864,10 @@ struct PreviewExpectContinueDriver {
 }
 
 impl BackendDriver for PreviewExpectContinueDriver {
+    fn probe_liveness(&self) -> shared_errors::Result<bool> {
+        Ok(true)
+    }
+
     fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
         Ok(GuestExit::Code { code: 0 })
     }
@@ -948,6 +952,10 @@ struct PreviewPendingHeadDriver {
 }
 
 impl BackendDriver for PreviewPendingHeadDriver {
+    fn probe_liveness(&self) -> shared_errors::Result<bool> {
+        Ok(true)
+    }
+
     fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
         Ok(GuestExit::Code { code: 0 })
     }

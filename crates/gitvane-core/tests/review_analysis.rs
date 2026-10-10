@@ -183,6 +183,7 @@ fn repository_hotspots_change_order_and_broken_history_records_unavailability() 
             published_summary = Some(partition.summary.clone());
             Ok("degraded-generation".to_owned())
         },
+        &mut |_| Ok(()),
     )
     .expect("published review without hotspot history");
     assert_eq!(degraded.files.len(), inventory.files.len());

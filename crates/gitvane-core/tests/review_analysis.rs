@@ -1,5 +1,7 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use gitvane_core::ci_insights::{CiInsightReadFailure, head_attempts};
 use gitvane_core::provider_adapter::Adapter;
 use gitvane_core::provider_service::{Connection, ProviderService};
 use gitvane_core::review_analysis::{
@@ -10,19 +12,28 @@ use gitvane_core::review_analysis::{
 use gitvane_core::review_hotspots::{ReviewHotspotWindow, analyze_with_repository_hotspots};
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
-    identity::{AccountId, AccountScope, Deployment, ProviderInstance},
+    dto::{BranchAnchor, ChangeRequest, ChangeRequestState},
+    identity::{
+        AccountId, AccountScope, Deployment, ProviderInstance, RemoteRepositoryId,
+        RepositoryIdentity, RepositoryLocator,
+    },
+    time::Timestamp,
 };
 use providers::github::GithubAdapter;
-use providers::transport::{ApiClient, HttpTransport, ResponseFuture, origin::InstanceOrigin};
-use reqwest::Request;
-use review_analysis::ReviewOrderRuleInput;
+use providers::gitlab::GitlabAdapter;
+use providers::transport::{
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, origin::InstanceOrigin,
+};
+use reqwest::{Request, StatusCode};
+use serde_json::json;
 use shared_errors::Error;
 use shared_errors::ReviewOrderRuleSource;
 use shared_types::{
-    ReviewAnalysisInventory, ReviewAnalysisScope, ReviewChangeKind, ReviewFile,
+    CiInsights, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewChangeKind, ReviewFile,
     ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
     ReviewLineUnavailableReason, ReviewNodeRanking, ReviewOrderRuleTable, ReviewPriority,
-    WorkspaceReview, provider::ProviderKind,
+    WorkspaceReview,
+    provider::{ProviderKind, ProviderRepository},
 };
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -30,6 +41,7 @@ use workspace_runtime::repository_scope::{
 use workspace_runtime::review_precompute::ReviewPrecomputeQueue;
 
 const STORE_DIRECTORY: &str = "app";
+const CACHE_DIRECTORY: &str = "cache";
 const MISSING_CHECKOUT: &str = "/unavailable/review-checkout";
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -41,9 +53,19 @@ const REMOTE_ACCOUNT_ID: &str = "1001";
 const CONNECTION_ID: &str = "fixture-connection";
 const FULL_PATH: &str = "fixture/repository";
 const CREDENTIAL_REFERENCE: &str = "keychain:fixture";
+const STATUS_FAILURE_REQUEST_INDEX: usize = 3;
+const PROVIDER_READ_FAILURE: &str = "provider fixture rejected the read";
 const HOTSPOT_REVIEW_TIME: i64 = 1_700_000_100;
 const FIRST_REVIEW_FILE: &str = "docs/alpha.md";
 const SECOND_REVIEW_FILE: &str = "notes/beta.md";
+const DELETED_PIPELINE_ID: u64 = 9;
+const DELETED_PIPELINE_JOBS_PATH: &str = "/pipelines/9/jobs";
+const CI_REPOSITORY_PATH: &str = "/repos/fixture/repository";
+const CI_REQUEST_PATH: &str = "/repos/fixture/repository/pulls/7";
+const CI_COMMITS_PATH: &str = "/repos/fixture/repository/pulls/7/commits";
+const CI_FORK_PATH: &str = "/repos/fixture/fork";
+const CI_REQUEST_NUMBER: u64 = 7;
+const CI_REPOSITORY_READS_BEFORE_LOSS: usize = 3;
 
 fn commit_hotspot_review(repository: &git2::Repository) -> String {
     let mut index = repository.index().expect("review index");
@@ -193,10 +215,486 @@ fn repository_hotspots_change_order_and_broken_history_records_unavailability() 
 
 struct NoHttp;
 
+struct StatusOnlyHttp(AtomicUsize);
+
+impl HttpTransport for StatusOnlyHttp {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        let request_index = self.0.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            if request_index >= STATUS_FAILURE_REQUEST_INDEX {
+                return Ok(HttpResponse {
+                    status: StatusCode::OK,
+                    headers: reqwest::header::HeaderMap::new(),
+                    body: PROVIDER_READ_FAILURE.as_bytes().to_vec(),
+                });
+            }
+            let body = if request.url().path().ends_with("/pipelines") {
+                json!([])
+            } else {
+                assert!(request.url().path().ends_with("/statuses"));
+                json!([{
+                    "id": 7,
+                    "name": "legacy-status",
+                    "sha": HEAD_OID,
+                    "status": "success",
+                    "started_at": "2026-10-08T10:00:00Z",
+                    "finished_at": "2026-10-08T10:01:00Z"
+                }])
+            };
+            Ok(HttpResponse {
+                status: StatusCode::OK,
+                headers: reqwest::header::HeaderMap::new(),
+                body: serde_json::to_vec(&body).expect("status response"),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn status_only_ci_history_produces_a_ready_insight() {
+    let transport = Arc::new(StatusOnlyHttp(AtomicUsize::new(0)));
+    let (adapter, repository, request) = gitlab_ci_fixture(transport.clone());
+    let attempts = head_attempts(&adapter, &repository, &request).await.expect("statuses");
+    assert_eq!(transport.0.load(Ordering::SeqCst), 2);
+    assert_eq!(attempts.len(), 1);
+    let report = workspace_runtime::ci_insights::analyze("repository", "feature", &attempts)
+        .expect("insight");
+    let CiInsights::Ready(report) = report else { panic!("status history must be ready") };
+    assert_eq!(report.observed_attempts, 1);
+    assert_eq!(report.checks.len(), 1);
+    assert_eq!(report.checks[0].name, "legacy-status");
+    let status_failure = head_attempts(&adapter, &repository, &request)
+        .await
+        .expect_err("status failure must stay typed");
+    assert!(matches!(status_failure, CiInsightReadFailure::Error(Error::Validation { .. })));
+    let pipeline_failure = head_attempts(&adapter, &repository, &request)
+        .await
+        .expect_err("pipeline failure must stay typed");
+    assert!(matches!(pipeline_failure, CiInsightReadFailure::Error(Error::Validation { .. })));
+}
+
+fn gitlab_ci_fixture(
+    transport: Arc<dyn HttpTransport>,
+) -> (Adapter, RepositoryIdentity, ChangeRequest) {
+    let api = InstanceOrigin::parse("https://gitlab.com/api/v4").expect("API origin");
+    let web = InstanceOrigin::parse("https://gitlab.com").expect("web origin");
+    let kind = providers::contract::identity::ProviderKind::GitLab;
+    let instance = ProviderInstance::new(kind, Deployment::Cloud, api.clone(), web);
+    let scope = AccountScope::new(instance, AccountId::new("fixture").expect("account name"));
+    let repository = RepositoryIdentity::new(
+        scope.clone(),
+        RemoteRepositoryId::from_number(42),
+        RepositoryLocator::parse("group/project").expect("repository path"),
+    );
+    let credential = BoundCredential::new(
+        scope,
+        api,
+        AuthScheme::default_for(kind),
+        ApiToken::new("fixture-token").expect("token"),
+    )
+    .expect("credential");
+    let adapter = Adapter::GitLab(
+        GitlabAdapter::new(ApiClient::new(credential, transport).expect("client"))
+            .expect("adapter"),
+    );
+    let timestamp = Timestamp::from_epoch_seconds(1).expect("timestamp");
+    let anchor = BranchAnchor {
+        repository_id: Some(RemoteRepositoryId::from_number(42)),
+        full_path: Some("group/project".to_owned()),
+        ref_name: "feature".to_owned(),
+        commit_oid: Some(HEAD_OID.to_owned()),
+    };
+    let request = ChangeRequest {
+        id: "7".to_owned(),
+        number: 7,
+        title: "Status only".to_owned(),
+        body: String::new(),
+        state: ChangeRequestState::Open,
+        draft: false,
+        author: "fixture".to_owned(),
+        source: anchor.clone(),
+        target: anchor,
+        from_fork: false,
+        head_oid: HEAD_OID.to_owned(),
+        base_oid: Some(BASE_OID.to_owned()),
+        changed_files: Some(1),
+        web_url: "https://gitlab.com/group/project/-/merge_requests/7".to_owned(),
+        created_at: timestamp.clone(),
+        updated_at: timestamp,
+        native_stack: None,
+    };
+    (adapter, repository, request)
+}
+
+struct DeletedPipelineJobsHttp(AtomicUsize);
+
+impl HttpTransport for DeletedPipelineJobsHttp {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        let path = request.url().path().to_owned();
+        Box::pin(async move {
+            let (status, body) = if path.ends_with("/pipelines") {
+                (
+                    StatusCode::OK,
+                    json!([{"id": DELETED_PIPELINE_ID, "sha": HEAD_OID, "status": "success"}]),
+                )
+            } else {
+                assert!(path.ends_with(DELETED_PIPELINE_JOBS_PATH));
+                (StatusCode::NOT_FOUND, json!({"message": "pipeline deleted"}))
+            };
+            Ok(HttpResponse {
+                status,
+                headers: reqwest::header::HeaderMap::new(),
+                body: serde_json::to_vec(&body).expect("pipeline response"),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn deleted_gitlab_pipeline_jobs_leave_ci_history_incomplete() {
+    let transport = Arc::new(DeletedPipelineJobsHttp(AtomicUsize::new(0)));
+    let (adapter, repository, request) = gitlab_ci_fixture(transport.clone());
+    let result = head_attempts(&adapter, &repository, &request).await;
+    assert_eq!(transport.0.load(Ordering::SeqCst), 2);
+    assert!(matches!(
+        result,
+        Err(CiInsightReadFailure::Error(Error::ProviderResponse { status_code, .. }))
+            if status_code == StatusCode::NOT_FOUND.as_u16()
+    ));
+}
+
 impl HttpTransport for NoHttp {
     fn send(&self, _request: Request) -> ResponseFuture<'_> {
         Box::pin(async { panic!("repository resolution must not make an HTTP request") })
     }
+}
+
+struct MissingRepositoryHttp {
+    status: StatusCode,
+    requests: AtomicUsize,
+}
+
+impl HttpTransport for MissingRepositoryHttp {
+    fn send(&self, _request: Request) -> ResponseFuture<'_> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        let status = self.status;
+        Box::pin(async move {
+            Ok(HttpResponse {
+                status,
+                headers: reqwest::header::HeaderMap::new(),
+                body: b"{}".to_vec(),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn ci_insights_deleted_provider_repository_is_unavailable() {
+    let cases = [(StatusCode::NOT_FOUND, true), (StatusCode::FORBIDDEN, false)];
+    assert!(cases.len() >= 2);
+    for (status, missing) in cases {
+        let directory = tempfile::tempdir().expect("store directory");
+        let sql = Arc::new(
+            store::open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("sql store"),
+        );
+        let service =
+            ProviderService::new(Arc::clone(&sql), Arc::clone(&sql)).expect("provider service");
+        let kind = providers::contract::identity::ProviderKind::GitHub;
+        let api = InstanceOrigin::parse(API_ORIGIN).expect("API origin");
+        let web = InstanceOrigin::parse(WEB_ORIGIN).expect("web origin");
+        let instance = ProviderInstance::new(kind, Deployment::Cloud, api.clone(), web);
+        let scope =
+            AccountScope::new(instance, AccountId::new(REMOTE_ACCOUNT_ID).expect("remote account"));
+        let credential = BoundCredential::new(
+            scope,
+            api,
+            AuthScheme::default_for(kind),
+            ApiToken::new("fixture-token").expect("token"),
+        )
+        .expect("bound credential");
+        let transport = Arc::new(MissingRepositoryHttp { status, requests: AtomicUsize::new(0) });
+        let adapter = Adapter::GitHub(
+            GithubAdapter::new(ApiClient::new(credential, transport.clone()).expect("client"))
+                .expect("adapter"),
+        );
+        let connection = Arc::new(Connection::new(
+            shared_types::provider::ProviderAccount {
+                connection_id: CONNECTION_ID.to_owned(),
+                kind: ProviderKind::GitHub,
+                deployment: shared_types::provider::ProviderDeployment::Cloud,
+                account_id: REMOTE_ACCOUNT_ID.to_owned(),
+                login: "fixture".to_owned(),
+                api_origin: API_ORIGIN.to_owned(),
+                web_origin: WEB_ORIGIN.to_owned(),
+                server_version: None,
+            },
+            adapter,
+            true,
+        ));
+        service
+            .install_test_connection(connection, store::RecordId::generate().expect("account id"))
+            .await;
+        let (cache, _) = store::open_cache_store(
+            &directory.path().join(CACHE_DIRECTORY),
+            &store::CacheInstance::gui(),
+        )
+        .expect("cache store");
+        let report = gitvane_core::ci_insights::collect(
+            &service,
+            &cache,
+            ProviderRepository {
+                connection_id: CONNECTION_ID.to_owned(),
+                remote_id: REMOTE_ID.to_owned(),
+                full_path: FULL_PATH.to_owned(),
+                web_url: String::new(),
+                can_write: false,
+            },
+            7,
+        )
+        .await;
+        assert!(transport.requests.load(Ordering::SeqCst) >= 1);
+        if missing {
+            assert!(matches!(
+                report,
+                Ok(CiInsights::Unavailable {
+                    reason: shared_types::CiInsightsUnavailableReason::RepositoryUnavailable
+                })
+            ));
+        } else {
+            assert!(matches!(
+                report,
+                Err(Error::ProviderResponse { status_code, .. })
+                    if status_code == StatusCode::FORBIDDEN.as_u16()
+            ));
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum LateMissingCase {
+    RepositoryDisappears,
+    PullRequestDeleted,
+    CheckDeleted,
+    ForkDisappears,
+}
+
+struct LateMissingHttp {
+    case: LateMissingCase,
+    repository_reads: AtomicUsize,
+    fork_reads: AtomicUsize,
+    resource_reads: AtomicUsize,
+}
+
+impl HttpTransport for LateMissingHttp {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        let path = request.url().path().to_owned();
+        let (status, body) = if path == CI_REPOSITORY_PATH {
+            let count = self.repository_reads.fetch_add(1, Ordering::SeqCst);
+            if matches!(self.case, LateMissingCase::RepositoryDisappears)
+                && count >= CI_REPOSITORY_READS_BEFORE_LOSS
+            {
+                (StatusCode::NOT_FOUND, json!({"message": "repository missing"}))
+            } else {
+                (
+                    StatusCode::OK,
+                    json!({
+                        "id": 42,
+                        "full_name": FULL_PATH,
+                        "fork": false,
+                        "default_branch": "main",
+                        "html_url": "https://github.com/fixture/repository"
+                    }),
+                )
+            }
+        } else if path == CI_REQUEST_PATH {
+            self.resource_reads.fetch_add(1, Ordering::SeqCst);
+            if matches!(self.case, LateMissingCase::PullRequestDeleted) {
+                (StatusCode::NOT_FOUND, json!({"message": "pull request missing"}))
+            } else {
+                let source_repository = if matches!(self.case, LateMissingCase::ForkDisappears) {
+                    json!({"id": 43, "full_name": "fixture/fork"})
+                } else {
+                    json!({"id": 42, "full_name": FULL_PATH})
+                };
+                (
+                    StatusCode::OK,
+                    json!({
+                        "id": 7,
+                        "number": CI_REQUEST_NUMBER,
+                        "title": "CI fixture",
+                        "body": "",
+                        "state": "open",
+                        "draft": false,
+                        "user": {"login": "fixture"},
+                        "head": {"repo": source_repository, "ref": "feature", "sha": HEAD_OID},
+                        "base": {"repo": {"id": 42, "full_name": FULL_PATH}, "ref": "main", "sha": BASE_OID},
+                        "html_url": "https://github.com/fixture/repository/pull/7",
+                        "created_at": "2026-10-08T10:00:00Z",
+                        "updated_at": "2026-10-08T10:00:00Z"
+                    }),
+                )
+            }
+        } else if path == CI_COMMITS_PATH {
+            self.resource_reads.fetch_add(1, Ordering::SeqCst);
+            if matches!(self.case, LateMissingCase::RepositoryDisappears) {
+                (StatusCode::NOT_FOUND, json!({"message": "commit listing missing"}))
+            } else {
+                (StatusCode::OK, json!([{"sha": HEAD_OID}]))
+            }
+        } else if path == CI_FORK_PATH {
+            self.fork_reads.fetch_add(1, Ordering::SeqCst);
+            (StatusCode::NOT_FOUND, json!({"message": "fork missing"}))
+        } else if path.ends_with("/check-runs") {
+            self.resource_reads.fetch_add(1, Ordering::SeqCst);
+            (StatusCode::NOT_FOUND, json!({"message": "check run missing"}))
+        } else {
+            panic!("unexpected CI provider path: {path}");
+        };
+        Box::pin(async move {
+            Ok(HttpResponse {
+                status,
+                headers: reqwest::header::HeaderMap::new(),
+                body: serde_json::to_vec(&body).expect("CI provider response"),
+            })
+        })
+    }
+}
+
+async fn collect_late_missing_ci(transport: Arc<LateMissingHttp>) -> Result<CiInsights, Error> {
+    let directory = tempfile::tempdir().expect("store directory");
+    let sql = Arc::new(
+        store::open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("sql store"),
+    );
+    let service = ProviderService::new(Arc::clone(&sql), Arc::clone(&sql)).expect("service");
+    let kind = providers::contract::identity::ProviderKind::GitHub;
+    let api = InstanceOrigin::parse(API_ORIGIN).expect("API origin");
+    let web = InstanceOrigin::parse(WEB_ORIGIN).expect("web origin");
+    let instance = ProviderInstance::new(kind, Deployment::Cloud, api.clone(), web);
+    let scope = AccountScope::new(instance, AccountId::new(REMOTE_ACCOUNT_ID).expect("account"));
+    let credential = BoundCredential::new(
+        scope,
+        api,
+        AuthScheme::default_for(kind),
+        ApiToken::new("fixture-token").expect("token"),
+    )
+    .expect("credential");
+    let adapter = Adapter::GitHub(
+        GithubAdapter::new(ApiClient::new(credential, transport).expect("client"))
+            .expect("adapter"),
+    );
+    let connection = Arc::new(Connection::new(
+        shared_types::provider::ProviderAccount {
+            connection_id: CONNECTION_ID.to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: shared_types::provider::ProviderDeployment::Cloud,
+            account_id: REMOTE_ACCOUNT_ID.to_owned(),
+            login: "fixture".to_owned(),
+            api_origin: API_ORIGIN.to_owned(),
+            web_origin: WEB_ORIGIN.to_owned(),
+            server_version: None,
+        },
+        adapter,
+        true,
+    ));
+    service
+        .install_test_connection(connection, store::RecordId::generate().expect("account id"))
+        .await;
+    let (cache, _) = store::open_cache_store(
+        &directory.path().join(CACHE_DIRECTORY),
+        &store::CacheInstance::gui(),
+    )
+    .expect("cache store");
+    gitvane_core::ci_insights::collect(
+        &service,
+        &cache,
+        ProviderRepository {
+            connection_id: CONNECTION_ID.to_owned(),
+            remote_id: REMOTE_ID.to_owned(),
+            full_path: FULL_PATH.to_owned(),
+            web_url: String::new(),
+            can_write: false,
+        },
+        CI_REQUEST_NUMBER,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn ci_insights_reprobes_repository_after_later_commit_read_misses() {
+    let transport = Arc::new(LateMissingHttp {
+        case: LateMissingCase::RepositoryDisappears,
+        repository_reads: AtomicUsize::new(0),
+        fork_reads: AtomicUsize::new(0),
+        resource_reads: AtomicUsize::new(0),
+    });
+    let report = collect_late_missing_ci(Arc::clone(&transport)).await.expect("typed result");
+    assert_eq!(transport.repository_reads.load(Ordering::SeqCst), 4);
+    assert_eq!(transport.resource_reads.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        report,
+        CiInsights::Unavailable {
+            reason: shared_types::CiInsightsUnavailableReason::RepositoryUnavailable,
+        }
+    );
+}
+
+#[tokio::test]
+async fn ci_insights_deleted_pr_with_existing_repository_is_incomplete() {
+    let transport = Arc::new(LateMissingHttp {
+        case: LateMissingCase::PullRequestDeleted,
+        repository_reads: AtomicUsize::new(0),
+        fork_reads: AtomicUsize::new(0),
+        resource_reads: AtomicUsize::new(0),
+    });
+    let report = collect_late_missing_ci(Arc::clone(&transport)).await.expect("typed result");
+    assert_eq!(transport.repository_reads.load(Ordering::SeqCst), 3);
+    assert_eq!(transport.resource_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        report,
+        CiInsights::Unavailable {
+            reason: shared_types::CiInsightsUnavailableReason::HistoryIncomplete,
+        }
+    );
+}
+
+#[tokio::test]
+async fn ci_insights_deleted_check_with_existing_repository_is_incomplete() {
+    let transport = Arc::new(LateMissingHttp {
+        case: LateMissingCase::CheckDeleted,
+        repository_reads: AtomicUsize::new(0),
+        fork_reads: AtomicUsize::new(0),
+        resource_reads: AtomicUsize::new(0),
+    });
+    let report = collect_late_missing_ci(Arc::clone(&transport)).await.expect("typed result");
+    assert_eq!(transport.repository_reads.load(Ordering::SeqCst), 5);
+    assert_eq!(transport.resource_reads.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        report,
+        CiInsights::Unavailable {
+            reason: shared_types::CiInsightsUnavailableReason::HistoryIncomplete,
+        }
+    );
+}
+
+#[tokio::test]
+async fn ci_insights_missing_fork_after_resolution_is_unavailable() {
+    let transport = Arc::new(LateMissingHttp {
+        case: LateMissingCase::ForkDisappears,
+        repository_reads: AtomicUsize::new(0),
+        fork_reads: AtomicUsize::new(0),
+        resource_reads: AtomicUsize::new(0),
+    });
+    let report = collect_late_missing_ci(Arc::clone(&transport)).await.expect("typed result");
+    assert_eq!(transport.repository_reads.load(Ordering::SeqCst), 4);
+    assert_eq!(transport.fork_reads.load(Ordering::SeqCst), 2);
+    assert_eq!(transport.resource_reads.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        report,
+        CiInsights::Unavailable {
+            reason: shared_types::CiInsightsUnavailableReason::RepositoryUnavailable,
+        }
+    );
 }
 
 fn review(number: u64) -> WorkspaceReview {
@@ -218,6 +716,25 @@ async fn resolve_review_id_rejects_out_of_range_number_before_provider_access() 
         ProviderService::new(Arc::clone(&store), Arc::clone(&store)).expect("provider service");
     let result = resolve_review_pull_request_id(&review(0), &store, &provider).await;
     assert!(matches!(result, Err(Error::Validation { .. })));
+    let (cache, _) = store::open_cache_store(
+        &directory.path().join(CACHE_DIRECTORY),
+        &store::CacheInstance::gui(),
+    )
+    .expect("cache store");
+    let report = gitvane_core::ci_insights::collect(
+        &provider,
+        &cache,
+        ProviderRepository {
+            connection_id: CONNECTION_ID.to_owned(),
+            remote_id: REMOTE_ID.to_owned(),
+            full_path: FULL_PATH.to_owned(),
+            web_url: String::new(),
+            can_write: false,
+        },
+        7,
+    )
+    .await;
+    assert!(matches!(report, Err(Error::Validation { .. })));
 }
 
 #[tokio::test]

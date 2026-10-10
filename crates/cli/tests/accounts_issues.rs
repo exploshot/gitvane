@@ -618,7 +618,7 @@ fn oauth_poll_without_a_live_session_reports_transport_unavailable() {
         .unwrap();
     assert_eq!(output.status.code(), Some(8));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    common::assert_failure(&reply, "remote_transport", "transport");
+    common::assert_failure(&reply, "oauth_session_unavailable", "transport");
     let verify = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["account", "provider", "oauth", "verify", "missing", "--json"])
         .env("GITVANE_DATA_DIR", temp.path())
@@ -626,7 +626,7 @@ fn oauth_poll_without_a_live_session_reports_transport_unavailable() {
         .unwrap();
     assert_eq!(verify.status.code(), Some(8));
     let reply: serde_json::Value = serde_json::from_slice(&verify.stdout).unwrap();
-    common::assert_failure(&reply, "remote_transport", "transport");
+    common::assert_failure(&reply, "oauth_session_unavailable", "transport");
 }
 
 #[cfg(unix)]

@@ -1,4 +1,5 @@
 import { REPOSITORY_SURFACES } from '@/constants/repositoryView'
+import { INSIGHTS_COPY } from '@/constants/repositoryInsights'
 import type { RepositorySurface } from '@/constants/repositoryView'
 import type { IconName } from '@/constants/shell'
 import { pluralize } from '@/utils/pluralize'
@@ -26,6 +27,7 @@ export interface RepositoryViewTab {
 
 export const REPOSITORY_VIEW_TABS: readonly RepositoryViewTab[] = [
   { id: 'graph', label: 'History', title: surfaceTitle('graph'), icon: surfaceIcon('graph') },
+  { id: 'insights', label: INSIGHTS_COPY.tab, title: surfaceTitle('insights'), icon: surfaceIcon('insights') },
   { id: 'pullRequests', label: 'PRs', title: surfaceTitle('pullRequests'), icon: surfaceIcon('pullRequests') },
   { id: 'stacks', label: 'Stacks', title: surfaceTitle('stacks'), icon: surfaceIcon('stacks') },
   { id: 'branchHealth', label: 'Branches', title: surfaceTitle('branchHealth'), icon: surfaceIcon('branchHealth') },

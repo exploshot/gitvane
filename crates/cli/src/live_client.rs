@@ -17,7 +17,7 @@ pub(crate) async fn request(
     operation: LiveOperation,
 ) -> Result<(LiveResult, Option<String>), Failure> {
     let runtime = runtime_directory(global)?;
-    let client = open_host_client(&runtime).await.map_err(|_| controller_unavailable())?;
+    let client = open_host_client(&runtime).await?;
     let response = client
         .request(client.host_grant().clone(), RepositoryOperation::LiveControl(operation.clone()))
         .await;

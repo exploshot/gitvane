@@ -91,11 +91,11 @@ fn malformed_remote_response_preserves_protocol_error() {
 }
 
 #[test]
-fn missing_remote_session_returns_unavailable_link() {
+fn missing_remote_grant_remains_an_authorization_error() {
     let missing = IpcError::from(Error::RepositoryNotInSession { path: None });
 
-    let outcome = repository_link_read_error(missing).expect("missing session is unavailable");
-    assert_eq!(outcome.resolution, ForwardRepositoryLinkResolution::Unavailable);
+    let error = repository_link_read_error(missing).expect_err("invalid grant must fail");
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
 }
 
 #[test]

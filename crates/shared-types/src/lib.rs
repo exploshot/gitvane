@@ -63,6 +63,10 @@ pub use overlap::{
 pub mod ipc_refusal;
 pub mod pull_request_change_size;
 pub mod pull_request_fact_presence;
+pub use repository_insights::{
+    DurationSample, PrInsightsUnavailableReason, PrSizeBand, RepositoryPrInsights,
+    RepositoryPrInsightsState, SizeReviewRounds,
+};
 pub mod remote_catalog;
 pub mod remote_clone;
 pub mod remote_codec;
@@ -117,6 +121,10 @@ pub use local_review_threads::{
 pub mod identity;
 
 pub use identity::{RepositoryIdentity, RepositoryIdentityError};
+pub use repository_insights::{
+    CiCheckAttempt, CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport,
+    CiInsightsUnavailableReason, CiSlowJob,
+};
 pub use repository_unavailable::RepositoryUnavailableReason;
 
 pub mod pr_query;

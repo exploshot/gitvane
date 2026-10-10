@@ -11,7 +11,7 @@ use dispatch::{
     GitOperationKind, run_git_operation, run_repository_mutation, run_repository_operation,
     run_repository_read, run_repository_read_in_lane, run_repository_transport,
 };
-use shared_types::repository_insights::OwnershipGaps;
+use shared_types::repository_insights::{ActivityQuery, OwnershipGaps, RepositoryActivity};
 use shared_types::{
     AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest,
     BranchRef, BranchRenameRequest, BranchUpstreamRequest, CheckoutOutcome, CheckoutRequest,
@@ -1004,8 +1004,7 @@ pub async fn list_agent_worktree_leases(
     .await
 }
 
-// Not routed through run_repository_mutation: that gate refuses a worktree
-// OccupiedByAgent, which would make the override unreachable. See NGG-243.
+// see NGG-243
 #[tauri::command]
 #[specta::specta]
 pub async fn break_agent_worktree_lease(
@@ -1531,7 +1530,7 @@ fn read_worktree_view_state(
     sql_store: &store::SqlStore,
 ) -> shared_errors::Result<WorktreeViewRead> {
     let result = store::get_worktree_view_state(sql_store, std::path::Path::new(repo_path))?;
-    // NGG-206: rebind the alias only after canonical store validation.
+    // see NGG-206
     let state = result.state.map(|mut state| {
         state.worktree_path = repo_path.to_owned();
         state
@@ -2391,28 +2390,25 @@ pub async fn get_file_hotspots(
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<FileHotspots, IpcError> {
-    if remote_routing::is_remote(&repo_path)? {
+    let result = if remote_routing::is_remote(&repo_path)? {
         let target = route(&window, &remote, &windows);
-        return remote_routing::read(
-            target,
-            &repo_path,
-            ReadOperation::CurrentFileHotspots { since },
-        )
-        .await?
-        .into_file_hotspots()
-        .map_err(IpcError::from);
-    }
-    let query_path = repo_path.clone();
-    let service = Arc::clone(history.inner());
-    dispatch::run_history_query(query_path, GitOperationKind::HeavyRead, move |admission| {
-        service.runtime_service().current_file_hotspots(
-            &repo_path,
-            &admission.runtime_admission()?,
-            since,
-            &|| admission.checkpoint(),
-        )
-    })
-    .await
+        remote_routing::read(target, &repo_path, ReadOperation::CurrentFileHotspots { since })
+            .await
+            .and_then(|read| read.into_file_hotspots().map_err(IpcError::from))
+    } else {
+        let query_path = repo_path.clone();
+        let service = Arc::clone(history.inner());
+        dispatch::run_history_query(query_path, GitOperationKind::HeavyRead, move |admission| {
+            service.runtime_service().current_file_hotspots(
+                &repo_path,
+                &admission.runtime_admission()?,
+                since,
+                &|| admission.checkpoint(),
+            )
+        })
+        .await
+    };
+    crate::repository_insights_commands::unavailable_hotspots_read(result)
 }
 
 #[tauri::command]
@@ -2552,6 +2548,34 @@ pub async fn get_commit_index_progress(
         move |admission| service.progress(&admission, &snapshot),
     )
     .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_repository_activity(
+    repo_path: String,
+    snapshot: String,
+    query: ActivityQuery,
+    history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<RepositoryActivity, IpcError> {
+    workspace_runtime::repository_insights::validate_query(&query)?;
+    let result = if remote_routing::is_remote(&repo_path)? {
+        let operation = ReadOperation::RepositoryActivity { snapshot, query };
+        let target = route(&window, &remote, &windows);
+        remote_routing::read(target, &repo_path, operation)
+            .await
+            .and_then(|read| read.into_repository_activity().map_err(IpcError::from))
+    } else {
+        let service = Arc::clone(history.inner());
+        dispatch::run_history_query(repo_path, GitOperationKind::IndexedRead, move |admission| {
+            service.activity(&admission, &snapshot, &query)
+        })
+        .await
+    };
+    crate::repository_insights_commands::unavailable_activity_read(result)
 }
 
 #[tauri::command]

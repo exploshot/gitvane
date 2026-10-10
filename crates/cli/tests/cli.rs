@@ -11,6 +11,8 @@ use std::io::ErrorKind as IoErrorKind;
 use std::path::Path;
 
 const BROKEN_REF_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const DAEMON_TOKEN_BYTES: usize = 32;
+const DAEMON_TOKEN_BYTE: u8 = 7;
 
 #[test]
 fn hotspots_accept_since_and_json_in_both_global_positions() {
@@ -138,11 +140,45 @@ fn hotspots_json_reports_unavailable_when_repository_path_is_missing() {
     assert_eq!(exit, 0);
     assert_eq!(reply["status"], "success");
     assert_eq!(reply["result"]["state"], "unavailable");
-    assert!(!reply["result"]["reason"].as_str().expect("reason").is_empty());
+    assert_eq!(reply["result"]["reason"], "repository");
 }
 
 #[test]
-fn hotspots_json_reports_unavailable_when_history_status_fails() {
+fn hotspots_session_loss_is_not_reported_as_repository_loss() {
+    let command = InsightsCommand::Hotspots { since: Some(0) };
+    let cases =
+        [shared_errors::Error::RemotePeerClosed, shared_errors::Error::RemoteSessionUnavailable];
+    assert_eq!(cases.len(), 2);
+    for error in cases {
+        let output = insights::unavailable_for(&command, error.into())
+            .expect("session loss is unavailable data");
+        assert_eq!(output.result["state"], "unavailable");
+        assert_eq!(output.result["reason"], "remoteSession");
+        assert_eq!(output.exit_code(), 0);
+    }
+}
+
+#[test]
+fn insights_on_a_non_repository_return_typed_unavailable() {
+    let directory = tempfile::tempdir().expect("directory");
+    let cases: &[(&[&str], &str, &str)] = &[
+        (&["insights", "activity"], "state", "unavailable"),
+        (&["insights", "hotspots", "--since", "0"], "state", "unavailable"),
+        (&["insights", "coupling", "file.txt"], "status", "unavailable"),
+        (&["insights", "prs"], "kind", "unavailable"),
+        (&["insights", "ci", "--number", "1"], "kind", "unavailable"),
+    ];
+    assert!(!cases.is_empty());
+    for (command, field, expected) in cases {
+        let (exit, reply) = common::json_in(directory.path(), *command);
+        assert_eq!(exit, 0, "{reply}");
+        assert_eq!(reply["status"], "success", "{reply}");
+        assert_eq!(reply["result"][*field], *expected, "{reply}");
+    }
+}
+
+#[test]
+fn hotspots_json_preserves_history_status_failure() {
     let fixture = common::repository();
     let reference = fixture.path.join(".git/refs/heads/broken");
     std::fs::write(reference, format!("{BROKEN_REF_OID}\n")).expect("broken history ref");
@@ -171,7 +207,7 @@ fn hotspots_cli_preserves_transient_read_states() {
 }
 
 #[test]
-fn hotspots_remote_loss_during_shutdown_stays_unavailable() {
+fn hotspots_remote_loss_during_shutdown_returns_failure() {
     let initial = insights::unavailable("remote session lost during read".to_owned())
         .expect("typed unavailable output");
     let shutdown = shared_errors::Error::Repo {
@@ -180,8 +216,9 @@ fn hotspots_remote_loss_during_shutdown_stays_unavailable() {
         detail: "connection reset".to_owned(),
     };
 
-    let failure = insights::settle(Ok(initial), Err(shutdown))
-        .expect_err("shutdown failure must remain typed");
+    let failure =
+        insights::settle(&InsightsCommand::Hotspots { since: None }, Ok(initial), Err(shutdown))
+            .expect_err("shutdown failure must remain typed");
     assert_eq!(failure.code(), "repo");
 }
 
@@ -199,8 +236,9 @@ fn hotspots_shutdown_failure_does_not_report_available_files() {
         detail: "connection reset".to_owned(),
     };
 
-    let failure = insights::settle(Ok(available), Err(shutdown))
-        .expect_err("shutdown failure must remain typed");
+    let failure =
+        insights::settle(&InsightsCommand::Hotspots { since: None }, Ok(available), Err(shutdown))
+            .expect_err("shutdown failure must remain typed");
     assert_eq!(failure.code(), "repo");
 }
 
@@ -217,11 +255,11 @@ fn owners_shutdown_failure_does_not_report_available_files() {
         path: None,
         detail: "connection reset".to_owned(),
     };
-
-    let failure = insights::settle(Ok(available), Err(shutdown))
-        .expect_err("shutdown failure must remain typed");
+    let failure =
+        insights::settle(&InsightsCommand::Owners { since: Some(0) }, Ok(available), Err(shutdown))
+            .expect_err("shutdown failure must remain typed");
     assert_eq!(failure.code(), "repo");
-    let failure = insights::unavailable_command(
+    let failure = insights::unavailable_for(
         &InsightsCommand::Owners { since: Some(0) },
         shared_errors::Error::Repo {
             operation: "ownership_read",
@@ -232,7 +270,7 @@ fn owners_shutdown_failure_does_not_report_available_files() {
     )
     .expect_err("ownership read failure must remain typed");
     assert_eq!(failure.code(), "repo");
-    let output = insights::unavailable_command(
+    let output = insights::unavailable_for(
         &InsightsCommand::Owners { since: Some(0) },
         shared_errors::Error::ProviderRepositoryNotAdmitted {
             repository: "missing remote grant".to_owned(),
@@ -257,12 +295,13 @@ fn coupling_shutdown_failure_does_not_report_ready_relations() {
         detail: "connection reset".to_owned(),
     };
 
-    let output = insights::settle(Ok(ready), Err(shutdown)).expect("typed unavailable output");
-
-    assert_eq!(output.result["status"], "unavailable");
-    assert_eq!(output.result["reason"], "repository");
-    assert!(!output.text.contains("Coupling based on recent commits"));
-    assert_eq!(output.exit_code(), 0);
+    let failure = insights::settle(
+        &InsightsCommand::Coupling { path: "src/a.ts".to_owned() },
+        Ok(ready),
+        Err(shutdown),
+    )
+    .expect_err("shutdown must fail");
+    assert!(failure.message().contains("connection reset"));
 }
 
 #[test]
@@ -305,15 +344,17 @@ fn coupling_remote_repository_loss_is_typed_unavailable() {
 }
 
 #[tokio::test]
-async fn coupling_remote_session_loss_is_typed_unavailable() {
-    let lost = shared_errors::Error::RemotePeerClosed;
-
-    let output = insights::present_coupling(Err(lost.into()), "src/a.ts")
-        .expect("typed session loss must be unavailable");
-
-    assert_eq!(output.result["status"], "unavailable");
-    assert_eq!(output.result["reason"], "repository");
-    assert_eq!(output.exit_code(), 0);
+async fn coupling_remote_session_loss_retains_session_identity() {
+    let cases =
+        [shared_errors::Error::RemotePeerClosed, shared_errors::Error::RemoteSessionUnavailable];
+    assert_eq!(cases.len(), 2);
+    for error in cases {
+        let output = insights::present_coupling(Err(error.into()), "src/a.ts")
+            .expect("session loss is unavailable data");
+        assert_eq!(output.result["status"], "unavailable");
+        assert_eq!(output.result["reason"], "remoteSession");
+        assert_eq!(output.exit_code(), 0);
+    }
 
     let directory = tempfile::tempdir().expect("directory");
     let runtime = directory.path().join("missing-runtime");
@@ -329,12 +370,89 @@ async fn coupling_remote_session_loss_is_typed_unavailable() {
         &global,
     )
     .await
-    .expect("typed unavailable output when opening a remote session");
+    .expect("opening a missing remote session is unavailable data");
 
-    assert_eq!(opened.command, "insights.coupling");
     assert_eq!(opened.result["status"], "unavailable");
-    assert_eq!(opened.result["reason"], "repository");
-    assert_eq!(opened.exit_code(), 0);
+    assert_eq!(opened.result["reason"], "remoteSession");
+}
+
+#[tokio::test]
+async fn unreadable_daemon_token_is_an_error_and_missing_daemon_is_unavailable() {
+    let directory = tempfile::tempdir().expect("runtime root");
+    let runtime = directory.path().join("daemon");
+    std::fs::create_dir(&runtime).expect("daemon runtime");
+    std::fs::create_dir(runtime.join("token")).expect("unreadable token fixture");
+    let command = || Command::Insights {
+        command: InsightsCommand::Coupling { path: common::TRACKED.to_owned() },
+    };
+    let global = GlobalArgs {
+        remote: Some(runtime),
+        grant: Some("main".to_owned()),
+        ..GlobalArgs::default()
+    };
+    let failure = commands::run(command(), &global).await.expect_err("token read must fail");
+    assert_eq!(failure.code(), "credential_file");
+    let stopped_runtime = directory.path().join("stopped-daemon");
+    std::fs::create_dir(&stopped_runtime).expect("stopped daemon runtime");
+    std::fs::write(stopped_runtime.join("token"), [DAEMON_TOKEN_BYTE; DAEMON_TOKEN_BYTES])
+        .expect("stopped daemon token");
+    let missing = GlobalArgs { remote: Some(stopped_runtime), ..global };
+    let output =
+        commands::run(command(), &missing).await.expect("missing daemon is unavailable data");
+    assert_eq!(output.result["status"], "unavailable");
+    assert_eq!(output.result["reason"], "remoteSession");
+}
+
+#[test]
+fn coupling_remote_connection_error_remains_typed() {
+    let error =
+        shared_errors::Error::RemoteConnection { message: "remote result mismatch".to_owned() };
+
+    let failure = insights::present_coupling(Err(error.into()), "src/a.ts")
+        .expect_err("remote connection error must remain typed");
+    assert_eq!(failure.code(), "remote_connect");
+}
+
+#[test]
+fn insights_history_open_refusals_remain_typed_failures() {
+    fn assert_refusal(command: InsightsCommand) {
+        let denied = gitvane_cli::Failure::Local(shared_errors::Error::RepositoryNotInSession {
+            path: None,
+        });
+        let failure =
+            insights::unavailable_for(&command, denied).expect_err("scope refusal must fail");
+        assert_eq!(failure.code(), "repository_not_in_session");
+        let denied =
+            gitvane_cli::Failure::Local(shared_errors::Error::ProviderRepositoryNotAdmitted {
+                repository: "repository".to_owned(),
+            });
+        let failure =
+            insights::unavailable_for(&command, denied).expect_err("invalid grant must fail");
+        assert_eq!(failure.code(), "provider_repository_not_admitted");
+    }
+    assert_refusal(InsightsCommand::Hotspots { since: Some(0) });
+    assert_refusal(InsightsCommand::Coupling { path: common::TRACKED.to_owned() });
+}
+
+#[tokio::test]
+async fn pr_link_remote_session_loss_keeps_its_error_code() {
+    let directory = tempfile::tempdir().expect("directory");
+    let global = GlobalArgs {
+        remote: Some(directory.path().join("missing-runtime")),
+        grant: Some("main".to_owned()),
+        ..GlobalArgs::default()
+    };
+    let error = commands::run(
+        Command::Pr {
+            command: gitvane_cli::commands::pr::PrCommand::Link {
+                command: gitvane_cli::commands::pr::LinkCommand::Resolve,
+            },
+        },
+        &global,
+    )
+    .await
+    .expect_err("session loss is not repository loss");
+    assert_eq!(error.code(), "remote_session_unavailable");
 }
 
 #[test]
@@ -350,7 +468,7 @@ fn coupling_malformed_read_fails() {
 }
 
 #[tokio::test]
-async fn hotspots_dispatch_keeps_shutdown_failure_typed_unavailable() {
+async fn hotspots_dispatch_keeps_shutdown_failure_typed() {
     let fixture = common::repository();
     let global = GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() };
     let shutdown = shared_errors::Error::Repo {
@@ -683,9 +801,9 @@ fn binary_refusals_carry_stable_codes_classes_and_exit_codes() {
                 "main".into(),
                 "--json".into(),
             ],
-            "remote_transport",
-            "transport",
-            8,
+            "remote_session_unavailable",
+            "unavailable",
+            9,
         ),
     ];
     assert_eq!(cases.len(), 3);

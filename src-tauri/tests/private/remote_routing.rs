@@ -101,9 +101,8 @@ const RESULT_MISMATCH: &str = "remote result mismatch";
 const INVALID_READ_RESPONSE: &str = "indexed history response is invalid";
 const MUTATION_JOB: &str = "remote mutations do not accept a job identity";
 const WINDOW_UNREGISTERED: &str = "remote window not registered";
-const FOREIGN_ENDPOINT: &str = "remote endpoint belongs to another window";
-const ENDPOINT_UNREGISTERED: &str = "remote endpoint not registered";
-const REGISTRY_CLOSED: &str = "remote registry closed";
+const FIXTURE_HOST: &str = "fixture.example.test";
+const OUT_OF_SCOPE_HOST: &str = "other.example.test";
 const FOREIGN_JOB: &str = "remote job belongs to another window";
 const STALE_SEQUENCE: &str = "job sequence must increase";
 const DUPLICATE_JOB: &str = "job identity has already been submitted";
@@ -794,10 +793,16 @@ async fn registered_window_completes_the_initial_remote_open_path() {
 
     let error = dispatched(route, endpoint, ReadOperation::MergeConflicts {}).await.unwrap_err();
     assert_eq!(error, transport_error(RESULT_MISMATCH));
+    let classified = crate::repository_insights_commands::unavailable_activity_read(Err(error))
+        .expect_err("mismatched remote result must remain an activity error");
+    assert_eq!(classified.code, IpcErrorCode::Transport);
     let job = job_id(MISMATCH_KEY, 1);
     let operation = ReadOperation::MergeConflicts {};
     let error = read_job(route, endpoint, operation, Some(job.clone())).await.unwrap_err();
     assert_eq!(error, transport_error(RESULT_MISMATCH));
+    let classified = crate::repository_insights_commands::validate_coupling_read(Err(error), &[])
+        .expect_err("mismatched remote result must remain a coupling error");
+    assert_eq!(classified.code, IpcErrorCode::Transport);
     let progress = poll_job(route, &job).unwrap();
     assert!(matches!(progress.phase, JobPhase::Failed { .. }), "{:?}", progress.phase);
     assert_eq!(harness.observed(0).len(), OPEN_PATH.len() + 2);
@@ -899,17 +904,45 @@ async fn unknown_foreign_and_unrouted_windows_are_refused_without_local_fallback
     register(&harness.service, &harness.windows, SIDE).await;
     let endpoint = harness.endpoint.as_str();
     let refusals = [
-        (harness.route(GHOST), transport_error(WINDOW_UNREGISTERED)),
-        (harness.route(SIDE), transport_error(FOREIGN_ENDPOINT)),
-        (None, IpcError::from(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME })),
+        (
+            harness.route(GHOST),
+            IpcError::from(Error::RemoteSessionUnavailable),
+            transport_error(WINDOW_UNREGISTERED),
+        ),
+        (
+            harness.route(SIDE),
+            IpcError::from(Error::RepositoryNotInSession { path: None }),
+            IpcError::from(Error::RepositoryNotInSession { path: None }),
+        ),
+        (
+            None,
+            IpcError::from(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }),
+            IpcError::from(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }),
+        ),
     ];
     assert_eq!(refusals.len(), 3);
-    for (route, expected) in &refusals {
+    for (route, read_expected, mutation_expected) in &refusals {
         let error = dispatched(*route, endpoint, ReadOperation::Branches {}).await.unwrap_err();
-        assert_eq!(&error, expected);
+        assert_eq!(&error, read_expected);
         let error = staged(*route, endpoint, CHANGED_FILE, None).await.unwrap_err();
-        assert_eq!(&error, expected);
+        assert_eq!(&error, mutation_expected);
     }
+    assert!(harness.observed(0).is_empty(), "{:?}", harness.observed(0));
+
+    let different_host = endpoint.replace(FIXTURE_HOST, OUT_OF_SCOPE_HOST);
+    assert_ne!(different_host, endpoint);
+    let denied = dispatched(harness.route(MAIN), &different_host, ReadOperation::Branches {})
+        .await
+        .expect_err("another host has no active grant");
+    assert_eq!(denied.code, IpcErrorCode::RepositoryNotInSession);
+    let denied = list_leases(harness.route(MAIN), &different_host)
+        .await
+        .expect_err("lease listing requires a grant");
+    assert_eq!(denied.code, IpcErrorCode::RepositoryNotInSession);
+    let denied = list_worker_profiles(harness.route(MAIN), &different_host)
+        .await
+        .expect_err("worker listing requires a grant");
+    assert_eq!(denied.code, IpcErrorCode::RepositoryNotInSession);
     assert!(harness.observed(0).is_empty(), "{:?}", harness.observed(0));
 
     let local = tempfile::NamedTempFile::new().unwrap();
@@ -943,12 +976,23 @@ async fn closed_and_replaced_sessions_fence_pending_and_stale_requests() {
         result
     };
     let shutdown = JobCancellationReason::SchedulerShutdown;
-    assert_eq!(result.unwrap_err(), cancelled_error(&job, shutdown));
+    assert_eq!(result.unwrap_err().code, IpcErrorCode::RemotePeerClosed);
     assert_eq!(poll_job(route, &job).unwrap().phase, cancelled_phase(shutdown));
     let error = dispatched(route, &old, ReadOperation::Branches {}).await.unwrap_err();
-    assert_eq!(error, transport_error(REGISTRY_CLOSED));
+    assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
+    let activity = crate::repository_insights_commands::unavailable_activity_read(Err(error))
+        .expect("closed session must be unavailable");
+    assert!(matches!(
+        activity,
+        shared_types::repository_insights::RepositoryActivity::Unavailable {
+            reason: shared_types::repository_insights::ActivityUnavailableReason::Repository,
+        }
+    ));
+    let never_granted = old.replace(FIXTURE_HOST, OUT_OF_SCOPE_HOST);
+    let error = dispatched(route, &never_granted, ReadOperation::Branches {}).await.unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
     let error = staged(route, &old, CHANGED_FILE, None).await.unwrap_err();
-    assert_eq!(error, transport_error(REGISTRY_CLOSED));
+    assert_eq!(error, IpcError::from(Error::RemoteSessionUnavailable));
 
     let released = harness.windows.take_for_release(MAIN).unwrap();
     assert!(released.is_some(), "reload must release the closed window before replacing it");
@@ -957,13 +1001,57 @@ async fn closed_and_replaced_sessions_fence_pending_and_stale_requests() {
     assert_ne!(endpoint, old);
     let route = harness.route(MAIN);
     let error = dispatched(route, &old, ReadOperation::Branches {}).await.unwrap_err();
-    assert_eq!(error, transport_error(ENDPOINT_UNREGISTERED));
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
     let operation = ReadOperation::CommitGraph { seed_filter: None };
     let graph = dispatched(route, &endpoint, operation).await.unwrap().into_commit_graph().unwrap();
     assert_eq!(graph.len(), 1);
 
     assert_eq!(harness.observed(0), [STASHES_COMMAND]);
     assert_eq!(harness.observed(1), [GRAPH_COMMAND]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn retired_session_reconnects_on_the_same_window_and_preserves_grant_history() {
+    let harness = Harness::new(2).await;
+    let old = harness.endpoint.clone();
+    let session = recover(&harness.registry.state).endpoints[&old].session.clone();
+    session.request_stop();
+    tokio::time::timeout(WAIT, async {
+        while session.alive.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let endpoint = connect(&harness.service, &harness.main, &harness.release).await;
+    assert_ne!(endpoint, old);
+    let route = harness.route(MAIN);
+    let error = dispatched(route, &old, ReadOperation::Branches {}).await.unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
+    let current = dispatched(route, &endpoint, ReadOperation::Branches {}).await.unwrap();
+    assert_eq!(current.into_branches().unwrap().len(), 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn supervisor_retirement_fences_a_pending_read() {
+    let harness = Harness::new(1).await;
+    let route = harness.route(MAIN);
+    let endpoint = harness.endpoint.as_str();
+    let script = &harness.scripts[0].0;
+    let pending =
+        read(route, endpoint, ReadOperation::CommitIndexProgress { snapshot: SNAPSHOT.to_owned() });
+    tokio::pin!(pending);
+    tokio::select! {
+        () = script.blocked.notified() => {}
+        result = &mut pending => panic!("read finished before the host: {result:?}"),
+    }
+    let session = recover(&harness.registry.state).endpoints[endpoint].session.clone();
+    session.request_stop();
+    script.gate.notify_one();
+    let error = tokio::time::timeout(WAIT, pending).await.unwrap().unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
     harness.finish().await;
 }
 
@@ -1280,7 +1368,7 @@ async fn no_job_index_reads_are_fenced_after_the_response_arrives() {
         }
         recover(&harness.registry.state).closed = true;
         script.gate.notify_one();
-        assert_eq!(pending.await.unwrap_err(), transport_error(REGISTRY_CLOSED));
+        assert_eq!(pending.await.unwrap_err().code, IpcErrorCode::RemotePeerClosed);
         recover(&harness.registry.state).closed = false;
 
         let pending = read(route, endpoint, progress());
@@ -1293,7 +1381,7 @@ async fn no_job_index_reads_are_fenced_after_the_response_arrives() {
         retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
             .unwrap();
         script.gate.notify_one();
-        assert_eq!(pending.await.unwrap_err(), transport_error(SESSION_RETIRED));
+        assert_eq!(pending.await.unwrap_err().code, IpcErrorCode::RemotePeerClosed);
         session.request_stop();
     }
 
@@ -1321,7 +1409,7 @@ async fn read_job_returns_the_fence_error_after_the_host_response() {
         recover(&harness.registry.state).closed = true;
         script.gate.notify_one();
 
-        assert_eq!(pending.await.unwrap_err(), transport_error(REGISTRY_CLOSED));
+        assert_eq!(pending.await.unwrap_err().code, IpcErrorCode::RemotePeerClosed);
         assert_eq!(
             poll_job(route, &job).unwrap().phase,
             cancelled_phase(JobCancellationReason::SchedulerShutdown)
@@ -1414,7 +1502,7 @@ async fn remote_transports_refuse_job_shapes_and_foreign_routes_without_local_fa
 
     let refusals = [
         (harness.route(GHOST), transport_error(WINDOW_UNREGISTERED)),
-        (harness.route(SIDE), transport_error(FOREIGN_ENDPOINT)),
+        (harness.route(SIDE), IpcError::from(Error::RepositoryNotInSession { path: None })),
         (None, IpcError::from(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME })),
     ];
     assert_eq!(refusals.len(), 3);
@@ -1540,7 +1628,7 @@ async fn closing_the_window_during_a_remote_pull_reports_an_unknown_outcome() {
     assert_eq!(result.unwrap_err(), unknown_outcome());
     assert_eq!(poll_job(route, &job).unwrap().phase, unknown_phase());
     let error = transported(route, &endpoint, fetch(), &credentials, None).await.unwrap_err();
-    assert_eq!(error, transport_error(REGISTRY_CLOSED));
+    assert_eq!(error, IpcError::from(Error::RemoteSessionUnavailable));
 
     assert_eq!(harness.observed(0), [PULL_COMMAND]);
     assert_eq!(credentials.prompts(), 0, "expected vs actual desktop credential prompts");
@@ -1572,7 +1660,7 @@ async fn mismatched_transport_successes_report_unknown_outcomes() {
     assert_eq!(error.unwrap_err(), validation_error(TRANSPORT_JOB));
     let foreign = harness.route(SIDE);
     let error = transported(foreign, endpoint, push(), &credentials, None).await;
-    assert_eq!(error.unwrap_err(), transport_error(FOREIGN_ENDPOINT));
+    assert_eq!(error.unwrap_err(), IpcError::from(Error::RepositoryNotInSession { path: None }));
 
     let observed = harness.observed(0);
     assert_eq!(observed.len(), 3, "expected vs actual host transports");
@@ -1609,6 +1697,27 @@ fn host_credential_refusals_become_a_static_credential_error() {
     };
     assert_eq!(error, expected);
     assert!(!error.message.contains(HOST_SECRET));
+}
+
+#[test]
+fn unauthorized_grant_refusal_becomes_repository_scope_error() {
+    let failure = RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::Unauthorized,
+            message: ProtocolText::try_from("grant revoked".to_owned()).unwrap(),
+            data: None,
+            git_exit: None,
+            typed: None,
+        },
+    };
+    let error = rpc_failure_ipc_error(failure);
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
 }
 
 #[test]
@@ -1734,7 +1843,8 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("agent_lease_advisory_invalid_file", IpcErrorCode::AgentLeaseAdvisoryInvalidFile),
         ("remote_grant_revoked", IpcErrorCode::RemoteGrantRevoked),
         ("remote_transport", IpcErrorCode::Transport),
-        ("remote_peer_closed", IpcErrorCode::Transport),
+        ("remote_peer_closed", IpcErrorCode::RemotePeerClosed),
+        ("remote_session_unavailable", IpcErrorCode::RemoteSessionUnavailable),
         ("remote_connect", IpcErrorCode::RemoteConnect),
         ("remote_connect_invalid_intent", IpcErrorCode::RemoteConnect),
         ("remote_connect_input_too_large", IpcErrorCode::RemoteConnect),
@@ -1754,6 +1864,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("remote_connect_timed_out", IpcErrorCode::RemoteConnect),
         ("remote_connect_output_too_large", IpcErrorCode::RemoteConnect),
         ("remote_connect_process_exited", IpcErrorCode::RemoteConnect),
+        ("remote_connect_launcher_exited", IpcErrorCode::RemoteConnect),
         ("remote_connect_host_key_changed", IpcErrorCode::RemoteConnect),
         ("remote_connect_host_key_unverified", IpcErrorCode::RemoteConnect),
         ("remote_connect_authentication_refused", IpcErrorCode::RemoteConnect),
@@ -2318,11 +2429,11 @@ fn typed_daemon_stale_working_file_keeps_its_desktop_error_code() {
 }
 
 #[test]
-fn lost_transport_replies_settle_as_unknown_outcomes() {
+fn pre_dispatch_transport_errors_fail_without_claiming_unknown_outcomes() {
     let operation = RepositoryOperation::Transport(pull(PullPolicy::Rebase));
     let lost = transport_reply(Err(transport(CONNECTION_CLOSED)), &operation);
-    assert!(matches!(lost, Ok(TransportReply::OutcomeUnknown)));
-    assert!(matches!(transport_settlement(&lost), TransportSettlement::OutcomeUnknown));
+    assert!(matches!(lost, Err(Error::RemoteTransport { .. })));
+    assert!(matches!(transport_settlement(&lost), TransportSettlement::Failed(_)));
     let invalid = Error::Validation { reason: TRANSPORT_JOB.to_owned() };
     let refused = transport_reply(Err(invalid), &operation);
     assert!(matches!(refused, Err(Error::Validation { .. })));
@@ -2330,11 +2441,11 @@ fn lost_transport_replies_settle_as_unknown_outcomes() {
 }
 
 #[test]
-fn peer_close_during_transport_reports_unknown_outcome() {
+fn peer_close_before_dispatch_remains_typed() {
     let operation = RepositoryOperation::Transport(pull(PullPolicy::Rebase));
     let reply = transport_reply(Err(Error::RemotePeerClosed), &operation);
-    assert!(matches!(reply, Ok(TransportReply::OutcomeUnknown)));
-    assert!(matches!(transport_settlement(&reply), TransportSettlement::OutcomeUnknown));
+    assert!(matches!(reply, Err(Error::RemotePeerClosed)));
+    assert!(matches!(transport_settlement(&reply), TransportSettlement::Failed(_)));
 }
 
 #[test]

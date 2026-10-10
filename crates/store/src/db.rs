@@ -7,13 +7,14 @@ use shared_errors::Error;
 use crate::error::store_err;
 use crate::schema::{
     ACCOUNT_REGISTRY_TABLE, APP_SETTINGS_TABLE, AUTHORIZED_REPOSITORY_TABLE,
-    BRANCH_HEALTH_CACHE_TABLE, CACHE_IDENTITY_TABLE, COMMIT_GRAPH_CACHE_TABLE, COMMIT_INDEX_BYTES,
-    COMMIT_INDEX_LAYOUT, COMMIT_INDEX_META, COMMIT_INDEX_PIN_COVERAGE, COMMIT_INDEX_PIN_LAYOUT,
-    COMMIT_INDEX_POSITIONS, COMMIT_INDEX_ROWS, COMMIT_NODE_CACHE_TABLE, COUPLING_CACHE_TABLE,
-    GRAPH_DATE_CACHE_TABLE, GRAPH_HEAT_CACHE_TABLE, META_TABLE, OWNERSHIP_GAPS_CACHE_TABLE,
-    PROVIDER_PROFILES_TABLE, REMOTE_DEPLOYMENT_CONSENT_TABLE, REPOSITORY_CONFIGURATION_TABLE,
-    SCHEMA_VERSION, SCHEMA_VERSION_KEY, TRACKER_BINDINGS_TABLE, TRACKER_CONNECTIONS_TABLE,
-    WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE,
+    BRANCH_HEALTH_CACHE_TABLE, CACHE_IDENTITY_TABLE, CI_INSIGHTS_CACHE_TABLE,
+    COMMIT_GRAPH_CACHE_TABLE, COMMIT_INDEX_BYTES, COMMIT_INDEX_LAYOUT, COMMIT_INDEX_META,
+    COMMIT_INDEX_PIN_COVERAGE, COMMIT_INDEX_PIN_LAYOUT, COMMIT_INDEX_POSITIONS, COMMIT_INDEX_ROWS,
+    COMMIT_NODE_CACHE_TABLE, COUPLING_CACHE_TABLE, GRAPH_DATE_CACHE_TABLE, GRAPH_HEAT_CACHE_TABLE,
+    META_TABLE, OWNERSHIP_GAPS_CACHE_TABLE, PROVIDER_PROFILES_TABLE,
+    REMOTE_DEPLOYMENT_CONSENT_TABLE, REPOSITORY_CONFIGURATION_TABLE, SCHEMA_VERSION,
+    SCHEMA_VERSION_KEY, TRACKER_BINDINGS_TABLE, TRACKER_CONNECTIONS_TABLE, WORKSPACE_SESSION_TABLE,
+    WORKTREE_VIEW_STATE_TABLE,
 };
 
 pub type StoreHandle = Database;
@@ -150,6 +151,9 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
         .open_table(COMMIT_NODE_CACHE_TABLE)
         .map_err(store_err("open_table", COMMIT_NODE_CACHE_TABLE.name()))?;
     write_txn
+        .open_table(CI_INSIGHTS_CACHE_TABLE)
+        .map_err(store_err("open_table", CI_INSIGHTS_CACHE_TABLE.name()))?;
+    write_txn
         .open_table(BRANCH_HEALTH_CACHE_TABLE)
         .map_err(store_err("open_table", BRANCH_HEALTH_CACHE_TABLE.name()))?;
     write_txn
@@ -248,6 +252,30 @@ fn migrate(write_txn: &WriteTransaction, from: u32, to: u32) -> Result<(), Error
                     .map_err(store_err("open_table", OWNERSHIP_GAPS_CACHE_TABLE.name()))?;
                 SCHEMA_VERSION_OWNERSHIP_GAPS
             }
+            SCHEMA_VERSION_OWNERSHIP_GAPS => {
+                let ownership_table_exists = write_txn
+                    .list_tables()
+                    .map_err(store_err(LIST_TABLES_OPERATION, META_TABLE.name()))?
+                    .any(|table| table.name() == OWNERSHIP_GAPS_CACHE_TABLE.name());
+                let legacy_kind_two_table = if ownership_table_exists {
+                    OWNERSHIP_GAPS_CACHE_TABLE
+                } else {
+                    CI_INSIGHTS_CACHE_TABLE
+                };
+                crate::cache_retention::clear_kind_in_table(
+                    write_txn,
+                    crate::cache_retention::OWNERSHIP_GAPS_CACHE_KIND,
+                    legacy_kind_two_table,
+                )?;
+                crate::cache_retention::clear_kind(
+                    write_txn,
+                    crate::cache_retention::CI_INSIGHTS_CACHE_KIND,
+                )?;
+                write_txn
+                    .open_table(CI_INSIGHTS_CACHE_TABLE)
+                    .map_err(store_err("open_table", CI_INSIGHTS_CACHE_TABLE.name()))?;
+                SCHEMA_VERSION
+            }
             _ => {
                 return Err(Error::Migration { version_found: from, version_expected: to });
             }
@@ -275,6 +303,9 @@ pub(crate) fn prepare_legacy_durable_schema(
     write_txn
         .open_table(COMMIT_NODE_CACHE_TABLE)
         .map_err(store_err("open_table", COMMIT_NODE_CACHE_TABLE.name()))?;
+    write_txn
+        .open_table(CI_INSIGHTS_CACHE_TABLE)
+        .map_err(store_err("open_table", CI_INSIGHTS_CACHE_TABLE.name()))?;
     crate::cache_retention::initialize(write_txn)?;
     Ok(())
 }

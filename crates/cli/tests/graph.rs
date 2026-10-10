@@ -2,10 +2,14 @@ use crate::common;
 
 use clap::Parser;
 use common::{AUTHOR, EMAIL, assert_failure, gv_in, json_in};
+use gitvane_cli::commands::insights::{
+    GroupBy, activity, activity_read_failure, settle_activity, wait_for_activity,
+};
 use gitvane_cli::reply::EXIT_UNAVAILABLE;
 use gitvane_cli::target::Local;
 use gitvane_cli::{Cli, Command, GlobalArgs, Target};
 use gitvane_core::conflict_host::{HostClient, HostServices, start as start_conflict_host};
+use shared_types::repository_insights::{ActivityUnavailableReason, RepositoryActivity};
 use shared_types::{CommitNode, GraphLayoutEdge, GraphLayoutRow, GraphSeedFilter, Signature};
 use std::path::Path;
 use std::process::Command as ProcessCommand;
@@ -28,6 +32,229 @@ const FIXTURE_COMMIT_COUNT: u64 = 1;
 const INDEX_FAILURE: &str = "index progress callback failed";
 const MERGE_GRAPH_COMMIT_COUNT: usize = 5;
 const SOLO_GRAPH_COMMIT_COUNT: usize = 3;
+
+#[tokio::test]
+async fn insights_activity_json_matches_the_indexed_repository_projection() {
+    let fixture = common::repository();
+    let parsed =
+        Cli::try_parse_from(["gv", "insights", "activity", "--group-by", "month", "--json"])
+            .expect("insights command");
+    assert!(matches!(parsed.command, Command::Insights { .. }));
+    assert!(parsed.global.json);
+    let (exit, reply) = json_in(&fixture.path, ["insights", "activity", "--group-by", "month"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["command"], "insights.activity");
+    let result = &reply["result"];
+    assert_eq!(result["state"], "ready");
+    let calendar = result["calendar"].as_array().expect("calendar");
+    assert!(calendar.len() >= 1);
+    assert_eq!(result["punchCard"].as_array().expect("punch card").len(), 7 * 24);
+    assert!(result["volume"].as_array().expect("volume").len() >= 1);
+    assert!(result["largest"].as_array().expect("largest").len() >= 1);
+    assert!(!result.to_string().contains("author"));
+
+    let missing_repository = fixture.temp.path().join("missing-repository");
+    let (missing_exit, missing_reply) = json_in(&missing_repository, ["insights", "activity"]);
+    assert_eq!(missing_exit, 0, "{missing_reply}");
+    assert_eq!(missing_reply["result"]["state"], "unavailable");
+    assert_eq!(missing_reply["result"]["reason"], "repository");
+
+    let remote_runtime = fixture.temp.path().join("missing-remote-runtime");
+    let remote = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--remote")
+        .arg(remote_runtime)
+        .arg("--grant")
+        .arg("missing-grant")
+        .arg("--json")
+        .args(["insights", "activity"])
+        .output()
+        .unwrap();
+    let remote_reply: serde_json::Value = serde_json::from_slice(&remote.stdout).unwrap();
+    assert_eq!(
+        remote.status.code(),
+        Some(i32::from(gitvane_cli::reply::EXIT_TRANSPORT)),
+        "{remote_reply}"
+    );
+    assert_eq!(remote_reply["status"], "failure");
+    assert_eq!(remote_reply["class"], "transport");
+
+    let missing_repository =
+        std::env::temp_dir().join(format!("gitvane-missing-activity-{}", std::process::id()));
+    let invalid_dates = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(missing_repository)
+        .arg("--json")
+        .args(["insights", "activity", "--from-day", "12", "--through-day", "11"])
+        .output()
+        .unwrap();
+    assert_eq!(invalid_dates.status.code(), Some(2));
+    let invalid_reply: serde_json::Value = serde_json::from_slice(&invalid_dates.stdout).unwrap();
+    assert_failure(&invalid_reply, "validation", "invalid_input");
+
+    let failure = gitvane_cli::Failure::Local(shared_errors::Error::Repo {
+        operation: "canonicalize_repository_path",
+        path: Some(Path::new("missing").to_path_buf()),
+        detail: "repository disappeared".to_owned(),
+    });
+    let history_failure = activity_read_failure(failure);
+    assert!(history_failure.is_err());
+
+    let failure = gitvane_cli::Failure::Local(shared_errors::Error::RepositoryPathUnavailable {
+        path: Path::new("missing").to_path_buf(),
+    });
+    let history_failure = activity_read_failure(failure).expect("typed unavailable activity");
+    assert_eq!(history_failure.result["reason"], "repository");
+
+    let failure = gitvane_cli::Failure::Local(shared_errors::Error::RemotePeerClosed);
+    let session_result = activity_read_failure(failure).expect("session loss is unavailable data");
+    assert_eq!(session_result.result["state"], "unavailable");
+    assert_eq!(session_result.result["reason"], "remoteSession");
+
+    let failure = gitvane_cli::Failure::Local(shared_errors::Error::Repo {
+        operation: "cli_result_mismatch",
+        path: None,
+        detail: "insights.activity".to_owned(),
+    });
+    let result = activity_read_failure(failure);
+    assert!(result.is_err());
+
+    let unavailable_failure = gitvane_cli::Failure::Remote {
+        code: "process_state_unavailable",
+        class: shared_errors::ErrorClass::Unavailable,
+        message: "process state unavailable".to_owned(),
+    };
+    let result = activity_read_failure(unavailable_failure)
+        .expect_err("non-repository unavailable failure must stay typed");
+    assert_eq!(result.code(), "process_state_unavailable");
+
+    let transport_failure = gitvane_cli::Failure::Local(shared_errors::Error::RemoteTransport {
+        reason: "remote result mismatch",
+    });
+    let failure = activity_read_failure(transport_failure)
+        .expect_err("remote protocol mismatch must remain an error");
+    assert_eq!(failure.code(), "remote_transport");
+
+    let session_failure =
+        gitvane_cli::Failure::Local(shared_errors::Error::RemoteSessionUnavailable);
+    let result = activity_read_failure(session_failure).expect("session loss is unavailable data");
+    assert_eq!(result.result["state"], "unavailable");
+    assert_eq!(result.result["reason"], "remoteSession");
+
+    let fixture = common::repository();
+    let global = GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() };
+    let target = Target::open(&global).await.expect("open repository");
+    let moved = fixture.temp.path().join("moved-repository");
+    std::fs::rename(&fixture.path, &moved).expect("move repository after opening");
+
+    let output = activity(None, None, GroupBy::Week, &target).await.expect("typed unavailable");
+    assert_eq!(output.result["state"], "unavailable");
+    assert_eq!(output.result["reason"], "repository");
+
+    std::fs::rename(&moved, &fixture.path).expect("restore repository before closing");
+    target.close().await.expect("close repository");
+}
+
+#[test]
+fn insights_activity_preserves_invalid_remote_token_and_grant_failures() {
+    let runtime = tempfile::tempdir().expect("remote runtime");
+    std::fs::write(runtime.path().join("token"), b"invalid token").expect("invalid remote token");
+    let response = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--remote")
+        .arg(runtime.path())
+        .arg("--grant")
+        .arg("missing-grant")
+        .arg("--json")
+        .args(["insights", "activity"])
+        .output()
+        .expect("activity reply");
+    let reply: serde_json::Value = serde_json::from_slice(&response.stdout).expect("JSON reply");
+    assert_eq!(response.status.code(), Some(2), "{reply}");
+    assert_failure(&reply, "validation", "invalid_input");
+
+    let grant_error =
+        gitvane_cli::Failure::Local(shared_errors::Error::RepositoryNotInSession { path: None });
+    let failure =
+        activity_read_failure(grant_error).expect_err("invalid grant must remain a failure");
+    assert_eq!(failure.code(), "repository_not_in_session");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn insights_activity_preserves_shutdown_failure_after_read_failure() {
+    let read_error = gitvane_cli::Failure::Local(shared_errors::Error::Repo {
+        operation: "activity_read",
+        path: None,
+        detail: "read failed".to_owned(),
+    });
+    let shutdown_error = shared_errors::Error::Ipc { detail: "shutdown failed".to_owned() };
+    let failure = settle_activity(Err(read_error), Err(shutdown_error))
+        .expect_err("read and shutdown failures must remain visible");
+    assert!(matches!(&failure, gitvane_cli::Failure::Settlement { .. }));
+    assert!(failure.message().contains("read failed"));
+    assert!(failure.message().contains("shutdown failed"));
+    let reply = crate::ci_insights::interrupted_remote_command(
+        &["insights", "activity"],
+        crate::ci_insights::InterruptedRead::First,
+    )
+    .await;
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["result"]["reason"], "remoteSession");
+    let progress = crate::ci_insights::interrupted_remote_command(
+        &["insights", "activity"],
+        crate::ci_insights::InterruptedRead::Progress,
+    )
+    .await;
+    assert_eq!(progress["status"], "success");
+    assert_eq!(progress["result"]["reason"], "remoteSession");
+    let activity = crate::ci_insights::interrupted_remote_command(
+        &["insights", "activity"],
+        crate::ci_insights::InterruptedRead::Activity,
+    )
+    .await;
+    assert_eq!(activity["status"], "success");
+    assert_eq!(activity["result"]["reason"], "remoteSession");
+    let activity =
+        RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::Repository };
+    let output = gitvane_cli::Output::new("insights.activity", &activity, String::new())
+        .expect("activity output");
+    let result = settle_activity(Ok(output), Err(shared_errors::Error::RemotePeerClosed))
+        .expect("remote session loss is unavailable data");
+    assert_eq!(result.result["reason"], "remoteSession");
+    let output = gitvane_cli::Output::new("insights.activity", &activity, String::new())
+        .expect("activity output");
+    let failure = settle_activity(
+        Ok(output),
+        Err(shared_errors::Error::Ipc { detail: "shutdown failed".to_owned() }),
+    )
+    .expect_err("unrelated shutdown failure");
+    assert_eq!(failure.code(), "ipc");
+}
+
+#[tokio::test]
+async fn insights_waits_for_activity_readiness_after_history_completion() {
+    let mut responses = std::collections::VecDeque::from([
+        RepositoryActivity::Building,
+        RepositoryActivity::Ready {
+            snapshot: "snapshot".into(),
+            indexed_count: 1,
+            is_complete: true,
+            calendar: Vec::new(),
+            punch_card: Vec::new(),
+            volume: Vec::new(),
+            largest: Vec::new(),
+            matches: None,
+        },
+        RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::Cache },
+    ]);
+    let mut calls = 0;
+    let result = wait_for_activity(|| {
+        calls += 1;
+        std::future::ready(Ok(responses.pop_front().expect("queued response")))
+    })
+    .await
+    .expect("ready activity");
+    assert!(matches!(result, RepositoryActivity::Ready { is_complete: true, .. }));
+    assert_eq!(calls, 2);
+}
 
 #[test]
 fn graph_insights_json_matches_indexed_repository_and_rejects_stale_snapshot() {

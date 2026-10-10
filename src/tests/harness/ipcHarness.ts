@@ -201,8 +201,12 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   submitFeedback: notFixtured('submitFeedback'),
   getCommitGraph: notFixtured('getCommitGraph'),
   getChangelog: notFixtured('getChangelog'),
+  getRepositoryPrInsights: notFixtured('getRepositoryPrInsights'),
+  getRepositoryActivity: notFixtured('getRepositoryActivity'),
+  getCiInsights: notFixtured('getCiInsights'),
   getRepositoryCoupling: notFixtured('getRepositoryCoupling'),
   getFileHotspots: notFixtured('getFileHotspots'),
+  getOwnershipGaps: notFixtured('getOwnershipGaps'),
   inspectContextTarget: notFixtured('inspectContextTarget'),
   getFileHistory: notFixtured('getFileHistory'),
   getFileBlame: notFixtured('getFileBlame'),
@@ -373,9 +377,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   closePreviewWebview: notFixtured('closePreviewWebview'),
 }
 
-// NGG-62: population floor independent of DEFAULT_FIXTURES itself - see
-// src/tests/harness/__tests__/ipcHarness.spec.ts for the runtime population
-// assertion against the real generated bindings module (not this literal).
+// NGG-62
 export const KNOWN_COMMAND_COUNT_FLOOR = 20
 
 export function buildIpcCommands(overrides: Partial<CommandFixtures> = {}): CommandFixtures {

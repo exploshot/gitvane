@@ -217,6 +217,10 @@ fn is_unavailable_repository_error(error: &IpcError) -> bool {
             error.code,
             IpcErrorCode::RepositoryNotInSession | IpcErrorCode::RepositoryEndpointUnsupported
         )
+        || matches!(
+            crate::repository_insights_commands::insight_unavailability(error),
+            Some(shared_errors::InsightUnavailability::Repository)
+        )
 }
 
 fn unavailable_link() -> ForwardRepositoryLinkOutcome {

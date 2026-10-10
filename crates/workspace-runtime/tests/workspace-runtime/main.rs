@@ -26,6 +26,8 @@ mod branch_hygiene;
 mod branch_integration_protocol;
 #[path = "../changelog.rs"]
 mod changelog;
+#[path = "../ci_insights.rs"]
+mod ci_insights;
 #[path = "../clone_operation.rs"]
 mod clone_operation;
 #[path = "../clone_operation_poison.rs"]
@@ -86,6 +88,8 @@ mod overlap_coalescing;
 mod ownership_gaps;
 #[path = "../path_probe.rs"]
 mod path_probe;
+#[path = "../pr_flow_insights.rs"]
+mod pr_flow_insights;
 #[path = "../preview.rs"]
 mod preview;
 #[path = "../pull_request_inbox_gate.rs"]

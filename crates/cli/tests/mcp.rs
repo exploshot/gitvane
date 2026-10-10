@@ -90,6 +90,18 @@ fn mcp_log_exposes_bounded_pickaxe_search() {
 }
 
 #[test]
+fn mcp_advertises_ci_insights_tool() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1699, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    let ci = tools.iter().filter(|tool| tool["name"] == "insights.ci").collect::<Vec<_>>();
+    assert_eq!(ci.len(), 1);
+    assert_eq!(ci[0]["inputSchema"]["properties"]["number"]["type"], "integer");
+}
+
+#[test]
 fn mcp_advertises_revert_abort_on_conflict() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
@@ -180,6 +192,11 @@ fn mcp_advertises_integration_paged_git_and_local_provider_tools_together() {
         assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
     }
     assert!(!tools.iter().any(|tool| tool["name"] == "agent.model.add"));
+    let matches: Vec<_> = tools.iter().filter(|tool| tool["name"] == "insights.prs").collect();
+    assert_eq!(matches.len(), 1);
+    let reply = call_tool(&mut server, 1699, "insights.prs", json!({}));
+    assert_eq!(reply["result"]["isError"], false);
+    assert_eq!(reply["result"]["structuredContent"]["result"]["kind"], "unavailable");
 }
 
 #[test]
@@ -2618,19 +2635,7 @@ fn positional_array_limits_include_separator_and_other_options() {
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 97, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
-    let log_options = [
-        "limit",
-        "cursor",
-        "graph",
-        "author",
-        "since",
-        "until",
-        "oneline",
-        "follow",
-        "path",
-        "pickaxe_string",
-        "pickaxe_regex",
-    ];
+    let log_options = ["limit", "cursor", "graph", "author", "since", "until", "oneline", "follow"];
     let log = Cli::command().find_subcommand("log").unwrap().clone();
     let actual_options: BTreeSet<_> = log
         .get_arguments()

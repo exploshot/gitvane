@@ -1,6 +1,7 @@
 use shared_types::StashListing;
 use shared_types::SubtreeListing;
 use shared_types::history_purge::PurgeManifest;
+use shared_types::repository_insights::{ActivityQuery, RepositoryActivity};
 use shared_types::{BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession};
 use shared_types::{
     CommitIdentity, ContextTargetState, DestructiveOperation, OperationConsequence,
@@ -76,6 +77,10 @@ pub enum ReadOperation {
     CommitPosition {
         snapshot: String,
         sha: String,
+    },
+    RepositoryActivity {
+        snapshot: String,
+        query: ActivityQuery,
     },
     GraphDateMap {
         snapshot: String,
@@ -261,6 +266,7 @@ pub enum ReadResult {
     CommitIndexProgress(HistoryIndexStatus),
     CommitRange(CommitRange),
     CommitPosition(Option<u64>),
+    RepositoryActivity(RepositoryActivity),
     GraphDateMap(GraphDateMap),
     GraphDateSelection(GraphDateSelection),
     GraphHeatRange(GraphHeatRange),
@@ -339,6 +345,7 @@ impl ReadOperation {
             Self::CommitIndexProgress { .. } => "get_commit_index_progress",
             Self::CommitRange { .. } => "get_commit_range",
             Self::CommitPosition { .. } => "get_commit_position",
+            Self::RepositoryActivity { .. } => "get_repository_activity",
             Self::GraphDateMap { .. } => "get_graph_date_map",
             Self::GraphDateSelection { .. } => "get_graph_date_selection",
             Self::GraphHeatRange { .. } => "get_graph_heat_range",
@@ -409,6 +416,7 @@ impl ReadOperation {
             Self::CommitIndexStatus { .. } | Self::CommitPosition { .. } => GitOperationKind::Read,
             Self::CommitIndexProgress { .. }
             | Self::CommitRange { .. }
+            | Self::RepositoryActivity { .. }
             | Self::GraphDateMap { .. }
             | Self::GraphDateSelection { .. }
             | Self::GraphHeatRange { .. } => GitOperationKind::IndexedRead,
@@ -479,6 +487,7 @@ impl ReadResult {
         into_commit_index_progress => CommitIndexProgress: HistoryIndexStatus,
         into_commit_range => CommitRange: CommitRange,
         into_commit_position => CommitPosition: Option<u64>,
+        into_repository_activity => RepositoryActivity: RepositoryActivity,
         into_graph_date_map => GraphDateMap: GraphDateMap,
         into_graph_date_selection => GraphDateSelection: GraphDateSelection,
         into_graph_heat_range => GraphHeatRange: GraphHeatRange,
@@ -558,6 +567,7 @@ impl ReadResult {
                 | (Self::CommitIndexProgress(_), ReadOperation::CommitIndexProgress { .. })
                 | (Self::CommitRange(_), ReadOperation::CommitRange { .. })
                 | (Self::CommitPosition(_), ReadOperation::CommitPosition { .. })
+                | (Self::RepositoryActivity(_), ReadOperation::RepositoryActivity { .. })
                 | (Self::GraphDateMap(_), ReadOperation::GraphDateMap { .. })
                 | (Self::GraphDateSelection(_), ReadOperation::GraphDateSelection { .. })
                 | (Self::GraphHeatRange(_), ReadOperation::GraphHeatRange { .. })
@@ -929,6 +939,18 @@ fn dispatch_read(
                 checkpoint,
             )?;
             validated(ReadResult::CommitPosition(position), &request)
+        }
+        ReadOperation::RepositoryActivity { snapshot, query } => {
+            let request = ReadOperation::RepositoryActivity {
+                snapshot: snapshot.clone(),
+                query: query.clone(),
+            };
+            let activity = history_index(services)?.activity(
+                &authority.history_admission()?,
+                &snapshot,
+                &query,
+            )?;
+            validated(ReadResult::RepositoryActivity(activity), &request)
         }
         ReadOperation::GraphDateMap { snapshot } => {
             let request = ReadOperation::GraphDateMap { snapshot: snapshot.clone() };

@@ -619,6 +619,28 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
   })
 
+  it.each(['error result', 'IPC rejection'] as const)('renders remote session loss without reporting repository loss by %s', async failure => {
+    const closed = { code: 'remote_session_unavailable' as const, message: 'session closed' }
+    if (failure === 'error result') bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: closed })
+    else bindings.resolveRepositoryProviderLink.mockRejectedValue(closed)
+
+    const { wrapper } = mountPanel('remote://session/grant')
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('unavailable'))
+    expect(wrapper.text()).toContain(COPY.remoteSessionUnavailableHeading)
+    expect(wrapper.text()).toContain(COPY.remoteSessionUnavailable)
+    expect(wrapper.text()).not.toContain(COPY.repositoryUnavailableHeading)
+  })
+
+  it('keeps a repository grant refusal as an error', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_not_in_session', message: 'Grant denied',
+    } })
+    const { wrapper } = mountPanel('remote://session/grant')
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('error'))
+    expect(wrapper.text()).toContain('Grant denied')
+    expect(wrapper.text()).not.toContain(COPY.repositoryUnavailableHeading)
+  })
+
   it('previews a selected row before opening its review with the resolved scope', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
     bindings.mapLinkedProviderRepository.mockResolvedValue(ok({ repository: providerRepository }))

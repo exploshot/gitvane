@@ -90,6 +90,10 @@ pub fn map_observation(item: PullRequestSyncItem) -> Result<PullRequestObservati
     let reviewers = item.reviewers.map(|set| set.into_iter().map(map_reviewer).collect::<Vec<_>>());
     let provider_updated_at = Some(item.updated_at.epoch_seconds());
     let facts = store::PullRequestFacts {
+        created_at: item.facts.created_at,
+        closed_at: item.facts.closed_at,
+        first_review_at: item.facts.first_review_at,
+        review_rounds: item.facts.review_rounds,
         presence: item.facts.presence,
         assignees: item.facts.assignees,
         ci_status: item.facts.ci_status,

@@ -17,7 +17,7 @@ import viteConfig from '../../vite.config'
 const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
 const QA_MOCK_COMMAND_COUNT_FLOOR = 20
-const QA_INSIGHT_COMMAND_COUNT = 5
+const QA_INSIGHT_COMMAND_COUNT = 9
 const QA_PLUGIN_NAME = 'ngg-qa-ipc'
 const QA_STACK_REPO = '/qa/gitvane'
 const STASH_REPO = '/qa/stash-fixture'
@@ -87,7 +87,8 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
   it('returns typed unavailable outcomes for repository insights without a QA repository', async () => {
     const registered = registeredCommands()
     const insightCommands = registered.filter(name => [
-      'get_repository_coupling', 'get_file_hotspots', 'get_graph_date_map',
+      'get_repository_pr_insights', 'get_repository_activity', 'get_ci_insights',
+      'get_repository_coupling', 'get_file_hotspots', 'get_ownership_gaps', 'get_graph_date_map',
       'get_graph_date_selection', 'get_graph_heat_range',
     ].includes(name))
     expect(insightCommands).toHaveLength(QA_INSIGHT_COMMAND_COUNT)

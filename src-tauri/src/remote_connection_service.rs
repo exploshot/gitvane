@@ -205,6 +205,14 @@ impl Drop for CancelOnDrop {
 }
 
 impl RemoteConnectionService {
+    pub(crate) fn admit_repository(
+        &self,
+        window: &RegisteredRemoteWindow,
+        endpoint: &str,
+    ) -> shared_errors::Result<()> {
+        self.authorize(window)?;
+        self.0.registry.admit_repository(&window.0.owner, endpoint)
+    }
     pub fn new(
         runtime: Handle,
         registry: Arc<RemoteConnections>,
@@ -786,9 +794,7 @@ fn reconnectable(error: &RemoteConnectError) -> bool {
 
 fn observed_launcher_exit(error: &RemoteConnectError) -> bool {
     match error {
-        RemoteConnectError::Protocol(shared_errors::Error::RemoteTransport { reason }) => {
-            *reason == super::REMOTE_LAUNCHER_EXITED
-        }
+        RemoteConnectError::LauncherExited => true,
         RemoteConnectError::CleanupFailed { primary, cleanup } => {
             observed_launcher_exit(primary)
                 && matches!(

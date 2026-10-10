@@ -30,8 +30,13 @@ pub struct RemoteRoute<'a> {
     windows: &'a RemoteWindowRegistry,
 }
 impl<'a> RemoteRoute<'a> {
-    pub fn new(
-        window: &'a tauri::Window,
+    pub(crate) fn admit_repository(&self, endpoint: &str) -> Result<(), IpcError> {
+        let window =
+            self.windows.resolve_optional(self.label)?.ok_or(Error::RemoteSessionUnavailable)?;
+        self.service.admit_repository(&window, endpoint).map_err(IpcError::from)
+    }
+    pub fn new<R: tauri::Runtime>(
+        window: &'a tauri::Window<R>,
         service: &'a RemoteConnectionService,
         windows: &'a RemoteWindowRegistry,
     ) -> Self {
@@ -98,6 +103,7 @@ pub(crate) async fn read_job_in_lane(
     lane: JobLane,
 ) -> Result<ReadResult, IpcError> {
     let route = route.ok_or_else(unsupported)?;
+    route.admit_repository(repo_path)?;
     let request = RepositoryOperation::ReadInLane { operation: operation.clone(), lane };
     match route.request(repo_path, request, job).await? {
         RepositoryResult::Read(result) => Ok(result.reconciled_indexed_history(&operation)?),
@@ -143,6 +149,7 @@ pub(crate) async fn list_leases(
     repo_path: &str,
 ) -> Result<Vec<AgentWorktreeLease>, IpcError> {
     let route = route.ok_or_else(unsupported)?;
+    route.admit_repository(repo_path)?;
     let operation = RepositoryOperation::LeaseControl(LeaseControlOperation::List {});
     match route.request(repo_path, operation, None).await? {
         RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases }) => {
@@ -171,6 +178,7 @@ pub(crate) async fn list_worker_profiles(
     repo_path: &str,
 ) -> Result<Vec<RemoteWorkerProfile>, IpcError> {
     let route = route.ok_or_else(unsupported)?;
+    route.admit_repository(repo_path)?;
     let window = route.window()?;
     list_worker_profiles_impl(|operation| route.service.request(&window, repo_path, operation))
         .await

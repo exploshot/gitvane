@@ -610,6 +610,14 @@ where
         Command::Account { command } => return account::run(command).await,
         Command::Issue { command } => return issue::run(command, global).await,
         Command::Feedback { command } => return feedback::run(command).await,
+        Command::Insights { command: insights::InsightsCommand::Prs } => {
+            return insights::prs(global).await;
+        }
+        Command::Insights {
+            command: insights::InsightsCommand::Activity { from_day, through_day, group_by },
+        } => {
+            return insights::activity_global(from_day, through_day, group_by, global).await;
+        }
         Command::Pr { command } if command.detached() => {
             return pr::run_global(command, global, mcp).await;
         }
@@ -631,6 +639,9 @@ where
         && !matches!(command, dependency::CorpusCommand::Scan { .. })
     {
         return dependency::run_global(command.clone(), host_network_allowed).await;
+    }
+    if let Command::Insights { command: insights::InsightsCommand::Ci { number } } = &command {
+        return insights::run(*number, global).await;
     }
     if let Command::Agent { command: agent::AgentCommand::Model { command } } = &command {
         return agent::model(command.clone(), global).await;
@@ -663,24 +674,25 @@ where
     {
         return agent_tool::scope(*set, global).await;
     }
-    let insights_command = matches!(&command, Command::Insights { .. });
+    let insights_command = match &command {
+        Command::Insights { command } => Some(command.clone()),
+        _ => None,
+    };
     let target = match Target::open_leased(global, lease).await {
         Ok(target) => target,
         Err(error) if agent_run && error.class() == shared_errors::ErrorClass::Transport => {
             return Err(agent::host_unavailable());
         }
-        Err(error) if insights_command => {
-            let Command::Insights { command } = &command else { return Err(error) };
-            return insights::unavailable_command(command, error);
-        }
-        Err(error) => return Err(error),
+        Err(error) => match insights_command.as_ref() {
+            Some(command) => return insights::unavailable_for(command, error),
+            None => return Err(error),
+        },
     };
     let output = dispatch(command, &target, global, placement, mcp, host_network_allowed).await;
     let closed = close(target).await;
-    if insights_command {
-        insights::settle(output, closed)
-    } else {
-        Failure::settle(output, closed)
+    match insights_command {
+        Some(command) => insights::settle(&command, output, closed),
+        None => Failure::settle(output, closed),
     }
 }
 
@@ -693,7 +705,15 @@ async fn dispatch(
     host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     match command {
-        Command::Insights { command } => insights::run(command, target).await,
+        Command::Insights { command: insights::InsightsCommand::Ci { number } } => {
+            insights::run(number, global).await
+        }
+        Command::Insights {
+            command:
+                command @ (insights::InsightsCommand::Hotspots { .. }
+                | insights::InsightsCommand::Owners { .. }
+                | insights::InsightsCommand::Coupling { .. }),
+        } => insights::run_history(command, target).await,
         Command::Dependency { command } => {
             dependency::run(command, target, host_network_allowed).await
         }
@@ -805,6 +825,12 @@ async fn dispatch(
             graph::run(target, limit, cursor, solo_ref, hidden_ref, pinned).await
         }
         Command::History { command } => history::run(command, target).await,
+        Command::Insights {
+            command: insights::InsightsCommand::Activity { from_day, through_day, group_by },
+        } => insights::activity(from_day, through_day, group_by, target).await,
+        Command::Insights { command: insights::InsightsCommand::Prs } => {
+            insights::prs(global).await
+        }
         Command::Diff { staged, commit, range, hunks: true, paths, literal_first_path, .. } => {
             diff::hunks(target, staged, commit, range, paths, literal_first_path).await
         }

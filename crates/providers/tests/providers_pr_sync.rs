@@ -16,7 +16,7 @@ use providers::contract::{
         PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
         PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncState, checked_labels,
     },
-    time::{Clock, SleepFuture, Sleeper},
+    time::{Clock, SleepFuture, Sleeper, Timestamp},
 };
 use providers::github::GithubAdapter;
 use providers::gitlab::{
@@ -545,6 +545,8 @@ async fn test_cloud_github_sync_two_pages_120_items() {
         );
         node["fullDatabaseId"] = id_val;
         if i == 1 {
+            node["createdAt"] = json!("2026-09-10T12:00:00Z");
+            node["reviews"] = json!({ "totalCount": 0, "nodes": [] });
             node["assignees"]["nodes"] = json!([{ "login": "octocat" }]);
             node["statusCheckRollup"] = json!({ "state": "FAILURE" });
             node["mergeable"] = json!("CONFLICTING");
@@ -569,7 +571,19 @@ async fn test_cloud_github_sync_two_pages_120_items() {
         );
         node["fullDatabaseId"] = json!(id.to_string());
         if i == 101 {
+            node["createdAt"] = json!("2026-09-10T12:00:00Z");
+            node["mergedAt"] = json!("2026-09-12T12:00:00Z");
+            node["reviews"] = json!({
+                "totalCount": 2,
+                "nodes": [{ "submittedAt": "2026-09-11T12:00:00Z" }]
+            });
             node.as_object_mut().expect("pull request fixture").remove("statusCheckRollup");
+        }
+        if i == 102 {
+            node["state"] = json!("CLOSED");
+            node["createdAt"] = json!("2026-09-10T12:00:00Z");
+            node["closedAt"] = json!("2026-09-11T12:00:00Z");
+            node["reviews"] = json!({ "totalCount": 0, "nodes": [] });
         }
         page2_nodes.push(node);
     }
@@ -656,11 +670,28 @@ async fn test_cloud_github_sync_two_pages_120_items() {
     assert_eq!(page1.items[0].facts.is_stacked, Some(true));
     assert_eq!(page1.items[0].facts.additions, Some(12));
     assert_eq!(page1.items[0].facts.deletions, Some(3));
+    assert_eq!(page1.items[0].facts.closed_at, None);
+    assert_eq!(page1.items[0].facts.review_rounds, Some(0));
     assert_eq!(page2.items[0].full_database_id.as_i64(), 9_223_372_036_854_775_101);
     assert_eq!(page2.items[0].state, PullRequestSyncState::Merged);
     assert_eq!(page2.items[0].number, 101);
     assert_eq!(page2.items[0].labels.len(), 2);
     assert_eq!(page2.items[0].labels[1].as_str(), "frontend");
+    assert_eq!(page2.items[0].facts.review_rounds, Some(2));
+    assert_eq!(
+        page2.items[0].facts.first_review_at,
+        Some(Timestamp::parse("2026-09-11T12:00:00Z", "fixture").unwrap().epoch_seconds())
+    );
+    assert_eq!(
+        page2.items[0].facts.closed_at,
+        Some(Timestamp::parse("2026-09-12T12:00:00Z", "fixture").unwrap().epoch_seconds())
+    );
+    assert_eq!(page2.items[1].state, PullRequestSyncState::Closed);
+    assert_eq!(page2.items[1].facts.review_rounds, Some(0));
+    assert_eq!(
+        page2.items[1].facts.closed_at,
+        Some(Timestamp::parse("2026-09-11T12:00:00Z", "fixture").unwrap().epoch_seconds())
+    );
 
     let requests = transport.requests.lock().unwrap();
     assert_eq!(requests.len(), 4);
@@ -1583,6 +1614,8 @@ async fn a_gitlab_merge_request_page_maps_to_a_sync_page() {
     mr["detailed_merge_status"] = json!("conflict");
     mr["changes_count"] = json!("7");
     let mut capped_mr = make_gitlab_mr_node(901, 8, 42, "Large MR", "opened", None, &[]);
+    capped_mr["state"] = json!("closed");
+    capped_mr["closed_at"] = json!("2026-09-08T12:00:00Z");
     capped_mr["changes_count"] = json!("1000+");
     let items = json!([mr, capped_mr]);
     let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
@@ -1601,6 +1634,8 @@ async fn a_gitlab_merge_request_page_maps_to_a_sync_page() {
     assert_eq!(item.number, 7);
     assert_eq!(item.title, "MR Title");
     assert_eq!(item.state, PullRequestSyncState::Open);
+    assert_eq!(item.facts.closed_at, None);
+    assert_eq!(item.facts.review_rounds, None);
     assert_eq!(item.head_oid, OID_A);
     assert_eq!(item.base_oid.as_deref(), Some(OID_B));
     assert_eq!(item.author.as_deref(), Some("author1"));
@@ -1615,6 +1650,11 @@ async fn a_gitlab_merge_request_page_maps_to_a_sync_page() {
     assert!(!item.facts.changes_count_capped);
     assert_eq!(page.items[1].facts.changes_count, None);
     assert!(page.items[1].facts.changes_count_capped);
+    assert_eq!(page.items[1].state, PullRequestSyncState::Closed);
+    assert_eq!(
+        page.items[1].facts.closed_at,
+        Some(Timestamp::parse("2026-09-08T12:00:00Z", "fixture").unwrap().epoch_seconds())
+    );
     assert!(page.next.is_none());
     transport.assert_exhausted(1);
 }

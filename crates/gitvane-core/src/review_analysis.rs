@@ -409,6 +409,10 @@ pub async fn resolve_review_pull_request_id(
         .transpose()
         .map_err(|_| invalid(REVIEW_CHANGED_FILE_COUNT_OUT_OF_RANGE))?;
     let facts = store::PullRequestFacts {
+        created_at: None,
+        closed_at: None,
+        first_review_at: None,
+        review_rounds: None,
         presence: shared_types::pull_request_fact_presence::PullRequestFactPresence {
             is_stacked: request.native_stack.is_some(),
             changes_count: changes_count.is_some(),

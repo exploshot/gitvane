@@ -164,6 +164,28 @@ fn parse_ci_status(value: &Value) -> Result<Option<String>> {
     }
 }
 
+fn parse_review_flow(value: &Value) -> Result<(Option<i64>, Option<i64>)> {
+    let reviews = match value.get("reviews") {
+        None | Some(Value::Null) => return Ok((None, None)),
+        Some(reviews @ Value::Object(_)) => reviews,
+        Some(_) => return Err(wire::rejected("reviews")),
+    };
+    let rounds = i64::try_from(wire::count(reviews, "totalCount")?)
+        .map_err(|_| wire::rejected("reviews.totalCount"))?;
+    let nodes =
+        required(reviews, "nodes")?.as_array().ok_or_else(|| wire::rejected("reviews.nodes"))?;
+    if nodes.len() > 1 || (rounds == 0 && !nodes.is_empty()) {
+        return Err(wire::rejected("reviews.nodes"));
+    }
+    let first = nodes
+        .first()
+        .map(|node| Timestamp::optional_from_field(node, "submittedAt"))
+        .transpose()?
+        .flatten()
+        .map(|time| time.epoch_seconds());
+    Ok((first, Some(rounds)))
+}
+
 fn optional_count(value: &Value, field: &str) -> Result<Option<i64>> {
     match value.get(field) {
         None | Some(Value::Null) => Ok(None),
@@ -236,7 +258,6 @@ fn parse_reviewer_display(value: &Value) -> Result<Vec<PullRequestReviewerDispla
         })
         .collect())
 }
-
 pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
     if !value.is_object() {
         return Err(wire::rejected("pullRequests.nodes.item"));
@@ -328,7 +349,15 @@ pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
             i64::try_from(wire::count(value, "deletions")?).map_err(|_| wire::rejected("deletions"))
         })
         .transpose()?;
+    let (first_review_at, review_rounds) = parse_review_flow(value)?;
     let facts = PullRequestSyncFacts {
+        created_at: Timestamp::optional_from_field(value, "createdAt")?
+            .map(|time| time.epoch_seconds()),
+        closed_at: Timestamp::optional_from_field(value, "mergedAt")?
+            .or(Timestamp::optional_from_field(value, "closedAt")?)
+            .map(|time| time.epoch_seconds()),
+        first_review_at,
+        review_rounds,
         presence: shared_types::pull_request_fact_presence::PullRequestFactPresence {
             assignees: value.get("assignees").is_some(),
             ci_status: value.get("statusCheckRollup").is_some(),

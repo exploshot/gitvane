@@ -15,7 +15,7 @@ use shared_types::remote_protocol::{
 };
 use shared_types::{AgentWorktreeLease, JobCancelRequest, JobId, JobProgress};
 use std::io::{ErrorKind, Read};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -51,12 +51,14 @@ const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const CURRENT_DIRECTORY_OPERATION: &str = "cli_current_directory";
 const REPOSITORY_SELECTION_OPERATION: &str = "cli_repository_selection";
 const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
-const DAEMON_UNREACHABLE: &str = "gitvane-daemon runtime directory is unreachable";
+const TOKEN_UNREADABLE: &str = "daemon token could not be read";
 const NONCE_OPERATION: &str = "cli_handshake_nonce";
+const DAEMON_RUNTIME_INSPECTION: &str = "daemon_runtime_inspection";
+const DAEMON_RUNTIME_DISCOVERY: &str = "daemon_runtime_discovery";
+const DAEMON_SOCKET_INSPECTION: &str = "daemon_socket_inspection";
+const DAEMON_SOCKET_CONNECT: &str = "daemon_socket_connect";
 const REMOTE_REQUEST_EXCEEDS_LIMIT: &str = "remote request exceeds the negotiated transfer limit";
 const TOKEN_INVALID: &str = "daemon token must be exactly 32 bytes";
-const GRANT_MISSING: &str = "the daemon grants no repository with this label";
-const GRANT_AMBIGUOUS: &str = "the daemon grants several repositories with this label";
 const LOCAL_ONLY: &str = "this command runs only against a local repository";
 const MUTATION_COMMAND: &str = "mutation";
 const READ_COMMAND: &str = "read";
@@ -1154,7 +1156,9 @@ impl Remote {
                         }
                         let mut candidates = Vec::new();
                         for entry in entries {
-                            let entry = entry.map_err(|_| daemon_error())?;
+                            let entry = entry.map_err(|error| {
+                                daemon_io(DAEMON_RUNTIME_DISCOVERY, &base, error)
+                            })?;
                             if entry
                                 .file_name()
                                 .to_string_lossy()
@@ -1172,8 +1176,8 @@ impl Remote {
                         candidates
                     }
                     Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
-                    Err(_) => {
-                        return Err(Error::RemoteTransport { reason: DAEMON_UNREACHABLE }.into());
+                    Err(error) => {
+                        return Err(daemon_io(DAEMON_RUNTIME_DISCOVERY, &base, error));
                     }
                 }
             }
@@ -1182,25 +1186,32 @@ impl Remote {
         for runtime in candidates {
             let private = match private_runtime_directory(&runtime) {
                 Ok(private) => private,
-                Err(error) if explicit.is_some() => return Err(error),
-                Err(_) => continue,
+                Err(Failure::Local(Error::Validation { .. })) if explicit.is_none() => continue,
+                Err(error) => return Err(error),
             };
             if !private {
                 continue;
             }
-            let stream = match tokio::time::timeout(
-                DAEMON_DISCOVERY_TIMEOUT,
-                UnixStream::connect(runtime.join(SOCKET_NAME)),
-            )
-            .await
-            {
-                Ok(Ok(stream)) => stream,
-                Ok(Err(_)) | Err(_) => continue,
-            };
-            let token = match read_token(&runtime.join(TOKEN_NAME)) {
+            let socket = runtime.join(SOCKET_NAME);
+            let stream =
+                match tokio::time::timeout(DAEMON_DISCOVERY_TIMEOUT, UnixStream::connect(&socket))
+                    .await
+                {
+                    Ok(Ok(stream)) => stream,
+                    Ok(Err(error)) => {
+                        if daemon_socket_absent(&socket, &error)? {
+                            continue;
+                        }
+                        return Err(daemon_io(DAEMON_SOCKET_CONNECT, &socket, error));
+                    }
+                    Err(_) => continue,
+                };
+            let token_path = runtime.join(TOKEN_NAME);
+            let token = match read_token(&token_path) {
                 Ok(token) => token,
-                Err(error) if explicit.is_some() => return Err(error),
-                Err(_) => continue,
+                Err(Failure::Local(Error::Validation { .. })) if explicit.is_none() => continue,
+                Err(_) if explicit.is_none() && absent_token(&token_path)? => continue,
+                Err(error) => return Err(error),
             };
             let secret = AuthSecret::from_bytes(token);
             let client = match tokio::time::timeout(
@@ -1231,10 +1242,10 @@ impl Remote {
                     selected = Some(Self { client, grant, repository_path });
                 }
                 (Some(_), Some(_)) => {
-                    return Err(Error::Validation { reason: GRANT_AMBIGUOUS.to_owned() }.into());
+                    return Err(Error::RepositoryNotInSession { path: None }.into());
                 }
                 (Some(_), None) => {
-                    return Err(Error::Validation { reason: GRANT_AMBIGUOUS.to_owned() }.into());
+                    return Err(Error::RepositoryNotInSession { path: None }.into());
                 }
                 (None, _) => {}
             }
@@ -1252,9 +1263,9 @@ impl Remote {
             .map(|entry| (entry.grant_id.clone(), entry.repository_path.clone()));
         let (grant, repository_path) = match (matches.next(), matches.next()) {
             (Some(grant), None) => grant,
-            (None, _) => return Err(Error::Validation { reason: GRANT_MISSING.to_owned() }.into()),
+            (None, _) => return Err(Error::RepositoryNotInSession { path: None }.into()),
             (Some(_), Some(_)) => {
-                return Err(Error::Validation { reason: GRANT_AMBIGUOUS.to_owned() }.into());
+                return Err(Error::RepositoryNotInSession { path: None }.into());
             }
         };
         Ok(Self { client, grant, repository_path })
@@ -1283,7 +1294,7 @@ fn private_runtime_directory(path: &Path) -> Result<bool, Failure> {
     let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-        Err(_) => return Err(daemon_error()),
+        Err(error) => return Err(daemon_io(DAEMON_RUNTIME_INSPECTION, path, error)),
     };
     if !metadata.is_dir()
         || metadata.file_type().is_symlink()
@@ -1296,24 +1307,62 @@ fn private_runtime_directory(path: &Path) -> Result<bool, Failure> {
 }
 
 pub(crate) async fn open_host_client(runtime: &Path) -> Result<Client, Failure> {
+    match std::fs::symlink_metadata(runtime) {
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => return Err(daemon_error()),
+        Err(error) => return Err(daemon_io(DAEMON_RUNTIME_INSPECTION, runtime, error)),
+    }
     let secret = AuthSecret::from_bytes(read_token(&runtime.join(TOKEN_NAME))?);
-    let stream =
-        UnixStream::connect(runtime.join(SOCKET_NAME)).await.map_err(|_| daemon_error())?;
+    let socket = runtime.join(SOCKET_NAME);
+    let stream = match UnixStream::connect(&socket).await {
+        Ok(stream) => stream,
+        Err(error) => {
+            if daemon_socket_absent(&socket, &error)? {
+                return Err(daemon_error());
+            }
+            return Err(daemon_io(DAEMON_SOCKET_CONNECT, &socket, error));
+        }
+    };
     Ok(Client::connect_private_stream(stream, &secret, hello()?, TransportLimits::default())
         .await?)
+}
+
+fn daemon_socket_absent(socket: &Path, error: &std::io::Error) -> Result<bool, Failure> {
+    if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) {
+        return Ok(false);
+    }
+    match std::fs::symlink_metadata(socket) {
+        Ok(metadata) => {
+            Ok(error.kind() == ErrorKind::ConnectionRefused && metadata.file_type().is_socket())
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(daemon_io(DAEMON_SOCKET_INSPECTION, socket, error)),
+    }
+}
+
+fn absent_token(path: &Path) -> Result<bool, Failure> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(daemon_io(DAEMON_RUNTIME_INSPECTION, path, error)),
+    }
+}
+
+fn daemon_io(operation: &'static str, path: &Path, error: std::io::Error) -> Failure {
+    Error::Repo { operation, path: Some(path.to_path_buf()), detail: error.to_string() }.into()
 }
 
 fn read_token(path: &Path) -> Result<[u8; TOKEN_BYTES], Failure> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|file| file.take((TOKEN_BYTES + 1) as u64).read_to_end(&mut bytes))
-        .map_err(|_| daemon_error())?;
+        .map_err(|_| Failure::Local(Error::CredentialFile { reason: TOKEN_UNREADABLE }))?;
     <[u8; TOKEN_BYTES]>::try_from(bytes.as_slice())
         .map_err(|_| Failure::Local(Error::Validation { reason: TOKEN_INVALID.to_owned() }))
 }
 
 fn daemon_error() -> Failure {
-    Failure::Local(Error::RemoteTransport { reason: DAEMON_UNREACHABLE })
+    Failure::Local(Error::RemoteSessionUnavailable)
 }
 
 fn job_owner_unavailable() -> Failure {

@@ -172,6 +172,10 @@ pub(crate) struct DbPullRequest {
     pub(crate) facts_refreshed_at: Option<i64>,
     pub(crate) head_ref_name: Option<String>,
     pub(crate) base_ref_name: Option<String>,
+    pub(crate) created_at: Option<i64>,
+    pub(crate) closed_at: Option<i64>,
+    pub(crate) first_review_at: Option<i64>,
+    pub(crate) review_rounds: Option<i64>,
     pub(crate) display_json: Option<String>,
 }
 
@@ -484,6 +488,10 @@ impl DbPullRequest {
             review_decision: self.review_decision,
             provider_updated_at: self.provider_updated_at,
             facts: crate::sql::records::PullRequestFacts {
+                created_at: self.created_at,
+                closed_at: self.closed_at,
+                first_review_at: self.first_review_at,
+                review_rounds: self.review_rounds,
                 presence: shared_types::pull_request_fact_presence::PullRequestFactPresence {
                     assignees: self.assignees_json.is_some(),
                     ci_status: self.ci_status.is_some(),
@@ -572,6 +580,10 @@ impl DbPullRequest {
             facts_refreshed_at: record.facts.refresh_marker_at(record.fetched_at, &record.head_oid),
             head_ref_name: record.facts.head_ref_name.clone(),
             base_ref_name: record.facts.base_ref_name.clone(),
+            created_at: record.facts.created_at,
+            closed_at: record.facts.closed_at,
+            first_review_at: record.facts.first_review_at,
+            review_rounds: record.facts.review_rounds,
             display_json: Some(crate::sql::records::serialize_pull_request_display(
                 &record.display,
             )?),

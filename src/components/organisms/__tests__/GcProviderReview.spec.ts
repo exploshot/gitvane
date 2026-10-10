@@ -26,6 +26,7 @@ const commands = vi.hoisted(() => ({
   reconcileReviewDraftSubmission: vi.fn(),
   computeAnchorContextHash: vi.fn(),
   getProviderJobLog: vi.fn(),
+  getCiInsights: vi.fn(),
   bridgeReviewBusComment: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -130,6 +131,22 @@ describe('GcProviderReview comments tab grouping', () => {
 })
 
 describe('GcProviderReview CI log', () => {
+  it('opens repository CI trends from the checks section', async () => {
+    useReviewTabsStore().register('tab-1', { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 7 })
+    commands.getCiInsights.mockResolvedValue({ status: 'ok', data: {
+      kind: 'unavailable', data: { reason: 'noCheckHistory' },
+    } })
+    const wrapper = mount(GcProviderReview, { props: {
+      id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false,
+      submitting: false, receipt: null, section: 'checks',
+    } })
+    expect(wrapper.find('[data-ui="ci-insights"]').exists()).toBe(true)
+    await vi.waitFor(() => expect(commands.getCiInsights).toHaveBeenCalledWith({
+      connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', webUrl: '', canWrite: false,
+    }, 7))
+    wrapper.unmount()
+  })
+
   it('opens a completed check log as escaped text through the review store', async () => {
     const reviews = useReviewTabsStore()
     reviews.register('tab-1', { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 7 })

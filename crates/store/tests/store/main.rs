@@ -12,6 +12,8 @@ mod branch_health_cache;
 mod cache_budget;
 #[path = "../cache_roles.rs"]
 mod cache_roles;
+#[path = "../ci_insights_cache.rs"]
+mod ci_insights_cache;
 #[path = "../commit_graph_cache.rs"]
 mod commit_graph_cache;
 #[path = "../commit_index.rs"]
@@ -40,6 +42,8 @@ mod migration_seam;
 mod ownership_gaps_cache;
 #[path = "../pinned_range_allocation.rs"]
 mod pinned_range_allocation;
+#[path = "../pr_flow_insights_cache.rs"]
+mod pr_flow_insights_cache;
 #[path = "../provider_profiles.rs"]
 mod provider_profiles;
 #[path = "../provider_refresh_lock.rs"]

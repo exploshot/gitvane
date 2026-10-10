@@ -14,6 +14,29 @@ const PROGRESS_ARGUMENT: &str = "progress";
 
 #[test]
 fn ipc_inventory_matches_registered_commands() {
+    let absent = ngg::repository_insights_commands::admission_failure(ngg::error::IpcError::from(
+        shared_errors::Error::RepositoryPathUnavailable {
+            path: std::path::PathBuf::from("missing"),
+        },
+    ))
+    .expect("typed missing repository");
+    assert!(matches!(
+        absent,
+        shared_types::RepositoryPrInsightsState::Unavailable {
+            reason: shared_types::PrInsightsUnavailableReason::Repository,
+        }
+    ));
+    let session = ngg::repository_insights_commands::admission_failure(ngg::error::IpcError::from(
+        shared_errors::Error::RepositoryNotInSession { path: None },
+    ))
+    .expect_err("scope refusal must fail");
+    assert_eq!(session.code, ngg::error::IpcErrorCode::RepositoryNotInSession);
+    let validation =
+        ngg::repository_insights_commands::admission_failure(ngg::error::IpcError::from(
+            shared_errors::Error::Validation { reason: "invalid repository selection".to_owned() },
+        ))
+        .expect_err("validation failure must stay typed");
+    assert_eq!(validation.code, ngg::error::IpcErrorCode::Validation);
     let registrations = ipc_registration::registered_source_commands();
     assert!(registrations.len() >= MINIMUM_COMMAND_POPULATION);
     assert_eq!(registrations.len(), COMMAND_SIGNATURES.lines().count());
@@ -24,6 +47,8 @@ fn ipc_inventory_matches_registered_commands() {
         "analyze_pull_request",
         "get_review_analysis_manifest",
         "get_review_analysis_page",
+        "get_repository_activity",
+        "get_repository_pr_insights",
         "get_review_file_diff",
         "get_file_hotspots",
         "preview_stack_submission",
@@ -59,6 +84,7 @@ fn ipc_inventory_matches_registered_commands() {
         "unsubscribe_bus_changes",
         "start_local_agent_review",
         "get_local_agent_review_capability",
+        "get_ci_insights",
         "list_local_agent_reviews",
         "settle_local_agent_suggestion",
         "get_graph_date_map",

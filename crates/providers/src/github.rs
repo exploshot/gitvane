@@ -31,6 +31,7 @@ pub const MAX_GITHUB_ISSUE_SCAN_PAGES: usize = 10;
 const GITHUB_ISSUE_STATE_OPEN: &str = "open";
 const GITHUB_ISSUE_STATE_CLOSED: &str = "closed";
 const GITHUB_PULL_STATE_ALL: &str = "all";
+const GITHUB_CHECK_RUN_FILTER_ALL: &str = "all";
 const GITHUB_PULL_WEB_SEGMENT: &str = "pull";
 
 pub struct GithubAdapter {
@@ -567,14 +568,50 @@ impl GithubAdapter {
         head_oid: &str,
         cursor: PageCursor,
     ) -> Result<Page<CheckRun>> {
+        self.check_runs_with_history(repository, head_oid, cursor, false).await
+    }
+
+    pub async fn check_run_attempts(
+        &self,
+        repository: &RepositoryIdentity,
+        head_oid: &str,
+        cursor: PageCursor,
+    ) -> Result<Page<CheckRun>> {
+        self.check_runs_with_history(repository, head_oid, cursor, true).await
+    }
+
+    async fn check_runs_with_history(
+        &self,
+        repository: &RepositoryIdentity,
+        head_oid: &str,
+        cursor: PageCursor,
+        all_attempts: bool,
+    ) -> Result<Page<CheckRun>> {
         let mut path = self.repository_path(repository).await?;
         path.extend([
             "commits".into(),
             wire::commit_oid(head_oid, "head_oid")?,
             "check-runs".into(),
         ]);
-        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
+        let mut query = page_query();
+        if all_attempts {
+            query.push(("filter", GITHUB_CHECK_RUN_FILTER_ALL.to_owned()));
+        }
+        map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, |value| {
             parse_check(value, head_oid)
+        })
+    }
+
+    pub async fn change_request_commit_oids(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+    ) -> Result<Page<String>> {
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["pulls".into(), positive_number(number)?, "commits".into()]);
+        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
+            wire::commit_oid_field(value, "sha")
         })
     }
 

@@ -21,6 +21,10 @@ fn a_live_pin_prevents_deleted_directory_inode_reuse_and_fresh_grants_still_work
     let scope = RepositoryScope::default();
     scope.insert(original.clone(), entry(&path)).unwrap();
     std::fs::remove_dir(&path).unwrap();
+    assert!(matches!(
+        canonicalize_repository_path(&path),
+        Err(shared_errors::Error::RepositoryPathUnavailable { .. })
+    ));
     std::fs::create_dir(&path).unwrap();
     let replacement = repository_identity_from_directory(&path).unwrap();
     assert_ne!(original, replacement, "the live directory descriptor prevents inode reuse");

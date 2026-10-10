@@ -12,6 +12,7 @@ pub mod app_data;
 pub mod branch_hygiene;
 pub mod branch_integration;
 pub mod changelog;
+pub mod ci_insights;
 pub mod conflict_agent;
 pub mod credential_settlement;
 pub mod data_dir;
@@ -31,6 +32,7 @@ pub mod overlap;
 pub mod overlap_watch;
 pub mod ownership_gaps;
 pub mod path_probe;
+pub mod pr_flow_insights;
 pub mod preview;
 pub mod pull_request_inbox_sweep;
 pub mod reads;
@@ -56,6 +58,7 @@ pub mod review_progress;
 
 pub mod history_index;
 pub mod hunk_id;
+pub mod repository_insights;
 
 #[cfg(unix)]
 pub mod clone_operation;

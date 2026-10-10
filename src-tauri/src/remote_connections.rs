@@ -59,7 +59,6 @@ const SESSION_RETIRED: &str = "remote session retired";
 const READ_JOB_ONLY: &str = "remote read jobs accept only repository reads";
 const TRANSPORT_JOB: &str = "remote pulls require a job identity; fetch and push accept none";
 const HOST_CREDENTIAL_UNAVAILABLE: &str = "remote host credentials are unavailable";
-const REMOTE_LAUNCHER_EXITED: &str = "remote launcher exited";
 type ConnectResult<T> = std::result::Result<T, ConnectError>;
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 type Emit = Arc<dyn Fn(RemoteRepositoryEvent) -> ConnectResult<()> + Send + Sync>;
@@ -172,25 +171,52 @@ struct Binding {
 struct Connections {
     sessions: HashMap<(String, String), Arc<Session>>,
     endpoints: HashMap<String, Binding>,
+    retired_endpoints: HashMap<String, Weak<()>>,
     jobs: read_jobs::ReadJobs,
     closed: bool,
 }
 impl Connections {
-    fn bound(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<Binding> {
-        if self.closed || owner.closed.load(Ordering::Acquire) {
-            return Err(transport(REGISTRY_CLOSED));
+    fn admit_repository(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<()> {
+        self.read_binding(owner, endpoint).map(|_| ())
+    }
+    fn non_read_binding(
+        &self,
+        owner: &RemoteWindow,
+        endpoint: &str,
+    ) -> shared_errors::Result<Binding> {
+        self.read_binding(owner, endpoint).map_err(|error| match error {
+            Error::RemotePeerClosed => Error::RemoteSessionUnavailable,
+            other => other,
+        })
+    }
+    fn read_binding(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<Binding> {
+        if let Some(binding) = self.endpoints.get(endpoint) {
+            if !Arc::ptr_eq(&owner.identity, &binding.session.owner.identity) {
+                return Err(Error::RepositoryNotInSession { path: None });
+            }
+            if !binding.session.published.load(Ordering::Acquire) {
+                return Err(Error::RemoteSessionUnavailable);
+            }
+            if !self.closed
+                && !owner.closed.load(Ordering::Acquire)
+                && binding.session.active.load(Ordering::Acquire)
+            {
+                return Ok(binding.clone());
+            }
+            return Err(Error::RemotePeerClosed);
         }
-        let binding = self
-            .endpoints
+        let RepositoryEndpoint::Remote { .. } = parse_repository_endpoint(endpoint)? else {
+            return Err(transport("local endpoint cannot use remote routing"));
+        };
+        if self
+            .retired_endpoints
             .get(endpoint)
-            .ok_or_else(|| transport("remote endpoint not registered"))?;
-        if !Arc::ptr_eq(&owner.identity, &binding.session.owner.identity) {
-            return Err(transport("remote endpoint belongs to another window"));
+            .and_then(Weak::upgrade)
+            .is_some_and(|identity| Arc::ptr_eq(&owner.identity, &identity))
+        {
+            return Err(Error::RemotePeerClosed);
         }
-        if !binding.session.active.load(Ordering::Acquire) {
-            return Err(transport(SESSION_RETIRED));
-        }
-        Ok(binding.clone())
+        Err(Error::RepositoryNotInSession { path: None })
     }
     fn fence(
         &self,
@@ -199,14 +225,29 @@ impl Connections {
         session: &Arc<Session>,
     ) -> shared_errors::Result<()> {
         if self.closed || owner.closed.load(Ordering::Acquire) {
-            return Err(transport(REGISTRY_CLOSED));
+            return Err(Error::RemotePeerClosed);
         }
         if !Arc::ptr_eq(&owner.identity, &session.owner.identity)
             || !self.current(endpoint, session)
         {
-            return Err(transport(SESSION_RETIRED));
+            return Err(Error::RemotePeerClosed);
         }
         Ok(())
+    }
+    fn retire_endpoints(&mut self, session: &Arc<Session>) {
+        let retired: Vec<_> = self
+            .endpoints
+            .iter()
+            .filter(|(_, binding)| Arc::ptr_eq(&binding.session, session))
+            .map(|(endpoint, _)| (endpoint.clone(), Arc::downgrade(&session.owner.identity)))
+            .collect();
+        for (endpoint, owner) in retired {
+            self.endpoints.remove(&endpoint);
+            if session.published.load(Ordering::Acquire) {
+                self.retired_endpoints.insert(endpoint, owner);
+            }
+        }
+        self.retired_endpoints.retain(|_, owner| owner.strong_count() != 0);
     }
     fn current(&self, endpoint: &str, session: &Arc<Session>) -> bool {
         session.active.load(Ordering::Acquire)
@@ -263,6 +304,17 @@ impl Drop for RemotePublication {
 }
 
 impl RemoteConnections {
+    pub(crate) fn admit_repository(
+        &self,
+        owner: &RemoteWindow,
+        endpoint: &str,
+    ) -> shared_errors::Result<()> {
+        remote_only(endpoint)?;
+        self.state
+            .lock()
+            .map_err(|_| transport(STATE_UNAVAILABLE))?
+            .admit_repository(owner, endpoint)
+    }
     pub fn with_loss_log(loss_log: Arc<RemoteLossLog>) -> Self {
         Self { loss_log, ..Self::default() }
     }
@@ -395,8 +447,17 @@ impl RemoteConnections {
         operation: RepositoryOperation,
     ) -> shared_errors::Result<(RpcResponse<RepositoryResult>, workers::RemoteWorkerOrigin)> {
         remote_only(endpoint)?;
-        let binding =
-            self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?.bound(owner, endpoint)?;
+        let binding = {
+            let state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
+            if matches!(
+                &operation,
+                RepositoryOperation::Read(_) | RepositoryOperation::ReadInLane { .. }
+            ) {
+                state.read_binding(owner, endpoint)?
+            } else {
+                state.non_read_binding(owner, endpoint)?
+            }
+        };
         if launches(&operation) {
             owner.output_ready()?;
         }
@@ -430,7 +491,7 @@ impl RemoteConnections {
         }
         let (binding, stop, registration) = {
             let mut state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
-            let binding = state.bound(owner, endpoint)?;
+            let binding = state.read_binding(owner, endpoint)?;
             let local_known = crate::ipc::dispatch::local_job_known(&job)?;
             let session = Arc::downgrade(&binding.session);
             let (stop, registration) = state.jobs.register(
@@ -447,12 +508,14 @@ impl RemoteConnections {
         let request = binding.session.client.request(binding.grant.clone(), operation.clone());
         let response = tokio::select! {
             biased;
-            () = stop.cancelled() => None,
             response = request => Some(response),
+            () = stop.cancelled() => None,
         };
         let mut state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
         let Some(response) = response else {
-            return Err(state.jobs.interrupted(&job, registration)?);
+            let interruption = state.jobs.interrupted(&job, registration)?;
+            state.fence(owner, endpoint, &binding.session)?;
+            return Err(interruption);
         };
         let fence = state.fence(owner, endpoint, &binding.session);
         let response = response.and_then(|response| matched(response, &operation));
@@ -462,6 +525,9 @@ impl RemoteConnections {
             Err(error) => Some(error.to_string()),
         };
         let completion = state.jobs.complete(&job, registration, fence.is_ok(), failure);
+        if matches!(&response, Err(Error::RemoteTransport { .. } | Error::RemoteProtocol { .. })) {
+            return response;
+        }
         fence?;
         completion?;
         response
@@ -488,14 +554,14 @@ impl RemoteConnections {
                 .state
                 .lock()
                 .map_err(|_| transport(STATE_UNAVAILABLE))?
-                .bound(owner, endpoint)?;
+                .non_read_binding(owner, endpoint)?;
             let response =
                 binding.session.client.request(binding.grant.clone(), operation.clone()).await;
             return transport_reply(response, &operation);
         };
         let (binding, stop, registration) = {
             let mut state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
-            let binding = state.bound(owner, endpoint)?;
+            let binding = state.non_read_binding(owner, endpoint)?;
             let local_known = crate::ipc::dispatch::local_job_known(&job)?;
             let session = Arc::downgrade(&binding.session);
             let (stop, registration) = state.jobs.register(
@@ -705,11 +771,9 @@ impl RemoteConnections {
                 .collect();
             for session in &sessions {
                 session.request_stop();
+                state.retire_endpoints(session);
             }
             state.jobs.stop_owner(owner.map(|owner| &owner.identity));
-            state.endpoints.retain(|_, binding| {
-                !sessions.iter().any(|session| Arc::ptr_eq(session, &binding.session))
-            });
             sessions
         };
         self.observe_sessions(sessions).await
@@ -754,7 +818,7 @@ fn retire_session(
         LockPoison::Propagate => lock(&state)?,
         LockPoison::Recover => recover(&state),
     };
-    guard.endpoints.retain(|_, binding| !Arc::ptr_eq(&binding.session, session));
+    guard.retire_endpoints(session);
     guard.jobs.stop_session(session);
     Ok(())
 }
@@ -835,7 +899,7 @@ async fn supervise(
                 _ = session.stop.cancelled() => break Ok(()),
                 exited = daemon.wait_for_exit() => {
                     reason = RemoteDisconnectReason::TransportLost;
-                    break exited.and_then(|_| Err(refused(REMOTE_LAUNCHER_EXITED)));
+                    break exited.and_then(|_| Err(ConnectError::LauncherExited));
                 },
                 delivery = streams.next() => {
                     if let Err(error) = deliver(&session, delivery) { reason = RemoteDisconnectReason::TransportLost; break Err(error); }
@@ -999,9 +1063,6 @@ fn transport_reply(
             Ok(TransportReply::OutcomeUnknown)
         }
         Ok(response) => Ok(TransportReply::Settled(Box::new(response))),
-        Err(Error::RemoteTransport { .. } | Error::RemotePeerClosed) => {
-            Ok(TransportReply::OutcomeUnknown)
-        }
         Err(error) => Err(error),
     }
 }
@@ -1373,6 +1434,9 @@ pub(crate) fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
         (RpcFailureCode::InvalidParameters, _) => {
             (IpcErrorCode::Validation, failure.error.message.as_str().to_owned())
         }
+        (RpcFailureCode::Unauthorized, _) => {
+            (IpcErrorCode::RepositoryNotInSession, failure.error.message.as_str().to_owned())
+        }
         (RpcFailureCode::RevertMainlineRequired, _) => {
             (IpcErrorCode::RevertMainlineRequired, failure.error.message.as_str().to_owned())
         }
@@ -1512,7 +1576,9 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_lease_advisory_invalid_file" => Ok(IpcErrorCode::AgentLeaseAdvisoryInvalidFile),
         "remote_grant_revoked" => Ok(IpcErrorCode::RemoteGrantRevoked),
         "remote_transport" => Ok(IpcErrorCode::Transport),
-        "remote_peer_closed" => Ok(IpcErrorCode::Transport),
+        "oauth_session_unavailable" => Ok(IpcErrorCode::Transport),
+        "remote_peer_closed" => Ok(IpcErrorCode::RemotePeerClosed),
+        "remote_session_unavailable" => Ok(IpcErrorCode::RemoteSessionUnavailable),
         "remote_connect" => Ok(IpcErrorCode::RemoteConnect),
         "remote_connect_invalid_intent"
         | "remote_connect_input_too_large"
@@ -1532,6 +1598,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         | "remote_connect_timed_out"
         | "remote_connect_output_too_large"
         | "remote_connect_process_exited"
+        | "remote_connect_launcher_exited"
         | "remote_connect_host_key_changed"
         | "remote_connect_host_key_unverified"
         | "remote_connect_authentication_refused"

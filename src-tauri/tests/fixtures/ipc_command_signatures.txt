@@ -71,12 +71,14 @@ async listProviderIssues(repository: ProviderRepository, cursor: string | null, 
 async getProviderIssue(repository: ProviderRepository, number: number) : Promise<Result<ProviderIssue, IpcError>> {
 async openProviderIssueInBrowser(repository: ProviderRepository, number: number) : Promise<Result<null, IpcError>> {
 async getProviderReview(repository: ProviderRepository, number: number) : Promise<Result<ProviderReviewDetail, IpcError>> {
+async getCiInsights(repository: ProviderRepository, number: number) : Promise<Result<CiInsights, IpcError>> {
 async loadProviderReviewPage(repository: ProviderRepository, number: number, expectedHead: string, section: ProviderReviewSection, cursor: string) : Promise<Result<ProviderReviewPage, IpcError>> {
 async submitProviderReview(request: ProviderReviewSubmit) : Promise<Result<ProviderReviewReceipt, IpcError>> {
 async getProviderJobLog(request: ProviderJobLogRequest) : Promise<Result<ProviderJobLog, IpcError>> {
 async syncPullRequests(repository: ProviderRepository) : Promise<Result<PrSyncSummary, IpcError>> {
 async getReviewPrecomputeProgress(review: WorkspaceReview, headOid: string) : Promise<Result<ReviewRepositoryProgress | null, IpcError>> {
 async listCachedPullRequests(repository: ProviderRepository, stateFilter: PrQueryState | null, page: number, limit: number) : Promise<Result<PrPageResponse, IpcError>> {
+async getRepositoryPrInsights(repoPath: string) : Promise<Result<RepositoryPrInsightsState, IpcError>> {
 async sweepPullRequestInbox() : Promise<Result<PrInboxSyncSummary, IpcError>> {
 async pollPullRequestInbox() : Promise<Result<PrInboxPollOutcome, IpcError>> {
 async listPullRequestInbox(request: PrInboxListRequest) : Promise<Result<PrInboxPage, IpcError>> {
@@ -157,6 +159,7 @@ async getCommitIndexStatus(repoPath: string, seedFilter: GraphSeedFilter | null,
 async getFileHotspots(repoPath: string, since: number) : Promise<Result<FileHotspots, IpcError>> {
 async getOwnershipGaps(repoPath: string, since: number) : Promise<Result<OwnershipGaps, IpcError>> {
 async getCommitIndexProgress(repoPath: string, snapshot: string) : Promise<Result<HistoryIndexStatus, IpcError>> {
+async getRepositoryActivity(repoPath: string, snapshot: string, query: ActivityQuery) : Promise<Result<RepositoryActivity, IpcError>> {
 async getCommitRange(repoPath: string, request: CommitRangeReadRequest) : Promise<Result<CommitRange, IpcError>> {
 async getCommitPosition(repoPath: string, snapshot: string, sha: string) : Promise<Result<number | null, IpcError>> {
 async getGraphDateMap(repoPath: string, snapshot: string) : Promise<Result<GraphDateMap, IpcError>> {

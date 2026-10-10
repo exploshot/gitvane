@@ -29,6 +29,7 @@ const ACCOUNT_LOGIN: &str = "octocat";
 const OTHER_LOGIN: &str = "hubot";
 const CACHE_REVISION_QUERY: &str =
     "SELECT revision FROM pull_request_cache_revision WHERE provider_repository_id = ?1";
+const FLOW_OBSERVATION_STEP_SECONDS: i64 = 10;
 
 #[test]
 fn provider_display_survives_cache_reopen_and_old_rows_remain_unavailable() {
@@ -204,6 +205,60 @@ fn cache_revision(connection: &mut SqliteConnection, repository_id: &RecordId) -
         .get_result::<CacheRevisionRow>(connection)
         .expect("cache revision row")
         .revision
+}
+
+#[test]
+fn state_only_upsert_advances_pr_flow_sync_revision() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("aa"));
+    let scope = PullRequestSyncScope {
+        provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
+        provider_repository_id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
+    };
+    let initial =
+        store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP).unwrap();
+    let mut record = store::find_pull_request(
+        &mut connection,
+        &seeded_id(crate::sql_support::PULL_REQUEST_ID_SEED),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(record.state, PullRequestState::Open);
+    record.state = PullRequestState::Closed;
+    store::upsert_pull_request(&mut connection, &record).unwrap();
+    let current = store::find_pull_request_sync_state(&mut connection, &scope).unwrap().unwrap();
+    assert_eq!(current.revision, initial.revision + 1);
+    store::upsert_pull_request(&mut connection, &record).unwrap();
+    let repeated = store::find_pull_request_sync_state(&mut connection, &scope).unwrap().unwrap();
+    assert_eq!(repeated.revision, current.revision);
+}
+
+#[test]
+fn fetched_at_only_upsert_advances_pr_flow_sync_revision() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("aa"));
+    let scope = PullRequestSyncScope {
+        provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
+        provider_repository_id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
+    };
+    let initial =
+        store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP).unwrap();
+    let mut record = store::find_pull_request(
+        &mut connection,
+        &seeded_id(crate::sql_support::PULL_REQUEST_ID_SEED),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(record.fetched_at, BASE_TIMESTAMP);
+    record.fetched_at += FLOW_OBSERVATION_STEP_SECONDS;
+    store::upsert_pull_request(&mut connection, &record).unwrap();
+    let current = store::find_pull_request_sync_state(&mut connection, &scope).unwrap().unwrap();
+    assert_eq!(current.revision, initial.revision + 1);
+    store::upsert_pull_request(&mut connection, &record).unwrap();
+    let repeated = store::find_pull_request_sync_state(&mut connection, &scope).unwrap().unwrap();
+    assert_eq!(repeated.revision, current.revision);
 }
 
 #[test]

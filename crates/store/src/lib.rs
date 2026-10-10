@@ -19,6 +19,7 @@ pub use branch_health_cache::{get_branch_health_cache, put_branch_health_cache};
 mod cache_compaction;
 mod cache_retention;
 mod cache_roles;
+mod ci_insights;
 mod commit_graph;
 mod commit_nodes;
 mod db;
@@ -35,7 +36,9 @@ mod error_tests;
 mod gitlab_review_lock;
 mod job_sequence_ledger;
 mod ownership_gaps;
+mod pr_flow_insights_cache;
 mod provider_profiles;
+pub use pr_flow_insights_cache::{get_pr_flow_insights_cache, put_pr_flow_insights_cache};
 mod provider_refresh_lock;
 mod pull_request_inbox_lock;
 mod recovery;
@@ -45,6 +48,12 @@ pub use repository_insights::{
     put_coupling_snapshot,
 };
 mod redb_sqlite_migration;
+mod repository_activity;
+pub use repository_activity::{
+    ActivityCachedDay, append_repository_activity, begin_repository_activity,
+    finish_repository_activity, get_repository_activity_commits, get_repository_activity_days,
+    missing_repository_activity,
+};
 #[cfg(test)]
 #[path = "../tests/unit/redb_sqlite_migration.rs"]
 mod redb_sqlite_migration_tests;
@@ -112,6 +121,7 @@ pub use cache_roles::{
     CacheInstance, CacheRole, cache_aggregate_logical_budget_bytes, open_cache_store,
     open_cache_store_report, open_gui_cache_store, open_gui_cache_store_report,
 };
+pub use ci_insights::{get_ci_check_attempts, merge_ci_check_attempts};
 pub use commit_graph::{
     GLOBAL_CACHE_BUDGET_BYTES, REPOSITORY_CACHE_BUDGET_BYTES, get_commit_graph, put_commit_graph,
 };
@@ -139,10 +149,11 @@ pub use redb_sqlite_migration::{
 pub use schema::{
     APP_SETTINGS_CURRENT_KEY, APP_SETTINGS_TABLE, AUTHORIZED_REPOSITORY_TABLE,
     CACHE_ENTRY_BYTES_TABLE, CACHE_IDENTITY_TABLE, CACHE_TOTAL_BYTES_TABLE,
-    COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, META_TABLE, OWNERSHIP_GAPS_CACHE_TABLE,
-    SCHEMA_VERSION, SCHEMA_VERSION_KEY, STORE_FILE_NAME, WORKSPACE_SESSION_CURRENT_SLOT,
-    WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key,
-    durable_table_registry, worktree_view_state_key,
+    CI_INSIGHTS_CACHE_TABLE, COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, META_TABLE,
+    OWNERSHIP_GAPS_CACHE_TABLE, PR_FLOW_INSIGHTS_CACHE_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY,
+    STORE_FILE_NAME, WORKSPACE_SESSION_CURRENT_SLOT, WORKSPACE_SESSION_TABLE,
+    WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key, durable_table_registry,
+    worktree_view_state_key,
 };
 pub use view_state::{
     WORKTREE_VIEW_STATE_ROW_LIMIT, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES, WorktreeViewStateLoad,

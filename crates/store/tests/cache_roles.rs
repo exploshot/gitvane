@@ -235,6 +235,7 @@ fn cache_roles_are_process_scoped_and_cleanup_retains_live_owner() {
     assert_eq!(cli_files, 2, "same-role live instances require independent files");
     finish_child(&mut second);
     drop(first_database);
+    crate::pr_flow_insights_cache::assert_pr_flow_cache_is_scoped_to_repository_generation_and_revision();
 }
 
 #[test]

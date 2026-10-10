@@ -44,8 +44,8 @@ use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, 
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
 use crate::connection::{
-    self, AuthSecret, Cancellation, ENDPOINT, HANDSHAKE_TIMEOUT, HEARTBEAT_TIMED_OUT, Heartbeat,
-    HeartbeatTick, REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport,
+    self, AuthSecret, Cancellation, ENDPOINT, HANDSHAKE_TIMEOUT, Heartbeat, HeartbeatTick,
+    REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport,
 };
 
 const READ_CANCELLATION_GRACE: Duration = Duration::from_millis(250);
@@ -466,7 +466,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                     None => None,
                                 }
                             }
-                            Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| transport("pong write timed out"))?.map_err(|_| transport("pong write failed"))?; None }
+                            Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| Error::RemotePeerClosed)?.map_err(|error| connection::socket_failure(error, "pong write failed"))?; None }
                             Some(Ok(Message::Pong(payload))) => { heartbeat.pong(&payload)?; None }
                             Some(Ok(Message::Close(_)))
                             | Some(Err(WebSocketError::ConnectionClosed))
@@ -495,7 +495,26 @@ impl<H: ReadHandler> RemoteServer<H> {
                                         if request.method != request.params.method() {
                                             return Err(transport("method does not match registered operation"));
                                         }
-                                        let grant = self.handler.resolve_grant(&request)?;
+                                        let grant = match self.handler.resolve_grant(&request) {
+                                            Ok(grant) => grant,
+                                            Err(error) => {
+                                                drop(chunk_permit);
+                                                let response: RpcResponse<H::Output> = RpcResponse::Failure(RpcErrorResponse {
+                                                    jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
+                                                    session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
+                                                    id: request.id, grant_id: request.grant_id.clone(),
+                                                    error: RpcFailure {
+                                                        code: RpcFailureCode::Unauthorized,
+                                                        message: ProtocolText::from_diagnostic(&error.to_string())?,
+                                                        data: None,
+                                                        git_exit: None,
+                                                        typed: None,
+                                                    },
+                                                });
+                                                send(&mut socket, connection::message(binding.encode_response(&response, &request)?)?).await?;
+                                                continue;
+                                            }
+                                        };
                                         replay.accept(&request, &grant)?;
                                         let reservation = if chunk_permit.is_none() {
                                             request_size * REQUEST_BUFFER_COPIES + self.limits.response_bytes
@@ -611,7 +630,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                             }
                         }
                         if let HeartbeatTick::PongTimedOut = heartbeat.tick(&mut socket).await? {
-                            return Err(transport(HEARTBEAT_TIMED_OUT));
+                            return Err(Error::RemotePeerClosed);
                         }
                     }
                 }

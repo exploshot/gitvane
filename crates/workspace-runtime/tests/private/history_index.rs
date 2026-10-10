@@ -7,6 +7,88 @@ use std::time::{Duration, Instant};
 const UNRELATED_RETIREMENT_WAIT: Duration = Duration::from_millis(100);
 
 #[tokio::test]
+async fn complete_history_reports_activity_building_until_cache_is_ready() {
+    use shared_types::repository_insights::{ActivityGrouping, ActivityQuery, RepositoryActivity};
+
+    const SNAPSHOT: &str = "activity-backfill-snapshot";
+    const STORE_KEY: &str = "activity-backfill-key";
+    let root = tempfile::tempdir().expect("repo directory");
+    let path = root.path().canonicalize().expect("canonical repo");
+    git(&path, &["init", "-b", "main"]);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = dispatch::repository_identity_from_directory(&path).expect("identity");
+    scope
+        .grant_repository_identity(identity, &path, dispatch::GrantSource::UserDialog)
+        .expect("grant");
+    let admission = HistoryAdmission::new(
+        Arc::clone(&scope),
+        Arc::new(scope.admit(&path).expect("admission")),
+        HistoryOwner::in_process(),
+    )
+    .expect("history admission");
+    let database = Arc::new(store::open_in_memory().expect("store"));
+    store::begin_commit_index(&database, STORE_KEY, SNAPSHOT).expect("begin index");
+    let completed =
+        store::finish_commit_index(&database, STORE_KEY, SNAPSHOT).expect("complete index");
+    assert!(completed.is_complete);
+    let service = HistoryIndexService::new(
+        Arc::clone(&database),
+        scope,
+        GitScheduler::default(),
+        tokio::runtime::Handle::current(),
+        Arc::new(|_| Ok(())),
+    );
+    let (release, waiting) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        waiting.recv_timeout(RETIREMENT_WAIT).expect("backfill release");
+    });
+    service.entries.lock().expect("entries").insert(
+        (admission.owner.key().to_owned(), STORE_KEY.to_owned()),
+        Entry {
+            canonical_repo: path,
+            authority: admission.clone(),
+            repo: String::new(),
+            snapshot: SNAPSHOT.to_owned(),
+            store_key: STORE_KEY.to_owned(),
+            cancel: Arc::new(AtomicBool::new(false)),
+            worker: Some(worker),
+            total: Arc::new(AtomicU64::new(0)),
+            failure: Arc::new(Mutex::new(None)),
+            membership: Arc::new(Mutex::new(None)),
+            preferred_pin: None,
+            requested_pin: None,
+            pin_failure: None,
+            pin_workers: HashMap::new(),
+            retired_pin_workers: Vec::new(),
+            pin_guard: Arc::new(Mutex::new(())),
+        },
+    );
+    let query = ActivityQuery {
+        from_day: 0,
+        through_day: 0,
+        grouping: ActivityGrouping::Day,
+        selection: None,
+    };
+    assert!(matches!(
+        service.activity(&admission, SNAPSHOT, &query).expect("activity building"),
+        RepositoryActivity::Building
+    ));
+    store::begin_repository_activity(&database, STORE_KEY, SNAPSHOT, 0).expect("begin backfill");
+    assert!(matches!(
+        service.activity(&admission, SNAPSHOT, &query).expect("backfill in progress"),
+        RepositoryActivity::Building
+    ));
+    store::finish_repository_activity(&database, STORE_KEY, SNAPSHOT, 0, &HashSet::new())
+        .expect("finish backfill");
+    assert!(matches!(
+        service.activity(&admission, SNAPSHOT, &query).expect("activity ready"),
+        RepositoryActivity::Ready { is_complete: true, .. }
+    ));
+    release.send(()).expect("release backfill worker");
+    service.shutdown().expect("shutdown");
+}
+
+#[tokio::test]
 async fn current_hotspots_report_building_when_index_entries_are_at_capacity() {
     let root = tempfile::tempdir().expect("repo directory");
     let path = root.path().canonicalize().expect("canonical repo");

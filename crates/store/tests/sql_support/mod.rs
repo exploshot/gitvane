@@ -20,7 +20,7 @@ use store::{
 use tempfile::TempDir;
 
 pub const REPOSITORY_ID_SEED: &str = "a1";
-pub const EMBEDDED_MIGRATION_COUNT: usize = 102;
+pub const EMBEDDED_MIGRATION_COUNT: usize = 103;
 const CONTIGUOUS_MIGRATION_COUNT: usize = 89;
 const PROCESS_IDENTITY_MIGRATION_VERSION: &str = "00000000000091";
 const RETENTION_SWEEP_STATUS_MIGRATION_VERSION: &str = "00000000000092";
@@ -35,6 +35,7 @@ const REVIEW_DRAFT_SUBMISSION_STARTED_MIGRATION_VERSION: &str = "00000000000094"
 const PROVIDER_REPOSITORY_SUPERSEDED_MIGRATION_VERSION: &str = "00000000000102";
 const PULL_REQUEST_DISPLAY_MIGRATION_VERSION: &str = "00000000000100";
 const AGENT_RUN_ORIGIN_MIGRATION_VERSION: &str = "00000000000101";
+const PULL_REQUEST_FLOW_MIGRATION_VERSION: &str = "00000000000104";
 
 pub fn expected_migration_versions() -> Vec<String> {
     let mut versions: Vec<String> =
@@ -52,6 +53,7 @@ pub fn expected_migration_versions() -> Vec<String> {
     versions.push(AGENT_RUN_ORIGIN_MIGRATION_VERSION.to_owned());
     versions.push(PROVIDER_REPOSITORY_SUPERSEDED_MIGRATION_VERSION.to_owned());
     versions.push(EGRESS_LEDGER_MIGRATION_VERSION.to_owned());
+    versions.push(PULL_REQUEST_FLOW_MIGRATION_VERSION.to_owned());
     versions
 }
 pub const WORKTREE_ID_SEED: &str = "b2";

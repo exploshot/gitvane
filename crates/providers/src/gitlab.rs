@@ -50,6 +50,7 @@ const GITLAB_QUERY_STATE_CLOSED: &str = "closed";
 pub(crate) const GITLAB_QUERY_STATE_ALL: &str = "all";
 const GITLAB_QUERY_MERGE_STATUS_RECHECK_KEY: &str = "with_merge_status_recheck";
 const GITLAB_QUERY_MERGE_STATUS_RECHECK: &str = "true";
+const GITLAB_INCLUDE_RETRIED: &str = "true";
 const GITLAB_CAPPED_CHANGES_COUNT: &str = "1000+";
 const GITLAB_MERGE_WEB_ROOT: &str = "-";
 const GITLAB_MERGE_WEB_SEGMENT: &str = "merge_requests";
@@ -897,6 +898,18 @@ impl GitlabAdapter {
             &expected_head,
         )
     }
+    pub async fn change_request_commit_oids(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+    ) -> Result<Page<String>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?, "commits".into()]);
+        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
+            wire::commit_oid_field(value, "id")
+        })
+    }
     pub async fn merge_request_pipelines(
         &self,
         repository: &RepositoryIdentity,
@@ -920,9 +933,34 @@ impl GitlabAdapter {
         expected_head: &str,
         cursor: PageCursor,
     ) -> Result<Page<CheckRun>> {
+        self.jobs_with_history(repository, pipeline, expected_head, cursor, false).await
+    }
+
+    pub async fn job_attempts(
+        &self,
+        repository: &RepositoryIdentity,
+        pipeline: u64,
+        expected_head: &str,
+        cursor: PageCursor,
+    ) -> Result<Page<CheckRun>> {
+        self.jobs_with_history(repository, pipeline, expected_head, cursor, true).await
+    }
+
+    async fn jobs_with_history(
+        &self,
+        repository: &RepositoryIdentity,
+        pipeline: u64,
+        expected_head: &str,
+        cursor: PageCursor,
+        retried: bool,
+    ) -> Result<Page<CheckRun>> {
         let mut path = self.repository_path(repository)?;
         path.extend(["pipelines".into(), positive_number(pipeline)?, "jobs".into()]);
-        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
+        let mut query = page_query();
+        if retried {
+            query.push(("include_retried", GITLAB_INCLUDE_RETRIED.to_owned()));
+        }
+        map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, |value| {
             parse_job(value, expected_head)
         })
     }

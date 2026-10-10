@@ -19,7 +19,7 @@ use providers::contract::{
 };
 use providers::oauth::secret::OsOAuthCredentialStore;
 use serde::de::DeserializeOwned;
-use shared_errors::{Error, ErrorClass};
+use shared_errors::Error;
 use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::pull_request_inbox::{
     PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter, PrInboxListRequest, SavedPrInboxFilterInput,
@@ -594,18 +594,10 @@ pub fn forward_link_output(
 }
 
 fn unavailable_target_failure(error: &Failure) -> bool {
-    matches!(error.class(), ErrorClass::NotFound | ErrorClass::Transport)
-        || matches!(error, Failure::Remote { .. })
-        || matches!(
-            error,
-            Failure::Local(
-                Error::Repo { .. }
-                    | Error::Git { .. }
-                    | Error::Worktree { .. }
-                    | Error::RemoteTransport { .. }
-                    | Error::Validation { .. }
-            )
-        )
+    matches!(
+        super::insights::insight_failure(error),
+        Some(shared_errors::InsightUnavailability::Repository)
+    )
 }
 
 pub async fn run_resolve(global: &GlobalArgs) -> Result<Output, Failure> {

@@ -475,6 +475,7 @@ impl RemoteConnectFailure {
             Error::Timeout { phase } => (Code::TimedOut, Some((*phase).into())),
             Error::OutputTooLarge { phase } => (Code::OutputTooLarge, Some((*phase).into())),
             Error::Exited { phase, .. } => (Code::ProcessExited, Some((*phase).into())),
+            Error::LauncherExited => (Code::ProcessExited, Some(Phase::Launch)),
             Error::HostKeyChanged { phase } => (Code::HostKeyChanged, Some((*phase).into())),
             Error::HostKeyUnverified { phase } => (Code::HostKeyUnverified, Some((*phase).into())),
             Error::AuthenticationRefused { phase } => {

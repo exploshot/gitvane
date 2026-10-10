@@ -213,6 +213,10 @@ pub struct PullRequestSyncItem {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PullRequestSyncFacts {
+    pub created_at: Option<i64>,
+    pub closed_at: Option<i64>,
+    pub first_review_at: Option<i64>,
+    pub review_rounds: Option<i64>,
     pub presence: shared_types::pull_request_fact_presence::PullRequestFactPresence,
     pub assignees: Option<Vec<String>>,
     pub ci_status: Option<String>,

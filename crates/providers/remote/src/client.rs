@@ -68,6 +68,12 @@ pub struct RemoteClient<P, R> {
     catalog: RepositoryGrants,
     driver: Mutex<Option<JoinHandle<Result<()>>>>,
     loss_limit: Arc<OnceLock<RemoteLossLimit>>,
+    session: Arc<std::sync::Mutex<ClientSessionState>>,
+}
+
+enum ClientSessionState {
+    Open,
+    Ended(Error),
 }
 
 struct ClientStreams {
@@ -166,6 +172,8 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         let streams = ClientStreams { invalidations: events, progress: frames, workers: outputs };
         let loss_limit = Arc::new(OnceLock::new());
         let driver_loss_limit = Arc::clone(&loss_limit);
+        let session = Arc::new(std::sync::Mutex::new(ClientSessionState::Open));
+        let driver_session = Arc::clone(&session);
         let driver = tokio::spawn(async move {
             let _disconnected = CancelOnDrop(disconnected);
             let _progress_disconnected = CancelOnDrop(progress_disconnected);
@@ -177,6 +185,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 streams,
                 DriverSession { welcome: event_welcome, granted },
                 &driver_loss_limit,
+                &driver_session,
             )
             .await
         });
@@ -196,6 +205,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
             catalog,
             driver: Mutex::new(Some(driver)),
             loss_limit,
+            session,
         })
     }
 
@@ -234,6 +244,11 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
     }
 
     pub async fn request(&self, grant_id: RemoteGrantId, params: P) -> Result<RpcResponse<R>> {
+        if let ClientSessionState::Ended(error) =
+            &*self.session.lock().map_err(|_| transport("remote client state unavailable"))?
+        {
+            return Err(error.clone());
+        }
         let slot = Arc::clone(&self.slots)
             .try_acquire_owned()
             .map_err(|_| transport("client request capacity exhausted"))?;
@@ -286,7 +301,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 _bytes: budget,
             }))
             .await
-            .map_err(|_| Error::RemotePeerClosed)?;
+            .map_err(|_| self.closed_error())?;
         match result.await {
             Ok(result) => result,
             Err(_) => {
@@ -294,7 +309,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 if sent_id != 0 {
                     fallback.id = RequestId::new(sent_id)?;
                 }
-                unavailable_response(&fallback, sent_id != 0, Error::RemotePeerClosed)
+                unavailable_response(&fallback, sent_id != 0, self.closed_error())
             }
         }
     }
@@ -303,9 +318,9 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         let admission = async {
             tokio::select! {
                 permit = Arc::clone(&self.bytes).acquire_many_owned(reservation) => {
-                    permit.map_err(|_| Error::RemotePeerClosed)
+                    permit.map_err(|_| self.closed_error())
                 }
-                () = self.sender.closed() => Err(Error::RemotePeerClosed),
+                () = self.sender.closed() => Err(self.closed_error()),
             }
         };
         timeout(self.admission_timeout, admission)
@@ -319,6 +334,16 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
 
     pub async fn close(&self) -> Result<()> {
         self.sender.send(Command::Close).await.map_err(|_| Error::RemotePeerClosed)
+    }
+
+    fn closed_error(&self) -> Error {
+        match self.session.lock() {
+            Ok(state) => match &*state {
+                ClientSessionState::Open => Error::RemotePeerClosed,
+                ClientSessionState::Ended(error) => error.clone(),
+            },
+            Err(_) => transport("remote client state unavailable"),
+        }
     }
 }
 
@@ -335,6 +360,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
     streams: ClientStreams,
     session: DriverSession,
     loss_limit: &OnceLock<RemoteLossLimit>,
+    session_state: &std::sync::Mutex<ClientSessionState>,
 ) -> Result<()> {
     let DriverSession { welcome, granted } = session;
     let mut event_order = InvalidationOrder::default();
@@ -384,7 +410,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                             bytes -= entry.bytes;
                             if let Some(reply) = entry.reply.take() { let _closed_receiver = reply.send(Ok(response)); }
                         }
-                        Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| transport("pong write timed out"))?.map_err(|_| transport("pong write failed"))?; }
+                        Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| peer_closed(loss_limit))?.map_err(|error| connection::socket_failure(error, "pong write failed"))?; }
                         Some(Ok(Message::Pong(payload))) => heartbeat.pong(&payload)?,
                         Some(Ok(Message::Close(_))) | None => return Err(peer_closed(loss_limit)),
                         Some(Err(error)) => {
@@ -453,7 +479,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                             entry.cancel_sent = true;
                         }
                         if entry.cancel_sent && now >= entry.deadline + HANDSHAKE_TIMEOUT {
-                            return Err(transport("remote read did not acknowledge cancellation"));
+                            return Err(peer_closed(loss_limit));
                         }
                     }
                     if let HeartbeatTick::PongTimedOut = heartbeat.tick(&mut socket).await? {
@@ -463,12 +489,18 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
             }
         }
     }.await;
+    let terminal = match &result {
+        Ok(()) | Err(Error::RemotePeerClosed) => Error::RemotePeerClosed,
+        Err(error) => error.clone(),
+    };
+    *session_state.lock().map_err(|_| transport("remote client state unavailable"))? =
+        ClientSessionState::Ended(terminal.clone());
     for (_, mut entry) in pending {
         if let Some(reply) = entry.reply.take() {
             let _closed_receiver = reply.send(unavailable_response(
                 &entry.request,
                 entry.attempted.load(Ordering::Acquire) != 0,
-                Error::RemotePeerClosed,
+                terminal.clone(),
             ));
         }
     }
@@ -481,7 +513,17 @@ fn limited(
     reason: &'static str,
 ) -> Error {
     let _already_classified = loss_limit.set(limit);
-    transport(reason)
+    match limit {
+        RemoteLossLimit::PongTimeout | RemoteLossLimit::PeerClosed => Error::RemotePeerClosed,
+        RemoteLossLimit::InvalidationSize
+        | RemoteLossLimit::FrameSize
+        | RemoteLossLimit::QueueOverflow => transport(reason),
+    }
+}
+
+fn peer_closed(loss_limit: &OnceLock<RemoteLossLimit>) -> Error {
+    let _classified = loss_limit.set(RemoteLossLimit::PeerClosed);
+    Error::RemotePeerClosed
 }
 
 fn peer_closed(loss_limit: &OnceLock<RemoteLossLimit>) -> Error {
@@ -553,7 +595,7 @@ fn register_launch<P: RpcOperation, R: 'static>(
 fn unavailable_response<P: RpcOperation, R>(
     request: &RpcRequest<P>,
     attempted: bool,
-    closed: Error,
+    error: Error,
 ) -> Result<RpcResponse<R>> {
     let indeterminate = matches!(
         request.method,
@@ -566,7 +608,7 @@ fn unavailable_response<P: RpcOperation, R>(
     ) || launch(request).is_some()
         || lease_break(request);
     if !attempted || !indeterminate {
-        return Err(closed);
+        return Err(error);
     }
     Ok(RpcResponse::Failure(RpcErrorResponse {
         jsonrpc: JsonRpcVersion::V2,

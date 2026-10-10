@@ -722,7 +722,7 @@ fn copy_repository_files_with_hooks(
     let mut snapshot = tempfile::NamedTempFile::new().expect("index snapshot");
     io::copy(&mut source_index, &mut snapshot).expect("snapshot repository index");
     let index = Index::open(snapshot.path()).expect("snapshot index");
-    assert!(index.len() > 0);
+    assert!(!index.is_empty());
     after_index();
     after_destination_open();
     mkdirat(&destination.directory, STAGING_DIRECTORY, PRIVATE_DIRECTORY_MODE)

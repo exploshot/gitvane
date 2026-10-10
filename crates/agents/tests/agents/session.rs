@@ -366,6 +366,9 @@ const DESCENDANT_SECONDS: &str = "30";
 const PROC_START_FIELD_INDEX: usize = 19;
 
 type Log = Arc<Mutex<Vec<&'static str>>>;
+type GatewayStream = mpsc::Receiver<Result<Option<Vec<u8>>>>;
+type EgressReply = (u64, Vec<u8>);
+type EgressReplies = Arc<Mutex<Vec<EgressReply>>>;
 const BLOCKING_MCP_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const BLOCKING_MCP_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const BLOCKING_MCP_READ_BYTES: usize = 1;
@@ -2327,7 +2330,7 @@ impl SessionGateway for SlowCompleteGateway {
 }
 
 struct StreamingGateway {
-    streams: Mutex<VecDeque<mpsc::Receiver<Result<Option<Vec<u8>>>>>>,
+    streams: Mutex<VecDeque<GatewayStream>>,
 }
 
 impl SessionGateway for StreamingGateway {
@@ -2378,7 +2381,7 @@ struct FakeTransport {
     empty_frame_channels: Vec<GuestChannel>,
     egress_payloads: Vec<Vec<u8>>,
     trailing_frames: Vec<(GuestChannel, Vec<u8>)>,
-    egress_replies: Arc<Mutex<Vec<(u64, Vec<u8>)>>>,
+    egress_replies: EgressReplies,
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
     frames_drained: Arc<Notify>,
     frames_available: Arc<Notify>,
@@ -2411,31 +2414,31 @@ impl GuestTransport for FakeTransport {
         self.log.lock().expect("log").push("handshake");
         *self.guest_nonce.lock().expect("guest nonce") = Some(*nonce);
         let mut mount_root = self.mounted_root.lock().expect("mounted root").clone();
-        if let Some(report) = mount_root.as_mut() {
-            if let Some(path) = self.mounted_path.lock().expect("mounted path").as_ref() {
-                let name = format!(
+        if let Some(report) = mount_root.as_mut()
+            && let Some(path) = self.mounted_path.lock().expect("mounted path").as_ref()
+        {
+            let name = format!(
+                ".gitvane-share-{}",
+                nonce.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+            );
+            if let Ok(bytes) = fs::read(path.join(name)) {
+                report.challenge = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+            }
+            if matches!(
+                self.failure,
+                Some(
+                    Failure::MountCleanupRefusal
+                        | Failure::MountCleanupTimeout
+                        | Failure::MountCleanupCancellation
+                )
+            ) {
+                let challenge = path.join(format!(
                     ".gitvane-share-{}",
                     nonce.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
-                );
-                if let Ok(bytes) = fs::read(path.join(name)) {
-                    report.challenge = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-                }
-                if matches!(
-                    self.failure,
-                    Some(
-                        Failure::MountCleanupRefusal
-                            | Failure::MountCleanupTimeout
-                            | Failure::MountCleanupCancellation
-                    )
-                ) {
-                    let challenge = path.join(format!(
-                        ".gitvane-share-{}",
-                        nonce.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
-                    ));
-                    fs::remove_file(&challenge).expect("replace challenge file");
-                    fs::create_dir(&challenge).expect("replace challenge with directory");
-                    self.log.lock().expect("log").push("challenge_replaced");
-                }
+                ));
+                fs::remove_file(&challenge).expect("replace challenge file");
+                fs::create_dir(&challenge).expect("replace challenge with directory");
+                self.log.lock().expect("log").push("challenge_replaced");
             }
         }
         if self.failure == Some(Failure::MountCleanupCancellation) {
@@ -2792,7 +2795,7 @@ struct Fixture {
     log: Log,
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
-    egress_replies: Arc<Mutex<Vec<(u64, Vec<u8>)>>>,
+    egress_replies: EgressReplies,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     doorbell_reply: Arc<Mutex<Vec<u8>>>,
     blocked_guest_read: Arc<AtomicBool>,
@@ -3540,12 +3543,13 @@ async fn unreadable_scratch_usage_blocks_clean_teardown_after_overlay_removal() 
             if residue.len() == 1 && residue[0].kind == ResidueKind::Overlay
     ));
     assert!(!Path::new(&scratch_path).exists());
-    let records = records.lock().expect("records");
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].session.state, MicroVmState::Stopping);
-    assert_eq!(records[0].residue.len(), 1);
-    assert_eq!(records[0].residue[0].kind, ResidueKind::Overlay);
-    drop(records);
+    {
+        let records = records.lock().expect("records");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].session.state, MicroVmState::Stopping);
+        assert_eq!(records[0].residue.len(), 1);
+        assert_eq!(records[0].residue[0].kind, ResidueKind::Overlay);
+    }
     assert!(matches!(session.stop(STOP_GRACE).await, Err(Error::MicroVmTeardown { .. })));
 }
 
@@ -4119,11 +4123,12 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         SelectedCliProfile::new("codex".to_owned(), credential.to_vec())
     }));
     let handle = runner.start(context).await.expect("run start");
-    let profiles = fixture.profile_frames.lock().expect("profile frames");
-    assert_eq!(profiles.len(), 1);
-    assert!(profiles[0].len() >= credential.len());
-    assert!(profiles[0].windows(credential.len()).any(|part| part == credential));
-    drop(profiles);
+    {
+        let profiles = fixture.profile_frames.lock().expect("profile frames");
+        assert_eq!(profiles.len(), 1);
+        assert!(profiles[0].len() >= credential.len());
+        assert!(profiles[0].windows(credential.len()).any(|part| part == credential));
+    }
     let sent = requests.lock().expect("requests").clone();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0], expected);
@@ -4890,7 +4895,7 @@ fn queue_egress_frame(
 }
 
 async fn wait_for_egress_frames(
-    replies: &Arc<Mutex<Vec<(u64, Vec<u8>)>>>,
+    replies: &EgressReplies,
     request_id: u64,
     count: usize,
 ) -> Vec<Vec<u8>> {
@@ -5001,7 +5006,7 @@ async fn host_egress_cancel_releases_nine_abandoned_slots_before_tenth_request()
     let nonce = Arc::clone(&fixture.guest_nonce);
     let (session, _events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
-    for index in 0..ABANDONED_REQUESTS {
+    for (index, sender) in senders.iter().enumerate() {
         let request_id = (index * 2 + 1) as u64;
         queue_egress_frame(
             &session,
@@ -5018,7 +5023,7 @@ async fn host_egress_cancel_releases_nine_abandoned_slots_before_tenth_request()
         cancel.extend_from_slice(&request_id.to_be_bytes());
         queue_egress_frame(&session, &nonce, &frames, &available, request_id + 1, cancel);
         tokio::time::timeout(Duration::from_secs(2), async {
-            while !senders[index].is_closed() {
+            while !sender.is_closed() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
@@ -6114,7 +6119,7 @@ async fn guest_reader_error_stops_vm_before_releasing_task_fence() {
     ));
     let log = fixture.log.lock().expect("log");
     assert!(!log.is_empty());
-    assert!(log.iter().any(|entry| *entry == "backend_stop"));
+    assert!(log.contains(&"backend_stop"));
 }
 
 #[tokio::test]
@@ -6134,10 +6139,11 @@ async fn timed_out_guest_task_keeps_traffic_fenced_until_reader_exits() {
             reason: MicroVmRefusal::GuestTaskTimedOut,
         })
     ));
-    let requests = fixture.doorbell_requests.lock().expect("requests");
-    assert!(requests.len() >= 2);
-    assert!(requests.iter().any(|request| request.as_slice() == &b"\0\0\0\x04CAN1"[..]));
-    drop(requests);
+    {
+        let requests = fixture.doorbell_requests.lock().expect("requests");
+        assert!(requests.len() >= 2);
+        assert!(requests.iter().any(|request| request.as_slice() == &b"\0\0\0\x04CAN1"[..]));
+    }
     let mut stopped = Box::pin(session.stop(STOP_GRACE));
     assert!(tokio::time::timeout(BLOCKED_GUEST_CHECK, &mut stopped).await.is_err());
     let report = stopped.await.expect("stop after guest reader");

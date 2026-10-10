@@ -321,12 +321,12 @@ async fn resource_snapshots_and_first_output_sample_are_recorded() {
     })
     .await
     .expect("measurement");
-    assert!(record.cycles.len() > 0);
+    assert!(!record.cycles.is_empty());
     assert_eq!(record.cycles[0].first_output_bytes, 1);
     assert_eq!(record.cycles[0].first_output_bytes_per_second, 1);
     assert_eq!(record.cycles[0].guest_true_exit_code, 0);
     assert_eq!(record.cycles[0].virtiofs.bytes, IO_BYTES);
-    assert!(record.resources.len() > 0);
+    assert!(!record.resources.is_empty());
     assert_eq!(record.resources[0].before, before);
     assert!(record.resources[0].during.is_some());
     assert_eq!(record.resources[0].after, after);

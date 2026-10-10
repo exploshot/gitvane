@@ -1097,7 +1097,7 @@ async fn completed_task_links_survive_a_later_task_failure() {
         execution.nodes.iter().find(|node| node.node_id == "implement").expect("worker node");
     assert_eq!(worker.agent_run_ids.len(), 1);
     assert_eq!(worker.local_pull_request_ids.len(), worker.agent_run_ids.len());
-    assert_eq!(worker.agent_run_ids, [run_id.clone()]);
+    assert_eq!(worker.agent_run_ids, std::slice::from_ref(&run_id));
     assert_eq!(worker.local_pull_request_ids, ["task-one"]);
     let linked = store
         .get_flow_execution_for_run(run_id)

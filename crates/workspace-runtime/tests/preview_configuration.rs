@@ -94,10 +94,12 @@ fn detects_each_supported_project_family_at_the_exact_revision() {
     assert!(detected > 0);
 }
 
+type DetectionCase<'a> = (&'a [(&'a str, &'a str)], &'a str, u16);
+
 #[test]
 fn detects_package_managers_scripts_and_framework_ports() {
     let package = "{\"scripts\":{\"dev\":\"run\",\"preview\":\"run\",\"start\":\"run\"}}";
-    let cases: [(&[(&str, &str)], &str, u16); 7] = [
+    let cases: [DetectionCase; 7] = [
         (&[("package.json", package), ("package-lock.json", "{}")], "npm", 3000),
         (&[("package.json", package), ("pnpm-lock.yaml", "lockfileVersion: 9")], "pnpm", 3000),
         (&[("package.json", package), ("yarn.lock", "")], "yarn", 3000),

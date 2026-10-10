@@ -492,7 +492,7 @@ fn vue_preview_adapter_messages_stay_within_revision_and_project_source_root() {
     }}));
     state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("mounted source");
     let snapshot = state.snapshot();
-    assert!(snapshot.instances.len() > 0);
+    assert!(!snapshot.instances.is_empty());
     assert_eq!(snapshot.instances[0].source.path, "apps/site/src/Card.vue");
     assert!(state.can_focus("vue-1:3").is_ok());
     let mut stale = PreviewAdapterState::new(root.path().to_path_buf());
@@ -696,7 +696,6 @@ fn preview_adapter_rejects_stale_cross_session_malformed_and_oversized_messages(
 fn preview_adapter_rejects_traversal_and_unnegotiated_roots() {
     let root = adapter_root();
     let unsafe_paths = ["../src/App.vue", "/tmp/App.vue", "src/../App.vue"];
-    assert!(!unsafe_paths.is_empty());
     for path in unsafe_paths {
         let mut state = PreviewAdapterState::new(root.path().to_path_buf());
         state
@@ -3342,10 +3341,11 @@ async fn peer_stop_by_session_id_reaches_live_owner_and_stops_guest() {
     launcher.record_ownership.store(true, Ordering::SeqCst);
     let (fixture, generation) =
         running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
-    let launches = launcher.launches.lock().expect("launches");
-    assert!(!launches.is_empty());
-    let snapshot = launches[0].snapshot_path.parent().expect("snapshot").to_path_buf();
-    drop(launches);
+    let snapshot = {
+        let launches = launcher.launches.lock().expect("launches");
+        assert!(!launches.is_empty());
+        launches[0].snapshot_path.parent().expect("snapshot").to_path_buf()
+    };
     let store = Arc::new(store::open_peer_sql_store(fixture._data.path()).expect("peer store"));
     assert_eq!(
         store

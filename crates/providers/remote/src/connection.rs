@@ -141,8 +141,6 @@ impl Cancellation {
     }
 }
 
-pub(crate) const HEARTBEAT_TIMED_OUT: &str = "heartbeat timed out";
-
 pub(crate) enum HeartbeatTick {
     Alive,
     PongTimedOut,

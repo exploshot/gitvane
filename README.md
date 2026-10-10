@@ -47,11 +47,13 @@ pnpm dev
 pnpm dev:mcp
 ```
 
-Build the standalone `gv` executable with the Make target, which runs the build through Dagger and exports it to `dist/cli/<target>/gv`:
+Build the standalone `gv` executable and its structural merge helper with the Make target, which runs the build through Dagger and exports both to `dist/cli/<target>/`:
 
 ```sh
 make build-cli
 ```
+
+Run `make install-cli` to install both executables into `../ngg-tools` for development. Set `CLI_INSTALL_DIR` to select another tool directory.
 
 `CLI_TARGET` can select `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, or `aarch64-unknown-linux-gnu`. GitVane targets macOS and Linux; Windows is not a supported platform.
 

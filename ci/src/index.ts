@@ -1260,7 +1260,7 @@ export class Ci {
   }
 
   @func()
-  async cliBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory): Promise<File> {
+  async cliBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory): Promise<Directory> {
     const cargoJobs = await this.probedCargoJobs(source)
     const builder = dag.container().from(RUST_IMAGE)
       .withExec(['apt-get', 'update'])
@@ -1284,9 +1284,12 @@ export class Ci {
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
       .withExec(['cargo', 'zigbuild', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--features', 'macos-cross', '--target', CLI_MACOS_TARGET])
+      .withExec(['cargo', 'zigbuild', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER, '--target', CLI_MACOS_TARGET])
       .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/${CLI_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
+      .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/${TAURI_STRUCTURAL_HELPER} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
       .withExec(['install', '-D', `target/${CLI_MACOS_TARGET}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
-    return builder.file(`/cli-output/${CLI_BINARY}`)
+      .withExec(['install', '-D', `target/${CLI_MACOS_TARGET}/debug/${TAURI_STRUCTURAL_HELPER}`, `/cli-output/${TAURI_STRUCTURAL_HELPER}`])
+    return builder.directory('/cli-output')
   }
 
   @func()
@@ -1323,16 +1326,19 @@ export class Ci {
 
 
   @func()
-  async cliBuildLinux(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Promise<File> {
+  async cliBuildLinux(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Promise<Directory> {
     const architecture = CLI_LINUX_ARCHITECTURES[target]
     if (architecture === undefined) throw new Error(CLI_LINUX_TARGET_UNSUPPORTED)
     const builder = this.rustToolchainContainer(source, await this.probedCargoJobs(source), `${CARGO_CLI_BUILD_VOLUME_PREFIX}-${target}`)
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file'])
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested gv target must match the engine native Rust host' >&2; exit 1; }`])
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--target', target])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER, '--target', target])
       .withExec(['sh', '-ec', `file target/${target}/debug/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}'`])
+      .withExec(['sh', '-ec', `file target/${target}/debug/${TAURI_STRUCTURAL_HELPER} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}'`])
       .withExec(['install', '-D', `target/${target}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
-    return builder.file(`/cli-output/${CLI_BINARY}`)
+      .withExec(['install', '-D', `target/${target}/debug/${TAURI_STRUCTURAL_HELPER}`, `/cli-output/${TAURI_STRUCTURAL_HELPER}`])
+    return builder.directory('/cli-output')
   }
 
   @func()

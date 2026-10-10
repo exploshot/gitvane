@@ -21,10 +21,12 @@ make build-cli
 `aarch64-apple-darwin` on macOS. Any other value is refused. Pass it explicitly
 to cross-build, for example `make build-cli CLI_TARGET=aarch64-apple-darwin`.
 
-The configured Dagger engine builds only `gv`, with one Cargo build job, then
-downloads the finished executable to `dist/cli/<target>/gv`. No local Cargo build
-or GUI process runs. The command shares the gate lock and preserves the previous
-exported executable if building or exporting fails.
+The configured Dagger engine builds `gv` and `gitvane-structural-helper`, then
+downloads both executables to `dist/cli/<target>/`. No local Cargo build or GUI
+process runs. The command shares the gate lock and preserves the previous
+exported pair if building or exporting fails. Run `make install-cli` to install
+both beside each other in `../ngg-tools`, or set `CLI_INSTALL_DIR` to choose
+another development tool directory.
 
 A Linux target builds natively: the engine's own Rust host must equal the
 requested target, so an `aarch64-unknown-linux-gnu` build needs an arm64 engine.

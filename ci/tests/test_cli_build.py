@@ -29,6 +29,7 @@ class CliBuildMakeTests(unittest.TestCase):
         gate = root / 'tools/ci/gate.py'
         gate.parent.mkdir(parents=True)
         shutil.copyfile(ROOT / 'tools/ci/gate.py', gate)
+        shutil.copyfile(ROOT / 'tools/ci/install_cli.py', gate.with_name('install_cli.py'))
         sdk = root / 'SDK with spaces'
         for name in ['usr/include/stdio.h', 'usr/lib/libSystem.tbd']:
             path = sdk / name
@@ -49,12 +50,18 @@ class CliBuildMakeTests(unittest.TestCase):
                             'assert pathlib.Path(os.environ["LOCK"]).is_dir()\n' +
                             'pathlib.Path(os.environ["CAPTURE"]).write_text(json.dumps(sys.argv[1:]))\n' +
                             'target = next(arg.removeprefix("--path=") for arg in sys.argv if arg.startswith("--path="))\n' +
-                            'pathlib.Path(target).write_bytes(b"new fixture binary")\n' +
+                            'pathlib.Path(target).mkdir(exist_ok=True)\n' +
+                            '(pathlib.Path(target) / "gv").write_bytes(b"new fixture binary")\n' +
+                            '(pathlib.Path(target) / "gitvane-structural-helper").write_bytes(b"new fixture helper")\n' +
+                            '(pathlib.Path(target) / "gv").chmod(0o700)\n' +
+                            '(pathlib.Path(target) / "gitvane-structural-helper").chmod(0o700)\n' +
                             'sys.exit(int(os.environ["RESULT"]))\n')
         exporter.chmod(0o700)
         artifact = root / f'dist/cli/{expected or target}/gv'
         artifact.parent.mkdir(parents=True)
         artifact.write_bytes(b'previous')
+        helper = artifact.with_name('gitvane-structural-helper')
+        helper.write_bytes(b'previous helper')
         command = ['make', 'build-cli', f'DAGGER_RUN={exporter}',
                    'DAGGER_ENGINE=tcp://fixture.invalid:1234',
                    f'GATE_LOCK={lock}', f'MACOS_SDK={sdk}']
@@ -66,7 +73,7 @@ class CliBuildMakeTests(unittest.TestCase):
                                                'PATH': str(binary) + os.pathsep + os.environ['PATH']},
                                 capture_output=True, text=True)
         self.assertFalse(lock.exists(), result.stderr)
-        self.assertEqual(list(artifact.parent.iterdir()), [artifact])
+        self.assertEqual(set(artifact.parent.iterdir()), {artifact, helper})
         return result, capture, artifact, sdk
 
     def test_export_uses_sdk_and_publishes_executable(self):
@@ -78,18 +85,23 @@ class CliBuildMakeTests(unittest.TestCase):
         self.assertIn(f'--macos-sdk={sdk}', arguments)
         self.assertEqual(artifact.read_bytes(), b'new fixture binary')
         self.assertTrue(os.access(artifact, os.X_OK))
+        helper = artifact.with_name('gitvane-structural-helper')
+        self.assertEqual(helper.read_bytes(), b'new fixture helper')
+        self.assertTrue(os.access(helper, os.X_OK))
 
     def test_failed_export_preserves_previous_binary(self):
         result, capture, artifact, _ = self.invoke(status=21)
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(capture.exists())
         self.assertEqual(artifact.read_bytes(), b'previous')
+        self.assertEqual(artifact.with_name('gitvane-structural-helper').read_bytes(), b'previous helper')
 
     def test_incomplete_sdk_never_dispatches(self):
         result, capture, artifact, _ = self.invoke(complete_sdk=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(capture.exists())
         self.assertEqual(artifact.read_bytes(), b'previous')
+        self.assertEqual(artifact.with_name('gitvane-structural-helper').read_bytes(), b'previous helper')
 
     def test_linux_target_builds_natively_without_an_sdk(self):
         result, capture, artifact, _ = self.invoke(target=LINUX_TARGET)
@@ -100,12 +112,16 @@ class CliBuildMakeTests(unittest.TestCase):
         self.assertFalse([argument for argument in arguments if argument.startswith('--macos-sdk')])
         self.assertEqual(artifact.read_bytes(), b'new fixture binary')
         self.assertTrue(os.access(artifact, os.X_OK))
+        helper = artifact.with_name('gitvane-structural-helper')
+        self.assertEqual(helper.read_bytes(), b'new fixture helper')
+        self.assertTrue(os.access(helper, os.X_OK))
 
     def test_linux_target_never_consults_an_incomplete_sdk(self):
         result, capture, artifact, _ = self.invoke(complete_sdk=False, target=LINUX_TARGET)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(capture.read_text())[0], 'cli-build-linux')
         self.assertEqual(artifact.read_bytes(), b'new fixture binary')
+        self.assertEqual(artifact.with_name('gitvane-structural-helper').read_bytes(), b'new fixture helper')
 
     def test_unsupported_target_never_dispatches(self):
         result, capture, artifact, _ = self.invoke(target='x86_64-unknown-linux-musl')

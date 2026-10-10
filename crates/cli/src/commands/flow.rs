@@ -193,12 +193,9 @@ pub async fn run(command: FlowCommand) -> Result<Output, Failure> {
             let text = simulation
                 .events
                 .iter()
-                .map(|event| {
-                    let outcome = match event.outcome.as_deref() {
-                        Some(outcome) => outcome,
-                        None => "",
-                    };
-                    format!("{}\t{}\n", event.node_id, outcome)
+                .map(|event| match event.outcome.as_deref() {
+                    Some(outcome) => format!("{}\t{}\n", event.node_id, outcome),
+                    None => format!("{}\t\n", event.node_id),
                 })
                 .collect::<String>();
             Output::new(FLOW_SIMULATE, &simulation, text)

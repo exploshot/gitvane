@@ -8,8 +8,15 @@ use workspace_runtime::flows::{
     render_draft_yaml, simulate, validate,
 };
 
+fn assert_flow_rejection<T: std::fmt::Debug>(result: Result<T, Error>, reason: FlowRejection) {
+    match result {
+        Err(Error::Flow { reason: actual }) => assert_eq!(actual, reason),
+        other => panic!("expected flow rejection {reason:?}, got {other:?}"),
+    }
+}
+
 fn rejects(definition: &shared_types::flow::FlowDefinition, reason: FlowRejection) {
-    assert_eq!(validate(definition), Err(Error::Flow { reason }));
+    assert_flow_rejection(validate(definition), reason);
 }
 
 #[test]
@@ -263,13 +270,13 @@ fn yaml_rejects_unknown_settings() {
     let yaml = export_yaml(&built_in_definition()).expect("export");
     let altered = yaml.replace("max_attempts: 2", "max_attempts: 2\n    command: injected");
     assert_ne!(altered, yaml);
-    assert_eq!(import_yaml(&altered), Err(Error::Flow { reason: FlowRejection::Yaml }));
+    assert_flow_rejection(import_yaml(&altered), FlowRejection::Yaml);
 }
 
 #[test]
 fn yaml_rejects_size_cap() {
     let oversized = " ".repeat(MAX_FLOW_YAML_BYTES + 1);
-    assert_eq!(import_yaml(&oversized), Err(Error::Flow { reason: FlowRejection::Yaml }));
+    assert_flow_rejection(import_yaml(&oversized), FlowRejection::Yaml);
 }
 
 #[test]
@@ -278,7 +285,7 @@ fn draft_yaml_rejects_excess_nodes_before_rendering() {
     let source = definition.nodes[0].clone();
     definition.nodes = vec![source; MAX_FLOW_NODES + 1];
     assert_eq!(definition.nodes.len(), MAX_FLOW_NODES + 1);
-    assert_eq!(render_draft_yaml(&definition), Err(Error::Flow { reason: FlowRejection::Size }));
+    assert_flow_rejection(render_draft_yaml(&definition), FlowRejection::Size);
 }
 
 #[test]
@@ -325,9 +332,9 @@ fn simulation_retries_then_exhausts_to_attention() {
 #[test]
 fn simulation_rejects_unknown_choice() {
     let choices = BTreeMap::from([("implement".to_owned(), "unknown".to_owned())]);
-    assert_eq!(
+    assert_flow_rejection(
         simulate(&built_in_definition(), choices),
-        Err(Error::Flow { reason: FlowRejection::SimulationChoice })
+        FlowRejection::SimulationChoice,
     );
 }
 
@@ -335,8 +342,5 @@ fn simulation_rejects_unknown_choice() {
 fn simulation_honors_the_step_limit() {
     let mut definition = built_in_definition();
     definition.limits.max_steps = 1;
-    assert_eq!(
-        simulate(&definition, BTreeMap::new()),
-        Err(Error::Flow { reason: FlowRejection::SimulationLimit })
-    );
+    assert_flow_rejection(simulate(&definition, BTreeMap::new()), FlowRejection::SimulationLimit);
 }

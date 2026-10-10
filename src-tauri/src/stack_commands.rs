@@ -34,6 +34,15 @@ use crate::remote_connections::service::RemoteConnectionService;
 const STACK_STORE_UNAVAILABLE: &str = "stack SQL store is not registered with the application";
 const STACK_BRANCH_SUMMARY_STALE: &str = "stack changed; refresh before reading branch details";
 const OVERLAP_PATH_NOT_UTF8: &str = "worktree path is not valid UTF-8";
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateStackRequest {
+    pub display_name: String,
+    pub trunk_branch: String,
+    pub initial_branch: String,
+}
+
 static OVERLAP_COORDINATOR: OnceLock<workspace_runtime::overlap::OverlapCoordinator> =
     OnceLock::new();
 impl StackImportProviderSource for ProviderService {
@@ -879,9 +888,7 @@ pub async fn read_stack_branch_summaries(
 #[specta::specta]
 pub async fn create_stack(
     repo_path: String,
-    display_name: String,
-    trunk_branch: String,
-    initial_branch: String,
+    request: CreateStackRequest,
     store: State<'_, Arc<store::SqlStore>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
@@ -891,9 +898,9 @@ pub async fn create_stack(
         crate::ipc::route(&window, &remote, &windows),
         Arc::clone(store.inner()),
         repo_path,
-        display_name,
-        trunk_branch,
-        initial_branch,
+        request.display_name,
+        request.trunk_branch,
+        request.initial_branch,
     )
     .await
 }

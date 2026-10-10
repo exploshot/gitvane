@@ -469,24 +469,24 @@ pub enum StackCommand {
 enum StackResult {
     List(Vec<Stack>),
     Discover { stacks: Vec<Stack>, rejected: Vec<DiscoveryRejection> },
-    Show(Stack),
-    Create(Stack),
-    Update(Stack),
-    Rename(Stack),
+    Show(Box<Stack>),
+    Create(Box<Stack>),
+    Update(Box<Stack>),
+    Rename(Box<Stack>),
     Delete(()),
     Reconcile(Vec<shared_types::StackReconciliation>),
-    Sync(Stack),
+    Sync(Box<Stack>),
     Preview(StackPreview),
     Restack(StackOperation),
     Continue(StackOperation),
     Skip(StackOperation),
     Abort(StackOperation),
     RestorePoints(Vec<StackRestorePoint>),
-    SubmitPreview { preview: StackSubmissionPreview, confirmation_token: String },
-    Submit(StackSubmissionReceipt),
+    SubmitPreview { preview: Box<StackSubmissionPreview>, confirmation_token: String },
+    Submit(Box<StackSubmissionReceipt>),
     SubmitRecover { operation: StackOperation, outcome: StackStepState },
-    BindProviderPreview { preview: StackProviderBindPreview, confirmation_token: String },
-    BindProvider(Stack),
+    BindProviderPreview { preview: Box<StackProviderBindPreview>, confirmation_token: String },
+    BindProvider(Box<Stack>),
     LandPreview { preview: StackLandPreview, confirmation_token: String },
     Land { receipt: StackLandReceipt, recovery_token: Option<String> },
     LandRecover { receipt: StackLandReceipt, recovery_token: Option<String> },
@@ -706,7 +706,7 @@ async fn show(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let store = open_store().await?;
     let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
     let text = views::stack::show(&stack);
-    let result = StackResult::Show(stack);
+    let result = StackResult::Show(Box::new(stack));
     Output::new(SHOW_COMMAND, &result, text)
 }
 
@@ -728,7 +728,7 @@ async fn create(local: &Local, payload: String) -> Result<Output, Failure> {
         })
         .await?;
     let text = views::stack::create(&created);
-    let result = StackResult::Create(created);
+    let result = StackResult::Create(Box::new(created));
     Output::new(CREATE_COMMAND, &result, text)
 }
 
@@ -753,7 +753,7 @@ async fn create_named(
         })
         .await?;
     let text = views::stack::create(&created);
-    let result = StackResult::Create(created);
+    let result = StackResult::Create(Box::new(created));
     Output::new(CREATE_COMMAND, &result, text)
 }
 
@@ -778,7 +778,7 @@ async fn update(local: &Local, stack_id: String, payload: String) -> Result<Outp
         })
         .await?;
     let text = views::stack::show(&updated);
-    let result = StackResult::Update(updated);
+    let result = StackResult::Update(Box::new(updated));
     Output::new(UPDATE_COMMAND, &result, text)
 }
 
@@ -792,7 +792,7 @@ async fn rename(local: &Local, stack_id: String, name: String) -> Result<Output,
         })
         .await?;
     let text = views::stack::show(&updated);
-    let result = StackResult::Rename(updated);
+    let result = StackResult::Rename(Box::new(updated));
     Output::new(RENAME_COMMAND, &result, text)
 }
 
@@ -870,7 +870,7 @@ async fn sync(local: &Local, stack_id: String) -> Result<Output, Failure> {
         })
         .await?;
     let text = views::stack::show(&updated);
-    let result = StackResult::Sync(updated);
+    let result = StackResult::Sync(Box::new(updated));
     Output::new(SYNC_COMMAND, &result, text)
 }
 
@@ -1135,7 +1135,7 @@ async fn submit_preview(
     let text = views::stack::submission_preview(&preview, &confirmation_token);
     Output::new(
         SUBMIT_PREVIEW_COMMAND,
-        &StackResult::SubmitPreview { preview, confirmation_token },
+        &StackResult::SubmitPreview { preview: Box::new(preview), confirmation_token },
         text,
     )
 }
@@ -1185,7 +1185,7 @@ async fn submit(
         }
     }
     let text = views::stack::submission_receipt(&receipt);
-    Output::new(SUBMIT_COMMAND, &StackResult::Submit(receipt), text)
+    Output::new(SUBMIT_COMMAND, &StackResult::Submit(Box::new(receipt)), text)
 }
 
 async fn submit_recover(
@@ -1322,7 +1322,7 @@ async fn bind_provider_preview(
     let text = views::stack::bind_provider_preview(&preview, &confirmation_token);
     Output::new(
         BIND_PROVIDER_PREVIEW_COMMAND,
-        &StackResult::BindProviderPreview { preview, confirmation_token },
+        &StackResult::BindProviderPreview { preview: Box::new(preview), confirmation_token },
         text,
     )
 }
@@ -1351,7 +1351,7 @@ async fn bind_provider(
         })
         .await?;
     let text = views::stack::bind_provider(&bound);
-    Output::new(BIND_PROVIDER_COMMAND, &StackResult::BindProvider(bound), text)
+    Output::new(BIND_PROVIDER_COMMAND, &StackResult::BindProvider(Box::new(bound)), text)
 }
 
 fn encode_land_confirmation(preview: &StackLandPreview) -> Result<String, Failure> {

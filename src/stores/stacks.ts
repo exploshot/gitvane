@@ -537,7 +537,7 @@ export const useStacksStore = defineStore('stacks', {
       state.createError = null
       const repositoryLoadGeneration = state.repositoryLoadGeneration
       try {
-        const result = await commands.createStack(repoPath, displayName, trunkBranch, initialBranch)
+        const result = await commands.createStack(repoPath, { displayName, trunkBranch, initialBranch })
         if (state.repositoryLoadGeneration !== repositoryLoadGeneration) return false
         if (result.status === 'error') {
           state.createError = result.error

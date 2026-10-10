@@ -652,8 +652,7 @@ impl LiveFlowRunner {
                                     request,
                                     self.guest.as_deref(),
                                     progress,
-                                    scope,
-                                    gate,
+                                    local_review_quality::ScopedCheckHooks { scope, gate },
                                 )
                                 .await
                             }
@@ -746,9 +745,11 @@ impl LiveFlowRunner {
                                     &common,
                                     self.store.as_ref(),
                                     request,
-                                    &target_oid,
+                                    local_review_quality::ScopedMergeTarget {
+                                        expected_target_oid: &target_oid,
+                                        scope,
+                                    },
                                     git_engine::GitEnvironmentPolicy::ScrubInherited,
-                                    scope,
                                     || {
                                         if progress.cancel_requested() {
                                             Err(cancelled())

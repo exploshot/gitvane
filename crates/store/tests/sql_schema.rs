@@ -1,6 +1,8 @@
 use diesel::prelude::*;
 use store::SQL_TABLE_NAMES;
 use store::sql_schema::{
+    advisory_corpus_pointer, agent_artifacts, agent_egress_denial_overflow, agent_egress_denials,
+    agent_run_inbox_wakes, agent_run_process_identity, agent_run_provenance, agent_run_steps,
     agent_run_unread_output, agent_run_usage, agent_runs, agent_tool_calls, bus_clock_state,
     bus_deliveries, bus_grants, bus_mailboxes, bus_messages, bus_principals, bus_retention_cursor,
     bus_threads, conditional_request_validator, conflict_agent_drafts,
@@ -22,6 +24,12 @@ use store::sql_schema::{
     recent_repository, recent_repository_import, repository, repository_configuration_legacy_keys,
     repository_provider_link, review_analysis, review_analysis_chunk,
     review_analysis_configured_teammate, review_analysis_file_index,
+    review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
+    review_draft, review_mark, review_mark_head, saved_pr_inbox_filter, saved_pr_view,
+    saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
+    stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
+    stack_operation_step, stack_provider_binding, stack_recorded_resolution, stack_revision,
+    worktree,
 };
 
 use crate::sql_support::{open_in, scratch, user_table_names};

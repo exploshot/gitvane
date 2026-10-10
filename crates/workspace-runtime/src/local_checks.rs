@@ -452,10 +452,7 @@ async fn run_local_check_suite_contained_inner(
                 check.definition,
                 check.program,
                 guest,
-                None,
-                None,
-                gate,
-                progress,
+                LocalCheckRunHooks { sources: None, dependencies: None, gate, progress },
             )
             .await?,
         );
@@ -727,10 +724,7 @@ async fn run_review_check_suite_with_sources_and_gate(
                 definition,
                 program,
                 guest,
-                None,
-                None,
-                gate,
-                None,
+                LocalCheckRunHooks { sources: None, dependencies: None, gate, progress: None },
             )
             .await?,
         );
@@ -983,10 +977,12 @@ async fn run_review_linter(
         definition,
         program,
         guest,
-        Some(sources),
-        Some((directory, dependencies)),
-        gate,
-        None,
+        LocalCheckRunHooks {
+            sources: Some(sources),
+            dependencies: Some((directory, dependencies)),
+            gate,
+            progress: None,
+        },
     )
     .await?;
     let marker = format!("{LINTER_STARTED_MARKER}\n");
@@ -1055,17 +1051,22 @@ struct LocalCheckSource<'a> {
     head_oid: &'a str,
 }
 
+struct LocalCheckRunHooks<'a> {
+    sources: Option<&'a ReviewDependencySources>,
+    dependencies: Option<(&'a str, ReviewDependencies)>,
+    gate: Option<&'a dyn LocalCheckMutationGate>,
+    progress: Option<&'a dyn FlowProgress>,
+}
+
 async fn run_one(
     source: LocalCheckSource<'_>,
     definition: LocalCheckDefinition,
     program: PathBuf,
     guest: &dyn LocalCheckGuest,
-    sources: Option<&ReviewDependencySources>,
-    dependencies: Option<(&str, ReviewDependencies)>,
-    gate: Option<&dyn LocalCheckMutationGate>,
-    progress: Option<&dyn FlowProgress>,
+    hooks: LocalCheckRunHooks<'_>,
 ) -> Result<LocalCheckResult, Error> {
     let LocalCheckSource { repo_path, head_oid } = source;
+    let LocalCheckRunHooks { sources, dependencies, gate, progress } = hooks;
     let creation = match gate {
         Some(gate) => gate.create(repo_path, head_oid).await,
         None => git_engine::create_local_check_worktree(repo_path, head_oid),

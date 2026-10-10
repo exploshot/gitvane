@@ -327,7 +327,15 @@ pub async fn run_checks(
     request: RunLocalChecksRequest,
     guest: Option<&dyn LocalCheckGuest>,
 ) -> Result<RunLocalChecksOutcome> {
-    run_checks_inner(path, common, store, request, guest, None, None, None).await
+    run_checks_inner(
+        path,
+        common,
+        store,
+        request,
+        guest,
+        CheckHooks { progress: None, scope: None, gate: None },
+    )
+    .await
 }
 
 pub async fn run_flow_checks(
@@ -338,7 +346,26 @@ pub async fn run_flow_checks(
     guest: Option<&dyn LocalCheckGuest>,
     progress: &dyn FlowProgress,
 ) -> Result<RunLocalChecksOutcome> {
-    run_checks_inner(path, common, store, request, guest, Some(progress), None, None).await
+    run_checks_inner(
+        path,
+        common,
+        store,
+        request,
+        guest,
+        CheckHooks { progress: Some(progress), scope: None, gate: None },
+    )
+    .await
+}
+
+pub struct ScopedCheckHooks<'a> {
+    pub scope: &'a RepositoryScope,
+    pub gate: &'a dyn LocalCheckMutationGate,
+}
+
+struct CheckHooks<'a> {
+    progress: Option<&'a dyn FlowProgress>,
+    scope: Option<&'a RepositoryScope>,
+    gate: Option<&'a dyn LocalCheckMutationGate>,
 }
 
 pub async fn run_flow_checks_with_repository_scope(
@@ -348,11 +375,17 @@ pub async fn run_flow_checks_with_repository_scope(
     request: RunLocalChecksRequest,
     guest: Option<&dyn LocalCheckGuest>,
     progress: &dyn FlowProgress,
-    scope: &RepositoryScope,
-    gate: &dyn LocalCheckMutationGate,
+    hooks: ScopedCheckHooks<'_>,
 ) -> Result<RunLocalChecksOutcome> {
-    run_checks_inner(path, common, store, request, guest, Some(progress), Some(scope), Some(gate))
-        .await
+    run_checks_inner(
+        path,
+        common,
+        store,
+        request,
+        guest,
+        CheckHooks { progress: Some(progress), scope: Some(hooks.scope), gate: Some(hooks.gate) },
+    )
+    .await
 }
 
 async fn run_checks_inner(
@@ -361,10 +394,9 @@ async fn run_checks_inner(
     store: &store::SqlStore,
     request: RunLocalChecksRequest,
     guest: Option<&dyn LocalCheckGuest>,
-    progress: Option<&dyn FlowProgress>,
-    scope: Option<&RepositoryScope>,
-    gate: Option<&dyn LocalCheckMutationGate>,
+    hooks: CheckHooks<'_>,
 ) -> Result<RunLocalChecksOutcome> {
+    let CheckHooks { progress, scope, gate } = hooks;
     let repository_identity = identity(common)?;
     let repo_path = path_str(path)?;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
@@ -532,7 +564,15 @@ pub async fn merge(
     request: MergeLocalPullRequestRequest,
     environment: git_engine::GitEnvironmentPolicy,
 ) -> Result<MergeLocalPullRequestOutcome> {
-    merge_with_target(path, common, store, request, None, environment, None, || Ok(())).await
+    merge_with_target(
+        path,
+        common,
+        store,
+        request,
+        MergeExecution { expected_target_oid: None, environment, scope: None },
+        || Ok(()),
+    )
+    .await
 }
 
 pub async fn merge_on_target(
@@ -569,12 +609,21 @@ pub async fn merge_on_target_with_checkpoint(
         common,
         store,
         request,
-        Some(expected_target_oid),
-        environment,
-        None,
+        MergeExecution { expected_target_oid: Some(expected_target_oid), environment, scope: None },
         checkpoint,
     )
     .await
+}
+
+pub struct ScopedMergeTarget<'a> {
+    pub expected_target_oid: &'a str,
+    pub scope: &'a RepositoryScope,
+}
+
+struct MergeExecution<'a> {
+    expected_target_oid: Option<&'a str>,
+    environment: git_engine::GitEnvironmentPolicy,
+    scope: Option<&'a RepositoryScope>,
 }
 
 pub async fn merge_on_target_with_repository_scope(
@@ -582,9 +631,8 @@ pub async fn merge_on_target_with_repository_scope(
     common: &Path,
     store: &store::SqlStore,
     request: MergeLocalPullRequestRequest,
-    expected_target_oid: &str,
+    target: ScopedMergeTarget<'_>,
     environment: git_engine::GitEnvironmentPolicy,
-    scope: &RepositoryScope,
     checkpoint: impl Fn() -> Result<()>,
 ) -> Result<MergeLocalPullRequestOutcome> {
     merge_with_target(
@@ -592,9 +640,11 @@ pub async fn merge_on_target_with_repository_scope(
         common,
         store,
         request,
-        Some(expected_target_oid),
-        environment,
-        Some(scope),
+        MergeExecution {
+            expected_target_oid: Some(target.expected_target_oid),
+            environment,
+            scope: Some(target.scope),
+        },
         checkpoint,
     )
     .await
@@ -617,11 +667,10 @@ async fn merge_with_target(
     common: &Path,
     store: &store::SqlStore,
     request: MergeLocalPullRequestRequest,
-    expected_target_oid: Option<&str>,
-    environment: git_engine::GitEnvironmentPolicy,
-    scope: Option<&RepositoryScope>,
+    execution: MergeExecution<'_>,
     checkpoint: impl Fn() -> Result<()>,
 ) -> Result<MergeLocalPullRequestOutcome> {
+    let MergeExecution { expected_target_oid, environment, scope } = execution;
     let worktree = path_str(path)?;
     let common = path_str(common)?;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;

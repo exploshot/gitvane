@@ -538,8 +538,7 @@ impl RepositoryScope {
             }
             found
         };
-        let common =
-            common.ok_or_else(|| shared_errors::Error::RepositoryNotInSession { path: None })?;
+        let common = common.ok_or(shared_errors::Error::RepositoryNotInSession { path: None })?;
         self.admitted_worktree_for_common_directory(&common)
     }
 

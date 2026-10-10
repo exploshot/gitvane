@@ -1055,9 +1055,11 @@ fn preview_compare_preserves_foreign_session_when_capacity_is_full() {
             &global,
             pull_id.as_str(),
             ComparisonSide::Before,
-            comparison_capacity_for_memory(None),
-            Some(data.path()),
-            None,
+            gitvane_cli::commands::preview::ForegroundCompareOptions {
+                capacity: comparison_capacity_for_memory(None),
+                data_directory: Some(data.path()),
+                launcher: None,
+            },
             gitvane_cli::commands::preview::preview_signals,
             |output| {
                 outputs.push(output);
@@ -1121,9 +1123,11 @@ fn preview_compare_rejects_launch_when_another_pull_request_uses_the_only_vm_slo
             &global,
             pull_id.as_str(),
             ComparisonSide::Before,
-            comparison_capacity_for_memory(None),
-            Some(data.path()),
-            None,
+            gitvane_cli::commands::preview::ForegroundCompareOptions {
+                capacity: comparison_capacity_for_memory(None),
+                data_directory: Some(data.path()),
+                launcher: None,
+            },
             gitvane_cli::commands::preview::preview_signals,
             |output| {
                 outputs.push(output);
@@ -1168,9 +1172,11 @@ fn preview_compare_rejects_launch_while_foreign_session_is_preparing() {
             &global,
             pull_id.as_str(),
             ComparisonSide::Before,
-            SINGLE_VM_CAPACITY,
-            Some(data.path()),
-            None,
+            gitvane_cli::commands::preview::ForegroundCompareOptions {
+                capacity: SINGLE_VM_CAPACITY,
+                data_directory: Some(data.path()),
+                launcher: None,
+            },
             gitvane_cli::commands::preview::preview_signals,
             |output| {
                 outputs.push(output);
@@ -1324,9 +1330,11 @@ fn preview_compare_output_failure_stops_the_launched_session() {
             &global,
             pull_id.as_str(),
             ComparisonSide::Before,
-            SINGLE_VM_CAPACITY,
-            Some(data.path()),
-            Some(launcher.clone()),
+            gitvane_cli::commands::preview::ForegroundCompareOptions {
+                capacity: SINGLE_VM_CAPACITY,
+                data_directory: Some(data.path()),
+                launcher: Some(launcher.clone()),
+            },
             preview_signals,
             |_| Err(Error::Ipc { detail: "output failed".to_owned() }.into()),
         ),
@@ -1356,9 +1364,11 @@ fn preview_compare_signal_failure_after_second_launch_refusal_stops_first_sessio
             &global,
             pull_id.as_str(),
             ComparisonSide::Before,
-            DUAL_VM_CAPACITY,
-            Some(data.path()),
-            Some(launcher.clone()),
+            gitvane_cli::commands::preview::ForegroundCompareOptions {
+                capacity: DUAL_VM_CAPACITY,
+                data_directory: Some(data.path()),
+                launcher: Some(launcher.clone()),
+            },
             || Err(Error::Ipc { detail: "signal setup failed".to_owned() }),
             |output| {
                 outputs.push(output);

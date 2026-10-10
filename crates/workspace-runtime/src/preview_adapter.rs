@@ -137,6 +137,8 @@ fn validate_routes(
     Ok(sources)
 }
 
+type ValidatedSourcePaths = (Vec<String>, Vec<(PreviewSourceLocation, SourceIdentity)>);
+
 struct SnapshotRoot {
     path: PathBuf,
     device: u64,
@@ -206,10 +208,7 @@ impl PreviewAdapterState {
         }
     }
 
-    fn validate_source_paths(
-        &mut self,
-        paths: &[String],
-    ) -> Result<(Vec<String>, Vec<(PreviewSourceLocation, SourceIdentity)>)> {
+    fn validate_source_paths(&mut self, paths: &[String]) -> Result<ValidatedSourcePaths> {
         if !self.ensure_root() {
             return Err(Error::RepositoryPathUnavailable { path: self.root.clone() });
         }

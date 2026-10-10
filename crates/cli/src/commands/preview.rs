@@ -107,6 +107,12 @@ struct LiveComparison {
     sessions: Vec<OwnedComparisonSession>,
 }
 
+pub struct ForegroundCompareOptions<'a> {
+    pub capacity: usize,
+    pub data_directory: Option<&'a Path>,
+    pub launcher: Option<Arc<dyn PreviewGuestLauncher>>,
+}
+
 pub struct ComparisonSessionGuard {
     sessions: Vec<(PreviewIdentity, u64)>,
     stop: Box<dyn FnMut(PreviewIdentity, u64) -> Result<PreviewSessionOutcome, Error>>,
@@ -1339,9 +1345,11 @@ pub async fn run_foreground_compare(
         global,
         pull_request_id,
         side,
-        comparison_session_capacity(),
-        None,
-        None,
+        ForegroundCompareOptions {
+            capacity: comparison_session_capacity(),
+            data_directory: None,
+            launcher: None,
+        },
         preview_signals,
         emit,
     )
@@ -1352,15 +1360,14 @@ pub async fn run_foreground_compare_with_capacity(
     global: &GlobalArgs,
     pull_request_id: &str,
     side: ComparisonSide,
-    capacity: usize,
-    data_directory: Option<&Path>,
-    launcher: Option<Arc<dyn PreviewGuestLauncher>>,
+    options: ForegroundCompareOptions<'_>,
     setup_signals: impl FnOnce() -> Result<
         (tokio::signal::unix::Signal, tokio::signal::unix::Signal),
         Error,
     >,
     mut emit: impl FnMut(Output) -> Result<(), Failure>,
 ) -> Result<u8, Failure> {
+    let ForegroundCompareOptions { capacity, data_directory, launcher } = options;
     let (output, live) =
         prepare_comparison(global, pull_request_id, side, true, capacity, data_directory, launcher)
             .await?;

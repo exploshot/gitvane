@@ -461,16 +461,27 @@ pub fn preview_source_paths_script(
     )))
 }
 
+struct AdapterBridgeSource<'a> {
+    source_paths: &'a [String],
+    project_root: &'a str,
+    source_prefix: Option<&'a str>,
+    revision_files: &'a [String],
+    react_adapter: bool,
+}
+
 fn adapter_bridge_script(
     session_id: &str,
     revision: &str,
     endpoint: &tauri::Url,
-    source_paths: &[String],
-    project_root: &str,
-    source_prefix: Option<&str>,
-    revision_files: &[String],
-    react_adapter: bool,
+    source: AdapterBridgeSource<'_>,
 ) -> Result<String, IpcError> {
+    let AdapterBridgeSource {
+        source_paths,
+        project_root,
+        source_prefix,
+        revision_files,
+        react_adapter,
+    } = source;
     let config = serde_json::json!({
         "sessionId": session_id,
         "revision": revision,
@@ -912,11 +923,13 @@ pub async fn open_preview_webview(
             &session_id,
             &key.identity.revision,
             &endpoint,
-            &source_paths,
-            project_root,
-            source_prefix.as_deref(),
-            &revision_files,
-            react_adapter,
+            AdapterBridgeSource {
+                source_paths: &source_paths,
+                project_root,
+                source_prefix: source_prefix.as_deref(),
+                revision_files: &revision_files,
+                react_adapter,
+            },
         )?;
         let label = label(PREVIEW_WEBVIEW_LABEL_PREFIX)?;
         let adapter_label = label.clone();

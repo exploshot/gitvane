@@ -98,9 +98,13 @@ pub enum RepositoryActivity {
 #[serde(rename_all = "camelCase")]
 pub enum ActivityUnavailableReason {
     Repository,
+    RemoteSession,
     HistoryIndex,
     Cache,
 }
+
+pub const INSIGHT_REPOSITORY_REASON: &str = "repository";
+pub const INSIGHT_REMOTE_SESSION_REASON: &str = "remoteSession";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum PrInsightsUnavailableReason {
@@ -220,6 +224,7 @@ pub struct CiInsightsReport {
 #[serde(rename_all = "camelCase")]
 pub enum CiInsightsUnavailableReason {
     RepositoryUnavailable,
+    RemoteSession,
     ProviderUnavailable,
     NoCheckHistory,
     HistoryIncomplete,
@@ -279,6 +284,7 @@ pub enum CouplingReport {
 #[serde(rename_all = "camelCase")]
 pub enum CouplingUnavailableReason {
     Repository,
+    RemoteSession,
     Cache,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

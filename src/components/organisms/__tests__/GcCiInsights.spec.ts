@@ -104,6 +104,16 @@ describe('GcCiInsights', () => {
     expect(wrapper.find('[data-ui="ci-insights.failure"]').exists()).toBe(false)
   })
 
+  it('renders a typed remote session result from CI collection', async () => {
+    commands.getCiInsights.mockResolvedValueOnce({ status: 'ok', data: {
+      kind: 'unavailable', data: { reason: 'remoteSession' },
+    } })
+    const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
+    await flushPromises()
+    expect(wrapper.find('[data-ui="ci-insights.unavailable"]').text()).toContain('remote session')
+    expect(wrapper.find('[data-ui="ci-insights.failure"]').exists()).toBe(false)
+  })
+
   it.each(['remote_session_unavailable', 'remote_peer_closed'])(
     'renders unavailable when the remote session closes during a CI read (%s)', async code => {
       commands.getCiInsights.mockResolvedValueOnce({ status: 'error', error: {
@@ -112,6 +122,7 @@ describe('GcCiInsights', () => {
       const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
       await flushPromises()
       expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(true)
+      expect(wrapper.find('[data-ui="ci-insights.unavailable"]').text()).toContain('remote session')
       expect(wrapper.find('[data-ui="ci-insights.failure"]').exists()).toBe(false)
     },
   )

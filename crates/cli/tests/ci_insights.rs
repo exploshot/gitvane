@@ -50,6 +50,8 @@ pub(super) enum InterruptedRead {
     First,
     Progress,
     Activity,
+    Hotspots,
+    Coupling,
 }
 
 fn assert_invalid_app_data_directory(command: &[&str]) {
@@ -130,6 +132,12 @@ impl ReadHandler for RemoteInsightsHost {
                 ) | (
                     InterruptedRead::Activity,
                     RepositoryOperation::Read(ReadOperation::RepositoryActivity { .. })
+                ) | (
+                    InterruptedRead::Hotspots,
+                    RepositoryOperation::Read(ReadOperation::CurrentFileHotspots { .. })
+                ) | (
+                    InterruptedRead::Coupling,
+                    RepositoryOperation::Read(ReadOperation::Coupling { .. })
                 )
             );
             if selected {
@@ -208,10 +216,37 @@ fn ci_session_loss_is_not_reported_as_repository_loss() {
     let cases = [Error::RemotePeerClosed, Error::RemoteSessionUnavailable];
     assert_eq!(cases.len(), 2);
     for error in cases {
-        let failure = gitvane_cli::commands::insights::ci_collect_failure(error.into())
-            .expect_err("session loss must retain its identity");
-        assert_eq!(failure.code(), "remote_session_unavailable");
-        assert_eq!(failure.class(), shared_errors::ErrorClass::Unavailable);
+        let output = gitvane_cli::commands::insights::ci_collect_failure(error.into())
+            .expect("session loss is unavailable data");
+        assert_eq!(output.result["kind"], "unavailable");
+        assert_eq!(output.result["data"]["reason"], "remoteSession");
+        assert_eq!(output.exit_code(), 0);
+    }
+}
+
+#[tokio::test]
+async fn remote_history_insights_session_loss_has_success_results() {
+    let cases: &[(&[&str], InterruptedRead, &str, &str)] = &[
+        (
+            &["insights", "hotspots", "--since", "0"],
+            InterruptedRead::Hotspots,
+            "state",
+            "remoteSession",
+        ),
+        (
+            &["insights", "coupling", "src/a.ts"],
+            InterruptedRead::Coupling,
+            "status",
+            "remoteSession",
+        ),
+    ];
+    assert_eq!(cases.len(), 2);
+    for (command, stage, state_field, reason) in cases {
+        let reply = interrupted_remote_command(command, *stage).await;
+        assert_eq!(reply["status"], "success", "{reply}");
+        assert_eq!(reply["result"][*state_field], "unavailable", "{reply}");
+        assert_eq!(reply["result"]["reason"], *reason, "{reply}");
+        assert!(reply.get("code").is_none());
     }
 }
 
@@ -508,10 +543,9 @@ async fn remote_ci_command_dispatch_reads_session_before_provider_unavailable() 
     let interrupted =
         interrupted_remote_command(&["insights", "ci", "--number", "17"], InterruptedRead::First)
             .await;
-    assert_eq!(interrupted["status"], "failure");
-    assert_eq!(interrupted["code"], "remote_session_unavailable");
-    assert_eq!(interrupted["class"], "unavailable");
-    assert!(interrupted.get("result").is_none());
+    assert_eq!(interrupted["status"], "success");
+    assert_eq!(interrupted["result"]["kind"], "unavailable");
+    assert_eq!(interrupted["result"]["data"]["reason"], "remoteSession");
 }
 
 pub(super) async fn interrupted_remote_command(

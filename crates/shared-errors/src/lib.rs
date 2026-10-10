@@ -1,9 +1,11 @@
 mod branch_integration;
 mod branch_upstream;
 mod conflict_agent;
+mod insight_unavailability;
 pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
 pub use conflict_agent::ConflictAgentRefusal;
+pub use insight_unavailability::InsightUnavailability;
 pub mod account_registry;
 mod agent_bus;
 pub use agent_bus::AgentBusRejection;

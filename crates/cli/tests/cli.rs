@@ -52,7 +52,7 @@ fn hotspots_json_reports_unavailable_when_repository_path_is_missing() {
     assert_eq!(exit, 0);
     assert_eq!(reply["status"], "success");
     assert_eq!(reply["result"]["state"], "unavailable");
-    assert!(reply["result"]["reason"].as_str().expect("reason").contains("no longer available"));
+    assert_eq!(reply["result"]["reason"], "repository");
 }
 
 #[test]
@@ -62,10 +62,11 @@ fn hotspots_session_loss_is_not_reported_as_repository_loss() {
         [shared_errors::Error::RemotePeerClosed, shared_errors::Error::RemoteSessionUnavailable];
     assert_eq!(cases.len(), 2);
     for error in cases {
-        let failure = insights::unavailable_for(&command, error.into())
-            .expect_err("session loss must retain its identity");
-        assert_eq!(failure.code(), "remote_session_unavailable");
-        assert_eq!(failure.class(), shared_errors::ErrorClass::Unavailable);
+        let output = insights::unavailable_for(&command, error.into())
+            .expect("session loss is unavailable data");
+        assert_eq!(output.result["state"], "unavailable");
+        assert_eq!(output.result["reason"], "remoteSession");
+        assert_eq!(output.exit_code(), 0);
     }
 }
 
@@ -212,9 +213,11 @@ async fn coupling_remote_session_loss_retains_session_identity() {
         [shared_errors::Error::RemotePeerClosed, shared_errors::Error::RemoteSessionUnavailable];
     assert_eq!(cases.len(), 2);
     for error in cases {
-        let failure = insights::present_coupling(Err(error.into()), "src/a.ts")
-            .expect_err("session loss must retain its type");
-        assert_eq!(failure.code(), "remote_session_unavailable");
+        let output = insights::present_coupling(Err(error.into()), "src/a.ts")
+            .expect("session loss is unavailable data");
+        assert_eq!(output.result["status"], "unavailable");
+        assert_eq!(output.result["reason"], "remoteSession");
+        assert_eq!(output.exit_code(), 0);
     }
 
     let directory = tempfile::tempdir().expect("directory");
@@ -231,9 +234,10 @@ async fn coupling_remote_session_loss_retains_session_identity() {
         &global,
     )
     .await
-    .expect_err("opening a missing remote session must retain its type");
+    .expect("opening a missing remote session is unavailable data");
 
-    assert_eq!(opened.code(), "remote_session_unavailable");
+    assert_eq!(opened.result["status"], "unavailable");
+    assert_eq!(opened.result["reason"], "remoteSession");
 }
 
 #[tokio::test]
@@ -257,10 +261,10 @@ async fn unreadable_daemon_token_is_an_error_and_missing_daemon_is_unavailable()
     std::fs::write(stopped_runtime.join("token"), [DAEMON_TOKEN_BYTE; DAEMON_TOKEN_BYTES])
         .expect("stopped daemon token");
     let missing = GlobalArgs { remote: Some(stopped_runtime), ..global };
-    let failure = commands::run(command(), &missing)
-        .await
-        .expect_err("missing daemon must retain session identity");
-    assert_eq!(failure.code(), "remote_session_unavailable");
+    let output =
+        commands::run(command(), &missing).await.expect("missing daemon is unavailable data");
+    assert_eq!(output.result["status"], "unavailable");
+    assert_eq!(output.result["reason"], "remoteSession");
 }
 
 #[test]
@@ -292,6 +296,27 @@ fn insights_history_open_refusals_remain_typed_failures() {
     }
     assert_refusal(InsightsCommand::Hotspots { since: Some(0) });
     assert_refusal(InsightsCommand::Coupling { path: common::TRACKED.to_owned() });
+}
+
+#[tokio::test]
+async fn pr_link_remote_session_loss_keeps_its_error_code() {
+    let directory = tempfile::tempdir().expect("directory");
+    let global = GlobalArgs {
+        remote: Some(directory.path().join("missing-runtime")),
+        grant: Some("main".to_owned()),
+        ..GlobalArgs::default()
+    };
+    let error = commands::run(
+        Command::Pr {
+            command: gitvane_cli::commands::pr::PrCommand::Link {
+                command: gitvane_cli::commands::pr::LinkCommand::Resolve,
+            },
+        },
+        &global,
+    )
+    .await
+    .expect_err("session loss is not repository loss");
+    assert_eq!(error.code(), "remote_session_unavailable");
 }
 
 #[test]

@@ -23,6 +23,7 @@ export const CI_INSIGHTS_COPY = {
   time: (seconds: number) => new Date(seconds * MILLISECONDS_PER_SECOND).toLocaleString(UI_LOCALE),
   unavailable: {
     repositoryUnavailable: 'CI trends are unavailable for this repository.',
+    remoteSession: 'The remote session is unavailable. Reconnect to load CI trends.',
     providerUnavailable: 'The provider is unavailable. Retry when the connection returns.',
     noCheckHistory: 'No check history is available for this branch.',
     historyIncomplete: 'The available check history is incomplete. Retry later.',

@@ -3,7 +3,7 @@ import { ref, watch } from 'vue'
 import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
 import type { NotLinkedReason } from '@/constants/repositoryPullRequestsPanel'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REMOTE_SESSION_ERROR_CODES, REPOSITORY_GONE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
 import { commands } from '@/api/ipcCommands'
@@ -12,7 +12,7 @@ import { errorMessage } from '@/utils/ipcError'
 
 export type RepositoryProviderLink =
   | { kind: 'notLinked'; reason: NotLinkedReason }
-  | { kind: 'unavailable'; scope: 'repository'; message: string }
+  | { kind: 'unavailable'; scope: 'repository' | 'remoteSession'; message: string }
   | { kind: 'ambiguousRepositories'; candidates: LinkedProviderRepository[] }
   | { kind: 'connected'; repository: LinkedProviderRepository; connectionId: string; linkedRemoteId?: string }
   | { kind: 'error'; message: string }
@@ -27,6 +27,16 @@ async function connectedLink(linked: LinkedProviderRepository, providers: Return
     : { kind: 'connected', repository: linked, connectionId: match.connectionId, linkedRemoteId }
 }
 
+function unavailableForCode(code: string): RepositoryProviderLink | null {
+  if (REPOSITORY_GONE_ERROR_CODES.has(code)) {
+    return { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
+  }
+  if (REMOTE_SESSION_ERROR_CODES.has(code)) {
+    return { kind: 'unavailable', scope: 'remoteSession', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.remoteSessionUnavailable }
+  }
+  return null
+}
+
 async function resolveProviderLink(repoPath: string, allowUnverified: boolean): Promise<RepositoryProviderLink> {
   const providers = useProvidersStore()
   let outcome: Awaited<ReturnType<typeof commands.resolveRepositoryProviderLink>>
@@ -34,14 +44,14 @@ async function resolveProviderLink(repoPath: string, allowUnverified: boolean): 
     outcome = await commands.resolveRepositoryProviderLink(repoPath)
   } catch (reason: unknown) {
     if (typeof reason === 'object' && reason !== null && 'code' in reason
-      && typeof reason.code === 'string' && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(reason.code)) {
-      return { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
+      && typeof reason.code === 'string') {
+      const unavailable = unavailableForCode(reason.code)
+      if (unavailable !== null) return unavailable
     }
     throw reason
   }
-  if (outcome.status === 'error') return REPOSITORY_UNAVAILABLE_ERROR_CODES.has(outcome.error.code)
-    ? { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
-    : { kind: 'error', message: outcome.error.message }
+  if (outcome.status === 'error') return unavailableForCode(outcome.error.code)
+    ?? { kind: 'error', message: outcome.error.message }
   const resolution = outcome.data.resolution
   switch (resolution.kind) {
     case 'unavailable': return { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }

@@ -127,6 +127,7 @@ describe('repository insights', () => {
       await flushPromises()
       expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(1)
       expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
+      expect(wrapper.find('[data-ui="insights.unavailable"]').text()).toContain('remote session')
       expect(wrapper.find('[data-ui="insights.failure"]').exists()).toBe(false)
     },
   )

@@ -580,20 +580,8 @@ fn unavailable_link() -> Result<Output, Failure> {
 
 fn unavailable_target_failure(error: &Failure) -> bool {
     matches!(
-        error.code(),
-        "repository_not_found"
-            | "repository_path_unavailable"
-            | "transport_repository_not_found"
-            | "remote_peer_closed"
-            | "remote_session_unavailable"
-    ) || matches!(
-        error,
-        Failure::Local(
-            Error::Repo { .. }
-                | Error::Git { .. }
-                | Error::Worktree { .. }
-                | Error::Validation { .. }
-        )
+        super::insights::insight_failure(error),
+        Some(shared_errors::InsightUnavailability::Repository)
     )
 }
 

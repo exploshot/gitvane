@@ -9,8 +9,10 @@ use crate::error::{IpcError, IpcErrorCode};
 use crate::ipc::route;
 use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::service::RemoteConnectionService;
+use shared_errors::InsightUnavailability;
 use shared_types::repository_insights::CouplingReport;
 use shared_types::repository_insights::{ActivityUnavailableReason, RepositoryActivity};
+use shared_types::repository_insights::{INSIGHT_REMOTE_SESSION_REASON, INSIGHT_REPOSITORY_REASON};
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
@@ -62,15 +64,7 @@ pub async fn repository_pr_insights_state(
     if crate::remote_connections::routing::is_remote(repo_path)? {
         let reason = match route.admit_repository(repo_path) {
             Ok(()) => PrInsightsUnavailableReason::SyncedData,
-            Err(error)
-                if matches!(
-                    error.code,
-                    IpcErrorCode::RemoteSessionUnavailable | IpcErrorCode::RemotePeerClosed
-                ) =>
-            {
-                PrInsightsUnavailableReason::RemoteSession
-            }
-            Err(error) => return Err(error),
+            Err(error) => return admission_failure(error),
         };
         return Ok(RepositoryPrInsightsState::Unavailable { reason });
     }
@@ -97,26 +91,45 @@ pub async fn repository_pr_insights_state(
 }
 
 pub fn admission_failure(error: IpcError) -> Result<RepositoryPrInsightsState, IpcError> {
+    let reason = match insight_unavailability(&error) {
+        Some(InsightUnavailability::Repository) => PrInsightsUnavailableReason::Repository,
+        Some(InsightUnavailability::RemoteSession) => PrInsightsUnavailableReason::RemoteSession,
+        None => return Err(error),
+    };
+    Ok(RepositoryPrInsightsState::Unavailable { reason })
+}
+
+pub(crate) fn insight_unavailability(error: &IpcError) -> Option<InsightUnavailability> {
+    if let Some(source) = &error.source {
+        return InsightUnavailability::from_error(source);
+    }
     match error.code {
         IpcErrorCode::RepositoryNotFound | IpcErrorCode::RepositoryPathUnavailable => {
-            Ok(RepositoryPrInsightsState::Unavailable {
-                reason: PrInsightsUnavailableReason::Repository,
-            })
+            Some(InsightUnavailability::Repository)
         }
-        _ => Err(error),
+        IpcErrorCode::RemotePeerClosed | IpcErrorCode::RemoteSessionUnavailable => {
+            Some(InsightUnavailability::RemoteSession)
+        }
+        _ => None,
     }
 }
 const INVALID_SELECTION: &str = "coupling selection exceeds its path limits";
-const REPOSITORY_INSIGHT_UNAVAILABLE: &str = "repository is unavailable";
 
 pub fn unavailable_activity_read(
     result: Result<RepositoryActivity, IpcError>,
 ) -> Result<RepositoryActivity, IpcError> {
     match result {
-        Err(error) if repository_is_unavailable(&error) => {
-            Ok(RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::Repository })
+        Ok(activity) => Ok(activity),
+        Err(error) => {
+            let reason = match insight_unavailability(&error) {
+                Some(InsightUnavailability::Repository) => ActivityUnavailableReason::Repository,
+                Some(InsightUnavailability::RemoteSession) => {
+                    ActivityUnavailableReason::RemoteSession
+                }
+                None => return Err(error),
+            };
+            Ok(RepositoryActivity::Unavailable { reason })
         }
-        other => other,
     }
 }
 
@@ -124,21 +137,16 @@ pub fn unavailable_hotspots_read(
     result: Result<FileHotspots, IpcError>,
 ) -> Result<FileHotspots, IpcError> {
     match result {
-        Err(error) if repository_is_unavailable(&error) => {
-            Ok(FileHotspots::Unavailable { reason: REPOSITORY_INSIGHT_UNAVAILABLE.to_owned() })
+        Ok(hotspots) => Ok(hotspots),
+        Err(error) => {
+            let reason = match insight_unavailability(&error) {
+                Some(InsightUnavailability::Repository) => INSIGHT_REPOSITORY_REASON,
+                Some(InsightUnavailability::RemoteSession) => INSIGHT_REMOTE_SESSION_REASON,
+                None => return Err(error),
+            };
+            Ok(FileHotspots::Unavailable { reason: reason.to_owned() })
         }
-        other => other,
     }
-}
-
-fn repository_is_unavailable(error: &IpcError) -> bool {
-    matches!(
-        error.code,
-        IpcErrorCode::RepositoryNotFound
-            | IpcErrorCode::RepositoryPathUnavailable
-            | IpcErrorCode::RemotePeerClosed
-            | IpcErrorCode::RemoteSessionUnavailable
-    )
 }
 
 pub fn validate_coupling_read(
@@ -148,8 +156,8 @@ pub fn validate_coupling_read(
     let result = match result {
         Ok(result) => result,
         Err(error) => {
-            if repository_is_unavailable(&error) {
-                return Ok(coupling_unavailable());
+            if let Some(reason) = insight_unavailability(&error) {
+                return Ok(coupling_unavailable(reason));
             }
             return Err(error);
         }
@@ -157,9 +165,16 @@ pub fn validate_coupling_read(
     result.coupling_report(selected).map_err(IpcError::from)
 }
 
-fn coupling_unavailable() -> CouplingReport {
+fn coupling_unavailable(unavailability: InsightUnavailability) -> CouplingReport {
     CouplingReport::Unavailable {
-        reason: shared_types::repository_insights::CouplingUnavailableReason::Repository,
+        reason: match unavailability {
+            InsightUnavailability::Repository => {
+                shared_types::repository_insights::CouplingUnavailableReason::Repository
+            }
+            InsightUnavailability::RemoteSession => {
+                shared_types::repository_insights::CouplingUnavailableReason::RemoteSession
+            }
+        },
     }
 }
 

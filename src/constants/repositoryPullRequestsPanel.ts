@@ -24,6 +24,8 @@ export const REPOSITORY_PULL_REQUESTS_PANEL_COPY = {
   unavailableHeading: 'Provider repository unavailable',
   repositoryUnavailableHeading: 'Repository unavailable',
   repositoryUnavailable: 'This repository is unavailable. Reopen it to see its pull requests.',
+  remoteSessionUnavailableHeading: 'Remote session unavailable',
+  remoteSessionUnavailable: 'Reconnect to the remote session to see this repository’s pull requests.',
   noRepository: 'Open a repository to see its pull requests.',
   revalidating: 'Checking provider repository availability...',
   errorHeading: 'Pull requests could not be loaded',

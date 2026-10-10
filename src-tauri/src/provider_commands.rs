@@ -11,9 +11,9 @@ use providers::contract::auth::ApiCredentialStore;
 use providers::contract::dto as domain;
 use providers::oauth::secret::OAuthCredentialStore;
 use providers::transport::HttpTransport;
-use shared_errors::Error;
-use shared_types::CiInsights;
+use shared_errors::{Error, InsightUnavailability};
 use shared_types::provider::*;
+use shared_types::{CiInsights, CiInsightsUnavailableReason};
 use shared_types::{MappedProviderRepository, ResolveRemoteBranchReviewRequest};
 use tauri::{AppHandle, Emitter, State};
 
@@ -386,9 +386,28 @@ pub async fn get_ci_insights(
     repository: ProviderRepository,
     number: u64,
 ) -> Result<CiInsights, IpcError> {
-    gitvane_core::ci_insights::collect(&**state, cache.inner().as_ref(), repository, number)
-        .await
-        .map_err(IpcError::from)
+    ci_insights_result(
+        gitvane_core::ci_insights::collect(&**state, cache.inner().as_ref(), repository, number)
+            .await,
+    )
+}
+
+pub fn ci_insights_result(result: Result<CiInsights, Error>) -> Result<CiInsights, IpcError> {
+    match result {
+        Ok(report) => Ok(report),
+        Err(error) => {
+            let reason = match InsightUnavailability::from_error(&error) {
+                Some(InsightUnavailability::Repository) => {
+                    CiInsightsUnavailableReason::RepositoryUnavailable
+                }
+                Some(InsightUnavailability::RemoteSession) => {
+                    CiInsightsUnavailableReason::RemoteSession
+                }
+                None => return Err(error.into()),
+            };
+            Ok(CiInsights::Unavailable { reason })
+        }
+    }
 }
 
 #[tauri::command]

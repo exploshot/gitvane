@@ -13,7 +13,7 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { resolveRepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REMOTE_SESSION_ERROR_CODES, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 import type { ProviderRepository, StaleRemoteUrl } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
@@ -84,9 +84,13 @@ async function load(repoPath: string | null): Promise<void> {
   if (identity === null || (repository.refreshState === 'error'
     && repository.refreshError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code))) {
     invalidateProviderMapping(repoPath, false)
+    const error = repository.refreshError ?? repository.error
+    const remoteSession = error !== null && REMOTE_SESSION_ERROR_CODES.has(error.code)
     showState(repoPath, repository.repoPath === repoPath && repository.loadState === 'loading'
       ? { kind: 'loading' }
-      : { kind: 'unavailable', scope: 'repository', message: COPY.repositoryUnavailable })
+      : remoteSession
+        ? { kind: 'unavailable', scope: 'remoteSession', message: COPY.remoteSessionUnavailable }
+        : { kind: 'unavailable', scope: 'repository', message: COPY.repositoryUnavailable })
     return
   }
   const signature = remoteSignature()
@@ -148,7 +152,7 @@ onUnmounted(() => { generation += 1; clearExpiryTimer() })
     </div>
     <GcEmptyState v-else-if="state.kind === 'notLinked'" icon="pullRequests" :line="COPY.notLinkedHeading" :detail="COPY.notLinkedReason[state.reason]" />
     <GcEmptyState v-else-if="state.kind === 'ambiguousRepositories'" icon="pullRequests" :line="COPY.ambiguousHeading" :detail="`${COPY.ambiguousRepositoriesDetail}${state.candidates.map(candidate => candidate.fullPath).join(COPY.ambiguousListSeparator)}`" />
-    <GcEmptyState v-else-if="state.kind === 'unavailable'" icon="pullRequests" :line="state.scope === 'repository' ? COPY.repositoryUnavailableHeading : COPY.unavailableHeading" :detail="state.message" />
+    <GcEmptyState v-else-if="state.kind === 'unavailable'" icon="pullRequests" :line="state.scope === 'repository' ? COPY.repositoryUnavailableHeading : state.scope === 'remoteSession' ? COPY.remoteSessionUnavailableHeading : COPY.unavailableHeading" :detail="state.message" />
     <GcEmptyState v-else-if="state.kind === 'error'" icon="pullRequests" :line="COPY.errorHeading" :detail="state.message" />
   </div>
 </template>

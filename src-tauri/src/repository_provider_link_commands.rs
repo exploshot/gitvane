@@ -213,11 +213,8 @@ pub fn repository_link_discovery_error(
 
 fn is_unavailable_repository_error(error: &IpcError) -> bool {
     matches!(
-        error.code,
-        IpcErrorCode::RepositoryNotFound
-            | IpcErrorCode::RepositoryNotInSession
-            | IpcErrorCode::RepositoryPathUnavailable
-            | IpcErrorCode::RepositoryEndpointUnsupported
+        crate::repository_insights_commands::insight_unavailability(error),
+        Some(shared_errors::InsightUnavailability::Repository)
     )
 }
 

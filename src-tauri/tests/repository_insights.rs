@@ -1,5 +1,6 @@
 use ngg::error::{IpcError, IpcErrorCode};
 use ngg::repository_insights_commands::{admission_failure, validate_coupling_read};
+use shared_types::{CiInsights, CiInsightsUnavailableReason};
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::ReadResult;
 
@@ -10,6 +11,21 @@ fn pr_insights_scope_refusal_is_an_authorization_error() {
         admission_failure(refusal).expect_err("scope refusal must fail").code,
         IpcErrorCode::RepositoryNotInSession
     );
+}
+
+#[test]
+fn pr_insights_session_loss_is_typed_unavailable() {
+    for error in
+        [shared_errors::Error::RemotePeerClosed, shared_errors::Error::RemoteSessionUnavailable]
+    {
+        let state = admission_failure(IpcError::from(error)).expect("PR insight state");
+        assert_eq!(
+            state,
+            shared_types::RepositoryPrInsightsState::Unavailable {
+                reason: shared_types::PrInsightsUnavailableReason::RemoteSession,
+            }
+        );
+    }
 }
 
 #[test]
@@ -37,14 +53,14 @@ fn repository_insight_reads_report_missing_paths_without_hiding_denials() {
     assert!(matches!(
         activity,
         shared_types::repository_insights::RepositoryActivity::Unavailable {
-            reason: shared_types::repository_insights::ActivityUnavailableReason::Repository,
+            reason: shared_types::repository_insights::ActivityUnavailableReason::RemoteSession,
         }
     ));
 
     let closed = IpcError::from(shared_errors::Error::RemotePeerClosed);
     let hotspots = ngg::repository_insights_commands::unavailable_hotspots_read(Err(closed))
         .expect("closed remote hotspots");
-    assert!(matches!(hotspots, FileHotspots::Unavailable { .. }));
+    assert!(matches!(hotspots, FileHotspots::Unavailable { reason } if reason == "remoteSession"));
 
     let denied = IpcError::from(shared_errors::Error::RepositoryNotInSession { path: None });
     assert_eq!(
@@ -120,7 +136,7 @@ fn closed_remote_coupling_read_is_typed_unavailable() {
     assert!(matches!(
         report,
         shared_types::repository_insights::CouplingReport::Unavailable {
-            reason: shared_types::repository_insights::CouplingUnavailableReason::Repository,
+            reason: shared_types::repository_insights::CouplingUnavailableReason::RemoteSession,
         }
     ));
 }
@@ -192,4 +208,38 @@ fn malformed_coupling_read_remains_an_ipc_error() {
     let error = validate_coupling_read(malformed, &selected).expect_err("malformed read must fail");
 
     assert_eq!(error.code, IpcErrorCode::Validation);
+}
+
+#[test]
+fn ci_session_loss_returns_typed_unavailable() {
+    for error in
+        [shared_errors::Error::RemotePeerClosed, shared_errors::Error::RemoteSessionUnavailable]
+    {
+        let report = ngg::provider_commands::ci_insights_result(Err(error)).expect("CI report");
+        assert_eq!(
+            report,
+            CiInsights::Unavailable { reason: CiInsightsUnavailableReason::RemoteSession }
+        );
+    }
+}
+
+#[test]
+fn ci_refusals_and_protocol_errors_remain_failures() {
+    let cases = [
+        (
+            shared_errors::Error::RepositoryNotInSession { path: None },
+            IpcErrorCode::RepositoryNotInSession,
+        ),
+        (
+            shared_errors::Error::RemoteTransport { reason: "result mismatch" },
+            IpcErrorCode::Transport,
+        ),
+    ];
+    assert_eq!(cases.len(), 2);
+    for (error, code) in cases {
+        assert_eq!(
+            ngg::provider_commands::ci_insights_result(Err(error)).expect_err("CI error").code,
+            code
+        );
+    }
 }

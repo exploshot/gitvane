@@ -36,6 +36,7 @@ export const INSIGHTS_COPY = {
   more: 'Load more commits',
   empty: 'No commits in this date range.',
   unavailable: 'Repository insights are unavailable for this repository.',
+  remoteSessionUnavailable: 'The remote session is unavailable. Reconnect to load repository insights.',
   failed: 'Could not read repository insights.',
   snapshotMismatch: 'The repository history changed during the read.',
   loading: 'Reading repository insights',

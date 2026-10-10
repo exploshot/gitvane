@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { REPOSITORY_GONE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REMOTE_SESSION_ERROR_CODES, REPOSITORY_GONE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import {
   INSIGHTS_COPY as copy, INSIGHTS_DAY_MS, INSIGHTS_DEFAULT_DAYS, INSIGHTS_HEAT_CLASSES,
   INSIGHTS_HISTORY_DAYS, INSIGHTS_HOURS, INSIGHTS_POLL_MS, INSIGHTS_SELECTION_LIMIT,
@@ -60,10 +60,10 @@ function heat(count: number, peak: number): string {
   const level = count === 0 ? 0 : Math.max(1, Math.ceil(count / peak * last))
   return INSIGHTS_HEAT_CLASSES[level] ?? INSIGHTS_HEAT_CLASSES[0]
 }
-function unavailable(): void {
+function unavailable(reason: 'repository' | 'remoteSession' = 'repository'): void {
   clearTimer()
   failure.value = null
-  activity.value = { state: 'unavailable', reason: 'repository' }
+  activity.value = { state: 'unavailable', reason }
   loading.value = false
   snapshot.value = null
   indexComplete.value = true
@@ -84,6 +84,7 @@ function failed(error: InsightFailure): void {
 }
 function handleError(error: IpcError): void {
   if (REPOSITORY_GONE_ERROR_CODES.has(error.code)) unavailable()
+  else if (REMOTE_SESSION_ERROR_CODES.has(error.code)) unavailable('remoteSession')
   else failed(error)
 }
 function clearTimer(): void {
@@ -233,7 +234,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
       </div>
     </div>
     <p v-if="failure !== null" data-ui="insights.failure" role="alert">{{ failure.code }}: {{ failure.message }}</p>
-    <p v-else-if="activity?.state === 'unavailable'" data-ui="insights.unavailable" role="status">{{ copy.unavailable }}</p>
+    <p v-else-if="activity?.state === 'unavailable'" data-ui="insights.unavailable" role="status">{{ activity.reason === 'remoteSession' ? copy.remoteSessionUnavailable : copy.unavailable }}</p>
     <template v-else-if="available !== null">
       <section :aria-label="copy.calendar" class="rounded-gc-8 border border-bd bg-panel p-gc-14">
         <h3 class="mb-gc-10 font-semibold">{{ copy.calendar }}</h3>

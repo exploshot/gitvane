@@ -84,6 +84,10 @@ impl BackendDriver for DelayedTaskListener {
         Box::pin(async { Ok(GuestExit::Lost) })
     }
 
+    fn probe_liveness(&self) -> Result<bool> {
+        Ok(true)
+    }
+
     fn connect_vsock(&self, _port: u32) -> Result<Box<dyn VmStream>> {
         let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
         if attempt < 2 {
@@ -5311,7 +5315,7 @@ async fn saturated_egress_refuses_excess_request_and_delivers_output_and_exit() 
     let responses = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             let responses = replies.lock().expect("replies").clone();
-            if responses.len() >= EGRESS_CONCURRENCY_LIMIT + 1 {
+            if responses.len() > EGRESS_CONCURRENCY_LIMIT {
                 break responses;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -6436,6 +6440,10 @@ impl BackendDriver for DelayedNativeDriver {
 
     fn wait(&self) -> GuestExitFuture<'_> {
         Box::pin(self.native.wait())
+    }
+
+    fn probe_liveness(&self) -> Result<bool> {
+        self.native.probe_liveness()
     }
 
     fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {

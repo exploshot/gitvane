@@ -309,7 +309,7 @@ pub struct GuestIoTimes {
 }
 
 fn filesystem_clock(marker: &Path) -> MeasurementResult<std::time::SystemTime> {
-    File::create(marker)
+    std::fs::File::create(marker)
         .and_then(|file| file.metadata())
         .and_then(|metadata| metadata.modified())
         .map_err(|_| MeasurementError::Invalid(HOST_IO_INVALID))

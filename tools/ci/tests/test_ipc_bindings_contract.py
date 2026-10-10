@@ -12,7 +12,9 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
 FLOW_COMMANDS = (
-    "listFlows", "getFlow", "createFlow", "duplicateFlow", "archiveFlow",
+    "listFlows", "listFlowExecutions", "getFlowExecution", "getFlowExecutionForRun",
+    "startFlowExecution", "approveFlowExecution", "rejectFlowExecution",
+    "stopFlowExecution", "getFlow", "createFlow", "duplicateFlow", "archiveFlow",
     "restoreFlow", "saveFlowDraft", "saveFlowVersion", "importFlowYaml",
     "exportFlowYaml", "validateFlow", "parseFlowYaml", "renderFlowYaml",
     "simulateFlow",
@@ -25,11 +27,15 @@ NEW_COMMANDS = (
     "getMessageInsights",
     "getHistorySize",
     "getAgentRunStats",
+    "mapLinkedProviderRepository",
+    "reconcileReviewDraftSubmission",
+    "getRebaseAvailability",
     "getRepositoryCoupling",
     "getFileHotspots",
     "getGraphDateMap",
     "getGraphDateSelection",
     "getGraphHeatRange",
+    "searchHistory",
     "inspectContextTarget",
     "getFileHistory",
     "getFileBlame",
@@ -127,7 +133,8 @@ tauri_specta::collect_commands![
         contract = json.loads(
             (ROOT / "tools/ci/contracts/ipc-bindings-v1.json").read_text()
         )
-        self.assertEqual(contract["commandCount"], len(registered))
+        self.assertGreaterEqual(len(contract["commands"]), 300)
+        self.assertEqual(contract["commandCount"], len(contract["commands"]))
         self.assertEqual(contract["commands"], registered)
         self.assertIn("list_provider_issues", contract["commands"])
         signatures = (
@@ -148,7 +155,18 @@ tauri_specta::collect_commands![
             for parts in [command.split("_")]
         ]
         self.assertGreaterEqual(len(registered), 300)
+        self.assertGreaterEqual(len(names), 300)
         self.assertEqual(len(names), len(registered))
+        self.assertEqual(len(expected), len(registered))
+        self.assertEqual(names[:len(FLOW_COMMANDS)], list(FLOW_COMMANDS))
+        self.assertEqual(
+            expected.index("readPreviewConfigurationSource"),
+            expected.index("savePreviewProposal") + 1,
+        )
+        self.assertEqual(
+            expected.index("approvePreviewConfiguration"),
+            expected.index("revokePreviewAuthorization") + 1,
+        )
         required = set(
             NEW_COMMANDS
             + EXISTING_POOL_HISTORY_COMMANDS

@@ -6,9 +6,10 @@ use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
-use shared_errors::{Error, RemoteProtocolRefusal};
+use shared_errors::{Error, ErrorClass, RemoteProtocolRefusal};
 use shared_types::agent_runtime::AgentRun;
 use shared_types::parse_repository_endpoint;
+use shared_types::preview::{PreviewMappingOutcome, PreviewMappingUnavailable};
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RpcResponse,
@@ -99,6 +100,10 @@ const GUI_PROCESS: &str = "the GitVane GUI process";
 const JOB_STATE: &str = "live job registry";
 const JOB_OWNER: &str =
     "the GitVane GUI or a reachable gitvane-daemon; select its runtime with --daemon";
+const PREVIEW_MAPPING_COMMAND: &str = "preview.mapping";
+const REMOTE_GRANT_UNAVAILABLE_CODE: &str = "repository_not_in_session";
+const REMOTE_REPOSITORY_UNAVAILABLE_CODE: &str = "repository_path_unavailable";
+const REMOTE_REPOSITORY_NOT_FOUND_CODE: &str = "repository_not_found";
 
 pub(crate) type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
@@ -168,6 +173,39 @@ impl PathDisplay {
 }
 
 impl Target {
+    pub async fn preview_mapping(&self) -> Result<PreviewMappingOutcome, Failure> {
+        match self {
+            Self::Local(local) => {
+                let data_dir = match data_dir::app_data_dir() {
+                    Ok(data_dir) => data_dir,
+                    Err(_) => {
+                        return Ok(PreviewMappingOutcome::Unavailable(
+                            PreviewMappingUnavailable::Storage,
+                        ));
+                    }
+                };
+                let store = match store::open_peer_sql_store(&data_dir) {
+                    Ok(store) => store,
+                    Err(_) => {
+                        return Ok(PreviewMappingOutcome::Unavailable(
+                            PreviewMappingUnavailable::Storage,
+                        ));
+                    }
+                };
+                Ok(workspace_runtime::preview_mapping::read_repository(&store, local.path()))
+            }
+            Self::Remote(remote) => match remote.request(RepositoryOperation::PreviewMapping).await
+            {
+                Ok(RepositoryResult::PreviewMapping(outcome)) => Ok(outcome),
+                Ok(_) => Err(result_mismatch(PREVIEW_MAPPING_COMMAND)),
+                Err(error) => match preview_mapping_unavailable(&error) {
+                    Some(reason) => Ok(PreviewMappingOutcome::Unavailable(reason)),
+                    None => Err(error),
+                },
+            },
+        }
+    }
+
     pub async fn open(global: &GlobalArgs) -> Result<Self, Failure> {
         Self::open_leased(global, None).await
     }
@@ -555,6 +593,20 @@ impl Target {
             Self::Remote(remote) => remote.client.shutdown().await,
         }
     }
+}
+
+pub fn preview_mapping_unavailable(error: &Failure) -> Option<PreviewMappingUnavailable> {
+    if error.code() == REMOTE_GRANT_UNAVAILABLE_CODE {
+        return Some(PreviewMappingUnavailable::RemoteAuthorization);
+    }
+    if matches!(error.class(), ErrorClass::Transport | ErrorClass::Unavailable) {
+        return Some(PreviewMappingUnavailable::RemoteSession);
+    }
+    if matches!(error.code(), REMOTE_REPOSITORY_UNAVAILABLE_CODE | REMOTE_REPOSITORY_NOT_FOUND_CODE)
+    {
+        return Some(PreviewMappingUnavailable::Repository);
+    }
+    None
 }
 
 async fn local_agent_lease_host() -> Result<HostClient, Failure> {

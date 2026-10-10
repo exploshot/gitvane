@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { startAgentRun, getAgentAuthorArtifact, getAgentRunDetail, getAgentRunStats, readAgentArtifactChunk } from '@/api/agentRuns'
+import { getFlowExecutionForRun } from '@/api/flows'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -15,6 +16,7 @@ import GcFlowsView from '@/components/organisms/GcFlowsView.vue'
 import GcAgentMap from '@/components/organisms/GcAgentMap.vue'
 import GcAgentWorkerConsole from '@/components/organisms/GcAgentWorkerConsole.vue'
 import type { AgentMapFlowExecution } from '@/composables/useAgentMap'
+import type { NodeCanvasState } from '@/types/nodeCanvas'
 import {
   AGENT_AUTHOR_INSTRUCTIONS_MAX_BYTES, AGENT_AUTHOR_RUN_ID_PATTERN,
   AGENT_AUTHOR_TASK_PREFIX, AGENT_DATE_KEY_LENGTH, AGENT_DETAIL_TABS, AGENT_RAIL_GROUPS, AGENT_RUN_COPY,
@@ -26,6 +28,7 @@ import {
   AGENT_WORKSPACE_COPY, AGENT_WORKSPACE_SURFACES,
   AGENT_WORKBENCH_COPY, agentRunGroup, AGENT_METRICS_DAY_LIMIT,
   AGENT_STATS_USD_MICROS, AGENT_STATS_USD_FRACTION_DIGITS, AGENT_STATS_PERCENT,
+  AGENT_MAP_LAYOUT, AGENT_MAP_LINK_LIMIT,
 } from '@/constants/agentRuns'
 import type { AgentWorkspaceSurface } from '@/constants/agentRuns'
 import { LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
@@ -40,7 +43,7 @@ import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { commands } from '@/api/ipcCommands'
-import type { AgentRun, AgentRunDetail, AgentRunId, BusPrincipalId, RepositoryAgentRunStatsOutcome } from '@/types/generated/bindings'
+import type { AgentRun, AgentRunDetail, AgentRunId, BusPrincipalId, FlowExecution, RepositoryAgentRunStatsOutcome } from '@/types/generated/bindings'
 import type { AgentRunAction } from '@/stores/agentRuns'
 
 const repository = useRepositoryStore()
@@ -74,12 +77,32 @@ const selectedRunId = ref<AgentRunId | null>(shell.agentRunTarget)
 shell.agentRunTarget = null
 const surface = ref<AgentWorkspaceSurface>('workbench')
 const showFlowRun = ref(false)
+const selectedFlowExecutionId = ref<string | null>(null)
+const flowLinks = ref<Record<string, FlowExecution>>({})
+const flowMapUnavailable = ref(false)
+let flowMapGeneration = 0
 const detailTab = ref<'overview' | 'timeline' | 'events' | 'messages' | 'tools'>('overview')
 const runQuery = ref('')
 const taskModalOpen = ref(false)
 const ownershipOpen = ref(false)
 const worktreeOpenError = ref<string | null>(null)
-const mapFlows: AgentMapFlowExecution[] = []
+const mapFlows = computed<AgentMapFlowExecution[]>(() => {
+  const executions = new Map<string, FlowExecution>()
+  for (const execution of Object.values(flowLinks.value)) executions.set(execution.id, execution)
+  return [...executions.values()].map(execution => {
+    const state: NodeCanvasState = execution.state === 'running' ? 'running'
+      : execution.state.startsWith('waiting_') ? 'waiting'
+        : execution.state === 'completed' ? 'done'
+          : execution.state === 'unavailable' || execution.state === 'rejected' ? 'failed' : 'attention'
+    return {
+      id: execution.id,
+      label: visibleRepositoryText(execution.definition.name),
+      state,
+      runIds: execution.nodes.flatMap(node => node.agentRunIds),
+      targetBranch: visibleRepositoryText(execution.package.targetBranch),
+    }
+  })
+})
 const history = ref<{ phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }>({ phase: 'loading', detail: null })
 const historyPanel = ref<InstanceType<typeof GcAgentHistoryPanel> | null>(null)
 const runStats = ref<RepositoryAgentRunStatsOutcome | null>(null)
@@ -127,6 +150,24 @@ const latestUpdateText = computed(() => {
   if (step !== null) return `${step.kind} · ${step.state}`
   return partialHistory.value ? AGENT_WORKBENCH_COPY.noUpdateLoaded : AGENT_WORKBENCH_COPY.noUpdate
 })
+watch(() => [surface.value, repository.repoPath, runList.value.map(run => run.runId).join('|')], async () => {
+  const generation = ++flowMapGeneration
+  flowLinks.value = {}
+  flowMapUnavailable.value = false
+  if (surface.value !== 'map' || repository.repoPath === null || agentRuns.phase !== 'ready') return
+  if (runList.value.length > AGENT_MAP_LINK_LIMIT) {
+    flowMapUnavailable.value = true
+    return
+  }
+  try {
+    const linked = await Promise.all(runList.value.map(async run => ({ runId: run.runId, execution: await getFlowExecutionForRun(run.runId) })))
+    if (generation !== flowMapGeneration) return
+    flowLinks.value = Object.fromEntries(linked.filter(item => item.execution !== null)
+      .map(item => [item.runId, item.execution as FlowExecution]))
+  } catch {
+    if (generation === flowMapGeneration) flowMapUnavailable.value = true
+  }
+}, { immediate: true })
 const metricIsolation = computed(() => {
   const counts = new Map<string, number>()
   for (const run of runList.value) {
@@ -345,6 +386,13 @@ async function openSelectedWorktree(): Promise<void> {
 
 function viewFlowExecution(): void {
   showFlowRun.value = true
+  selectedFlowExecutionId.value = null
+  surface.value = 'flows'
+}
+
+function openMapFlowExecution(id: string): void {
+  selectedFlowExecutionId.value = id
+  showFlowRun.value = false
   surface.value = 'flows'
 }
 
@@ -511,7 +559,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             class="agents-counts"
             data-ui="agent-workspace.counts"
           >
-            {{ agentRuns.phase === 'ready' ? `${runningCount} ${AGENT_WORKBENCH_COPY.runningCount} · ${queuedCount} ${AGENT_WORKBENCH_COPY.queuedCount}` : AGENT_RUN_COPY.unavailable }}
+            {{ agentRuns.phase === 'ready' ? `${runningCount} ${AGENT_WORKBENCH_COPY.runningCount} · ${queuedCount} ${AGENT_WORKBENCH_COPY.queuedCount}` : agentRuns.phase === 'authorization' ? AGENT_RUN_COPY.authorization : AGENT_RUN_COPY.unavailable }}
           </span>
           <GcButton
             v-if="selectedRunId !== null"
@@ -585,6 +633,13 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 icon="warning"
                 :line="AGENT_RUN_COPY.unavailable"
                 :detail="AGENT_RUN_COPY.unavailableDetail"
+              />
+              <GcEmptyState
+                v-else-if="agentRuns.phase === 'authorization'"
+                data-ui="agent-runs.authorization"
+                icon="warning"
+                :line="AGENT_RUN_COPY.authorization"
+                :detail="agentRuns.error ?? AGENT_RUN_COPY.authorization"
               />
               <div
                 v-else-if="agentRuns.phase === 'loading'"
@@ -1017,6 +1072,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
         <GcAgentMap
           v-if="surface === 'map'"
           :phase="agentRuns.phase"
+          :flow-unavailable="flowMapUnavailable"
           :runs="runList"
           :owners="agentRuns.owners"
           :flows="mapFlows"
@@ -1032,7 +1088,8 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
           @open-workbench="openSelectedInWorkbench"
           @load-more="loadMoreHistory"
           @new-task="taskModalOpen = true"
-          @start-flow="surface = 'flows'; flowDesignerOpen = true"
+          @start-flow="surface = 'flows'"
+          @open-flow-execution="openMapFlowExecution"
         />
         <div
           v-if="surface === 'metrics'"
@@ -1288,7 +1345,10 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
           :run-selection-unavailable="selectedRunUnavailable" :show-run="showFlowRun"
           :bus-principal-id="busPrincipalId" :workspace-receipts="agentBus.rows"
           :workspace-receipts-phase="agentBus.phase"
-          @select-run="selectFlowRun" @open-workbench="openSelectedInWorkbench" />
+          :execution-id="selectedFlowExecutionId"
+          :repository-path="repository.repoPath" :target-branch="repository.localBranches.find(branch => branch.isHead)?.name ?? null"
+          @select-run="selectFlowRun" @open-workbench="openSelectedInWorkbench"
+          @open-run="selectedRunId = $event; surface = 'workbench'" />
       </div>
       <p
         v-if="authorMessage"
@@ -1419,11 +1479,17 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
 .agents-timeline li { display: flex; align-items: center; gap: var(--gc-size-12); padding: var(--gc-size-8); }
 .agents-timeline-dot { width: var(--gc-size-8); height: var(--gc-size-8); border-radius: 50%; background: var(--gc-ac); margin-left: calc(-1 * var(--gc-size-13)); }
 .agents-timeline li span:last-child { color: var(--gc-tx3); }
-.agents-flows { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+.agents-console { flex: 0 0 var(--gc-size-210); min-height: 0; border-top: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-diff-surface); display: flex; flex-direction: column; }
+.agents-console-tabs { padding: 0 var(--gc-size-8); }
+.agents-console-tabs span { margin-left: auto; color: var(--gc-tx3); }
+.agents-console-filter { display: flex; align-items: center; gap: var(--gc-size-12); padding: var(--gc-size-8) var(--gc-size-12); }
+.agents-console-filter input { max-width: var(--gc-size-260); }
+.agents-console-filter small { color: var(--gc-tx3); }
+.agents-console pre { overflow: auto; flex: 1; min-height: 0; padding: var(--gc-size-8) var(--gc-size-12); color: var(--gc-tx2); font-size: calc(var(--gc-size-11) + var(--gc-ui-font-offset)); white-space: pre-wrap; }
+.agents-map, .agents-flows { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
 .agents-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-14) var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .agents-panel-head h3 { font-size: calc(var(--gc-size-15) + var(--gc-ui-font-offset)); font-weight: 650; }
 .agents-panel-head p { color: var(--gc-tx3); }
-.agents-flows-body { display: flex; flex: 1; min-height: 0; }
 .agents-map-tools { display: flex; align-items: center; gap: var(--gc-size-8); }
 .agents-map-tools button { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); padding: var(--gc-size-4) var(--gc-size-8); }
 .agents-map-layout, .agents-flows-body { display: flex; flex: 1; min-height: 0; }

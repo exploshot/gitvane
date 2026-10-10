@@ -6,6 +6,10 @@ use shared_types::flow::{
     FlowSimulation, FlowSimulationEvent,
 };
 
+use crate::flow_execution::{
+    OUTCOME_ACCEPTED, OUTCOME_CHANGES_NEEDED, OUTCOME_COMPLETED, OUTCOME_FAILED, OUTCOME_PASSED,
+};
+
 pub const FLOW_SCHEMA_VERSION: u32 = 1;
 pub const MAX_FLOW_NODES: usize = 60;
 pub const MAX_FLOW_EDGES: usize = 180;
@@ -32,11 +36,11 @@ fn rejected(reason: FlowRejection) -> Error {
 pub fn outcomes(kind: FlowNodeType) -> &'static [&'static str] {
     match kind {
         FlowNodeType::PackageReceived => &["received"],
-        FlowNodeType::AgentsPlan | FlowNodeType::DeliveryHarvest => &["completed"],
-        FlowNodeType::AgentsRun => &["completed", "failed"],
-        FlowNodeType::AgentsReview => &["accepted", "changes_needed"],
+        FlowNodeType::AgentsPlan | FlowNodeType::DeliveryHarvest => &[OUTCOME_COMPLETED],
+        FlowNodeType::AgentsRun => &[OUTCOME_COMPLETED, OUTCOME_FAILED],
+        FlowNodeType::AgentsReview => &[OUTCOME_ACCEPTED, OUTCOME_CHANGES_NEEDED],
         FlowNodeType::ControlRetry => &["retry", "exhausted"],
-        FlowNodeType::DeliveryIntegrate => &["passed", "failed"],
+        FlowNodeType::DeliveryIntegrate => &[OUTCOME_PASSED, OUTCOME_FAILED],
         FlowNodeType::ControlAttention | FlowNodeType::DeliveryCleanup => &[],
     }
 }
@@ -346,16 +350,16 @@ pub fn built_in_definition() -> FlowDefinition {
     .collect();
     let edges = [
         ("package", "received", "plan"),
-        ("plan", "completed", "implement"),
-        ("implement", "completed", "review"),
-        ("implement", "failed", "repair"),
-        ("review", "accepted", "harvest"),
-        ("review", "changes_needed", "repair"),
+        ("plan", OUTCOME_COMPLETED, "implement"),
+        ("implement", OUTCOME_COMPLETED, "review"),
+        ("implement", OUTCOME_FAILED, "repair"),
+        ("review", OUTCOME_ACCEPTED, "harvest"),
+        ("review", OUTCOME_CHANGES_NEEDED, "repair"),
         ("repair", "retry", "implement"),
         ("repair", "exhausted", "attention"),
-        ("harvest", "completed", "integrate"),
-        ("integrate", "passed", "cleanup"),
-        ("integrate", "failed", "repair"),
+        ("harvest", OUTCOME_COMPLETED, "integrate"),
+        ("integrate", OUTCOME_PASSED, "cleanup"),
+        ("integrate", OUTCOME_FAILED, "repair"),
     ]
     .into_iter()
     .map(|(from, outcome, to)| FlowEdge {

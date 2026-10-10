@@ -392,10 +392,7 @@ async fn wrong_token_and_origin_never_open_a_session() -> TestResult {
     )
     .await;
     let Err(error) = result else { panic!("wrong token must not open a session") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "HTTP authentication or upgrade failed");
+    assert!(matches!(error, Error::Authentication { .. }));
     let observed = timeout(WAIT, task).await??;
     let Err(error) = observed else { panic!("server task must observe the same refusal") };
     let Error::RemoteTransport { reason } = error else {

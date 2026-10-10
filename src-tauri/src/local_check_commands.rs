@@ -96,7 +96,7 @@ impl Drop for CancelOnDrop {
     }
 }
 
-fn local_check_backend<R: Runtime>(app: &AppHandle<R>) -> Option<BackendGuest> {
+pub(crate) fn local_check_backend<R: Runtime>(app: &AppHandle<R>) -> Option<BackendGuest> {
     let located = app
         .path()
         .resource_dir()
@@ -226,13 +226,13 @@ pub async fn run_admitted_local_checks(
                             }
                             match repository_scope().validate_repository_admission(&admission) {
                                 Ok(()) => Ok(()),
-                                Err(error)
-                                    if shared_errors::is_repository_unavailable_code(
-                                        error.code(),
-                                    ) =>
-                                {
-                                    Err(Error::RepositoryPathUnavailable { path: path.clone() })
-                                }
+                                Err(
+                                    Error::RepositoryPathUnavailable { .. }
+                                    | Error::RepositoryNotFound { .. }
+                                    | Error::RepositoryNotInSession { .. }
+                                    | Error::Repo { .. }
+                                    | Error::Validation { .. },
+                                ) => Err(Error::RepositoryPathUnavailable { path: path.clone() }),
                                 Err(error) => Err(error),
                             }
                         },
@@ -241,9 +241,13 @@ pub async fn run_admitted_local_checks(
                 });
                 match repository_scope().validate_repository_admission(&admission) {
                     Ok(()) => result,
-                    Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
-                        Err(Error::RepositoryPathUnavailable { path })
-                    }
+                    Err(
+                        Error::RepositoryPathUnavailable { .. }
+                        | Error::RepositoryNotFound { .. }
+                        | Error::RepositoryNotInSession { .. }
+                        | Error::Repo { .. }
+                        | Error::Validation { .. },
+                    ) => Err(Error::RepositoryPathUnavailable { path }),
                     Err(error) => Err(error),
                 }
             })

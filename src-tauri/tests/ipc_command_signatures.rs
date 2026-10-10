@@ -7,6 +7,15 @@ const EXPECTED_SET_PREVIEW_VIEWPORT_SIGNATURE_COUNT: usize = 1;
 const SET_PREVIEW_VIEWPORT_SIGNATURE: &str = "async setPreviewViewport(sessionId: string, bounds: PreviewBounds | null, owner: number) : Promise<Result<null, IpcError>> {";
 const REPOSITORY_PR_INSIGHTS_SIGNATURE: &str = "async getRepositoryPrInsights(repoPath: string) : Promise<Result<RepositoryPrInsightsState, IpcError>> {";
 const CI_INSIGHTS_SIGNATURE: &str = "async getCiInsights(repository: ProviderRepository, number: number) : Promise<Result<CiInsights, IpcError>> {";
+const FLOW_EXECUTION_SIGNATURES: [&str; 7] = [
+    "async listFlowExecutions(flowId: string) : Promise<Result<FlowExecution[], IpcError>> {",
+    "async getFlowExecution(id: string) : Promise<Result<FlowExecution, IpcError>> {",
+    "async getFlowExecutionForRun(runId: string) : Promise<Result<FlowExecution | null, IpcError>> {",
+    "async startFlowExecution(flowId: string, version: number, package: FlowPackage) : Promise<Result<FlowExecution, IpcError>> {",
+    "async approveFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {",
+    "async rejectFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {",
+    "async stopFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {",
+];
 const CHANGELOG_SIGNATURE: &str = "async getChangelog(repoPath: string, fromRef: string, toRef: string) : Promise<Result<ChangelogReport, IpcError>> {";
 const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;
 const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {";
@@ -68,6 +77,21 @@ fn repository_pr_insights_command_has_a_scoped_typed_signature() {
         .filter(|line| line.starts_with("async getRepositoryPrInsights("))
         .collect();
     assert_eq!(insights, [REPOSITORY_PR_INSIGHTS_SIGNATURE]);
+}
+
+#[test]
+fn flow_execution_commands_have_pinned_signatures() {
+    let registered = ipc_registration::registered_source_commands();
+    assert!(registered.len() >= MINIMUM_COMMAND_POPULATION);
+    let signatures: Vec<&str> =
+        include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
+    assert_eq!(signatures.len(), registered.len());
+    let execution: Vec<&str> = signatures
+        .into_iter()
+        .filter(|line| FLOW_EXECUTION_SIGNATURES.iter().any(|signature| line == *signature))
+        .collect();
+    assert_eq!(execution.len(), FLOW_EXECUTION_SIGNATURES.len());
+    assert_eq!(execution, FLOW_EXECUTION_SIGNATURES);
 }
 
 #[test]

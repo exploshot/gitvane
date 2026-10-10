@@ -63,6 +63,7 @@ export const AGENT_MAP_LAYOUT = {
   rootX: 48, rootY: 64, flowX: 292, runX: 292, groupedRunX: 536,
   rowGap: 116, shortId: AGENT_RUN_SHORT_ID_LENGTH, runningOrder: 0, reviewOrder: 1, queuedOrder: 2,
 } as const
+export const AGENT_MAP_LINK_LIMIT = 100
 export const AGENT_MAP_COPY = {
   orchestrator: 'Internal orchestrator',
   orchestratorSubtitle: 'orchestrator · repository',
@@ -77,6 +78,7 @@ export const AGENT_MAP_COPY = {
   latestEvent: 'Latest event',
   latestLoadedEvent: 'Latest loaded event',
   worktree: 'Worktree',
+  target: 'Target',
   unavailableWorktree: 'Worktree unavailable',
   running: 'Running',
   awaitingReview: 'Awaiting review',
@@ -164,6 +166,8 @@ export const AGENT_WORKBENCH_COPY = {
 } as const
 
 export const AGENT_WORKSPACE_COPY = {
+  flowExecution: 'Flow execution',
+  target: 'Target',
   title: 'Agent workspace',
   workspaceReceipts: 'Repository message receipts',
   workspaceReceiptsScope: 'Message receipts for this repository',
@@ -218,6 +222,7 @@ export const AGENT_RUN_COPY = {
   title: 'Agents',
   unavailable: 'Repository unavailable',
   unavailableDetail: 'Open an available repository to inspect agent runs.',
+  authorization: 'Repository access has not been granted in this session.',
   loading: 'Loading agent runs…',
   failed: 'Agent runs could not be loaded.',
   retry: 'Retry',

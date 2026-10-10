@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use ngg::error::{IpcError, IpcErrorCode};
 use shared_errors::{
     AgentHistoryRejection, AgentRunError, AgentToolingRejection, BranchRemovalRejection, Error,
-    StashMutationRefusal, SubmoduleRemovalRefusal, SubmoduleUrlRefusal, SubtreeMutationRefusal,
-    SubtreeTrailerRejection,
+    PreviewSourceUnavailableReason, StashMutationRefusal, SubmoduleRemovalRefusal,
+    SubmoduleUrlRefusal, SubtreeMutationRefusal, SubtreeTrailerRejection,
 };
 
 const FILTERED_PATH_COUNT: usize = 1;
@@ -25,6 +25,15 @@ fn live_remote_errors_map_to_typed_ipc_families() {
         message: "remote session unavailable".to_owned(),
     });
     assert_eq!(call.code, IpcErrorCode::RemoteProtocol);
+}
+
+#[test]
+fn inaccessible_preview_source_keeps_the_repository_unavailable_ipc_code() {
+    let error = IpcError::from(Error::PreviewSourceUnavailable {
+        path: PathBuf::from("/preview/src/App.vue"),
+        reason: PreviewSourceUnavailableReason::PermissionDenied,
+    });
+    assert_eq!(error.code, IpcErrorCode::RepositoryPathUnavailable);
 }
 
 #[test]

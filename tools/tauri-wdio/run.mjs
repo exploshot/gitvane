@@ -2,6 +2,8 @@ import { mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
+import assert from 'node:assert/strict'
+import { PREVIEW_SESSION_ID, startGuestSession } from './guest-session.mjs'
 
 const fixtureRoot = await realpath(await mkdtemp(join(tmpdir(), 'gitvane-wdio-')))
 const fixture = join(fixtureRoot, 'repo')
@@ -27,6 +29,7 @@ const fixtureEnv = {
   XDG_DATA_HOME: join(fixtureRoot, 'data'),
   XDG_CACHE_HOME: join(fixtureRoot, 'cache'),
 }
+let guestSession
 
 function run(command, args, env = fixtureEnv) {
   return new Promise((resolveRun, reject) => {
@@ -53,6 +56,9 @@ async function printBackendLogs() {
 }
 
 try {
+  guestSession = await startGuestSession()
+  fixtureEnv.GITVANE_E2E_PREVIEW_SESSION_ID = PREVIEW_SESSION_ID
+  fixtureEnv.GITVANE_E2E_PREVIEW_ENDPOINT = guestSession.endpoint
   await run('git', ['init', '--bare', remote])
   await run('git', ['init', '-b', 'main', fixture])
   await run('git', ['-C', fixture, 'config', 'user.name', 'GitVane E2E'])
@@ -74,6 +80,8 @@ try {
     await printBackendLogs()
     throw error
   })
+  assert.ok(guestSession.requestCount() > 0, 'the preview guest was never loaded')
 } finally {
+  if (guestSession) await guestSession.close()
   await rm(fixtureRoot, { recursive: true, force: true })
 }

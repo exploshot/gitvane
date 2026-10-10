@@ -40,11 +40,14 @@ use tokio_tungstenite::client_async_with_config;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::http::StatusCode;
 
 use crate::connection::{
     self, AuthSecret, CLIENT_URL, Cancellation, HANDSHAKE_TIMEOUT, Heartbeat, HeartbeatTick,
     REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport,
 };
+
+const LOCAL_DAEMON_AUTH_HOST: &str = "GitVane daemon";
 
 const WIDEST_PROVISIONAL_REQUEST_ID: u64 = u64::MAX;
 const OUTCOME_UNKNOWN: &str =
@@ -145,7 +148,14 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         )
         .await
         .map_err(|_| transport("HTTP handshake timed out"))?
-        .map_err(|_| transport("HTTP authentication or upgrade failed"))?;
+        .map_err(|error| match error {
+            tokio_tungstenite::tungstenite::Error::Http(response)
+                if response.status() == StatusCode::UNAUTHORIZED =>
+            {
+                Error::Authentication { host: LOCAL_DAEMON_AUTH_HOST.to_owned(), username: None }
+            }
+            _ => transport("HTTP authentication or upgrade failed"),
+        })?;
         send(&mut socket, connection::message(encode_hello(&hello)?)?).await?;
         let welcome = decode_welcome(&connection::text(&mut socket).await?, &hello)?;
         if welcome.response_bytes > limits.response_bytes

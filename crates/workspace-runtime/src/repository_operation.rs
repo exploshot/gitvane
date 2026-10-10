@@ -8,6 +8,7 @@ use crate::reads::{ReadOperation, ReadResult};
 use crate::transport::{TransportOperation, TransportResult};
 use serde::{Deserialize, Serialize};
 use shared_types::agent_runtime::AgentRun;
+use shared_types::preview::PreviewMappingOutcome;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
 use shared_types::remote_protocol::{RemoteSessionId, RpcMethod, RpcOperation};
 use shared_types::remote_workers::{WorkerControlOperation, WorkerControlResult};
@@ -27,6 +28,7 @@ pub fn remote_job_id(session: &RemoteSessionId, request: &str) -> JobId {
 #[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
 pub enum RepositoryOperation {
     Read(ReadOperation),
+    PreviewMapping,
     JobProgress(JobId),
     JobCancel(JobCancelRequest),
     ReadInLane {
@@ -53,6 +55,7 @@ pub enum RepositoryOperation {
 #[serde(tag = "kind", content = "result", rename_all = "camelCase", deny_unknown_fields)]
 pub enum RepositoryResult {
     Read(ReadResult),
+    PreviewMapping(PreviewMappingOutcome),
     JobProgress(JobProgress),
     JobCancel(JobProgress),
     Mutation(MutationResult),
@@ -69,6 +72,7 @@ impl RpcOperation for RepositoryOperation {
     fn method(&self) -> RpcMethod {
         match self {
             Self::Read(operation) => operation.method(),
+            Self::PreviewMapping => RpcMethod::RepositoryRead,
             Self::JobProgress(_) => RpcMethod::RepositoryJobProgress,
             Self::JobCancel(_) => RpcMethod::RepositoryJobCancel,
             Self::ReadInLane { operation, .. } => operation.method(),
@@ -145,6 +149,7 @@ impl RepositoryResult {
     pub fn matches(&self, operation: &RepositoryOperation) -> bool {
         match (self, operation) {
             (Self::Read(result), RepositoryOperation::Read(operation)) => result.matches(operation),
+            (Self::PreviewMapping(_), RepositoryOperation::PreviewMapping) => true,
             (Self::JobProgress(result), RepositoryOperation::JobProgress(job)) => {
                 &result.job == job
             }

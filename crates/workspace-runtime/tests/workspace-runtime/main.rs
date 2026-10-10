@@ -98,6 +98,8 @@ mod path_probe;
 mod pr_flow_insights;
 #[path = "../preview.rs"]
 mod preview;
+#[path = "../preview_configuration.rs"]
+mod preview_configuration;
 #[path = "../pull_request_inbox_gate.rs"]
 mod pull_request_inbox_gate;
 #[path = "../read_lane_isolation.rs"]

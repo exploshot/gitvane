@@ -16,6 +16,7 @@ import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProv
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { issueWorkBranchName, parseBranchIssueReferences, parseIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences'
 import {
+  isRepositoryAuthorizationError,
   isUnavailableRemoteSessionError,
   isUnavailableRepositoryError,
   trackerFailureDetail,
@@ -134,7 +135,7 @@ async function loadTrackerDetail(): Promise<void> {
     const result = await commands.getIssueTrackerPreview(path, entry.issue.connectionId, entry.issue.issueId)
     if (request !== detailRequest || path !== props.repoPath || selectedRow.value?.key !== entry.key) return
     if (result.status === 'error') {
-      if (isUnavailableRepositoryError(result.error)) { unavailableRepository(); return }
+      if (classifyProviderRepositoryError(result.error) === 'unavailable') { unavailableRepository(result.error); return }
       trackerDetail.value = { kind: 'unavailable', reason: copy.connectionUnavailable }
       return
     }
@@ -147,7 +148,7 @@ async function loadTrackerDetail(): Promise<void> {
       : outcome.kind === 'signInRequired' ? copy.signInRequired : trackerFailureDetail(outcome.reason) }
   } catch (error) {
     if (request === detailRequest && path === props.repoPath && selectedRow.value?.key === entry.key) {
-      if (isUnavailableRepositoryError(error)) { unavailableRepository(); return }
+      if (classifyProviderRepositoryError(error) === 'unavailable') { unavailableRepository(error); return }
       trackerDetail.value = { kind: 'unavailable', reason: copy.connectionUnavailable }
     }
   }
@@ -217,7 +218,7 @@ function failure(path: string, automatic = false): void {
   } else toasts.show({ key: `repository-issues:${path}`, kind: 'error', message: copy.loadFailed, details: copy.providerUnavailable })
 }
 
-function unavailableRepository(): void {
+function unavailableRepository(error?: unknown): void {
   if (props.repoPath !== null) {
     background.abandonOwner(props.repoPath, ['issues'])
     toasts.remove(`repository-issues:${props.repoPath}`)
@@ -256,7 +257,9 @@ function unavailableRepository(): void {
   selectedKey.value = null
   detailState.value = { kind: 'idle' }
   menuKey.value = null
-  state.value = { kind: 'unavailable', scope: 'repository', message: copy.unavailable }
+  state.value = isRepositoryAuthorizationError(error)
+    ? { kind: 'authorization', message: copy.authorization }
+    : { kind: 'unavailable', scope: 'repository', message: copy.unavailable }
 }
 
 function trackerFailure(path: string, connectionId: string, reason?: TrackerIssueListFailure, automatic = false): void {
@@ -395,7 +398,7 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
     if (connections.status === 'error') { failed = true; trackerFailure(path, 'connections', undefined, automatic); return }
     if (bindings.status === 'error') {
       unavailable = isUnavailableRepositoryError(bindings.error)
-      if (unavailable) unavailableRepository()
+      if (unavailable) unavailableRepository(bindings.error)
       else { failed = true; trackerFailure(path, 'bindings', undefined, automatic) }
       return
     }
@@ -474,7 +477,7 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
     }
   } catch (error) {
     if (owner === generation && requestId === trackerRequest) {
-      if (isUnavailableRepositoryError(error)) { unavailable = true; unavailableRepository() }
+      if (isUnavailableRepositoryError(error)) { unavailable = true; unavailableRepository(error) }
       else { failed = true; trackerFailure(path, 'connections', undefined, automatic) }
     }
   } finally {
@@ -501,7 +504,7 @@ async function loadMentions(path: string, owner: number, automatic = false): Pro
       const unavailable = isRemoteRepository(path)
         ? isUnavailableRemoteSessionError(branches.error)
         : isUnavailableRepositoryError(branches.error)
-      if (unavailable) unavailableRepository()
+      if (unavailable) unavailableRepository(branches.error)
       else failure(path, automatic)
       return
     }
@@ -525,7 +528,7 @@ async function loadMentions(path: string, owner: number, automatic = false): Pro
     const unavailable = isRemoteRepository(path)
       ? isUnavailableRemoteSessionError(error) : isUnavailableRepositoryError(error)
     if (owner === generation && requestId === mentionRequest) {
-      if (unavailable) unavailableRepository()
+      if (unavailable) unavailableRepository(error)
       else failure(path, automatic)
     }
   }
@@ -554,7 +557,7 @@ async function loadPage(pageCursor: string | null, owner = generation, navigatio
     )
     if (owner !== generation || requestId !== providerRequest || path !== props.repoPath) return
     if (result.status === 'error') {
-      if (classifyProviderRepositoryError(result.error) === 'unavailable') { unavailableRepository(); return }
+      if (isUnavailableRepositoryError(result.error)) { unavailableRepository(result.error); return }
       loadError.value = copy.loadFailed
       nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
       scheduleSync()
@@ -573,7 +576,7 @@ async function loadPage(pageCursor: string | null, owner = generation, navigatio
     toasts.remove(`repository-issues:${path}`)
   } catch (error) {
     if (owner === generation && requestId === providerRequest && path === props.repoPath) {
-      if (classifyProviderRepositoryError(error) === 'unavailable') { unavailableRepository(); return }
+      if (isUnavailableRepositoryError(error)) { unavailableRepository(error); return }
       loadError.value = copy.loadFailed
       nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
       scheduleSync()
@@ -626,7 +629,8 @@ async function resolve(path: string | null): Promise<void> {
     const link = await resolveRepositoryIssueProviderLink(path)
     if (owner !== generation) return
     if (link.kind !== 'connected') {
-      if (link.kind === 'unavailable') { unavailableRepository(); return }
+      if (link.kind === 'unavailable') { unavailableRepository(); state.value = link; return }
+      if (link.kind === 'authorization') { unavailableRepository(); state.value = link; return }
       state.value = link
       if (link.kind === 'error') failure(path)
       providerListReady.value = true
@@ -638,7 +642,7 @@ async function resolve(path: string | null): Promise<void> {
     )
     if (owner !== generation) return
     if (mapped.status === 'error') {
-      if (classifyProviderRepositoryError(mapped.error) === 'unavailable') { unavailableRepository(); return }
+      if (classifyProviderRepositoryError(mapped.error) === 'unavailable') { unavailableRepository(mapped.error); return }
       state.value = { kind: 'error', message: copy.loadFailed }
       failure(path)
       providerListReady.value = true
@@ -654,7 +658,7 @@ async function resolve(path: string | null): Promise<void> {
     if (owner === generation && isRemoteRepository(path)) void loadMentions(path, owner)
   } catch (error) {
     if (owner === generation) {
-      if (classifyProviderRepositoryError(error) === 'unavailable') { unavailableRepository(); return }
+      if (classifyProviderRepositoryError(error) === 'unavailable') { unavailableRepository(error); return }
       state.value = { kind: 'error', message: copy.loadFailed }
       failure(path)
       providerListReady.value = true
@@ -816,7 +820,7 @@ function selectEntry(entry: VisibleIssue): void {
       const result = await useProvidersStore().getIssue(target, entry.issue.number)
       if (request !== detailRequest || selectedKey.value !== entry.key) return
       if (result.status === 'error') {
-        if (isUnavailableRepositoryError(result.error)) { unavailableRepository(); return }
+        if (isUnavailableRepositoryError(result.error)) { unavailableRepository(result.error); return }
         detailState.value = { kind: 'unavailable' }
         return
       }
@@ -828,7 +832,7 @@ function selectEntry(entry: VisibleIssue): void {
       detailState.value = { kind: 'ready', issue: { ...entry, issue: result.data } }
     } catch (error) {
       if (request === detailRequest && selectedKey.value === entry.key) {
-        if (isUnavailableRepositoryError(error)) { unavailableRepository(); return }
+        if (isUnavailableRepositoryError(error)) { unavailableRepository(error); return }
         detailState.value = { kind: 'unavailable' }
       }
     }
@@ -955,7 +959,7 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
     <div class="issue-content">
       <GcCard class="issue-card">
         <div class="issue-main">
-          <div v-if="state.kind === 'unavailable'" class="issue-message" role="status">{{ state.message }}</div>
+          <div v-if="state.kind === 'unavailable' || state.kind === 'authorization'" class="issue-message" role="status">{{ state.message }}</div>
           <div v-else-if="state.kind === 'notLinked'" class="issue-message">
             <GcEmptyState icon="warning" :line="copy[state.reason]" />
             <button v-if="state.reason === 'unconnectedHost' || state.reason === 'unconnectedAccount'" type="button" class="issue-link-button" @click="shell.openSettings('accounts')">{{ copy.connect }}</button>

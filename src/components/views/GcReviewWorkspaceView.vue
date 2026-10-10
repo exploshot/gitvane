@@ -487,7 +487,7 @@ watch(() => tab.value?.id, (id) => {
   if (previewContext.value !== null && previewContext.value.tabId !== id) void closePreview()
 })
 watch(() => providerTab.value?.id, (id) => {
-  if (id !== undefined && drafts.records[id]?.syncState === 'unavailable') void drafts.refreshRepository(id)
+  if (id !== undefined && ['unavailable', 'authorization'].includes(drafts.records[id]?.syncState ?? '')) void drafts.refreshRepository(id)
 }, { immediate: true })
 watch(() => [tab.value?.id, record.value?.section, record.value?.detail?.files.nextCursor,
   record.value?.detail?.files.items.length, record.value?.detail?.request.changedFiles, record.value?.busy] as const,
@@ -788,6 +788,16 @@ watch(mode, (next) => {
       :pull-request-id="previewContext.pullRequestId"
       :base-revision="previewRequest === null ? previewContext.baseRevision : previewRequest.baseOid"
       :head-revision="previewRequest === null ? previewContext.headRevision : previewRequest.headOid"
+      :head-changed-paths="record?.detail?.files.items
+        .filter(file => file.kind !== 'removed' && file.kind !== 'deleted')
+        .map(file => file.path) ?? []"
+      :base-changed-paths="record?.detail?.files.items
+        .filter(file => file.kind !== 'added')
+        .map(file => file.previousPath ?? file.path) ?? []"
+      :changed-paths-complete="record?.detail?.files.nextCursor === null && record?.filesTruncated === false"
+      :selected-path="record?.selectedPath ?? null"
+      :base-selected-path="record?.detail?.files.items
+        .find(file => file.path === record?.selectedPath)?.previousPath ?? record?.selectedPath ?? null"
       @close="onPreviewClosed"
     />
     <GcReviewShortcutSheet

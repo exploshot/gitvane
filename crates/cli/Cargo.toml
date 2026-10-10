@@ -34,7 +34,7 @@ sha2 = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
-tokio = { workspace = true, features = ["net", "io-std", "io-util", "sync", "time"] }
+tokio = { workspace = true, features = ["net", "io-std", "io-util", "signal", "sync", "time"] }
 workspace-runtime = { workspace = true }
 
 [dev-dependencies]
@@ -47,7 +47,7 @@ reqwest = { workspace = true }
 rustix = { workspace = true, features = ["fs"] }
 sha2 = { workspace = true }
 tempfile = { workspace = true }
-store = { workspace = true, features = ["test-fixtures"] }
+store = { workspace = true, features = ["test-fixtures", "test-support"] }
 workspace-runtime = { workspace = true, features = ["lease-test-support", "test-support"] }
 
 [[test]]

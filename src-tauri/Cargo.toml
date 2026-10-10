@@ -10,7 +10,7 @@ license.workspace = true
 default = []
 generate-types = []
 mcp-bridge = ["dep:tauri-plugin-mcp-bridge"]
-wdio-webdriver = ["dep:tauri-plugin-wdio-webdriver"]
+wdio-webdriver = ["dep:tauri-plugin-wdio-webdriver", "workspace-runtime/wdio-preview-fixture"]
 
 [[bin]]
 name = "generate_types"

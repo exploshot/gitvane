@@ -181,10 +181,10 @@ async fn run_tooling_refuses_foreign_run_repository_and_ungranted_path() {
         fixture.service.preview_run_tool_grant(&fixture.foreign, run_id()).await,
         AgentToolingRejection::Denied,
     );
-    assert_refused(
+    assert!(matches!(
         fixture.service.list_run_tool_calls(&fixture.ungranted, run_id()).await,
-        AgentToolingRejection::Denied,
-    );
+        Err(Error::RepositoryNotInSession { .. }),
+    ));
     assert_refused(
         fixture.service.approve_run_tool_grant(&fixture.foreign, run_id(), &[]).await,
         AgentToolingRejection::Denied,
@@ -206,7 +206,7 @@ async fn activation_refuses_invalid_digest_before_reading_configuration() {
             .await,
         AgentToolingRejection::ServerActivationRejected,
     );
-    assert_refused(
+    assert!(matches!(
         fixture
             .service
             .set_mcp_server_activation(
@@ -216,8 +216,8 @@ async fn activation_refuses_invalid_digest_before_reading_configuration() {
                 true,
             )
             .await,
-        AgentToolingRejection::Denied,
-    );
+        Err(Error::RepositoryNotInSession { .. }),
+    ));
 }
 
 #[tokio::test]
@@ -253,10 +253,10 @@ async fn tooling_configuration_status_reads_persisted_scope_and_denies_ungranted
     assert!(status.servers.is_empty());
     assert_eq!(status.approval_scope, ToolApprovalScope::PerRun);
     assert!(status.approved_tools.is_none());
-    assert_refused(
+    assert!(matches!(
         fixture.service.get_tooling_configuration_status(&fixture.ungranted, None).await,
-        AgentToolingRejection::Denied,
-    );
+        Err(Error::RepositoryNotInSession { .. }),
+    ));
 }
 
 #[test]

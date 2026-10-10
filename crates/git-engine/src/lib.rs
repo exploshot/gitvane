@@ -50,6 +50,7 @@ mod overlap;
 mod patch;
 mod path_identity;
 mod pre_push_hook;
+mod preview_configuration_export;
 mod preview_snapshot;
 mod pull;
 mod rebase;
@@ -192,6 +193,7 @@ pub use local_pull_request_merge::{
     MAX_LOCAL_MERGE_MESSAGE_BYTES, MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES,
     MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES, MAX_LOCAL_MERGE_WORKTREES,
     MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, merge_local_pull_request,
+    merge_local_pull_request_on_target, merge_local_pull_request_on_target_with_rendezvous,
     merge_local_pull_request_with_rendezvous,
 };
 pub use merge::{
@@ -213,6 +215,7 @@ pub use overlap::{
 };
 pub use patch::{MAX_PATCH_BYTES, apply_patch, create_patch_from_commit};
 pub use path_identity::{is_raw_path_identity, literal_path_identity};
+pub use preview_configuration_export::export_preview_configuration_file;
 pub use preview_snapshot::{
     PREVIEW_SNAPSHOT_ROOT, PreviewSnapshot, materialize_preview_revision,
     materialize_preview_revision_with_record, recover_preview_snapshot,

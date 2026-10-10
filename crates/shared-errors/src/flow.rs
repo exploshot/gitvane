@@ -42,4 +42,14 @@ pub enum FlowRejection {
     VersionNotFound,
     #[error("flow id already exists")]
     DuplicateId,
+    #[error("flow package is invalid")]
+    Package,
+    #[error("flow execution was not found")]
+    ExecutionNotFound,
+    #[error("flow execution checkpoint is unavailable")]
+    Checkpoint,
+    #[error("flow execution changed")]
+    ExecutionChanged,
+    #[error("flow execution resource is unavailable")]
+    ExecutionUnavailable,
 }

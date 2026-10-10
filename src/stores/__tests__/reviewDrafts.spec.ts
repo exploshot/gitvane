@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, watchEffect } from 'vue'
 
 import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
-import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { REVIEW_REPOSITORY_AUTHORIZATION, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import { IpcApiError } from '@/api/ipcResult'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useToastStore } from '@/stores/toasts'
@@ -105,6 +105,24 @@ beforeEach(() => {
   vi.resetAllMocks()
   commands.resolveReviewPullRequestId.mockResolvedValue({ status: 'ok', data: 'pull-request-42' })
   setActivePinia(createPinia())
+})
+
+describe('review draft repository authorization', () => {
+  it('keeps an ungranted repository distinct from a missing repository', async () => {
+    const store = useReviewDraftsStore()
+    commands.resolveReviewTabRepository.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'repository_not_in_session', message: 'grant denied',
+    } })
+    await store.register(TAB_ID, context())
+    expect(store.records[TAB_ID].syncState).toBe('authorization')
+    expect(store.records[TAB_ID].error).toBe(REVIEW_REPOSITORY_AUTHORIZATION)
+    commands.resolveReviewTabRepository.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'not_found', message: 'repository missing',
+    } })
+    await store.refreshRepository(TAB_ID)
+    expect(store.records[TAB_ID].syncState).toBe('unavailable')
+    expect(store.records[TAB_ID].error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+  })
 })
 
 describe('review draft head reconciliation', () => {
@@ -1503,7 +1521,7 @@ describe('useReviewDraftsStore discardDraft (NGG-341-gated)', () => {
     expect(store.records[TAB_ID]?.syncState).toBe('unavailable')
   })
 
-  it('marks a stranded draft unavailable when discard loses repository access', async () => {
+  it('marks a stranded draft unauthorized when discard loses repository access', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, { draft: { ...draft(), state: 'submitting' }, syncState: 'saved' })
     commands.discardReviewDraft.mockResolvedValue({ status: 'error', error: {
@@ -1511,7 +1529,7 @@ describe('useReviewDraftsStore discardDraft (NGG-341-gated)', () => {
     } })
 
     expect(await store.discardDraft(TAB_ID)).toBe(false)
-    expect(store.records[TAB_ID]?.syncState).toBe('unavailable')
+    expect(store.records[TAB_ID]?.syncState).toBe('authorization')
     expect(store.records[TAB_ID]?.error).toBe('Repository permission expired')
     expect(store.records[TAB_ID]?.draft?.state).toBe('submitting')
   })

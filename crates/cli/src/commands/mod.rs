@@ -24,6 +24,7 @@ pub mod lease;
 pub mod log;
 pub mod merge;
 pub mod pr;
+pub mod preview;
 pub mod rebase;
 pub mod remote;
 pub mod remote_host;
@@ -125,6 +126,8 @@ const LOG_FOLLOW_OPTIONS_ERROR: &str =
 const GRAPH_SUBCOMMAND_OPTIONS_ERROR: &str =
     "graph page options cannot be used with graph subcommands";
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
+const PREVIEW_ABOUT: &str =
+    "Inspect and manage pull request previews, configuration and source mapping";
 const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
 const ACCOUNT_ABOUT: &str = "Manage provider accounts and OAuth availability";
 const AGENT_ABOUT: &str = "Inspect agent runs, messaging, tooling, conflicts and worktree leases";
@@ -205,6 +208,11 @@ pub enum Command {
     Pr {
         #[command(subcommand)]
         command: pr::PrCommand,
+    },
+    #[command(about = PREVIEW_ABOUT)]
+    Preview {
+        #[command(subcommand)]
+        command: preview::PreviewCommand,
     },
     #[command(about = REVIEW_ABOUT)]
     Review {
@@ -632,6 +640,9 @@ where
         } => {
             return insights::activity_global(from_day, through_day, group_by, global).await;
         }
+        Command::Preview { command } if !matches!(&command, preview::PreviewCommand::Mapping) => {
+            return preview::run(command, global).await;
+        }
         Command::Pr { command } if command.detached() => {
             return pr::run_global(command, global, mcp).await;
         }
@@ -709,6 +720,12 @@ where
     let target = match Target::open_leased(global, lease).await {
         Ok(target) => target,
         Err(error) => {
+            if matches!(&command, Command::Preview { command: preview::PreviewCommand::Mapping }) {
+                let reason = preview::open_unavailable(error, global.remote.is_some())?;
+                return preview::output(shared_types::preview::PreviewMappingOutcome::Unavailable(
+                    reason,
+                ));
+            }
             if let Some(kind) = graph_insight {
                 return graph::unavailable_insight(kind, error);
             }
@@ -757,6 +774,7 @@ async fn dispatch(
     host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     match command {
+        Command::Flow { command } => flow::run(command).await,
         Command::Insights { command: insights::InsightsCommand::Ci { number } } => {
             insights::run_ci(number, global).await
         }
@@ -766,7 +784,6 @@ async fn dispatch(
                 | insights::InsightsCommand::Owners { .. }
                 | insights::InsightsCommand::Coupling { .. }),
         } => insights::run_history(command, target).await,
-        Command::Flow { command } => flow::run(command).await,
         Command::Dependency { command } => {
             dependency::run(command, target, host_network_allowed).await
         }
@@ -780,6 +797,10 @@ async fn dispatch(
         Command::Job { command } => job::run(command, target).await,
         Command::Repo { command } => repo::run(command, target).await,
         Command::Pr { command } => pr::run(command, target).await,
+        Command::Preview { command: preview::PreviewCommand::Mapping } => {
+            preview::run_mapping(target).await
+        }
+        Command::Preview { command } => preview::run(command, global).await,
         Command::Review { command } => review::run(command, target, global).await,
         Command::Git { command } => git::run(command, target, mcp).await,
         Command::Schema => schema::run(),

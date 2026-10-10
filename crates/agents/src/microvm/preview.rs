@@ -16,7 +16,7 @@ use shared_errors::{
 };
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::microvm::{GuestArchitecture, GuestExit, SessionEvent};
-use shared_types::preview::{PreviewCommand, PreviewGuestLimits, PreviewReadiness};
+use shared_types::preview::{GuestLiveness, PreviewCommand, PreviewGuestLimits, PreviewReadiness};
 
 use crate::{
     GuestTask, MAX_WORKER_OUTPUT_UPDATES, WorkerProcessLaunch, WorkerProcessLimits,
@@ -44,6 +44,7 @@ const SINGLE_LINK: u64 = 1;
 const PREVIEW_SHARE_PREFIX: &str = "gitvane-preview-";
 const COPY_DIRECTORY_MODE: u32 = 0o700;
 const COPY_FILE_MODE_BITS: u32 = 0o777;
+const MANAGED_PREVIEW_TOOLCHAINS: [&str; 3] = ["node", "python", "rust"];
 
 pub trait PreviewGuest: Send + Sync {
     fn stop(&self) -> PreviewGuestStop;
@@ -61,11 +62,19 @@ pub enum PreviewGuestStop {
 }
 
 pub trait PreviewGuestLauncher: Send + Sync {
+    fn managed_image(&self, _toolchain: &str) -> Option<String> {
+        None
+    }
+
     fn launch(
         &self,
         request: PreviewLaunchRequest<'_>,
         record: &dyn Fn(PreviewVmOwnership) -> Result<()>,
     ) -> Result<Arc<dyn PreviewGuest>>;
+
+    fn recover(&self, ownership: &PreviewVmOwnership) -> Result<()> {
+        recover_preview_vm(ownership)
+    }
 }
 
 pub struct PreviewLaunchRequest<'a> {
@@ -84,7 +93,7 @@ pub struct PreviewVmOwnership {
     pub session_id: MicroVmSessionId,
     pub share_path: PathBuf,
     pub scratch_path: PathBuf,
-    pub process_identity: Option<String>,
+    pub liveness: GuestLiveness,
     pub launched: bool,
 }
 
@@ -117,7 +126,7 @@ pub fn recover_preview_vm(ownership: &PreviewVmOwnership) -> Result<()> {
         }
     };
     #[cfg(target_os = "linux")]
-    if let Some(identity) = &ownership.process_identity {
+    if let GuestLiveness::ProcessIdentity(identity) = &ownership.liveness {
         let residue = super::linux::recover_session(&ownership.session_id, identity)?;
         if !residue.is_empty() {
             return Err(Error::MicroVmTeardown {
@@ -204,6 +213,21 @@ impl MicroVmPreviewLauncher {
 }
 
 impl PreviewGuestLauncher for MicroVmPreviewLauncher {
+    fn managed_image(&self, toolchain: &str) -> Option<String> {
+        if !MANAGED_PREVIEW_TOOLCHAINS.contains(&toolchain) {
+            return None;
+        }
+        self.config.as_ref().ok().map(|config| {
+            let digest = config
+                .artifacts
+                .image_digest()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>();
+            format!("sha256:{digest}")
+        })
+    }
+
     fn launch(
         &self,
         request: PreviewLaunchRequest<'_>,
@@ -241,7 +265,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             session_id: id.clone(),
             share_path: share.clone(),
             scratch_path: ScratchLayer::planned_path(&config.scratch_root, &id),
-            process_identity: None,
+            liveness: GuestLiveness::Unknown,
             launched: false,
         })?;
         fs::DirBuilder::new()
@@ -249,6 +273,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             .create(&share)
             .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
         copy_snapshot(&snapshot, &share, limits.disk_bytes)?;
+        let adapter_setup_error = super::preview_svelte::prepare_svelte_preview(&share).err();
         validate_preview_snapshot_mount(&snapshot, snapshot_path)?;
         let copied = File::open(&share)
             .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
@@ -316,7 +341,10 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             session_id: id.clone(),
             share_path: share.clone(),
             scratch_path: scratch.scratch_path(),
-            process_identity,
+            liveness: match process_identity {
+                Some(identity) => GuestLiveness::ProcessIdentity(identity),
+                None => GuestLiveness::Unknown,
+            },
             launched: true,
         }) {
             if backend.stop(DEFAULT_STOP_GRACE).is_err() {
@@ -331,6 +359,9 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             return Err(error);
         }
         let state = Arc::new(Mutex::new(PreviewTaskState::new()));
+        if let Some(error) = adapter_setup_error {
+            state.lock().map_err(|_| invalid())?.push(error.to_string().as_bytes());
+        }
         let reader = match launch_tasks(&backend, &id, install, start, max_processes, &state) {
             Ok(reader) => reader,
             Err(error) => {

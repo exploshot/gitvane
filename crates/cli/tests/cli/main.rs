@@ -86,6 +86,8 @@ mod pr_inbox;
 mod pr_parity;
 #[path = "../pr_review_tab.rs"]
 mod pr_review_tab;
+#[path = "../preview.rs"]
+mod preview;
 #[path = "../provider_commands.rs"]
 mod provider_commands;
 #[path = "../provider_review.rs"]

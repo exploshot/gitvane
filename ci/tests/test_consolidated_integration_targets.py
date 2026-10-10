@@ -17,8 +17,8 @@ EXPECTED_MODULES = {
     'src-tauri': ('ngg', 84),
     'crates/providers': ('providers', 51),
     'crates/shared-types': ('shared-types', 58),
-    'crates/workspace-runtime': ('workspace-runtime', 73),
-    'crates/cli': ('cli', 67),
+    'crates/workspace-runtime': ('workspace-runtime', 74),
+    'crates/cli': ('cli', 68),
 }
 MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500
@@ -26,7 +26,8 @@ MIN_ACCOUNT_POOL_TESTS = 15
 MIN_PATH_MODULES = 500
 MIN_GITLAB_SCOPE_TESTS = 4
 ACCOUNT_POOL_TEST_COUNT = 23
-AGENTS_INTEGRATION_MODULE_FILES = 15
+AGENTS_INTEGRATION_MODULE_FILES = 16
+EXPECTED_AGENT_ROOT_FILES = 15
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')
@@ -89,7 +90,7 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertIn('tools/benchmarks/indexed_history_scale.js', includes)
         self.assertIn('Cargo.toml', includes)
         self.assertIn('Cargo.lock', includes)
-        self.assertIn('tools/tauri-wdio/README.md', includes)
+        self.assertIn('tools/tauri-wdio/**', includes)
         self.assertIn('crates/daemon-binding/tests/worker_binding.rs', includes)
         self.assertIn('crates/**/src/**', includes)
         self.assertGreaterEqual(len(EXPECTED_MODULES), MIN_CONSOLIDATED_CRATES)
@@ -148,6 +149,9 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertGreater(len(modules), 0)
         self.assertEqual(len(modules), AGENTS_INTEGRATION_MODULE_FILES)
         self.assertIn('#[path = "live_linux.rs"]\nmod live_linux;', main)
+        root_files = list((ROOT / 'crates/agents/tests').glob('*.rs'))
+        self.assertGreater(len(root_files), 0)
+        self.assertEqual(len(root_files), EXPECTED_AGENT_ROOT_FILES)
         source = (ROOT / 'crates/agents/tests/account_pool.rs').read_text()
         names = re.findall(r'(?m)^#\[test\]\nfn (\w+)\(', source)
         self.assertGreaterEqual(len(names), MIN_ACCOUNT_POOL_TESTS)

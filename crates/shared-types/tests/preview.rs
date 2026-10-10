@@ -1,5 +1,6 @@
 use shared_types::preview::{
     MAX_PREVIEW_COMMAND_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand,
+    PreviewConfigurationDraft, PreviewConfigurationOutcome, PreviewConfigurationSource,
     PreviewConnection, PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
     PreviewProposalLayer, PreviewReadiness, PreviewRejection, PreviewRequirement,
     PreviewRouteAvailability, PreviewSession, PreviewSessionOutcome, PreviewSettings,
@@ -100,6 +101,38 @@ fn absent_preview_session_has_a_distinct_wire_state() {
 }
 
 #[test]
+fn preview_configuration_draft_is_boxed_without_changing_wire_shape() {
+    let draft = PreviewConfigurationDraft {
+        source: PreviewConfigurationSource::File,
+        context: ResolutionContext { branch_name: None, worktree_identity: None },
+        layers: Vec::new(),
+        proposal: proposal(),
+    };
+    let outcome = PreviewConfigurationOutcome::Draft(Box::new(draft));
+    let value = serde_json::to_value(&outcome).expect("serialize configuration outcome");
+
+    assert!(
+        std::mem::size_of::<PreviewConfigurationOutcome>()
+            < std::mem::size_of::<PreviewConfigurationDraft>()
+    );
+    assert_eq!(value["kind"], "draft");
+    assert_eq!(value["value"]["source"], "file");
+    assert_eq!(
+        value["value"]["context"],
+        serde_json::json!({
+            "branchName": null,
+            "worktreeIdentity": null
+        })
+    );
+    assert_eq!(value["value"]["proposal"]["projectRoot"], "web");
+    assert_eq!(
+        serde_json::from_value::<PreviewConfigurationOutcome>(value)
+            .expect("deserialize configuration outcome"),
+        outcome
+    );
+}
+
+#[test]
 fn untrusted_proposal_rejects_paths_ports_commands_and_unknown_fields() {
     let mut cases = Vec::new();
     let mut traversal = proposal();
@@ -142,6 +175,7 @@ fn checked_in_proposal_does_not_grant_local_execution_or_expose_secrets() {
     let settings = PreviewSettings {
         identity: identity(),
         proposal: proposal.clone(),
+        proposal_sha256: proposal.digest().expect("digest"),
         local_authorization: Some(authorization),
     };
     settings.validate().expect("settings");
@@ -150,9 +184,12 @@ fn checked_in_proposal_does_not_grant_local_execution_or_expose_secrets() {
     assert!(!json.contains(SECRET_VALUE));
     let mut changed = proposal;
     changed.start.args.push("changed".to_owned());
-    let mut stale = settings;
+    let mut stale = settings.clone();
     stale.proposal = changed;
     assert_eq!(stale.validate(), Err(PreviewRejection::Unauthorized));
+    let mismatched_digest =
+        PreviewSettings { local_authorization: None, proposal_sha256: "0".repeat(64), ..settings };
+    assert_eq!(mismatched_digest.validate(), Err(PreviewRejection::InvalidConfiguration));
     assert!(PreviewStartAuthorization::reviewer_action(identity()).is_ok());
 }
 

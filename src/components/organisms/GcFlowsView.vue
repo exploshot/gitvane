@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, toRaw, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue'
 import {
-  FlowApiError, archiveFlow, createFlow, duplicateFlow, exportFlowYaml, getFlow,
-  importFlowYaml, listFlows, parseFlowYaml, renderFlowYaml, restoreFlow,
+  FlowApiError, approveFlowExecution, archiveFlow, createFlow, duplicateFlow, exportFlowYaml, getFlow,
+  getFlowExecution, getFlowExecutionForRun,
+  importFlowYaml, listFlowExecutions, listFlows, parseFlowYaml, rejectFlowExecution, renderFlowYaml, restoreFlow,
+  startFlowExecution, stopFlowExecution,
   saveFlowDraft, saveFlowVersion, simulateFlow, validateFlow,
 } from '@/api/flows'
 import { listRecentBusInbox } from '@/api/agentBus'
@@ -12,25 +14,31 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
 import {
   FLOW_BUILTIN_ID, FLOW_CANVAS, FLOW_COPY, FLOW_DEFAULT_CONCURRENCY, FLOW_DEFAULT_ROLE,
-  FLOW_DEFAULT_RETRIES, FLOW_DUPLICATE_SUFFIX, FLOW_ID_PREFIX,
+  FLOW_DEFAULT_RETRIES, FLOW_DUPLICATE_SUFFIX, FLOW_EXECUTION_POLL_MS, FLOW_ID_PREFIX,
+  FLOW_DELIVERY_INTEGRATE,
   FLOW_MAX_PARALLEL_AGENTS, FLOW_MAX_POSITION, FLOW_MAX_RETRIES, FLOW_MAX_STEPS, FLOW_NODE_TYPES,
-  FLOW_MAX_YAML_BYTES, FLOW_PROVIDERS, FLOW_TABS, FLOW_VALIDATION_COPY, FLOW_WORKSPACE,
+  FLOW_MAX_YAML_BYTES, FLOW_MILLIS_PER_SECOND, FLOW_PROVIDERS, FLOW_TABS, FLOW_VALIDATION_COPY, FLOW_WORKSPACE,
 } from '@/constants/flows'
 import { AGENT_BUS_COPY, AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus'
 import { AGENT_RUN_COPY, AGENT_RUN_SHORT_ID_LENGTH, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import type {
-  AgentRun, AgentRunDetail, AgentRunId, BusConversationEntry, BusConversationReceipt, BusPrincipalId, FlowDefinition, FlowNodeType, FlowRecord, FlowSimulation, FlowSummary,
+  AgentRun, AgentRunDetail, AgentRunId, BusConversationEntry, BusConversationReceipt, BusPrincipalId,
+  FlowDefinition, FlowExecution, FlowNodeType, FlowRecord, FlowSimulation, FlowSummary,
 } from '@/types/generated/bindings'
-import type { NodeCanvasGraph, NodeCanvasNode } from '@/types/nodeCanvas'
+import type { NodeCanvasGraph, NodeCanvasNode, NodeCanvasState } from '@/types/nodeCanvas'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 type FlowTab = 'overview' | 'designer' | 'runs' | 'simulations' | 'versions'
 type FlowNode = FlowDefinition['nodes'][number]
 type FlowEdge = FlowDefinition['edges'][number]
 type Phase = 'loading' | 'ready' | 'unavailable'
+type ExecutionListState = { phase: 'loading' }
+  | { phase: 'available'; executions: FlowExecution[] }
+  | { phase: 'unavailable'; reason: string }
 
 const props = defineProps<{
   runs?: AgentRun[]
-  runsPhase?: 'idle' | 'loading' | 'ready' | 'repositoryUnavailable' | 'error'
+  runsPhase?: 'idle' | 'loading' | 'ready' | 'repositoryUnavailable' | 'authorization' | 'error'
   runId?: AgentRunId | null
   runDetail?: AgentRunDetail | null
   runHistoryPhase?: 'loading' | 'ready' | 'unavailable' | 'error'
@@ -39,10 +47,14 @@ const props = defineProps<{
   busPrincipalId?: BusPrincipalId | null
   workspaceReceipts?: BusConversationEntry[]
   workspaceReceiptsPhase?: 'idle' | 'loading' | 'ready' | 'unavailable' | 'error'
+  repositoryPath?: string | null
+  targetBranch?: string | null
+  executionId?: string | null
 }>()
 const emit = defineEmits<{
   selectRun: [runId: AgentRunId]
   openWorkbench: []
+  openRun: [id: AgentRunId]
 }>()
 const workspaceReceipts = computed(() => props.workspaceReceipts?.filter(row => row.delivery !== null || row.receipts.length > 0) ?? [])
 
@@ -50,6 +62,7 @@ function runTitle(run: AgentRun): string {
   return run.displayName ?? AGENT_WORKBENCH_COPY.runTitle(
     AGENT_WORKBENCH_COPY.runKinds[run.kind], run.runId.slice(0, AGENT_RUN_SHORT_ID_LENGTH))
 }
+const backgroundTasks = useBackgroundTasksStore()
 
 const phase = ref<Phase>('loading')
 const summaries = ref<FlowSummary[]>([])
@@ -73,6 +86,15 @@ const pending = ref(false)
 const versionYaml = ref<Record<number, string>>({})
 const choices = ref<Record<string, string>>({})
 const simulation = ref<FlowSimulation | null>(null)
+const executionList = ref<ExecutionListState>({ phase: 'loading' })
+const openedExecution = ref<FlowExecution | null>(null)
+const selectedExecutionId = ref<string | null>(null)
+const linkedRunFlow = ref<{ runId: AgentRunId; flowId: string } | null>(null)
+const packageTitle = ref('')
+const packageBrief = ref('')
+const packagePlan = ref('')
+const checkpointPending = ref(false)
+let executionPoll: ReturnType<typeof setInterval> | null = null
 const simulationStep = ref(0)
 const clipboard = ref<FlowNode[]>([])
 const past = ref<FlowDefinition[]>([])
@@ -84,7 +106,16 @@ let busReceiptGeneration = 0
 const recordedRun = computed(() => props.showRun && props.runHistoryPhase === 'ready'
   && props.runId !== null && props.runId !== undefined && props.runDetail !== null
   && props.runDetail !== undefined && props.runDetail.run.runId === props.runId ? props.runDetail : null)
-const runUnavailable = computed(() => props.showRun && props.runId !== null && props.runId !== undefined
+const runInCurrentFlow = computed(() => {
+  const runId = props.runId
+  if (!props.showRun || !runId) return false
+  const flowId = record.value?.summary.id
+  if (flowId === undefined) return true
+  if (linkedRunFlow.value?.runId === runId) return linkedRunFlow.value.flowId === flowId
+  return executionList.value.phase === 'available' && executionList.value.executions.some(execution =>
+    execution.flowId === flowId && execution.nodes.some(node => node.agentRunIds.includes(runId)))
+})
+const runUnavailable = computed(() => runInCurrentFlow.value
   && (props.runHistoryPhase === 'unavailable' || props.runHistoryPhase === 'error'))
 watch(() => [props.showRun, props.runId, props.busPrincipalId] as const, ([showRun, runId, principalId]) => {
   const generation = ++busReceiptGeneration
@@ -117,8 +148,29 @@ const branchingNodes = computed(() => draft.value?.nodes.filter(node => (nodeTyp
 const canSaveVersion = computed(() => draft.value !== null && !validating.value && validationError.value === null && !pending.value)
 const simulationEvents = computed(() => simulation.value?.events ?? [])
 const currentEvent = computed(() => simulationEvents.value[simulationStep.value] ?? null)
-const activeDefinition = computed(() => tab.value === 'simulations' && simulation.value !== null
-  ? simulation.value.definition : draft.value)
+const availableExecutions = computed(() => executionList.value.phase === 'available' && !runUnavailable.value
+  ? executionList.value.executions : [])
+const latestExecution = computed(() => availableExecutions.value[0] ?? null)
+const selectedExecution = computed(() => runUnavailable.value ? null
+  : availableExecutions.value.find(item => item.id === selectedExecutionId.value)
+    ?? (openedExecution.value?.id === selectedExecutionId.value ? openedExecution.value : null))
+const selectedExecutionNode = computed(() => selectedExecution.value?.nodes.find(node => node.nodeId === selectedNodeId.value) ?? null)
+const selectedExecutionEvents = computed(() => selectedExecution.value?.events.filter(event => event.nodeId === selectedNodeId.value) ?? [])
+function canResumeExecution(execution: FlowExecution): boolean {
+  if (execution.state === 'interrupted') return true
+  if (execution.state !== 'unavailable') return false
+  const node = execution.definition.nodes.find(item => item.id === execution.currentNodeId)
+  return node?.type === FLOW_DELIVERY_INTEGRATE
+    && execution.events.some(event => event.nodeId === node.id && event.state === 'waiting' && event.outcome === 'passed')
+}
+const activeDefinition = computed(() => tab.value === 'runs' && selectedExecution.value !== null
+  ? selectedExecution.value.definition : tab.value === 'simulations' && simulation.value !== null
+    ? simulation.value.definition : draft.value)
+function executionNodeState(state: FlowExecution['nodes'][number]['state']): NodeCanvasState {
+  if (state === 'completed') return 'done'
+  if (state === 'needs_attention') return 'attention'
+  return state
+}
 const canvasGraph = computed<NodeCanvasGraph>(() => {
   const definition = activeDefinition.value
   if (definition === null) return { nodes: [], edges: [] }
@@ -127,6 +179,11 @@ const canvasGraph = computed<NodeCanvasGraph>(() => {
   const nodes: NodeCanvasNode[] = definition.nodes.map(node => {
     const type = nodeType(node.type)
     const problems = tab.value === 'designer' ? nodeProblems(node, definition) : []
+    const executionNode = tab.value === 'runs' ? selectedExecution.value?.nodes.find(item => item.nodeId === node.id) : undefined
+    const attempts = executionNode?.attempts ?? 0
+    const duration = executionNode?.startedAtMs !== null && executionNode?.startedAtMs !== undefined
+      ? ((executionNode.finishedAtMs ?? selectedExecution.value?.updatedAtMs ?? executionNode.startedAtMs) - executionNode.startedAtMs) / FLOW_MILLIS_PER_SECOND
+      : null
     return {
       id: node.id,
       label: node.label,
@@ -134,7 +191,13 @@ const canvasGraph = computed<NodeCanvasGraph>(() => {
       icon: type?.icon ?? '?',
       x: node.position.x,
       y: node.position.y,
-      state: current?.node_id === node.id ? 'waiting' : completed.has(node.id) ? 'done' : 'idle',
+      state: executionNode ? executionNodeState(executionNode.state)
+        : current?.node_id === node.id ? 'waiting' : completed.has(node.id) ? 'done' : 'idle',
+      attemptLabel: attempts > 1 ? `${attempts}/${node.settings?.max_attempts ?? attempts}` : undefined,
+      durationLabel: duration !== null ? `${duration.toFixed(1)}${FLOW_COPY.seconds}` : undefined,
+      checkpoint: tab.value === 'runs' && !checkpointPending.value && selectedExecution.value?.currentNodeId === node.id
+        && (selectedExecution.value.state === 'waiting_review' || selectedExecution.value.state === 'waiting_delivery'
+          || selectedExecution.value.state === 'waiting_gate_retry'),
       input: type?.input ?? true,
       outputs: (type?.outcomes ?? []).map(outcome => ({ id: outcome, label: outcome })),
       problems,
@@ -146,8 +209,10 @@ const canvasGraph = computed<NodeCanvasGraph>(() => {
     port: edge.outcome,
     to: edge.to,
     label: edge.outcome,
-    taken: tab.value === 'simulations' && simulationEvents.value.slice(0, simulationStep.value + 1)
-      .some(event => event.node_id === edge.from && event.outcome === edge.outcome),
+    taken: tab.value === 'runs' ? (selectedExecution.value?.events.some(event => event.nodeId === edge.from && event.state === 'completed' && event.outcome === edge.outcome) ?? false)
+      : tab.value === 'simulations' && simulationEvents.value.slice(0, simulationStep.value + 1)
+        .some(event => event.node_id === edge.from && event.outcome === edge.outcome),
+    takenCount: tab.value === 'runs' ? selectedExecution.value?.events.filter(event => event.nodeId === edge.from && event.state === 'completed' && event.outcome === edge.outcome).length : undefined,
   }))
   return { nodes, edges }
 })
@@ -243,6 +308,19 @@ async function openFlow(id: string): Promise<void> {
     const loaded = await getFlow(id)
     if (generation !== selectionGeneration) return
     record.value = loaded
+    executionList.value = { phase: 'loading' }
+    openedExecution.value = null
+    selectedExecutionId.value = null
+    try {
+      const loaded = await listFlowExecutions(id)
+      if (generation !== selectionGeneration) return
+      executionList.value = { phase: 'available', executions: loaded }
+      const linked = loaded.find(execution => execution.nodes.some(node => node.agentRunIds.includes(props.runId ?? '')))
+      selectedExecutionId.value = linked?.id ?? loaded[0]?.id ?? null
+    } catch {
+      if (generation !== selectionGeneration) return
+      executionList.value = { phase: 'unavailable', reason: FLOW_COPY.executionUnavailable }
+    }
     draft.value = clone(loaded.draft)
     selectedNodeId.value = null
     simulation.value = loaded.simulations[0] ?? null
@@ -270,8 +348,85 @@ function back(): void {
   selectionGeneration += 1
   record.value = null
   draft.value = null
+  executionList.value = { phase: 'loading' }
+  openedExecution.value = null
+  selectedExecutionId.value = null
   operationError.value = null
   tab.value = 'overview'
+}
+
+function openExecution(id: string): void {
+  selectedExecutionId.value = id
+  selectedNodeId.value = null
+  tab.value = 'runs'
+}
+
+async function refreshExecutions(flowId: string): Promise<void> {
+  try {
+    const loaded = await listFlowExecutions(flowId)
+    if (record.value?.summary.id !== flowId) return
+    executionList.value = { phase: 'available', executions: loaded }
+    if (selectedExecutionId.value === null || !loaded.some(item => item.id === selectedExecutionId.value)) {
+      selectedExecutionId.value = loaded[0]?.id ?? null
+    }
+  } catch {
+    if (record.value?.summary.id === flowId) {
+      executionList.value = { phase: 'unavailable', reason: FLOW_COPY.executionUnavailable }
+      openedExecution.value = null
+      selectedExecutionId.value = null
+    }
+  }
+}
+
+function startExecution(): void {
+  const flow = record.value
+  const version = flow?.versions.at(-1)?.number
+  const repositoryPath = props.repositoryPath
+  const targetBranch = props.targetBranch
+  const title = packageTitle.value.trim()
+  const brief = packageBrief.value.trim()
+  if (flow === null || version === undefined || repositoryPath === null || repositoryPath === undefined
+    || targetBranch === null || targetBranch === undefined || !title || !brief || checkpointPending.value) return
+  const plan = packagePlan.value.split('\n').map(line => line.trim()).filter(Boolean)
+  checkpointPending.value = true
+  operationError.value = null
+  executionPoll = setInterval(() => { void refreshExecutions(flow.summary.id) }, FLOW_EXECUTION_POLL_MS)
+  void backgroundTasks.track({ kind: 'flows', repoPath: repositoryPath, subject: flow.summary.name },
+    () => startFlowExecution(flow.summary.id, version, {
+      repositoryPath, targetBranch, title, brief, plan: plan.length > 0 ? plan : null,
+    })).then(execution => {
+      selectedExecutionId.value = execution.id
+      tab.value = 'runs'
+      return refreshExecutions(flow.summary.id)
+    }).catch(error => { operationError.value = errorText(error) }).finally(() => {
+      checkpointPending.value = false
+      if (executionPoll !== null) clearInterval(executionPoll)
+      executionPoll = null
+    })
+}
+
+function actOnCheckpoint(action: 'approve' | 'reject' | 'stop', nodeId: string): void {
+  const execution = selectedExecution.value
+  if (execution === null || execution.currentNodeId !== nodeId || checkpointPending.value) return
+  checkpointPending.value = true
+  operationError.value = null
+  executionPoll = setInterval(() => { void refreshExecutions(execution.flowId) }, FLOW_EXECUTION_POLL_MS)
+  const run = action === 'approve' ? approveFlowExecution
+    : action === 'reject' ? rejectFlowExecution : stopFlowExecution
+  void backgroundTasks.track({ kind: 'flows', repoPath: execution.package.repositoryPath, subject: execution.definition.name },
+    () => run(execution.id, execution.revision)).then(updated => {
+      if (executionList.value.phase === 'available') {
+        executionList.value = {
+          phase: 'available',
+          executions: executionList.value.executions.map(item => item.id === updated.id ? updated : item),
+        }
+      }
+      return refreshExecutions(execution.flowId)
+    }).catch(error => { operationError.value = errorText(error) }).finally(() => {
+      checkpointPending.value = false
+      if (executionPoll !== null) clearInterval(executionPoll)
+      executionPoll = null
+    })
 }
 
 async function create(): Promise<void> {
@@ -645,7 +800,37 @@ watch(draft, value => {
   }
 }, { deep: false })
 
-onMounted(() => { void refresh() })
+onMounted(() => {
+  void (async () => {
+    await refresh()
+    if (!props.executionId && (!props.showRun || !props.runId)) return
+    try {
+      const linked = props.executionId
+        ? await getFlowExecution(props.executionId) : await getFlowExecutionForRun(props.runId as AgentRunId)
+      if (linked === null) return
+      if (props.showRun && props.runId) linkedRunFlow.value = { runId: props.runId, flowId: linked.flowId }
+      await openFlow(linked.flowId)
+      if (record.value?.summary.id !== linked.flowId) return
+      if (executionList.value.phase === 'available') {
+        const executions = executionList.value.executions
+        executionList.value = {
+          phase: 'available',
+          executions: executions.some(execution => execution.id === linked.id)
+            ? executions : [linked, ...executions],
+        }
+      } else {
+        openedExecution.value = linked
+      }
+      selectedExecutionId.value = linked.id
+      tab.value = 'runs'
+    } catch {
+      executionList.value = { phase: 'unavailable', reason: FLOW_COPY.executionUnavailable }
+      openedExecution.value = null
+      selectedExecutionId.value = null
+    }
+  })()
+})
+onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll) })
 </script>
 
 <template>
@@ -662,17 +847,19 @@ onMounted(() => { void refresh() })
         {{ runsPhase === 'ready' ? AGENT_WORKBENCH_COPY.noRuns : AGENT_RUN_COPY.unavailable }}
       </p>
     </aside>
-    <section v-if="showRun && runId && (record === null || tab === 'runs')" class="flows-page flows-run" data-ui="flow.selected-run">
+    <section v-if="showRun && runId && selectedExecution === null && (record === null || tab === 'runs') && (runInCurrentFlow || recordedRun)" class="flows-page flows-run" data-ui="flow.selected-run">
       <h3>{{ FLOW_COPY.selectedRun }} · {{ runId }}</h3>
-      <p>{{ FLOW_COPY.runUnlinked }}</p>
       <GcButton v-if="runs?.some(run => run.runId === runId)" size="row"
         data-ui="agent-workspace.flows.open-workbench" @click="emit('openWorkbench')">
         {{ AGENT_WORKBENCH_COPY.openWorkbench }}
       </GcButton>
+      <p v-if="!runUnavailable && executionList.phase !== 'unavailable'">{{ FLOW_COPY.runUnlinked }}</p>
       <GcEmptyState v-if="runUnavailable" icon="warning"
-        :line="runSelectionUnavailable ? AGENT_WORKSPACE_COPY.selectedRunUnavailable : runHistoryPhase === 'error' ? AGENT_WORKSPACE_COPY.failed : AGENT_WORKSPACE_COPY.unavailable" />
+        :line="runSelectionUnavailable ? AGENT_WORKSPACE_COPY.selectedRunUnavailable : runHistoryPhase === 'error' ? AGENT_WORKSPACE_COPY.failed : FLOW_COPY.runUnavailable" />
       <GcEmptyState v-else-if="runHistoryPhase === 'loading'" icon="spinner" :line="AGENT_WORKSPACE_COPY.loading" />
+      <GcEmptyState v-else-if="executionList.phase === 'unavailable' && !recordedRun" icon="warning" :line="executionList.reason" />
       <template v-else-if="recordedRun">
+        <GcEmptyState v-if="executionList.phase === 'unavailable'" icon="warning" :line="executionList.reason" />
         <p>{{ FLOW_COPY.runState }} · {{ recordedRun.run.state }}</p>
         <h4>{{ FLOW_COPY.executionPath }}</h4>
         <GcEmptyState v-if="recordedRun.steps.length === 0" icon="agents" :line="FLOW_COPY.noRecordedSteps" />
@@ -775,11 +962,67 @@ onMounted(() => { void refresh() })
       <div v-if="tab === 'overview'" class="flows-page">
         <p>{{ FLOW_COPY.subtitle }}</p>
         <div class="flows-overview-canvas"><GcNodeCanvas :graph="canvasGraph" mode="view" :selected-id="null" @select="selectedNodeId = $event" /></div>
+        <div v-if="record.versions.length > 0" class="flows-start">
+          <label>{{ FLOW_COPY.packageTitle }}<input v-model="packageTitle" :aria-label="FLOW_COPY.packageTitle"></label>
+          <label>{{ FLOW_COPY.packageBrief }}<textarea v-model="packageBrief" :aria-label="FLOW_COPY.packageBrief" /></label>
+          <label>{{ FLOW_COPY.packagePlan }}<textarea v-model="packagePlan" :aria-label="FLOW_COPY.packagePlan" /></label>
+          <GcButton variant="primary" data-ui="flow.start-execution"
+            :disabled="!repositoryPath || !targetBranch || !packageTitle.trim() || !packageBrief.trim() || checkpointPending"
+            @click="startExecution">{{ FLOW_COPY.startExecution }}</GcButton>
+        </div>
         <h3>{{ FLOW_COPY.latestExecution }}</h3>
-        <GcEmptyState icon="agents" :line="FLOW_COPY.noExecution" />
+        <GcButton v-if="latestExecution" data-ui="flow.latest-execution" @click="openExecution(latestExecution.id)">{{ latestExecution.id }} · {{ latestExecution.state }}</GcButton>
+        <GcEmptyState v-else icon="agents" :line="runUnavailable ? FLOW_COPY.runUnavailable : executionList.phase === 'unavailable' ? executionList.reason : FLOW_COPY.noExecution" />
       </div>
       <div v-else-if="tab === 'runs'" class="flows-page">
-        <GcEmptyState v-if="!showRun || !runId" icon="agents" :line="FLOW_COPY.runsEmpty" />
+        <h3>{{ FLOW_COPY.executions }}</h3>
+        <GcEmptyState v-if="runUnavailable" icon="warning" :line="FLOW_COPY.runUnavailable" />
+        <GcEmptyState v-else-if="executionList.phase === 'unavailable'" icon="warning" :line="executionList.reason" />
+        <GcEmptyState v-else-if="availableExecutions.length === 0 && selectedExecution === null" icon="agents" :line="FLOW_COPY.noExecution" />
+        <div v-if="!runUnavailable && (availableExecutions.length > 0 || selectedExecution !== null)" class="flows-executions"
+          :class="{ 'flows-executions--opened': executionList.phase !== 'available' }" data-ui="flow.executions">
+          <nav v-if="executionList.phase === 'available'" class="flows-execution-list">
+            <button v-for="execution in availableExecutions" :key="execution.id" type="button" :data-execution="execution.id"
+              :aria-current="selectedExecutionId === execution.id ? 'true' : undefined" @click="openExecution(execution.id)">
+              {{ execution.id }} · {{ FLOW_COPY.version }} {{ execution.version }} · {{ execution.state }}
+            </button>
+          </nav>
+          <template v-if="selectedExecution">
+            <div class="flows-execution-canvas" data-ui="flow.execution-canvas">
+              <GcNodeCanvas :graph="canvasGraph" mode="view" :selected-id="selectedNodeId" @select="selectedNodeId = $event"
+                @approve="actOnCheckpoint('approve', $event)" @reject="actOnCheckpoint('reject', $event)" />
+            </div>
+            <aside class="flows-execution-panel" data-ui="flow.execution-panel">
+              <h4>{{ FLOW_COPY.nodeData }}</h4>
+              <GcEmptyState v-if="!selectedExecutionNode" icon="file" :line="FLOW_COPY.noExecutionData" />
+              <template v-else>
+                <strong>{{ selectedExecutionNode.nodeId }} · {{ selectedExecutionNode.state }}</strong>
+                <h5>{{ FLOW_COPY.inputPackage }}</h5>
+                <p>{{ selectedExecution.package.title }}</p>
+                <p>{{ selectedExecution.package.brief }}</p>
+                <h5>{{ FLOW_COPY.agentRuns }}</h5>
+                <ul><li v-for="id in selectedExecutionNode.agentRunIds" :key="id"><button type="button" @click="emit('openRun', id as AgentRunId)">{{ id }}</button></li></ul>
+                <h5>{{ FLOW_COPY.localPullRequests }}</h5>
+                <ul><li v-for="id in selectedExecutionNode.localPullRequestIds" :key="id">{{ id }}</li></ul>
+                <h5>{{ FLOW_COPY.reviewVerdicts }}</h5>
+                <ul><li v-for="(verdict, index) in selectedExecutionNode.reviewVerdicts" :key="index">{{ verdict }}</li></ul>
+                <h5>{{ FLOW_COPY.gateResults }}</h5>
+                <ul><li v-for="(gate, index) in selectedExecutionNode.gateResults" :key="index">{{ gate }}</li></ul>
+                <h5>{{ FLOW_COPY.eventTimeline }}</h5>
+                <ol><li v-for="event in selectedExecutionEvents" :key="event.sequence">{{ event.sequence }} · {{ event.state }} · {{ event.outcome }}</li></ol>
+                <div v-if="selectedExecution.currentNodeId === selectedExecutionNode.nodeId
+                  && !['completed', 'rejected', 'stopped'].includes(selectedExecution.state)" class="flows-actions">
+                  <GcButton v-if="canResumeExecution(selectedExecution)" :disabled="checkpointPending" data-ui="flow.checkpoint-resume" @click="actOnCheckpoint('approve', selectedExecutionNode.nodeId)">{{ FLOW_COPY.resume }}</GcButton>
+                  <template v-else-if="['waiting_review', 'waiting_delivery', 'waiting_gate_retry'].includes(selectedExecution.state)">
+                    <GcButton :disabled="checkpointPending" data-ui="flow.checkpoint-approve" @click="actOnCheckpoint('approve', selectedExecutionNode.nodeId)">{{ FLOW_COPY.approve }}</GcButton>
+                    <GcButton :disabled="checkpointPending" data-ui="flow.checkpoint-reject" @click="actOnCheckpoint('reject', selectedExecutionNode.nodeId)">{{ FLOW_COPY.reject }}</GcButton>
+                  </template>
+                  <GcButton :disabled="checkpointPending" data-ui="flow.checkpoint-stop" @click="actOnCheckpoint('stop', selectedExecutionNode.nodeId)">{{ FLOW_COPY.stop }}</GcButton>
+                </div>
+              </template>
+            </aside>
+          </template>
+        </div>
       </div>
       <div v-else-if="tab === 'versions'" class="flows-page">
         <h3>{{ FLOW_COPY.versions }}</h3>
@@ -913,4 +1156,16 @@ onMounted(() => { void refresh() })
 .flows-dialog { display: flex; align-items: end; gap: var(--gc-size-8); padding: var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .flows-dialog label { flex: 1; }
 .flows-dialog textarea { min-height: var(--gc-size-120); }
+.flows-executions { display: grid; grid-template-columns: var(--gc-size-150) minmax(0, 1fr) var(--gc-size-280); min-height: var(--gc-size-300); height: calc(100% - var(--gc-size-48)); border: var(--gc-size-1) solid var(--gc-bd); }
+.flows-executions--opened { grid-template-columns: minmax(0, 1fr) var(--gc-size-280); }
+.flows-execution-list, .flows-execution-panel { overflow: auto; border-right: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8); }
+.flows-execution-list button { display: block; width: 100%; padding: var(--gc-size-8); text-align: left; overflow-wrap: anywhere; }
+.flows-execution-list button[aria-current="true"] { color: var(--gc-ac2); background: var(--gc-acbg); }
+.flows-execution-canvas { display: flex; min-width: 0; min-height: 0; }
+.flows-execution-panel { border-right: 0; border-left: var(--gc-size-1) solid var(--gc-bd); overflow-wrap: anywhere; }
+.flows-execution-panel h4, .flows-execution-panel h5 { margin: var(--gc-size-12) 0 var(--gc-size-8); font-weight: 650; }
+.flows-execution-panel li { margin: var(--gc-size-4) 0; font-size: var(--gc-size-12); }
+.flows-start { display: grid; gap: var(--gc-size-8); max-width: var(--gc-size-392); padding: var(--gc-size-16) 0; }
+.flows-start label { display: grid; gap: var(--gc-size-4); }
+.flows-start input, .flows-start textarea { padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-panel); color: var(--gc-tx); }
 </style>

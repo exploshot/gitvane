@@ -79,6 +79,7 @@ const STATUS_UNMAPPED: &str = "worker process status has no exit code or signal"
 const OUTCOME_REPEATED: &str = "worker process outcome was already recorded";
 const GROUP_RETAINED: &str = "process group outlived the drain deadline; worktree retained";
 const LEADER_UNREAPED: &str = "worker process leader exit status was not collected";
+const PROCESS_IDENTITY_JSON_MAX_BYTES: usize = 512;
 #[cfg(target_os = "linux")]
 const PROCESS_START_FIELD_INDEX: usize = 19;
 #[cfg(target_os = "macos")]
@@ -204,6 +205,24 @@ fn process_identity(pid: u32) -> WorkerResult<ProcessIdentity> {
         .filter(|start| *start > 0)
         .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?;
     Ok(ProcessIdentity { pid, start_time, boot_id })
+}
+
+pub fn current_process_identity_json() -> WorkerResult<String> {
+    serde_json::to_string(&process_identity(std::process::id())?)
+        .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))
+}
+
+pub fn process_identity_live_json(identity: &str) -> WorkerResult<bool> {
+    if identity.len() > PROCESS_IDENTITY_JSON_MAX_BYTES {
+        return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+    }
+    let identity: ProcessIdentity = serde_json::from_str(identity)
+        .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+    if identity.pid == 0 || identity.start_time == 0 || identity.boot_id.is_empty() {
+        return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+    }
+    Ok(process_boot_id()? == identity.boot_id
+        && process_start_time(identity.pid)? == Some(identity.start_time))
 }
 
 #[cfg(feature = "test-support")]

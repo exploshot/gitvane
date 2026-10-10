@@ -8,11 +8,16 @@ use crate::repository_configuration::{
 };
 
 pub const PREVIEW_SCHEMA_VERSION: u16 = 1;
+pub const PREVIEW_ADAPTER_PROTOCOL_VERSION: u16 = 1;
+pub const MAX_PREVIEW_ADAPTER_MESSAGE_BYTES: usize = 8192;
+pub const MAX_PREVIEW_ADAPTER_INSTANCES: usize = 256;
+pub const MAX_PREVIEW_ADAPTER_ROUTES: usize = 64;
 pub const PREVIEW_OID_BYTES: usize = 40;
 pub const MAX_PREVIEW_ID_BYTES: usize = 256;
 pub const MAX_PREVIEW_PATH_BYTES: usize = 1024;
 pub const MAX_PREVIEW_SOURCE_PATH_BYTES: usize = 4096;
 pub const MAX_PREVIEW_COMMAND_BYTES: usize = 4096;
+pub const MAX_PREVIEW_CONFIG_BYTES: usize = 64 * 1024;
 pub const MAX_PREVIEW_ARGUMENTS: usize = 64;
 pub const MAX_PREVIEW_REQUIREMENTS: usize = 32;
 pub const MAX_PREVIEW_ROUTE_BYTES: usize = 512;
@@ -20,6 +25,14 @@ pub const PREVIEW_DEFAULT_VCPUS: u8 = 2;
 pub const PREVIEW_DEFAULT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
 pub const PREVIEW_DEFAULT_DISK_BYTES: u64 = 1024 * 1024 * 1024;
 pub const PREVIEW_DEFAULT_MAX_PROCESSES: u32 = 128;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GuestLiveness {
+    Unknown,
+    ProcessIdentity(String),
+    ConfirmedStopped(u64),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PreviewGuestLimits {
@@ -40,7 +53,7 @@ impl Default for PreviewGuestLimits {
     }
 }
 const MAX_PREVIEW_IMAGE_BYTES: usize = 256;
-const SHA256_HEX_BYTES: usize = 64;
+pub const PREVIEW_SHA256_HEX_BYTES: usize = 64;
 const SPECIFICITY_REPOSITORY: u8 = 0;
 const SPECIFICITY_BRANCH: u8 = 1;
 const SPECIFICITY_WORKTREE: u8 = 2;
@@ -53,6 +66,7 @@ pub enum PreviewRejection {
     InvalidRevision,
     InvalidPath,
     InvalidImage,
+    MissingImage,
     InvalidCommand,
     InvalidPort,
     InvalidRoute,
@@ -60,6 +74,188 @@ pub enum PreviewRejection {
     Unauthorized,
     StaleRevision,
     InvalidTransition,
+    InvalidConfiguration,
+    ConfigurationTooLarge,
+    NoProjectDetected,
+    ProjectRootUnavailable,
+    ExportExists,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewAdapterCapability {
+    SourceMapping,
+    Focus,
+    Routes,
+    MultipleRoots,
+}
+
+pub const PREVIEW_ADAPTER_HOST_CAPABILITIES: [PreviewAdapterCapability; 4] = [
+    PreviewAdapterCapability::SourceMapping,
+    PreviewAdapterCapability::Focus,
+    PreviewAdapterCapability::Routes,
+    PreviewAdapterCapability::MultipleRoots,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewAdapterBuildMode {
+    DevelopmentClient,
+    DevelopmentSsrHydrated,
+    ProductionNoMetadata,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewMappingEvidence {
+    RuntimeComponent,
+    CompilerSourceMap,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewSourceLocation {
+    pub path: String,
+    pub line: u32,
+    pub column: u32,
+    pub evidence: PreviewMappingEvidence,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewRenderedInstance {
+    pub instance_id: String,
+    pub source: PreviewSourceLocation,
+    pub root_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewRouteCandidate {
+    pub route: String,
+    pub source: Option<PreviewSourceLocation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum PreviewAdapterMessage {
+    Handshake {
+        protocol_version: u16,
+        adapter_name: String,
+        adapter_version: String,
+        build_mode: PreviewAdapterBuildMode,
+        capabilities: Vec<PreviewAdapterCapability>,
+    },
+    Mounted(PreviewRenderedInstance),
+    Unmounted {
+        instance_id: String,
+    },
+    Reused(PreviewRenderedInstance),
+    Routes {
+        candidates: Vec<PreviewRouteCandidate>,
+    },
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum PreviewAdapterHostCommand {
+    Focus { instance_id: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewAdapterEnvelope {
+    pub session_id: String,
+    pub revision: String,
+    pub document_epoch: u64,
+    pub message: PreviewAdapterMessage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewAdapterStatus {
+    Absent,
+    Available,
+    Unsupported,
+    Error,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewAdapterSnapshot {
+    pub status: PreviewAdapterStatus,
+    pub adapter_name: Option<String>,
+    pub adapter_version: Option<String>,
+    pub build_mode: Option<PreviewAdapterBuildMode>,
+    pub capabilities: Vec<PreviewAdapterCapability>,
+    pub instances: Vec<PreviewRenderedInstance>,
+    pub route_candidates: Vec<PreviewRouteCandidate>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewFileMappingStatus {
+    Mapped,
+    Unmapped,
+    Unsupported,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewFileMapping {
+    pub path: String,
+    pub status: PreviewFileMappingStatus,
+    pub rendered_instances: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewMappingSession {
+    pub identity: PreviewIdentity,
+    pub generation: u64,
+    pub result: PreviewMappingSessionResult,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewMappingSessionResult {
+    Available { adapter_status: PreviewAdapterStatus, files: Vec<PreviewFileMapping> },
+    Unavailable(PreviewMappingUnavailable),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewMappingUnavailable {
+    Repository,
+    Initialization,
+    Worktree,
+    StoppedPreview,
+    Session,
+    RemoteSession,
+    RemoteAuthorization,
+    Storage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewMappingOutcome {
+    Available(Vec<PreviewMappingSession>),
+    Unavailable(PreviewMappingUnavailable),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
@@ -237,6 +433,38 @@ pub struct PreviewProposalLayer {
     pub proposal: PreviewProposal,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewConfigurationSource {
+    File,
+    Detected,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewConfigurationDraft {
+    pub source: PreviewConfigurationSource,
+    pub context: ResolutionContext,
+    pub layers: Vec<PreviewProposalLayer>,
+    pub proposal: PreviewProposal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewConfigurationOutcome {
+    Draft(Box<PreviewConfigurationDraft>),
+    Rejected(PreviewRejection),
+    Unavailable(PreviewUnavailable),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewExportOutcome {
+    Exported,
+    Rejected(PreviewRejection),
+    Unavailable(PreviewUnavailable),
+}
+
 pub fn resolve_preview_proposal(
     layers: &[PreviewProposalLayer],
     context: &ResolutionContext,
@@ -292,7 +520,7 @@ impl PreviewProposal {
         validate_preview_path(&self.project_root)?;
         if self.image.len() > MAX_PREVIEW_IMAGE_BYTES
             || !self.image.starts_with("sha256:")
-            || self.image.len() != "sha256:".len() + SHA256_HEX_BYTES
+            || self.image.len() != "sha256:".len() + PREVIEW_SHA256_HEX_BYTES
             || !self.image["sha256:".len()..]
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
@@ -340,7 +568,7 @@ pub struct PreviewLocalAuthorization {
 
 impl PreviewLocalAuthorization {
     pub fn validate(&self, proposal: &PreviewProposal) -> Result<(), PreviewRejection> {
-        if self.proposal_sha256.len() != SHA256_HEX_BYTES
+        if self.proposal_sha256.len() != PREVIEW_SHA256_HEX_BYTES
             || !self
                 .proposal_sha256
                 .bytes()
@@ -373,6 +601,7 @@ impl PreviewLocalAuthorization {
 pub struct PreviewSettings {
     pub identity: PreviewIdentity,
     pub proposal: PreviewProposal,
+    pub proposal_sha256: String,
     pub local_authorization: Option<PreviewLocalAuthorization>,
 }
 
@@ -405,10 +634,12 @@ impl StartPreviewRequest {
 #[serde(rename_all = "camelCase")]
 pub enum PreviewUnavailable {
     Repository,
+    ProjectRoot,
     PullRequest,
     Revision,
     Configuration,
     Authorization,
+    Capacity,
     Session,
     Workspace,
     Guest,
@@ -422,6 +653,20 @@ pub enum PreviewRouteAvailability {
     NotFoundByProbe,
     Unknown,
     Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewRouteSession {
+    pub session_id: String,
+    pub availability: PreviewRouteAvailability,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewRouteReport {
+    pub path: String,
+    pub sessions: Vec<PreviewRouteSession>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -446,11 +691,64 @@ pub enum PreviewIdentityOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewComparisonIdentities {
+    pub before: PreviewIdentityOutcome,
+    pub after: PreviewIdentityOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewComparisonIdentityOutcome {
+    Comparison(Box<PreviewComparisonIdentities>),
+    Unavailable(PreviewUnavailable),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewComparisonSide {
+    pub identity: PreviewIdentityOutcome,
+    pub settings: Option<PreviewSettingsOutcome>,
+    pub configuration_sha256: Option<String>,
+    pub session: Option<PreviewStartOutcome>,
+    pub session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewComparison {
+    pub before: PreviewComparisonSide,
+    pub after: PreviewComparisonSide,
+    pub on_demand: bool,
+    pub stale: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewComparisonOutcome {
+    Comparison(Box<PreviewComparison>),
+    Unavailable(PreviewUnavailable),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum PreviewSessionOutcome {
     Session(PreviewSession),
     Absent,
     Unavailable(PreviewUnavailable),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewTeardownSession {
+    pub session_id: String,
+    pub outcome: PreviewSessionOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewTeardownReport {
+    pub sessions: Vec<PreviewTeardownSession>,
 }
 
 impl PreviewSettings {
@@ -459,6 +757,9 @@ impl PreviewSettings {
         self.proposal.validate()?;
         if let Some(authorization) = &self.local_authorization {
             authorization.validate(&self.proposal)?;
+        }
+        if self.proposal_sha256 != self.proposal.digest()? {
+            return Err(PreviewRejection::InvalidConfiguration);
         }
         Ok(())
     }

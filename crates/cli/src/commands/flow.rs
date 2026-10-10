@@ -1,12 +1,23 @@
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
 
 use clap::Subcommand;
 use shared_errors::{Error, FlowRejection};
-use shared_types::flow::FlowDefinition;
+use shared_types::agent_runtime::validate_agent_run_repository_path;
+use shared_types::flow::{FlowDefinition, FlowExecution, FlowNode, FlowPackage};
+use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
+use workspace_runtime::flow_live::LiveFlowRunner;
+use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::flows;
+use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
 
+use crate::GlobalArgs;
+use crate::commands::review_local;
 use crate::reply::{Failure, Output};
+use crate::target::Target;
 
 const FLOW_LIST: &str = "flow.list";
 const FLOW_SHOW: &str = "flow.show";
@@ -22,6 +33,15 @@ const FLOW_SAVE_DRAFT: &str = "flow.save-draft";
 const FLOW_SAVE_VERSION: &str = "flow.save-version";
 const FLOW_PARSE: &str = "flow.parse";
 const FLOW_RENDER: &str = "flow.render";
+const FLOW_RUN_START: &str = "flow.run.start";
+const FLOW_RUN_STATUS: &str = "flow.run.status";
+const FLOW_RUN_APPROVE: &str = "flow.run.approve";
+const FLOW_RUN_REJECT: &str = "flow.run.reject";
+const FLOW_RUN_RESUME: &str = "flow.run.resume";
+const FLOW_RUN_STOP: &str = "flow.run.stop";
+const PACKAGE_INVALID: &str = "flow execution package is invalid";
+const PACKAGE_TOO_LARGE: &str = "flow execution package exceeds the size limit";
+const MAX_PACKAGE_JSON_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum FlowCommand {
@@ -100,6 +120,44 @@ pub enum FlowCommand {
         #[arg(long, help = "Saved version to export")]
         version: Option<u32>,
     },
+    Run {
+        #[command(subcommand)]
+        command: FlowRunCommand,
+    },
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum FlowRunCommand {
+    Start {
+        id: String,
+        #[arg(long)]
+        version: u32,
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        package: String,
+    },
+    Status {
+        id: String,
+    },
+    Approve {
+        id: String,
+        #[arg(long)]
+        revision: u64,
+    },
+    Reject {
+        id: String,
+        #[arg(long)]
+        revision: u64,
+    },
+    Resume {
+        id: String,
+        #[arg(long)]
+        revision: u64,
+    },
+    Stop {
+        id: String,
+        #[arg(long)]
+        revision: u64,
+    },
 }
 
 fn flow_error(reason: FlowRejection) -> Error {
@@ -134,6 +192,181 @@ fn connection() -> Result<store::SqlStore, Error> {
     store::open_peer_sql_store(&directory)
 }
 
+struct UnavailableRunner {
+    repository_missing: bool,
+}
+
+impl FlowNodeRunner for UnavailableRunner {
+    fn admit_repository(&self, repository_path: &str) -> shared_errors::Result<()> {
+        if self.repository_missing {
+            return Err(Error::RepositoryPathUnavailable { path: PathBuf::from(repository_path) });
+        }
+        Ok(())
+    }
+
+    fn execute<'a>(
+        &'a self,
+        _node: &'a FlowNode,
+        execution: &'a mut FlowExecution,
+        _progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
+        Box::pin(async move {
+            if self.repository_missing {
+                return Err(Error::RepositoryPathUnavailable {
+                    path: PathBuf::from(&execution.package.repository_path),
+                });
+            }
+            Err(flow_error(FlowRejection::ExecutionUnavailable))
+        })
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+        _progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            if self.repository_missing {
+                return Err(Error::RepositoryPathUnavailable {
+                    path: PathBuf::from(&execution.package.repository_path),
+                });
+            }
+            Err(flow_error(FlowRejection::ExecutionUnavailable))
+        })
+    }
+
+    fn cleanup_stopped<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            if self.repository_missing {
+                return Err(Error::RepositoryPathUnavailable {
+                    path: PathBuf::from(&execution.package.repository_path),
+                });
+            }
+            Err(flow_error(FlowRejection::ExecutionUnavailable))
+        })
+    }
+}
+
+fn parse_package(value: &str) -> Result<FlowPackage, Error> {
+    if value.len() > MAX_PACKAGE_JSON_BYTES {
+        return Err(Error::Validation { reason: PACKAGE_TOO_LARGE.to_owned() });
+    }
+    serde_json::from_str(value)
+        .map_err(|error| Error::Validation { reason: format!("{PACKAGE_INVALID}: {error}") })
+}
+
+fn execution_output(command: &'static str, execution: &FlowExecution) -> Result<Output, Failure> {
+    Output::new(
+        command,
+        execution,
+        format!("{}\t{:?}\tr{}\n", execution.id, execution.state, execution.revision),
+    )
+}
+
+async fn live_runner(
+    store: Arc<store::SqlStore>,
+    repository_path: &str,
+) -> Result<Arc<dyn FlowNodeRunner>, Failure> {
+    let global = GlobalArgs { repo: Some(PathBuf::from(repository_path)), ..GlobalArgs::default() };
+    let target = Target::open(&global).await?;
+    let result = async {
+        let local = target.local()?;
+        let runs = review_local::services(local, Arc::clone(&store), None)
+            .map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?;
+        let root = crate::data_dir::app_data_dir()?;
+        let resource_dir =
+            gitvane_core::agent_run_setup::discover_packaged_resource_directory(None)
+                .map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?;
+        let backend = resource_dir
+            .map(|directory| {
+                gitvane_core::agent_run_setup::locate_installed_worker_backend(&directory, &root)
+            })
+            .transpose()
+            .map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?
+            .flatten();
+        let guest =
+            backend.map(|backend| Arc::new(BackendGuest::new(backend)) as Arc<dyn LocalCheckGuest>);
+        Ok(Arc::new(LiveFlowRunner::new(runs, store, guest).with_repository_scope(local.scope()))
+            as Arc<dyn FlowNodeRunner>)
+    }
+    .await;
+    Failure::settle(result, target.close().await)
+}
+
+async fn runner_for_execution_path(
+    store: Arc<store::SqlStore>,
+    repository_path: &str,
+) -> Result<Arc<dyn FlowNodeRunner>, Failure> {
+    match git_engine::repository_metadata(repository_path) {
+        Ok(_) => live_runner(store, repository_path).await,
+        Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
+            Ok(Arc::new(UnavailableRunner { repository_missing: true }))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+async fn run_execution(
+    command: FlowRunCommand,
+    store: Arc<store::SqlStore>,
+) -> Result<Output, Failure> {
+    match command {
+        FlowRunCommand::Start { id, version, package } => {
+            let package = parse_package(&package)?;
+            validate_agent_run_repository_path(&package.repository_path)?;
+            let runner =
+                runner_for_execution_path(Arc::clone(&store), &package.repository_path).await?;
+            let execution = FlowService::new(store, runner).start(id, version, package).await?;
+            execution_output(FLOW_RUN_START, &execution)
+        }
+        FlowRunCommand::Status { id } => {
+            let service =
+                FlowService::new(store, Arc::new(UnavailableRunner { repository_missing: false }));
+            let execution = service.get(id).await?;
+            execution_output(FLOW_RUN_STATUS, &execution)
+        }
+        FlowRunCommand::Approve { id, revision } => {
+            let execution = store.get_flow_execution(id.clone()).await?;
+            let runner =
+                runner_for_execution_path(Arc::clone(&store), &execution.package.repository_path)
+                    .await?;
+            let service = FlowService::new(store, runner);
+            let execution = service.approve(id, revision).await?;
+            execution_output(FLOW_RUN_APPROVE, &execution)
+        }
+        FlowRunCommand::Reject { id, revision } => {
+            let execution = store.get_flow_execution(id.clone()).await?;
+            let runner =
+                runner_for_execution_path(Arc::clone(&store), &execution.package.repository_path)
+                    .await?;
+            let service = FlowService::new(store, runner);
+            let execution = service.reject(id, revision).await?;
+            execution_output(FLOW_RUN_REJECT, &execution)
+        }
+        FlowRunCommand::Resume { id, revision } => {
+            let execution = store.get_flow_execution(id.clone()).await?;
+            let runner =
+                runner_for_execution_path(Arc::clone(&store), &execution.package.repository_path)
+                    .await?;
+            let service = FlowService::new(store, runner);
+            let execution = service.resume(id, revision).await?;
+            execution_output(FLOW_RUN_RESUME, &execution)
+        }
+        FlowRunCommand::Stop { id, revision } => {
+            let execution = store.get_flow_execution(id.clone()).await?;
+            let runner =
+                runner_for_execution_path(Arc::clone(&store), &execution.package.repository_path)
+                    .await?;
+            let service = FlowService::new(store, runner);
+            let execution = service.stop(id, revision).await?;
+            execution_output(FLOW_RUN_STOP, &execution)
+        }
+    }
+}
+
 pub async fn run(command: FlowCommand) -> Result<Output, Failure> {
     let command = match command {
         FlowCommand::Validate { path } => {
@@ -158,7 +391,7 @@ pub async fn run(command: FlowCommand) -> Result<Output, Failure> {
         }
         other => other,
     };
-    let sql = connection()?;
+    let sql = Arc::new(connection()?);
     flows::ensure_builtin(&sql).await?;
     match command {
         FlowCommand::List => {
@@ -250,5 +483,6 @@ pub async fn run(command: FlowCommand) -> Result<Output, Failure> {
             let yaml = flows::export_yaml(definition)?;
             Output::new(FLOW_EXPORT, &yaml, yaml.clone())
         }
+        FlowCommand::Run { command } => run_execution(command, sql).await,
     }
 }

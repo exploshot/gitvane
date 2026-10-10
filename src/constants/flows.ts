@@ -36,6 +36,9 @@ export const FLOW_NODE_TYPES: readonly {
 ]
 
 export const FLOW_GROUPS = ['Trigger', 'Agents', 'Control', 'Delivery'] as const
+export const FLOW_STATUS_ICONS = {
+  idle: '○', queued: '◌', running: '◉', waiting: '◇', done: '✓', failed: '×', attention: '!',
+} as const
 export const FLOW_TABS = ['overview', 'designer', 'runs', 'simulations', 'versions'] as const
 export const FLOW_MAX_PARALLEL_AGENTS = 16
 export const FLOW_MAX_STEPS = 500
@@ -45,7 +48,10 @@ export const FLOW_DEFAULT_RETRIES = 2
 export const FLOW_MAX_YAML_BYTES = 250_000
 export const FLOW_MAX_POSITION = 6_000
 export const FLOW_ID_PREFIX = 'flow-'
+export const FLOW_EXECUTION_POLL_MS = 1_000
+export const FLOW_MILLIS_PER_SECOND = 1_000
 export const FLOW_BUILTIN_ID = 'implement-review-deliver'
+export const FLOW_DELIVERY_INTEGRATE = 'delivery.integrate' as FlowNodeType
 export const FLOW_DUPLICATE_SUFFIX = ' copy'
 export const FLOW_DEFAULT_ROLE = 'From task plan'
 export const FLOW_WORKSPACE = 'isolated'
@@ -74,8 +80,30 @@ export const FLOW_COPY = {
   latestExecution: 'Latest execution',
   noExecution: 'No execution has been recorded for this flow.',
   runsEmpty: 'Select a run from the ledger to inspect its recorded history.',
+  executions: 'Executions',
+  startExecution: 'Start execution',
+  packageTitle: 'Package title',
+  packageBrief: 'Package brief',
+  packagePlan: 'Supplied plan, one task per line',
+  stop: 'Stop',
+  execution: 'Execution',
+  allRuns: 'All runs',
+  nodeData: 'Node run data',
+  inputPackage: 'Input package',
+  agentRuns: 'Agent runs',
+  localPullRequests: 'Local pull requests',
+  reviewVerdicts: 'Review verdicts',
+  gateResults: 'Gate results',
+  eventTimeline: 'Event timeline',
+  approve: 'Approve',
+  resume: 'Resume',
+  reject: 'Reject',
+  noExecutionData: 'No execution data for this node.',
+  executionUnavailable: 'Execution history unavailable.',
+  seconds: 's',
   selectedRun: 'Selected agent run',
   runUnlinked: 'This run has no recorded flow link. Its history is shown separately from the flow definition.',
+  runUnavailable: 'The selected run history is unavailable.',
   runState: 'Run state',
   executionPath: 'Recorded execution path',
   noRecordedSteps: 'No execution steps were recorded.',
@@ -164,4 +192,11 @@ export const FLOW_VALIDATION_COPY: Record<string, string> = {
   flow_not_found: 'This flow is no longer available.',
   flow_version_not_found: 'This saved version is no longer available.',
   flow_duplicate_id: 'A flow with this ID already exists.',
+  flow_package: 'The package is invalid.',
+  flow_execution_not_found: 'This execution is no longer available.',
+  flow_checkpoint: 'This checkpoint is no longer waiting for a decision.',
+  flow_execution_changed: 'This execution changed. Reload it and try again.',
+  flow_execution_unavailable: 'A flow execution resource is unavailable.',
+  repository_path_unavailable: 'The repository is unavailable. Reopen it before starting this flow.',
+  repository_not_found: 'The repository is unavailable. Reopen it before starting this flow.',
 }

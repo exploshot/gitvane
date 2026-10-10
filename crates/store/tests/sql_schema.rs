@@ -1,9 +1,6 @@
 use diesel::prelude::*;
-use diesel::sql_query;
 use store::SQL_TABLE_NAMES;
 use store::sql_schema::{
-    advisory_corpus_pointer, agent_artifacts, agent_egress_denial_overflow, agent_egress_denials,
-    agent_run_inbox_wakes, agent_run_process_identity, agent_run_provenance, agent_run_steps,
     agent_run_unread_output, agent_run_usage, agent_runs, agent_tool_calls, bus_clock_state,
     bus_deliveries, bus_grants, bus_mailboxes, bus_messages, bus_principals, bus_retention_cursor,
     bus_threads, conditional_request_validator, conflict_agent_drafts,
@@ -11,25 +8,20 @@ use store::sql_schema::{
     durable_app_settings, durable_authorized_repositories, durable_import_completion,
     durable_provider_profiles, durable_remote_deployment_consent, durable_repository_configuration,
     durable_tracker_bindings, durable_tracker_connections, durable_workspace_session,
-    durable_worktree_view_state, local_agent_review_reports, local_agent_review_suggestions,
+    durable_worktree_view_state, flow_definitions, flow_execution_agent_runs, flow_executions,
+    flow_simulations, flow_versions, local_agent_review_reports, local_agent_review_suggestions,
     local_check_definitions, local_check_runs, local_pull_request_projection,
     mcp_approval_boundaries, mcp_approval_policy_digests, mcp_approval_scope,
     mcp_server_activations, mcp_tool_approvals, microvm_residue, microvm_sessions,
     model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
-    pool_history_retention_settings, pr_inbox_last_used_filter, preview_sessions, preview_settings,
-    preview_vm_ownership, provider_account, provider_account_team, provider_account_team_refresh,
-    provider_repository, pull_request, pull_request_cache_revision, pull_request_inbox_entry,
-    pull_request_inbox_state, pull_request_review_comparison,
+    pool_history_retention_settings, pr_inbox_last_used_filter, preview_mapping, preview_sessions,
+    preview_settings, preview_vm_ownership, provider_account, provider_account_team,
+    provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
+    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
     pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
     recent_repository, recent_repository_import, repository, repository_configuration_legacy_keys,
     repository_provider_link, review_analysis, review_analysis_chunk,
     review_analysis_configured_teammate, review_analysis_file_index,
-    review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
-    review_draft, review_mark, review_mark_head, saved_pr_inbox_filter, saved_pr_view,
-    saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
-    stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
-    stack_operation_step, stack_provider_binding, stack_recorded_resolution, stack_revision,
-    worktree,
 };
 
 use crate::sql_support::{open_in, scratch, user_table_names};
@@ -1499,15 +1491,6 @@ fn every_declared_column_survives_the_applied_migrations() {
         .expect("egress overflow projection");
     covered += 1;
 
-    for query in [
-        "SELECT id, name, archived, draft_json, latest_version FROM flow_definitions LIMIT 0",
-        "SELECT flow_id, number, definition_json FROM flow_versions LIMIT 0",
-        "SELECT id, flow_id, simulation_json FROM flow_simulations LIMIT 0",
-    ] {
-        sql_query(query).execute(&mut connection).expect("flow table projection");
-        covered += 1;
-    }
-
     let preview_settings_rows = preview_settings::table
         .select((
             preview_settings::repository_identity,
@@ -1524,35 +1507,104 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(preview_settings_rows.is_empty());
     covered += 1;
 
-    let preview_session_rows =
-        preview_sessions::table
-            .select((
-                preview_sessions::repository_identity,
-                preview_sessions::provider_repository_id,
-                preview_sessions::pull_request_id,
-                preview_sessions::revision,
-                preview_sessions::generation,
-                preview_sessions::phase,
-                preview_sessions::connection,
-                preview_sessions::failure,
-                preview_sessions::stop_reason,
-                preview_sessions::cleanup_error,
-            ))
-            .limit(ZERO_ROWS)
-            .load::<(
-                String,
-                String,
-                String,
-                String,
-                i64,
-                String,
-                String,
-                Option<String>,
-                Option<String>,
-                i32,
-            )>(&mut connection)
-            .expect("preview session projection");
+    let preview_session_rows = preview_sessions::table
+        .select((
+            preview_sessions::repository_identity,
+            preview_sessions::provider_repository_id,
+            preview_sessions::pull_request_id,
+            preview_sessions::revision,
+            preview_sessions::generation,
+            preview_sessions::phase,
+            preview_sessions::connection,
+            preview_sessions::failure,
+            preview_sessions::stop_reason,
+            preview_sessions::cleanup_error,
+            preview_sessions::endpoint,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(
+            String,
+            String,
+            String,
+            String,
+            i64,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            i32,
+            Option<String>,
+        )>(&mut connection)
+        .expect("preview session projection");
     assert!(preview_session_rows.is_empty());
+    covered += 1;
+
+    type PreviewMappingRow = (String, String, String, String, i64, String, String, String);
+    let _: Vec<PreviewMappingRow> = preview_mapping::table
+        .select((
+            preview_mapping::repository_identity,
+            preview_mapping::provider_repository_id,
+            preview_mapping::pull_request_id,
+            preview_mapping::revision,
+            preview_mapping::generation,
+            preview_mapping::source_prefix,
+            preview_mapping::adapter_json,
+            preview_mapping::changed_paths_json,
+        ))
+        .limit(ZERO_ROWS)
+        .load(&mut connection)
+        .expect("preview mapping projection");
+    covered += 1;
+
+    let _: Vec<(String, String, i32, String, i32)> = flow_definitions::table
+        .select((
+            flow_definitions::id,
+            flow_definitions::name,
+            flow_definitions::archived,
+            flow_definitions::draft_json,
+            flow_definitions::latest_version,
+        ))
+        .limit(ZERO_ROWS)
+        .load(&mut connection)
+        .expect("flow definitions projection");
+    covered += 1;
+
+    let _: Vec<(String, i32, String)> = flow_versions::table
+        .select((flow_versions::flow_id, flow_versions::number, flow_versions::definition_json))
+        .limit(ZERO_ROWS)
+        .load(&mut connection)
+        .expect("flow versions projection");
+    covered += 1;
+
+    let _: Vec<(Option<i32>, String, String)> = flow_simulations::table
+        .select((
+            flow_simulations::id,
+            flow_simulations::flow_id,
+            flow_simulations::simulation_json,
+        ))
+        .limit(ZERO_ROWS)
+        .load(&mut connection)
+        .expect("flow simulations projection");
+    covered += 1;
+
+    let _: Vec<(String, String, i64, i32, String)> = flow_executions::table
+        .select((
+            flow_executions::id,
+            flow_executions::flow_id,
+            flow_executions::created_at_ms,
+            flow_executions::revision,
+            flow_executions::execution_json,
+        ))
+        .limit(ZERO_ROWS)
+        .load(&mut connection)
+        .expect("flow executions projection");
+    covered += 1;
+
+    let _: Vec<(String, String)> = flow_execution_agent_runs::table
+        .select((flow_execution_agent_runs::run_id, flow_execution_agent_runs::execution_id))
+        .limit(ZERO_ROWS)
+        .load(&mut connection)
+        .expect("flow execution agent runs projection");
     covered += 1;
 
     let preview_vm_rows = preview_vm_ownership::table
@@ -1565,10 +1617,11 @@ fn every_declared_column_survives_the_applied_migrations() {
             preview_vm_ownership::session_id,
             preview_vm_ownership::share_path,
             preview_vm_ownership::scratch_path,
-            preview_vm_ownership::process_identity,
+            preview_vm_ownership::owner_process_identity,
+            preview_vm_ownership::guest_liveness_json,
         ))
         .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, i64, String, String, String, Option<String>)>(
+        .load::<(String, String, String, String, i64, String, String, String, Option<String>, String)>(
             &mut connection,
         )
         .expect("preview VM ownership projection");

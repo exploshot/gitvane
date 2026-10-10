@@ -126,3 +126,82 @@ pub struct FlowRecord {
     pub versions: Vec<FlowVersion>,
     pub simulations: Vec<FlowSimulation>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FlowPackage {
+    pub repository_path: String,
+    pub title: String,
+    pub brief: String,
+    pub target_branch: String,
+    pub plan: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum FlowExecutionState {
+    Running,
+    Interrupted,
+    WaitingReview,
+    WaitingDelivery,
+    WaitingGateRetry,
+    Completed,
+    Rejected,
+    Stopped,
+    NeedsAttention,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum FlowNodeState {
+    Queued,
+    Running,
+    Waiting,
+    Completed,
+    Failed,
+    NeedsAttention,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FlowNodeExecution {
+    pub node_id: String,
+    pub state: FlowNodeState,
+    pub attempts: u32,
+    pub started_at_ms: Option<i64>,
+    pub finished_at_ms: Option<i64>,
+    pub agent_run_ids: Vec<String>,
+    pub local_pull_request_ids: Vec<String>,
+    pub review_verdicts: Vec<String>,
+    pub gate_results: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FlowExecutionEvent {
+    pub sequence: u32,
+    pub node_id: String,
+    pub state: FlowNodeState,
+    pub outcome: Option<String>,
+    pub attempt: u32,
+    pub at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FlowExecution {
+    pub id: String,
+    pub flow_id: String,
+    pub version: u32,
+    pub definition: FlowDefinition,
+    pub package: FlowPackage,
+    pub plan: Vec<String>,
+    pub state: FlowExecutionState,
+    pub current_node_id: String,
+    pub revision: u64,
+    pub nodes: Vec<FlowNodeExecution>,
+    pub events: Vec<FlowExecutionEvent>,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}

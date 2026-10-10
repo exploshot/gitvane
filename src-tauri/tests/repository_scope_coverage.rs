@@ -452,10 +452,11 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 36] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 37] = [
     "search_history",
     "start_agent_run",
     "start_preview",
+    "start_flow_execution",
     "analyze_dependencies",
     "compare_dependencies",
     "get_dependency_insight",
@@ -4120,6 +4121,7 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
     );
 
     let universe = universe();
+    assert!(path_bearing.contains("FlowPackage"));
     let payload_carrying: BTreeSet<String> = universe
         .commands
         .iter()
@@ -4133,6 +4135,7 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
          {PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR}",
         payload_carrying.len()
     );
+    assert!(payload_carrying.contains("start_flow_execution"));
 
     let scoped_target: BTreeSet<String> =
         SCOPED_TARGET_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
@@ -4439,6 +4442,34 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
             "{REMOTE_BRANCH_REVIEW_SNAPSHOT_AT} must read the selected tracking ref through git-engine"
         );
     }
+}
+
+#[test]
+fn flow_package_repository_is_admitted_before_execution() {
+    let universe = universe();
+    let (signature, block) = universe
+        .commands
+        .get("start_flow_execution")
+        .expect("start flow command must be registered");
+    assert_eq!(
+        payload_path_bearing_type(signature, &path_bearing_types()).as_deref(),
+        Some("FlowPackage")
+    );
+    let calls = EngineScan::of_block(block);
+    assert!(calls.calls.contains("require_granted_repository_path"));
+    assert!(calls.calls.contains("start"));
+    let first = block.stmts.first().expect("repository authorization check");
+    assert!(matches!(first, syn::Stmt::Expr(Expr::Try(check), Some(_))
+        if matches!(check.expr.as_ref(), Expr::MethodCall(call)
+            if call.method == "require_granted_repository_path"
+                && matches!(call.args.first(), Some(Expr::Call(path))
+                    if called_name(&path.func).as_deref() == Some("new")
+                        && matches!(path.args.first(), Some(Expr::Reference(reference))
+                            if matches!(reference.expr.as_ref(), Expr::Field(field)
+                                if matches!(field.base.as_ref(), Expr::Path(path))
+                                    if path.path.is_ident("package"))
+                                    && matches!(&field.member, syn::Member::Named(name)
+                                        if name == "repository_path"))))));
 }
 
 // see NGG-346 (G6): inspect the registry gate reached by the command.

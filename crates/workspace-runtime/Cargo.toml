@@ -7,7 +7,8 @@ license.workspace = true
 
 [features]
 lease-test-support = []
-test-support = ["store/test-support", "agents/test-support"]
+test-support = ["store/test-support", "agents/test-support", "wdio-preview-fixture"]
+wdio-preview-fixture = []
 
 [dependencies]
 agents = { workspace = true }

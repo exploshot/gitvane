@@ -97,7 +97,7 @@ async function submitFinishReview(verdict: SelectableVerdict, summary: string): 
 // confirmReviewDraftSubmission / reopenUnconfirmedReviewDraft had no caller.
 const isUnconfirmed = computed(() => drafts.records[props.id]?.draft?.state === 'unconfirmed')
 const isSubmittingDraft = computed(() => drafts.records[props.id]?.draft?.state === 'submitting')
-const isDraftUnavailable = computed(() => drafts.records[props.id]?.syncState === 'unavailable')
+const isDraftUnavailable = computed(() => ['unavailable', 'authorization'].includes(drafts.records[props.id]?.syncState ?? ''))
 const isInterrupted = computed(() => isSubmittingDraft.value && !isDraftUnavailable.value && !drafts.records[props.id]?.submitting && !props.submitting)
 const unconfirmedBusy = ref(false)
 async function confirmDraftSubmitted(): Promise<void> {
@@ -193,7 +193,7 @@ function updateAction(event: Event): void {
         </GcMenuButton>
       </div>
       <p v-if="finishReviewUnavailable" role="alert">{{ finishReviewUnavailable }}</p>
-      <p v-if="isDraftUnavailable" role="alert" data-ui="review-draft.unavailable">{{ drafts.records[id]?.error ?? draftCopy.unavailable }}</p>
+      <p v-if="isDraftUnavailable" role="alert" :data-ui="drafts.records[id]?.syncState === 'authorization' ? 'review-draft.authorization' : 'review-draft.unavailable'">{{ drafts.records[id]?.error ?? draftCopy.unavailable }}</p>
       <div v-if="isInterrupted" class="discard-review-confirm" role="alert" :aria-label="draftCopy.interruptedTitle">
         <p><strong>{{ draftCopy.interruptedTitle }}</strong> {{ draftCopy.interruptedBody }}</p>
         <p v-if="drafts.records[id]?.error">{{ drafts.records[id]?.error }}</p>

@@ -21,22 +21,25 @@ use shared_types::{
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs::{self, File};
+use std::future::Future;
 use std::io::Cursor;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
+use workspace_runtime::flow_execution::FlowProgress;
 use workspace_runtime::local_checks::{
     LocalCheckGuest, LocalCheckMutationFuture, LocalCheckMutationGate, ReviewDependencySources,
     WorktreeDirectoryIdentity, classify_wait, finish_check, resolve_local_check_programs,
-    run_local_check_suite, run_local_check_suite_contained, run_local_check_suite_with_backend,
-    run_review_check_suite_contained, run_review_check_suite_contained_with_gate,
-    run_review_check_suite_with_sources, run_review_check_suite_with_sources_and_checkpoint,
-    unavailable_review_check_suite,
+    run_flow_check_suite_contained, run_local_check_suite, run_local_check_suite_contained,
+    run_local_check_suite_with_backend, run_review_check_suite_contained,
+    run_review_check_suite_contained_with_gate, run_review_check_suite_with_sources,
+    run_review_check_suite_with_sources_and_checkpoint, unavailable_review_check_suite,
 };
 use workspace_runtime::local_review_quality::run_checks_with_gate;
 
@@ -1284,13 +1287,13 @@ enum Mode {
     UncertainStop,
 }
 
-struct FakeGuest {
+pub(super) struct FakeGuest {
     program: Option<PathBuf>,
     mode: Mode,
     launches: Arc<Mutex<Vec<Vec<OsString>>>>,
-    stopping: Arc<AtomicBool>,
-    stop_gate: Arc<Notify>,
-    attempted: Arc<AtomicBool>,
+    pub(super) stopping: Arc<AtomicBool>,
+    pub(super) stop_gate: Arc<Notify>,
+    pub(super) attempted: Arc<AtomicBool>,
     staged_cargo: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
     staged_npm: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
 }
@@ -1329,6 +1332,10 @@ impl FakeGuest {
             staged_cargo: Arc::new(Mutex::new(Vec::new())),
             staged_npm: Arc::new(Mutex::new(Vec::new())),
         }
+    }
+
+    pub(super) fn hanging() -> Self {
+        Self::new(Some(GUEST_PROGRAM), Mode::Hang)
     }
 }
 
@@ -1581,7 +1588,10 @@ impl ContainedWorkerSession for FakeSession {
                     }))
                 })
             }
-            Mode::Hang => Box::pin(async { std::future::pending().await }),
+            Mode::Hang => {
+                self.attempted.store(true, Ordering::Release);
+                Box::pin(async { std::future::pending().await })
+            }
             Mode::FailedOutput
             | Mode::BootFailure
             | Mode::HandshakeFailure
@@ -1743,6 +1753,98 @@ async fn timeout_waits_for_vm_teardown() {
     let result = run.await.expect("join").expect("run");
     assert_eq!(result.checks.len(), 1);
     assert_eq!(result.checks[0].status, LocalCheckStatus::TimedOut);
+    assert_eq!(fixture.worktree_count(), 0);
+    fixture.assert_active_checkout_untouched();
+}
+
+struct CheckProgress {
+    cancellation: watch::Receiver<bool>,
+}
+
+impl FlowProgress for CheckProgress {
+    fn ensure_active(&self) -> shared_errors::Result<()> {
+        if *self.cancellation.borrow() {
+            Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged })
+        } else {
+            Ok(())
+        }
+    }
+
+    fn cancelled<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            let mut cancellation = self.cancellation.clone();
+            loop {
+                if *cancellation.borrow_and_update() {
+                    return;
+                }
+                if cancellation.changed().await.is_err() {
+                    return;
+                }
+            }
+        })
+    }
+
+    fn persist<'a>(
+        &'a self,
+        _execution: &'a shared_types::flow::FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn flow_check_cancellation_waits_for_guest_teardown_and_removes_worktree() {
+    let fixture = Fixture::new();
+    let guest = Arc::new(FakeGuest::new(Some(GUEST_PROGRAM), Mode::Hang));
+    let path = fixture.path().to_str().expect("path").to_owned();
+    let head = fixture.head_oid.clone();
+    let stopping = Arc::clone(&guest.stopping);
+    let gate = Arc::clone(&guest.stop_gate);
+    let attempted = Arc::clone(&guest.attempted);
+    let (cancellation, receiver) = watch::channel(false);
+    let run = tokio::spawn(async move {
+        let definition = LocalCheckDefinition {
+            name: "cancelled-flow-check".to_owned(),
+            program: "sh".to_owned(),
+            args: Vec::new(),
+            timeout_secs: NORMAL_TIMEOUT_SECS,
+        };
+        let checks = resolve_local_check_programs(vec![definition], Some(guest.as_ref()));
+        run_flow_check_suite_contained(
+            &path,
+            PR_ID,
+            &head,
+            checks,
+            Some(guest.as_ref()),
+            &CheckProgress { cancellation: receiver },
+        )
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(WAIT_SECS), async {
+        while !attempted.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(POLL_MILLIS)).await;
+        }
+    })
+    .await
+    .expect("guest started");
+    cancellation.send_replace(true);
+    tokio::time::timeout(Duration::from_secs(WAIT_SECS), async {
+        while !stopping.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(POLL_MILLIS)).await;
+        }
+    })
+    .await
+    .expect("guest stop began");
+    assert_eq!(fixture.worktree_count(), 1);
+    assert!(!run.is_finished());
+    gate.notify_one();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(WAIT_SECS), run)
+            .await
+            .expect("check deadline")
+            .expect("check task"),
+        Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged })
+    );
     assert_eq!(fixture.worktree_count(), 0);
     fixture.assert_active_checkout_untouched();
 }

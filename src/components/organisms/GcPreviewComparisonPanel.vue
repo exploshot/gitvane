@@ -10,6 +10,7 @@ import {
   PREVIEW_COMPARISON_WIDTH_PX, PREVIEW_COPY as copy,
 } from '@/constants/preview'
 import { usePreviewStore } from '@/stores/preview'
+import type { PreviewState } from '@/stores/preview'
 import type { PreviewProposalLayer, ResolutionContext } from '@/types/generated/bindings'
 
 const props = defineProps<{
@@ -18,20 +19,29 @@ const props = defineProps<{
   pullRequestId: string | null
   baseRevision: string | null
   headRevision: string
+  baseChangedPaths?: string[]
+  headChangedPaths?: string[]
+  changedPathsComplete?: boolean
+  selectedPath?: string | null
+  baseSelectedPath?: string | null
 }>()
 const emit = defineEmits<{ close: [] }>()
 const store = usePreviewStore()
 const closeButton = ref<InstanceType<typeof GcButton> | null>(null)
 const pair = ref({ tabId: props.tabId, repositoryPath: props.repositoryPath,
-  pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision })
+  pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision,
+  baseChangedPaths: props.baseChangedPaths ?? [], headChangedPaths: props.headChangedPaths ?? [],
+  changedPathsComplete: props.changedPathsComplete })
 const baseId = computed(() => `${pair.value.tabId}:preview:before:${pair.value.baseRevision}`)
 const headId = computed(() => `${pair.value.tabId}:preview:after:${pair.value.headRevision}`)
 const identicalRevisions = computed(() => pair.value.baseRevision !== null
   && pair.value.baseRevision === pair.value.headRevision)
 const baseState = computed(() => store.records[baseId.value] ?? null)
 const headState = computed(() => store.records[headId.value] ?? null)
-const repositoryUnavailable = computed(() => baseState.value?.unavailable === 'repository'
-  || headState.value?.unavailable === 'repository')
+function repositoryLost(state: PreviewState | null): boolean {
+  return state?.status?.kind === 'unavailable' && state.status.reason === 'repository'
+}
+const repositoryUnavailable = computed(() => repositoryLost(baseState.value) || repositoryLost(headState.value))
 const basePane = ref<InstanceType<typeof GcPreviewPanel> | null>(null)
 const headPane = ref<InstanceType<typeof GcPreviewPanel> | null>(null)
 const view = ref<'sideBySide' | 'before' | 'after'>('sideBySide')
@@ -41,10 +51,11 @@ const copiedFrom = ref<string | null>(null)
 const configurationError = ref<string | null>(null)
 let repositoryEpoch = 0
 const copying = ref(false)
-const beforeSessionPending = computed(() => baseState.value?.loading === true
+const beforeSessionPending = computed(() => baseState.value?.status?.kind === 'loading'
   || (baseState.value?.sessionLookups ?? 0) > 0)
 const beforeSessionBlocked = computed(() => beforeSessionPending.value
-  || baseState.value?.unavailable != null || baseState.value?.error != null)
+  || baseState.value?.status?.kind === 'unavailable' || baseState.value?.status?.kind === 'rejected'
+  || baseState.value?.status?.kind === 'conflict' || baseState.value?.error != null)
 const confirmingOverwrite = ref(false)
 watch(repositoryUnavailable, unavailable => {
   if (!unavailable) return
@@ -71,13 +82,13 @@ const maxActive = availableMemory !== undefined
 const onDemand = maxActive === PREVIEW_COMPARISON_ON_DEMAND_SESSIONS
 
 function active(state: typeof baseState.value): boolean {
-  return state?.loading === true || (state?.sessionLookups ?? 0) > 0
+  const session = state?.status?.kind === 'configured' ? state.status.session : null
+  return state?.status?.kind === 'loading' || (state?.sessionLookups ?? 0) > 0
     || state?.starting === true || state?.stopping === true
-    || state?.startPendingConfirmation === true || state?.unavailableFromSessionLookup === true
-    || state?.stopPendingConfirmation === true
-    || state?.session?.guestRunning === true
-    || state?.session?.phase === 'running' || state?.session?.phase === 'ready'
-    || state?.session?.phase === 'stopping'
+    || state?.startPendingConfirmation === true || state?.stopPendingConfirmation === true
+    || state?.unavailableFromSessionLookup === true || state?.liveGeneration != null || session?.guestRunning === true
+    || session?.phase === 'running' || session?.phase === 'ready'
+    || session?.phase === 'stopping'
 }
 
 function canStart(side: 'base' | 'head'): boolean {
@@ -106,8 +117,9 @@ async function stopBoth(): Promise<boolean> {
     ? [[headId.value, headState.value] as const]
     : [[baseId.value, baseState.value] as const, [headId.value, headState.value] as const]
   for (const [id, state] of sides) {
-    if (pendingLookupStops.has(id) && state?.session === null && state.loading !== true
-      && (state.sessionLookups ?? 0) === 0 && state.unavailable == null && state.error == null) {
+    if (pendingLookupStops.has(id) && state?.status?.kind === 'configured' && state.status.session === null
+      && state.sessionLookups === 0 && state.error === null && !state.startPendingConfirmation
+      && !state.stopPendingConfirmation) {
       pendingLookupStops.delete(id)
       pendingStops.delete(id)
     }
@@ -122,7 +134,7 @@ async function stopBoth(): Promise<boolean> {
       pendingLookupStops.delete(target[0])
     } else {
       pendingStops.add(target[0])
-      if (target[1]?.session === null && (target[1]?.loading === true || (target[1]?.sessionLookups ?? 0) > 0)
+      if ((target[1]?.status?.kind === 'loading' || (target[1]?.sessionLookups ?? 0) > 0)
         && target[1]?.startPendingConfirmation !== true && target[1]?.unavailableFromSessionLookup !== true) {
         pendingLookupStops.add(target[0])
       }
@@ -153,7 +165,9 @@ async function refreshPair(): Promise<void> {
   }
   if (closing.value) return
   pair.value = { tabId: props.tabId, repositoryPath: props.repositoryPath,
-    pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision }
+    pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision,
+    baseChangedPaths: props.baseChangedPaths ?? [], headChangedPaths: props.headChangedPaths ?? [],
+    changedPathsComplete: props.changedPathsComplete }
   copiedFrom.value = null
   configurationError.value = null
   confirmingOverwrite.value = false
@@ -166,7 +180,7 @@ async function retryStop(): Promise<void> {
 
 function requestCopyConfiguration(): void {
   const before = baseState.value
-  if (stale.value || copying.value || beforeSessionBlocked.value || headState.value?.unavailable === 'repository'
+  if (stale.value || copying.value || beforeSessionBlocked.value || repositoryLost(headState.value)
     || !before?.identity || !headState.value?.settings
     || copySettingsMatch.value) return
   if (before.settings !== null) {
@@ -184,7 +198,7 @@ async function copyConfiguration(): Promise<void> {
   const currentCopy = () => !stale.value && !closing.value && !repositoryUnavailable.value
     && repositoryEpoch === requestedRepositoryEpoch && pair.value === requestedPair
   if (identity === undefined || identity === null || source === undefined || source === null
-    || stale.value || copying.value || beforeSessionBlocked.value || headState.value?.unavailable === 'repository'
+    || stale.value || copying.value || beforeSessionBlocked.value || repositoryLost(headState.value)
     || copySettingsMatch.value) return
   confirmingOverwrite.value = false
   copying.value = true
@@ -202,7 +216,7 @@ async function copyConfiguration(): Promise<void> {
       }
     }
     if (beforeSessionBlocked.value) { configurationError.value = copy.copyConfigurationFailed; return }
-    await savePreviewProposal(identity, layers, context)
+    await savePreviewProposal(identity, layers, context, baseState.value?.settings?.proposalSha256 ?? null)
     if (!currentCopy()) return
     if (beforeSessionBlocked.value || active(baseState.value)) {
       configurationError.value = copy.copyConfigurationFailed
@@ -217,7 +231,9 @@ async function copyConfiguration(): Promise<void> {
     const refreshed = baseState.value
     if (refreshed === null || refreshed.identity === null || refreshed.settings === null
       || refreshed.error !== null
-      || refreshed.unavailable !== null
+      || refreshed.status.kind === 'unavailable' || refreshed.status.kind === 'rejected'
+      || refreshed.status.kind === 'authorization'
+      || refreshed.status.kind === 'conflict'
       || refreshed.identity.repositoryIdentity !== identity.repositoryIdentity
       || refreshed.identity.providerRepositoryId !== identity.providerRepositoryId
       || refreshed.identity.pullRequestId !== identity.pullRequestId
@@ -236,7 +252,7 @@ async function copyConfiguration(): Promise<void> {
 }
 
 async function syncRoute(): Promise<void> {
-  if (stale.value || baseState.value?.unavailable === 'repository' || headState.value?.unavailable === 'repository') return
+  if (stale.value || repositoryUnavailable.value) return
   await Promise.allSettled([
     basePane.value?.openRoute(route.value),
     headPane.value?.openRoute(route.value),
@@ -278,7 +294,7 @@ defineExpose({
     <p v-if="!repositoryUnavailable && !identicalRevisions">{{ copy.independentState }}</p>
     <div v-if="!repositoryUnavailable && !identicalRevisions" class="comparison-route">
       <input v-model="route" :aria-label="copy.routeToSync" />
-      <GcButton :disabled="stale || pair.baseRevision === null || view !== 'sideBySide' || baseState?.unavailable === 'repository' || headState?.unavailable === 'repository'" @click="syncRoute">{{ copy.syncRoute }}</GcButton>
+      <GcButton :disabled="stale || pair.baseRevision === null || view !== 'sideBySide' || repositoryUnavailable" @click="syncRoute">{{ copy.syncRoute }}</GcButton>
     </div>
     <p v-if="!repositoryUnavailable && copiedFrom !== null" data-ui="preview.configuration-source">{{ copy.configurationSource(copiedFrom) }}</p>
     <p v-if="!repositoryUnavailable && configurationError !== null" role="status" data-ui="preview.configuration-error">{{ configurationError }}</p>
@@ -289,9 +305,12 @@ defineExpose({
           <GcPreviewPanel ref="basePane" :key="baseId" :tab-id="baseId"
             :repository-path="pair.repositoryPath" :pull-request-id="pair.pullRequestId"
             :revision="pair.baseRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
+            :changed-paths="stale ? pair.baseChangedPaths : baseChangedPaths"
+            :changed-paths-complete="stale ? pair.changedPathsComplete : changedPathsComplete"
+            :selected-path="stale ? null : baseSelectedPath"
             :side-label="copy.before" :comparison-stale="stale" :start-allowed="canStart('base')"
             :comparison-viewport="viewport" :browser-visible="view !== 'after'" @viewport-change="viewport = $event" @close="closeComparison" />
-          <GcButton v-if="baseState?.identity && headState?.settings && headState?.unavailable !== 'repository' && !copySettingsMatch && !stale && !beforeSessionBlocked"
+          <GcButton v-if="baseState?.identity && headState?.settings && !repositoryUnavailable && !copySettingsMatch && !stale && !beforeSessionBlocked"
             :disabled="copying" data-ui="preview.copy-configuration" @click="requestCopyConfiguration">
             {{ copy.copyConfiguration }}
           </GcButton>
@@ -301,11 +320,14 @@ defineExpose({
         <GcPreviewPanel ref="headPane" :key="headId" :tab-id="headId"
           :repository-path="pair.repositoryPath" :pull-request-id="pair.pullRequestId"
           :revision="pair.headRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
+          :changed-paths="stale ? pair.headChangedPaths : headChangedPaths"
+          :changed-paths-complete="stale ? pair.changedPathsComplete : changedPathsComplete"
+          :selected-path="stale ? null : selectedPath"
           :side-label="identicalRevisions ? copy.identicalRevisions : copy.after" :comparison-stale="stale" :start-allowed="canStart('head')"
           :comparison-viewport="viewport" :browser-visible="identicalRevisions || view !== 'before'" @viewport-change="viewport = $event" @close="closeComparison" />
       </section>
     </div>
-    <GcModal v-if="confirmingOverwrite && !stale && baseState?.unavailable !== 'repository' && headState?.unavailable !== 'repository'" open role="alertdialog" :title="copy.overwriteTitle" @close="confirmingOverwrite = false">
+    <GcModal v-if="confirmingOverwrite && !stale && !repositoryUnavailable" open role="alertdialog" :title="copy.overwriteTitle" @close="confirmingOverwrite = false">
       <p>{{ copy.overwriteDescription }}</p>
       <div class="flex gap-gc-8">
         <GcButton data-ui="preview.cancel-overwrite" variant="secondary" autofocus @click="confirmingOverwrite = false">{{ copy.cancelOverwrite }}</GcButton>

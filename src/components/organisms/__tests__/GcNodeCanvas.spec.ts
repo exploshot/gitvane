@@ -127,4 +127,18 @@ describe('GcNodeCanvas', () => {
     expect(wrapper.emitted('select')).toEqual([['worker']])
     expect(wrapper.emitted('deleteNodes')).toBeUndefined()
   })
+
+  it('emits approve and reject for a waiting checkpoint on the canvas', async () => {
+    const data = graph()
+    const nodes = data.nodes.map(node => node.id === 'worker'
+      ? { ...node, state: 'waiting' as const, checkpoint: true, attemptLabel: '2/2' }
+      : node)
+    expect(nodes).toHaveLength(2)
+    const wrapper = mount(GcNodeCanvas, { props: { graph: { ...data, nodes }, mode: 'view', selectedId: null } })
+    await wrapper.get('[data-node="worker"] [aria-label="Approve"]').trigger('click')
+    await wrapper.get('[data-node="worker"] [aria-label="Reject"]').trigger('click')
+    expect(wrapper.emitted('approve')).toEqual([['worker']])
+    expect(wrapper.emitted('reject')).toEqual([['worker']])
+    expect(wrapper.get('[data-node="worker"]').text()).toContain('2/2')
+  })
 })

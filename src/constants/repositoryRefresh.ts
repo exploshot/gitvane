@@ -43,6 +43,11 @@ export const REFRESH_COPY = {
 } as const
 
 export const REPOSITORY_SESSION_ERROR_CODE = 'repository_not_in_session'
+export const REMOTE_SESSION_UNAVAILABLE_ERROR_CODE = 'remote_connect'
+
+export const REPOSITORY_LOSS_ERROR_CODES: ReadonlySet<string> = new Set([
+  'repository_not_found', 'repository_path_unavailable',
+])
 
 export const REPOSITORY_GONE_ERROR_CODES: ReadonlySet<string> = new Set([
   'repository_not_found', 'repository_path_unavailable',
@@ -53,9 +58,9 @@ export const REMOTE_SESSION_ERROR_CODES: ReadonlySet<string> = new Set([
 ])
 
 export const REPOSITORY_UNAVAILABLE_ERROR_CODES: ReadonlySet<string> = new Set([
-  'repository_not_found', 'repository_path_unavailable', 'worktree_not_a_working_tree', REPOSITORY_SESSION_ERROR_CODE,
-  'remote_peer_closed', 'remote_session_unavailable',
-  'transport_repository_not_found', 'repository_endpoint_unsupported',
+  ...REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE,
+  REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, ...REMOTE_SESSION_ERROR_CODES,
+  'worktree_not_a_working_tree', 'transport_repository_not_found', 'repository_endpoint_unsupported',
 ])
 
 export function isRepositoryUnavailableCode(code: string): boolean {

@@ -616,9 +616,8 @@ impl<S: ToolingSource> AgentToolingService<S> {
     }
 
     fn admit_path(&self, repository_path: &str) -> Result<RepositoryAdmission> {
-        self.scope
-            .admit(Path::new(repository_path))
-            .map_err(|_| rejected(AgentToolingRejection::Denied))
+        self.scope.require_granted_repository_path(Path::new(repository_path))?;
+        self.scope.admit(Path::new(repository_path))
     }
 
     pub async fn get_tooling_configuration_status(

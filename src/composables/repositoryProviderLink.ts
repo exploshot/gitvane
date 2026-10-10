@@ -4,7 +4,8 @@ import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBoot
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import type { NotLinkedReason } from '@/constants/repositoryPullRequestsPanel'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
-import { REMOTE_SESSION_ERROR_CODES, REPOSITORY_GONE_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
+import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_GONE_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
+import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
 import { commands } from '@/api/ipcCommands'
@@ -13,6 +14,7 @@ import { errorMessage } from '@/utils/ipcError'
 
 export type RepositoryProviderLink =
   | { kind: 'notLinked'; reason: NotLinkedReason }
+  | { kind: 'authorization'; message: string }
   | { kind: 'unavailable'; scope: 'repository' | 'remoteSession'; message: string }
   | { kind: 'ambiguousRepositories'; candidates: LinkedProviderRepository[] }
   | { kind: 'connected'; repository: LinkedProviderRepository; connectionId: string; linkedRemoteId?: string }
@@ -29,10 +31,13 @@ async function connectedLink(linked: LinkedProviderRepository, providers: Return
 }
 
 function unavailableForCode(code: string): RepositoryProviderLink | null {
-  if (REPOSITORY_GONE_ERROR_CODES.has(code) || code === REPOSITORY_SESSION_ERROR_CODE) {
+  if (code === REPOSITORY_SESSION_ERROR_CODE) {
+    return { kind: 'authorization', message: REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session }
+  }
+  if (REPOSITORY_GONE_ERROR_CODES.has(code)) {
     return { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
   }
-  if (REMOTE_SESSION_ERROR_CODES.has(code)) {
+  if (REMOTE_SESSION_ERROR_CODES.has(code) || code === REMOTE_SESSION_UNAVAILABLE_ERROR_CODE) {
     return { kind: 'unavailable', scope: 'remoteSession', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.remoteSessionUnavailable }
   }
   return null
@@ -44,8 +49,7 @@ async function resolveProviderLink(repoPath: string, allowUnverified: boolean): 
   try {
     outcome = await commands.resolveRepositoryProviderLink(repoPath)
   } catch (reason: unknown) {
-    if (typeof reason === 'object' && reason !== null && 'code' in reason
-      && typeof reason.code === 'string') {
+    if (typeof reason === 'object' && reason !== null && 'code' in reason && typeof reason.code === 'string') {
       const unavailable = unavailableForCode(reason.code)
       if (unavailable !== null) return unavailable
     }
@@ -105,7 +109,7 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
       const link = await resolveRepositoryProviderLink(path)
       if (owner !== generation) return
       if (link.kind === 'connected') accountId.value = link.repository.providerAccountId
-      else if (link.kind === 'error' || link.kind === 'unavailable') failure.value = link.message
+      else if (link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization') failure.value = link.message
     } catch (reason: unknown) {
       if (owner === generation) failure.value = errorMessage(reason, SAVED_PR_VIEW_COPY.accountFailed)
     }

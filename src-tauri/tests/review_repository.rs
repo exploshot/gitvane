@@ -7,6 +7,7 @@ mod ipc_registration {
 }
 
 const MINIMUM_COMMAND_POPULATION: usize = 300;
+const EXPECTED_COMMAND_COUNT: usize = 377;
 const EXPECTED_PROGRESS_COMMAND_COUNT: usize = 3;
 const MINIMUM_REVIEW_COMMAND_POPULATION: usize = 8;
 const PROGRESS_ARGUMENT: &str = "progress";
@@ -38,6 +39,7 @@ fn ipc_inventory_matches_registered_commands() {
     assert_eq!(validation.code, ngg::error::IpcErrorCode::Validation);
     let registrations = ipc_registration::registered_source_commands();
     assert!(registrations.len() >= MINIMUM_COMMAND_POPULATION);
+    assert_eq!(registrations.len(), EXPECTED_COMMAND_COUNT);
     assert_eq!(
         registrations.len(),
         include_str!("fixtures/ipc_command_signatures.txt").lines().count()
@@ -126,6 +128,8 @@ fn ipc_inventory_matches_registered_commands() {
         "inspect_context_target",
         "get_file_history",
         "get_file_blame",
+        "get_preview_adapter",
+        "focus_preview_instance",
     ] {
         assert!(unique.contains(&command.to_owned()));
     }

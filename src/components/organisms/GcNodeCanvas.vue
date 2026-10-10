@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import { FLOW_CANVAS, FLOW_COPY, FLOW_GROUPS, FLOW_NODE_TYPES } from '@/constants/flows'
+import { FLOW_CANVAS, FLOW_COPY, FLOW_GROUPS, FLOW_NODE_TYPES, FLOW_STATUS_ICONS } from '@/constants/flows'
 import type { NodeCanvasGraph, NodeCanvasNode } from '@/types/nodeCanvas'
 
 const props = defineProps<{
@@ -25,6 +25,8 @@ const emit = defineEmits<{
   undo: []
   redo: []
   layout: []
+  approve: [id: string]
+  reject: [id: string]
 }>()
 
 const viewport = ref<HTMLElement | null>(null)
@@ -400,7 +402,7 @@ function changeZoom(direction: -1 | 1): void {
               :x="edgeX(nodes.get(edge.from)!, nodes.get(edge.to)!)"
               :y="edgeY(nodes.get(edge.from)!, nodes.get(edge.to)!, edge.port) - FLOW_CANVAS.grid / 2"
               class="node-canvas-wire-label"
-            >{{ edge.label }}</text>
+            >{{ edge.label }}{{ edge.takenCount ? ` · ${edge.takenCount}` : '' }}</text>
           </template>
         </template>
         <path
@@ -423,7 +425,12 @@ function changeZoom(direction: -1 | 1): void {
       >
         <span class="node-canvas-icon">{{ node.icon }}</span>
         <strong>{{ node.label }}</strong>
-        <small>{{ node.subtitle }}</small>
+        <small>{{ node.subtitle }}<span v-if="node.attemptLabel"> · {{ node.attemptLabel }}</span><span v-if="node.durationLabel"> · {{ node.durationLabel }}</span></small>
+        <span v-if="mode === 'view'" class="node-canvas-status" :aria-label="node.state">{{ FLOW_STATUS_ICONS[node.state] }}</span>
+        <div v-if="mode === 'view' && node.checkpoint" class="node-canvas-checkpoint">
+          <button type="button" :aria-label="FLOW_COPY.approve" @click.stop="emit('approve', node.id)">{{ FLOW_COPY.approve }}</button>
+          <button type="button" :aria-label="FLOW_COPY.reject" @click.stop="emit('reject', node.id)">{{ FLOW_COPY.reject }}</button>
+        </div>
         <span v-if="node.problems.length" class="node-canvas-invalid" :title="node.problems.join('; ')">{{ FLOW_COPY.invalidNode }}</span>
         <button
           v-if="mode === 'edit' && node.input"
@@ -527,4 +534,7 @@ function changeZoom(direction: -1 | 1): void {
 .node-canvas-selection { position: absolute; border: var(--gc-size-1) solid var(--gc-ac); background: var(--gc-acbg); pointer-events: none; }
 .node-canvas-edge-delete { position: absolute; display: grid; place-items: center; width: var(--gc-size-24); height: var(--gc-size-24); border-radius: 50%; background: var(--gc-elev); border: var(--gc-size-1) solid var(--gc-ac); transform: translate(-50%, -50%); }
 .node-canvas-view .node-canvas-card { cursor: default; }
+.node-canvas-status { position: absolute; right: var(--gc-size-8); top: var(--gc-size-8); color: var(--gc-ac2); }
+.node-canvas-checkpoint { position: absolute; top: calc(100% + var(--gc-size-4)); left: 0; display: flex; gap: var(--gc-size-4); z-index: 1; }
+.node-canvas-checkpoint button { padding: var(--gc-size-4) var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-ac); border-radius: var(--gc-size-4); background: var(--gc-elev); }
 </style>

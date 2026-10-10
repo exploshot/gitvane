@@ -1,10 +1,38 @@
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import type {
-  FlowDefinition, FlowRecord, FlowSimulation, FlowSummary, FlowVersion,
+  FlowDefinition, FlowExecution, FlowPackage, FlowRecord, FlowSimulation, FlowSummary, FlowVersion,
 } from '@/types/generated/bindings'
 
 export class FlowApiError extends IpcApiError {}
+
+export async function listFlowExecutions(flowId: string): Promise<FlowExecution[]> {
+  return unwrapIpc(await commands.listFlowExecutions(flowId), FlowApiError)
+}
+
+export async function getFlowExecution(id: string): Promise<FlowExecution> {
+  return unwrapIpc(await commands.getFlowExecution(id), FlowApiError)
+}
+
+export async function getFlowExecutionForRun(runId: string): Promise<FlowExecution | null> {
+  return unwrapIpc(await commands.getFlowExecutionForRun(runId), FlowApiError)
+}
+
+export async function startFlowExecution(flowId: string, version: number, packageValue: FlowPackage): Promise<FlowExecution> {
+  return unwrapIpc(await commands.startFlowExecution(flowId, version, packageValue), FlowApiError)
+}
+
+export async function approveFlowExecution(id: string, expectedRevision: number): Promise<FlowExecution> {
+  return unwrapIpc(await commands.approveFlowExecution(id, expectedRevision), FlowApiError)
+}
+
+export async function rejectFlowExecution(id: string, expectedRevision: number): Promise<FlowExecution> {
+  return unwrapIpc(await commands.rejectFlowExecution(id, expectedRevision), FlowApiError)
+}
+
+export async function stopFlowExecution(id: string, expectedRevision: number): Promise<FlowExecution> {
+  return unwrapIpc(await commands.stopFlowExecution(id, expectedRevision), FlowApiError)
+}
 
 export async function listFlows(): Promise<FlowSummary[]> {
   return unwrapIpc(await commands.listFlows(), FlowApiError)

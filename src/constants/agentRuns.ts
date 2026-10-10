@@ -178,6 +178,7 @@ export const AGENT_RUN_COPY = {
   title: 'Agents',
   unavailable: 'Repository unavailable',
   unavailableDetail: 'Open an available repository to inspect agent runs.',
+  authorization: 'Repository access has not been granted in this session.',
   loading: 'Loading agent runs…',
   failed: 'Agent runs could not be loaded.',
   retry: 'Retry',

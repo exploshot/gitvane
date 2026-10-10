@@ -155,7 +155,7 @@ fn preview_mapping_remote_lifecycle_failures_are_typed_unavailable() {
     let unrelated = shared_errors::Error::Validation { reason: "bad request".to_owned() };
     assert_eq!(
         target::preview_mapping_unavailable(&Failure::from(&grant)),
-        Some(PreviewMappingUnavailable::RemoteSession)
+        Some(PreviewMappingUnavailable::RemoteAuthorization)
     );
     assert_eq!(
         target::preview_mapping_unavailable(&Failure::from(&session)),

@@ -460,7 +460,7 @@ watch(() => localTab.value?.id, () => {
 }, { immediate: true })
 watch(() => tab.value?.id, () => { previewOpen.value = false })
 watch(() => providerTab.value?.id, (id) => {
-  if (id !== undefined && drafts.records[id]?.syncState === 'unavailable') void drafts.refreshRepository(id)
+  if (id !== undefined && ['unavailable', 'authorization'].includes(drafts.records[id]?.syncState ?? '')) void drafts.refreshRepository(id)
 }, { immediate: true })
 watch(() => [tab.value?.id, record.value?.section, record.value?.detail?.files.nextCursor,
   record.value?.detail?.files.items.length, record.value?.detail?.request.changedFiles, record.value?.busy] as const,

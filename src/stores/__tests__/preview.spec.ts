@@ -178,6 +178,27 @@ describe('preview store', () => {
     expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'repository' })
   })
 
+  it('classifies an ungranted repository as authorization during open, refresh, and start', async () => {
+    const store = usePreviewStore()
+    api.resolvePreviewIdentity.mockRejectedValueOnce(new PreviewApiError({
+      code: 'repository_not_in_session', message: 'grant denied',
+    }))
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'authorization' })
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION, true)
+    api.getPreviewSession.mockRejectedValueOnce(new PreviewApiError({
+      code: 'repository_not_in_session', message: 'grant denied',
+    }))
+    await store.refresh(TAB)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'authorization' })
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION, true)
+    api.startPreview.mockRejectedValueOnce(new PreviewApiError({
+      code: 'repository_not_in_session', message: 'grant denied',
+    }))
+    await store.start(TAB, REPOSITORY)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'authorization' })
+  })
+
   it('does not classify a start failure by its message', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)

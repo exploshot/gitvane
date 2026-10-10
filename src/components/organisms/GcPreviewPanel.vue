@@ -87,6 +87,7 @@ const status = computed(() => {
   const current = state.value
   if (current === null || current.status.kind === 'loading') return ''
   if (current.status.kind === 'conflict') return copy.configurationChanged
+  if (current.status.kind === 'authorization') return copy.repositoryAuthorization
   if (current.status.kind === 'unavailable') return copy.unavailableReason(current.status.reason)
   if (current.status.kind === 'rejected') return copy.rejection(current.status.reason)
   if (current.status.kind === 'none') return copy.noConfiguration

@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
 import { PreviewApiError, approvePreviewConfiguration, exportPreviewConfiguration, getPreviewConfiguration, getPreviewSession, readPreviewConfigurationSource, resolvePreviewIdentity, savePreviewProposal, startPreview, stopPreview, writePreviewConfiguration } from '@/api/preview'
 import { PREVIEW_COPY } from '@/constants/preview'
-import { REPOSITORY_LOSS_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { PreviewConfigurationSource, PreviewIdentity, PreviewProposal, PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSettings, PreviewUnavailable, ResolutionContext } from '@/types/generated/bindings'
 
@@ -34,6 +34,7 @@ export type PreviewStatus =
   | { kind: 'configured'; session: PreviewSession | null }
   | { kind: 'conflict' }
   | { kind: 'rejected'; reason: PreviewRejection }
+  | { kind: 'authorization' }
   | { kind: 'unavailable'; reason: PreviewUnavailable }
   | { kind: 'none' }
 
@@ -47,6 +48,7 @@ const PREVIEW_STATUS_PRECEDENCE = {
   configured: { read: 'replace', poll: 'apply', action: 'apply' },
   conflict: { read: 'replace', poll: 'keep', action: 'keep' },
   rejected: { read: 'replace', poll: 'keep', action: 'keep' },
+  authorization: { read: 'replace', poll: 'keep', action: 'keep' },
   unavailable: { read: 'replace', poll: 'recoverSession', action: 'keep' },
   none: { read: 'replace', poll: 'keep', action: 'keep' },
 } as const
@@ -66,6 +68,10 @@ function staleProposal(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'ipcError' in error
     && typeof error.ipcError === 'object' && error.ipcError !== null
     && 'code' in error.ipcError && error.ipcError.code === STALE_PROPOSAL_CODE
+}
+
+function repositoryGrantRefused(error: unknown): boolean {
+  return error instanceof PreviewApiError && error.ipcError.code === REPOSITORY_SESSION_ERROR_CODE
 }
 
 export function transitionPreviewStatus(status: PreviewStatus, event: PreviewStatusEvent): PreviewStatus {
@@ -176,12 +182,17 @@ export const usePreviewStore = defineStore('preview', () => {
       if (state.source === 'detected') state.draftText = JSON.stringify(state.settings.proposal, null, 2)
       state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'configured', session: null } })
       await refresh(tabId)
-    } catch {
+    } catch (error) {
       if (current(tabId, state)) {
-        state.error = PREVIEW_COPY.error
-        state.status = transitionPreviewStatus(state.status, { kind: 'read', status: {
-          kind: 'unavailable', reason: state.identity === null ? 'repository' : 'configuration',
-        } })
+        if (repositoryGrantRefused(error)) {
+          state.error = PREVIEW_COPY.repositoryAuthorization
+          state.status = { kind: 'authorization' }
+        } else {
+          state.error = PREVIEW_COPY.error
+          state.status = transitionPreviewStatus(state.status, { kind: 'read', status: {
+            kind: 'unavailable', reason: state.identity === null ? 'repository' : 'configuration',
+          } })
+        }
       }
     } finally {
       if (current(tabId, state)) {
@@ -324,12 +335,17 @@ export const usePreviewStore = defineStore('preview', () => {
           : outcome.kind === 'unavailable' ? { kind: 'unavailable', reason: outcome.value } : { kind: 'none' } })
         if (outcome.kind === 'unavailable' && state.status.kind === 'unavailable') state.unavailableFromSessionLookup = true
       }
-    } catch {
+    } catch (error) {
       if (current(tabId, state) && previewSession(state.status) === observed
         && state.sessionLookupGeneration === lookupGeneration
         && (state.status.kind !== 'unavailable' || state.unavailableFromSessionLookup)) {
-        state.status = transitionPreviewStatus(state.status, { kind: 'poll', outcome: { kind: 'failed' } })
-        if (state.status.kind === 'unavailable') state.unavailableFromSessionLookup = true
+        if (repositoryGrantRefused(error)) {
+          state.status = { kind: 'authorization' }
+          state.unavailableFromSessionLookup = false
+        } else {
+          state.status = transitionPreviewStatus(state.status, { kind: 'poll', outcome: { kind: 'failed' } })
+          if (state.status.kind === 'unavailable') state.unavailableFromSessionLookup = true
+        }
       }
     } finally {
       state.sessionLookups -= 1
@@ -383,13 +399,15 @@ export const usePreviewStore = defineStore('preview', () => {
       tasks.settle(taskId)
     } catch (error) {
       if (current(tabId, state)) {
+        const authorization = repositoryGrantRefused(error)
         const reason = error instanceof PreviewApiError && REPOSITORY_LOSS_ERROR_CODES.has(error.ipcError.code)
           ? 'repository' : 'session'
-        state.status = state.unavailableFromSessionLookup
+        state.status = authorization ? { kind: 'authorization' } : state.unavailableFromSessionLookup
           ? { kind: 'unavailable', reason }
           : transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'unavailable', reason } })
         state.unavailableFromSessionLookup = false
-        tasks.fail(taskId, reason === 'repository' ? PREVIEW_COPY.unavailableReason(reason) : PREVIEW_COPY.error, null)
+        tasks.fail(taskId, authorization ? PREVIEW_COPY.repositoryAuthorization
+          : reason === 'repository' ? PREVIEW_COPY.unavailableReason(reason) : PREVIEW_COPY.error, null)
       }
       else tasks.abandon(taskId)
     } finally {

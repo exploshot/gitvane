@@ -206,6 +206,21 @@ fn mcp_advertises_revert_abort_on_conflict() {
 }
 
 #[test]
+fn mcp_advertises_changelog_range_tool() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1702, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    let matching = tools.iter().filter(|tool| tool["name"] == "changelog").collect::<Vec<_>>();
+    assert_eq!(matching.len(), 1);
+    assert!(matching[0]["inputSchema"]["required"].as_array().unwrap().contains(&json!("range")));
+    let response = call_tool(&mut server, 1703, "changelog", json!({"range": "HEAD..HEAD"}));
+    assert_success(&response["result"]["structuredContent"], "changelog", "changelog");
+    assert_eq!(response["result"]["structuredContent"]["result"]["data"]["fromRef"], "HEAD");
+}
+
+#[test]
 fn mcp_file_open_and_reveal_are_advertised_and_refuse_traversal() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

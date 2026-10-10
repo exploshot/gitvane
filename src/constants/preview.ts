@@ -57,6 +57,7 @@ export const PREVIEW_COPY = {
   approvalFailed: 'Preview approval is unavailable.',
   exportFailed: 'Preview configuration export is unavailable.',
   authorization: 'Preview configuration needs local authorization.',
+  repositoryAuthorization: 'Access to this repository has not been granted in this session. Reopen it to continue.',
   capacity: PREVIEW_CAPACITY_UNAVAILABLE,
   unsupported: 'This configuration does not support a browser preview.',
   browserUnavailable: 'The embedded preview browser is unavailable.',

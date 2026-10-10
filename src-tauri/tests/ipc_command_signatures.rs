@@ -1,10 +1,8 @@
-const EXPECTED_COMMAND_COUNT: usize = 367;
 mod ipc_registration {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/ipc_registration.rs"));
 }
 
 const MINIMUM_COMMAND_POPULATION: usize = 300;
-const SYNTHETIC_COMMAND_POPULATION: usize = 334;
 const EXPECTED_SET_PREVIEW_VIEWPORT_SIGNATURE_COUNT: usize = 1;
 const SET_PREVIEW_VIEWPORT_SIGNATURE: &str = "async setPreviewViewport(sessionId: string, bounds: PreviewBounds | null, owner: number) : Promise<Result<null, IpcError>> {";
 const FLOW_EXECUTION_SIGNATURES: [&str; 7] = [
@@ -16,6 +14,7 @@ const FLOW_EXECUTION_SIGNATURES: [&str; 7] = [
     "async rejectFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {",
     "async stopFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {",
 ];
+const CHANGELOG_SIGNATURE: &str = "async getChangelog(repoPath: string, fromRef: string, toRef: string) : Promise<Result<ChangelogReport, IpcError>> {";
 const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;
 const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {";
 const EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT: usize = 3;
@@ -100,6 +99,8 @@ fn registered_command_signatures_match_the_specta_export() {
     let registered = ipc_registration::registered_source_commands();
     assert!(registered.len() >= MINIMUM_COMMAND_POPULATION);
     let expected: Vec<&str> = include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
+    assert_eq!(expected.len(), registered.len());
+    assert_eq!(expected.iter().filter(|signature| **signature == CHANGELOG_SIGNATURE).count(), 1);
     let expansion_signatures: Vec<&str> =
         expected.iter().copied().filter(|line| line.contains("ReviewNode")).collect();
     assert_eq!(expansion_signatures.len(), EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT);
@@ -120,7 +121,9 @@ fn registered_command_signatures_match_the_specta_export() {
 fn graph_insight_signatures_are_pinned_in_the_registered_order() {
     let signatures: Vec<&str> =
         include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
-    assert_eq!(signatures.len(), EXPECTED_COMMAND_COUNT);
+    let registered = ipc_registration::registered_source_commands();
+    assert!(registered.len() >= MINIMUM_COMMAND_POPULATION);
+    assert_eq!(signatures.len(), registered.len());
     let insights = signatures
         .iter()
         .copied()
@@ -130,32 +133,6 @@ fn graph_insight_signatures_are_pinned_in_the_registered_order() {
         .collect::<Vec<_>>();
     assert_eq!(insights.len(), GRAPH_INSIGHT_SIGNATURES.len());
     assert_eq!(insights, GRAPH_INSIGHT_SIGNATURES);
-}
-
-#[test]
-fn registered_command_signature_counts_follow_a_334_command_registration() {
-    let command_names: Vec<String> =
-        (0..SYNTHETIC_COMMAND_POPULATION).map(|index| format!("command_{index:03}")).collect();
-    let source = format!(
-        "fn fixture() {{ let _ = tauri_specta::collect_commands![{},]; }}",
-        command_names.join(",")
-    );
-    let registered = ipc_registration::registered_commands(&source);
-    let signatures: Vec<String> =
-        command_names.iter().map(|name| format!("async {name}() : Promise<void> {{")).collect();
-    let fixture: Vec<&str> = signatures.iter().map(String::as_str).collect();
-    assert_eq!(registered.len(), SYNTHETIC_COMMAND_POPULATION);
-    assert_registered_signature_counts(&registered, &fixture, &fixture);
-    assert!(
-        std::panic::catch_unwind(|| {
-            assert_registered_signature_counts(
-                &registered,
-                &fixture,
-                &fixture[..SYNTHETIC_COMMAND_POPULATION - 1],
-            );
-        })
-        .is_err()
-    );
 }
 
 #[test]

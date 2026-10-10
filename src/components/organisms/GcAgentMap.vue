@@ -77,8 +77,8 @@ function selectNode(id: string): void {
         <h3>{{ AGENT_WORKBENCH_COPY.mapTitle }}</h3>
       </div>
     </div>
-    <GcEmptyState v-if="phase === 'repositoryUnavailable' || phase === 'error' || flowUnavailable" icon="warning"
-      :line="flowUnavailable ? FLOW_COPY.executionUnavailable : AGENT_RUN_COPY.unavailable" />
+    <GcEmptyState v-if="phase === 'repositoryUnavailable' || phase === 'authorization' || phase === 'error' || flowUnavailable" icon="warning"
+      :line="phase === 'authorization' ? AGENT_RUN_COPY.authorization : flowUnavailable ? FLOW_COPY.executionUnavailable : AGENT_RUN_COPY.unavailable" />
     <div v-else-if="phase === 'ready'" class="agents-map-main">
       <div class="agents-map-surface" data-ui="agent-workspace.map.nodes">
         <slot name="canvas" :graph="graph" :selected-id="selectedId" :select="selectNode">

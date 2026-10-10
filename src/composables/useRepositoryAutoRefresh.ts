@@ -11,7 +11,7 @@ import { isRemoteRepository, isRemoteRepositoryEvent, REMOTE_EVENT_NAME, REMOTE_
 import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
 
 import { isIpcErrorCode } from '@/composables/useWorktrees'
-import { isRepositoryChangeToken, REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES, REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { isRepositoryChangeToken, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES, REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
@@ -237,7 +237,7 @@ function createTabController(
   function settleUnavailable(message: string): void {
     const tab = store.resolveTab(tabId)
     if (tab !== null && isRemoteRepository(tab.state.repoPath)) {
-      const unavailable: IpcError = { code: 'repository_not_in_session', message }
+      const unavailable: IpcError = { code: REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, message }
       if (tab.state.branchLoadError?.code !== unavailable.code) {
         tab.handles.loadGeneration += 1
         tab.handles.remoteEntriesGeneration += 1

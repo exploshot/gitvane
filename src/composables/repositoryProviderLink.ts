@@ -3,7 +3,8 @@ import { ref, watch } from 'vue'
 import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
 import type { NotLinkedReason } from '@/constants/repositoryPullRequestsPanel'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
 import { commands } from '@/api/ipcCommands'
@@ -12,6 +13,7 @@ import { errorMessage } from '@/utils/ipcError'
 
 export type RepositoryProviderLink =
   | { kind: 'notLinked'; reason: NotLinkedReason }
+  | { kind: 'authorization'; message: string }
   | { kind: 'unavailable'; scope: 'repository'; message: string }
   | { kind: 'ambiguousRepositories'; candidates: LinkedProviderRepository[] }
   | { kind: 'connected'; repository: LinkedProviderRepository; connectionId: string; linkedRemoteId?: string }
@@ -34,12 +36,18 @@ async function resolveProviderLink(repoPath: string, allowUnverified: boolean): 
     outcome = await commands.resolveRepositoryProviderLink(repoPath)
   } catch (reason: unknown) {
     if (typeof reason === 'object' && reason !== null && 'code' in reason
+      && reason.code === REPOSITORY_SESSION_ERROR_CODE) {
+      return { kind: 'authorization', message: REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session }
+    }
+    if (typeof reason === 'object' && reason !== null && 'code' in reason
       && typeof reason.code === 'string' && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(reason.code)) {
       return { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
     }
     throw reason
   }
-  if (outcome.status === 'error') return REPOSITORY_UNAVAILABLE_ERROR_CODES.has(outcome.error.code)
+  if (outcome.status === 'error') return outcome.error.code === REPOSITORY_SESSION_ERROR_CODE
+    ? { kind: 'authorization', message: REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session }
+    : REPOSITORY_UNAVAILABLE_ERROR_CODES.has(outcome.error.code)
     ? { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
     : { kind: 'error', message: outcome.error.message }
   const resolution = outcome.data.resolution
@@ -87,7 +95,7 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
       const link = await resolveRepositoryProviderLink(path)
       if (owner !== generation) return
       if (link.kind === 'connected') accountId.value = link.repository.providerAccountId
-      else if (link.kind === 'error' || link.kind === 'unavailable') failure.value = link.message
+      else if (link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization') failure.value = link.message
     } catch (reason: unknown) {
       if (owner === generation) failure.value = errorMessage(reason, SAVED_PR_VIEW_COPY.accountFailed)
     }

@@ -32,6 +32,20 @@ beforeEach(() => {
 })
 
 describe('agent runs store', () => {
+  it('classifies an ungranted repository separately from a missing repository', async () => {
+    const store = useAgentRunsStore()
+    mocks.listAgentRuns.mockRejectedValueOnce(new AgentRunApiError({
+      code: 'repository_not_in_session', message: 'grant denied',
+    }))
+    await store.open(AGENT_TEST_REPOSITORY)
+    expect(store.phase).toBe('authorization')
+    mocks.listAgentRuns.mockRejectedValueOnce(new AgentRunApiError({
+      code: 'repository_not_found', message: 'missing',
+    }))
+    await store.open(AGENT_TEST_REPOSITORY)
+    expect(store.phase).toBe('repositoryUnavailable')
+  })
+
   it('refreshes an already admitted run so a second cancel uses its running revision', async () => {
     const store = useAgentRunsStore()
     await store.open(AGENT_TEST_REPOSITORY)

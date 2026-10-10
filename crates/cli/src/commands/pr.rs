@@ -1115,7 +1115,6 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
                     })?
                     .to_owned(),
             )),
-            Err(Error::RepositoryNotInSession { .. }) => Ok(None),
             Err(error) => Err(error),
         }
     }

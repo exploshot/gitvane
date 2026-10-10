@@ -463,7 +463,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             class="agents-counts"
             data-ui="agent-workspace.counts"
           >
-            {{ agentRuns.phase === 'ready' ? `${runningCount} ${AGENT_WORKBENCH_COPY.runningCount} · ${queuedCount} ${AGENT_WORKBENCH_COPY.queuedCount}` : AGENT_RUN_COPY.unavailable }}
+            {{ agentRuns.phase === 'ready' ? `${runningCount} ${AGENT_WORKBENCH_COPY.runningCount} · ${queuedCount} ${AGENT_WORKBENCH_COPY.queuedCount}` : agentRuns.phase === 'authorization' ? AGENT_RUN_COPY.authorization : AGENT_RUN_COPY.unavailable }}
           </span>
           <GcButton
             v-if="selectedRunId !== null"
@@ -537,6 +537,13 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 icon="warning"
                 :line="AGENT_RUN_COPY.unavailable"
                 :detail="AGENT_RUN_COPY.unavailableDetail"
+              />
+              <GcEmptyState
+                v-else-if="agentRuns.phase === 'authorization'"
+                data-ui="agent-runs.authorization"
+                icon="warning"
+                :line="AGENT_RUN_COPY.authorization"
+                :detail="agentRuns.error ?? AGENT_RUN_COPY.authorization"
               />
               <div
                 v-else-if="agentRuns.phase === 'loading'"

@@ -594,9 +594,10 @@ impl Target {
 }
 
 pub fn preview_mapping_unavailable(error: &Failure) -> Option<PreviewMappingUnavailable> {
-    if matches!(error.class(), ErrorClass::Transport | ErrorClass::Unavailable)
-        || error.code() == REMOTE_GRANT_UNAVAILABLE_CODE
-    {
+    if error.code() == REMOTE_GRANT_UNAVAILABLE_CODE {
+        return Some(PreviewMappingUnavailable::RemoteAuthorization);
+    }
+    if matches!(error.class(), ErrorClass::Transport | ErrorClass::Unavailable) {
         return Some(PreviewMappingUnavailable::RemoteSession);
     }
     if matches!(error.code(), REMOTE_REPOSITORY_UNAVAILABLE_CODE | REMOTE_REPOSITORY_NOT_FOUND_CODE)

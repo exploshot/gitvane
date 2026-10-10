@@ -6,10 +6,11 @@ import {
   listAgentWorktreeOwners, pauseAgentRun, resumeAgentRun, subscribeAgentRuns,
 } from '@/api/agentRuns'
 import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_PAGE_LIMIT, agentRunGroup } from '@/constants/agentRuns'
+import { REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import type { AgentRunGroup } from '@/constants/agentRuns'
 import type { AgentRun, AgentRunEvent, AgentWorktreeOwnership } from '@/types/generated/bindings'
 
-export type AgentRunsPhase = 'idle' | 'loading' | 'ready' | 'repositoryUnavailable' | 'error'
+export type AgentRunsPhase = 'idle' | 'loading' | 'ready' | 'repositoryUnavailable' | 'authorization' | 'error'
 export type AgentRunAction = 'pause' | 'resume' | 'checkInbox' | 'cancel'
 
 export const useAgentRunsStore = defineStore('agentRuns', () => {
@@ -57,10 +58,11 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   }
 
   function fail(reason: unknown, path: string, epoch: number): void {
-    if (!current(path, epoch) || phase.value === 'repositoryUnavailable') return
+    if (!current(path, epoch) || phase.value === 'repositoryUnavailable' || phase.value === 'authorization') return
     error.value = reason instanceof Error ? reason.message : AGENT_RUN_COPY.failed
-    if (reason instanceof AgentRunApiError &&
-      ['repository_not_found', 'repository_path_unavailable', 'repository_not_in_session'].includes(reason.ipcError.code)) {
+    if (reason instanceof AgentRunApiError && reason.ipcError.code === REPOSITORY_SESSION_ERROR_CODE) {
+      phase.value = 'authorization'
+    } else if (reason instanceof AgentRunApiError && REPOSITORY_LOSS_ERROR_CODES.has(reason.ipcError.code)) {
       phase.value = 'repositoryUnavailable'
     } else {
       phase.value = 'error'
@@ -182,9 +184,9 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     const epoch = generation
     try {
       await refetch(path, epoch)
-      if (!current(path, epoch) || currentPhase() === 'repositoryUnavailable') return
+      if (!current(path, epoch) || currentPhase() !== 'loading') return
       await replay(path, epoch)
-      if (!current(path, epoch) || currentPhase() === 'repositoryUnavailable') return
+      if (!current(path, epoch) || currentPhase() !== 'loading') return
       const stopSubscription = await subscribeAgentRuns(
         path, lastSequence.value,
         event => { void enqueue(() => applyEvent(event, path, epoch), path, epoch).catch(() => undefined) },
@@ -192,11 +194,12 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
         reason => { fail(reason, path, epoch) },
         async () => {
           await enqueue(() => replay(path, epoch), path, epoch)
-          if (current(path, epoch) && currentPhase() !== 'repositoryUnavailable') phase.value = 'ready'
+          if (current(path, epoch) && currentPhase() !== 'repositoryUnavailable' && currentPhase() !== 'authorization') phase.value = 'ready'
           return lastSequence.value
         },
       )
-      if (!current(path, epoch) || currentPhase() === 'repositoryUnavailable' || currentPhase() === 'error') {
+      if (!current(path, epoch) || currentPhase() === 'repositoryUnavailable'
+        || currentPhase() === 'authorization' || currentPhase() === 'error') {
         stopSubscription()
         return
       }

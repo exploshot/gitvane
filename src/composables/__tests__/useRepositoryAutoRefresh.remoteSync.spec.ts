@@ -94,16 +94,16 @@ describe('remote invalidation settles the connection pill', () => {
     await flushPromises()
     expect(store.loadGeneration).toBeGreaterThan(generation)
     expect(store.loadState).toBe('error')
-    expect(store.error?.code).toBe('repository_not_in_session')
-    expect(store.branchLoadError?.code).toBe('repository_not_in_session')
-    expect(store.remoteEntriesError?.code).toBe('repository_not_in_session')
+    expect(store.error?.code).toBe('remote_connect')
+    expect(store.branchLoadError?.code).toBe('remote_connect')
+    expect(store.remoteEntriesError?.code).toBe('remote_connect')
     resolveGraph({ status: 'ok', data: { nodes: [], layout: [] } })
     resolveBranches({ status: 'ok', data: [] })
     resolveRemotes({ status: 'ok', data: [] })
     await load
     await flushPromises()
     expect(store.loadState).toBe('error')
-    expect(store.error?.code).toBe('repository_not_in_session')
+    expect(store.error?.code).toBe('remote_connect')
     expect(store.branchesLoaded).toBe(false)
     expect(store.remoteEntriesLoaded).toBe(false)
   })
@@ -160,7 +160,7 @@ describe('remote invalidation settles the connection pill', () => {
     store.$patch({ branchesLoaded: true, remoteEntriesLoaded: true,
       refreshState: 'ready', refreshError: null })
     vi.spyOn(store, 'refreshRepository').mockImplementation(async () => {
-      store.$patch({ refreshState: 'error', refreshError: { code: 'repository_not_in_session', message: 'Session ended.' } })
+      store.$patch({ refreshState: 'error', refreshError: { code: 'remote_connect', message: 'Session ended.' } })
       return false
     })
 
@@ -169,11 +169,11 @@ describe('remote invalidation settles the connection pill', () => {
     callback({ payload: event })
     await flushPromises()
 
-    expect(store.branchLoadError?.code).toBe('repository_not_in_session')
-    expect(store.remoteEntriesError?.code).toBe('repository_not_in_session')
+    expect(store.branchLoadError?.code).toBe('remote_connect')
+    expect(store.remoteEntriesError?.code).toBe('remote_connect')
     expect(store.branchesLoaded).toBe(false)
     expect(store.remoteEntriesLoaded).toBe(false)
-    expect(store.refreshError?.code).toBe('repository_not_in_session')
+    expect(store.refreshError?.code).toBe('remote_connect')
     expect(store.refreshState).toBe('error')
   })
 

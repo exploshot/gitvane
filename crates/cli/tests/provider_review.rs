@@ -35,6 +35,7 @@ use shared_types::provider::{
     ProviderKind, ProviderRepository, ProviderReviewAction, ProviderReviewDetail,
     ProviderReviewReceipt, ProviderReviewSubmit,
 };
+use shared_types::review_draft_ipc::SubmitReviewDraftReceipt;
 use shared_types::{ReviewAnalysisScope, WorkspaceReview};
 
 const EXPECTED_REVIEW_COMMANDS: usize = 21;
@@ -233,6 +234,11 @@ fn gv_review_peer_reopens_immediately_while_gui_owner_holds_lock() {
     assert_eq!(reply["code"], "record_not_found");
     assert_eq!(reply["class"], "not_found");
     assert!(reply.get("result").is_none());
+    let discard =
+        invoke(&fixture, &["review", "draft", "discard", "--review-draft-id", "missing"], true);
+    assert_eq!(discard.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_NOT_FOUND)));
+    let discard_reply: Value = serde_json::from_slice(&discard.stdout).unwrap();
+    assert_eq!(discard_reply["code"], "record_not_found");
     drop(store::open_peer_sql_store(&data_dir).unwrap());
     assert!(matches!(
         store::open_app_sql_store(&data_dir),
@@ -879,7 +885,7 @@ async fn gv_provider_submit_calls_the_adapter_exactly_once_with_human_and_json_o
 }
 
 #[tokio::test]
-async fn gv_provider_submit_reports_an_unconfirmed_receipt_as_a_conflict_failure() {
+async fn gv_review_submissions_report_unconfirmed_receipts_as_typed_failures() {
     let fixture = linked_submission_fixture().await;
     let source = Arc::new(FakeSubmissionSource {
         submissions: AtomicUsize::new(0),
@@ -905,6 +911,22 @@ async fn gv_provider_submit_reports_an_unconfirmed_receipt_as_a_conflict_failure
     assert_eq!(reply["status"], "failure", "{reply}");
     assert_eq!(reply["code"], "incomplete_outcome", "{reply}");
     assert_eq!(reply["result"], output.result);
+    let draft_output =
+        gitvane_cli::commands::review::submit_review_output(SubmitReviewDraftReceipt {
+            confirmed: false,
+            receipt_id: None,
+            detail: "provider write is unconfirmed".to_owned(),
+        })
+        .unwrap();
+    assert_eq!(draft_output.exit_code(), gitvane_cli::reply::EXIT_CONFLICT);
+    let reply: Value =
+        serde_json::from_str(&gitvane_cli::Reply::from_output(&draft_output).to_json().unwrap())
+            .unwrap();
+    assert_eq!(reply["status"], "failure");
+    assert_eq!(reply["code"], "incomplete_outcome");
+    assert_eq!(reply["class"], "conflict");
+    assert_eq!(reply["command"], "review.submit");
+    assert_eq!(reply["result"]["confirmed"], false);
 }
 
 #[tokio::test]
@@ -1182,7 +1204,7 @@ async fn gv_review_tab_cleanup_waits_for_provider_submission() {
 }
 
 #[test]
-fn gv_reconciles_reopens_and_confirms_a_persisted_review_draft() {
+fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("app-data");
     let sql = store::open_peer_sql_store(&data_dir).unwrap();
@@ -1349,6 +1371,27 @@ fn gv_reconciles_reopens_and_confirms_a_persisted_review_draft() {
     assert_eq!(reply["result"], true);
     let sql = store::open_peer_sql_store(&data_dir).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let saved = runtime.block_on(sql.find_review_draft(draft_id)).unwrap().unwrap();
+    let saved = runtime.block_on(sql.find_review_draft(draft_id.clone())).unwrap().unwrap();
     assert_eq!(saved.state, store::ReviewDraftState::Submitted);
+    runtime
+        .block_on(sql.transition_review_draft_state(
+            draft_id.clone(),
+            store::ReviewDraftState::Submitted,
+            store::ReviewDraftState::Submitting,
+            6,
+        ))
+        .unwrap();
+    drop(runtime);
+    drop(sql);
+
+    let discarded =
+        invoke(&fixture, &["review", "draft", "discard", "--review-draft-id", id], true);
+    assert_eq!(discarded.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&discarded.stdout).unwrap();
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["command"], "review.draft.discard");
+    let sql = store::open_peer_sql_store(&data_dir).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let discarded_draft = runtime.block_on(sql.find_review_draft(draft_id)).unwrap().unwrap();
+    assert_eq!(discarded_draft.state, store::ReviewDraftState::Discarded);
 }

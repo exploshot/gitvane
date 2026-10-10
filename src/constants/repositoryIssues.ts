@@ -40,6 +40,7 @@ export const REPOSITORY_ISSUES_COPY = {
   loadFailed: 'Could not load repository issues.',
   noRepository: 'Open a repository to see its issues.',
   unavailable: 'This repository is unavailable. Reopen it to see its issues.',
+  authorization: 'Access to this repository has not been granted in this session. Reopen it to see its issues.',
   noRemote: 'This checkout has no remote repository.',
   unrecognizedRemotes: 'No recognized GitHub or GitLab remote was found.',
   unconnectedHost: 'Connect the GitHub or GitLab account for this repository to see its issues.',

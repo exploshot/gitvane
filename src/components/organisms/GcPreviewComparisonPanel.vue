@@ -164,6 +164,7 @@ async function copyConfiguration(): Promise<void> {
     if (refreshed === null || refreshed.identity === null || refreshed.settings === null
       || refreshed.error !== null
       || refreshed.status.kind === 'unavailable' || refreshed.status.kind === 'rejected'
+      || refreshed.status.kind === 'authorization'
       || refreshed.status.kind === 'conflict'
       || refreshed.identity.repositoryIdentity !== identity.repositoryIdentity
       || refreshed.identity.providerRepositoryId !== identity.providerRepositoryId

@@ -86,10 +86,8 @@ fn flow_execution_commands_have_pinned_signatures() {
     let signatures: Vec<&str> =
         include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
     assert_eq!(signatures.len(), registered.len());
-    let execution: Vec<&str> = signatures
-        .into_iter()
-        .filter(|line| FLOW_EXECUTION_SIGNATURES.iter().any(|signature| *line == *signature))
-        .collect();
+    let execution: Vec<&str> =
+        signatures.into_iter().filter(|line| FLOW_EXECUTION_SIGNATURES.contains(line)).collect();
     assert_eq!(execution.len(), FLOW_EXECUTION_SIGNATURES.len());
     assert_eq!(execution, FLOW_EXECUTION_SIGNATURES);
 }

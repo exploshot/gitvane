@@ -10,19 +10,10 @@ use diesel::{Connection, RunQueryDsl, sql_query};
 use tokio::sync::Notify;
 
 use shared_errors::{Error, FlowRejection};
-use shared_types::agent_runtime::{RunState, WorktreeDisposition};
 use shared_types::flow::{FlowEdge, FlowNode, FlowNodeType};
 use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage};
 use workspace_runtime::flow_execution::{self, FlowNodeResult, FlowNodeRunner, FlowProgress};
-use workspace_runtime::flow_live::{LiveWaitMode, author_requires_cleanup, await_live_work};
-
-#[test]
-fn failed_parallel_author_cleans_completed_removable_worktrees() {
-    assert!(author_requires_cleanup(RunState::Completed, WorktreeDisposition::CleanRemovable));
-    assert!(author_requires_cleanup(RunState::Running, WorktreeDisposition::Active));
-    assert!(!author_requires_cleanup(RunState::Completed, WorktreeDisposition::Removed));
-    assert!(!author_requires_cleanup(RunState::Failed, WorktreeDisposition::RetainedDirty));
-}
+use workspace_runtime::flow_live::{LiveWaitMode, await_live_work};
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::flows::{
     MAX_FLOW_AGENTS, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_FLOW_RETRIES, MAX_FLOW_STEPS,

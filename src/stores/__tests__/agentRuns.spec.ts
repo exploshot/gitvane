@@ -32,7 +32,7 @@ beforeEach(() => {
 })
 
 describe('agent runs store', () => {
-  it.each(['repository_not_found', 'repository_endpoint_unsupported'])('clears cached runs when %s makes the repository unavailable', async code => {
+  it.each(['repository_not_found', 'repository_path_unavailable', 'agent_environment_repository_unavailable', 'repository_endpoint_unsupported'])('clears cached runs when %s makes the repository unavailable', async code => {
     const store = useAgentRunsStore()
     await store.open(AGENT_TEST_REPOSITORY)
     expect(Object.keys(store.runs)).toHaveLength(1)

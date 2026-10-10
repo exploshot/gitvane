@@ -1674,7 +1674,7 @@ pub fn delete_remote_branch_with_checkpoint(
         }
     };
     if ssh_transport::is_ssh(&effective_url)? {
-        return ssh_transport::delete(
+        let mut outcome = ssh_transport::delete(
             &repo,
             ssh_transport::TransportTarget { repo_path, url: &effective_url, environment },
             &remote_name,
@@ -1682,7 +1682,11 @@ pub fn delete_remote_branch_with_checkpoint(
             expected_oid,
             checkpoint,
             source,
-        );
+        )?;
+        if remove_deleted_tracking_refs(&repo, &remote_name, &branch_ref, environment).is_err() {
+            outcome.warnings.push(shared_types::PushWarning::TrackingRefStale);
+        }
+        return Ok(outcome);
     }
     let mut remote = repo
         .remote_anonymous(&effective_url)

@@ -87,7 +87,7 @@ fn launcher(
         }
         profile.push_str(&format!("(subpath \"{}\")", scheme_string(worktree)));
         profile.push_str(&format!("(literal \"{}\")", scheme_string(executable_text)));
-        profile.push_str(")");
+        profile.push(')');
         profile.push_str(&format!("(deny file-read* (subpath \"{}\"))", scheme_string(ssh)));
         profile.push_str(&format!("(allow file-write* (subpath \"{}\"))", scheme_string(worktree)));
         let mut wrapped =

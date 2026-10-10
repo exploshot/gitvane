@@ -43,10 +43,13 @@ const FEEDBACK_LABEL: &str = "\nReview feedback: ";
 const DEFAULT_PROVIDER: &str = "auto";
 const RUN_POLL: Duration = Duration::from_millis(500);
 const RUN_WAIT: Duration = Duration::from_secs(3600);
+const RUN_CANCEL_WAIT: Duration = Duration::from_secs(30);
 
-pub fn author_requires_cleanup(state: RunState, disposition: WorktreeDisposition) -> bool {
-    !matches!(state, RunState::Failed | RunState::Cancelled | RunState::RecoveryBlocked)
-        && (state != RunState::Completed || disposition != WorktreeDisposition::Removed)
+fn author_terminal(state: RunState) -> bool {
+    matches!(
+        state,
+        RunState::Completed | RunState::Cancelled | RunState::Failed | RunState::RecoveryBlocked
+    )
 }
 
 fn unavailable() -> Error {
@@ -237,14 +240,18 @@ impl LiveFlowRunner {
             | (RunState::Failed | RunState::RecoveryBlocked, _) => {}
             (RunState::Completed, _) => return Err(unavailable()),
             _ => {
-                let cancelled = self.runs.cancel(run_id, run.revision).await?;
-                if cancelled.state != RunState::Cancelled
-                    || !matches!(
-                        cancelled.disposition,
-                        WorktreeDisposition::None | WorktreeDisposition::Removed
+                let settled = self.runs.cancel(run_id, run.revision).await?;
+                match (settled.state, settled.disposition) {
+                    (RunState::Completed, WorktreeDisposition::CleanRemovable) => {
+                        self.runs.remove_completed_author_worktree(run_id).await?;
+                    }
+                    (RunState::Completed, WorktreeDisposition::Removed)
+                    | (
+                        RunState::Cancelled,
+                        WorktreeDisposition::None | WorktreeDisposition::Removed,
                     )
-                {
-                    return Err(unavailable());
+                    | (RunState::Failed | RunState::RecoveryBlocked, _) => {}
+                    _ => return Err(unavailable()),
                 }
             }
         }
@@ -254,15 +261,69 @@ impl LiveFlowRunner {
     async fn cancel_authors(&self, run_ids: &[AgentRunId]) {
         for run_id in run_ids {
             match self.runs.get(*run_id).await {
-                Ok(run) if !author_requires_cleanup(run.state, run.disposition) => {}
-                Ok(_) => {
-                    if let Err(error) = self.cancel_author(*run_id).await {
-                        eprintln!("flow author cancellation failed: {error}");
-                    }
-                }
+                Ok(run) if author_terminal(run.state) => {}
+                Ok(run) => match self.runs.cancel(*run_id, run.revision).await {
+                    Ok(_) => {}
+                    Err(Error::AgentRun {
+                        reason:
+                            AgentRunError::RevisionConflict { .. }
+                            | AgentRunError::AlreadyAdmitted { .. },
+                    }) => {}
+                    Err(error) => eprintln!("flow author cancellation failed: {error}"),
+                },
+                Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => {}
                 Err(error) => eprintln!("flow author cancellation failed: {error}"),
             }
         }
+        for run_id in run_ids {
+            if let Err(error) = self.wait_for_author_terminal(*run_id).await {
+                eprintln!("flow author cancellation failed: {error}");
+            }
+        }
+        for run_id in run_ids {
+            match self.runs.get(*run_id).await {
+                Ok(run)
+                    if run.state == RunState::Completed
+                        && run.disposition == WorktreeDisposition::CleanRemovable =>
+                {
+                    if let Err(error) = self.runs.remove_completed_author_worktree(*run_id).await {
+                        eprintln!("flow author cancellation failed: {error}");
+                    }
+                }
+                Ok(_) | Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => {}
+                Err(error) => eprintln!("flow author cancellation failed: {error}"),
+            }
+        }
+    }
+
+    async fn wait_for_author_terminal(&self, run_id: AgentRunId) -> Result<()> {
+        tokio::time::timeout(RUN_CANCEL_WAIT, async {
+            loop {
+                let run = match self.runs.get(run_id).await {
+                    Ok(run) => run,
+                    Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => {
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                };
+                if author_terminal(run.state) {
+                    return Ok(());
+                }
+                match self.runs.cancel(run_id, run.revision).await {
+                    Ok(settled) if author_terminal(settled.state) => return Ok(()),
+                    Ok(_)
+                    | Err(Error::AgentRun {
+                        reason:
+                            AgentRunError::RevisionConflict { .. }
+                            | AgentRunError::AlreadyAdmitted { .. },
+                    }) => {}
+                    Err(error) => return Err(error),
+                }
+                tokio::time::sleep(RUN_POLL).await;
+            }
+        })
+        .await
+        .map_err(|_| unavailable())?
     }
 
     async fn ensure_author_active(

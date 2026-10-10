@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "f769e4f072483ae71b42ab07d184f496906e5c5a",
-  "commandCount": 377,
+  "baselineCommit": "73759eb7f36b92d6fefa0d14ed906d3db7b2dfa6",
+  "commandCount": 379,
   "commands": [
     "list_flows",
     "list_flow_executions",
@@ -231,6 +231,8 @@
     "start_pull_request_in_browser",
     "pull_branch",
     "get_repository_status",
+    "get_repository_settings",
+    "set_repository_settings",
     "get_repository_change_token",
     "watch_repository",
     "unwatch_repository",
@@ -381,6 +383,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 270532,
-  "sha256": "56fa9295fd6407afb8abef07615a91d806f791dc88d74b32f264101a07654b6c"
+  "byteLength": 271282,
+  "sha256": "969f0d17e018b18a155510c979140784ba26933972aaa5f45220cbecbc85cb4d"
 }

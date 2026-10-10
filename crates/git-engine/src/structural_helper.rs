@@ -275,6 +275,11 @@ pub fn resolve_helper_path_for_executable(executable: &Path) -> Result<PathBuf> 
             reason: HELPER_EXECUTABLE_UNKNOWN,
         });
     }
+    let executable =
+        std::fs::canonicalize(executable).map_err(|_| Error::StructuralHelperUnavailable {
+            path: executable.to_path_buf(),
+            reason: HELPER_EXECUTABLE_UNKNOWN,
+        })?;
     let parent = executable.parent().ok_or_else(|| Error::StructuralHelperUnavailable {
         path: executable.to_path_buf(),
         reason: HELPER_EXECUTABLE_UNKNOWN,

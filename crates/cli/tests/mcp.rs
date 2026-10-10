@@ -2901,6 +2901,35 @@ fn mcp_log_refs_and_paths_schema_counts_separator_at_argument_limit() {
 }
 
 #[test]
+fn mcp_log_refs_and_paths_schema_counts_only_emitted_options() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 102, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let log_tool = tools.iter().find(|tool| tool["name"] == "log").unwrap();
+    let refs_count =
+        log_tool["inputSchema"]["properties"]["refs"]["maxItems"].as_u64().unwrap() as usize;
+    let paths_count = MAX_ARGUMENTS - refs_count - 1;
+    assert!(paths_count > 0);
+
+    for (offset, expected) in [(0, true), (1, false)] {
+        let arguments = json!({
+            "refs": vec!["HEAD"; refs_count],
+            "paths": vec![common::TRACKED; paths_count + offset],
+            "graph": false,
+            "oneline": false
+        });
+        assert_eq!(schema_accepts(&log_tool["inputSchema"], &arguments), expected);
+        let response = server.send(&json!({
+            "jsonrpc": "2.0", "id": 103 + offset, "method": "tools/call",
+            "params": {"name": "log", "arguments": arguments}
+        }));
+        assert_eq!(response["error"].is_null(), expected, "{response}");
+    }
+}
+
+#[test]
 fn last_positional_array_limits_include_separator_and_other_options() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

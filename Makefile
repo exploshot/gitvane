@@ -121,7 +121,8 @@ build-cli: gate-lock-acquire
 
 .PHONY: install-cli
 install-cli: build-cli
-	@python3 tools/ci/install_cli.py "dist/cli/$$CLI_TARGET" "$$CLI_INSTALL_DIR"
+	@python3 tools/ci/install_cli.py "dist/cli/$$CLI_TARGET" "$$CLI_INSTALL_DIR" && \
+		test -L "$$CLI_INSTALL_DIR/gv" && test -L "$$CLI_INSTALL_DIR/gitvane-structural-helper"
 
 lint:
 	$(DAGGER_RUN) fmt-check --source=.

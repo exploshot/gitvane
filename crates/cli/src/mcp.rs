@@ -722,22 +722,46 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
         }
     }
     if tool == LOG_TOOL {
+        let optional_booleans: Vec<_> = command
+            .get_arguments()
+            .filter(|arg| matches!(arg.get_action(), ArgAction::SetTrue))
+            .map(|arg| arg.get_id().as_str())
+            .collect();
         let exclusions = (MIN_EMITTED_VALUES + MIN_EMITTED_VALUES
             ..=command.get_arguments().count())
             .flat_map(|property_count| {
                 let joint_limit = MAX_ARGUMENTS
                     - MIN_EMITTED_VALUES
                     - (property_count - MIN_EMITTED_VALUES - MIN_EMITTED_VALUES);
-                (MIN_EMITTED_VALUES..=joint_limit).map(move |paths_min| {
+                let optional_booleans = &optional_booleans;
+                (MIN_EMITTED_VALUES..=joint_limit).flat_map(move |paths_min| {
                     let refs_min = joint_limit - paths_min + MIN_EMITTED_VALUES;
-                    json!({"not": {
-                        "required": [LOG_REFS_ARG, LOG_PATHS_ARG],
-                        "minProperties": property_count,
-                        "properties": {
-                            (LOG_REFS_ARG): {"minItems": refs_min},
-                            (LOG_PATHS_ARG): {"minItems": paths_min}
-                        }
-                    }})
+                    (0..(1 << optional_booleans.len())).map(move |false_mask| {
+                        let boolean_clauses: Vec<_> = optional_booleans
+                            .iter()
+                            .enumerate()
+                            .map(|(index, name)| {
+                                let is_false = json!({
+                                    "required": [name],
+                                    "properties": {(*name): {"const": false}}
+                                });
+                                if false_mask & (1 << index) == 0 {
+                                    json!({"not": is_false})
+                                } else {
+                                    is_false
+                                }
+                            })
+                            .collect();
+                        json!({"not": {"allOf": [
+                            {"required": [LOG_REFS_ARG, LOG_PATHS_ARG]},
+                            {"minProperties": property_count + false_mask.count_ones() as usize},
+                            {"properties": {
+                                (LOG_REFS_ARG): {"minItems": refs_min},
+                                (LOG_PATHS_ARG): {"minItems": paths_min}
+                            }},
+                            {"allOf": boolean_clauses}
+                        ]}})
+                    })
                 })
             })
             .collect::<Vec<_>>();

@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -6,39 +7,126 @@ import tempfile
 
 
 BINARIES = ('gv', 'gitvane-structural-helper')
+RELEASES = '.gv-releases'
+CURRENT = 'current'
+PREVIOUS = 'previous'
+
+
+def validate_pair(directory: Path) -> None:
+    for name in BINARIES:
+        binary = directory / name
+        if not binary.is_file() or binary.is_symlink() or binary.stat().st_size == 0 or not os.access(binary, os.X_OK):
+            raise ValueError(f'{binary} must be a nonempty executable file')
+
+
+def release_digest(directory: Path) -> str:
+    digest = hashlib.sha256()
+    for name in BINARIES:
+        binary = directory / name
+        digest.update(name.encode())
+        digest.update(binary.stat().st_size.to_bytes(8, 'big'))
+        with binary.open('rb') as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b''):
+                digest.update(block)
+    return digest.hexdigest()
+
+
+def add_release(source: Path, releases: Path) -> str:
+    digest = release_digest(source)
+    target = releases / digest
+    if target.exists():
+        validate_pair(target)
+        if release_digest(target) != digest:
+            raise ValueError(f'{target} does not match its release digest')
+        return digest
+    staged = Path(tempfile.mkdtemp(prefix='.staged-', dir=releases))
+    try:
+        for name in BINARIES:
+            shutil.copy2(source / name, staged / name)
+        validate_pair(staged)
+        if release_digest(staged) != digest:
+            raise ValueError(f'{staged} does not match its source')
+        os.replace(staged, target)
+    finally:
+        if staged.exists():
+            shutil.rmtree(staged)
+    return digest
+
+
+def replace_link(path: Path, target: str) -> None:
+    temporary = path.with_name(f'.{path.name}.{os.getpid()}.new')
+    try:
+        temporary.symlink_to(target)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def link_target(path: Path) -> str | None:
+    return os.readlink(path) if path.is_symlink() else None
 
 
 def install(source: Path, destination: Path) -> None:
-    for name in BINARIES:
-        binary = source / name
-        if not binary.is_file() or binary.is_symlink() or binary.stat().st_size == 0 or not os.access(binary, os.X_OK):
-            raise ValueError(f'{binary} must be a nonempty executable file')
+    validate_pair(source)
     destination.mkdir(parents=True, exist_ok=True)
+    releases = destination / RELEASES
+    releases.mkdir(exist_ok=True)
+    new = add_release(source, releases)
+    current = releases / CURRENT
+    previous = releases / PREVIOUS
+    aliases = {name: destination / name for name in BINARIES}
+    managed = all(link_target(path) == f'{RELEASES}/{CURRENT}/{name}'
+                  for name, path in aliases.items())
+    if current.is_symlink() and not managed:
+        raise ValueError('incomplete gv release links')
+    old = link_target(current)
+    if old is not None and not (releases / old).is_dir():
+        raise ValueError('current gv release is unavailable')
+    original_current = old
+    old_previous = link_target(previous)
     with tempfile.TemporaryDirectory(dir=destination) as temporary:
-        staged = Path(temporary) / 'staged'
-        previous = Path(temporary) / 'previous'
-        staged.mkdir()
-        previous.mkdir()
-        for name in BINARIES:
-            shutil.copy2(source / name, staged / name)
-        backed_up = []
-        installed = []
+        backups = {}
+        if not managed:
+            for name, path in aliases.items():
+                if path.exists() or path.is_symlink():
+                    backup = Path(temporary) / name
+                    shutil.copy2(path, backup, follow_symlinks=False)
+                    backups[name] = backup
+        legacy = len(backups) == len(BINARIES) and all(
+            path.is_file() and not path.is_symlink() for path in aliases.values()
+        )
+        if legacy:
+            validate_pair(destination)
+            old = add_release(destination, releases)
         try:
-            for name in BINARIES:
-                target = destination / name
-                if target.exists() or target.is_symlink():
-                    os.replace(target, previous / name)
-                    backed_up.append(name)
-            for name in BINARIES:
-                os.replace(staged / name, destination / name)
-                installed.append(name)
+            if not managed:
+                replace_link(current, old if legacy else new)
+                for name, path in aliases.items():
+                    replace_link(path, f'{RELEASES}/{CURRENT}/{name}')
+            if link_target(current) != new:
+                replace_link(current, new)
+            if old is not None and old != new:
+                replace_link(previous, old)
         except Exception:
-            for name in backed_up:
-                os.replace(previous / name, destination / name)
-            for name in installed:
-                if name not in backed_up:
-                    (destination / name).unlink()
+            if original_current is None:
+                current.unlink(missing_ok=True)
+            elif link_target(current) != original_current:
+                replace_link(current, original_current)
+            if old_previous is None:
+                previous.unlink(missing_ok=True)
+            elif link_target(previous) != old_previous:
+                replace_link(previous, old_previous)
+            for name, backup in backups.items():
+                os.replace(backup, aliases[name])
+            if not managed:
+                for name, path in aliases.items():
+                    if name not in backups:
+                        path.unlink(missing_ok=True)
             raise
+    keep = {new, old, link_target(previous)}
+    for release in releases.iterdir():
+        if release.is_dir() and release.name not in keep and not release.is_symlink():
+            shutil.rmtree(release)
 
 
 def main() -> None:

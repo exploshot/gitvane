@@ -1,11 +1,26 @@
 use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass};
 
-const EXPECTED_RUN_ERRORS: usize = 27;
+const EXPECTED_RUN_ERRORS: usize = 30;
 const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
 fn agent_run_errors_have_distinct_codes_and_classes() {
     let cases = [
+        (
+            AgentRunError::EnvironmentConfigurationInvalid,
+            "agent_environment_configuration_invalid",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            AgentRunError::EnvironmentConfigurationVersion,
+            "agent_environment_configuration_version",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            AgentRunError::EnvironmentRepositoryUnavailable,
+            "agent_environment_repository_unavailable",
+            ErrorClass::Unavailable,
+        ),
         (AgentRunError::InvalidRequest, "agent_run_invalid_request", ErrorClass::InvalidInput),
         (
             AgentRunError::NotFound { run_id: "run".into() },
@@ -121,8 +136,10 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
         (AgentRunError::Persistence, "agent_run_persistence", ErrorClass::Internal),
         (AgentRunError::RandomUnavailable, "agent_run_random_unavailable", ErrorClass::Internal),
     ];
-    let mapped_code_count =
-        ERROR_CODES.iter().filter(|code| code.starts_with("agent_run_")).count();
+    let mapped_code_count = ERROR_CODES
+        .iter()
+        .filter(|code| code.starts_with("agent_run_") || code.starts_with("agent_environment_"))
+        .count();
     assert!(mapped_code_count >= EXPECTED_RUN_ERRORS);
     assert_eq!(cases.len(), mapped_code_count);
     let mut codes = std::collections::HashSet::new();

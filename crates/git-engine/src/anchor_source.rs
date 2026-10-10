@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
 use git2::{ObjectType, Repository, Tree, TreeWalkMode, TreeWalkResult};
+use sha2::{Digest, Sha256};
 use shared_errors::Error;
 
 use crate::diff::resolve_tree;
@@ -10,6 +11,7 @@ use crate::mode_evidence::is_blob_mode;
 use crate::repository::{git_err, open_repository};
 
 pub const MAX_BLOB_TEXT_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_AGENT_LOCKFILE_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_MANIFEST_BLOB_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_MANIFEST_TREE_ENTRIES_WALKED: usize = 50_000;
 pub const MAX_MANIFEST_TREE_DEPTH: usize = 32;
@@ -130,6 +132,27 @@ pub enum RevisionTreeListingTruncation {
 }
 
 impl RevisionBlobReader<'_> {
+    pub fn agent_lockfile_sha256(&self, repo_relative_path: &str) -> Result<String, Error> {
+        let relative_path = repository_relative_path(repo_relative_path)?;
+        let entry = self
+            .tree
+            .get_path(relative_path)
+            .map_err(|error| git_err("agent_lockfile_path", error))?;
+        if !is_blob_mode(entry.filemode()) {
+            return Err(Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() });
+        }
+        let object = entry
+            .to_object(self.repository)
+            .map_err(|error| git_err("agent_lockfile_object", error))?;
+        let blob = object
+            .as_blob()
+            .ok_or_else(|| Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() })?;
+        if blob.content().len() > MAX_AGENT_LOCKFILE_BYTES {
+            return Err(Error::Validation { reason: BLOB_TOO_LARGE.to_string() });
+        }
+        Ok(format!("{:x}", Sha256::digest(blob.content())))
+    }
+
     pub fn path_entry_exists(&self, repo_relative_path: &str) -> Result<bool, Error> {
         let relative_path = repository_relative_path(repo_relative_path)?;
         match self.tree.get_path(relative_path) {

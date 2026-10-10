@@ -1,0 +1,53 @@
+use std::fs::{self, File};
+use std::io::{Read, Write};
+
+use store::AgentEnvironmentCache;
+
+const FIRST_KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const SECOND_KEY: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+#[test]
+fn snapshot_cache_restores_verified_bytes_and_evicts_to_budget() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = AgentEnvironmentCache::with_budget(root.path(), 10).unwrap();
+    let first = root.path().join("first.img");
+    let second = root.path().join("second.img");
+    fs::write(&first, b"123456").unwrap();
+    fs::write(&second, b"abcdef").unwrap();
+    cache.publish(FIRST_KEY, &first).unwrap();
+    assert!(cache.contains(FIRST_KEY).unwrap());
+    let destination = root.path().join("destination.img");
+    let mut restored = File::create(&destination).unwrap();
+    restored.set_len(6).unwrap();
+    assert!(cache.restore_into(FIRST_KEY, &mut restored).unwrap());
+    let mut bytes = Vec::new();
+    File::open(&destination).unwrap().read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, b"123456");
+    cache.publish(SECOND_KEY, &second).unwrap();
+    assert!(!cache.contains(FIRST_KEY).unwrap());
+    assert!(cache.contains(SECOND_KEY).unwrap());
+    let status = cache.status().unwrap();
+    assert_eq!(status.entries, 1);
+    assert_eq!(status.bytes, 6);
+    assert_eq!(cache.prune().unwrap(), 1);
+    assert_eq!(cache.status().unwrap().entries, 0);
+}
+
+#[test]
+fn snapshot_cache_rejects_corrupt_image_and_unsafe_key() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = AgentEnvironmentCache::with_budget(root.path(), 10).unwrap();
+    let source = root.path().join("source.img");
+    fs::write(&source, b"123456").unwrap();
+    cache.publish(FIRST_KEY, &source).unwrap();
+    let image = root.path().join("agent-environment-cache").join(format!("{FIRST_KEY}.img"));
+    File::create(&image).unwrap().write_all(b"abcdef").unwrap();
+    assert!(!cache.contains(FIRST_KEY).unwrap());
+    let destination = root.path().join("destination.img");
+    let mut restored = File::create(&destination).unwrap();
+    restored.set_len(6).unwrap();
+    assert!(cache.restore_into(FIRST_KEY, &mut restored).is_err());
+    assert!(cache.contains("../unsafe").is_err());
+    cache.rebuild(FIRST_KEY).unwrap();
+    assert!(!cache.contains(FIRST_KEY).unwrap());
+}

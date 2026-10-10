@@ -2,6 +2,9 @@
 mod advisory_lookup_queries;
 #[path = "../advisory_store.rs"]
 mod advisory_store;
+#[cfg(unix)]
+#[path = "../agent_environment_cache.rs"]
+mod agent_environment_cache;
 #[path = "../agent_tooling.rs"]
 mod agent_tooling;
 #[path = "../authorized_repository.rs"]

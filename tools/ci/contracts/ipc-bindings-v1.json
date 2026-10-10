@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "add027e71830ae614c037f588c00f8c15a710df2",
-  "commandCount": 334,
+  "baselineCommit": "ef1edc14364eb311d0ceea2ac7a0149c376bbf32",
+  "commandCount": 339,
   "commands": [
     "send_bus_message",
     "get_gui_bus_principal",
@@ -126,6 +126,7 @@
     "list_local_pull_requests",
     "read_local_pull_request_diff",
     "classify_branch_hygiene",
+    "get_repository_coupling",
     "remove_branch_and_worktree",
     "undo_branch_removal",
     "reply_local_review_thread",
@@ -157,9 +158,13 @@
     "submit_feedback",
     "get_commit_graph",
     "get_commit_index_status",
+    "get_file_hotspots",
     "get_commit_index_progress",
     "get_commit_range",
     "get_commit_position",
+    "get_graph_date_map",
+    "get_graph_date_selection",
+    "get_graph_heat_range",
     "get_commit_graph_page",
     "issue_job_sequence",
     "get_job_progress",
@@ -338,6 +343,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 241915,
-  "sha256": "e3fdadc6b3be9786fdec0ca348dc071aa6948008a06c098c910d0e1e7db344c0"
+  "byteLength": 245202,
+  "sha256": "b21f59702aa79e39062ce584a700933ba33a7099bf9b7210bdc8c9d2d53840b8"
 }

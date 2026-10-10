@@ -186,6 +186,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "FileBlame",
     "FileHistory",
     "GraphPage",
+    "HistorySearch",
     "HistoryPurges",
     "MergeConflicts",
     "ParseRebase",
@@ -447,7 +448,8 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 35] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 36] = [
+    "search_history",
     "start_agent_run",
     "start_preview",
     "analyze_dependencies",

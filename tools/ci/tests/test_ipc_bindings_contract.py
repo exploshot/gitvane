@@ -31,6 +31,7 @@ MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"
 SYNTHETIC_COMMAND_COUNT = 334
+MIN_LINK_COMMAND_BODY_TOKENS = 20
 
 
 def contract_module():
@@ -53,6 +54,29 @@ def default_names(count=COMMAND_COUNT):
 
 
 class IpcBindingsContractTests(unittest.TestCase):
+    def test_linked_repository_ipc_routes_to_current_provider_mapping(self):
+        specification = importlib.util.spec_from_file_location(
+            "repin", ROOT / "tools/ci/repin.py"
+        )
+        module = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(module)
+        source = (ROOT / "src-tauri/src/provider_commands.rs").read_text()
+        items = module.tokens(source)
+        signature = ["pub", "async", "fn", "map_linked_provider_repository", "("]
+        positions = [
+            index
+            for index in range(len(items) - len(signature) + 1)
+            if items[index : index + len(signature)] == signature
+        ]
+        self.assertEqual(len(positions), 1)
+        opening = items.index("{", positions[0])
+        body, _ = module.balanced(items, opening, "{", "}")
+        self.assertGreater(len(body), MIN_LINK_COMMAND_BODY_TOKENS)
+        calls = [body[index : index + 5] for index in range(len(body) - 4)]
+        self.assertIn(
+            ["core", ":", ":", "map_linked_provider_repository_impl", "("], calls
+        )
+
     def test_registered_command_parser_handles_paths_comments_and_trailing_comma(self):
         source = '''
 const IGNORED: &str = "tauri_specta::collect_commands![fake::command]";
@@ -128,7 +152,7 @@ tauri_specta::collect_commands![
             for parts in [command.split("_")]
         ]
         self.assertEqual(len(names), len(registered))
-        for name in EXISTING_POOL_HISTORY_COMMANDS:
+        for name in ("searchHistory", "inspectContextTarget", "getFileHistory", "getFileBlame") + EXISTING_POOL_HISTORY_COMMANDS:
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
         self.assertEqual(names, expected)

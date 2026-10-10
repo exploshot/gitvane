@@ -268,7 +268,7 @@ defineExpose({
     <p v-if="!repositoryUnavailable && configurationError !== null" role="status" data-ui="preview.configuration-error">{{ configurationError }}</p>
     <div class="comparison-sides" :class="{ 'comparison-sides--single': identicalRevisions || view !== 'sideBySide' }">
       <section v-if="!identicalRevisions" v-show="view !== 'after'" class="comparison-side" :aria-label="copy.before" data-ui="preview.before">
-        <p v-if="pair.baseRevision === null && !repositoryUnavailable" role="status">{{ copy.baseAbsent }}</p>
+        <p v-if="pair.baseRevision === null" role="status">{{ copy.baseAbsent }}</p>
         <template v-else>
           <GcPreviewPanel ref="basePane" :key="baseId" :tab-id="baseId"
             :repository-path="pair.repositoryPath" :pull-request-id="pair.pullRequestId"

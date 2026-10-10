@@ -402,6 +402,14 @@ describe('GcPreviewComparisonPanel', () => {
     expect(wrapper.findAllComponents(GcPreviewPanel)).toHaveLength(1)
   })
 
+  it('keeps an absent base unmounted while the head repository is unavailable', () => {
+    store.records[headId] = { identity: null, settings: null, session: null, unavailable: 'repository', error: null }
+    const wrapper = mount(GcPreviewComparisonPanel, { props: { ...props, baseRevision: null } })
+    expect(wrapper.get('[data-ui="preview.before"]').text()).toContain(PREVIEW_COPY.baseAbsent)
+    expect(wrapper.findAllComponents(GcPreviewPanel)).toHaveLength(1)
+    expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.props('revision')).toBe(HEAD)
+  })
+
   it('keeps both panels mounted while switching sides and shares the selected viewport', async () => {
     const wrapper = mount(GcPreviewComparisonPanel, { props })
     const sides = wrapper.findAllComponents(GcPreviewPanel)

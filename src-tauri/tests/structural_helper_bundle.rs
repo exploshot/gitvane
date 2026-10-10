@@ -27,7 +27,7 @@ fn linux_gui_startup_uses_only_its_adjacent_resource_directory() {
         .split_once("#[cfg(target_os = \"linux\")]\n    let agent_resource_dir")
         .expect("GUI resource setup")
         .1
-        .split_once("let preview_launcher")
+        .split_once("let preview_service =")
         .expect("preview resource setup")
         .0;
     assert!(startup.contains("discover_packaged_gui_resource_directory()"));

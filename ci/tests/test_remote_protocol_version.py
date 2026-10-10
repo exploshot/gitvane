@@ -7,6 +7,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 RUST_DECLARATION = re.compile(r'^pub const REMOTE_PROTOCOL_VERSION: u16 = ([0-9]+);$', re.MULTILINE)
 FRONTEND_DECLARATION = re.compile(r'^export const REMOTE_PROTOCOL_VERSION = ([0-9]+)$', re.MULTILINE)
+PREVIEW_DECLARATION = re.compile(r'^export const PREVIEW_ADAPTER_PROTOCOL_VERSION = ([0-9]+)$', re.MULTILINE)
 DOCUMENTED_VERSION = re.compile(r'\bThe\s+daemon\s+and\s+desktop\s+must\s+both\s+use\s+protocol\s+([0-9]+)\.')
 NUMERIC_PROPERTY = re.compile(r'\b[\'\"]?protocolVersion[\'\"]?\s*[:=]\s*[0-9]+\b')
 NUMERIC_CONSTANT = re.compile(r'\b[A-Z][A-Z0-9_]*PROTOCOL_VERSION\s*=\s*[0-9]+\b')
@@ -49,9 +50,15 @@ class RemoteProtocolVersionTests(unittest.TestCase):
     def test_frontend_contains_no_numeric_protocol_version_pins(self):
         files = [path for path in (ROOT / 'src').rglob('*') if path.is_file() and path.suffix in {'.ts', '.vue'}]
         self.assertGreaterEqual(len(files), 100)
-        canonical = ROOT / 'src/constants/remoteProtocol.ts'
-        self.assertIn(canonical, files)
-        offenders = [(str(path.relative_to(ROOT)), pin) for path in files if path != canonical
+        canonical = {ROOT / 'src/constants/remoteProtocol.ts', ROOT / 'src/constants/preview.ts'}
+        self.assertEqual(len(canonical), 2)
+        for path in canonical:
+            self.assertIn(path, files)
+        preview_source = (ROOT / 'src/constants/preview.ts').read_text()
+        preview_version = single_version(PREVIEW_DECLARATION, preview_source)
+        self.assertGreater(preview_version, 0)
+        self.assertEqual(numeric_pins(preview_source), [f'PREVIEW_ADAPTER_PROTOCOL_VERSION = {preview_version}'])
+        offenders = [(str(path.relative_to(ROOT)), pin) for path in files if path not in canonical
                      for pin in numeric_pins(path.read_text())]
         self.assertEqual(offenders, [])
 

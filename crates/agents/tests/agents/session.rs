@@ -645,6 +645,7 @@ const MEASURED_READ_END_NS: u64 = 3;
 const GUEST_REQUEST_PREFIX_BYTES: usize = 4;
 const GUEST_REQUEST_COMMAND_INDEX: usize = 8;
 const GUEST_REQUEST_MAGIC: &[u8] = b"GVT1";
+const GUEST_FIRST_OUTPUT_SCRIPT: &[u8] = b"import sys; sys.stdout.write('x')";
 const GUEST_ACK_FRAME_BYTES: usize = 8;
 const GUEST_INVALID_LENGTH_FRAME: [u8; 4] = [0; 4];
 const GUEST_STDOUT_KIND: u8 = 1;
@@ -1843,7 +1844,14 @@ impl SessionBackend for FakeBackend {
             ),
             binding: if matches!(
                 self.failure,
-                Some(Failure::MountSwapped | Failure::MountMatching | Failure::MountMissing)
+                Some(
+                    Failure::MountSwapped
+                        | Failure::MountMatching
+                        | Failure::MountMissing
+                        | Failure::MountCleanupRefusal
+                        | Failure::MountCleanupTimeout
+                        | Failure::MountCleanupCancellation
+                )
             ) {
                 ShareBinding::GuestAttestation
             } else {
@@ -1999,6 +2007,15 @@ impl Read for FakeDoorbellStream {
 impl Write for FakeDoorbellStream {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.requests.lock().expect("requests").push(bytes.to_vec());
+        if bytes
+            .windows(GUEST_FIRST_OUTPUT_SCRIPT.len())
+            .any(|part| part == GUEST_FIRST_OUTPUT_SCRIPT)
+        {
+            let mut reply = DOORBELL_REPLY[..GUEST_ACK_FRAME_BYTES].to_vec();
+            reply.extend_from_slice(&guest_frame(&[GUEST_STDOUT_KIND, b'x']));
+            reply.extend_from_slice(&DOORBELL_REPLY[GUEST_ACK_FRAME_BYTES..]);
+            self.reply = Cursor::new(reply);
+        }
         let python =
             agents::microvm::task_protocol::supported_executable(Path::new(MEASURED_IO_PROGRAM))
                 .expect("fixture command set");
@@ -4108,6 +4125,17 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         lane_launch: Some(LaneLaunch::Subscription(command)),
         guest_mcp: None,
     };
+    let services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::new(FakeGateway {
+            log: Arc::clone(&fixture.log),
+            request_failure: false,
+            expected_account: context.egress_account_id.clone(),
+        }),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
     let runner = MicroVmRunner::new(
         GuestArchitecture::X86_64,
         MANIFEST_DIGEST.to_owned(),
@@ -4115,7 +4143,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         fixture.scratch_root,
         fixture.limits,
         REVISION,
-        fixture.services,
+        services,
     )
     .expect("runner")
     .with_selected_cli_profile(Arc::new(move |account_id| {
@@ -4755,6 +4783,8 @@ async fn long_non_sse_gateway_response_completes_without_stopping_session() {
     tokio::time::advance(SLOW_EGRESS_CHUNK_INTERVAL).await;
     tokio::task::yield_now().await;
     tokio::time::advance(SLOW_EGRESS_CHUNK_INTERVAL).await;
+    tokio::task::yield_now().await;
+    tokio::time::resume();
     let event = tokio::time::timeout(EVENT_WAIT, events.recv())
         .await
         .expect("egress event deadline")

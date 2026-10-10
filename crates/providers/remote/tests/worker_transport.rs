@@ -215,7 +215,7 @@ async fn assert_fails_closed(harness: Harness, reason: &str) -> TestResult {
     );
     let refused = timeout(WAIT, client.request(grant(GRANT)?, launch_operation()?)).await?;
     assert!(
-        matches!(&refused, Err(Error::RemotePeerClosed)),
+        matches!(&refused, Err(Error::Validation { reason: actual }) if actual == reason),
         "a refused session must not accept another launch: {refused:?}"
     );
     let result = timeout(WAIT, client.shutdown()).await?;
@@ -284,7 +284,7 @@ async fn replayed_terminal_fails_closed() -> TestResult {
     let Harness { client, serving, .. } = harness;
     let refused = timeout(WAIT, client.request(grant(GRANT)?, launch_operation()?)).await?;
     assert!(
-        matches!(&refused, Err(Error::RemotePeerClosed)),
+        matches!(&refused, Err(Error::Validation { reason }) if reason == WORKER_OUTPUT_UNREGISTERED_LEASE),
         "a refused session must not accept another launch: {refused:?}"
     );
     let result = timeout(WAIT, client.shutdown()).await?;

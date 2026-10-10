@@ -806,7 +806,7 @@ async fn stalled_peer(
         let hello =
             decode_hello(hello_frame.into_text().expect("hello text").as_bytes()).expect("hello");
         let session_id =
-            RemoteSessionId::try_from("stalled-session".to_owned()).expect("session id");
+            RemoteSessionId::try_from("stalled-session-one".to_owned()).expect("session id");
         let incarnation =
             RemoteIncarnationId::try_from("stalled-incarnation".to_owned()).expect("incarnation");
         let welcome = ServerWelcome {
@@ -891,6 +891,19 @@ async fn malformed_session_grant_and_oversize_frames_have_no_handler_effects() -
             _ => Message::Text(serde_json::to_string(&request)?.into()),
         };
         socket.send(frame).await?;
+        if case == "grant" {
+            let frame = timeout(WAIT, socket.next()).await?.ok_or("missing refusal")??;
+            let response: RpcResponse<u32> = serde_json::from_str(&frame.into_text()?)?;
+            assert!(matches!(
+                response,
+                RpcResponse::Failure(failure)
+                    if failure.error.code == RpcFailureCode::Unauthorized
+            ));
+            socket.send(Message::Close(None)).await?;
+            timeout(WAIT, task).await???;
+            assert_eq!(state.started.load(Ordering::SeqCst), 0, "{case}");
+            continue;
+        }
         let refusal = timeout(WAIT, task).await??;
         let Err(error) = refusal else { panic!("{case} must be refused before handler effects") };
         match case {
@@ -900,12 +913,6 @@ async fn malformed_session_grant_and_oversize_frames_have_no_handler_effects() -
                 };
                 assert_eq!(reason, RemoteProtocolRefusal::SessionMismatch);
             }
-            "grant" => {
-                let Error::RemoteTransport { reason } = error else {
-                    panic!("expected RemoteTransport, got {error:?}")
-                };
-                assert_eq!(reason, "fixture grant absent");
-            }
             _ => {
                 let Error::RemoteTransport { reason } = error else {
                     panic!("expected RemoteTransport, got {error:?}")
@@ -913,7 +920,7 @@ async fn malformed_session_grant_and_oversize_frames_have_no_handler_effects() -
                 let expected = if case == "binary" {
                     "request chunk has no start"
                 } else {
-                    "unsupported or failed WebSocket frame"
+                    "request frame exceeds limit"
                 };
                 assert_eq!(reason, expected);
             }
@@ -1536,8 +1543,7 @@ async fn clean_close_fences_an_admitted_and_a_queued_read() -> TestResult {
         client.request(grant()?, Operation::Immediate { value: AFTER_TERMINAL_READ_VALUE }).await;
     assert!(matches!(later, Err(Error::RemotePeerClosed)));
     count(&state.cancelled, 1).await?;
-    state.release.notify_waiters();
-    count(&state.finished, 1).await?;
+    assert_eq!(state.finished.load(Ordering::SeqCst), 0);
     Ok(())
 }
 

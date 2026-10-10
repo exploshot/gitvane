@@ -28,7 +28,7 @@ import {
   AGENT_WORKSPACE_COPY, AGENT_WORKSPACE_SURFACES,
   AGENT_WORKBENCH_COPY, agentRunGroup, AGENT_METRICS_DAY_LIMIT,
   AGENT_STATS_USD_MICROS, AGENT_STATS_USD_FRACTION_DIGITS, AGENT_STATS_PERCENT,
-  AGENT_MAP_LAYOUT, AGENT_MAP_LINK_LIMIT,
+  AGENT_MAP_LINK_LIMIT,
 } from '@/constants/agentRuns'
 import type { AgentWorkspaceSurface } from '@/constants/agentRuns'
 import { LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'

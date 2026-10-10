@@ -584,8 +584,7 @@ pub fn forward_link_output(
     let output = Output::new("pr.link.resolve", result, crate::views::pr_link(result))?;
     if matches!(
         &result.resolution,
-        shared_types::ForwardRepositoryLinkResolution::Unavailable
-            | shared_types::ForwardRepositoryLinkResolution::Superseded { .. }
+        shared_types::ForwardRepositoryLinkResolution::Superseded { .. }
     ) {
         Ok(output.with_exit_class(ErrorClass::Unavailable))
     } else {

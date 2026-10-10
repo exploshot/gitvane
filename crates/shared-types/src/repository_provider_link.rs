@@ -26,7 +26,9 @@ pub struct UnrecognizedRemote {
 pub enum ForwardRepositoryLinkResolution {
     Unavailable,
     Superseded {
+        #[serde(rename = "fullPath")]
         full_path: String,
+        #[serde(rename = "replacementRemoteId")]
         replacement_remote_id: Option<String>,
     },
     NoRemote,

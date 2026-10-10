@@ -1,8 +1,8 @@
 use redb::{Database, TableHandle};
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::repository_insights::HistorySizeReport;
 
-use crate::error::store_err;
+use crate::error::{store_err, store_failure};
 use crate::schema::HISTORY_SIZE_CACHE_TABLE;
 
 const VALUE_LIMIT_BYTES: usize = 1024 * 1024;
@@ -26,13 +26,21 @@ pub fn get_history_size_report(
     };
     let bytes = value.value();
     if bytes.len() > VALUE_LIMIT_BYTES {
-        return Err(cache_error("decode", "history size cache encoding is invalid"));
+        return Err(store_failure(
+            "decode",
+            HISTORY_SIZE_CACHE_TABLE.name(),
+            "history size cache encoding is invalid",
+        ));
     }
     if bytes.first().copied() == Some(PREVIOUS_ENCODING_VERSION) {
         return Ok(None);
     }
     if bytes.first().copied() != Some(ENCODING_VERSION) {
-        return Err(cache_error("decode", "history size cache encoding is invalid"));
+        return Err(store_failure(
+            "decode",
+            HISTORY_SIZE_CACHE_TABLE.name(),
+            "history size cache encoding is invalid",
+        ));
     }
     let report: HistorySizeReport = serde_json::from_slice(&bytes[1..])
         .map_err(store_err("decode", HISTORY_SIZE_CACHE_TABLE.name()))?;
@@ -53,7 +61,11 @@ pub fn put_history_size_report(
     let body =
         serde_json::to_vec(report).map_err(store_err("encode", HISTORY_SIZE_CACHE_TABLE.name()))?;
     if body.len() >= VALUE_LIMIT_BYTES {
-        return Err(cache_error("encode", "history size cache value exceeds its budget"));
+        return Err(store_failure(
+            "encode",
+            HISTORY_SIZE_CACHE_TABLE.name(),
+            "history size cache value exceeds its budget",
+        ));
     }
     let mut value = Vec::with_capacity(body.len() + 1);
     value.push(ENCODING_VERSION);
@@ -71,12 +83,4 @@ pub fn put_history_size_report(
     }
     write.commit().map_err(store_err("commit", HISTORY_SIZE_CACHE_TABLE.name()))?;
     Ok(())
-}
-
-fn cache_error(operation: &'static str, detail: &str) -> Error {
-    Error::Store {
-        operation,
-        table: HISTORY_SIZE_CACHE_TABLE.name().to_owned(),
-        detail: detail.to_owned(),
-    }
 }

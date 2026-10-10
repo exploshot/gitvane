@@ -146,14 +146,19 @@ pub struct PreviewRouteCandidate {
 )]
 pub enum PreviewAdapterMessage {
     Handshake {
+        #[serde(rename = "protocolVersion")]
         protocol_version: u16,
+        #[serde(rename = "adapterName")]
         adapter_name: String,
+        #[serde(rename = "adapterVersion")]
         adapter_version: String,
+        #[serde(rename = "buildMode")]
         build_mode: PreviewAdapterBuildMode,
         capabilities: Vec<PreviewAdapterCapability>,
     },
     Mounted(PreviewRenderedInstance),
     Unmounted {
+        #[serde(rename = "instanceId")]
         instance_id: String,
     },
     Reused(PreviewRenderedInstance),
@@ -172,7 +177,10 @@ pub enum PreviewAdapterMessage {
     deny_unknown_fields
 )]
 pub enum PreviewAdapterHostCommand {
-    Focus { instance_id: String },
+    Focus {
+        #[serde(rename = "instanceId")]
+        instance_id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -234,7 +242,11 @@ pub struct PreviewMappingSession {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum PreviewMappingSessionResult {
-    Available { adapter_status: PreviewAdapterStatus, files: Vec<PreviewFileMapping> },
+    Available {
+        #[serde(rename = "adapterStatus")]
+        adapter_status: PreviewAdapterStatus,
+        files: Vec<PreviewFileMapping>,
+    },
     Unavailable(PreviewMappingUnavailable),
 }
 

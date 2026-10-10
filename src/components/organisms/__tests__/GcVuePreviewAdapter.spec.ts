@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PREVIEW_ADAPTER_PROTOCOL_VERSION } from '@/constants/preview'
 
 const source = readFileSync(new URL('../../../../crates/workspace-runtime/src/vue_preview_adapter.js', import.meta.url), 'utf8')
 const install = new Function('window', 'config', `${source}\ninstallVuePreviewAdapter(window, config)`)
@@ -21,7 +22,7 @@ function fixture(sourcePrefix = '', nuxt = false) {
     addEventListener(name: string, listener: (event: { detail: unknown }) => void) { listeners.set(name, listener) },
     setTimeout,
     clearTimeout,
-    gitvanePreviewAdapter: { protocolVersion: 1, send(message: unknown) { sent.push(message) } },
+    gitvanePreviewAdapter: { protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, send(message: unknown) { sent.push(message) } },
   }
   install(page, {
     origin: ORIGIN,

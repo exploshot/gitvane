@@ -252,7 +252,7 @@ export const usePreviewStore = defineStore('preview', () => {
     ++state.draftRevision
   }
 
-  async saveDetectedDraft(tabId: string): Promise<void> {
+  async function saveDetectedDraft(tabId: string): Promise<void> {
     const state = records.value[tabId]
     if (state === undefined || state.source !== 'detected' || state.identity === null || state.context === null || state.draftText === null) return
     const sequence = ++state.saveSequence

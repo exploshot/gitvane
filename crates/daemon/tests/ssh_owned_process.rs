@@ -868,11 +868,13 @@ async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cl
     let installed = home.join(".gitvane/bin").join(&digest).join("gitvane-daemon");
     let installed_inode = fs::symlink_metadata(&installed).unwrap().ino();
     assert_eq!(fs::read(&installed).unwrap(), image);
-    let expected: BTreeSet<_> =
-        [".cache", "unrelated", ".gitvane"].into_iter().map(std::ffi::OsString::from).collect();
+    let expected: BTreeSet<_> = [".cache", "unrelated", ".gitvane", ".local"]
+        .into_iter()
+        .map(std::ffi::OsString::from)
+        .collect();
     let connected: BTreeSet<_> =
         fs::read_dir(&home).unwrap().map(|entry| entry.unwrap().file_name()).collect();
-    assert_eq!(connected.len(), 3);
+    assert_eq!(connected.len(), expected.len());
     assert_eq!(connected, expected);
     tokio::time::timeout(COORDINATOR_LIMIT, owned.shutdown()).await.unwrap().unwrap();
     assert!(!runtime.exists());

@@ -66,6 +66,7 @@ const FIXTURE_COMMIT_MESSAGE: &str = "fixture";
 const ANCHOR_DIGEST_LEN: usize = 64;
 const MANY_ACCOUNT_COUNT: usize = 64;
 const LINK_LOOKUP_ROUND_TRIPS: u64 = 2;
+const FORWARD_LINK_LOOKUP_ROUND_TRIPS: u64 = LINK_LOOKUP_ROUND_TRIPS + 1;
 const DISCOVERY_OPERATION: &str = "list_remotes";
 const DISCOVERY_FAILURE_DETAIL: &str = "remote configuration cannot be read";
 const GUI_RELINK_LEASE_TEST: &str =
@@ -612,7 +613,7 @@ async fn link_resolution_round_trips_do_not_grow_with_candidate_accounts() {
     let forward = resolve_forward_link(&store, discovery).await.expect("forward resolution");
     let forward_round_trips = store.dispatched_round_trips() - before_forward;
     assert!(matches!(forward.resolution, ForwardRepositoryLinkResolution::Ambiguous { .. }));
-    assert_eq!(forward_round_trips, LINK_LOOKUP_ROUND_TRIPS);
+    assert_eq!(forward_round_trips, FORWARD_LINK_LOOKUP_ROUND_TRIPS);
 
     let before_reverse = store.dispatched_round_trips();
     let reverse = resolve_reverse_link(

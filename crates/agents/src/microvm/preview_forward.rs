@@ -152,6 +152,12 @@ impl PreviewForwarder {
                                 let _ = client.write_all(BAD_GATEWAY_RESPONSE);
                                 continue;
                             }
+                            if registered.len() >= MAX_CONNECTIONS
+                                && registered.values().all(|slot| !slot.established)
+                            {
+                                let _ = client.write_all(CAPACITY_RESPONSE);
+                                continue;
+                            }
                             registered.insert(
                                 id,
                                 ConnectionSlot {
@@ -917,6 +923,8 @@ fn forward(
                 client.write_all(response.as_bytes()).map_err(|_| failure())?;
                 continue;
             }
+            client.write_all(response.as_bytes()).map_err(|_| failure())?;
+            thread::sleep(ADMISSION_DISCONNECT_SETTLE);
             match admit_authenticated_connection(connections, id, &client)? {
                 AdmissionOutcome::Accepted | AdmissionOutcome::Evicted => {}
                 AdmissionOutcome::Rejected(AdmissionRejection::Disconnected) => {
@@ -928,7 +936,6 @@ fn forward(
                 }
             }
             record_activity(connections, id, true)?;
-            client.write_all(response.as_bytes()).map_err(|_| failure())?;
             break;
         }
         set_guest_read_timeout(&*guest_reader, Some(RESPONSE_READ_TIMEOUT))?;

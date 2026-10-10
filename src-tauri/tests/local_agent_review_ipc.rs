@@ -149,17 +149,14 @@ async fn grant_revoked_during_review_blocks_post_review_read_and_report_save() {
     .await
     .expect("available review");
     assert!(matches!(available, LocalAgentReviewOutcome::Available(_)));
-    let outcome = start_admitted_local_agent_review(
+    let error = start_admitted_local_agent_review(
         &RevokingReviewer { identity: identity_text, revoke: true },
         Arc::clone(&store),
         request,
     )
     .await
-    .expect("typed outcome");
-    assert!(matches!(
-        outcome,
-        LocalAgentReviewOutcome::Unavailable(LocalAgentReviewAvailability::RepositoryUnavailable)
-    ));
+    .expect_err("revoked grant must refuse the report");
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
     let saved = store::list_local_agent_reviews(&store, path, REVIEW_ID.to_owned(), i64::MIN)
         .await
         .expect("saved reports");

@@ -37,7 +37,8 @@ fn migration_backfills_provider_causes_in_both_sync_state_tables() {
     let account = provider_account();
     let repository = provider_repository();
     insert_provider_account_before_origin(&mut connection, &account).expect("provider account");
-    store::upsert_provider_repository(&mut connection, &repository).expect("provider repository");
+    crate::sql_support::upsert_provider_repository_before_superseded(&mut connection, &repository)
+        .expect("provider repository");
     diesel::sql_query(
         "INSERT INTO pull_request_sync_state \
          (provider_repository_id, generation, revision, status, next_cursor, last_attempt_at, \

@@ -242,7 +242,7 @@ fn verify_create_named_stack_matches_gui_creation_and_rejects_duplicate_branches
 
     let (list_exit, listed) = json_data(data_dir.path(), &fixture.path, &["stack", "list"]);
     assert_eq!(list_exit, 0, "{listed}");
-    assert_eq!(listed["result"]["data"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["result"]["data"]["stacks"].as_array().unwrap().len(), 1);
 
     let (duplicate_exit, duplicate) = json_data(data_dir.path(), &fixture.path, &arguments);
     assert_ne!(duplicate_exit, 0);
@@ -289,7 +289,7 @@ fn verify_create_named_stack_rejects_invalid_name_without_persisting() {
     assert_failure(&not_ahead, "validation", "invalid_input");
     let (list_exit, listed) = json_data(data_dir.path(), &fixture.path, &["stack", "list"]);
     assert_eq!(list_exit, 0, "{listed}");
-    assert_eq!(listed["result"]["data"].as_array().unwrap().len(), 0);
+    assert_eq!(listed["result"]["data"]["stacks"].as_array().unwrap().len(), 0);
 }
 
 #[test]
@@ -467,7 +467,7 @@ fn stack_update_preserves_a_concurrently_renamed_title_in_cli_views() {
         json_data(stacked.data_dir.path(), &stacked.fixture.path, &["stack", "list"]);
     assert_eq!(exit, 0, "{reply}");
     assert_success(&reply, "stack.list", "list");
-    let rows = reply["result"]["data"].as_array().expect("stack rows");
+    let rows = reply["result"]["data"]["stacks"].as_array().expect("stack rows");
     assert!(!rows.is_empty());
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["displayName"], DISPLAY_NAME);
@@ -494,7 +494,7 @@ fn stack_rename_uses_the_title_only_path_and_keeps_cli_view_parity() {
         json_data(stacked.data_dir.path(), &stacked.fixture.path, &["stack", "list"]);
     assert_eq!(exit, 0, "{listed}");
     assert_success(&listed, "stack.list", "list");
-    let rows = listed["result"]["data"].as_array().expect("stack rows");
+    let rows = listed["result"]["data"]["stacks"].as_array().expect("stack rows");
     assert!(!rows.is_empty());
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["displayName"], DISPLAY_NAME);
@@ -978,9 +978,9 @@ fn remote_targeting_is_rejected_before_touching_the_local_repository() {
         .output()
         .unwrap();
     assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(output.status.code(), Some(8));
+    assert_eq!(output.status.code(), Some(4));
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_failure(&reply, "remote_transport", "transport");
+    assert_failure(&reply, "credential_file", "refused");
 }
 
 #[test]

@@ -319,7 +319,7 @@ it('shows rejected local candidates alongside a valid saved stack', async () => 
 
   expect(wrapper.find('[data-stack-discovery-rejected]').exists()).toBe(true)
   expect(wrapper.get('[data-stack-discovery-rejected]').text()).toContain('huge/a')
-  expect(wrapper.get('[data-stack-summary]').text()).toContain(stack.trunkBranch)
+  expect(wrapper.get('[data-stack-trunk]').text()).toContain(stack.trunkBranch)
 })
 
 it('shows typed repository discovery unavailability while keeping saved stacks visible', async () => {
@@ -566,7 +566,7 @@ async function importPreviewPanel(preview: StackImportPreview) {
 describe('GcStackPanel', () => {
   it('NGG-1721 uses shared islands, segmented modes, status chips and button hierarchy across stack surfaces', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.previewStackRestack.mockResolvedValue(ok(stackPreviewFixture(stack.id, [stackNodePreview('feature/a', 'unchanged')])))
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
@@ -623,7 +623,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 matches the populated stack list, overview and action hierarchy', async () => {
     const stack = diamondStackFixture({ displayName: 'Phase 4 delivery' })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.reconcileStack.mockImplementation(async () => ok(stack.nodes.map((node, index) => ({
       branchName: node.branchName,
       outcome: index === 0 ? { kind: 'parentMoved', movedParents: ['main'] } : { kind: 'inSync' },
@@ -654,7 +654,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 renders compact branch columns, palette lanes, ref chips and selected detail fields', async () => {
     const stack = diamondStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
 
@@ -685,7 +685,7 @@ describe('GcStackPanel', () => {
   it('NGG-1721 highlights the checked-out branch and shows its PR and CI in the table and rail', async () => {
     const binding = providerBinding(16, 'main')
     const stack = linearStackFixture({ nodes: [stackNode('feature/a', NODE_A_SHA, { providerBinding: binding })] })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
       branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA,
       baseOid: TRUNK_SHA, tipOid: NODE_A_SHA, ahead: 4, behind: 0,
@@ -708,7 +708,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 keeps unavailable PR facts neutral in the table and detail rail', async () => {
     const stack = linearStackFixture({ nodes: [stackNode('feature/a', NODE_A_SHA, { providerBinding: providerBinding(16, 'main') })] })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
@@ -740,7 +740,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 saves an explicit stack title for cards and the main heading', async () => {
     let saved = linearStackFixture()
-    mockCommands.listStacksForRepository.mockImplementation(async () => ok([saved]))
+    mockCommands.listStacksForRepository.mockImplementation(async () => listing([saved]))
     mockCommands.updateStack.mockImplementation(async (_path: string, changed: Stack, displayName: string | null) => {
       saved = { ...changed, displayName }
       return ok(saved)
@@ -776,7 +776,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 renames without submitting a concurrently edited stack payload', async () => {
     let saved = linearStackFixture()
-    mockCommands.listStacksForRepository.mockImplementation(async () => ok([saved]))
+    mockCommands.listStacksForRepository.mockImplementation(async () => listing([saved]))
     mockCommands.updateStack.mockImplementation(async (_path: string, cached: Stack, displayName: string | null) => {
       expect(saved.nodes.length).toBeGreaterThan(0)
       expect(cached.nodes.length).toBeGreaterThan(0)
@@ -799,7 +799,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 replaces a trunk-only graph with create and import guidance', async () => {
     const stack = linearStackFixture({ nodes: [], edges: [] })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
 
@@ -835,7 +835,7 @@ describe('GcStackPanel', () => {
       edges: [stackEdge('feature/a', 'main', TRUNK_SHA)],
     })
     let persisted = false
-    mockCommands.listStacksForRepository.mockImplementation(async () => ok(persisted ? [created] : []))
+    mockCommands.listStacksForRepository.mockImplementation(async () => listing(persisted ? [created] : []))
     mockCommands.createStack.mockImplementation(async () => {
       persisted = true
       return ok(created)
@@ -857,7 +857,7 @@ describe('GcStackPanel', () => {
   })
 
   it('NGG-1730 validates the name and shows typed duplicate failures without retrying', async () => {
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
     mockCommands.createStack.mockResolvedValue({
       status: 'error', error: {
         code: 'stack', message: 'branch belongs to another stack',
@@ -882,7 +882,7 @@ describe('GcStackPanel', () => {
   })
 
   it('NGG-1730 keeps branch loss unavailable and never submits stale selections', async () => {
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
     const { wrapper, repository } = panel()
     await flushPromises()
     await wrapper.get('[data-stack-create]').trigger('click')
@@ -896,7 +896,7 @@ describe('GcStackPanel', () => {
   })
 
   it('NGG-1730 renders a typed unavailable state when the repository disappears during creation', async () => {
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
     mockCommands.createStack.mockResolvedValue({
       status: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' },
     })
@@ -931,9 +931,9 @@ describe('GcStackPanel', () => {
       edges: [stackEdge('feature/a', 'main', TRUNK_SHA)],
     })
     mockCommands.listStacksForRepository
-      .mockResolvedValueOnce(ok([]))
+      .mockResolvedValueOnce(listing([]))
       .mockResolvedValueOnce(ipcFailure())
-      .mockResolvedValueOnce(ok([created]))
+      .mockResolvedValueOnce(listing([created]))
     mockCommands.createStack.mockResolvedValue(ok(created))
     const { wrapper, store } = panel()
     const createAction = vi.spyOn(store, 'createStack')
@@ -959,7 +959,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 marks a stored trunk-only stack unavailable when its trunk disappears', async () => {
     const stack = linearStackFixture({ nodes: [], edges: [] })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const tips = new Map([...liveTips([stack])].filter(([branch]) => branch !== stack.trunkBranch))
     const { wrapper, repository } = panel(tips)
     await flushPromises()
@@ -974,7 +974,7 @@ describe('GcStackPanel', () => {
   })
 
   it('NGG-1721 shows repository unavailability without claiming the stack list is empty', async () => {
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
     const { wrapper } = panel()
     await wrapper.setProps({ repoPath: null })
     await flushPromises()
@@ -988,7 +988,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 hides cached stack facts after the repository load becomes unavailable', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
@@ -1005,9 +1005,9 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 records repository unavailability from a stack list load and clears it on recovery', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValueOnce(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValueOnce(listing([stack]))
       .mockResolvedValueOnce({ status: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' } })
-      .mockResolvedValue(ok([stack]))
+      .mockResolvedValue(listing([stack]))
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
@@ -1027,7 +1027,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 records repository unavailability from stack revision lookup until a load succeeds', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
@@ -1048,7 +1048,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 hides ready cached stacks when repository loading fails', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store, repository, toasts } = panel(liveTips([stack]))
     await flushPromises()
 
@@ -1076,7 +1076,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 hides cached stack facts when the repository disappears during rename', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.updateStack.mockResolvedValue({
       status: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' },
     })
@@ -1103,7 +1103,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 hides cached stack facts when the repository disappears during reconciliation', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store, toasts } = panel(liveTips([stack]))
     await flushPromises()
 
@@ -1132,7 +1132,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 routes a missing repository from branch summaries to the shared unavailable state', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store, toasts } = panel(liveTips([stack]))
     await flushPromises()
 
@@ -1158,7 +1158,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 keeps a typed branch summary rejection as repository unavailable', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
@@ -1172,7 +1172,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 keeps unrelated branch summary failures outside repository availability', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
@@ -1190,7 +1190,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 routes a missing repository from provider projection to the shared unavailable state', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store, toasts } = panel(liveTips([stack]))
     await flushPromises()
 
@@ -1214,7 +1214,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 keeps unrelated provider projection failures out of repository availability', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
@@ -1232,7 +1232,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 keeps malformed provider projection as a validation failure', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
@@ -1252,7 +1252,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 drops branch summary failure completed after a successful repository reload', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
@@ -1276,7 +1276,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 drops provider projection failure completed after a successful repository reload', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
@@ -1302,7 +1302,7 @@ describe('GcStackPanel', () => {
     const first = linearStackFixture()
     const second = linearStackFixture({ id: 'stack-second', displayName: 'Second stack',
       nodes: [stackNode('feature/b', NODE_B_SHA)], edges: [stackEdge('feature/b', 'main', TRUNK_SHA)] })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([first, second]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([first, second]))
     const { wrapper, store, toasts } = panel(liveTips([first, second]))
     await flushPromises()
 
@@ -1331,7 +1331,7 @@ describe('GcStackPanel', () => {
   })
 
   it('NGG-1721 drops a create failure completed after a successful repository reload', async () => {
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
     const { wrapper, store } = panel()
     await flushPromises()
 
@@ -1353,7 +1353,7 @@ describe('GcStackPanel', () => {
   })
 
   it('NGG-1721 keeps a typed create rejection as repository unavailable', async () => {
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
     const { wrapper, store } = panel()
     await flushPromises()
 
@@ -1367,7 +1367,7 @@ describe('GcStackPanel', () => {
 
   it('NGG-1721 drops a rename failure completed after a successful repository reload', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
@@ -1395,7 +1395,7 @@ describe('GcStackPanel', () => {
       nodes: [stackNode('feature/b', NODE_B_SHA)],
       edges: [stackEdge('feature/b', 'main', TRUNK_SHA)],
     })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([first, second]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([first, second]))
     const { wrapper, store, toasts } = panel(liveTips([first, second]))
     await flushPromises()
 
@@ -1460,7 +1460,7 @@ describe('GcStackPanel', () => {
     const stack = diamondStackFixture()
     const names = Array.from({ length: RESTORE_TEST_BRANCH_COUNT }, (_, index) => `feature/${index}`)
     const writtenAtUnixMs = Date.now() - RESTORE_TEST_AGE_SECONDS * MILLISECONDS_PER_SECOND
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.listStackRestorePoints.mockResolvedValue(ok([{
       operationId: 'restore-many', stackId: stack.id,
       branches: names.map((branchName) => ({ branchName, targetOid: NODE_A_SHA })),
@@ -1486,7 +1486,7 @@ describe('GcStackPanel', () => {
   it('NGG-1721 keeps operation time and Undo on one line and expands branch names', async () => {
     const stack = diamondStackFixture()
     const operation = stackOperationFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
     store.rememberOperations(repoPath, [operation])
@@ -1509,7 +1509,7 @@ describe('GcStackPanel', () => {
   })
 
   it('NGG-1721 renders an unavailable time when a restore point timestamp is out of range', async () => {
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
     mockCommands.listStackRestorePoints.mockResolvedValue(ok([{
       operationId: 'restore-invalid-time', stackId: null,
       branches: [{ branchName: 'feature/a', targetOid: NODE_A_SHA }],
@@ -3176,7 +3176,10 @@ describe('stack QA regressions', () => {
       operation.steps.push(skipped)
     }
     const paused = pausedStackOperationFixture([stackPause('feature/b', { blockedDescendants: ['feature/join', 'feature/d'] })])
-    const { wrapper } = await appliedRestack(paused)
+    const { wrapper, store } = await appliedRestack(paused)
+    await store.reconcile(repoPath, diamondStackFixture())
+    await flushPromises()
+    expect(store.stateFor(repoPath).reconciliationErrors[diamondStackFixture().id]?.message).toBe(RAW_IPC_MESSAGE)
     mockCommands.skipStackRestackNode.mockResolvedValue(ok(operation))
     await wrapper.get('[data-stack-skip]').trigger('click')
     await flushPromises()
@@ -3302,6 +3305,9 @@ describe('stack QA regressions', () => {
     const operation = pausedStackOperationFixture([stackPause('feature/c')])
     const { wrapper, store } = await appliedRestack(operation)
     const stack = diamondStackFixture()
+    await store.reconcile(repoPath, stack)
+    await flushPromises()
+    expect(store.stateFor(repoPath).reconciliationErrors[stack.id]?.message).toBe(RAW_IPC_MESSAGE)
     const preview = diamondPreviewAllVerdicts()
     let resolvePreview!: (value: { status: 'ok'; data: typeof preview }) => void
     mockCommands.previewStackRestack.mockImplementationOnce(() => new Promise((resolve) => { resolvePreview = resolve }))
@@ -3327,6 +3333,10 @@ describe('stack QA regressions', () => {
     'NGG-911 does not invent unchanged verdicts from a %s operation journal', async (kind) => {
       mockCommands.reconcileStack.mockResolvedValue(ipcFailure())
       const { wrapper, store, operation } = await appliedRestack(stackOperationFixture({ state: operationState(kind) }))
+      const stack = diamondStackFixture()
+      await store.reconcile(repoPath, stack)
+      await flushPromises()
+      expect(store.stateFor(repoPath).reconciliationErrors[stack.id]?.message).toBe(RAW_IPC_MESSAGE)
       const rows = stackRows(wrapper)
       expect(rows.length).toBeGreaterThan(0)
       expect(rows).toHaveLength(diamondStackFixture().nodes.length)

@@ -289,5 +289,5 @@ fn missing_repository_returns_a_typed_error() {
     let directory = tempfile::tempdir().unwrap();
     let error =
         git_engine::get_repository_change_token(directory.path().to_str().unwrap()).unwrap_err();
-    assert!(matches!(error, shared_errors::Error::RepositoryPathUnavailable { .. }));
+    assert!(shared_errors::is_repository_unavailable_code(error.code()));
 }

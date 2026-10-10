@@ -70,13 +70,10 @@ async fn insights_activity_json_matches_the_indexed_repository_projection() {
         .output()
         .unwrap();
     let remote_reply: serde_json::Value = serde_json::from_slice(&remote.stdout).unwrap();
-    assert_eq!(
-        remote.status.code(),
-        Some(i32::from(gitvane_cli::reply::EXIT_TRANSPORT)),
-        "{remote_reply}"
-    );
-    assert_eq!(remote_reply["status"], "failure");
-    assert_eq!(remote_reply["class"], "transport");
+    assert_eq!(remote.status.code(), Some(0), "{remote_reply}");
+    assert_eq!(remote_reply["status"], "success");
+    assert_eq!(remote_reply["result"]["state"], "unavailable");
+    assert_eq!(remote_reply["result"]["reason"], "remoteSession");
 
     let missing_repository =
         std::env::temp_dir().join(format!("gitvane-missing-activity-{}", std::process::id()));

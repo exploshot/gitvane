@@ -1,6 +1,4 @@
 import { reactive } from 'vue'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPreviewComparisonPanel from '@/components/organisms/GcPreviewComparisonPanel.vue'

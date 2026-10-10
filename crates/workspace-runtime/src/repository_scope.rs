@@ -54,6 +54,9 @@ pub fn classify_registered_repository_metadata_error(
     error: std::io::Error,
     registered: bool,
 ) -> shared_errors::Error {
+    if !registered {
+        return refuse_repository(path);
+    }
     if matches!(
         error.kind(),
         std::io::ErrorKind::NotFound
@@ -61,9 +64,6 @@ pub fn classify_registered_repository_metadata_error(
             | std::io::ErrorKind::PermissionDenied
     ) {
         return shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() };
-    }
-    if !registered {
-        return refuse_repository(path);
     }
     classify_authorized_repository_path_error(path, error, REPOSITORY_SCOPE_METADATA_OPERATION)
 }
@@ -772,7 +772,14 @@ impl RepositoryScope {
             Ok(identity) => identity,
             Err(error) => {
                 return Err(if registered()? {
-                    map_repository_identity_error(error)
+                    match map_repository_identity_error(error) {
+                        shared_errors::Error::RepositoryNotFound { .. } => {
+                            shared_errors::Error::RepositoryPathUnavailable {
+                                path: path.to_path_buf(),
+                            }
+                        }
+                        error => error,
+                    }
                 } else {
                     refuse_repository(path)
                 });
@@ -794,17 +801,7 @@ impl RepositoryScope {
                 }
                 Ok(grant)
             }
-            None => {
-                let source = path.to_str().ok_or_else(|| refuse_repository(path))?;
-                match git_engine::repository_metadata(source) {
-                    Ok(_) => Err(refuse_repository(path)),
-                    Err(
-                        shared_errors::Error::RepositoryPathUnavailable { .. }
-                        | shared_errors::Error::RepositoryNotFound { .. },
-                    ) => Err(shared_errors::Error::RepositoryNotFound { path: path.to_path_buf() }),
-                    Err(_) => Err(refuse_repository(path)),
-                }
-            }
+            None => Err(refuse_repository(path)),
         }
     }
 
@@ -985,6 +982,21 @@ fn same_directory(left: &std::fs::File, right: &std::fs::File) -> std::io::Resul
 }
 
 #[cfg(unix)]
+fn retained_sequencer_open_error(path: &Path, error: rustix::io::Errno) -> shared_errors::Error {
+    match error {
+        rustix::io::Errno::LOOP | rustix::io::Errno::NOTDIR => refuse_repository(path),
+        rustix::io::Errno::NOENT => {
+            shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() }
+        }
+        _ => classify_authorized_repository_path_error(
+            path,
+            std::io::Error::from(error),
+            REPOSITORY_SCOPE_IDENTITY_OPERATION,
+        ),
+    }
+}
+
+#[cfg(unix)]
 fn pin_authorized_directory(
     path: &Path,
     canonical: &Path,
@@ -1017,21 +1029,9 @@ fn pin_authorized_directory(
         | rustix::fs::OFlags::NOFOLLOW
         | rustix::fs::OFlags::CLOEXEC;
     let root = rustix::fs::openat(common_pin, root_name, flags, rustix::fs::Mode::empty())
-        .map_err(|error| {
-            classify_authorized_repository_path_error(
-                path,
-                std::io::Error::from(error),
-                REPOSITORY_SCOPE_IDENTITY_OPERATION,
-            )
-        })?;
+        .map_err(|error| retained_sequencer_open_error(path, error))?;
     let authorized = rustix::fs::openat(&root, sequencer_name, flags, rustix::fs::Mode::empty())
-        .map_err(|error| {
-            classify_authorized_repository_path_error(
-                path,
-                std::io::Error::from(error),
-                REPOSITORY_SCOPE_IDENTITY_OPERATION,
-            )
-        })?;
+        .map_err(|error| retained_sequencer_open_error(path, error))?;
     if !same_directory(&directory, &std::fs::File::from(authorized)).map_err(|error| {
         classify_authorized_repository_path_error(path, error, REPOSITORY_SCOPE_IDENTITY_OPERATION)
     })? {
@@ -1184,7 +1184,13 @@ impl RepositoryScope {
         let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
-        let metadata = git_engine::repository_metadata(text)?;
+        let metadata = git_engine::repository_metadata(text).map_err(|error| {
+            if shared_errors::is_repository_unavailable_code(error.code()) {
+                shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() }
+            } else {
+                error
+            }
+        })?;
         metadata_checkpoint();
         #[cfg(unix)]
         let (directory_identity, directory_pin) =

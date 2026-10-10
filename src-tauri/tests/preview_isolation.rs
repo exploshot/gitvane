@@ -20,11 +20,13 @@ use ngg::preview_commands::{
     stop_preview, validate_preview_start_request,
 };
 use shared_types::preview::{
-    PREVIEW_ADAPTER_PROTOCOL_VERSION, PREVIEW_OID_BYTES, PreviewAdapterStatus,
-    PreviewConfigurationOutcome, PreviewConnection, PreviewIdentity, PreviewIdentityOutcome,
-    PreviewPhase, PreviewSession, PreviewSessionOutcome, PreviewStartOutcome, PreviewUnavailable,
-    StartPreviewRequest,
+    PREVIEW_ADAPTER_PROTOCOL_VERSION, PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION,
+    PreviewAdapterStatus, PreviewCapabilities, PreviewCommand, PreviewConfigurationOutcome,
+    PreviewConnection, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
+    PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewReadiness, PreviewSession,
+    PreviewSessionOutcome, PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
 };
+use shared_types::repository_configuration::ConfigurationScope;
 use tauri::Manager;
 use workspace_runtime::preview::PreviewService;
 use workspace_runtime::preview_adapter::PreviewAdapterState;
@@ -34,6 +36,39 @@ const CAPABILITY_DIRECTORY: &str = "capabilities";
 const CAPABILITY_FILE_COUNT: usize = 2;
 const MAIN_WEBVIEW: &str = "main";
 const REGISTERED_CHILD_COUNT: usize = 1;
+const PREVIEW_TEST_IMAGE: &str =
+    "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const PREVIEW_TEST_PORT: u16 = 3000;
+
+fn stored_preview_session(store: &store::SqlStore, identity: PreviewIdentity) -> PreviewSession {
+    let proposal = PreviewProposal {
+        schema_version: PREVIEW_SCHEMA_VERSION,
+        project_root: "web".to_owned(),
+        image: PREVIEW_TEST_IMAGE.to_owned(),
+        toolchain: "node20".to_owned(),
+        install: PreviewCommand { executable: "npm".to_owned(), args: vec!["ci".to_owned()] },
+        start: PreviewCommand { executable: "npm".to_owned(), args: vec!["run".to_owned()] },
+        readiness: PreviewReadiness { port: PREVIEW_TEST_PORT, route: "/health".to_owned() },
+        capabilities: PreviewCapabilities { browser: true, screenshots: true, interaction: false },
+        requirements: Vec::new(),
+    };
+    let layers = vec![PreviewProposalLayer {
+        scope: ConfigurationScope::Repository,
+        proposal: proposal.clone(),
+    }];
+    store.put_preview_layers(identity.clone(), layers, proposal.clone(), None).expect("proposal");
+    store
+        .set_preview_authorization(
+            identity.clone(),
+            PreviewLocalAuthorization {
+                proposal_sha256: proposal.digest().expect("digest"),
+                secret_refs: Vec::new(),
+                allowed_requirements: Vec::new(),
+            },
+        )
+        .expect("authorization");
+    store.begin_preview_session(identity).expect("stored session")
+}
 
 #[test]
 fn preview_start_admission_classifies_repository_loss_by_error_code() {
@@ -175,7 +210,7 @@ async fn preview_session_lookup_refuses_vanished_repository_with_stored_session(
         )
         .expect("repository grant");
     let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("preview store"));
-    let session = store.begin_preview_session(identity.clone()).expect("stored session");
+    let session = stored_preview_session(&store, identity.clone());
     store
         .set_preview_session_repository_path(
             identity.clone(),
@@ -235,7 +270,7 @@ async fn preview_session_lookup_uses_recorded_checkout_when_another_worktree_rem
             .expect("repository grant");
     }
     let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("preview store"));
-    let session = store.begin_preview_session(identity.clone()).expect("stored session");
+    let session = stored_preview_session(&store, identity.clone());
     store
         .set_preview_session_repository_path(
             identity.clone(),
@@ -278,7 +313,7 @@ async fn preview_stop_requires_repository_grant_before_stopping_stored_session()
         revision: "a".repeat(PREVIEW_OID_BYTES),
     };
     let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("preview store"));
-    let session = store.begin_preview_session(identity.clone()).expect("stored session");
+    let session = stored_preview_session(&store, identity.clone());
     store
         .set_preview_session_repository_path(
             identity.clone(),
@@ -525,7 +560,7 @@ fn preview_initial_manifest_failure_keeps_revision_root_for_refresh() {
     assert_eq!(snapshot.instances[0].source.path, "src/Later.vue");
     let source = include_str!("../src/preview_commands.rs");
     assert!(source.contains(
-        "PreviewAdapterState::with_initial_source_paths(Some(source.root), &changed_paths)"
+        "PreviewAdapterState::with_initial_source_paths(\n                            Some(source.root),\n                            &changed_paths,\n                        )"
     ));
 }
 

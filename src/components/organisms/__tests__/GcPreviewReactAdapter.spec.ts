@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
+import { PREVIEW_ADAPTER_PROTOCOL_VERSION } from '@/constants/preview'
 
 const bridgeSource = readFileSync(new URL('../../../../src-tauri/src/preview_adapter_bridge.js', import.meta.url), 'utf8')
 const reactSource = readFileSync(new URL('../../../../crates/workspace-runtime/src/preview_react_adapter.js', import.meta.url), 'utf8')
@@ -33,7 +34,7 @@ function fixture(paths: string[], version: string, next = false, bundleType = 1,
   }
   install(page, {
     sessionId: 'session', revision: 'a'.repeat(40), origin: page.location.origin,
-    protocolVersion: 1, hostCapabilities: ['sourceMapping', 'focus', 'multipleRoots'],
+    protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, hostCapabilities: ['sourceMapping', 'focus', 'multipleRoots'],
     epochEvent: 'epoch', ackEvent: 'ack', focusEvent: 'focus', sourcePathsEvent: 'sources',
     sourcePathLimit: MAX_REACT_SOURCE_PATHS, global: 'gitvanePreviewAdapter',
     scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',

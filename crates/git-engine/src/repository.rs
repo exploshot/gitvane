@@ -926,6 +926,21 @@ fn repository_open_error(
     if error.code() == ErrorCode::NotFound {
         return Error::RepositoryPathUnavailable { path: path.to_path_buf() };
     }
+    if git_entry.is_file() {
+        match std::fs::read_to_string(git_entry) {
+            Ok(contents)
+                if contents
+                    .lines()
+                    .next()
+                    .and_then(|line| line.strip_prefix(GIT_DIRECTORY_POINTER_PREFIX))
+                    .is_none() =>
+            {
+                return Error::RepositoryPathUnavailable { path: path.to_path_buf() };
+            }
+            Err(error) => return repository_directory_error(git_entry, error),
+            Ok(_) => {}
+        }
+    }
     Error::Repo {
         operation: OPEN_OPERATION,
         path: Some(open_path.to_path_buf()),

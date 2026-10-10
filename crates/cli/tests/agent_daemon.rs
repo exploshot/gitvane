@@ -194,7 +194,7 @@ async fn daemon_preview_mapping_read_returns_a_typed_unavailable_session() {
 }
 
 #[tokio::test]
-async fn preview_mapping_after_repository_grant_loses_scope_is_remote_session_unavailable() {
+async fn preview_mapping_after_repository_grant_loses_scope_is_remote_authorization_unavailable() {
     let fixture = fixture().await;
     let runtime = fixture.runtime.path().to_str().expect("remote runtime path");
     let cli = Cli::parse_from(["gv", "--remote", runtime, "--grant", LABEL, "preview", "mapping"]);
@@ -205,7 +205,7 @@ async fn preview_mapping_after_repository_grant_loses_scope_is_remote_session_un
     assert_eq!(
         target.preview_mapping().await.expect("preview mapping"),
         shared_types::preview::PreviewMappingOutcome::Unavailable(
-            shared_types::preview::PreviewMappingUnavailable::RemoteSession
+            shared_types::preview::PreviewMappingUnavailable::RemoteAuthorization
         )
     );
     target.close().await.expect("remote close");

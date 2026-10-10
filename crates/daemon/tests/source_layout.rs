@@ -110,7 +110,7 @@ fn daemon_run_host_and_worker_bundle_use_packaged_resources() {
     let source = include_str!("../src/main.rs");
     let lookup = function_body(source, "fn packaged_resource_directory()");
     assert!(!lookup.trim().is_empty());
-    assert!(lookup.contains("gitvane_core::agent_run_setup::discover_packaged_resource_directory"));
+    assert!(lookup.contains("gitvane_core::agent_run_setup::discover_daemon_resource_directory"));
     let worker = function_body(source, "fn worker_bundle(");
     assert!(!worker.trim().is_empty());
     assert!(worker.contains("packaged_resource_directory()?"));

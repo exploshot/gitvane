@@ -1033,6 +1033,10 @@ async fn stopping_flow_removes_its_completed_author_worktree() {
 
 #[tokio::test]
 async fn live_flow_delivers_three_independent_author_pull_requests() {
+    Box::pin(deliver_three_independent_author_pull_requests()).await;
+}
+
+async fn deliver_three_independent_author_pull_requests() {
     let scratch = tempfile::tempdir().expect("flow scratch");
     let path = scratch.path().join("repository");
     let mut options = RepositoryInitOptions::new();

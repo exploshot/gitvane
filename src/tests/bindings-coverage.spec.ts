@@ -242,9 +242,11 @@ const read = (path: string) => readFileSync(resolve(ROOT, path), 'utf8')
 function liveSurface() {
   const registeredPaths = registeredCommandPaths(read(REGISTRY_PATH))
   const modulePaths = [...new Set(registeredPaths.map(({ module }) => commandModuleFile(module)))]
-  const rust = modulePaths.flatMap((path) => rustCommands(read(path)))
   const registered = registeredPaths.map(({ name }) => name)
+  const annotated = modulePaths.flatMap((path) => rustCommands(read(path)))
+  const rust = annotated.filter(({ name }) => registered.includes(name))
   const generated = generatedCommands(read(BINDINGS_PATH))
+  expect(registered.filter((name) => !rust.some((command) => command.name === name))).toEqual([])
   assertPopulation(registered, rust, generated)
   return { registered, rust, generated }
 }

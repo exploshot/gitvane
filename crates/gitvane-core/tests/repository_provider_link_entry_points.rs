@@ -44,11 +44,12 @@ const FOREIGN_REMOTE_URL: &str = "https://github.com/foreign/checkout.git";
 #[cfg(unix)]
 const REPLACEMENT_WAIT: Duration = Duration::from_secs(5);
 const GITLAB_REMOTE_URL: &str = "https://gitlab.com/team/project.git";
-const GITLAB_ORIGIN: &str = "https://gitlab.com";
+const GITLAB_ORIGIN: &str = "https://gitlab.com:443";
 const GITLAB_REPOSITORY_PATH: &str = "team/project";
 const GITLAB_REMOTE_ID: &str = "gitlab-project";
 const UNKNOWN_REMOTE_URL: &str = "https://code.example.test/team/project.git";
 const CUSTOM_GITLAB_REMOTE_URL: &str = "https://gitlab.corp.test/team/project.git";
+const CUSTOM_GITLAB_ORIGIN: &str = "https://gitlab.corp.test:443";
 const CREDENTIAL_REFERENCE: &str =
     "keychain:owner-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -114,7 +115,7 @@ async fn ownership_provider_kind_uses_connected_self_hosted_account() {
             provider_kind: store::StoredProviderKind::GitLab,
             deployment: store::StoredDeployment::SelfHosted,
             host: store::ProviderHost::parse("gitlab.corp.test").expect("provider host"),
-            origin: "https://gitlab.corp.test".to_owned(),
+            origin: CUSTOM_GITLAB_ORIGIN.to_owned(),
             remote_account_id: "team".to_owned(),
             credential_reference: store::CredentialReference::parse(CREDENTIAL_REFERENCE)
                 .expect("credential reference"),

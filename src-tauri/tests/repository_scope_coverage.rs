@@ -19,6 +19,7 @@ const BINARY_DIRECTORY: &str = "src/bin";
 const QUALIFIER_SEPARATOR: &str = "::";
 const COMMAND_NAMESPACE: &str = "tauri";
 const COMMAND_ATTRIBUTE: &str = "command";
+const WEBDRIVER_FEATURE: &str = "wdio-webdriver";
 const CONFIGURATION_ATTRIBUTE: &str = "cfg";
 const TEST_PREDICATE: &str = "test";
 const GIT_ENGINE: &str = "git_engine";
@@ -2222,7 +2223,14 @@ struct CommandItems {
 
 impl<'ast> Visit<'ast> for CommandItems {
     fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
-        if !is_command(&function.attrs) {
+        if !is_command(&function.attrs)
+            || function.attrs.iter().any(|attribute| {
+                attribute.path().is_ident(CONFIGURATION_ATTRIBUTE)
+                    && attribute.meta.require_list().is_ok_and(|configuration| {
+                        configuration.tokens.to_string().contains(WEBDRIVER_FEATURE)
+                    })
+            })
+        {
             return;
         }
         self.items.insert(
@@ -5295,13 +5303,10 @@ fn registry_command_names(file: &File, operation: &str) -> BTreeMap<String, Stri
             self.matches += 1;
             for arm in &expression.arms {
                 assert!(arm.guard.is_none(), "command mappings cannot be conditional");
-                let syn::Pat::Struct(pattern) = &arm.pat else {
-                    panic!("command mapping must name one variant")
+                let patterns: Vec<&syn::Pat> = match &arm.pat {
+                    syn::Pat::Or(alternatives) => alternatives.cases.iter().collect(),
+                    pattern => vec![pattern],
                 };
-                let path: Vec<_> =
-                    pattern.path.segments.iter().map(|part| part.ident.to_string()).collect();
-                assert_eq!(path.len(), 2);
-                assert_eq!(path[0], "Self");
                 let value = match arm.body.as_ref() {
                     Expr::Block(block) if block.block.stmts.len() == 1 => {
                         match &block.block.stmts[0] {
@@ -5315,7 +5320,16 @@ fn registry_command_names(file: &File, operation: &str) -> BTreeMap<String, Stri
                 let syn::Lit::Str(command) = &literal.lit else {
                     panic!("command name must be a string")
                 };
-                assert!(self.names.insert(path[1].clone(), command.value()).is_none());
+                for pattern in patterns {
+                    let syn::Pat::Struct(pattern) = pattern else {
+                        panic!("command mapping must name one variant")
+                    };
+                    let path: Vec<_> =
+                        pattern.path.segments.iter().map(|part| part.ident.to_string()).collect();
+                    assert_eq!(path.len(), 2);
+                    assert_eq!(path[0], "Self");
+                    assert!(self.names.insert(path[1].clone(), command.value()).is_none());
+                }
             }
         }
     }

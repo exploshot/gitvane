@@ -206,8 +206,9 @@ impl Connections {
                 Ok(binding)
             }
             EndpointGrant::Current(_) | EndpointGrant::Retired => Err(Error::RemotePeerClosed),
-            EndpointGrant::Foreign => Err(transport("remote endpoint belongs to another window")),
-            EndpointGrant::Unknown => Err(transport("remote endpoint not registered")),
+            EndpointGrant::Foreign | EndpointGrant::Unknown => {
+                Err(Error::RepositoryNotInSession { path: None })
+            }
         }
     }
     fn admit_repository(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<()> {
@@ -1491,6 +1492,32 @@ pub(crate) fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
 
 fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
     match code {
+        "flow_version" => Ok(IpcErrorCode::FlowVersion),
+        "flow_identity" => Ok(IpcErrorCode::FlowIdentity),
+        "flow_limits" => Ok(IpcErrorCode::FlowLimits),
+        "flow_size" => Ok(IpcErrorCode::FlowSize),
+        "flow_node_id" => Ok(IpcErrorCode::FlowNodeId),
+        "flow_node_shape" => Ok(IpcErrorCode::FlowNodeShape),
+        "flow_settings" => Ok(IpcErrorCode::FlowSettings),
+        "flow_trigger" => Ok(IpcErrorCode::FlowTrigger),
+        "flow_worker" => Ok(IpcErrorCode::FlowWorker),
+        "flow_unknown_node" => Ok(IpcErrorCode::FlowUnknownNode),
+        "flow_unknown_outcome" => Ok(IpcErrorCode::FlowUnknownOutcome),
+        "flow_duplicate_outcome" => Ok(IpcErrorCode::FlowDuplicateOutcome),
+        "flow_unwired_outcome" => Ok(IpcErrorCode::FlowUnwiredOutcome),
+        "flow_unreachable" => Ok(IpcErrorCode::FlowUnreachable),
+        "flow_unbounded_cycle" => Ok(IpcErrorCode::FlowUnboundedCycle),
+        "flow_yaml" => Ok(IpcErrorCode::FlowYaml),
+        "flow_simulation_choice" => Ok(IpcErrorCode::FlowSimulationChoice),
+        "flow_simulation_limit" => Ok(IpcErrorCode::FlowSimulationLimit),
+        "flow_not_found" => Ok(IpcErrorCode::FlowNotFound),
+        "flow_version_not_found" => Ok(IpcErrorCode::FlowVersionNotFound),
+        "flow_duplicate_id" => Ok(IpcErrorCode::FlowDuplicateId),
+        "flow_package" => Ok(IpcErrorCode::FlowPackage),
+        "flow_execution_not_found" => Ok(IpcErrorCode::FlowExecutionNotFound),
+        "flow_checkpoint" => Ok(IpcErrorCode::FlowCheckpoint),
+        "flow_execution_changed" => Ok(IpcErrorCode::FlowExecutionChanged),
+        "flow_execution_unavailable" => Ok(IpcErrorCode::FlowExecutionUnavailable),
         "microvm_refused" => Ok(IpcErrorCode::MicroVmRefused),
         "microvm_failed" => Ok(IpcErrorCode::MicroVmFailed),
         "microvm_teardown" => Ok(IpcErrorCode::MicroVmTeardown),
@@ -1634,7 +1661,6 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         | "remote_connect_timed_out"
         | "remote_connect_output_too_large"
         | "remote_connect_process_exited"
-        | "remote_connect_launcher_exited"
         | "remote_connect_host_key_changed"
         | "remote_connect_host_key_unverified"
         | "remote_connect_authentication_refused"

@@ -16,6 +16,12 @@ const LEGACY_ACCOUNT_SEED: &str = "c3";
 const LEGACY_REPOSITORY_SEED: &str = "c4";
 const EXPECTED_ACCOUNT_ROWS: usize = 3;
 
+#[derive(QueryableByName)]
+struct HistoricalRepositoryOwner {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    provider_account_id: String,
+}
+
 #[test]
 fn origin_migration_backfills_and_preserves_legacy_account_identity() {
     let directory = scratch();
@@ -49,10 +55,12 @@ fn origin_migration_backfills_and_preserves_legacy_account_identity() {
     assert_eq!(stored.origin, DEFAULT_ORIGIN);
     assert_eq!(stored.host.as_str(), ACCOUNT_HOST);
     assert_eq!(stored.remote_account_id, REMOTE_ACCOUNT_ID);
-    let repository = store::find_provider_repository(&mut connection, &repository_id)
-        .expect("repository lookup")
-        .expect("legacy repository retained");
-    assert_eq!(repository.provider_account_id, id);
+    let repository =
+        diesel::sql_query("SELECT provider_account_id FROM provider_repository WHERE id = ?")
+            .bind::<diesel::sql_types::Text, _>(repository_id.as_str())
+            .get_result::<HistoricalRepositoryOwner>(&mut connection)
+            .expect("legacy repository retained");
+    assert_eq!(repository.provider_account_id, id.as_str());
 
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("origin migration reverted");
     assert_eq!(reverted.to_string(), ORIGIN_VERSION);

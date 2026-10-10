@@ -6,7 +6,7 @@ use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
-use shared_errors::{Error, ErrorClass, RemoteProtocolRefusal};
+use shared_errors::{Error, RemoteProtocolRefusal};
 use shared_types::agent_runtime::AgentRun;
 use shared_types::parse_repository_endpoint;
 use shared_types::preview::{PreviewMappingOutcome, PreviewMappingUnavailable};
@@ -102,8 +102,6 @@ const JOB_OWNER: &str =
     "the GitVane GUI or a reachable gitvane-daemon; select its runtime with --daemon";
 const PREVIEW_MAPPING_COMMAND: &str = "preview.mapping";
 const REMOTE_GRANT_UNAVAILABLE_CODE: &str = "repository_not_in_session";
-const REMOTE_REPOSITORY_UNAVAILABLE_CODE: &str = "repository_path_unavailable";
-const REMOTE_REPOSITORY_NOT_FOUND_CODE: &str = "repository_not_found";
 
 pub(crate) type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
@@ -599,12 +597,13 @@ pub fn preview_mapping_unavailable(error: &Failure) -> Option<PreviewMappingUnav
     if error.code() == REMOTE_GRANT_UNAVAILABLE_CODE {
         return Some(PreviewMappingUnavailable::RemoteAuthorization);
     }
-    if matches!(error.class(), ErrorClass::Transport | ErrorClass::Unavailable) {
-        return Some(PreviewMappingUnavailable::RemoteSession);
-    }
-    if matches!(error.code(), REMOTE_REPOSITORY_UNAVAILABLE_CODE | REMOTE_REPOSITORY_NOT_FOUND_CODE)
-    {
+    if shared_errors::is_repository_unavailable_code(error.code()) {
         return Some(PreviewMappingUnavailable::Repository);
+    }
+    if error.code() == Error::RemotePeerClosed.code()
+        || error.code() == Error::RemoteSessionUnavailable.code()
+    {
+        return Some(PreviewMappingUnavailable::RemoteSession);
     }
     None
 }

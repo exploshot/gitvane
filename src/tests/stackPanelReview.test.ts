@@ -123,7 +123,7 @@ describe('stack panel review regressions', () => {
     expect(entries).toHaveLength(2)
     expect(entries.map((entry) => entry.attributes('data-stack-timeline-operation'))).toEqual(['after', 'before'])
     for (const entry of entries) expect(entry.text()).toContain('Undo')
-    expect(wrapper.get('[data-stack-restore-point="saved"] summary').text())
+    expect(wrapper.get('[data-stack-restore-point="saved"] [data-stack-restore-operation-error]').text())
       .toContain(state.restorePointOperationErrors.saved!.message)
     expect(wrapper.get('[data-stack-restore-point="saved"]').find('[data-stack-restore-action]').exists()).toBe(false)
     mocks.getStackOperation.mockResolvedValueOnce({ status: 'ok', data: before })
@@ -157,7 +157,7 @@ describe('stack panel review regressions', () => {
     expect(state.restorePointLoadState).toBe('ready')
     expect(state.operationsByStack[stack.id]).toEqual([unfinished, after, before])
     expect(state.restorePoints).toHaveLength(4)
-    expect(wrapper.get('[data-stack-restore-point="unavailable"] summary').text())
+    expect(wrapper.get('[data-stack-restore-point="unavailable"] [data-stack-restore-refused]').text())
       .toContain(STACK_RESTORE_POINT_REFUSAL_COPY[reason])
   })
 
@@ -178,7 +178,7 @@ describe('stack panel review regressions', () => {
     await flushPromises()
     expect(state.operationsByStack[stack.id]).toEqual([operation])
     expect(wrapper.findAll('[data-stack-timeline-operation]')).toHaveLength(1)
-    expect(wrapper.get(`[data-stack-restore-point="${operation.id}"] summary`).text())
+    expect(wrapper.get(`[data-stack-restore-point="${operation.id}"] [data-stack-restore-refused]`).text())
       .toContain(STACK_RESTORE_POINT_REFUSAL_COPY.operationMismatch)
   })
 
@@ -192,7 +192,7 @@ describe('stack panel review regressions', () => {
     expect(entries).toHaveLength(1)
     expect(entries[0]!.text()).toContain('Submission · Uncertain')
     expect(entries[0]!.text()).toContain(STACK_VIEW_COPY.uncertainSubmissionGuidance)
-    expect(entries[0]!.findAll('button').map((button) => button.text())).toEqual(['Submission · Uncertain'])
+    expect(entries[0]!.findAll('button').map((button) => button.text())).toEqual([`${STACK_VIEW_COPY.collapsedGlyph}Submission · Uncertain`])
   })
 
   it('does not show another stack’s upstream merge warning in the selected stack', async () => {
@@ -281,7 +281,7 @@ describe('stack panel review regressions', () => {
     await flushPromises()
     const ids = () => wrapper.findAll('[data-stack-timeline-operation]').map((row) => row.attributes('data-stack-timeline-operation'))
     expect(ids()).toEqual(['newer', 'older'])
-    await wrapper.get('[data-stack-timeline-operation="older"] button').trigger('click')
+    await wrapper.get('[data-stack-timeline-operation="older"] .sp-timeline-entry button:last-child').trigger('click')
     expect(state.operation?.id).toBe('older')
     expect(ids()).toEqual(['newer', 'older'])
     stacks.selectStack(repoPath, null)
@@ -305,7 +305,7 @@ describe('stack panel review regressions', () => {
     const ids = () => wrapper.findAll('[data-stack-timeline-operation]').map((row) => row.attributes('data-stack-timeline-operation'))
     expect(ids()).toEqual(['newer', 'older'])
     const history = JSON.stringify(state.operationsByStack)
-    await wrapper.get('[data-stack-timeline-operation="older"] button').trigger('click')
+    await wrapper.get('[data-stack-timeline-operation="older"] .sp-timeline-entry button:last-child').trigger('click')
     expect(state.operation?.id).toBe('older')
     expect(ids()).toEqual(['newer', 'older'])
     expect(JSON.stringify(state.operationsByStack)).toBe(history)
@@ -473,6 +473,7 @@ describe('stack panel review regressions', () => {
     const operation = stackOperationFixture()
     state.operation = { ...operation, stackId: stack.id, steps: operation.steps.slice(0, 2) }
     await flushPromises()
+    await wrapper.findAll('.sp-mode-row button')[2]!.trigger('click')
     expect(wrapper.get('[data-branch="feature/b"] .stack-lane-graph__step').text()).toBe('2')
     expect(wrapper.get('[data-branch="feature/c"] .stack-lane-graph__step').text()).toBe('3')
     const steps = wrapper.findAll('[data-stack-step-table] tbody tr')

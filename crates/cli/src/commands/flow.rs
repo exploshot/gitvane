@@ -120,6 +120,7 @@ pub enum FlowCommand {
         #[arg(long, help = "Saved version to export")]
         version: Option<u32>,
     },
+    #[command(about = "Manage flow executions")]
     Run {
         #[command(subcommand)]
         command: FlowRunCommand,
@@ -128,34 +129,46 @@ pub enum FlowCommand {
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum FlowRunCommand {
+    #[command(about = "Start a flow execution")]
     Start {
+        #[arg(help = "Flow identifier")]
         id: String,
-        #[arg(long)]
+        #[arg(long, help = "Saved flow version")]
         version: u32,
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "Execution package JSON")]
         package: String,
     },
+    #[command(about = "Show flow execution status")]
     Status {
+        #[arg(help = "Flow execution identifier")]
         id: String,
     },
+    #[command(about = "Approve a flow execution")]
     Approve {
+        #[arg(help = "Flow execution identifier")]
         id: String,
-        #[arg(long)]
+        #[arg(long, help = "Expected execution revision")]
         revision: u64,
     },
+    #[command(about = "Reject a flow execution")]
     Reject {
+        #[arg(help = "Flow execution identifier")]
         id: String,
-        #[arg(long)]
+        #[arg(long, help = "Expected execution revision")]
         revision: u64,
     },
+    #[command(about = "Resume a flow execution")]
     Resume {
+        #[arg(help = "Flow execution identifier")]
         id: String,
-        #[arg(long)]
+        #[arg(long, help = "Expected execution revision")]
         revision: u64,
     },
+    #[command(about = "Stop a flow execution")]
     Stop {
+        #[arg(help = "Flow execution identifier")]
         id: String,
-        #[arg(long)]
+        #[arg(long, help = "Expected execution revision")]
         revision: u64,
     },
 }

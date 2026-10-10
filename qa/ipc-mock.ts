@@ -343,7 +343,7 @@ const STACK_EDGE: StackEdge = {
 
 function stackFixture(): Stack {
   return {
-    id: STACK_ID, repositoryIdentity: `${DEFAULT_PATH}/.git`, trunkBranch: MAIN_BRANCH,
+    id: STACK_ID, repositoryIdentity: `${DEFAULT_PATH}/.git`, trunkBranch: MAIN_BRANCH, displayName: null,
     schemaVersion: 2, provenance: { kind: 'native' },
     nodes: [{ branchName: STACK_BRANCH, tipOid: HEAD_SHA, providerBinding: null }],
     edges: [STACK_EDGE], nativeChainOverrides: [], frozenBranches: [],

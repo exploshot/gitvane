@@ -339,20 +339,15 @@ async fn local_agent_review_rejects_replaced_repository_before_preparation() {
     let store = Arc::new(
         store::open_app_sql_store(&fixture.temp.path().join("data")).expect("review store"),
     );
-    let outcome = gitvane_cli::commands::review_local::start_admitted_local_agent_review(
+    let refusal = gitvane_cli::commands::review_local::start_admitted_local_agent_review(
         &local,
         &FakeReviewer,
         store,
         request,
     )
     .await
-    .expect("typed unavailable review");
-    assert!(matches!(
-        outcome,
-        shared_types::local_agent_review::LocalAgentReviewOutcome::Unavailable(
-            shared_types::local_agent_review::LocalAgentReviewAvailability::RepositoryUnavailable
-        )
-    ));
+    .expect_err("replaced repository must lose its grant");
+    assert_eq!(refusal.code(), "repository_not_in_session");
 }
 
 #[cfg(unix)]
@@ -365,20 +360,15 @@ async fn local_agent_review_rejects_replaced_git_directory_before_preparation() 
     let store = Arc::new(
         store::open_app_sql_store(&fixture.temp.path().join("data")).expect("review store"),
     );
-    let outcome = gitvane_cli::commands::review_local::start_admitted_local_agent_review(
+    let refusal = gitvane_cli::commands::review_local::start_admitted_local_agent_review(
         &local,
         &FakeReviewer,
         store,
         request,
     )
     .await
-    .expect("typed unavailable review");
-    assert!(matches!(
-        outcome,
-        shared_types::local_agent_review::LocalAgentReviewOutcome::Unavailable(
-            shared_types::local_agent_review::LocalAgentReviewAvailability::RepositoryUnavailable
-        )
-    ));
+    .expect_err("replaced Git metadata must lose its grant");
+    assert_eq!(refusal.code(), "repository_not_in_session");
 }
 
 #[cfg(unix)]
@@ -445,8 +435,7 @@ async fn local_review_agent_start_command_reports_unavailable_when_open_reposito
 
 #[cfg(unix)]
 #[tokio::test]
-async fn local_review_agent_list_reports_unavailable_when_repository_disappears_or_git_is_replaced()
-{
+async fn local_review_agent_list_distinguishes_repository_loss_from_replaced_git() {
     for replace_git in [false, true] {
         let fixture = common::repository();
         let request = admitted_review_request(&fixture);
@@ -468,22 +457,27 @@ async fn local_review_agent_list_reports_unavailable_when_repository_disappears_
                 .expect("list request"),
             },
         };
-        let output = gitvane_cli::commands::review_local::run(
+        let result = gitvane_cli::commands::review_local::run(
             command,
             &gitvane_cli::target::Target::Local(Box::new(local)),
         )
-        .await
-        .expect("typed list outcome");
-        assert_eq!(output.command, "review.local.agent.list");
-        assert_eq!(output.result["data"]["kind"], "unavailable");
-        assert_eq!(output.result["data"]["data"], "repositoryUnavailable");
+        .await;
+        if replace_git {
+            assert_eq!(
+                result.expect_err("replaced metadata must refuse list").code(),
+                "repository_not_in_session"
+            );
+        } else {
+            let output = result.expect("missing repository outcome");
+            assert_eq!(output.result["data"]["kind"], "unavailable");
+            assert_eq!(output.result["data"]["data"], "repositoryUnavailable");
+        }
     }
 }
 
 #[cfg(unix)]
 #[tokio::test]
-async fn local_review_agent_settle_reports_unavailable_when_repository_disappears_or_git_is_replaced()
- {
+async fn local_review_agent_settle_distinguishes_repository_loss_from_replaced_git() {
     for replace_git in [false, true] {
         let fixture = common::repository();
         let request = admitted_review_request(&fixture);
@@ -508,15 +502,21 @@ async fn local_review_agent_settle_reports_unavailable_when_repository_disappear
                 .expect("settle request"),
             },
         };
-        let output = gitvane_cli::commands::review_local::run(
+        let result = gitvane_cli::commands::review_local::run(
             command,
             &gitvane_cli::target::Target::Local(Box::new(local)),
         )
-        .await
-        .expect("typed settle outcome");
-        assert_eq!(output.command, "review.local.agent.settle");
-        assert_eq!(output.result["data"]["kind"], "unavailable");
-        assert_eq!(output.result["data"]["data"], "repositoryUnavailable");
+        .await;
+        if replace_git {
+            assert_eq!(
+                result.expect_err("replaced metadata must refuse settlement").code(),
+                "repository_not_in_session"
+            );
+        } else {
+            let output = result.expect("missing repository outcome");
+            assert_eq!(output.result["data"]["kind"], "unavailable");
+            assert_eq!(output.result["data"]["data"], "repositoryUnavailable");
+        }
     }
 }
 
@@ -560,7 +560,7 @@ async fn local_review_agent_settle_refuses_git_swap_during_settlement_before_mut
     let live_gitdir = fixture.path.join(".git");
     let admission = local.scope().admit(local.path()).expect("settle admission");
 
-    let outcome = gitvane_cli::commands::review_local::settle_admitted_local_agent_suggestion_with(
+    let refusal = gitvane_cli::commands::review_local::settle_admitted_local_agent_suggestion_with(
         &local,
         admission,
         Arc::clone(&store),
@@ -578,13 +578,8 @@ async fn local_review_agent_settle_refuses_git_swap_during_settlement_before_mut
         },
     )
     .await
-    .expect("typed settlement outcome");
-    assert!(matches!(
-        outcome,
-        shared_types::local_agent_review::LocalAgentSuggestionOutcome::Unavailable(
-            shared_types::local_agent_review::LocalAgentReviewAvailability::RepositoryUnavailable
-        )
-    ));
+    .expect_err("Git replacement must refuse settlement");
+    assert_eq!(refusal.code(), "validation");
     let id = git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID");
     let reopened =
         git_engine::open_local_pull_request(fixture.path.to_str().expect("repository path"), &id)
@@ -597,8 +592,7 @@ async fn local_review_agent_settle_refuses_git_swap_during_settlement_before_mut
 
 #[cfg(unix)]
 #[tokio::test]
-async fn local_review_latest_check_reports_unavailable_when_repository_disappears_or_git_is_replaced()
- {
+async fn local_review_latest_check_distinguishes_repository_loss_from_replaced_git() {
     for replace_git in [false, true] {
         let fixture = common::repository();
         let local = local_target(&fixture);
@@ -618,15 +612,21 @@ async fn local_review_latest_check_reports_unavailable_when_repository_disappear
                 request: serde_json::to_string(&request).expect("latest request"),
             },
         };
-        let output = gitvane_cli::commands::review_local::run(
+        let result = gitvane_cli::commands::review_local::run(
             command,
             &gitvane_cli::target::Target::Local(Box::new(local)),
         )
-        .await
-        .expect("typed latest outcome");
-        assert_eq!(output.command, "review.local.check.latest");
-        assert_eq!(output.result["data"]["kind"], "unavailable");
-        assert_eq!(output.result["data"]["data"], "repositoryUnavailable");
+        .await;
+        if replace_git {
+            assert_eq!(
+                result.expect_err("replaced metadata must refuse latest check").code(),
+                "repository_not_in_session"
+            );
+        } else {
+            let output = result.expect("missing repository outcome");
+            assert_eq!(output.result["data"]["kind"], "unavailable");
+            assert_eq!(output.result["data"]["data"], "repositoryUnavailable");
+        }
     }
 }
 

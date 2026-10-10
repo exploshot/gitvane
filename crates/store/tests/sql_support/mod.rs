@@ -205,6 +205,28 @@ pub fn apply_remaining_historical_migrations(connection: &mut SqliteConnection) 
     }
 }
 
+pub fn apply_current_after_historical(connection: &mut SqliteConnection) {
+    use diesel_migrations::MigrationHarness;
+
+    apply_remaining_historical_migrations(connection);
+    connection.run_pending_migrations(store::MIGRATIONS).expect("current migrations");
+}
+
+pub fn upsert_provider_repository_before_superseded(
+    connection: &mut SqliteConnection,
+    record: &ProviderRepositoryRecord,
+) -> diesel::QueryResult<usize> {
+    diesel::sql_query(
+        "INSERT INTO provider_repository (id, provider_account_id, remote_repository_id, display_name, full_path) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET provider_account_id = excluded.provider_account_id, remote_repository_id = excluded.remote_repository_id, display_name = excluded.display_name, full_path = excluded.full_path",
+    )
+    .bind::<Text, _>(record.id.as_str())
+    .bind::<Text, _>(record.provider_account_id.as_str())
+    .bind::<Text, _>(record.remote_repository_id.as_str())
+    .bind::<Text, _>(record.display_name.as_str())
+    .bind::<Text, _>(record.full_path.as_str())
+    .execute(connection)
+}
+
 pub fn seeded_id(seed: &str) -> RecordId {
     let repeated = seed.repeat(RECORD_ID_LENGTH / seed.len());
     RecordId::parse(&repeated).expect("seeded record id")

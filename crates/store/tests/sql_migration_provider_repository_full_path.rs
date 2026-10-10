@@ -98,7 +98,7 @@ fn upgrading_past_the_full_path_migration_backfills_from_display_name() {
     let before = display_names_in_order(&mut connection);
     assert_eq!(before.len(), LEGACY_ROWS, "the migration must have legacy rows to backfill");
 
-    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
+    crate::sql_support::apply_current_after_historical(&mut connection);
 
     let after = full_paths_in_order(&mut connection);
     assert_eq!(after.len(), LEGACY_ROWS);

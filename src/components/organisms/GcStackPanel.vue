@@ -25,7 +25,7 @@ import GcConflictResolutionPanel from '@/components/organisms/GcConflictResoluti
 import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
 import { STACK_OUTCOME_LABELS } from '@/constants/stackView'
 import { relativeShort } from '@/composables/useRelativeTime'
-import { isStackScopeExclusion, computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackTreeNodes, stackNodeDepth, resolutionDetailForBranch, resolutionTierForBranch, skippedStackBranches, stackRestoreMovedRefCount } from '@/composables/useStackPlan'
+import { isStackScopeExclusion, computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackTreeNodes, stackNodeDepth, stackRootLabel, resolutionDetailForBranch, resolutionTierForBranch, skippedStackBranches, stackRestoreMovedRefCount } from '@/composables/useStackPlan'
 import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_ABORTABLE_OPERATION_STATES,
@@ -778,6 +778,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                 @click="selectStack(candidate.id)"
               >
                 <span class="sp-card-top"><strong class="truncate">{{ stackTitle(candidate) }}</strong><span class="sp-health-dot" :class="{ 'is-healthy': stackHealth(candidate) === 'healthy', 'is-unavailable': stackHealth(candidate) === 'unavailable' }" :aria-label="stackHealth(candidate) === 'healthy' ? STACK_VIEW_COPY.healthy : stackHealth(candidate) === 'attention' ? STACK_VIEW_COPY.needsAttention : STACK_VIEW_COPY.healthUnavailable" /></span>
+                <span v-if="candidate.displayName === null && stackRootLabel(candidate)" data-stack-root class="sp-card-trunk">{{ stackRootLabel(candidate) }}</span>
                 <span data-stack-trunk class="sp-card-trunk">{{ STACK_VIEW_COPY.trunkCard(candidate.trunkBranch) }}</span>
                 <span class="sp-card-meta"><span class="sp-kind">{{ provenanceLabel(candidate) }}</span><span class="sp-kind">{{ shapeLabel(candidate) }}</span><span>{{ STACK_COPY.nodeCount(candidate.nodes.length) }}</span></span>
                 <GcStatusPill v-for="latest in (state.discoveryState === 'available' ? state.operationsByStack[candidate.id] ?? [] : []).slice(0, 1)" :key="latest.id" :tone="STACK_OPERATION_STATE_TONES[latest.state.kind]" :label="operationLabel(latest)" />

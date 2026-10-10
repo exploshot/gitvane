@@ -60,7 +60,6 @@ const BREAK: &str = "break_lease";
 const UNSCRIPTED: &str = "unscripted fixture operation";
 const HOST_CANCELLED: &str = "fixture launch observed cancellation";
 const WINDOW_UNREGISTERED: &str = "remote window not registered";
-const FOREIGN_ENDPOINT: &str = "remote endpoint belongs to another window";
 const ENDPOINT_UNREGISTERED: &str = "remote endpoint not registered";
 const REGISTRY_CLOSED: &str = "remote registry closed";
 const LOCAL_ENDPOINT: &str = "local endpoint cannot use remote routing";
@@ -701,8 +700,8 @@ async fn unknown_foreign_and_local_callers_cannot_list_launch_or_break() {
     register(&harness.service, &harness.windows, SIDE, service_window()).await;
     let endpoint = harness.endpoint.as_str();
     let refusals = [
-        (harness.route(GHOST), transport_error(WINDOW_UNREGISTERED)),
-        (harness.route(SIDE), transport_error(FOREIGN_ENDPOINT)),
+        (harness.route(GHOST), IpcError::from(Error::RemoteSessionUnavailable)),
+        (harness.route(SIDE), IpcError::from(Error::RepositoryNotInSession { path: None })),
         (None, IpcError::from(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME })),
     ];
     assert_eq!(refusals.len(), 3);
@@ -754,7 +753,7 @@ async fn profile_lists_are_fenced_after_the_response_arrives() {
         }
         recover(&harness.registry.state).closed = true;
         script.gate.notify_one();
-        assert_eq!(pending.await.unwrap_err(), transport_error(REGISTRY_CLOSED));
+        assert_eq!(pending.await.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
         recover(&harness.registry.state).closed = false;
 
         let pending = list_worker_profiles(route, endpoint);
@@ -852,7 +851,10 @@ async fn interrupted_launch_reports_an_unknown_outcome_without_retry() {
     .await
     .unwrap();
     assert_eq!(script.cancelled.load(Ordering::SeqCst), 1, "expected vs actual host cancels");
-    assert_eq!(launch(route, endpoint).await.unwrap_err(), transport_error(REGISTRY_CLOSED));
+    assert_eq!(
+        launch(route, endpoint).await.unwrap_err(),
+        IpcError::from(Error::RemoteSessionUnavailable)
+    );
     assert_eq!(script.launches(), 1, "expected vs actual host launches");
     assert!(harness.outputs().is_empty(), "{:?}", harness.outputs());
     harness.finish().await;
@@ -907,7 +909,10 @@ async fn disconnect_retires_the_output_owner_and_emits_nothing_afterwards() {
 
     assert_eq!(harness.outputs(), events, "no output may be emitted after disconnect");
     assert!(harness.outputs().iter().all(|event| event.origin == launched.origin));
-    assert_eq!(launch(route, endpoint).await.unwrap_err(), transport_error(REGISTRY_CLOSED));
+    assert_eq!(
+        launch(route, endpoint).await.unwrap_err(),
+        IpcError::from(Error::RemoteSessionUnavailable)
+    );
     assert_eq!(script.launches(), 1, "expected vs actual host launches");
     harness.finish().await;
 }
@@ -973,7 +978,7 @@ async fn worker_output_reaches_only_the_owner_windows_channel() {
     let endpoint = harness.endpoint.as_str();
 
     let foreign = launch(harness.route(SIDE), endpoint).await.unwrap_err();
-    assert_eq!(foreign, transport_error(FOREIGN_ENDPOINT));
+    assert_eq!(foreign, IpcError::from(Error::RepositoryNotInSession { path: None }));
     let launched = launch(harness.route(MAIN), endpoint).await.unwrap();
     let expected = expected_updates();
     let events = collected(&harness.outputs, expected.len()).await;

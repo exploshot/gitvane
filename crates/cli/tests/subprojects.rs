@@ -479,9 +479,9 @@ fn subproject_commands_route_remote_targets_without_opening_a_local_repository()
             .args(arguments)
             .output()
             .unwrap();
-        assert_eq!(output.status.code(), Some(8));
+        assert_eq!(output.status.code(), Some(4));
         let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_failure(&reply, "remote_transport", "transport");
+        assert_failure(&reply, "credential_file", "refused");
     }
 }
 

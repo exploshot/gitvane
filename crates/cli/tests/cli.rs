@@ -266,7 +266,7 @@ fn preview_mapping_missing_remote_session_is_typed_unavailable() {
     let directory = tempfile::tempdir().expect("remote directory");
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
         .arg("--remote")
-        .arg(directory.path())
+        .arg(directory.path().join("missing-runtime"))
         .arg("--grant")
         .arg("repository")
         .arg("preview")
@@ -892,9 +892,10 @@ fn hotspots_json_reports_unavailable_when_history_status_fails() {
     std::fs::write(reference, format!("{BROKEN_REF_OID}\n")).expect("broken history ref");
     assert!(git_engine::get_commit_graph(fixture.path.to_str().expect("repository path")).is_err());
     let (exit, reply) = common::json_in(&fixture.path, ["insights", "hotspots", "--since", "0"]);
-    assert_ne!(exit, 0);
-    assert_eq!(reply["status"], "failure");
-    assert!(reply.get("result").is_none());
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["result"]["state"], "unavailable");
+    assert!(reply["result"]["reason"].as_str().is_some_and(|reason| !reason.is_empty()));
 }
 
 #[test]
@@ -1088,15 +1089,16 @@ async fn coupling_remote_session_loss_is_typed_unavailable() {
         grant: Some("main".to_owned()),
         ..GlobalArgs::default()
     };
-    let error = commands::run(
+    let output = commands::run(
         Command::Insights {
             command: InsightsCommand::Coupling { path: common::TRACKED.to_owned() },
         },
         &global,
     )
     .await
-    .expect_err("missing runtime is a transport error");
-    assert_eq!(error.code(), "remote_transport");
+    .expect("missing runtime is an unavailable result");
+    assert_eq!(output.result["status"], "unavailable");
+    assert_eq!(output.result["reason"], "remoteSession");
 }
 
 #[test]
@@ -1105,10 +1107,9 @@ fn gv_insights_preserve_loss_and_refusal_across_commands() {
     let cases = [
         ("repository_path_unavailable", ErrorClass::NotFound, false),
         ("repository_not_found", ErrorClass::NotFound, false),
-        ("worktree_not_a_working_tree", ErrorClass::NotFound, false),
         ("remote_peer_closed", ErrorClass::Transport, true),
     ];
-    assert_eq!(cases.len(), 4);
+    assert_eq!(cases.len(), 3);
     let global = GlobalArgs {
         remote: Some(Path::new("/run/gitvane").to_path_buf()),
         ..GlobalArgs::default()
@@ -1146,13 +1147,18 @@ fn gv_insights_preserve_loss_and_refusal_across_commands() {
             assert_eq!(graph.result["status"], "unavailable");
         }
     }
-    let errors =
-        ["remote_transport", "remote_connect", "remote_protocol", "remote_request_capacity_busy"];
-    assert_eq!(errors.len(), 4);
-    for code in errors {
+    let errors = [
+        ("remote_transport", ErrorClass::Transport),
+        ("remote_connect", ErrorClass::Transport),
+        ("remote_protocol", ErrorClass::Transport),
+        ("remote_request_capacity_busy", ErrorClass::Transport),
+        ("worktree_not_a_working_tree", ErrorClass::NotFound),
+    ];
+    assert_eq!(errors.len(), 5);
+    for (code, class) in errors {
         let failure = || gitvane_cli::Failure::Remote {
             code,
-            class: ErrorClass::Transport,
+            class,
             message: "remote read failed".to_owned(),
         };
         assert!(insights::present_coupling(Err(failure()), common::TRACKED).is_err());

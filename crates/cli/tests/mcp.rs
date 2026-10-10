@@ -2171,7 +2171,7 @@ fn granted_mcp_advertises_provider_issue_reads_with_repository_admission() {
             "params": {"name": name, "arguments": arguments}
         }));
         assert_eq!(refused["result"]["isError"], true, "{refused}");
-        assert_failure(&refused["result"]["structuredContent"], "remote_transport", "transport");
+        assert_failure(&refused["result"]["structuredContent"], "credential_file", "refused");
     }
     let map = server.send(&json!({
         "jsonrpc": "2.0", "id": 1542, "method": "tools/call",
@@ -2180,7 +2180,7 @@ fn granted_mcp_advertises_provider_issue_reads_with_repository_admission() {
         }}
     }));
     assert_eq!(map["result"]["isError"], true);
-    assert_failure(&map["result"]["structuredContent"], "remote_transport", "transport");
+    assert_failure(&map["result"]["structuredContent"], "credential_file", "refused");
 }
 
 #[test]
@@ -2205,7 +2205,7 @@ fn mcp_provider_reads_refuse_token_env_and_expose_only_saved_credentials() {
             "params": {"name": name, "arguments": arguments}
         }));
         assert_eq!(saved_only["result"]["isError"], true, "{saved_only}");
-        assert_failure(&saved_only["result"]["structuredContent"], "remote_transport", "transport");
+        assert_failure(&saved_only["result"]["structuredContent"], "credential_file", "refused");
         arguments["token_env"] = json!("HOME");
         let refused = server.send(&json!({
             "jsonrpc": "2.0", "id": 1546, "method": "tools/call",
@@ -2789,7 +2789,19 @@ fn positional_array_limits_include_separator_and_other_options() {
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 97, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
-    let log_options = ["limit", "cursor", "graph", "author", "since", "until", "oneline", "follow"];
+    let log_options = [
+        "limit",
+        "cursor",
+        "graph",
+        "author",
+        "since",
+        "until",
+        "oneline",
+        "follow",
+        "path",
+        "pickaxe_regex",
+        "pickaxe_string",
+    ];
     let log = Cli::command().find_subcommand("log").unwrap().clone();
     let actual_options: BTreeSet<_> = log
         .get_arguments()
@@ -3096,6 +3108,9 @@ fn initialize_and_list_match_the_clap_tree() {
         "review.submit",
         "review.provider.submit",
         "review.analysis.start",
+        "preview.compare",
+        "preview.config.approve",
+        "preview.config.authorize",
     ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {

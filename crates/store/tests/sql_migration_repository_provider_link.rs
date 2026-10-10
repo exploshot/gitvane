@@ -30,7 +30,7 @@ fn upgrading_past_the_repository_provider_link_migration_keeps_prior_rows() {
     insert_provider_repository_before_full_path(&mut connection, &provider_repository())
         .expect("seeded provider repository");
 
-    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
+    crate::sql_support::apply_current_after_historical(&mut connection);
 
     let post_upgrade_tables = user_table_names(&mut connection);
     assert!(

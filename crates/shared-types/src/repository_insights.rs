@@ -198,6 +198,7 @@ pub struct OwnershipGapDirectory {
 pub enum OwnershipGaps {
     Available {
         since: i64,
+        #[serde(rename = "codeownersPath")]
         codeowners_path: Option<String>,
         files: Vec<OwnershipGapFile>,
         directories: Vec<OwnershipGapDirectory>,

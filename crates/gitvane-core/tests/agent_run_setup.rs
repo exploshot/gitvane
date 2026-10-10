@@ -418,6 +418,8 @@ async fn probe_failure_disables_isolation_only_like_an_explicit_resource_path() 
     let adjacent = directory.path().join("lib/GitVane");
     #[cfg(target_os = "macos")]
     let adjacent = directory.path().join("GitVane.app/Contents/Resources");
+    std::fs::create_dir_all(executable.parent().expect("executable directory"))
+        .expect("executable directory");
     std::fs::create_dir_all(&adjacent).expect("adjacent resources");
     std::fs::write(adjacent.join("guest-image"), b"not a directory").expect("adjacent guest file");
     let discoveries = [packaged_cli_resource_directory(&executable), Ok(Some(resources.clone()))];

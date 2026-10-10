@@ -40,8 +40,11 @@ const RENAMED_PRESET_SORT_ORDER: i32 = 9;
 fn seed_provider(connection: &mut SqliteConnection) {
     upsert_provider_account_for_schema(connection, &provider_account())
         .expect("provider account written");
-    store::upsert_provider_repository(connection, &provider_repository())
-        .expect("provider repository written");
+    crate::sql_support::upsert_provider_repository_before_superseded(
+        connection,
+        &provider_repository(),
+    )
+    .expect("provider repository written");
 }
 
 fn owned_view_count(connection: &mut SqliteConnection, account_id: &RecordId) -> usize {

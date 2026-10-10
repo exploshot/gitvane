@@ -1973,7 +1973,7 @@ async fn change_request_commit_history_is_validated_for_both_providers() {
     {
         let github_requests = github_transport.requests.lock().unwrap();
         assert_eq!(github_requests.len(), 2);
-        assert_eq!(github_requests[1].url().path(), "/repos/group/project/pulls/7/commits");
+        assert_eq!(github_requests[1].url().path(), "/repositories/42/pulls/7/commits");
     }
 
     let gitlab_scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");

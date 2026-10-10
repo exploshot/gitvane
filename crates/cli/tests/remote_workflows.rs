@@ -139,7 +139,7 @@ fn worker_output_ack_without_a_live_session_is_typed_unavailable() {
 }
 
 #[test]
-fn worker_output_read_without_live_daemon_is_typed_unavailable() {
+fn worker_output_read_without_daemon_token_is_typed_refusal() {
     let runtime = tempfile::tempdir().unwrap();
     let output = Process::new(env!("CARGO_BIN_EXE_gv"))
         .args(["remote-host", "output", "--subscription", "42", "--daemon"])
@@ -147,9 +147,9 @@ fn worker_output_read_without_live_daemon_is_typed_unavailable() {
         .arg("--json")
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(9));
+    assert_eq!(output.status.code(), Some(4));
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(reply["code"], "process_state_unavailable");
+    assert_eq!(reply["code"], "credential_file");
 }
 
 #[test]
@@ -166,7 +166,7 @@ fn worker_launch_requires_daemon_owned_session_before_ssh() {
         .unwrap();
     assert_eq!(output.status.code(), Some(9));
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(reply["code"], "process_state_unavailable");
+    assert_eq!(reply["code"], "remote_session_unavailable");
     assert!(!reply["message"].as_str().unwrap().contains("artifact"));
 }
 
@@ -187,7 +187,7 @@ fn remote_clone_start_and_cancel_require_the_daemon_controller() {
         .unwrap();
     assert_eq!(start.status.code(), Some(9));
     let start_reply: Value = serde_json::from_slice(&start.stdout).unwrap();
-    assert_eq!(start_reply["code"], "process_state_unavailable");
+    assert_eq!(start_reply["code"], "remote_session_unavailable");
     let cancel = Process::new(env!("CARGO_BIN_EXE_gv"))
         .args(["clone", "cancel", "remote-job-1234567890", "--daemon"])
         .arg(&runtime)
@@ -196,7 +196,7 @@ fn remote_clone_start_and_cancel_require_the_daemon_controller() {
         .unwrap();
     assert_eq!(cancel.status.code(), Some(9));
     let cancel_reply: Value = serde_json::from_slice(&cancel.stdout).unwrap();
-    assert_eq!(cancel_reply["code"], "process_state_unavailable");
+    assert_eq!(cancel_reply["code"], "remote_session_unavailable");
 }
 
 #[test]

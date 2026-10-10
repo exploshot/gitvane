@@ -1071,7 +1071,7 @@ async fn headless_show_list_and_replay_refuse_recorded_runs() {
 }
 
 #[test]
-fn stopped_daemon_reports_typed_agent_run_unavailable() {
+fn stopped_daemon_reports_typed_remote_session_unavailable() {
     let runtime = tempfile::tempdir().unwrap();
     std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
         .unwrap();
@@ -1083,7 +1083,7 @@ fn stopped_daemon_reports_typed_agent_run_unavailable() {
         .output()
         .unwrap();
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_failure(&reply, "agent_run_isolation_unavailable", "refused");
+    assert_failure(&reply, "remote_session_unavailable", "unavailable");
     let fixture = common::repository();
     let request = AgentRunRequest::new(
         AgentRunId::from_bytes([NO_ACCOUNTS_RUN_SEED; 16]),

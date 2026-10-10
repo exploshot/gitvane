@@ -463,8 +463,6 @@ const UNAVAILABLE_PREFIX: &str = "Unavailable: ";
 const INDEX_BUILDING_TEXT: &str = "Repository history is indexing. Retry shortly.\n";
 const SNAPSHOT_REPLACED_TEXT: &str = "Repository history changed. Retry shortly.\n";
 const NO_OWNER_GAPS_TEXT: &str = "No uncovered hotspot files.\n";
-const REPOSITORY_NOT_IN_SESSION_CODE: &str = "repository_not_in_session";
-const PROVIDER_REPOSITORY_NOT_ADMITTED_CODE: &str = "provider_repository_not_admitted";
 const INVALID_COUPLING_COUNTS: &str = "coupling relation has invalid counts";
 const UNSUPPORTED_INSIGHTS_COMMAND: &str = "unsupported insights command";
 
@@ -625,7 +623,7 @@ fn unavailable_close(error: shared_errors::Error, kind: InsightsKind) -> Result<
     match kind {
         InsightsKind::Messages => render(unavailable_message_insights(&failure)),
         InsightsKind::Size => unavailable(size_unavailable_reason(&failure)),
-        InsightsKind::Hotspots => hotspots_unavailable(failure.message()),
+        InsightsKind::Hotspots => unavailable_for_hotspots(failure),
         InsightsKind::Coupling => unavailable_for_coupling(failure),
         InsightsKind::Other => Err(failure),
     }
@@ -697,9 +695,7 @@ pub fn unavailable_message_insights(error: &Failure) -> MessageInsights {
 }
 
 fn unavailable_read(error: &Failure) -> bool {
-    repository_gone(error)
-        || remote_session_gone(error)
-        || matches!(error, Failure::Local(Error::Repo { .. } | Error::Git { .. }))
+    repository_gone(error) || remote_session_gone(error)
 }
 
 fn remote_session_gone(error: &Failure) -> bool {
@@ -708,10 +704,7 @@ fn remote_session_gone(error: &Failure) -> bool {
 }
 
 fn repository_gone(error: &Failure) -> bool {
-    matches!(
-        error.code(),
-        "repository_path_unavailable" | "repository_not_found" | "worktree_not_a_working_tree"
-    )
+    shared_errors::is_repository_unavailable_code(error.code())
 }
 
 fn coupling_loss(error: &Failure) -> Option<CouplingUnavailableReason> {
@@ -766,9 +759,7 @@ pub fn hotspots_unavailable(reason: String) -> Result<Output, Failure> {
 
 pub fn unavailable_for(command: &InsightsCommand, error: Failure) -> Result<Output, Failure> {
     match command {
-        InsightsCommand::Hotspots { .. } if unavailable_read(&error) => {
-            hotspots_unavailable(error.message())
-        }
+        InsightsCommand::Hotspots { .. } => unavailable_for_hotspots(error),
         InsightsCommand::Owners { .. } => unavailable_for_owners(error),
         InsightsCommand::Coupling { .. } => unavailable_for_coupling(error),
         _ => Err(error),
@@ -788,12 +779,7 @@ fn unavailable_for_hotspots(error: Failure) -> Result<Output, Failure> {
 }
 
 fn unavailable_for_owners(error: Failure) -> Result<Output, Failure> {
-    if insight_failure(&error) == Some(InsightUnavailability::Repository)
-        || matches!(
-            error.code(),
-            REPOSITORY_NOT_IN_SESSION_CODE | PROVIDER_REPOSITORY_NOT_ADMITTED_CODE
-        )
-    {
+    if insight_failure(&error) == Some(InsightUnavailability::Repository) {
         return present_owners(OwnershipGaps::RepositoryUnavailable { reason: error.message() });
     }
     Err(error)

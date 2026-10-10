@@ -46,6 +46,7 @@ describe('stack graph provider projection', () => {
     mocks.getStackProviderProjection.mockResolvedValue(projection(choices))
     const { wrapper } = setup()
     await flushPromises()
+    await wrapper.findAll('.sp-mode-row button')[0]!.trigger('click')
     expect(mocks.getStackProviderProjection).toHaveBeenCalledWith(repoPath, stack)
     const graph = wrapper.getComponent(GcStackLaneGraph)
     expect(graph.props('nativeChildByBranch')).toEqual(choices)
@@ -62,6 +63,7 @@ describe('stack graph provider projection', () => {
     let completeFirst!: (value: ReturnType<typeof projection>) => void
     mocks.getStackProviderProjection.mockImplementationOnce(() => new Promise((resolve) => { completeFirst = resolve }))
     const { store, wrapper } = setup()
+    await wrapper.findAll('.sp-mode-row button')[0]!.trigger('click')
     mocks.getStackProviderProjection.mockResolvedValue(projection({ 'feature/a': 'feature/c' }))
     store.repoState(repoPath).stacks = [{ ...stack, nativeChainOverrides: [{ forkBranch: 'feature/a', nativeChildBranch: 'feature/c' }] }]
     await flushPromises()

@@ -52,7 +52,9 @@ fn thread_state_read_errors_keep_their_ipc_source() {
             .contains("let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;")
     );
     assert!(
-        SHARED_SOURCE.contains("git_engine::unresolved_local_review_thread_count(worktree, &id)?;")
+        SHARED_SOURCE.contains(
+            "admitted(scope, path, || git_engine::unresolved_local_review_thread_count(worktree, &id))?;"
+        )
     );
     assert!(!SHARED_SOURCE.contains(".map_err(|_| LocalMergeRefusal::ThreadStateUnavailable)"));
 }

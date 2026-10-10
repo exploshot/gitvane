@@ -56,12 +56,11 @@ pub fn insight_kind(command: &GraphCommand) -> Option<GraphInsightKind> {
 }
 
 fn insight_loss(error: &Failure) -> Option<GraphInsightUnavailableReason> {
-    if matches!(
-        error.code(),
-        "repository_path_unavailable" | "repository_not_found" | "worktree_not_a_working_tree"
-    ) {
+    if shared_errors::is_repository_unavailable_code(error.code()) {
         Some(GraphInsightUnavailableReason::Repository)
-    } else if error.code() == Error::RemotePeerClosed.code() {
+    } else if error.code() == Error::RemotePeerClosed.code()
+        || error.code() == Error::RemoteSessionUnavailable.code()
+    {
         Some(GraphInsightUnavailableReason::RemoteSession)
     } else {
         None

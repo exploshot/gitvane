@@ -39,9 +39,12 @@ def main() -> None:
     parser.add_argument("metadata", type=Path)
     parser.add_argument("npm", type=Path)
     parser.add_argument("notices", type=Path)
+    parser.add_argument("--write", action="store_true", help="write validated dependency notices")
     arguments = parser.parse_args()
     generated = inventory(arguments.lockfile, arguments.metadata, arguments.npm)
-    if arguments.notices.read_text() != generated:
+    if arguments.write:
+        arguments.notices.write_text(generated)
+    elif arguments.notices.read_text() != generated:
         raise ValueError(f"{arguments.notices} is stale")
     cargo_count = len(tomllib.loads(arguments.lockfile.read_text())["package"])
     npm_count = json.loads(arguments.npm.read_text())["actual"]

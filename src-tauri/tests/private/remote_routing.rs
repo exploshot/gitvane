@@ -107,7 +107,6 @@ const MUTATION_JOB: &str = "remote mutations do not accept a job identity";
 const WINDOW_UNREGISTERED: &str = "remote window not registered";
 const FIXTURE_HOST: &str = "fixture.example.test";
 const OUT_OF_SCOPE_HOST: &str = "other.example.test";
-const ENDPOINT_UNREGISTERED: &str = "remote endpoint not registered";
 const FOREIGN_JOB: &str = "remote job belongs to another window";
 const STALE_SEQUENCE: &str = "job sequence must increase";
 const DUPLICATE_JOB: &str = "job identity has already been submitted";
@@ -1062,7 +1061,7 @@ async fn closed_and_replaced_sessions_fence_pending_and_stale_requests() {
     ));
     let never_granted = old.replace(FIXTURE_HOST, OUT_OF_SCOPE_HOST);
     let error = dispatched(route, &never_granted, ReadOperation::Branches {}).await.unwrap_err();
-    assert_eq!(error.code, IpcErrorCode::Transport);
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
     let error = staged(route, &old, CHANGED_FILE, None).await.unwrap_err();
     assert_eq!(error, IpcError::from(Error::RemoteSessionUnavailable));
 
@@ -1129,7 +1128,10 @@ async fn supervisor_retirement_fences_a_pending_read() {
         let error = tokio::time::timeout(WAIT, pending).await.unwrap().unwrap_err();
         assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
     }
-    harness.finish().await;
+    harness.service.shutdown().await.unwrap();
+    for fixture in harness.fixtures {
+        assert!(matches!(fixture.joined_result().await, Err(Error::RemotePeerClosed)));
+    }
 }
 
 #[tokio::test]
@@ -1152,7 +1154,7 @@ async fn registry_shutdown_fences_a_granted_read_and_refuses_an_unknown_endpoint
         let unknown = read(route, "remote://unknown/repository", ReadOperation::Branches {})
             .await
             .unwrap_err();
-        assert_eq!(unknown, transport_error(ENDPOINT_UNREGISTERED));
+        assert_eq!(unknown, IpcError::from(Error::RepositoryNotInSession { path: None }));
     }
     harness.finish().await;
 }
@@ -1549,7 +1551,7 @@ async fn retired_granted_insight_is_unavailable_through_ipc_dispatch() {
     )
     .await
     .unwrap_err();
-    assert_eq!(unknown, transport_error(ENDPOINT_UNREGISTERED));
+    assert_eq!(unknown, IpcError::from(Error::RepositoryNotInSession { path: None }));
     assert!(harness.observed(0).is_empty());
     session.request_stop();
     harness.finish().await;
@@ -1944,6 +1946,11 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("flow_not_found", IpcErrorCode::FlowNotFound),
         ("flow_version_not_found", IpcErrorCode::FlowVersionNotFound),
         ("flow_duplicate_id", IpcErrorCode::FlowDuplicateId),
+        ("flow_package", IpcErrorCode::FlowPackage),
+        ("flow_execution_not_found", IpcErrorCode::FlowExecutionNotFound),
+        ("flow_checkpoint", IpcErrorCode::FlowCheckpoint),
+        ("flow_execution_changed", IpcErrorCode::FlowExecutionChanged),
+        ("flow_execution_unavailable", IpcErrorCode::FlowExecutionUnavailable),
         ("microvm_refused", IpcErrorCode::MicroVmRefused),
         ("microvm_failed", IpcErrorCode::MicroVmFailed),
         ("microvm_teardown", IpcErrorCode::MicroVmTeardown),
@@ -2068,6 +2075,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("remote_transport", IpcErrorCode::Transport),
         ("remote_peer_closed", IpcErrorCode::RemotePeerClosed),
         ("remote_session_unavailable", IpcErrorCode::RemoteSessionUnavailable),
+        ("oauth_session_unavailable", IpcErrorCode::Transport),
         ("remote_connect", IpcErrorCode::RemoteConnect),
         ("remote_connect_invalid_intent", IpcErrorCode::RemoteConnect),
         ("remote_connect_input_too_large", IpcErrorCode::RemoteConnect),
@@ -2087,7 +2095,6 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("remote_connect_timed_out", IpcErrorCode::RemoteConnect),
         ("remote_connect_output_too_large", IpcErrorCode::RemoteConnect),
         ("remote_connect_process_exited", IpcErrorCode::RemoteConnect),
-        ("remote_connect_launcher_exited", IpcErrorCode::RemoteConnect),
         ("remote_connect_host_key_changed", IpcErrorCode::RemoteConnect),
         ("remote_connect_host_key_unverified", IpcErrorCode::RemoteConnect),
         ("remote_connect_authentication_refused", IpcErrorCode::RemoteConnect),

@@ -107,8 +107,11 @@ fn seed_entities_without_provider_repository(connection: &mut SqliteConnection) 
 
 fn seed_base_entities(connection: &mut SqliteConnection) {
     seed_entities_without_provider_repository(connection);
-    store::upsert_provider_repository(connection, &provider_repository())
-        .expect("provider repository");
+    crate::sql_support::upsert_provider_repository_before_superseded(
+        connection,
+        &provider_repository(),
+    )
+    .expect("provider repository");
 }
 
 fn seed_entities_without_provider_repository_before_login(connection: &mut SqliteConnection) {
@@ -135,8 +138,11 @@ fn second_provider_repository() -> store::ProviderRepositoryRecord {
 }
 
 fn seed_second_provider_repository(connection: &mut SqliteConnection) {
-    store::upsert_provider_repository(connection, &second_provider_repository())
-        .expect("second repo written");
+    crate::sql_support::upsert_provider_repository_before_superseded(
+        connection,
+        &second_provider_repository(),
+    )
+    .expect("second repo written");
 }
 
 fn seed_second_provider_repository_before_full_path(connection: &mut SqliteConnection) {

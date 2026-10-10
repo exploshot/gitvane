@@ -28,6 +28,10 @@ const EXPECTED_TWO_VM_MEMORY_BUDGET_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const SINGLE_VM_CAPACITY: usize = 1;
 const DUAL_VM_CAPACITY: usize = 2;
 const PREVIEW_ROUTE_OK: u16 = 200;
+const CONFIRMED_STOP_AT_MS: u64 = 1;
+const FIXTURE_PROVIDER_ID: &str = "00000000000000000000000000000001";
+const FIXTURE_PULL_REQUEST_ID: &str = "00000000000000000000000000000002";
+const FOREIGN_PULL_REQUEST_ID: &str = "00000000000000000000000000000003";
 
 fn identity(repository: &Path, revision: &str) -> PreviewIdentity {
     let common = git_engine::repository_identity(repository.to_str().expect("repository path"))
@@ -37,8 +41,8 @@ fn identity(repository: &Path, revision: &str) -> PreviewIdentity {
             .expect("repository identity")
             .as_str()
             .to_owned(),
-        provider_repository_id: "provider".to_owned(),
-        pull_request_id: "request".to_owned(),
+        provider_repository_id: FIXTURE_PROVIDER_ID.to_owned(),
+        pull_request_id: FIXTURE_PULL_REQUEST_ID.to_owned(),
         revision: revision.to_owned(),
     }
 }
@@ -135,7 +139,7 @@ fn recorded_vm_with_id(
         )
         .expect("starting");
     let scratch_root = data.join("preview-scratch");
-    std::fs::create_dir(&scratch_root).expect("scratch root");
+    std::fs::create_dir_all(&scratch_root).expect("scratch root");
     std::fs::set_permissions(&scratch_root, std::fs::Permissions::from_mode(0o700))
         .expect("scratch permissions");
     let share = scratch_root.join(format!("gitvane-preview-{vm_session_id}"));
@@ -166,6 +170,9 @@ fn preview_stop_recovers_durable_vm_record_from_another_process() {
     let data = tempfile::tempdir().expect("data");
     let (store, identity, share, generation) =
         recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    store
+        .confirm_preview_vm_stopped(identity.clone(), generation, CONFIRMED_STOP_AT_MS)
+        .expect("guest stop proof");
     let before = store.list_preview_recovery_vms().expect("ownership before");
     assert_eq!(before.len(), 1);
     let (code, stopped) = run(data.path(), &fixture.path, &["stop", VM_SESSION_ID]);
@@ -223,8 +230,11 @@ fn preview_stop_pair_checks_both_repository_grants_before_teardown() {
 fn preview_status_reports_repository_loss_while_stop_recovers_guest() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
-    let (_store, identity, share, _) =
+    let (store, identity, share, generation) =
         recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    store
+        .confirm_preview_vm_stopped(identity.clone(), generation, CONFIRMED_STOP_AT_MS)
+        .expect("guest stop proof");
     std::fs::remove_dir_all(&fixture.path).expect("remove repository");
     let (status_code, status) = run(data.path(), &fixture.path, &["status", &encoded(&identity)]);
     assert_ne!(status_code, 0);
@@ -873,6 +883,7 @@ fn record_foreign_running_session(
     identity: &PreviewIdentity,
     data: &Path,
 ) -> std::path::PathBuf {
+    authorize_preview_identity(sql, identity);
     let foreign = sql.begin_preview_session(identity.clone()).expect("foreign session");
     let owner = agents::current_process_identity_json().expect("foreign owner");
     assert!(
@@ -911,29 +922,33 @@ fn record_foreign_running_session(
 }
 
 fn authorize_comparison_pair(sql: &store::SqlStore, identities: &[PreviewIdentity]) {
-    let configuration = proposal();
     assert!(identities.len() >= DUAL_VM_CAPACITY);
     for identity in identities {
-        sql.put_preview_layers(
-            identity.clone(),
-            vec![PreviewProposalLayer {
-                scope: ConfigurationScope::Repository,
-                proposal: configuration.clone(),
-            }],
-            configuration.clone(),
-            None,
-        )
-        .expect("configuration");
-        sql.set_preview_authorization(
-            identity.clone(),
-            PreviewLocalAuthorization {
-                proposal_sha256: configuration.digest().expect("digest"),
-                secret_refs: Vec::new(),
-                allowed_requirements: Vec::new(),
-            },
-        )
-        .expect("authorization");
+        authorize_preview_identity(sql, identity);
     }
+}
+
+fn authorize_preview_identity(sql: &store::SqlStore, identity: &PreviewIdentity) {
+    let configuration = proposal();
+    sql.put_preview_layers(
+        identity.clone(),
+        vec![PreviewProposalLayer {
+            scope: ConfigurationScope::Repository,
+            proposal: configuration.clone(),
+        }],
+        configuration.clone(),
+        None,
+    )
+    .expect("configuration");
+    sql.set_preview_authorization(
+        identity.clone(),
+        PreviewLocalAuthorization {
+            proposal_sha256: configuration.digest().expect("digest"),
+            secret_refs: Vec::new(),
+            allowed_requirements: Vec::new(),
+        },
+    )
+    .expect("authorization");
 }
 
 #[test]
@@ -985,7 +1000,10 @@ fn preview_compare_reports_unavailable_base_without_relabeling_head() {
         reply["result"]["value"]["after"]["configurationSha256"],
         configuration.digest().expect("digest")
     );
-    assert_eq!(reply["result"]["value"]["after"]["session"], Value::Null);
+    assert_eq!(
+        reply["result"]["value"]["after"]["session"],
+        json!({"kind":"unavailable","value":"authorization"})
+    );
     assert!(reply["result"]["value"]["onDemand"].is_boolean());
 }
 
@@ -1118,7 +1136,7 @@ fn preview_compare_rejects_launch_when_another_pull_request_uses_the_only_vm_slo
         .expect("authorization");
     }
     let mut foreign_identity = after.clone();
-    foreign_identity.pull_request_id = "foreign-request".to_owned();
+    foreign_identity.pull_request_id = FOREIGN_PULL_REQUEST_ID.to_owned();
     let share = record_foreign_running_session(&sql, &foreign_identity, data.path());
     let global = gitvane_cli::GlobalArgs { repo: Some(fixture.path.clone()), ..Default::default() };
     let mut outputs = Vec::new();
@@ -1167,7 +1185,8 @@ fn preview_compare_rejects_launch_while_foreign_session_is_preparing() {
     let sql = store::open_app_sql_store(data.path()).expect("store");
     authorize_comparison_pair(&sql, &[before, after.clone()]);
     let mut foreign_identity = after;
-    foreign_identity.pull_request_id = "foreign-request".to_owned();
+    foreign_identity.pull_request_id = FOREIGN_PULL_REQUEST_ID.to_owned();
+    authorize_preview_identity(&sql, &foreign_identity);
     let foreign = sql.begin_preview_session(foreign_identity.clone()).expect("foreign session");
     let global = gitvane_cli::GlobalArgs { repo: Some(fixture.path.clone()), ..Default::default() };
     let mut outputs = Vec::new();
@@ -1444,6 +1463,7 @@ fn preview_compare_before_side_keeps_missing_base_unavailable() {
     let mut after = identity(&fixture.path, &head);
     after.provider_repository_id = provider_id.as_str().to_owned();
     after.pull_request_id = pull_id.as_str().to_owned();
+    authorize_preview_identity(&sql, &after);
     let session = sql.begin_preview_session(after.clone()).expect("session");
     let owner = agents::current_process_identity_json().expect("owner");
     assert!(
@@ -1532,6 +1552,7 @@ fn preview_compare_preserves_unequal_side_readiness() {
     let mut after = identity(&fixture.path, &head);
     after.provider_repository_id = provider_id.as_str().to_owned();
     after.pull_request_id = pull_id.as_str().to_owned();
+    authorize_comparison_pair(&sql, &[before.clone(), after.clone()]);
     let owner = agents::current_process_identity_json().expect("owner");
     for (side, phase) in [(before, PreviewPhase::Running), (after, PreviewPhase::Ready)] {
         let session = sql.begin_preview_session(side.clone()).expect("session");
@@ -1571,10 +1592,16 @@ fn preview_stop_pair_tears_down_both_durable_sessions() {
         .commit(Some("HEAD"), &signature, &signature, "other", &tree, &[&parent])
         .expect("other revision")
         .to_string();
-    let (_, _, before_share, _) =
+    let (store, before, before_share, before_generation) =
         recorded_vm_with_id(data.path(), &fixture.path, &fixture.head.to_string(), VM_SESSION_ID);
-    let (_, _, after_share, _) =
+    store
+        .confirm_preview_vm_stopped(before, before_generation, CONFIRMED_STOP_AT_MS)
+        .expect("before guest stop proof");
+    let (store, after, after_share, after_generation) =
         recorded_vm_with_id(data.path(), &fixture.path, &other_revision, OTHER_VM_SESSION_ID);
+    store
+        .confirm_preview_vm_stopped(after, after_generation, CONFIRMED_STOP_AT_MS)
+        .expect("after guest stop proof");
     let (code, reply) =
         run(data.path(), &fixture.path, &["stop", VM_SESSION_ID, "--other", OTHER_VM_SESSION_ID]);
     assert_eq!(code, 0, "{reply}");

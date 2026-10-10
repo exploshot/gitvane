@@ -103,6 +103,9 @@ fn preview_stop_request_is_fenced_and_cleared_on_new_generation() {
     let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
     let configured = proposal();
     put_proposal(&store, identity.clone(), configured).expect("proposal");
+    store
+        .set_preview_authorization(identity.clone(), authorization(&proposal()))
+        .expect("authorization");
     let session = store.begin_preview_session(identity.clone()).expect("session");
     let owner = "owner".to_owned();
     assert!(
@@ -172,6 +175,9 @@ fn preview_endpoint_is_local_fenced_and_cleared_when_stopping() {
     let store = open_app_sql_store(directory.path()).expect("store");
     let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
     put_proposal(&store, identity.clone(), proposal()).expect("proposal");
+    store
+        .set_preview_authorization(identity.clone(), authorization(&proposal()))
+        .expect("authorization");
     let session = store.begin_preview_session(identity.clone()).expect("session");
     store
         .advance_preview_session(
@@ -237,6 +243,9 @@ fn cleanup_failed_preview_stop_can_be_requested_again_for_the_same_owner() {
     let store = open_app_sql_store(directory.path()).expect("store");
     let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
     put_proposal(&store, identity.clone(), proposal()).expect("proposal");
+    store
+        .set_preview_authorization(identity.clone(), authorization(&proposal()))
+        .expect("authorization");
     let session = store.begin_preview_session(identity.clone()).expect("session");
     let owner = "owner".to_owned();
     assert!(

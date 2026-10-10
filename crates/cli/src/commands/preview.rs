@@ -1188,7 +1188,10 @@ pub fn open_unavailable(
             true,
             Failure::Local(Error::Authentication { .. } | Error::RepositoryNotInSession { .. }),
         ) => PreviewMappingUnavailable::RemoteAuthorization,
-        (true, _) if matches!(error.class(), ErrorClass::Transport | ErrorClass::Unavailable) => {
+        (true, _)
+            if error.code() == Error::RemotePeerClosed.code()
+                || error.code() == Error::RemoteSessionUnavailable.code() =>
+        {
             PreviewMappingUnavailable::RemoteSession
         }
         _ => return Err(error),

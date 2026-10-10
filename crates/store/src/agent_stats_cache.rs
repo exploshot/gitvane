@@ -4,7 +4,7 @@ use shared_types::agent_runtime::validate_repository_id;
 use shared_types::repository_insights::RepositoryAgentRunStats;
 
 use crate::StoreHandle;
-use crate::error::store_err;
+use crate::error::{store_err, store_failure};
 use crate::schema::AGENT_RUN_STATS_CACHE_TABLE;
 
 const ENCODE_OPERATION: &str = "encode_agent_run_stats";
@@ -12,7 +12,7 @@ const DECODE_OPERATION: &str = "decode_agent_run_stats";
 const CACHE_MISMATCH: &str = "cached repository identity does not match its key";
 
 fn cache_error(operation: &'static str, detail: String) -> Error {
-    Error::Store { operation, table: AGENT_RUN_STATS_CACHE_TABLE.name().to_owned(), detail }
+    store_failure(operation, AGENT_RUN_STATS_CACHE_TABLE.name(), &detail)
 }
 
 pub fn put_agent_run_stats_cache(

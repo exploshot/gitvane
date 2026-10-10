@@ -190,6 +190,10 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     for variant in split_variants {
         assert_eq!(error_variants.iter().filter(|candidate| *candidate == variant).count(), 1);
     }
+    let repository_loss_variants = ["RepositoryPathUnavailable", "PreviewSourceUnavailable"];
+    for variant in repository_loss_variants {
+        assert_eq!(error_variants.iter().filter(|candidate| *candidate == variant).count(), 1);
+    }
     let dynamic_remote_call_count =
         error_variants.iter().filter(|variant| *variant == DYNAMIC_REMOTE_CALL_VARIANT).count();
     assert_eq!(dynamic_remote_call_count, 1);
@@ -224,6 +228,7 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
         ERROR_CODES.len(),
         error_variant_count
             - split_variants.len()
+            - (repository_loss_variants.len() - 1)
             - dynamic_remote_call_count
             - provider_response_variant_count
             + provider_response_code_count
@@ -1279,6 +1284,7 @@ fn fixture_github_pr_node() -> serde_json::Value {
         "baseRefOid": OID_B,
         "author": { "login": "developer" },
         "reviewDecision": serde_json::Value::Null,
+        "createdAt": "2026-09-06T12:00:00Z",
         "updatedAt": "2026-09-06T12:00:00Z",
         "reviewRequests": { "nodes": [], "pageInfo": { "hasNextPage": false } },
         "latestReviews": { "nodes": [], "pageInfo": { "hasNextPage": false } },
@@ -1299,6 +1305,7 @@ fn fixture_github_pr_node_merged() -> serde_json::Value {
         "baseRefOid": OID_B,
         "author": { "login": "developer" },
         "reviewDecision": serde_json::Value::Null,
+        "createdAt": "2026-09-06T12:00:00Z",
         "updatedAt": "2026-09-06T12:00:00Z",
         "reviewRequests": { "nodes": [], "pageInfo": { "hasNextPage": false } },
         "latestReviews": { "nodes": [], "pageInfo": { "hasNextPage": false } },

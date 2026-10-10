@@ -32,7 +32,8 @@ use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryRes
 
 const REMOTE_URL: &str = "git@github.com:owner/repository.git";
 const FULL_PATH: &str = "owner/repository";
-const CONNECTION_ID: &str = "github|https://api.github.com:443|fixture";
+const CONNECTION_ID: &str = "github|https://api.github.com:443|12345";
+const REMOTE_ACCOUNT_ID: &str = "12345";
 const REMOTE_GRANT: &str = "ci-insights-grant";
 const REMOTE_HOST_GRANT: &str = "ci-insights-host-grant";
 const REMOTE_LABEL: &str = "CI fixture";
@@ -474,7 +475,7 @@ async fn remote_session_remotes_resolve_connected_ci_repository() {
         deployment: store::StoredDeployment::Cloud,
         host: store::ProviderHost::parse("github.com").expect("host"),
         origin: "https://github.com:443".to_owned(),
-        remote_account_id: "fixture".to_owned(),
+        remote_account_id: REMOTE_ACCOUNT_ID.to_owned(),
         credential_reference: store::CredentialReference::parse("keychain:fixture")
             .expect("credential reference"),
         login: Some("fixture".to_owned()),
@@ -493,7 +494,7 @@ async fn remote_session_remotes_resolve_connected_ci_repository() {
             connection_id: CONNECTION_ID.to_owned(),
             kind: ProviderKind::GitHub,
             deployment: ProviderDeployment::Cloud,
-            account_id: "fixture".to_owned(),
+            account_id: REMOTE_ACCOUNT_ID.to_owned(),
             login: "fixture".to_owned(),
             api_origin: "https://api.github.com:443".to_owned(),
             web_origin: "https://github.com:443".to_owned(),
@@ -508,7 +509,8 @@ async fn remote_session_remotes_resolve_connected_ci_repository() {
     let api = InstanceOrigin::parse(&profile.account.api_origin).expect("API origin");
     let web = InstanceOrigin::parse(&profile.account.web_origin).expect("web origin");
     let instance = ProviderInstance::new(ProviderKind::GitHub, Deployment::Cloud, api.clone(), web);
-    let scope = AccountScope::new(instance, AccountId::new("fixture").expect("account name"));
+    let scope =
+        AccountScope::new(instance, AccountId::new(REMOTE_ACCOUNT_ID).expect("account name"));
     let credential = BoundCredential::new(
         scope,
         api,

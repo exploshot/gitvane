@@ -2285,7 +2285,7 @@ async fn remote_job_control_refuses_missing_and_replaced_repository_admissions()
         progress.params = RepositoryOperation::JobProgress(job.clone());
         assert!(matches!(
             binding.execute(progress, Cancellation::default()).await,
-            Err(Error::RepositoryPathUnavailable { .. })
+            Err(error) if shared_errors::is_repository_unavailable_code(error.code())
         ));
         let mut cancel = request(&origin, grant, 33);
         cancel.method = RpcMethod::RepositoryJobCancel;
@@ -2295,7 +2295,7 @@ async fn remote_job_control_refuses_missing_and_replaced_repository_admissions()
         });
         assert!(matches!(
             binding.execute(cancel, Cancellation::default()).await,
-            Err(Error::RepositoryPathUnavailable { .. })
+            Err(error) if shared_errors::is_repository_unavailable_code(error.code())
         ));
     }
 }

@@ -1081,12 +1081,12 @@ diesel::table! {
         id -> Text,
         repository_identity -> Text,
         trunk_branch -> Text,
-        display_name -> Nullable<Text>,
         schema_version -> Integer,
         provenance -> Text,
         discovered_provider -> Nullable<Text>,
         created_at -> BigInt,
         updated_at -> BigInt,
+        display_name -> Nullable<Text>,
     }
 }
 

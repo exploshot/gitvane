@@ -131,7 +131,7 @@ impl ReadHandler for JobHost {
                     ));
                 }
                 if !self.malformed_insights.load(Ordering::SeqCst) {
-                    return Err(Error::RemoteTransport { reason: "session closed during read" });
+                    return Err(Error::RemotePeerClosed);
                 }
                 let sample = workspace_runtime::message_insights::MessageInsightsSample {
                     bound: workspace_runtime::message_insights::SAMPLE_LIMIT + 1,

@@ -45,6 +45,7 @@ const PAGE_LIMIT: u32 = store::AGENT_RUN_PAGE_LIMIT;
 const ARTIFACT_CHUNK_BYTES: u32 = 8 * 1024;
 const MAX_HUMAN_ROWS: usize = PAGE_LIMIT as usize;
 const MAX_HUMAN_FIELD_CHARS: usize = 160;
+const MAX_HUMAN_OUTPUT_BYTES: usize = 1024;
 const MAX_JSON_RESULT_BYTES: usize = 120 * 1024;
 const MAX_OWNERSHIP_FIELD_BYTES: usize = 8 * 1024;
 const MAX_JSON_INPUT_BYTES: usize = 1024 * 1024;
@@ -576,11 +577,9 @@ pub(crate) fn stats_unavailable() -> Result<Output, Failure> {
 }
 
 pub fn stats_loss(error: &Failure) -> bool {
-    matches!(
-        error.code(),
-        "repository_path_unavailable" | "repository_not_found" | "worktree_not_a_working_tree"
-    ) || error.code() == Error::RemotePeerClosed.code()
-        || matches!(error, Failure::Local(Error::Repo { .. }))
+    shared_errors::is_repository_unavailable_code(error.code())
+        || error.code() == Error::RemotePeerClosed.code()
+        || error.code() == Error::RemoteSessionUnavailable.code()
 }
 
 fn validated_output(output: &AgentRunOutput) -> Result<Output, Failure> {
@@ -1359,6 +1358,14 @@ fn detail_text(detail: &AgentRunDetail) -> String {
     }));
     if detail.egress_denial_overflow > 0 {
         lines.push(format!("egress-denied-overflow\t{}", detail.egress_denial_overflow));
+    }
+    while lines.join("\n").len() > MAX_HUMAN_OUTPUT_BYTES && lines.len() > 1 {
+        let index = if detail.egress_denial_overflow > 0 && lines.len() > 2 {
+            lines.len() - 2
+        } else {
+            lines.len() - 1
+        };
+        lines.remove(index);
     }
     lines.join("\n")
 }

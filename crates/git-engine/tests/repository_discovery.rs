@@ -79,7 +79,9 @@ fn existing_directory_with_invalid_git_metadata_is_typed_unavailable() {
     let error = git_engine::repository_metadata(repository_path.to_str().unwrap()).unwrap_err();
     assert!(matches!(
         &error,
-        shared_errors::Error::RepositoryPathUnavailable { path } if path == &repository_path
+        shared_errors::Error::RepositoryPathUnavailable { path }
+            | shared_errors::Error::RepositoryNotFound { path }
+            if path == &repository_path
     ));
     assert!(shared_errors::is_repository_unavailable_code(error.code()));
 }

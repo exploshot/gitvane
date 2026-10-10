@@ -30,7 +30,7 @@ describe('preview adapter bridge', () => {
     }
     install(page, {
       sessionId: 'session', revision: 'revision', origin: page.location.origin,
-      protocolVersion: 1, hostCapabilities: ['sourceMapping'],
+      protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, hostCapabilities: ['sourceMapping'],
       epochEvent: 'epoch', ackEvent: 'ack', global: 'gitvanePreviewAdapter',
       scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
       messageLimit: 8192, pendingLimit: 256,
@@ -66,7 +66,7 @@ describe('preview adapter bridge', () => {
     }
     install(page, {
       sessionId: 'session', revision: 'revision', origin: page.location.origin,
-      protocolVersion: 1, hostCapabilities: ['sourceMapping'],
+      protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, hostCapabilities: ['sourceMapping'],
       epochEvent: 'epoch', ackEvent: 'ack', global: 'gitvanePreviewAdapter',
       scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
       messageLimit: 8192, pendingLimit: BRIDGE_INSTANCE_LIMIT,
@@ -243,7 +243,7 @@ describe('preview adapter bridge', () => {
     }
     install(page, {
       sessionId: 'session', revision: 'revision', origin: page.location.origin,
-      protocolVersion: 1, hostCapabilities: ['sourceMapping'],
+      protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, hostCapabilities: ['sourceMapping'],
       epochEvent: 'epoch', ackEvent: 'ack', global: 'gitvanePreviewAdapter',
       scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
       messageLimit: 8192, pendingLimit: 1,
@@ -269,7 +269,7 @@ describe('preview adapter bridge', () => {
     }
     install(page, {
       sessionId: 'session', revision: 'revision', origin: page.location.origin,
-      protocolVersion: 1, hostCapabilities: ['sourceMapping'],
+      protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, hostCapabilities: ['sourceMapping'],
       epochEvent: 'epoch', ackEvent: 'ack', global: 'gitvanePreviewAdapter',
       scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
       messageLimit: 8192, pendingLimit: 256,
@@ -308,7 +308,7 @@ describe('preview adapter bridge', () => {
     }
     install(page, {
       sessionId: 'session', revision: 'revision', origin: page.location.origin,
-      protocolVersion: 1, hostCapabilities: ['sourceMapping'], epochEvent: 'epoch', ackEvent: 'ack',
+      protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, hostCapabilities: ['sourceMapping'], epochEvent: 'epoch', ackEvent: 'ack',
       global: 'gitvanePreviewAdapter', scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
       messageLimit: 8192, pendingLimit: 256,
     })
@@ -329,7 +329,7 @@ describe('preview adapter bridge', () => {
     }
     const result = install(page, {
       sessionId: 'session', revision: 'revision', origin: page.location.origin,
-      protocolVersion: 1, hostCapabilities: ['sourceMapping'], epochEvent: 'epoch', ackEvent: 'ack',
+      protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, hostCapabilities: ['sourceMapping'], epochEvent: 'epoch', ackEvent: 'ack',
       global: 'gitvanePreviewAdapter', scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
       messageLimit: 8192, pendingLimit: 256,
     })
@@ -350,7 +350,7 @@ describe('Svelte preview adapter', () => {
   it('tracks repeated rendered regions and unmounts from compiler metadata', async () => {
     const send = vi.fn()
     Object.defineProperty(window, 'gitvanePreviewAdapter', { configurable: true,
-      value: { protocolVersion: 1, send } })
+      value: { protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, send } })
     document.body.innerHTML = '<main><button></button><button></button></main>'
     const buttons = [...document.querySelectorAll('button')]
     expect(buttons.length).toBeGreaterThan(0)
@@ -375,7 +375,7 @@ describe('Svelte preview adapter', () => {
   it('preserves one-based Svelte 5 metadata lines while converting columns', async () => {
     const send = vi.fn()
     Object.defineProperty(window, 'gitvanePreviewAdapter', { configurable: true,
-      value: { protocolVersion: 1, send } })
+      value: { protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, send } })
     document.body.innerHTML = '<main><button></button><button></button><button></button></main>'
     const buttons = [...document.querySelectorAll('button')]
     expect(buttons.length).toBeGreaterThan(2)
@@ -401,7 +401,7 @@ describe('Svelte preview adapter', () => {
   it('reports missing metadata as unsupported and recovers after hydration', async () => {
     const send = vi.fn()
     Object.defineProperty(window, 'gitvanePreviewAdapter', { configurable: true,
-      value: { protocolVersion: 1, send } })
+      value: { protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, send } })
     document.body.innerHTML = '<main></main>'
     installSvelte(window, document)
     await settleSvelte()
@@ -422,7 +422,7 @@ describe('Svelte preview adapter', () => {
   it('does not send a source path outside the isolated revision', async () => {
     const send = vi.fn()
     Object.defineProperty(window, 'gitvanePreviewAdapter', { configurable: true,
-      value: { protocolVersion: 1, send } })
+      value: { protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, send } })
     document.body.innerHTML = '<button></button>'
     Object.assign(document.querySelector('button'), {
       __svelte_meta: { parent: null, loc: { file: '/scratch/../active/src/App.svelte', line: 1, column: 0 } },
@@ -438,7 +438,7 @@ describe('Svelte preview adapter', () => {
   it('highlights the selected mounted region without changing application state', async () => {
     const send = vi.fn()
     Object.defineProperty(window, 'gitvanePreviewAdapter', { configurable: true,
-      value: { protocolVersion: 1, send } })
+      value: { protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, send } })
     document.body.innerHTML = '<button>Stateful label</button>'
     const button = document.querySelector('button')
     expect(button).not.toBeNull()
@@ -461,7 +461,7 @@ describe('Svelte preview adapter', () => {
   it('withdraws a rendered region removed from a shadow root', async () => {
     const send = vi.fn()
     Object.defineProperty(window, 'gitvanePreviewAdapter', { configurable: true,
-      value: { protocolVersion: 1, send } })
+      value: { protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, send } })
     document.body.innerHTML = '<div id="portal"></div>'
     const host = document.getElementById('portal')
     expect(host).not.toBeNull()

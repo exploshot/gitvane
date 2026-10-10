@@ -1,4 +1,5 @@
 use super::*;
+use crate::path_probe::canonicalize_repository_path;
 
 const SEQUENCER_TEST_ROOT: &str = ".git/ngg-rebase-sequencers/replacement";
 const SEQUENCER_TEST_MARKER: &str = ".git/.ngg-rebase-sequencer";

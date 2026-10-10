@@ -299,7 +299,7 @@ defineExpose({
     <p v-if="!repositoryUnavailable && copiedFrom !== null" data-ui="preview.configuration-source">{{ copy.configurationSource(copiedFrom) }}</p>
     <p v-if="!repositoryUnavailable && configurationError !== null" role="status" data-ui="preview.configuration-error">{{ configurationError }}</p>
     <div class="comparison-sides" :class="{ 'comparison-sides--single': identicalRevisions || view !== 'sideBySide' }">
-      <section v-if="!identicalRevisions" v-show="view !== 'after'" class="comparison-side" :aria-label="copy.before" data-ui="preview.before">
+      <section v-if="!identicalRevisions" :hidden="view === 'after'" class="comparison-side" :aria-label="copy.before" data-ui="preview.before">
         <p v-if="pair.baseRevision === null" role="status">{{ copy.baseAbsent }}</p>
         <template v-else>
           <GcPreviewPanel ref="basePane" :key="baseId" :tab-id="baseId"
@@ -316,7 +316,7 @@ defineExpose({
           </GcButton>
         </template>
       </section>
-      <section v-show="identicalRevisions || view !== 'before'" class="comparison-side" :aria-label="identicalRevisions ? copy.identicalRevisions : copy.after" data-ui="preview.after">
+      <section :hidden="!identicalRevisions && view === 'before'" class="comparison-side" :aria-label="identicalRevisions ? copy.identicalRevisions : copy.after" data-ui="preview.after">
         <GcPreviewPanel ref="headPane" :key="headId" :tab-id="headId"
           :repository-path="pair.repositoryPath" :pull-request-id="pair.pullRequestId"
           :revision="pair.headRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
@@ -346,6 +346,7 @@ defineExpose({
 .comparison-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1; min-height: 0; }
 .comparison-sides--single { grid-template-columns: minmax(0, 1fr); }
 .comparison-side { position: relative; min-width: 0; display: flex; flex-direction: column; }
+.comparison-side[hidden] { display: none; }
 .comparison-side > p { padding: var(--gc-size-16); }
 .comparison-side :deep(.preview-panel) { position: relative; inset: auto; width: 100% !important; max-width: none; height: 100%; border-left: 0; }
 .comparison-side :deep(.preview-resize) { display: none; }

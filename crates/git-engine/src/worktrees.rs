@@ -2046,9 +2046,6 @@ pub fn prune_worktrees_with(
     let mut checkout_parents = HashSet::new();
     if let Some(workdir) = repo.workdir() {
         checkout_parents.insert(workdir.to_path_buf());
-        if let Some(parent) = workdir.parent() {
-            checkout_parents.insert(parent.to_path_buf());
-        }
     }
     for name in names.iter() {
         let name = name

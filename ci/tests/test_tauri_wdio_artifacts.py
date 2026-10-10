@@ -45,10 +45,13 @@ class TauriWdioArtifactTests(unittest.TestCase):
         guest = (ROOT / 'tools/tauri-wdio/guest-session.mjs').read_text()
         config = (ROOT / 'tools/tauri-wdio/wdio.conf.mjs').read_text()
         spec = (ROOT / 'tools/tauri-wdio/tests/preview-permissions.e2e.mjs').read_text()
+        preview = (ROOT / 'src-tauri/src/preview_commands.rs').read_text()
         self.assertIn('guestSession = await startGuestSession()', launcher)
         self.assertIn('fixtureEnv.GITVANE_E2E_PREVIEW_ENDPOINT = guestSession.endpoint', launcher)
         self.assertIn("server.listen(EPHEMERAL_PORT, LOOPBACK_HOST)", guest)
         self.assertIn("const LOOPBACK_HOST = '127.0.0.1'", guest)
+        self.assertIn('navigator.mediaDevices.getUserMedia({ [kind]: true })', guest)
+        self.assertNotIn('ideal:', guest)
         self.assertIn("resolve('tests/preview-permissions.e2e.mjs')", config)
         self.assertNotIn('GITVANE_E2E_PREVIEW_SESSION_ID ?', config)
         self.assertIn("const PERMISSION_NAMES = ['camera', 'microphone', 'geolocation', 'notification']", spec)
@@ -57,6 +60,12 @@ class TauriWdioArtifactTests(unittest.TestCase):
         self.assertIn("assert.equal(reports.microphone, 'NotAllowedError')", spec)
         self.assertIn("assert.equal(reports.notification, 'denied')", spec)
         self.assertNotIn("result === 'unsupported'", spec)
+        self.assertIn(
+            '    #[cfg(all(feature = "wdio-webdriver", debug_assertions))]\n'
+            '    {\n        use webkit2gtk::{SettingsExt, WebViewExt};',
+            preview,
+        )
+        self.assertIn('set_enable_mock_capture_devices(true)', preview)
 
     def test_preview_permission_spec_runs_in_linux_and_macos_native_bundle_lanes(self):
         ci = (ROOT / 'ci/src/index.ts').read_text()

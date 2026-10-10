@@ -274,6 +274,20 @@ pub fn register_preview_permission_handler<P: PreviewPermissionPlatform>(platfor
     platform.connect(Box::new(|request| deny_preview_webkit_permission(|| P::deny(request))));
 }
 
+#[cfg(target_os = "linux")]
+fn install_preview_permission_handler(
+    platform: tauri::webview::PlatformWebview,
+) -> Result<(), IpcError> {
+    #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+    {
+        use webkit2gtk::{SettingsExt, WebViewExt};
+
+        platform.inner().settings().ok_or_else(failed)?.set_enable_mock_capture_devices(true);
+    }
+    register_preview_permission_handler(&WebkitPreviewPermissionPlatform(platform));
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreviewSessionKey {
@@ -1084,12 +1098,6 @@ pub async fn open_preview_webview(
     let (sender, receiver) = tokio::sync::oneshot::channel();
     if webview
         .with_webview(move |platform| {
-            #[cfg(target_os = "linux")]
-            let installation = {
-                register_preview_permission_handler(&WebkitPreviewPermissionPlatform(platform));
-                Ok(())
-            };
-            #[cfg(not(target_os = "linux"))]
             let installation = install_preview_permission_handler(platform);
             let _send_result = sender.send(installation);
         })

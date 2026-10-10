@@ -873,10 +873,8 @@ fn pinned_guest_manifest(architecture: GuestArchitecture) -> Result<&'static str
         {
             return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
         }
-        if name == wanted {
-            if selected.replace(digest).is_some() {
-                return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
-            }
+        if name == wanted && selected.replace(digest).is_some() {
+            return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
         }
     }
     selected.ok_or_else(|| artifact_error(MicroVmRefusal::GuestImageNotPublished))

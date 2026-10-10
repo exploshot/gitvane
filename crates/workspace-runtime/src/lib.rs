@@ -14,6 +14,7 @@ pub mod branch_integration;
 pub mod conflict_agent;
 pub mod credential_settlement;
 pub mod data_dir;
+pub mod file_hotspots;
 pub mod file_inspection;
 pub mod flows;
 pub mod graph_cache;
@@ -46,6 +47,7 @@ pub mod transport;
 pub mod workdir_files;
 pub mod worker_control;
 
+pub mod repository_insights;
 pub mod repository_operation;
 pub mod review_inventory;
 pub mod review_precompute;

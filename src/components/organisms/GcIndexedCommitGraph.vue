@@ -10,6 +10,10 @@ import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { buildIndexedRowMapping } from '@/composables/useIndexedRowMapping'
 import { useWorktreeRowGroups } from '@/composables/useWorktreeRowGroups'
 import { INDEX_COPY, INDEX_OVERSCAN_ROWS, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
+import { GRAPH_INSIGHTS_COPY, GRAPH_HEAT_ALPHA_BASE, GRAPH_HEAT_ALPHA_RANGE, GRAPH_HEAT_RANGE_LIMIT, GRAPH_HEAT_REQUEST_DELAY_MS, GRAPH_HEAT_RGB, GRAPH_HEAT_SATURATION, GRAPH_HEAT_STRIPE_WIDTH_PX, GRAPH_MINIMAP_BAR_MAX_PERCENT, GRAPH_MINIMAP_BAR_MIN_PERCENT, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
+import { graphDateBinCount, graphDateBounds, graphDateWindow, graphInsightsIpc } from '@/composables/graphInsights'
+import type { GraphDateMap, GraphDateSelection, GraphHeatMetric } from '@/composables/graphInsights'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcCommitHoverHost from '@/components/organisms/GcCommitHoverHost.vue'
@@ -46,6 +50,148 @@ const indexContext = computed(() => JSON.stringify([props.contextKey, [...props.
 const history = useIndexedHistory(toRef(props, 'repositoryKey'), indexContext, toRef(props, 'seedFilter'), toRef(props, 'pinnedSha'))
 const indexedCount = history.indexedCount
 const indexComplete = history.isComplete
+const backgroundTasks = useBackgroundTasksStore()
+const insightsEnabled = ref(false)
+const insightsState = ref<'off' | 'loading' | 'ready' | 'unavailable'>('off')
+const dateMap = shallowRef<GraphDateMap | null>(null)
+const dateSelection = shallowRef<GraphDateSelection | null>(null)
+const dateFromBin = ref(0)
+const dateToBin = ref(0)
+const heatMetric = ref<GraphHeatMetric | 'off'>('off')
+const heatValues = shallowRef(new Map<number, number>())
+const dateWindow = computed(() => graphDateWindow(dateSelection.value))
+let insightsGeneration = 0
+let brushTimer: ReturnType<typeof setTimeout> | null = null
+
+function resetInsightRows(): void {
+  scroll.value = 0
+  focused.value = 0
+  if (container.value !== null) container.value.scrollTop = 0
+}
+
+watch([insightsEnabled, history.snapshot, history.isComplete, history.error, () => props.repositoryKey], async ([enabled, snapshot, complete, historyError, repository], _, onCleanup) => {
+  insightsGeneration += 1
+  const generation = insightsGeneration
+  let cancelled = false
+  onCleanup(() => {
+    cancelled = true
+    if (brushTimer !== null) clearTimeout(brushTimer)
+    brushTimer = null
+  })
+  const hadSelection = dateSelection.value !== null
+  dateMap.value = null
+  dateSelection.value = null
+  heatValues.value = new Map()
+  if (hadSelection) resetInsightRows()
+  if (!enabled) { insightsState.value = 'off'; return }
+  if (historyError !== null || repository === null) { insightsState.value = 'unavailable'; return }
+  if (snapshot === null || !complete) {
+    insightsState.value = 'loading'
+    return
+  }
+  insightsState.value = 'loading'
+  const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.loading })
+  try {
+    const map = await graphInsightsIpc.dateMap(repository, snapshot)
+    if (cancelled || generation !== insightsGeneration) return
+    const binnedCount = map.bins.reduce((total, bin) => total + bin.count, 0)
+    if (map.snapshot !== snapshot || map.indexedCount !== history.indexedCount.value
+      || map.bins.length > GRAPH_MINIMAP_MAX_BINS
+      || (map.bins.length === 0) !== (map.indexedCount === 0)
+      || map.bins.length > 0 && graphDateBinCount(map) !== map.bins.length
+      || !Number.isSafeInteger(map.earliestTimestamp) || !Number.isSafeInteger(map.latestTimestamp)
+      || map.bins.some(bin => !Number.isSafeInteger(bin.count) || bin.count < 0 || !Number.isSafeInteger(bin.startTimestamp))
+      || !Number.isSafeInteger(binnedCount) || binnedCount !== map.indexedCount
+      || map.bins.some((bin, index) => graphDateBounds(map, index, index)?.[0] !== bin.startTimestamp)
+      || map.earliestTimestamp > map.latestTimestamp) {
+      insightsState.value = 'unavailable'
+      return
+    }
+    dateMap.value = map
+    dateFromBin.value = 0
+    dateToBin.value = Math.max(0, map.bins.length - 1)
+    insightsState.value = 'ready'
+  } catch {
+    if (!cancelled && generation === insightsGeneration) insightsState.value = 'unavailable'
+  } finally {
+    backgroundTasks.abandon(task)
+  }
+})
+
+async function applyDateBrush(): Promise<void> {
+  const map = dateMap.value
+  const snapshot = history.snapshot.value
+  const repository = props.repositoryKey
+  if (map === null || snapshot === null || repository === null || insightsState.value !== 'ready') return
+  const bounds = graphDateBounds(map, dateFromBin.value, dateToBin.value)
+  if (bounds === null) return
+  const generation = ++insightsGeneration
+  const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.brushing })
+  try {
+    const selection = await graphInsightsIpc.dateSelection(repository, snapshot, bounds[0], bounds[1])
+    if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== history.snapshot.value) return
+    if (selection.snapshot !== snapshot || selection.indexedCount !== history.indexedCount.value
+      || selection.fromTimestamp !== bounds[0] || selection.toTimestamp !== bounds[1]
+      || (selection.firstPosition === null) !== (selection.lastPosition === null)
+      || selection.firstPosition !== null && (!Number.isSafeInteger(selection.firstPosition) || selection.firstPosition < 0)
+      || selection.lastPosition !== null && (!Number.isSafeInteger(selection.lastPosition) || selection.lastPosition >= history.indexedCount.value)
+      || selection.firstPosition !== null && selection.lastPosition !== null && selection.firstPosition > selection.lastPosition) {
+      insightsState.value = 'unavailable'
+      dateSelection.value = null
+      return
+    }
+    dateSelection.value = selection
+    resetInsightRows()
+  } catch {
+    if (generation === insightsGeneration) { insightsState.value = 'unavailable'; dateSelection.value = null }
+  } finally {
+    backgroundTasks.abandon(task)
+  }
+}
+
+function brushInput(event: Event, edge: 'from' | 'to'): void {
+  const target = event.target
+  if (!(target instanceof HTMLInputElement)) return
+  const value = Number(target.value)
+  if (!Number.isSafeInteger(value) || value < 0 || value >= (dateMap.value?.bins.length ?? 0)) return
+  if (edge === 'from') dateFromBin.value = Math.min(value, dateToBin.value)
+  else dateToBin.value = Math.max(value, dateFromBin.value)
+  insightsGeneration += 1
+  if (brushTimer !== null) clearTimeout(brushTimer)
+  brushTimer = setTimeout(() => { brushTimer = null; void applyDateBrush() }, GRAPH_HEAT_REQUEST_DELAY_MS)
+}
+
+function metricInput(event: Event): void {
+  const target = event.target
+  if (!(target instanceof HTMLSelectElement)) return
+  const value = target.value
+  if (value === 'off' || value === 'churn' || value === 'filesChanged') heatMetric.value = value
+}
+
+function clearDateBrush(): void {
+  insightsGeneration += 1
+  if (brushTimer !== null) clearTimeout(brushTimer)
+  brushTimer = null
+  dateSelection.value = null
+  dateFromBin.value = 0
+  dateToBin.value = Math.max(0, (dateMap.value?.bins.length ?? 1) - 1)
+  resetInsightRows()
+}
+
+function heatColor(position: number): string | undefined {
+  if (heatMetric.value === 'off') return undefined
+  const value = heatValues.value.get(position)
+  if (value === undefined) return undefined
+  const cap = GRAPH_HEAT_SATURATION[heatMetric.value]
+  const intensity = Math.min(1, Math.log1p(value) / Math.log1p(cap))
+  const color = `rgba(${GRAPH_HEAT_RGB}, ${GRAPH_HEAT_ALPHA_BASE + GRAPH_HEAT_ALPHA_RANGE * intensity})`
+  return `linear-gradient(to right, ${color} 0 ${GRAPH_HEAT_STRIPE_WIDTH_PX}px, transparent ${GRAPH_HEAT_STRIPE_WIDTH_PX}px)`
+}
+
+const minimapMax = computed(() => Math.max(1, ...(dateMap.value?.bins.map(bin => bin.count) ?? [])))
+function minimapHeight(count: number): string {
+  return `${Math.max(GRAPH_MINIMAP_BAR_MIN_PERCENT, count / minimapMax.value * GRAPH_MINIMAP_BAR_MAX_PERCENT)}%`
+}
 function indexedNode(position: number): CommitNode | undefined {
   return history.nodes.value.get(position) ?? history.retiredNodes.value.get(position)
 }
@@ -78,7 +224,9 @@ const groups = useWorktreeRowGroups(toRef(props, 'repositoryKey'), history.snaps
     else toasts.show({ key, kind: 'error', message })
   })
 const mapping = computed(() => buildIndexedRowMapping(groups.value))
+const activeMapping = computed(() => dateWindow.value === null ? mapping.value : buildIndexedRowMapping([]))
 function commitIndexForDisplayRow(index: number): number {
+  if (dateWindow.value !== null) return dateWindow.value.first + index
   const lookup = mapping.value.fromDisplayRow(index)
   return lookup.kind === 'worktree' ? lookup.group.commitPosition : lookup.commitIndex
 }
@@ -131,7 +279,7 @@ watch([pendingRowFocus, mapping, history.snapshot, history.nodes], async () => {
   target.focus({ preventScroll: true })
 }, { flush: 'post' })
 const activeRefSha = ref<string | null>(null)
-const count = computed(() => (history.totalCount.value ?? (history.indexedCount.value || props.commits.length)) + mapping.value.extraRows)
+const count = computed(() => dateWindow.value?.count ?? (history.totalCount.value ?? (history.indexedCount.value || props.commits.length)) + mapping.value.extraRows)
 watch([mapping, count, viewport, () => props.repositoryKey, () => props.contextKey, history.snapshot],
   ([nextMapping, nextCount, nextViewport, nextRepository, nextContext, nextSnapshot], previous) => {
     if (previous === undefined) return
@@ -180,14 +328,15 @@ const visibleCount = computed(() => Math.ceil(viewport.value / INDEX_ROW_HEIGHT)
 const rows = computed(() => Array.from({ length: Math.max(0, Math.min(visibleCount.value, count.value - first.value)) }, (_, offset) => {
   const index = first.value + offset
   const top = scroll.value + index * INDEX_ROW_HEIGHT - logical.value
-  const lookup = mapping.value.fromDisplayRow(index)
+  const lookup = dateWindow.value === null ? mapping.value.fromDisplayRow(index)
+    : { kind: 'commit' as const, commitIndex: dateWindow.value.first + index }
   if (lookup.kind === 'worktree') return { index, top, worktree: lookup.worktree as GraphWorktree | undefined, node: undefined as CommitNode | undefined, commitIndex: lookup.group.commitPosition }
   const node = history.indexedCount.value === 0 ? props.commits[lookup.commitIndex] : indexedNode(lookup.commitIndex)
   return { index, top, worktree: undefined as GraphWorktree | undefined, node, commitIndex: lookup.commitIndex }
 }))
 const commitHover = ref<InstanceType<typeof GcCommitHoverHost> | null>(null)
 const commitCardSha = ref<string | null>(null)
-const renderedCommitShas = computed(() => rows.value.flatMap(row => row.node === undefined ? [] : [row.node.sha]))
+const renderedCommitShas = computed(() => rows.value.flatMap(row => row.node === undefined || !inDateRange(row.node) ? [] : [row.node.sha]))
 const commitHoverIdentity = computed(() => JSON.stringify([props.repositoryKey, props.contextKey, history.snapshot.value]))
 const dragSource = ref<string | null>(null)
 const dragTarget = ref<{ sha: string; top: number; before: boolean } | null>(null)
@@ -226,7 +375,7 @@ function onDragOver(event: DragEvent): void {
   const index = Math.floor(y / INDEX_ROW_HEIGHT)
   const row = rows.value.find(candidate => candidate.index === index)
   const before = y / INDEX_ROW_HEIGHT - index < HISTORY_REORDER_TOP_HALF
-  dragTarget.value = row?.node === undefined ? null : { sha: row.node.sha, top: row.top, before }
+  dragTarget.value = row?.node === undefined || !inDateRange(row.node) ? null : { sha: row.node.sha, top: row.top, before }
   if (event.dataTransfer !== null) event.dataTransfer.dropEffect = dragReason.value === null && dragTarget.value !== null ? 'move' : 'none'
 }
 function onDrop(event: DragEvent): void {
@@ -245,12 +394,14 @@ function onDragEnd(): void {
   window.removeEventListener('drop', onDragEnd)
 }
 onBeforeUnmount(onDragEnd)
-const hoverNodes = computed(() => rows.value.slice(0, GRAPH_HOVER_NODE_LIMIT).flatMap(row => row.worktree !== undefined ? [{ sha: `worktree:${row.worktree.path}`, parents: [row.worktree.headOid] }] : row.node === undefined ? [] : [row.node]))
+const inDateRange = (node: CommitNode): boolean => dateSelection.value === null
+  || node.author.timestamp >= dateSelection.value.fromTimestamp && node.author.timestamp <= dateSelection.value.toTimestamp
+const hoverNodes = computed(() => rows.value.slice(0, GRAPH_HOVER_NODE_LIMIT).flatMap(row => row.worktree !== undefined ? [{ sha: `worktree:${row.worktree.path}`, parents: [row.worktree.headOid] }] : row.node === undefined || !inDateRange(row.node) ? [] : [row.node]))
 const hover = useGraphHover(hoverNodes, computed(() => JSON.stringify([props.repositoryKey, props.contextKey])))
 const graphRows = computed(() => {
-  const entries = rows.value.flatMap(row => row.node === undefined ? [] : [[row.commitIndex, row.node] as const])
+  const entries = rows.value.flatMap(row => row.node === undefined || !inDateRange(row.node) ? [] : [[row.commitIndex, row.node] as const])
   const included = new Set(entries.map(([index]) => index))
-  for (const group of mapping.value.groups) {
+  for (const group of activeMapping.value.groups) {
     const position = group.commitPosition
     if (included.has(position)) continue
     const node = history.indexedCount.value > 0 ? indexedNode(position) : position < GRAPH_HOVER_NODE_LIMIT ? props.commits[position] : undefined
@@ -263,7 +414,15 @@ const graphRows = computed(() => {
     const row = props.layout[index]
     return row === undefined ? [] : [[index, row] as const]
   }))
-  return indexedGraphRows(entries, mapping.value, layout)
+  const graph = indexedGraphRows(entries, activeMapping.value, layout)
+  const window = dateWindow.value
+  if (window === null) return graph
+  const loadedPositions = new Set(rows.value.flatMap(row => row.node === undefined ? [] : [row.commitIndex]))
+  const visiblePositions = new Set(entries.map(([position]) => position))
+  return graph.map(row => ({ ...row, row: row.row - window.first,
+    edges: row.edges.filter(edge => edge.parentRow >= window.first && edge.parentRow < window.first + window.count
+      && (!loadedPositions.has(edge.parentRow) || visiblePositions.has(edge.parentRow)))
+      .map(edge => ({ ...edge, parentRow: edge.parentRow - window.first })) }))
 })
 const worktreeLaneByPath = computed(() => new Map(
   graphRows.value.filter(row => row.worktree === true).map(row => [row.sha.slice('worktree:'.length), row.lane]),
@@ -283,7 +442,51 @@ watch(history.nodes, async () => {
 const scrollbar = useScrollbarWidth(container, element => { viewport.value = element.clientHeight || 560 })
 watch(scrollbar, width => emit('scrollbarWidth', width), { immediate: true })
 watch(railWidthPx, width => emit('railWidth', width), { immediate: true })
-watch([first, visibleCount, () => history.indexedCount.value, mapping], () => history.request(Math.max(0, commitIndexForDisplayRow(first.value)), visibleCount.value), { immediate: true })
+watch([first, visibleCount, () => history.indexedCount.value, mapping, dateWindow], () => history.request(Math.max(0, commitIndexForDisplayRow(first.value)), visibleCount.value), { immediate: true })
+watch([first, visibleCount, heatMetric, heatValues, insightsState, history.snapshot, dateWindow, () => props.repositoryKey], (_, __, onCleanup) => {
+  if (insightsState.value !== 'ready' || heatMetric.value === 'off' || props.repositoryKey === null || history.snapshot.value === null) return
+  const visibleStart = commitIndexForDisplayRow(first.value)
+  const visibleEnd = Math.min(history.indexedCount.value, visibleStart + visibleCount.value)
+  if (visibleStart >= visibleEnd) return
+  let start = visibleStart
+  while (start < visibleEnd && heatValues.value.has(start)) start += 1
+  if (start === visibleEnd) return
+  let end = start + 1
+  while (end < visibleEnd && end - start < GRAPH_HEAT_RANGE_LIMIT && !heatValues.value.has(end)) end += 1
+  const count = end - start
+  const repository = props.repositoryKey
+  const snapshot = history.snapshot.value
+  const metric = heatMetric.value
+  const generation = insightsGeneration
+  const timer = setTimeout(async () => {
+    const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.overlay })
+    try {
+      const range = await graphInsightsIpc.heatRange(repository, snapshot, start, count, metric)
+      if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== history.snapshot.value
+        || metric !== heatMetric.value || insightsState.value !== 'ready') return
+      if (range.snapshot !== snapshot || range.start !== start || range.metric !== metric
+        || range.points.length === 0 || range.points.length > count
+        || range.points.some((point, offset) => point.position !== start + offset || !Number.isSafeInteger(point.value) || point.value < 0)) {
+        insightsState.value = 'unavailable'
+        return
+      }
+      const currentStart = commitIndexForDisplayRow(first.value)
+      const currentEnd = Math.min(history.indexedCount.value, currentStart + visibleCount.value)
+      const updated = new Map([...heatValues.value].filter(([position]) => position >= currentStart && position < currentEnd))
+      range.points.forEach((point, offset) => {
+        const position = start + offset
+        if (position >= currentStart && position < currentEnd) updated.set(position, point.value)
+      })
+      heatValues.value = updated
+    } catch {
+      if (generation === insightsGeneration && repository === props.repositoryKey && snapshot === history.snapshot.value) insightsState.value = 'unavailable'
+    } finally {
+      backgroundTasks.abandon(task)
+    }
+  }, GRAPH_HEAT_REQUEST_DELAY_MS)
+  onCleanup(() => clearTimeout(timer))
+})
+watch(heatMetric, () => { heatValues.value = new Map() }, { flush: 'sync' })
 watch(() => props.contextKey, () => { scroll.value = 0; focused.value = 0; if (container.value !== null) container.value.scrollTop = 0 })
 const selectedWorktreeHead = computed(() => props.worktrees.find(tree => tree.path === props.selectedWorktree)?.headOid)
 const selectedWorktreeHasRow = computed(() => mapping.value.groups.some(group => group.worktrees.some(tree => tree.path === props.selectedWorktree)))
@@ -402,7 +605,7 @@ async function keydown(event: KeyboardEvent): Promise<void> {
   else if (event.key === 'Enter') {
     if (event.target instanceof HTMLButtonElement) return
     const row = rows.value.find(row => row.index === focused.value)
-    if (row?.node !== undefined) select(row.node)
+    if (row?.node !== undefined && inDateRange(row.node)) select(row.node)
     else if (row?.worktree !== undefined) emit('inspectWorktree', row.worktree.path)
     return
   } else return
@@ -420,6 +623,34 @@ async function keydown(event: KeyboardEvent): Promise<void> {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
+    <div class="shrink-0 border-b border-bd px-gc-8 py-gc-4 text-gc-11_5 text-tx2">
+      <button data-ui="graph-insights.toggle" type="button" class="underline" @click="insightsEnabled = !insightsEnabled">{{ insightsEnabled ? GRAPH_INSIGHTS_COPY.hide : GRAPH_INSIGHTS_COPY.show }}</button>
+      <span v-if="insightsState === 'unavailable'" data-ui="graph-insights.unavailable" role="status" class="ml-gc-8">{{ GRAPH_INSIGHTS_COPY.unavailable }}</span>
+      <div v-else-if="insightsState === 'ready' && dateMap !== null" class="mt-gc-4 flex flex-col gap-gc-4">
+        <label class="flex items-center gap-gc-4">{{ GRAPH_INSIGHTS_COPY.overlay }}
+          <select data-ui="graph-insights.metric" class="rounded border border-bd bg-bg px-gc-4" :value="heatMetric" @change="metricInput">
+            <option value="off">{{ GRAPH_INSIGHTS_COPY.off }}</option>
+            <option value="churn">{{ GRAPH_INSIGHTS_COPY.churn }}</option>
+            <option value="filesChanged">{{ GRAPH_INSIGHTS_COPY.filesChanged }}</option>
+          </select>
+        </label>
+        <div v-if="dateMap.bins.length > 0" data-ui="graph-insights.minimap" role="group" :aria-label="GRAPH_INSIGHTS_COPY.minimap">
+          <div class="flex h-gc-24 items-end gap-px" aria-hidden="true">
+            <div v-for="(bin, index) in dateMap.bins" :key="index" class="min-w-0 flex-1 bg-ac2" :class="index < dateFromBin || index > dateToBin ? 'opacity-30' : 'opacity-80'" :style="{ height: minimapHeight(bin.count) }" />
+          </div>
+          <div class="flex gap-gc-8">
+            <label class="min-w-0 flex-1">{{ GRAPH_INSIGHTS_COPY.from }}
+              <input data-ui="graph-insights.from" type="range" class="w-full" :min="0" :max="dateMap.bins.length - 1" :value="dateFromBin" @input="brushInput($event, 'from')">
+            </label>
+            <label class="min-w-0 flex-1">{{ GRAPH_INSIGHTS_COPY.to }}
+              <input data-ui="graph-insights.to" type="range" class="w-full" :min="0" :max="dateMap.bins.length - 1" :value="dateToBin" @input="brushInput($event, 'to')">
+            </label>
+            <button v-if="dateSelection !== null" data-ui="graph-insights.clear" type="button" class="underline" @click="clearDateBrush">{{ GRAPH_INSIGHTS_COPY.clear }}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div v-if="dateWindow?.count === 0" data-ui="graph-insights.empty" role="status" class="px-gc-8 py-gc-4 text-gc-11_5 text-tx3">{{ GRAPH_INSIGHTS_COPY.none }}</div>
     <div ref="container" data-ui="indexed-history-scroll" :data-repo-path="repositoryKey" :data-indexed-count="indexedCount" :data-index-complete="indexComplete ? 'true' : 'false'" class="relative min-h-0 flex-1 overflow-y-auto" tabindex="0" role="group" :aria-label="INDEX_COPY.history" :aria-description="`${HISTORY_REORDER_COPY.holdControl} ${HISTORY_REORDER_COPY.keyboard}`" @scroll="hover.leave(); commitHover?.dismiss(); scroll = ($event.target as HTMLElement).scrollTop" @keydown="keydown" @focusin="onFocus" @dragstart="onDragStart" @dragover="onDragOver" @drop="onDrop" @dragend="onDragEnd">
       <p v-if="dragSource !== null" role="status" data-reorder-status class="sticky top-0 z-20 h-0 text-gc-12" :class="dragReason === null ? 'text-ac2' : 'text-red'"><span class="absolute bg-panel p-gc-8">{{ dragReason ?? HISTORY_REORDER_COPY.drop }} {{ HISTORY_REORDER_COPY.keyboard }}</span></p>
       <div class="relative" :style="{ height: `${track}px` }" data-ui="indexed-history-track">
@@ -427,7 +658,8 @@ async function keydown(event: KeyboardEvent): Promise<void> {
         <GcCommitGraphCanvas :dimmed-shas="hover.dimmed.value" :dim-unrelated="hover.dimUnrelated.value" :ancestry="hover.ancestry.value" class="absolute z-[1] pointer-events-none" :row-count="rows.length" :rows="visibleGraphRows" :edge-rows="graphRows" :row-offset="first" :row-height="INDEX_ROW_HEIGHT" :lane-count="laneCount" :style="{ top: `${scroll + first * INDEX_ROW_HEIGHT - logical}px`, left: `${widths.refs}px` }" />
         <template v-for="row in rows" :key="`${history.snapshot.value}:${row.index}`">
           <GcUncommittedRow :lane="worktreeLaneByPath.get(row.worktree.path) ?? 0" v-if="row.worktree !== undefined" :path="row.worktree.path" :counts="row.worktree.counts" :pending="refActionPending" :change-count="row.worktree.changeCount" :current="row.worktree.isCurrent" :selected="selectedWorktree === row.worktree.path" :widths="widths" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @hover="$event ? hover.enter(`worktree:${row.worktree.path}`) : hover.leave()" :dimmed="hover.dimmed.value.has(`worktree:${row.worktree.path}`)" :highlighted="hover.target.value === `worktree:${row.worktree.path}`" @open="emit('openWorktree', { path: row.worktree.path, repositoryKey, contextKey })" @select="emit('inspectWorktree', row.worktree.path)" />
-          <GcCommitGraphRow v-else-if="row.node !== undefined" :commit="row.node" :reorder-modifier-held="reorderModifierHeld" :data-index-commit-sha="row.node.sha" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.node.sha)" :highlighted="hover.ancestry.value?.has(row.node.sha)" :hover-origin="hover.target.value === row.node.sha" :refs="refsBySha.get(row.node.sha) ?? []" :current="selectedWorktree === null ? selectedSha === row.node.sha : !selectedWorktreeHasRow && row.node.sha === selectedWorktreeHead" :selected="(selectedWorktree === null ? selectedSha === row.node.sha : !selectedWorktreeHasRow && row.node.sha === selectedWorktreeHead) || compareSha === row.node.sha || selectionShas?.has(row.node.sha) === true" :selection-member="selectionShas?.has(row.node.sha) === true" :now="now" :widths="widths" :repository-key="repositoryKey" :context-key="contextKey" :worktree-paths="worktrees.filter(tree => tree.headOid === row.node?.sha).map(tree => tree.path)" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef" :commit-card-open="commitCardSha === row.node.sha" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @select="select(row.node)" @ref-menu-open="activeRefSha = $event; commitHover?.dismiss()" @commit-hover="commitHover?.onHover(row.node, $event)" @commit-card-focus="commitHover?.focus(row.node, $event)" @issue-hover="commitHover?.dismiss()" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="action(row.node, $event)" />
+          <GcCommitGraphRow v-else-if="row.node !== undefined && inDateRange(row.node)" :commit="row.node" :reorder-modifier-held="reorderModifierHeld" :data-index-commit-sha="row.node.sha" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.node.sha)" :highlighted="hover.ancestry.value?.has(row.node.sha)" :hover-origin="hover.target.value === row.node.sha" :refs="refsBySha.get(row.node.sha) ?? []" :current="selectedWorktree === null ? selectedSha === row.node.sha : !selectedWorktreeHasRow && row.node.sha === selectedWorktreeHead" :selected="(selectedWorktree === null ? selectedSha === row.node.sha : !selectedWorktreeHasRow && row.node.sha === selectedWorktreeHead) || compareSha === row.node.sha || selectionShas?.has(row.node.sha) === true" :selection-member="selectionShas?.has(row.node.sha) === true" :now="now" :widths="widths" :repository-key="repositoryKey" :context-key="contextKey" :worktree-paths="worktrees.filter(tree => tree.headOid === row.node?.sha).map(tree => tree.path)" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef" :commit-card-open="commitCardSha === row.node.sha" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px`, backgroundImage: heatColor(row.commitIndex) }" @select="select(row.node)" @ref-menu-open="activeRefSha = $event; commitHover?.dismiss()" @commit-hover="commitHover?.onHover(row.node, $event)" @commit-card-focus="commitHover?.focus(row.node, $event)" @issue-hover="commitHover?.dismiss()" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="action(row.node, $event)" />
+          <div v-else-if="row.node !== undefined" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" role="group" :aria-label="GRAPH_INSIGHTS_COPY.excluded" :style="{ top: `${row.top}px`, height: `${INDEX_ROW_HEIGHT}px` }" />
           <div v-else class="absolute inset-x-0 border-b border-bd px-gc-14 text-gc-12 text-tx3" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px`, height: `${INDEX_ROW_HEIGHT}px` }" aria-busy="true" />
         </template>
       </div>

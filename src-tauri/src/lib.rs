@@ -29,6 +29,7 @@ pub mod pull_request_inbox_commands;
 pub mod recent_repository_commands;
 pub mod remote_connections;
 pub mod remote_consent;
+pub mod repository_insights_commands;
 pub mod repository_provider_link_commands;
 pub mod repository_watch;
 pub mod review_analysis_commands;
@@ -261,6 +262,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             local_pull_request_commands::list_local_pull_requests,
             local_pull_request_commands::read_local_pull_request_diff,
             branch_hygiene_commands::classify_branch_hygiene,
+            repository_insights_commands::get_repository_coupling,
             branch_hygiene_commands::remove_branch_and_worktree,
             branch_hygiene_commands::undo_branch_removal,
             local_review_thread_commands::reply_local_review_thread,
@@ -292,9 +294,13 @@ pub fn specta_builder() -> StableSpectaBuilder {
             ipc::feedback::submit_feedback,
             ipc::get_commit_graph,
             ipc::get_commit_index_status,
+            ipc::get_file_hotspots,
             ipc::get_commit_index_progress,
             ipc::get_commit_range,
             ipc::get_commit_position,
+            ipc::get_graph_date_map,
+            ipc::get_graph_date_selection,
+            ipc::get_graph_heat_range,
             ipc::get_commit_graph_page,
             ipc::issue_job_sequence,
             ipc::get_job_progress,

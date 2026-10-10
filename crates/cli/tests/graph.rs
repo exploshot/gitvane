@@ -29,6 +29,58 @@ const INDEX_FAILURE: &str = "index progress callback failed";
 const MERGE_GRAPH_COMMIT_COUNT: usize = 5;
 const SOLO_GRAPH_COMMIT_COUNT: usize = 3;
 
+#[test]
+fn graph_insights_json_matches_indexed_repository_and_rejects_stale_snapshot() {
+    let fixture = common::repository();
+    let (status_exit, status) = json_in(&fixture.path, ["graph", "index-status"]);
+    assert_eq!(status_exit, 0, "{status}");
+    let snapshot = status["result"]["snapshot"].as_str().expect("snapshot");
+    let (map_exit, map) = json_in(&fixture.path, ["graph", "date-map", snapshot]);
+    assert_eq!(map_exit, 0, "{map}");
+    let bins = map["result"]["bins"].as_array().expect("bins");
+    assert!(!bins.is_empty());
+    assert_eq!(map["result"]["indexedCount"], FIXTURE_COMMIT_COUNT);
+    let timestamp = map["result"]["earliestTimestamp"].as_i64().expect("timestamp");
+    let timestamp_arg = timestamp.to_string();
+    let (selection_exit, selection) = json_in(
+        &fixture.path,
+        ["graph", "date-selection", snapshot, &timestamp_arg, &timestamp_arg],
+    );
+    assert_eq!(selection_exit, 0, "{selection}");
+    assert_eq!(selection["result"]["firstPosition"], 0);
+    assert_eq!(selection["result"]["lastPosition"], 0);
+    let (heat_exit, heat) = json_in(
+        &fixture.path,
+        ["graph", "heat-range", snapshot, "0", "1", "--metric", "files-changed"],
+    );
+    assert_eq!(heat_exit, 0, "{heat}");
+    let points = heat["result"]["points"].as_array().expect("heat points");
+    assert_eq!(points.len(), FIXTURE_COMMIT_COUNT as usize);
+    assert_eq!(points[0]["position"], 0);
+    let (stale_exit, stale) = json_in(&fixture.path, ["graph", "date-map", "stale"]);
+    assert_ne!(stale_exit, 0, "{stale}");
+    let missing = fixture.path.join("missing");
+    let (missing_exit, missing_reply) = json_in(&missing, ["graph", "date-map", snapshot]);
+    assert_eq!(missing_exit, 3, "{missing_reply}");
+    assert_failure(&missing_reply, "repository_path_unavailable", "not_found");
+}
+
+#[test]
+fn graph_insights_commands_preserve_the_snapshot_seed_filter() {
+    let fixture = common::repository();
+    let oid = fixture.head.to_string();
+    let (status_exit, status) =
+        json_in(&fixture.path, ["graph", "index-status", "--solo-ref", &oid]);
+    assert_eq!(status_exit, 0, "{status}");
+    let snapshot = status["result"]["snapshot"].as_str().expect("snapshot");
+    let (map_exit, map) =
+        json_in(&fixture.path, ["graph", "date-map", snapshot, "--solo-ref", &oid]);
+    assert_eq!(map_exit, 0, "{map}");
+    assert_eq!(map["result"]["indexedCount"], FIXTURE_COMMIT_COUNT);
+    let (missing_exit, missing) = json_in(&fixture.path, ["graph", "date-map", snapshot]);
+    assert_ne!(missing_exit, 0, "{missing}");
+}
+
 fn merge_graph_repository() -> (common::Fixture, git2::Oid, git2::Oid, git2::Oid) {
     let fixture = common::repository();
     let root = fixture.repo.find_commit(fixture.head).unwrap();
@@ -247,9 +299,9 @@ fn graph_refuses_an_unreadable_repository_with_a_typed_error() {
     let fixture = common::repository();
     let missing = fixture.path.join("missing");
     let output = common::gv(["graph", "--repo", missing.to_str().unwrap(), "--json"]);
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(3));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_failure(&reply, "validation", "invalid_input");
+    assert_failure(&reply, "repository_path_unavailable", "not_found");
 }
 
 #[test]
@@ -321,9 +373,9 @@ fn graph_initial_refuses_bad_filter_pin_and_missing_repository() {
 
     let missing = fixture.path.join("missing");
     let output = common::gv(["--repo", missing.to_str().unwrap(), "--json", "graph", "initial"]);
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(3));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_failure(&reply, "validation", "invalid_input");
+    assert_failure(&reply, "repository_path_unavailable", "not_found");
 }
 
 #[test]

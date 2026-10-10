@@ -20,6 +20,11 @@ FLOW_COMMANDS = (
 CREATE_STACK_COMMAND = "createStack"
 UPDATE_STACK_COMMAND = "updateStack"
 NEW_COMMANDS = (
+    "getRepositoryCoupling",
+    "getFileHotspots",
+    "getGraphDateMap",
+    "getGraphDateSelection",
+    "getGraphHeatRange",
     "inspectContextTarget",
     "getFileHistory",
     "getFileBlame",

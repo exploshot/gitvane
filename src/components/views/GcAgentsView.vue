@@ -30,6 +30,7 @@ import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefres
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useAgentRunsStore } from '@/stores/agentRuns'
+import { useAgentBusStore } from '@/stores/agentBus'
 import { TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
@@ -41,6 +42,7 @@ import type { AgentRunAction } from '@/stores/agentRuns'
 
 const repository = useRepositoryStore()
 const agentRuns = useAgentRunsStore()
+const agentBus = useAgentBusStore()
 const backgroundTasks = useBackgroundTasksStore()
 const localPullRequests = useLocalPullRequestsStore()
 const navigation = useRepositoryNavigation()
@@ -215,6 +217,11 @@ function selectRun(runId: AgentRunId | null): void {
   history.value = { phase: 'loading', detail: null }
   worktreeOpenError.value = null
   if (runId !== null) void nextTick(() => { if (selectedRunId.value === runId && viewElement.value !== null) viewElement.value.scrollTop = 0 })
+}
+
+function selectFlowRun(runId: AgentRunId): void {
+  selectRun(runId)
+  showFlowRun.value = true
 }
 
 function loadMoreHistory(): void {
@@ -452,7 +459,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
           type="button"
           :data-ui="`agent-workspace.tab.${tab}`"
           :aria-current="surface === tab ? 'page' : undefined"
-          @click="surface = tab; showFlowRun = false"
+          @click="surface = tab; showFlowRun = tab === 'flows'"
         >
           {{ AGENT_WORKSPACE_COPY.surfaces[tab] }}
         </button>
@@ -1134,9 +1141,13 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             <GcEmptyState v-else icon="spinner" :line="AGENT_WORKSPACE_COPY.loading" />
           </GcCard>
         </div>
-        <GcFlowsView v-if="surface === 'flows'" :run-id="selectedRunId" :run-detail="detail"
-          :run-history-phase="selectedRunUnavailable ? 'unavailable' : history.phase" :show-run="showFlowRun"
-          :bus-principal-id="busPrincipalId" />
+        <GcFlowsView v-if="surface === 'flows'" :runs="runList" :runs-phase="agentRuns.phase"
+          :run-id="selectedRunId" :run-detail="detail"
+          :run-history-phase="selectedRunUnavailable ? 'unavailable' : history.phase"
+          :run-selection-unavailable="selectedRunUnavailable" :show-run="showFlowRun"
+          :bus-principal-id="busPrincipalId" :workspace-receipts="agentBus.rows"
+          :workspace-receipts-phase="agentBus.phase"
+          @select-run="selectFlowRun" @open-workbench="openSelectedInWorkbench" />
       </div>
       <p
         v-if="authorMessage"

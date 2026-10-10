@@ -17,8 +17,9 @@ import {
   FLOW_MAX_YAML_BYTES, FLOW_PROVIDERS, FLOW_TABS, FLOW_VALIDATION_COPY, FLOW_WORKSPACE,
 } from '@/constants/flows'
 import { AGENT_BUS_COPY, AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus'
+import { AGENT_RUN_COPY, AGENT_RUN_SHORT_ID_LENGTH, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import type {
-  AgentRunDetail, AgentRunId, BusConversationReceipt, BusPrincipalId, FlowDefinition, FlowNodeType, FlowRecord, FlowSimulation, FlowSummary,
+  AgentRun, AgentRunDetail, AgentRunId, BusConversationEntry, BusConversationReceipt, BusPrincipalId, FlowDefinition, FlowNodeType, FlowRecord, FlowSimulation, FlowSummary,
 } from '@/types/generated/bindings'
 import type { NodeCanvasGraph, NodeCanvasNode } from '@/types/nodeCanvas'
 
@@ -28,12 +29,27 @@ type FlowEdge = FlowDefinition['edges'][number]
 type Phase = 'loading' | 'ready' | 'unavailable'
 
 const props = defineProps<{
+  runs?: AgentRun[]
+  runsPhase?: 'idle' | 'loading' | 'ready' | 'repositoryUnavailable' | 'error'
   runId?: AgentRunId | null
   runDetail?: AgentRunDetail | null
   runHistoryPhase?: 'loading' | 'ready' | 'unavailable' | 'error'
+  runSelectionUnavailable?: boolean
   showRun?: boolean
   busPrincipalId?: BusPrincipalId | null
+  workspaceReceipts?: BusConversationEntry[]
+  workspaceReceiptsPhase?: 'idle' | 'loading' | 'ready' | 'unavailable' | 'error'
 }>()
+const emit = defineEmits<{
+  selectRun: [runId: AgentRunId]
+  openWorkbench: []
+}>()
+const workspaceReceipts = computed(() => props.workspaceReceipts?.filter(row => row.delivery !== null || row.receipts.length > 0) ?? [])
+
+function runTitle(run: AgentRun): string {
+  return run.displayName ?? AGENT_WORKBENCH_COPY.runTitle(
+    AGENT_WORKBENCH_COPY.runKinds[run.kind], run.runId.slice(0, AGENT_RUN_SHORT_ID_LENGTH))
+}
 
 const phase = ref<Phase>('loading')
 const summaries = ref<FlowSummary[]>([])
@@ -634,10 +650,28 @@ onMounted(() => { void refresh() })
 
 <template>
   <GcIsland class="flows-view" data-ui="agent-workspace.flows">
+    <aside class="agents-flow-list" data-ui="flow.run-ledger">
+      <h4>{{ AGENT_WORKBENCH_COPY.runLedger }}</h4>
+      <button v-for="run in runs" :key="run.runId" type="button"
+        :class="{ selected: showRun && runId === run.runId }"
+        :aria-pressed="showRun && runId === run.runId"
+        @click="emit('selectRun', run.runId)">
+        {{ runTitle(run) }}<small>{{ run.runId }}</small>
+      </button>
+      <p v-if="runs?.length === 0">
+        {{ runsPhase === 'ready' ? AGENT_WORKBENCH_COPY.noRuns : AGENT_RUN_COPY.unavailable }}
+      </p>
+    </aside>
     <section v-if="showRun && runId && (record === null || tab === 'runs')" class="flows-page flows-run" data-ui="flow.selected-run">
       <h3>{{ FLOW_COPY.selectedRun }} · {{ runId }}</h3>
       <p>{{ FLOW_COPY.runUnlinked }}</p>
-      <GcEmptyState v-if="runUnavailable" icon="warning" :line="FLOW_COPY.runUnavailable" />
+      <GcButton v-if="runs?.some(run => run.runId === runId)" size="row"
+        data-ui="agent-workspace.flows.open-workbench" @click="emit('openWorkbench')">
+        {{ AGENT_WORKBENCH_COPY.openWorkbench }}
+      </GcButton>
+      <GcEmptyState v-if="runUnavailable" icon="warning"
+        :line="runSelectionUnavailable ? AGENT_WORKSPACE_COPY.selectedRunUnavailable : runHistoryPhase === 'error' ? AGENT_WORKSPACE_COPY.failed : AGENT_WORKSPACE_COPY.unavailable" />
+      <GcEmptyState v-else-if="runHistoryPhase === 'loading'" icon="spinner" :line="AGENT_WORKSPACE_COPY.loading" />
       <template v-else-if="recordedRun">
         <p>{{ FLOW_COPY.runState }} · {{ recordedRun.run.state }}</p>
         <h4>{{ FLOW_COPY.executionPath }}</h4>
@@ -667,6 +701,22 @@ onMounted(() => { void refresh() })
           {{ FLOW_COPY.partialRun }}
         </p>
       </template>
+      <section class="agents-receipts">
+        <h4>{{ AGENT_WORKSPACE_COPY.workspaceReceipts }}</h4>
+        <p>{{ AGENT_WORKSPACE_COPY.workspaceReceiptsScope }}</p>
+        <p v-if="workspaceReceiptsPhase === 'loading'">{{ AGENT_WORKSPACE_COPY.receiptsLoading }}</p>
+        <p v-else-if="workspaceReceiptsPhase !== 'ready'">{{ AGENT_WORKSPACE_COPY.receiptsUnavailable }}</p>
+        <p v-else-if="workspaceReceipts.length === 0">{{ AGENT_WORKSPACE_COPY.noReceipts }}</p>
+        <ul v-else data-ui="agent-workspace.flows.receipts">
+          <li v-for="entry in workspaceReceipts" :key="entry.message.id">
+            {{ entry.message.threadId }} · {{ entry.message.kind }}
+            <span v-if="entry.delivery"> · {{ entry.delivery.recipient }} · {{ AGENT_BUS_COPY.deliveryState[entry.delivery.state] }}</span>
+            <span v-for="receipt in entry.receipts" :key="receipt.id">
+              · {{ receipt.recipient }} · {{ AGENT_BUS_COPY.deliveryState[receipt.state] }}
+            </span>
+          </li>
+        </ul>
+      </section>
     </section>
     <template v-if="phase === 'unavailable'">
       <GcEmptyState icon="warning" :line="FLOW_COPY.unavailable" :detail="FLOW_COPY.unavailableDetail" />
@@ -818,6 +868,14 @@ onMounted(() => { void refresh() })
 
 <style scoped>
 .flows-view { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+.agents-flow-list { flex: none; max-height: var(--gc-size-120); overflow: auto; padding: var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
+.flows-run { flex: 0 1 auto; min-height: 0; max-height: var(--gc-size-180); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
+.agents-flow-list h4, .agents-receipts h4 { font-size: var(--gc-size-13); font-weight: 650; margin-bottom: var(--gc-size-12); }
+.agents-flow-list button { display: inline-grid; gap: var(--gc-size-4); min-width: var(--gc-size-180); max-width: var(--gc-size-260); text-align: left; padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); margin-right: var(--gc-size-6); }
+.agents-flow-list button.selected { border-color: var(--gc-ac); background: var(--gc-acbg); }
+.agents-flow-list small { color: var(--gc-tx3); }
+.agents-receipts { border-top: var(--gc-size-1) solid var(--gc-bd); padding-top: var(--gc-size-16); }
+.agents-receipts p, .agents-receipts li { margin: var(--gc-size-6) 0; color: var(--gc-tx2); }
 .flows-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .flows-head h2 { font-size: var(--gc-size-18); font-weight: 650; }
 .flows-head p, .flows-breadcrumb small { color: var(--gc-tx3); font-size: var(--gc-size-12); }

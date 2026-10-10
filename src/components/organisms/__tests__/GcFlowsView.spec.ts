@@ -4,6 +4,7 @@ import GcFlowsView from '@/components/organisms/GcFlowsView.vue'
 import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
 import type { AgentRunDetail, FlowDefinition, FlowRecord, FlowSimulation } from '@/types/generated/bindings'
 import { agentRun } from '@/tests/support/agentRunFixtures'
+import { AGENT_RUN_SHORT_ID_LENGTH, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 
 const mocks = vi.hoisted(() => ({
   listFlows: vi.fn(), getFlow: vi.fn(), createFlow: vi.fn(), duplicateFlow: vi.fn(),
@@ -82,6 +83,60 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('GcFlowsView', () => {
+  it('keeps the run ledger beside flow definitions and emits run navigation', async () => {
+    const first = agentRun({ runId: '00000000000000000000000000000001', createdAtMs: 200 })
+    const second = agentRun({ runId: '00000000000000000000000000000002', createdAtMs: 100, kind: 'author' })
+    const wrapper = mount(GcFlowsView, { props: {
+      runs: [first, second], runsPhase: 'ready', runId: first.runId,
+      runHistoryPhase: 'loading', showRun: true,
+    } })
+    await flushPromises()
+    const rows = wrapper.findAll('[data-ui="flow.run-ledger"] button')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]?.text()).toContain(first.runId)
+    expect(rows[1]?.text()).toContain(second.runId)
+    expect(rows[0]?.text()).toContain(AGENT_WORKBENCH_COPY.runTitle(
+      AGENT_WORKBENCH_COPY.runKinds.localTask, first.runId.slice(0, AGENT_RUN_SHORT_ID_LENGTH)))
+    expect(rows[1]?.text()).toContain(AGENT_WORKBENCH_COPY.runTitle(
+      AGENT_WORKBENCH_COPY.runKinds.author, second.runId.slice(0, AGENT_RUN_SHORT_ID_LENGTH)))
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain('Loading run history')
+    expect(wrapper.get('[data-flow="example"]').exists()).toBe(true)
+    await rows[1]?.trigger('click')
+    expect(wrapper.emitted('selectRun')).toEqual([[second.runId]])
+    await wrapper.setProps({ runId: second.runId, runHistoryPhase: 'unavailable' })
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain('Run history unavailable')
+    await wrapper.get('[data-ui="agent-workspace.flows.open-workbench"]').trigger('click')
+    expect(wrapper.emitted('openWorkbench')).toHaveLength(1)
+  })
+
+  it('distinguishes an empty run ledger from an unavailable listing', async () => {
+    const wrapper = mount(GcFlowsView, { props: { runs: [], runsPhase: 'ready' } })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="flow.run-ledger"]').text()).toContain('No runs reported')
+    await wrapper.setProps({ runsPhase: 'repositoryUnavailable' })
+    expect(wrapper.get('[data-ui="flow.run-ledger"]').text()).toContain('Repository unavailable')
+  })
+
+  it('keeps repository receipt scope and typed delivery states in the run browser', async () => {
+    const run = agentRun()
+    const wrapper = mount(GcFlowsView, { props: {
+      runs: [run], runsPhase: 'ready', runId: run.runId,
+      runHistoryPhase: 'ready', showRun: true,
+      workspaceReceiptsPhase: 'ready',
+      workspaceReceipts: [{
+        message: { sender: 'gui', id: 'message', seq: 1, threadId: 'thread', kind: 'note',
+          body: 'hello', sentAtMs: 1, provenance: 'human' },
+        delivery: null,
+        receipts: [{ id: 'receipt', recipient: 'agent-principal', state: 'acked',
+          ackedAtMs: 2, refusalReason: null }],
+      }],
+    } })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-workspace.flows.receipts"]').text()).toContain('thread · note')
+    expect(wrapper.get('[data-ui="agent-workspace.flows.receipts"]').text()).toContain('agent-principal · Delivered')
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain(AGENT_WORKSPACE_COPY.workspaceReceiptsScope)
+  })
+
   it('shows the selected recorded run path and artifacts separately from flow definitions', async () => {
     const run = agentRun()
     const detail: AgentRunDetail = {
@@ -103,6 +158,9 @@ describe('GcFlowsView', () => {
     expect(wrapper.get('[data-ui="flow.run-artifacts"]').text()).toContain('12 bytes')
     await wrapper.get('[data-flow="example"] button').trigger('click')
     await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.designer"]').trigger('click')
+    expect(wrapper.find('[data-ui="flow.run-steps"]').exists()).toBe(false)
+    expect(wrapper.getComponent(GcNodeCanvas).exists()).toBe(true)
     await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
     expect(wrapper.get('[data-ui="flow.run-steps"]').text()).toContain('execution · succeeded')
   })
@@ -139,7 +197,7 @@ describe('GcFlowsView', () => {
     await flushPromises()
     expect(wrapper.find('[data-ui="flow.run-receipts"]').exists()).toBe(false)
     await wrapper.setProps({ runHistoryPhase: 'unavailable' })
-    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain('The selected run history is unavailable.')
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain(AGENT_WORKSPACE_COPY.unavailable)
     expect(wrapper.find('[data-ui="flow.run-receipts"]').exists()).toBe(false)
   })
   it('edits the designer and saves an immutable version after the draft', async () => {

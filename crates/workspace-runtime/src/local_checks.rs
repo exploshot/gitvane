@@ -1051,10 +1051,7 @@ fn finish_local_check(
     cleanup: Result<(), Error>,
 ) -> Result<LocalCheckResult, Error> {
     match cleanup {
-        Err(error)
-            if shared_errors::is_repository_unavailable_code(error.code())
-                || matches!(&error, Error::RepositoryNotInSession { .. } | Error::Repo { .. }) =>
-        {
+        Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
             Ok(unavailable(name, CHECK_WORKTREE_UNAVAILABLE))
         }
         other => finish_check(result, other),

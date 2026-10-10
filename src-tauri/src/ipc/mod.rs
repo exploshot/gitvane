@@ -2136,14 +2136,7 @@ pub async fn recover_stack_operations(
         let admission =
             match dispatch::repository_scope().admit(std::path::Path::new(&grant.canonical_path)) {
                 Ok(admission) => admission,
-                Err(error)
-                    if shared_errors::is_repository_unavailable_code(error.code())
-                        || matches!(
-                            &error,
-                            shared_errors::Error::RepositoryNotInSession { .. }
-                                | shared_errors::Error::Repo { .. }
-                        ) =>
-                {
+                Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
                     seed.repositories_unavailable += 1;
                     let reason = git_engine::repository_unavailable_reason(std::path::Path::new(
                         &grant.canonical_path,

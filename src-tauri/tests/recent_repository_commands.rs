@@ -26,11 +26,25 @@ fn recent_repository_availability_survives_missing_and_unopenable_paths() {
         availability: None,
     });
 
-    ngg::recent_repository_commands::classify_recent_repository_availability(&mut entries);
+    ngg::recent_repository_commands::classify_recent_repository_availability(&mut entries)
+        .expect("classify recent repositories");
 
     assert_eq!(entries.len(), 4);
     assert_eq!(entries[0].availability, Some(RecentRepositoryAvailability::Available));
     assert_eq!(entries[1].availability, Some(RecentRepositoryAvailability::Missing));
     assert_eq!(entries[2].availability, Some(RecentRepositoryAvailability::InvalidRepository));
     assert_eq!(entries[3].availability, None);
+}
+
+#[test]
+fn malformed_recent_repository_endpoint_remains_an_error() {
+    let mut entries = [RecentRepositoryEntry {
+        path: "unsupported://repository".to_owned(),
+        opened_at: 0,
+        availability: None,
+    }];
+    let error =
+        ngg::recent_repository_commands::classify_recent_repository_availability(&mut entries)
+            .expect_err("unsupported endpoint must fail");
+    assert_eq!(error.code, ngg::error::IpcErrorCode::RepositoryUriInvalid);
 }

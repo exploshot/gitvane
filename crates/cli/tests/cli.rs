@@ -412,7 +412,7 @@ fn coupling_missing_explicit_repository_is_typed_unavailable() {
 }
 
 #[test]
-fn explicit_repository_permission_error_is_not_unavailable() {
+fn explicit_repository_permission_error_is_unavailable() {
     let selected = Path::new("denied-repository");
     let error = gitvane_cli::target::canonicalized_repository_path(
         selected,
@@ -421,11 +421,26 @@ fn explicit_repository_permission_error_is_not_unavailable() {
     .expect_err("repository selection must fail");
     assert!(matches!(
         error,
+        gitvane_cli::Failure::Local(shared_errors::Error::RepositoryPathUnavailable { path })
+            if path.as_path() == selected
+    ));
+}
+
+#[test]
+fn explicit_repository_host_io_error_remains_an_error() {
+    let selected = Path::new("unreadable-repository");
+    let error = gitvane_cli::target::canonicalized_repository_path(
+        selected,
+        Err(std::io::Error::from(IoErrorKind::Other)),
+    )
+    .expect_err("host I/O failure must fail");
+    assert!(matches!(
+        error,
         gitvane_cli::Failure::Local(shared_errors::Error::Repo {
             operation: "cli_repository_selection",
             path: Some(path),
-            detail,
-        }) if path.as_path() == selected && !detail.is_empty()
+            ..
+        }) if path.as_path() == selected
     ));
 }
 

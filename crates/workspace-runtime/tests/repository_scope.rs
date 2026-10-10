@@ -32,9 +32,13 @@ fn enroll(scope: &RepositoryScope, path: &Path) -> String {
 }
 
 #[test]
-fn registered_repository_metadata_errors_mark_missing_and_nondirectory_paths_unavailable() {
+fn registered_repository_metadata_errors_mark_unopenable_paths_unavailable() {
     let selected = Path::new("registered-repository");
-    let unavailable_kinds = [std::io::ErrorKind::NotFound, std::io::ErrorKind::NotADirectory];
+    let unavailable_kinds = [
+        std::io::ErrorKind::NotFound,
+        std::io::ErrorKind::NotADirectory,
+        std::io::ErrorKind::PermissionDenied,
+    ];
     for kind in unavailable_kinds {
         let unavailable = classify_registered_repository_metadata_error(
             selected,
@@ -49,7 +53,7 @@ fn registered_repository_metadata_errors_mark_missing_and_nondirectory_paths_una
 
     let error = classify_registered_repository_metadata_error(
         selected,
-        std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        std::io::Error::from(std::io::ErrorKind::Other),
         true,
     );
     assert!(matches!(

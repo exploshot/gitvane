@@ -12,6 +12,7 @@ use crate::git_directory_case::{
 const REF_NAME_PREFIX: &str = "refs/";
 pub const STACK_RESTACK_WORKTREE_DIR_NAME: &str = "ngg-stack-restack";
 pub(crate) const CANONICAL_OID_HEX_LEN: usize = 40;
+const CANONICALIZE_REPOSITORY_PATH_OPERATION: &str = "canonicalize_repository_path";
 
 pub(crate) fn is_canonical_oid_hex(value: &str) -> bool {
     value.len() == CANONICAL_OID_HEX_LEN
@@ -367,11 +368,18 @@ pub(crate) fn canonical_input_path(path: &str) -> Result<PathBuf, Error> {
         });
     }
     Path::new(path).canonicalize().map_err(|err| {
-        if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) {
+        if matches!(
+            err.kind(),
+            std::io::ErrorKind::NotFound
+                | std::io::ErrorKind::NotADirectory
+                | std::io::ErrorKind::PermissionDenied
+        ) {
             Error::RepositoryPathUnavailable { path: PathBuf::from(path) }
         } else {
-            Error::Validation {
-                reason: format!("repository path '{path}' cannot be canonicalized: {err}"),
+            Error::Repo {
+                operation: CANONICALIZE_REPOSITORY_PATH_OPERATION,
+                path: Some(PathBuf::from(path)),
+                detail: err.to_string(),
             }
         }
     })

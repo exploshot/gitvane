@@ -204,13 +204,7 @@ pub async fn run_admitted_local_checks(
                 let _runtime = runtime.enter();
                 let admission = match repository_scope().admit(&path) {
                     Ok(admission) => admission,
-                    Err(error)
-                        if shared_errors::is_repository_unavailable_code(error.code())
-                            || matches!(
-                                &error,
-                                Error::RepositoryNotInSession { .. } | Error::Repo { .. }
-                            ) =>
-                    {
+                    Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
                         return Err(Error::RepositoryPathUnavailable { path });
                     }
                     Err(error) => return Err(error),
@@ -235,11 +229,6 @@ pub async fn run_admitted_local_checks(
                                 Err(error)
                                     if shared_errors::is_repository_unavailable_code(
                                         error.code(),
-                                    ) || matches!(
-                                        &error,
-                                        Error::RepositoryNotInSession { .. }
-                                            | Error::Repo { .. }
-                                            | Error::Validation { .. }
                                     ) =>
                                 {
                                     Err(Error::RepositoryPathUnavailable { path: path.clone() })
@@ -252,15 +241,7 @@ pub async fn run_admitted_local_checks(
                 });
                 match repository_scope().validate_repository_admission(&admission) {
                     Ok(()) => result,
-                    Err(error)
-                        if shared_errors::is_repository_unavailable_code(error.code())
-                            || matches!(
-                                &error,
-                                Error::RepositoryNotInSession { .. }
-                                    | Error::Repo { .. }
-                                    | Error::Validation { .. }
-                            ) =>
-                    {
+                    Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
                         Err(Error::RepositoryPathUnavailable { path })
                     }
                     Err(error) => Err(error),

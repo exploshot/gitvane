@@ -3354,11 +3354,7 @@ impl RunServices {
                     match self.owner_live(&record) {
                         Ok(live) => live,
                         Err(error)
-                            if shared_errors::is_repository_unavailable_code(error.code())
-                                || matches!(
-                                    &error,
-                                    Error::RepositoryNotInSession { .. } | Error::Repo { .. }
-                                ) =>
+                            if shared_errors::is_repository_unavailable_code(error.code()) =>
                         {
                             false
                         }

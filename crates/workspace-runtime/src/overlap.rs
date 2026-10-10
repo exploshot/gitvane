@@ -288,7 +288,7 @@ impl OverlapIndex {
         let mut branch_heads = BTreeMap::new();
         for owner in worktrees {
             checkpoint()?;
-            let reason = if let Some(reason) = worktree_unavailable_reason(&owner.path) {
+            let reason = if let Some(reason) = worktree_unavailable_reason(&owner.path)? {
                 Some(reason)
             } else if owner.unavailable_reason.is_some() {
                 Some(OverlapUnavailableReason::CannotOpen)
@@ -309,7 +309,7 @@ impl OverlapIndex {
                 Ok(head) => {
                     branch_heads.insert(owner.path.clone(), head);
                 }
-                Err(error) => match worktree_unavailable_reason(&owner.path) {
+                Err(error) => match worktree_unavailable_reason(&owner.path)? {
                     Some(reason) => {
                         unavailable.push(OverlapUnavailable { owner: owner.path.clone(), reason });
                     }
@@ -469,7 +469,7 @@ fn load_changed_ranges(
     if unavailable.iter().any(|entry| entry.owner == owner.path) {
         return Ok(None);
     }
-    if let Some(reason) = worktree_unavailable_reason(&owner.path) {
+    if let Some(reason) = worktree_unavailable_reason(&owner.path)? {
         unavailable.push(OverlapUnavailable { owner: owner.path.clone(), reason });
         return Ok(None);
     }
@@ -488,7 +488,7 @@ fn load_changed_ranges(
             cached_diffs.insert(key, None);
             Ok(None)
         }
-        Err(error) => match worktree_unavailable_reason(&owner.path) {
+        Err(error) => match worktree_unavailable_reason(&owner.path)? {
             Some(reason) => {
                 unavailable.push(OverlapUnavailable { owner: owner.path.clone(), reason });
                 cached_diffs.insert(key, None);
@@ -508,13 +508,19 @@ fn mark_cache_truncated(owner: &str, truncated: &mut BTreeMap<String, OverlapTru
     entry.files = true;
 }
 
-fn worktree_unavailable_reason(path: &str) -> Option<OverlapUnavailableReason> {
-    git_engine::repository_metadata(path).err().map(|_| {
-        match git_engine::repository_unavailable_reason(std::path::Path::new(path)) {
-            shared_types::RepositoryUnavailableReason::Missing => OverlapUnavailableReason::Missing,
-            _ => OverlapUnavailableReason::CannotOpen,
+fn worktree_unavailable_reason(path: &str) -> Result<Option<OverlapUnavailableReason>, Error> {
+    match git_engine::repository_metadata(path) {
+        Ok(_) => Ok(None),
+        Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
+            Ok(Some(match git_engine::repository_unavailable_reason(std::path::Path::new(path)) {
+                shared_types::RepositoryUnavailableReason::Missing => {
+                    OverlapUnavailableReason::Missing
+                }
+                _ => OverlapUnavailableReason::CannotOpen,
+            }))
         }
-    })
+        Err(error) => Err(error),
+    }
 }
 
 fn record_truncation(

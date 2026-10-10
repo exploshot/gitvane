@@ -14,15 +14,15 @@ use crate::remote_connections::service::RemoteConnectionService;
 
 const INVALID_SELECTION: &str = "coupling selection exceeds its path limits";
 
-pub fn repository_metadata_is_not_found(error: &std::io::Error) -> bool {
-    error.kind() == std::io::ErrorKind::NotFound
-}
-
 pub fn unavailable_for_scope_refusal(
     refusal: IpcError,
-    metadata: std::io::Result<()>,
+    metadata: shared_errors::Result<()>,
 ) -> Result<CouplingReport, IpcError> {
-    if metadata.is_err_and(|error| repository_metadata_is_not_found(&error)) {
+    if metadata
+        .as_ref()
+        .err()
+        .is_some_and(|error| shared_errors::is_repository_unavailable_code(error.code()))
+    {
         Ok(coupling_unavailable())
     } else {
         Err(refusal)
@@ -42,7 +42,10 @@ pub fn validate_coupling_read(
             if let Some(source) = error.source.as_deref()
                 && let Error::RepositoryNotInSession { path: Some(path) } = source
             {
-                let metadata = path.metadata().map(|_| ());
+                let metadata = path
+                    .to_str()
+                    .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })
+                    .and_then(|text| git_engine::repository_metadata(text).map(|_| ()));
                 return unavailable_for_scope_refusal(error, metadata);
             }
             return Err(error);

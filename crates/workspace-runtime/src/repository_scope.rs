@@ -22,7 +22,6 @@ const REPOSITORY_SCOPE_METADATA_OPERATION: &str = "repository_scope_metadata";
 
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 
-const REPOSITORY_IDENTITY_OPERATION: &str = "repository_identity";
 const GIT_DIRECTORY: &str = ".git";
 
 pub fn repository_identity_from_directory(
@@ -52,7 +51,12 @@ pub fn classify_registered_repository_metadata_error(
     if !registered {
         return refuse_repository(path);
     }
-    if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) {
+    if matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound
+            | std::io::ErrorKind::NotADirectory
+            | std::io::ErrorKind::PermissionDenied
+    ) {
         return shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() };
     }
     shared_errors::Error::Repo {
@@ -244,8 +248,7 @@ impl RepositoryScope {
             Some(common) => {
                 let source =
                     entry.canonical.to_str().ok_or_else(|| refuse_repository(&entry.canonical))?;
-                let (resolved, file) = git_engine::repository_metadata_with_common_pin(source)
-                    .map_err(|_| refuse_repository(&entry.canonical))?;
+                let (resolved, file) = git_engine::repository_metadata_with_common_pin(source)?;
                 let file = pin_resolved_common_directory(common, &resolved, file)
                     .map_err(|_| refuse_repository(&entry.canonical))?;
                 (Some(resolved), Some(std::sync::Arc::new(file)))
@@ -258,8 +261,7 @@ impl RepositoryScope {
             .map(|common| {
                 let source =
                     entry.canonical.to_str().ok_or_else(|| refuse_repository(&entry.canonical))?;
-                let resolved = git_engine::repository_metadata(source)
-                    .map_err(|_| refuse_repository(&entry.canonical))?;
+                let resolved = git_engine::repository_metadata(source)?;
                 if resolved.common() != common {
                     return Err(refuse_repository(&entry.canonical));
                 }
@@ -410,11 +412,19 @@ impl RepositoryScope {
         for (entry, granted_metadata) in entries {
             let Some(metadata) = granted_metadata else { continue };
             if metadata.common() != common_directory {
-                if entry
-                    .canonical
-                    .to_str()
-                    .is_none_or(|text| git_engine::repository_metadata(text).is_err())
-                {
+                let unavailable = match entry.canonical.to_str() {
+                    Some(text) => match git_engine::repository_metadata(text) {
+                        Ok(_) => false,
+                        Err(error)
+                            if shared_errors::is_repository_unavailable_code(error.code()) =>
+                        {
+                            true
+                        }
+                        Err(error) => return Err(error),
+                    },
+                    None => true,
+                };
+                if unavailable {
                     unreadable_grant.get_or_insert_with(|| {
                         shared_errors::Error::RepositoryPathUnavailable {
                             path: common_directory.to_path_buf(),
@@ -425,10 +435,7 @@ impl RepositoryScope {
             }
             let admission = match self.admit(&entry.canonical) {
                 Ok(admission) => admission,
-                Err(
-                    shared_errors::Error::RepositoryNotInSession { .. }
-                    | shared_errors::Error::Repo { .. },
-                ) => {
+                Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
                     unreadable_grant.get_or_insert_with(|| {
                         shared_errors::Error::RepositoryPathUnavailable {
                             path: entry.canonical.clone(),
@@ -436,6 +443,7 @@ impl RepositoryScope {
                     });
                     continue;
                 }
+                Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,
                 Err(error) => {
                     unreadable_grant.get_or_insert(error);
                     continue;
@@ -523,10 +531,7 @@ impl RepositoryScope {
                     GrantSource::RestoredGrant,
                 ) {
                     Ok(()) => Ok(RestoredGrant::Granted),
-                    Err(error)
-                        if shared_errors::is_repository_unavailable_code(error.code())
-                            || matches!(&error, shared_errors::Error::Repo { .. }) =>
-                    {
+                    Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
                         Ok(RestoredGrant::Unavailable(git_engine::repository_unavailable_reason(
                             canonical,
                         )))
@@ -733,9 +738,7 @@ impl RepositoryScope {
                 git_engine::repository_metadata(source)
             }) {
                 Ok(_) => {}
-                Err(
-                    shared_errors::Error::Repo { .. } | shared_errors::Error::Validation { .. },
-                ) => {
+                Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
                     continue;
                 }
                 Err(error) => return Err(error),
@@ -816,8 +819,7 @@ impl RepositoryScope {
             }
         }
         if let Some(error) = lookup_error {
-            let metadata =
-                git_engine::repository_metadata(target).map_err(|_| refuse_repository(path))?;
+            let metadata = git_engine::repository_metadata(target)?;
             if metadata.gitdir() != metadata.common() {
                 return Err(error);
             }
@@ -842,9 +844,7 @@ fn registered_worktree(common: &Path, canonical: &Path) -> shared_errors::Result
 
 fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
     let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
-    let metadata = git_engine::repository_metadata(target).map_err(|_| {
-        shared_errors::Error::RepositoryPathUnavailable { path: canonical.to_path_buf() }
-    })?;
+    let metadata = git_engine::repository_metadata(target)?;
     if metadata.common() != common {
         return Err(refuse_repository(canonical));
     }
@@ -1010,11 +1010,9 @@ impl RepositoryScope {
             }
             Err(error) => return Err(error),
         };
-        let canonical = path.canonicalize().map_err(|error| shared_errors::Error::Repo {
-            operation: REPOSITORY_IDENTITY_OPERATION,
-            path: Some(path.to_path_buf()),
-            detail: error.to_string(),
-        })?;
+        let canonical = path
+            .canonicalize()
+            .map_err(|error| classify_registered_repository_metadata_error(path, error, true))?;
         let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
@@ -1094,15 +1092,12 @@ impl RepositoryScope {
         let text = admission.canonical.to_str().ok_or_else(|| {
             shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
         })?;
-        let current =
-            admission.local.canonicalize().map_err(|error| shared_errors::Error::Repo {
-                operation: REPOSITORY_IDENTITY_OPERATION,
-                path: Some(admission.local.clone()),
-                detail: error.to_string(),
-            })?;
+        let current = admission.local.canonicalize().map_err(|error| {
+            classify_registered_repository_metadata_error(&admission.local, error, true)
+        })?;
         let metadata = git_engine::repository_metadata(text)?;
         let directory_identity = RepositoryIdentity::from_directory(&admission.canonical)
-            .map_err(|_| refuse_repository(&admission.local))?;
+            .map_err(map_repository_identity_error)?;
         if current != admission.canonical
             || metadata != admission.metadata
             || directory_identity != admission.directory_identity

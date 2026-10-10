@@ -1,8 +1,12 @@
 use std::collections::BTreeMap;
 
-use git_engine::ChangelogCommit;
-use shared_errors::Error;
 pub use shared_types::{ChangelogEntry, ChangelogGroup, ChangelogReport};
+
+pub struct ChangelogCommit {
+    pub oid: String,
+    pub message: String,
+    pub is_merge: bool,
+}
 
 const OTHER_TYPE: &str = "other";
 const MERGE_TYPE: &str = "merge";
@@ -21,15 +25,6 @@ const MARKDOWN_TICKETS_CLOSE: &str = "]";
 const MARKDOWN_LINE_END: &str = "\n";
 const MARKDOWN_PARAGRAPH_END: &str = "\n\n";
 const MARKDOWN_ESCAPE: char = '\\';
-
-pub fn build_changelog(
-    repo_path: &str,
-    from_ref: &str,
-    to_ref: &str,
-) -> Result<ChangelogReport, Error> {
-    let commits = git_engine::read_changelog_commits(repo_path, from_ref, to_ref)?;
-    Ok(group_commits(from_ref, to_ref, commits))
-}
 
 pub fn group_commits(
     from_ref: &str,

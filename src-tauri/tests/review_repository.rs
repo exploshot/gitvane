@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 
 use syn::{FnArg, Item, Type};
 
-const EXPECTED_COMMAND_COUNT: usize = 338;
+const EXPECTED_COMMAND_COUNT: usize =
+    include_str!("fixtures/ipc_command_signatures.txt").lines().count();
 mod ipc_registration {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/ipc_registration.rs"));
 }

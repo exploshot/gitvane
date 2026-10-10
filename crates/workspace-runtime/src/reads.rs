@@ -1061,7 +1061,15 @@ fn dispatch_read(
             git_engine::create_patch_from_commit(path, &commit_oid).map(ReadResult::CommitPatch)
         }
         ReadOperation::Changelog { from_ref, to_ref } => {
-            crate::changelog::build_changelog(path, &from_ref, &to_ref).map(ReadResult::Changelog)
+            let commits = git_engine::read_changelog_commits(path, &from_ref, &to_ref)?
+                .into_iter()
+                .map(|commit| crate::changelog::ChangelogCommit {
+                    oid: commit.oid,
+                    message: commit.message,
+                    is_merge: commit.is_merge,
+                })
+                .collect();
+            Ok(ReadResult::Changelog(crate::changelog::group_commits(&from_ref, &to_ref, commits)))
         }
         ReadOperation::DestructivePreview { operation } => {
             git_engine::preview_destructive_operation(path, &operation)

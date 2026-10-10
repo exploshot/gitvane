@@ -16,7 +16,7 @@ use gitvane_core::review_drafts::{
     reopen_unconfirmed_review_draft_impl, resolve_planned_review_draft_anchors,
     save_review_draft_impl, submit_review_draft_impl,
 };
-use providers::contract::time::SystemClock;
+use providers::contract::time::{Clock, SystemClock};
 use shared_errors::Error;
 use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{
@@ -219,35 +219,12 @@ pub async fn reconcile_review_draft_submission(
     provider: State<'_, Arc<ProviderService>>,
     request: SubmitReviewDraftRequest,
 ) -> Result<ReconcileReviewDraftSubmissionOutcome, IpcError> {
-    if let Some(repo_path) = interrupted_submission_path(&store, &request.review_draft_id).await? {
-        let store = Arc::clone(&store);
-        let provider = Arc::clone(&provider);
-        return dispatch::run_repository_stack_mutation(
-            None,
-            repo_path,
-            None,
-            move |canonical, context| {
-                context.checkpoint()?;
-                let common = dispatch::repository_scope().admit(&canonical)?.common().to_path_buf();
-                gitvane_core::stack_journal::block_on(async {
-                    recover_interrupted_submission_for_checkout_impl(
-                        &store,
-                        &common,
-                        &request.review_draft_id,
-                        &SystemClock,
-                    )
-                    .await?;
-                    reconcile_review_draft_submission_impl(
-                        &store,
-                        provider.as_ref(),
-                        &SystemClock,
-                        request,
-                    )
-                    .await
-                })
-            },
-        )
-        .await;
+    let draft = find_review_draft(&store, &request.review_draft_id).await?;
+    if draft.state == store::ReviewDraftState::Submitting {
+        store
+            .recover_interrupted_review_draft_submission(draft.id, SystemClock.unix_seconds()?)
+            .await
+            .map_err(review_draft_error)?;
     }
     reconcile_review_draft_submission_impl(&store, provider.inner().as_ref(), &SystemClock, request)
         .await

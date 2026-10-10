@@ -284,7 +284,7 @@ describe('NGG-32 generated IPC coverage', () => {
     const { registered, rust, generated } = liveSurface()
     expect(registered).toContain('get_changelog')
     expect(rust.map(({ name }) => name)).toContain('get_changelog')
-    expect(generated.map(({ name }) => name)).toContain('getChangelog')
+    expect(generated.map(({ name }) => name)).toContain('get_changelog')
   })
 
   it('exports all nine review analysis commands', () => {

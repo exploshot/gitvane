@@ -589,7 +589,6 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
             }
             return false
           }
-          if (record.saveGeneration !== generation || isDraftUnavailable(record)) return false
           const reconciled = reconcileDraft(currentDraft, request, result.data)
           record.draft = reconciled.draft
           const currentCommentIds = new Set(reconciled.draft.comments.map((comment) => comment.id))
@@ -597,6 +596,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
             if (currentCommentIds.has(comment.id)) record.persistedCommentIds[comment.id] = true
           }
           record.draftGeneration += 1
+          if (record.saveGeneration !== generation || isDraftUnavailable(record)) return false
           record.error = null
           record.syncState = reconciled.hasLocalEdits ? 'unsynced' : 'saved'
           return true

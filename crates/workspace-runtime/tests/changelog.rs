@@ -1,5 +1,4 @@
-use git_engine::ChangelogCommit;
-use workspace_runtime::changelog::group_commits;
+use workspace_runtime::changelog::{ChangelogCommit, group_commits};
 
 #[test]
 fn conventional_and_mixed_commits_group_by_type_and_scope_with_breaking_tickets() {

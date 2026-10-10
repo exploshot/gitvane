@@ -6,6 +6,7 @@ const SINGLE_APP_INSTANCE = 1
 const ELEMENT_WAIT_MS = 15000
 const CONNECTION_WAIT_MS = 90000
 const FLOW_TIMEOUT_MS = 120000
+const MAIN_WINDOW_LABEL = 'main'
 
 const tauriServiceOptions = {
   appBinaryPath: binary,
@@ -20,7 +21,7 @@ export const config = {
   capabilities: [{
     browserName: 'tauri',
     'tauri:options': { application: binary },
-    'wdio:tauriServiceOptions': tauriServiceOptions,
+    'wdio:tauriServiceOptions': { ...tauriServiceOptions, windowLabel: MAIN_WINDOW_LABEL },
   }],
   services: [['@wdio/tauri-service', tauriServiceOptions]],
   framework: 'mocha',

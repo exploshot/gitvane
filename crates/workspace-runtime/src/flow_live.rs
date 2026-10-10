@@ -261,7 +261,14 @@ impl LiveFlowRunner {
             loop {
                 let run = self.runs.get(run_id).await?;
                 match run.state {
-                    RunState::Completed => return Ok(()),
+                    RunState::Completed
+                        if run.disposition == WorktreeDisposition::CleanRemovable =>
+                    {
+                        return Ok(());
+                    }
+                    RunState::Completed if run.disposition != WorktreeDisposition::Active => {
+                        return Err(unavailable());
+                    }
                     RunState::Failed | RunState::Cancelled | RunState::RecoveryBlocked => {
                         return Err(unavailable());
                     }

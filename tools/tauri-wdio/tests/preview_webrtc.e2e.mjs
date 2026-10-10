@@ -19,6 +19,8 @@ const FRAME_PATH = '/frame'
 const REPORT_PATH_PREFIX = '/report/'
 const OPEN_FIXTURE_COMMAND = 'open_preview_webrtc_fixture'
 const CLOSE_FIXTURE_COMMAND = 'close_preview_webrtc_fixture'
+const OPEN_DRIVER_COMMAND = 'open_preview_wdio_driver'
+const MAIN_WINDOW_LABEL = 'main'
 
 function page(frame) {
   const iframe = frame === TOP_FRAME ? `<iframe src="${FRAME_PATH}"></iframe>` : ''
@@ -76,6 +78,9 @@ async function mainWebviewProbe() {
 
 describe('preview webview WebRTC isolation', () => {
   it('blocks peer connections before page scripts run in the top frame and iframe', async () => {
+    const mainBefore = await mainWebviewProbe()
+    const driverLabel = await browser.execute((command) => window.__TAURI_INTERNALS__.invoke(command), OPEN_DRIVER_COMMAND)
+    await browser.switchToWindow(driverLabel)
     const reports = new Map()
     const server = createServer((request, response) => {
       if (request.url === TOP_PATH) {
@@ -108,12 +113,13 @@ describe('preview webview WebRTC isolation', () => {
       await once(server, 'listening')
       const address = server.address()
       assert.ok(address !== null && typeof address !== 'string')
-      const mainBefore = await mainWebviewProbe()
       assert.ok(Object.hasOwn(mainBefore, REQUIRED_PEER_CONSTRUCTOR))
       assert.equal(Object.keys(mainBefore).length, PEER_CONSTRUCTORS.length)
       for (const result of Object.values(mainBefore)) {
         assert.equal(result.blocked, false)
       }
+      const driverBefore = await mainWebviewProbe()
+      assert.deepEqual(driverBefore, mainBefore)
       label = await browser.execute((url, command) => window.__TAURI_INTERNALS__.invoke(command, { url }),
         `http://${LOOPBACK_HOST}:${address.port}${TOP_PATH}`, OPEN_FIXTURE_COMMAND)
       await browser.waitUntil(async () => reports.size === EXPECTED_REPORTS)
@@ -136,13 +142,16 @@ describe('preview webview WebRTC isolation', () => {
           }
         }
       }
-      const mainAfter = await mainWebviewProbe()
-      assert.deepEqual(mainAfter, mainBefore)
+      const driverAfter = await mainWebviewProbe()
+      assert.deepEqual(driverAfter, driverBefore)
     } finally {
       if (label !== undefined) {
         await browser.execute((command, fixtureLabel) =>
           window.__TAURI_INTERNALS__.invoke(command, { label: fixtureLabel }),
         CLOSE_FIXTURE_COMMAND, label)
+        await browser.waitUntil(async () => (await browser.getWindowHandles()).includes(MAIN_WINDOW_LABEL))
+        await browser.switchToWindow(MAIN_WINDOW_LABEL)
+        assert.deepEqual(await mainWebviewProbe(), mainBefore)
       }
       if (server.listening) {
         await new Promise((resolveClose, rejectClose) => server.close((error) => {

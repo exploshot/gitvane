@@ -370,7 +370,9 @@ describe('Vue preview adapter', () => {
     for (const file of ['/scratch/../etc/passwd.vue', '/outside/src/Card.vue', 'src/../../secret.vue']) {
       hook.emit('component:added', app, 5, undefined, { uid: 5, type: { __file: file }, subTree: { el: new Element() } })
     }
+    vi.advanceTimersByTime(500)
     expect(sent.length).toBeGreaterThan(0)
+    expect(messages(sent, 'handshake').at(-1)).toMatchObject({ value: { buildMode: 'productionNoMetadata', capabilities: [] } })
     expect(messages(sent, 'mounted')).toHaveLength(0)
   })
 

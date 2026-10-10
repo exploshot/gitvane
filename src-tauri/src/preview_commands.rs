@@ -86,6 +86,10 @@ const E2E_PROFILE_ENABLED: &str = "1";
 const E2E_PREVIEW_SIZE: f64 = 1.0;
 #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
 const E2E_PREVIEW_LABEL_PREFIX: &str = "preview-webrtc-fixture-";
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const E2E_DRIVER_WINDOW_LABEL: &str = "wdio-preview-driver";
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const E2E_DRIVER_CAPABILITY: &str = r#"{"identifier":"wdio-preview-driver","webviews":["wdio-preview-driver"],"permissions":["core:default"]}"#;
 const PREVIEW_BLANK_URL: &str = "about:blank";
 #[cfg(target_os = "macos")]
 const PREVIEW_PERMISSION_SCRIPT: &str = r#"(() => {
@@ -1088,6 +1092,25 @@ pub async fn open_preview_webview(
         return Err(refused());
     }
     Ok(())
+}
+
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+#[tauri::command]
+pub async fn open_preview_wdio_driver(app: tauri::AppHandle) -> Result<String, IpcError> {
+    if !std::env::var(E2E_PROFILE_ENV).is_ok_and(|value| value == E2E_PROFILE_ENABLED) {
+        return Err(refused());
+    }
+    if app.get_webview_window(E2E_DRIVER_WINDOW_LABEL).is_none() {
+        app.add_capability(E2E_DRIVER_CAPABILITY).map_err(|_| failed())?;
+        tauri::WebviewWindowBuilder::new(
+            &app,
+            E2E_DRIVER_WINDOW_LABEL,
+            WebviewUrl::App("index.html".into()),
+        )
+        .build()
+        .map_err(|_| failed())?;
+    }
+    Ok(E2E_DRIVER_WINDOW_LABEL.to_owned())
 }
 
 #[cfg(all(feature = "wdio-webdriver", debug_assertions))]

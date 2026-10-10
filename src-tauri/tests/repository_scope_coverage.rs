@@ -3576,11 +3576,11 @@ fn fully_qualified_runtime_helper_bypass_is_detected() {
 
 #[test]
 fn fully_qualified_runtime_associated_helper_bypass_fails_audit() {
-    let helper = "RepositoryScope::admitted_worktree_for_common_directory";
+    let helper = "RepositoryScope::grant_linked_worktree";
     let sites = engine_helper_sites();
     let source: File = syn::parse_quote! {
-        fn command(scope: &workspace_runtime::repository_scope::RepositoryScope, path: &std::path::Path) {
-            let _ = workspace_runtime::repository_scope::RepositoryScope::admitted_worktree_for_common_directory(scope, path);
+        fn command(scope: &workspace_runtime::repository_scope::RepositoryScope, common: &std::path::Path, path: &std::path::Path) {
+            let _ = workspace_runtime::repository_scope::RepositoryScope::grant_linked_worktree(scope, common, path);
         }
     };
     let function = free_functions(&source).remove("command").expect("fixture command");

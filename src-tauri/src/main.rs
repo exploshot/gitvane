@@ -71,6 +71,8 @@ const E2E_PREVIEW_OPEN_COMMAND: &str = "open_preview_webrtc_fixture";
 #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
 const E2E_PREVIEW_CLOSE_COMMAND: &str = "close_preview_webrtc_fixture";
 #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const E2E_PREVIEW_DRIVER_COMMAND: &str = "open_preview_wdio_driver";
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
 const E2E_PREVIEW_SESSION_ID_ENV: &str = "GITVANE_E2E_PREVIEW_SESSION_ID";
 #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
 const E2E_PREVIEW_ENDPOINT_ENV: &str = "GITVANE_E2E_PREVIEW_ENDPOINT";
@@ -963,13 +965,14 @@ fn main() {
     #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
     let handler = {
         let fixture_handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+            ngg::preview_commands::open_preview_wdio_driver,
             ngg::preview_commands::open_preview_webrtc_fixture,
             ngg::preview_commands::close_preview_webrtc_fixture,
         ];
         move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
             if matches!(
                 invoke.message.command(),
-                E2E_PREVIEW_OPEN_COMMAND | E2E_PREVIEW_CLOSE_COMMAND
+                E2E_PREVIEW_DRIVER_COMMAND | E2E_PREVIEW_OPEN_COMMAND | E2E_PREVIEW_CLOSE_COMMAND
             ) {
                 fixture_handler(invoke)
             } else {

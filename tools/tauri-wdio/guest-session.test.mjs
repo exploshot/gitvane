@@ -20,3 +20,17 @@ test('guest session serves a static page on an ephemeral loopback port', async (
     await guest.close()
   }
 })
+
+test('guest session returns only recorded permission results', async () => {
+  const guest = await startGuestSession()
+  try {
+    const reports = new URL('/reports', guest.endpoint)
+    const camera = new URL('/report/camera', guest.endpoint)
+    assert.deepEqual(await (await fetch(reports)).json(), {})
+    assert.equal((await fetch(camera, { method: 'POST', body: JSON.stringify('NotAllowedError') })).status, 204)
+    assert.deepEqual(await (await fetch(reports)).json(), { camera: 'NotAllowedError' })
+    assert.equal(guest.requestCount(), 0)
+  } finally {
+    await guest.close()
+  }
+})

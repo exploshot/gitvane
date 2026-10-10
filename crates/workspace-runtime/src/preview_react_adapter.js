@@ -5,7 +5,8 @@ function installReactPreviewAdapter(window, config) {
   const MAX_FIBERS = 10_000
   const MAX_INSTANCES = 256
   const REACT_MAJOR = /^(18|19)\./
-  const SOURCE_FRAME = /(?:\(|\s)(.+):(\d+):(\d+)\)?$/
+  const SOURCE_FRAME = /\bat\s+[^()]+\s+\((.+):(\d+):(\d+)\)$/
+  const DIRECT_SOURCE_FRAME = /\bat\s+(.+):(\d+):(\d+)$/
   const HOST_COMPONENT_TAG = 5
   const ELEMENT_NODE = 1
   const OVERLAY_COLOR = '#5b8cff'
@@ -80,7 +81,7 @@ function installReactPreviewAdapter(window, config) {
     const stack = fiber._debugStack?.stack
     if (typeof stack !== 'string') return null
     for (const frame of stack.split('\n')) {
-      const match = frame.match(SOURCE_FRAME)
+      const match = frame.match(SOURCE_FRAME) ?? frame.match(DIRECT_SOURCE_FRAME)
       if (!match) continue
       const path = sourcePath(match[1])
       const line = Number(match[2])

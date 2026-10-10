@@ -2784,7 +2784,7 @@ fn mcp_exact_missing_literal_raw_path_prefix_reports_the_requested_path() {
 }
 
 #[test]
-fn positional_array_limits_include_separator_and_other_options() {
+fn mcp_log_refs_schema_limit_has_no_separator_slot() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 97, "method": "tools/list"}));
@@ -2811,23 +2811,13 @@ fn positional_array_limits_include_separator_and_other_options() {
         .map(|arg| arg.get_id().as_str())
         .collect();
     assert_eq!(actual_options, log_options.into_iter().collect());
-    for (name, field, fixed_words) in
-        [("log", "refs", log_options.len() + 1), ("lease.take", "command", 3)]
-    {
-        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
-        let limit = MAX_ARGUMENTS - fixed_words;
-        assert_eq!(tool["inputSchema"]["properties"][field]["maxItems"], limit);
-        let mut arguments = if name == "lease.take" {
-            json!({"owner": "agent", "task": "task"})
-        } else {
-            json!({})
-        };
-        arguments[field] = json!(vec!["HEAD"; limit]);
-        assert!(schema_accepts(&tool["inputSchema"], &arguments), "{name} rejects limit");
-        arguments[field] = json!(vec!["HEAD"; limit + 1]);
-        assert!(!schema_accepts(&tool["inputSchema"], &arguments), "{name} accepts limit + 1");
-    }
-    let log_limit = MAX_ARGUMENTS - log_options.len() - 1;
+    let log_limit = MAX_ARGUMENTS - log_options.len();
+    let log_tool = tools.iter().find(|tool| tool["name"] == "log").unwrap();
+    assert_eq!(log_tool["inputSchema"]["properties"]["refs"]["maxItems"], log_limit);
+    let mut refs_only = json!({"refs": vec!["HEAD"; log_limit]});
+    assert!(schema_accepts(&log_tool["inputSchema"], &refs_only));
+    refs_only["refs"] = json!(vec!["HEAD"; log_limit + 1]);
+    assert!(!schema_accepts(&log_tool["inputSchema"], &refs_only));
     let all_options = json!({
         "limit": 1,
         "cursor": "snapshot:position",
@@ -2838,7 +2828,6 @@ fn positional_array_limits_include_separator_and_other_options() {
         "oneline": true,
         "refs": vec!["HEAD"; log_limit]
     });
-    let log_tool = tools.iter().find(|tool| tool["name"] == "log").unwrap();
     assert!(schema_accepts(&log_tool["inputSchema"], &all_options));
     let mut too_many_options = all_options.clone();
     too_many_options["refs"] = json!(vec!["HEAD"; log_limit + 1]);
@@ -2853,6 +2842,22 @@ fn positional_array_limits_include_separator_and_other_options() {
         "params": {"name": "log", "arguments": {"refs": vec!["HEAD"; MAX_ARGUMENTS + 1]}}
     }));
     assert_eq!(over_limit["error"]["code"], -32602);
+}
+
+#[test]
+fn last_positional_array_limits_include_separator_and_other_options() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 97, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let tool = tools.iter().find(|tool| tool["name"] == "lease.take").unwrap();
+    let limit = MAX_ARGUMENTS - 3;
+    assert_eq!(tool["inputSchema"]["properties"]["command"]["maxItems"], limit);
+    let mut arguments = json!({"owner": "agent", "task": "task", "command": vec!["HEAD"; limit]});
+    assert!(schema_accepts(&tool["inputSchema"], &arguments));
+    arguments["command"] = json!(vec!["HEAD"; limit + 1]);
+    assert!(!schema_accepts(&tool["inputSchema"], &arguments));
 }
 
 #[test]

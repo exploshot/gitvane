@@ -123,7 +123,6 @@ type Job = Box<dyn FnOnce(&mut WorkerState) + Send>;
 struct WorkerState {
     connection: Option<SqliteConnection>,
     gui_owner_lock: Option<GuiOwnerLock>,
-    recovery_error: Option<String>,
     path: PathBuf,
     closed: bool,
     schema_policy: SchemaPolicy,
@@ -142,13 +141,6 @@ impl WorkerState {
                 DISPATCH_OPERATION,
                 SQL_DATABASE_SUBJECT,
                 CONNECTION_CLOSED.to_string(),
-            ));
-        }
-        if let Some(reason) = &self.recovery_error {
-            return Err(sql_failure(
-                RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION,
-                SQL_DATABASE_SUBJECT,
-                reason.clone(),
             ));
         }
         match self.connection.as_mut() {
@@ -211,6 +203,7 @@ pub struct ReviewSubmissionGuard {
 struct RecoveryWatcher {
     stopped: Arc<AtomicBool>,
     worker: Option<std::thread::JoinHandle<()>>,
+    status: watch::Receiver<Result<bool>>,
 }
 
 impl RecoveryWatcher {
@@ -398,6 +391,7 @@ fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
     let path = sql_store.path.clone();
     let stopped = Arc::new(AtomicBool::new(false));
     let watcher_stopped = Arc::clone(&stopped);
+    let (status_sender, status) = watch::channel(Ok(false));
     let worker = std::thread::Builder::new()
         .name(RECOVERY_WATCHER_THREAD_NAME.to_string())
         .spawn(move || {
@@ -405,38 +399,59 @@ fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
                 match acquire_review_submission_lock(&path, true) {
                     Ok(lock) => {
                         let job_stopped = Arc::clone(&watcher_stopped);
+                        let (responder, response) = std::sync::mpsc::sync_channel(1);
                         let job: Job = Box::new(move |state| {
-                            if !job_stopped.load(Ordering::SeqCst) && !state.closed {
-                                let result = recovery_timestamp().and_then(|swept_at| {
-                                    store::recover_interrupted_review_draft_submissions(
-                                        state.connection()?,
-                                        swept_at,
-                                    )
-                                });
-                                if let Err(error) = result {
-                                    state.recovery_error = Some(error.to_string());
-                                }
-                            }
+                            let result = if !job_stopped.load(Ordering::SeqCst) && !state.closed {
+                                recovery_timestamp()
+                                    .and_then(|swept_at| {
+                                        store::recover_interrupted_review_draft_submissions(
+                                            state.connection()?,
+                                            swept_at,
+                                        )
+                                    })
+                                    .map(|_| true)
+                            } else {
+                                Ok(false)
+                            };
+                            drop(responder.send(result));
                             drop(lock);
                         });
-                        drop(sender.blocking_send(job));
-                        return;
+                        if sender.blocking_send(job).is_err() {
+                            drop(status_sender.send_replace(Err(sql_failure(
+                                DISPATCH_OPERATION,
+                                SQL_DATABASE_SUBJECT,
+                                WORKER_STOPPED.to_string(),
+                            ))));
+                            return;
+                        }
+                        match response.recv() {
+                            Ok(Ok(recovered)) => {
+                                drop(status_sender.send_replace(Ok(recovered)));
+                                return;
+                            }
+                            Ok(Err(error)) => {
+                                drop(status_sender.send_replace(Err(error)));
+                            }
+                            Err(error) => {
+                                drop(status_sender.send_replace(Err(sql_failure(
+                                    RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION,
+                                    SQL_DATABASE_SUBJECT,
+                                    error.to_string(),
+                                ))));
+                                return;
+                            }
+                        }
                     }
-                    Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) => {
-                        std::thread::sleep(RECOVERY_RETRY_INTERVAL);
-                    }
+                    Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) => {}
                     Err(error) => {
-                        let job: Job = Box::new(move |state| {
-                            state.recovery_error = Some(error.to_string());
-                        });
-                        drop(sender.blocking_send(job));
-                        return;
+                        drop(status_sender.send_replace(Err(error)));
                     }
                 }
+                std::thread::sleep(RECOVERY_RETRY_INTERVAL);
             }
         })
         .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))?;
-    Ok(RecoveryWatcher { stopped, worker: Some(worker) })
+    Ok(RecoveryWatcher { stopped, worker: Some(worker), status })
 }
 
 // see NGG-471: peers must not sweep the GUI's in-flight drafts.
@@ -512,7 +527,6 @@ fn start_store(
         WorkerState {
             connection: Some(connection),
             gui_owner_lock,
-            recovery_error: None,
             path: path.clone(),
             closed: false,
             schema_policy,
@@ -2365,6 +2379,13 @@ impl SqlStore {
             watcher.stop();
         }
         self.with_state(WorkerState::close).await
+    }
+
+    pub fn review_draft_recovery_status(&self) -> Result<bool> {
+        match &self.recovery_watcher {
+            Some(watcher) => watcher.status.borrow().clone(),
+            None => Ok(true),
+        }
     }
 
     pub async fn claim_pull_request_inbox_poll(

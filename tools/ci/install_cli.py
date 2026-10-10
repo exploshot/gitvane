@@ -15,11 +15,30 @@ def install(source: Path, destination: Path) -> None:
             raise ValueError(f'{binary} must be a nonempty executable file')
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination) as temporary:
-        staged = Path(temporary)
+        staged = Path(temporary) / 'staged'
+        previous = Path(temporary) / 'previous'
+        staged.mkdir()
+        previous.mkdir()
         for name in BINARIES:
             shutil.copy2(source / name, staged / name)
-        for name in BINARIES:
-            os.replace(staged / name, destination / name)
+        backed_up = []
+        installed = []
+        try:
+            for name in BINARIES:
+                target = destination / name
+                if target.exists() or target.is_symlink():
+                    os.replace(target, previous / name)
+                    backed_up.append(name)
+            for name in BINARIES:
+                os.replace(staged / name, destination / name)
+                installed.append(name)
+        except Exception:
+            for name in backed_up:
+                os.replace(previous / name, destination / name)
+            for name in installed:
+                if name not in backed_up:
+                    (destination / name).unlink()
+            raise
 
 
 def main() -> None:

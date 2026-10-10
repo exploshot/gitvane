@@ -26,6 +26,7 @@ use git_engine::{
 use git_engine::{list_remotes_pinned, repository_metadata, with_repository_binding};
 use git2::{Oid, WorktreeAddOptions};
 use shared_errors::{Error, Result};
+use shared_types::PushWarning;
 
 const DELETE_FIXTURE: &str = "remotes-delete";
 const INVALID_EXPECTED_OID: &str = "bad";
@@ -1177,6 +1178,28 @@ fn successful_push_updates_tracking_ref_and_branch_list() {
     assert_eq!(branch.behind, 0);
     let tracking = after.iter().find(|branch| branch.full_name == TRACKING_REF).unwrap();
     assert_eq!(tracking.target_sha, local.to_string());
+}
+
+#[test]
+fn push_reports_stale_tracking_ref_after_remote_accepts_upload() {
+    let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
+    let tracking_before = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    let local = advance_local(&fixture);
+    let lock = fixture.local.path().join("refs/remotes/origin/main.lock");
+    std::fs::write(&lock, "tracking update blocked").unwrap();
+
+    let outcome = push_branch(
+        repo_path(&fixture),
+        &push_request(false),
+        &CountingCredentialSource::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), tracking_before);
+    assert!(outcome.warnings.contains(&PushWarning::TrackingRefStale));
+    std::fs::remove_file(lock).unwrap();
 }
 
 #[test]

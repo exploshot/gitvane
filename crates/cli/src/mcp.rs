@@ -163,6 +163,9 @@ const EXCLUDED_OPERATOR_TOOLS: [&str; 6] = [
     "clone",
 ];
 const LEASE_TAKE_TOOL: &str = "lease.take";
+const LOG_TOOL: &str = "log";
+const LOG_REFS_ARG: &str = "refs";
+const LOG_PATHS_ARG: &str = "paths";
 const NESTED_MISSING: &str = "lease.take over MCP requires a trailing -- TOOL [ARGS...]";
 const NESTED_NOT_UTF8: &str = "lease.take trailing command must be valid UTF-8";
 const NESTED_UNKNOWN: &str = "lease.take trailing command must name an advertised MCP tool";
@@ -712,6 +715,32 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
         })
         .collect();
     if !exclusions.is_empty() {
+        if let Some(all_of) = schema["allOf"].as_array_mut() {
+            all_of.extend(exclusions);
+        } else {
+            schema["allOf"] = json!(exclusions);
+        }
+    }
+    if tool == LOG_TOOL {
+        let exclusions = (MIN_EMITTED_VALUES + MIN_EMITTED_VALUES
+            ..=command.get_arguments().count())
+            .flat_map(|property_count| {
+                let joint_limit = MAX_ARGUMENTS
+                    - MIN_EMITTED_VALUES
+                    - (property_count - MIN_EMITTED_VALUES - MIN_EMITTED_VALUES);
+                (MIN_EMITTED_VALUES..=joint_limit).map(move |paths_min| {
+                    let refs_min = joint_limit - paths_min + MIN_EMITTED_VALUES;
+                    json!({"not": {
+                        "required": [LOG_REFS_ARG, LOG_PATHS_ARG],
+                        "minProperties": property_count,
+                        "properties": {
+                            (LOG_REFS_ARG): {"minItems": refs_min},
+                            (LOG_PATHS_ARG): {"minItems": paths_min}
+                        }
+                    }})
+                })
+            })
+            .collect::<Vec<_>>();
         if let Some(all_of) = schema["allOf"].as_array_mut() {
             all_of.extend(exclusions);
         } else {

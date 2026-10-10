@@ -16,6 +16,14 @@ fn ignored_hook_warning_has_a_typed_push_wire_shape() {
 }
 
 #[test]
+fn stale_tracking_ref_warning_has_a_typed_push_wire_shape() {
+    let warning = PushWarning::TrackingRefStale;
+    let value = serde_json::to_value(&warning).unwrap();
+    assert_eq!(value, serde_json::json!("trackingRefStale"));
+    assert_eq!(serde_json::from_value::<PushWarning>(value).unwrap(), warning);
+}
+
+#[test]
 fn tag_annotation_accepts_only_the_message_and_rejects_client_signatures() {
     let message = serde_json::json!({ "message": "Release 1.0" });
     assert!(serde_json::from_value::<TagAnnotation>(message.clone()).is_ok());

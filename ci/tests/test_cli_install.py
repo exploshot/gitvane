@@ -4,6 +4,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+from tools.ci import install_cli
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,6 +48,27 @@ class CliInstallTests(unittest.TestCase):
         (self.source / HELPER).unlink()
         result = self.install()
         self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.destination / 'gv').read_text(), 'previous gv')
+        self.assertEqual((self.destination / HELPER).read_text(), 'previous helper')
+
+    def test_failed_second_replacement_restores_previous_pair(self):
+        (self.destination / 'gv').write_text('previous gv')
+        (self.destination / HELPER).write_text('previous helper')
+        replace = os.replace
+        failed = False
+
+        def fail_second_replacement(source, target):
+            nonlocal failed
+            if not failed and Path(source).parent.name == 'staged' and Path(source).name == HELPER:
+                failed = True
+                raise OSError('second replacement failed')
+            replace(source, target)
+
+        with patch.object(install_cli.os, 'replace', side_effect=fail_second_replacement):
+            with self.assertRaisesRegex(OSError, 'second replacement failed'):
+                install_cli.install(self.source, self.destination)
+
+        self.assertTrue(failed)
         self.assertEqual((self.destination / 'gv').read_text(), 'previous gv')
         self.assertEqual((self.destination / HELPER).read_text(), 'previous helper')
 

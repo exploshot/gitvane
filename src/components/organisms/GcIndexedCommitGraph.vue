@@ -10,7 +10,7 @@ import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { buildIndexedRowMapping } from '@/composables/useIndexedRowMapping'
 import { useWorktreeRowGroups } from '@/composables/useWorktreeRowGroups'
 import { INDEX_COPY, INDEX_OVERSCAN_ROWS, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
-import { GRAPH_INSIGHTS_COPY, GRAPH_HEAT_ALPHA_BASE, GRAPH_HEAT_ALPHA_RANGE, GRAPH_HEAT_RANGE_LIMIT, GRAPH_HEAT_REQUEST_DELAY_MS, GRAPH_HEAT_RGB, GRAPH_HEAT_SATURATION, GRAPH_HEAT_STRIPE_WIDTH_PX, GRAPH_MINIMAP_BAR_MAX_PERCENT, GRAPH_MINIMAP_BAR_MIN_PERCENT, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
+import { GRAPH_INSIGHTS_COPY, GRAPH_INSIGHT_UNAVAILABLE_ERROR_CODES, GRAPH_HEAT_ALPHA_BASE, GRAPH_HEAT_ALPHA_RANGE, GRAPH_HEAT_RANGE_LIMIT, GRAPH_HEAT_REQUEST_DELAY_MS, GRAPH_HEAT_RGB, GRAPH_HEAT_SATURATION, GRAPH_HEAT_STRIPE_WIDTH_PX, GRAPH_MINIMAP_BAR_MAX_PERCENT, GRAPH_MINIMAP_BAR_MIN_PERCENT, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 import { graphDateBinCount, graphDateBounds, graphDateWindow, graphInsightsIpc } from '@/composables/graphInsights'
 import type { GraphDateMap, GraphDateSelection, GraphHeatMetric } from '@/composables/graphInsights'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -71,7 +71,7 @@ function resetInsightRows(): void {
   if (container.value !== null) container.value.scrollTop = 0
 }
 
-watch([insightsEnabled, history.snapshot, history.isComplete, history.error, () => props.repositoryKey], async ([enabled, snapshot, complete, historyError, repository], _, onCleanup) => {
+watch([insightsEnabled, history.snapshot, history.isComplete, history.error, history.ipcError, () => props.repositoryKey], async ([enabled, snapshot, complete, historyError, historyIpcError, repository], _, onCleanup) => {
   insightsGeneration += 1
   const generation = insightsGeneration
   let cancelled = false
@@ -88,7 +88,11 @@ watch([insightsEnabled, history.snapshot, history.isComplete, history.error, () 
   if (hadSelection) resetInsightRows()
   if (!enabled) { insightsState.value = 'off'; return }
   if (repository === null) { insightsState.value = 'unavailable'; return }
-  if (historyError !== null) { insightsState.value = 'error'; insightsError.value = historyError; return }
+  if (historyError !== null) {
+    if (historyIpcError !== null && !historyIpcError.refusal
+      && GRAPH_INSIGHT_UNAVAILABLE_ERROR_CODES.has(historyIpcError.code)) { insightsState.value = 'unavailable'; return }
+    insightsState.value = 'error'; insightsError.value = historyError; return
+  }
   if (snapshot === null || !complete) {
     insightsState.value = 'loading'
     return

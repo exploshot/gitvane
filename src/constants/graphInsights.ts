@@ -19,6 +19,9 @@ export const GRAPH_INSIGHTS_COPY = {
 } as const
 
 export const GRAPH_HEAT_RANGE_LIMIT = 256
+export const GRAPH_INSIGHT_UNAVAILABLE_ERROR_CODES: ReadonlySet<string> = new Set([
+  'repository_not_found', 'repository_path_unavailable', 'worktree_not_a_working_tree', 'remote_peer_closed',
+])
 export const GRAPH_HEAT_REQUEST_DELAY_MS = 80
 export const GRAPH_HEAT_SATURATION = { churn: 500, filesChanged: 50 } as const
 export const GRAPH_HEAT_ALPHA_BASE = 0.08

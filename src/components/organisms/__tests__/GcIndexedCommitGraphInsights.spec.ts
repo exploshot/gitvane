@@ -140,6 +140,38 @@ it('renders an insight error once when the repository read fails', async () => {
   expect(insights.heatRange).not.toHaveBeenCalled()
 })
 
+it.each(['repository_not_found', 'remote_peer_closed'] as const)('shows %s from index status as unavailable', async code => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: { code, message: 'repository missing' } })
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(0)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
+  expect(wrapper.find('[data-ui="graph-insights.error"]').exists()).toBe(false)
+  expect(insights.dateMap).not.toHaveBeenCalled()
+})
+
+it.each(['remote_protocol', 'repository_not_in_session'] as const)('keeps %s from index status as an insight error', async code => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: { code, message: 'request refused' } })
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(0)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toContain('request refused')
+  expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(false)
+})
+
+it('shows repository loss from the indexed range as unavailable', async () => {
+  readyHistory()
+  commands.getCommitRange.mockResolvedValue({ status: 'error', error: { code: 'repository_not_found', message: 'repository missing' } })
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(50)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
+  expect(insights.dateMap).not.toHaveBeenCalled()
+})
+
 const insightReadStages = ['dateMap', 'dateSelection', 'heatRange'] as const
 it('covers every graph insight read stage', () => {
   expect(insightReadStages.length).toBeGreaterThan(0)

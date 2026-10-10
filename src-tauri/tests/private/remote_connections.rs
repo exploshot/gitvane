@@ -583,10 +583,7 @@ async fn only_catalog_endpoints_route_and_unknown_mutation_outcomes_remain_typed
         .request(&owner, &endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
         .await;
     let Err(error) = uncommitted else { panic!("uncommitted publication must refuse routing") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "remote session retired");
+    assert!(matches!(error, Error::RemotePeerClosed));
     let catalog = publication.commit().unwrap();
     assert_eq!(catalog.repositories().len(), 1);
     assert_eq!(catalog.repositories()[0].label().as_str(), "Remote fixture");
@@ -675,10 +672,7 @@ async fn dropping_uncommitted_publication_retires_routes_and_keeps_cleanup_owned
         .request(&owner, &endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
         .await;
     let Err(error) = dropped else { panic!("dropped publication must refuse routing") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "remote session retired");
+    assert!(matches!(error, Error::RemotePeerClosed));
     tokio::time::timeout(WAIT, session.observe()).await.unwrap().unwrap();
     assert!(lock(&registry.state).unwrap().endpoints.is_empty());
     assert!(events.lock().unwrap().is_empty());
@@ -953,10 +947,7 @@ async fn panicked_emitter_retirement_removes_retained_endpoint_bindings() {
         .request(&owner, endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
         .await;
     let Err(error) = refused else { panic!("a retired endpoint cannot route") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "remote endpoint not registered");
+    assert!(matches!(error, Error::RemotePeerClosed));
     assert!(matches!(registry.reap_finished().await, Err(ConnectError::SupervisorStopped)));
     assert!(lock(&registry.state).unwrap().sessions.is_empty());
     assert!(lock(&registry.state).unwrap().endpoints.is_empty());
@@ -1806,17 +1797,29 @@ async fn request_host_fences_a_clone_reply_after_session_retirement() {
             .await
     });
     started.notified().await;
-    let session =
-        registry.state.lock().unwrap().sessions.get(&(session_id, incarnation)).cloned().unwrap();
+    let session = registry
+        .state
+        .lock()
+        .unwrap()
+        .sessions
+        .get(&(session_id.clone(), incarnation.clone()))
+        .cloned()
+        .unwrap();
     retire_session(&Arc::downgrade(&registry.state), &session, LockPoison::Propagate).unwrap();
     release.notify_one();
 
     let response = request.await.unwrap();
 
-    assert!(matches!(
-        response,
-        Err(shared_errors::Error::RemoteTransport { reason: OUTCOME_UNKNOWN })
-    ));
+    assert!(matches!(response, Err(Error::RemotePeerClosed)));
+    let retired = registry
+        .request_host(
+            &owner,
+            &session_id,
+            &incarnation,
+            RepositoryOperation::HostClone(CloneOperation::Start(fixture_clone_request())),
+        )
+        .await;
+    assert!(matches!(retired, Err(Error::RemotePeerClosed)));
     registry.shutdown().await.unwrap();
     await_closed(fixture.root.path(), fixture.server).await;
 }

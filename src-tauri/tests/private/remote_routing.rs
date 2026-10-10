@@ -24,7 +24,9 @@ use shared_types::remote_protocol::{
     JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteIncarnationId, RemoteSessionId, RequestId,
     RpcFailure, RpcRequest, RpcTypedFailure, ServerWelcome,
 };
-use shared_types::repository_insights::CouplingReport;
+use shared_types::repository_insights::{
+    CouplingReport, GraphDateBin, GraphDateMap, GraphDateMapOutcome, GraphInsightUnavailableReason,
+};
 use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchRef, CommitNode, DeleteRemoteBranchOutcome,
     DeleteRemoteBranchRequest, DiffFile, DiffFileStatus, DiffFileSummary, DiffTarget, FetchOutcome,
@@ -327,6 +329,17 @@ impl Script {
                     indexed_count: INDEXED_COUNT,
                     is_complete: true,
                     total_count: Some(INDEXED_COUNT),
+                })
+            }
+            ReadOperation::GraphDateMap { snapshot } => {
+                self.blocked.notify_one();
+                self.gate.notified().await;
+                ReadResult::GraphDateMap(GraphDateMap {
+                    snapshot,
+                    indexed_count: INDEXED_COUNT,
+                    earliest_timestamp: 0,
+                    latest_timestamp: 0,
+                    bins: vec![GraphDateBin { start_timestamp: 0, count: INDEXED_COUNT }],
                 })
             }
             ReadOperation::ChangeToken {} => ReadResult::ChangeToken(CHANGE_TOKEN.to_owned()),
@@ -1350,13 +1363,78 @@ async fn no_job_index_reads_are_fenced_after_the_response_arrives() {
         retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
             .unwrap();
         script.gate.notify_one();
-        assert_eq!(pending.await.unwrap_err(), transport_error(SESSION_RETIRED));
+        assert!(matches!(pending.await, Err(Error::RemotePeerClosed)));
         session.request_stop();
     }
 
     let observed = harness.observed(0);
     assert_eq!(observed.len(), 2, "expected vs actual host index reads");
     assert_eq!(observed, [PROGRESS_COMMAND; 2]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn retired_granted_insight_is_unavailable_through_ipc_dispatch() {
+    let harness = Harness::new(1).await;
+    let endpoint = harness.endpoint.as_str();
+    let session = recover(&harness.registry.state).endpoints[endpoint].session.clone();
+    retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
+        .unwrap();
+    let error = dispatched(
+        harness.route(MAIN),
+        endpoint,
+        ReadOperation::GraphDateMap { snapshot: SNAPSHOT.to_owned() },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
+    let outcome = crate::ipc::classify_graph_date_map_read(Err(error)).unwrap();
+    assert!(matches!(
+        outcome,
+        GraphDateMapOutcome::Unavailable { reason: GraphInsightUnavailableReason::RemoteSession }
+    ));
+    let unknown = dispatched(
+        harness.route(MAIN),
+        "remote://unknown/repository",
+        ReadOperation::GraphDateMap { snapshot: SNAPSHOT.to_owned() },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(unknown, transport_error(ENDPOINT_UNREGISTERED));
+    assert!(harness.observed(0).is_empty());
+    session.request_stop();
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn fenced_insight_is_unavailable_through_ipc_dispatch() {
+    let harness = Harness::new(1).await;
+    let endpoint = harness.endpoint.as_str();
+    let pending = dispatched(
+        harness.route(MAIN),
+        endpoint,
+        ReadOperation::GraphDateMap { snapshot: SNAPSHOT.to_owned() },
+    );
+    tokio::pin!(pending);
+    tokio::select! {
+        () = harness.scripts[0].0.blocked.notified() => {}
+        result = &mut pending => panic!("insight read finished before the host: {result:?}"),
+    }
+    let session = recover(&harness.registry.state).endpoints[endpoint].session.clone();
+    retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
+        .unwrap();
+    harness.scripts[0].0.gate.notify_one();
+    let error = pending.await.unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
+    let outcome = crate::ipc::classify_graph_date_map_read(Err(error)).unwrap();
+    assert!(matches!(
+        outcome,
+        GraphDateMapOutcome::Unavailable { reason: GraphInsightUnavailableReason::RemoteSession }
+    ));
+    let observed = harness.observed(0);
+    assert_eq!(observed.len(), 1, "expected vs actual host insight reads");
+    assert_eq!(observed, ["get_graph_date_map"]);
+    session.request_stop();
     harness.finish().await;
 }
 

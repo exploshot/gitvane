@@ -24,6 +24,9 @@ use workspace_runtime::preview::{
     cleanup_pending,
 };
 use workspace_runtime::preview_adapter::PreviewAdapterState;
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
 
 use crate::GlobalArgs;
 use crate::reply::{Failure, Output};
@@ -561,7 +564,13 @@ fn repository_location(global: &GlobalArgs) -> Option<(String, PathBuf)> {
     };
     let path = path.canonicalize().ok()?;
     let path = path.to_str()?.to_owned();
-    let common = git_engine::repository_identity(&path).ok()?;
+    let identity = repository_identity_from_directory(Path::new(&path)).ok()?;
+    let scope = RepositoryScope::default();
+    scope
+        .grant_repository_identity(identity, Path::new(&path), GrantSource::HostConfiguration)
+        .ok()?;
+    let admission = scope.admit(Path::new(&path)).ok()?;
+    let common = admission.common().to_path_buf();
     Some((path, common))
 }
 

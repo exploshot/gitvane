@@ -171,8 +171,7 @@ async fn live_runner(
     repository_path: &str,
 ) -> Result<Arc<dyn FlowNodeRunner>, Failure> {
     let global = GlobalArgs { repo: Some(PathBuf::from(repository_path)), ..GlobalArgs::default() };
-    let target =
-        Target::open(&global).await.map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?;
+    let target = Target::open(&global).await?;
     let result = async {
         let local = target.local()?;
         let runs = review_local::services(local, Arc::clone(&store), None)

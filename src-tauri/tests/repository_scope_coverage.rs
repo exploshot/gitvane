@@ -447,10 +447,11 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 36] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 37] = [
     "search_history",
     "start_agent_run",
     "start_preview",
+    "start_flow_execution",
     "analyze_dependencies",
     "compare_dependencies",
     "get_dependency_insight",
@@ -4114,6 +4115,7 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
     );
 
     let universe = universe();
+    assert!(path_bearing.contains("FlowPackage"));
     let payload_carrying: BTreeSet<String> = universe
         .commands
         .iter()
@@ -4127,6 +4129,7 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
          {PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR}",
         payload_carrying.len()
     );
+    assert!(payload_carrying.contains("start_flow_execution"));
 
     let scoped_target: BTreeSet<String> =
         SCOPED_TARGET_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
@@ -4329,6 +4332,47 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
             "{REMOTE_BRANCH_REVIEW_SNAPSHOT_AT} must read the selected tracking ref through git-engine"
         );
     }
+}
+
+#[test]
+fn flow_package_repository_is_admitted_before_execution() {
+    let universe = universe();
+    let (signature, block) = universe
+        .commands
+        .get("start_flow_execution")
+        .expect("start flow command must be registered");
+    assert_eq!(
+        payload_path_bearing_type(signature, &path_bearing_types()).as_deref(),
+        Some("FlowPackage")
+    );
+    let calls = EngineScan::of_block(block);
+    assert!(calls.calls.contains("require_repository_available"));
+    assert!(calls.calls.contains("run_repository_operation"));
+    assert!(calls.calls.contains("start"));
+    assert!(calls.dispatches);
+    let first = block.stmts.first().expect("repository availability check");
+    assert!(matches!(first, syn::Stmt::Expr(Expr::Try(check), Some(_))
+        if matches!(check.expr.as_ref(), Expr::Call(call)
+            if called_name(&call.func).as_deref() == Some("require_repository_available")
+                && matches!(call.args.first(), Some(Expr::Reference(reference))
+                    if matches!(reference.expr.as_ref(), Expr::Field(field)
+                        if matches!(field.base.as_ref(), Expr::Path(path)
+                            if path.path.is_ident("package"))
+                            && matches!(&field.member, syn::Member::Named(name)
+                                if name == "repository_path"))))));
+    let binding = block.stmts.get(1).expect("repository path binding");
+    assert!(matches!(binding, syn::Stmt::Local(local)
+        if matches!(local.init.as_ref().map(|init| init.expr.as_ref()), Some(Expr::MethodCall(call))
+            if call.method == "clone"
+                && matches!(call.receiver.as_ref(), Expr::Field(field)
+                    if matches!(field.base.as_ref(), Expr::Path(path)
+                        if path.path.is_ident("package"))
+                        && matches!(&field.member, syn::Member::Named(name)
+                            if name == "repository_path")))));
+    let admitted = block.stmts.get(2).expect("repository admission");
+    assert!(matches!(admitted, syn::Stmt::Expr(Expr::Try(check), Some(_))
+        if history_call_names(&Block { brace_token: Default::default(), stmts: vec![syn::Stmt::Expr(*check.expr.clone(), None)] })
+            .contains("run_repository_operation")));
 }
 
 // see NGG-346 (G6): inspect the registry gate reached by the command.

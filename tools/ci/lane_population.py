@@ -29,14 +29,14 @@ CONSOLIDATED_TESTS = {
     'agents': ('agents_integration', 228),
     'gitvane-core': ('issue_tracker_origin', 22),
     'store': ('store_integration', 913),
-    'ngg': ('ngg_integration', 558),
+    'ngg': ('ngg_integration', 561),
     'providers': ('providers_integration', 851),
     'shared-errors': ('shared_errors_integration', 27),
     'shared-types': ('shared_types_integration', 418),
     'workspace-runtime': ('workspace_runtime_integration', 941),
     'gitvane-cli': ('gitvane_cli_integration', 1139),
 }
-MACOS_CONSOLIDATED_TESTS = {'ngg': 557}
+MACOS_CONSOLIDATED_TESTS = {'ngg': 560}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 27),
     ('gitvane-core', 'stack_import_binding', 23),
@@ -74,7 +74,7 @@ EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
     'git-engine': '6ed044e9f9acfec70ca2e2c7842132abbdd42004593f53e9722a759f27716483',
     'agents': '85aba26efc218342eb398d4dd242844f7264f9e4828cb631fed27ea129cbf28d',
-    'ngg': 'dbc20ad77c80c082b7a95c6ec5c75c660141bcfbbe7106596ce0f9c69f51ec4b',
+    'ngg': 'b15a438480760cb9bf663968f7a127a2133f933297bd473ce5ce70632702992f',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
     'gitvane-core/review_analysis': '50c125e6b43e78ef251fd15041f185d7163c67faacc1d8d217d193f18b42ec72',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
@@ -95,7 +95,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-cli': '8d06fadbf18ee8b74568191e5727fcfaf65ad6a3bfc0bb781438037ff0458777',
     'review-analysis/ordering': '45e5e941765b495485759f0c9eed369b4c4be07d38bb67a87a33dd01a65d4ae4',
 }
-MACOS_NAME_DIGESTS = {'ngg': '93605a67b8955d0ee5f120d4d34d57e92953f87d821b9b039b24543a98b0006f'}
+MACOS_NAME_DIGESTS = {'ngg': '2608a4b1a6298847df5d5abdf55087e58c4ec367a45cbd071395a8f48615a773'}
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2148),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 912),

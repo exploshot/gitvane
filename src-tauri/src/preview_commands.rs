@@ -37,7 +37,9 @@ use workspace_runtime::preview::PreviewService;
 use workspace_runtime::preview_adapter::{MAX_REACT_SOURCE_PATHS, PreviewAdapterState};
 
 use crate::error::{IpcError, IpcErrorCode};
-use crate::ipc::dispatch::{GitOperationKind, run_repository_operation};
+use crate::ipc::dispatch::{
+    GitOperationKind, require_repository_available, run_repository_operation,
+};
 
 pub const PREVIEW_WEBVIEW_LABEL_PREFIX: &str = "preview-session-";
 const PREVIEW_WEBVIEW_DIRECTORY: &str = "preview-webviews";
@@ -1237,20 +1239,18 @@ pub async fn read_preview_configuration_source(
     detection_only: bool,
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<PreviewConfigurationOutcome, IpcError> {
+    require_repository_available(&repository_path)?;
+    run_repository_operation(repository_path.clone(), GitOperationKind::Read, || Ok(())).await?;
     let context = match service.configuration_context(&repository_path, &identity).await {
         Ok(context) => context,
         Err(reason) => return Ok(PreviewConfigurationOutcome::Unavailable(reason)),
     };
     let path = repository_path.clone();
     let service = Arc::clone(&service);
-    match run_repository_operation(repository_path, GitOperationKind::Read, move || {
+    run_repository_operation(repository_path, GitOperationKind::Read, move || {
         Ok(service.configuration_source(&path, &identity, &context, detection_only))
     })
     .await
-    {
-        Ok(outcome) => Ok(outcome),
-        Err(_) => Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository)),
-    }
 }
 
 #[tauri::command]
@@ -1265,15 +1265,12 @@ pub async fn write_preview_configuration(
     repository_path: String,
     proposal: PreviewProposal,
 ) -> Result<PreviewExportOutcome, IpcError> {
+    require_repository_available(&repository_path)?;
     let path = repository_path.clone();
-    match run_repository_operation(repository_path, GitOperationKind::Mutation, move || {
+    run_repository_operation(repository_path, GitOperationKind::Mutation, move || {
         Ok(workspace_runtime::preview_configuration::write_preview_configuration(&path, &proposal))
     })
     .await
-    {
-        Ok(outcome) => Ok(outcome),
-        Err(_) => Ok(PreviewExportOutcome::Unavailable(PreviewUnavailable::Repository)),
-    }
 }
 
 #[tauri::command]
@@ -1322,6 +1319,7 @@ pub async fn resolve_preview_identity(
     revision: String,
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<PreviewIdentityOutcome, IpcError> {
+    require_repository_available(&repository_path)?;
     let path = repository_path.clone();
     let common = run_repository_operation(repository_path, GitOperationKind::Read, move || {
         git_engine::repository_identity(&path)
@@ -1329,7 +1327,7 @@ pub async fn resolve_preview_identity(
     .await;
     match common {
         Ok(common) => Ok(service.resolve_identity(&common, &pull_request_id, &revision).await),
-        Err(_) => Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository)),
+        Err(error) => Err(error),
     }
 }
 
@@ -1342,12 +1340,9 @@ pub async fn start_preview(
     if request.validate().is_err() {
         return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
     }
-    if run_repository_operation(request.repository_path.clone(), GitOperationKind::Read, || Ok(()))
-        .await
-        .is_err()
-    {
-        return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
-    }
+    require_repository_available(&request.repository_path)?;
+    run_repository_operation(request.repository_path.clone(), GitOperationKind::Read, || Ok(()))
+        .await?;
     service.start(request).await.map_err(IpcError::from)
 }
 

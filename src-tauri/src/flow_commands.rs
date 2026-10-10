@@ -14,6 +14,9 @@ use workspace_runtime::flows;
 use workspace_runtime::local_checks::LocalCheckGuest;
 
 use crate::error::IpcError;
+use crate::ipc::dispatch::{
+    GitOperationKind, require_repository_available, run_repository_operation,
+};
 use crate::local_check_commands::{LocalCheckVmCapability, local_check_backend};
 
 fn flow_service(
@@ -46,6 +49,9 @@ pub async fn start_flow_execution(
     vm: State<'_, LocalCheckVmCapability>,
     app: AppHandle,
 ) -> Result<FlowExecution, IpcError> {
+    require_repository_available(&package.repository_path)?;
+    let repository_path = package.repository_path.clone();
+    run_repository_operation(repository_path, GitOperationKind::Read, || Ok(())).await?;
     flow_service(&store, &services, &vm, &app)
         .start(flow_id, version, package)
         .await

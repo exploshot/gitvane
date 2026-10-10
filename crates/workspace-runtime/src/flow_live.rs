@@ -4,6 +4,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::stream::{self, StreamExt};
 use git_engine::{AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest};
 use shared_errors::{AgentRunError, Error, FlowRejection, Result};
 use shared_types::agent_runtime::{
@@ -244,6 +245,13 @@ impl LiveFlowRunner {
         Ok(())
     }
 
+    async fn cancel_authors(&self, run_ids: &[AgentRunId]) -> Result<()> {
+        for run_id in run_ids {
+            self.cancel_author(*run_id).await?;
+        }
+        Ok(())
+    }
+
     async fn ensure_author_active(
         &self,
         run_id: AgentRunId,
@@ -450,7 +458,7 @@ impl LiveFlowRunner {
             })
             .and_then(|entry| entry.review_verdicts.last())
             .cloned();
-        let result = FlowNodeResult::new(OUTCOME_COMPLETED);
+        let mut requests = Vec::new();
         for index in completed..execution.plan.len() {
             progress.ensure_active()?;
             let task = execution.plan.get(index).ok_or_else(unavailable)?;
@@ -474,68 +482,22 @@ impl LiveFlowRunner {
             }
             let request =
                 self.run_request(execution, RunKind::Author, task_ref, prompt, provider)?;
-            let run_id = request.run_id;
-            self.await_live(
-                progress,
-                self.runs.submit_external(request),
-                LiveCancellation::Author(run_id),
-            )
-            .await?;
-            let waited = self.wait_for_author(run_id, progress).await;
-            self.ensure_author_active(run_id, progress).await?;
-            waited?;
-            let artifact = self
-                .await_live(
-                    progress,
-                    self.runs.get_author_artifact(run_id),
-                    LiveCancellation::Author(run_id),
-                )
-                .await;
-            self.ensure_author_active(run_id, progress).await?;
-            let artifact = artifact?;
-            let local_pull_request_id = match artifact {
-                RuntimeAuthorArtifact::New { id, title, base_oid, head_oid } => {
-                    let request = git_engine::CreateLocalPullRequestRequest {
-                        id: git_engine::LocalPullRequestId::parse(&id)?,
-                        title,
-                        base: base_oid,
-                        head: head_oid,
-                    };
-                    match self.with_repository(execution, || {
-                        git_engine::create_local_pull_request(
-                            &execution.package.repository_path,
-                            &request,
-                            git_engine::GitEnvironmentPolicy::ScrubInherited,
-                        )
-                    })? {
-                        git_engine::CreateLocalPullRequestOutcome::Created(_) => {}
-                        git_engine::CreateLocalPullRequestOutcome::Refused(_) => {
-                            return Err(unavailable());
-                        }
-                    }
-                    id
+            requests.push((request.run_id, request));
+        }
+        let run_ids = requests.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        let snapshot = execution.clone();
+        let mut work = stream::iter(requests)
+            .map(|(run_id, request)| self.run_author(&snapshot, progress, run_id, request))
+            .buffered(usize::try_from(concurrency).map_err(|_| unavailable())?);
+        while let Some(result) = work.next().await {
+            let (run_id, local_pull_request_id) = match result {
+                Ok(result) => result,
+                Err(error) => {
+                    drop(work);
+                    self.cancel_authors(&run_ids).await?;
+                    return Err(error);
                 }
-                RuntimeAuthorArtifact::Revision { id, expected_revision_oid, head_oid } => {
-                    let request = AdvanceLocalPullRequestHeadRequest {
-                        id: git_engine::LocalPullRequestId::parse(&id)?,
-                        expected_revision_oid,
-                        head: head_oid,
-                    };
-                    match self.with_repository(execution, || {
-                        git_engine::advance_local_pull_request_head(
-                            &execution.package.repository_path,
-                            &request,
-                            git_engine::GitEnvironmentPolicy::ScrubInherited,
-                        )
-                    })? {
-                        AdvanceLocalPullRequestHeadOutcome::Advanced(_) => {}
-                        AdvanceLocalPullRequestHeadOutcome::Refused(_) => return Err(unavailable()),
-                    }
-                    id
-                }
-                RuntimeAuthorArtifact::Unavailable { .. } => return Err(unavailable()),
             };
-            self.ensure_author_active(run_id, progress).await?;
             let recorded = self
                 .await_live(
                     progress,
@@ -543,10 +505,84 @@ impl LiveFlowRunner {
                     LiveCancellation::Author(run_id),
                 )
                 .await;
-            self.ensure_author_active(run_id, progress).await?;
-            recorded?;
+            if let Err(error) = recorded.and(self.ensure_author_active(run_id, progress).await) {
+                drop(work);
+                self.cancel_authors(&run_ids).await?;
+                return Err(error);
+            }
         }
-        Ok(result)
+        Ok(FlowNodeResult::new(OUTCOME_COMPLETED))
+    }
+
+    async fn run_author(
+        &self,
+        execution: &FlowExecution,
+        progress: &dyn FlowProgress,
+        run_id: AgentRunId,
+        request: AgentRunRequest,
+    ) -> Result<(AgentRunId, String)> {
+        self.await_live(
+            progress,
+            self.runs.submit_external(request),
+            LiveCancellation::Author(run_id),
+        )
+        .await?;
+        let waited = self.wait_for_author(run_id, progress).await;
+        self.ensure_author_active(run_id, progress).await?;
+        waited?;
+        let artifact = self
+            .await_live(
+                progress,
+                self.runs.get_author_artifact(run_id),
+                LiveCancellation::Author(run_id),
+            )
+            .await;
+        self.ensure_author_active(run_id, progress).await?;
+        let artifact = artifact?;
+        let local_pull_request_id = match artifact {
+            RuntimeAuthorArtifact::New { id, title, base_oid, head_oid } => {
+                let request = git_engine::CreateLocalPullRequestRequest {
+                    id: git_engine::LocalPullRequestId::parse(&id)?,
+                    title,
+                    base: base_oid,
+                    head: head_oid,
+                };
+                match self.with_repository(execution, || {
+                    git_engine::create_local_pull_request(
+                        &execution.package.repository_path,
+                        &request,
+                        git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    )
+                })? {
+                    git_engine::CreateLocalPullRequestOutcome::Created(_) => {}
+                    git_engine::CreateLocalPullRequestOutcome::Refused(_) => {
+                        return Err(unavailable());
+                    }
+                }
+                id
+            }
+            RuntimeAuthorArtifact::Revision { id, expected_revision_oid, head_oid } => {
+                let request = AdvanceLocalPullRequestHeadRequest {
+                    id: git_engine::LocalPullRequestId::parse(&id)?,
+                    expected_revision_oid,
+                    head: head_oid,
+                };
+                match self.with_repository(execution, || {
+                    git_engine::advance_local_pull_request_head(
+                        &execution.package.repository_path,
+                        &request,
+                        git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    )
+                })? {
+                    AdvanceLocalPullRequestHeadOutcome::Advanced(_) => {}
+                    AdvanceLocalPullRequestHeadOutcome::Refused(_) => return Err(unavailable()),
+                }
+                id
+            }
+            RuntimeAuthorArtifact::Unavailable { .. } => return Err(unavailable()),
+        };
+        self.ensure_author_active(run_id, progress).await?;
+        Ok((run_id, local_pull_request_id))
     }
 
     async fn review(

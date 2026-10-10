@@ -7782,6 +7782,7 @@ dependencies = [
  "dependency-insights",
  "diesel",
  "flate2",
+ "futures-util",
  "getrandom 0.3.4",
  "git-engine",
  "git2",

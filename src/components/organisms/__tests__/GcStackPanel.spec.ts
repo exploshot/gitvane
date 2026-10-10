@@ -111,7 +111,7 @@ enableAutoUnmount(afterEach)
 afterEach(() => { vi.unstubAllGlobals() })
 
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
-const listing = (stacks: unknown[]) => ok({ stacks, candidates: [], rejected: [] })
+const listing = (stacks: unknown[]) => ok({ stacks, candidates: [], rejected: [], discoveryState: 'available' })
 const RAW_IPC_MESSAGE = 'restack preview generation 41 is stale'
 const REPARENT_REFUSAL_PREFIX = 'reparent'
 const staleRefusal = () => ({
@@ -299,6 +299,7 @@ it('shows rejected local candidates alongside a valid saved stack', async () => 
     stacks: [stack],
     candidates: [],
     rejected: [{ branchNames: ['huge/a'], reason: 'stack exceeds the node limit' }],
+    discoveryState: 'available',
   }))
 
   const { wrapper } = panel(liveTips([stack]))
@@ -363,7 +364,7 @@ it('clears checked live stack data when discovery loses the repository and a sta
 it('shows a candidate and adopts it through the stack store', async () => {
   const stack = diamondStackFixture()
   mockCommands.listStacksForRepository.mockResolvedValueOnce(ok({
-    stacks: [], candidates: [{ stack, overlappingStackIds: [] }], rejected: [],
+    stacks: [], candidates: [{ stack, overlappingStackIds: [] }], rejected: [], discoveryState: 'available',
   })).mockResolvedValueOnce(listing([stack]))
   mockCommands.adoptStackCandidate.mockResolvedValue(ok(stack))
   const { wrapper } = panel(liveTips([stack]))
@@ -381,7 +382,7 @@ it('names a saved stack overlap and adopts the candidate into it', async () => {
   const saved = diamondStackFixture({ id: 'saved-stack' })
   const candidate = diamondStackFixture({ id: 'discovered-stack' })
   mockCommands.listStacksForRepository.mockResolvedValueOnce(ok({
-    stacks: [saved], candidates: [{ stack: candidate, overlappingStackIds: [saved.id] }], rejected: [],
+    stacks: [saved], candidates: [{ stack: candidate, overlappingStackIds: [saved.id] }], rejected: [], discoveryState: 'available',
   })).mockResolvedValueOnce(listing([saved]))
   mockCommands.adoptStackCandidate.mockResolvedValue(ok(saved))
   const { wrapper } = panel(liveTips([saved]))

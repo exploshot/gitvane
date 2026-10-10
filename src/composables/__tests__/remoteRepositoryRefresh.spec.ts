@@ -45,7 +45,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   mocks.token.mockReset().mockResolvedValue({ status: 'ok', data: 'a'.repeat(40) })
   mocks.stackRevision.mockReset().mockResolvedValue({ status: 'ok', data: 0 })
-  mocks.listStacks.mockReset().mockResolvedValue({ status: 'ok', data: { stacks: [], candidates: [], rejected: [] } })
+  mocks.listStacks.mockReset().mockResolvedValue({ status: 'ok', data: { stacks: [], candidates: [], rejected: [], discoveryState: 'available' } })
   mocks.unlisten.mockReset()
   mocks.listen.mockReset().mockImplementation((_name, handler) => { callback = handler; return Promise.resolve(mocks.unlisten) })
   mocks.watch.mockReset().mockImplementation(() => ({ stop: vi.fn(), rebuild: vi.fn() }))

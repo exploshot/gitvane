@@ -134,6 +134,7 @@ import type {
   SshConfigHosts,
   StoreIdentity,
   Stack,
+  StackListing,
   StackBackupRestore,
   StackBranchSummary,
   StackRestorePoint,
@@ -893,7 +894,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     kind: 'Refused', data: { reason: { kind: 'NotOpen' } },
   }),
   get_latest_local_check_run: (): LocalCheckRun | null => null,
-  list_stacks_for_repository: (): Stack[] => [stackFixture()],
+  list_stacks_for_repository: (): StackListing => ({
+    stacks: [stackFixture()], candidates: [], rejected: [], discoveryState: 'available',
+  }),
   get_worktree_overlaps: () => ({ generation: '', overlaps: [], unavailable: [], truncated: [] }),
   stack_revision: (): number => 0,
   get_stack: stackFixture,

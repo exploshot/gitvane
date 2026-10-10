@@ -125,7 +125,7 @@ vi.mock('@/types/generated/bindings', async () => {
 })
 
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
-const listing = (stacks: unknown[]) => ok({ stacks, candidates: [], rejected: [] })
+const listing = (stacks: unknown[]) => ok({ stacks, candidates: [], rejected: [], discoveryState: 'available' })
 const err = (message: string) => ({ status: 'error' as const, error: { code: 'ipc' as const, message } })
 const refused = (
   reason:
@@ -406,6 +406,7 @@ describe('useStacksStore', () => {
       stacks: [stack],
       candidates: [],
       rejected: [{ branchNames: ['huge/a', 'huge/b'], reason: 'stack exceeds the node limit' }],
+      discoveryState: 'available',
     }))
     const store = useStacksStore()
 
@@ -421,7 +422,7 @@ describe('useStacksStore', () => {
   it('adopts a discovered candidate only through the explicit IPC action', async () => {
     const stack = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValueOnce(ok({
-      stacks: [], candidates: [{ stack, overlappingStackIds: [] }], rejected: [],
+      stacks: [], candidates: [{ stack, overlappingStackIds: [] }], rejected: [], discoveryState: 'available',
     })).mockResolvedValueOnce(listing([stack]))
     mockCommands.adoptStackCandidate.mockResolvedValue(ok(stack))
     const store = useStacksStore()
@@ -439,7 +440,7 @@ describe('useStacksStore', () => {
     const candidate = diamondStackFixture()
     let finishAdoption: ((value: { status: 'ok'; data: Stack }) => void) | undefined
     mockCommands.listStacksForRepository.mockResolvedValueOnce(ok({
-      stacks: [], candidates: [{ stack: candidate, overlappingStackIds: [] }], rejected: [],
+      stacks: [], candidates: [{ stack: candidate, overlappingStackIds: [] }], rejected: [], discoveryState: 'available',
     })).mockResolvedValueOnce(listing([]))
     mockCommands.adoptStackCandidate.mockReturnValueOnce(new Promise<{ status: 'ok'; data: Stack }>(resolve => {
       finishAdoption = resolve
@@ -461,7 +462,7 @@ describe('useStacksStore', () => {
     const candidate = diamondStackFixture()
     let finishReload: ((value: ReturnType<typeof listing>) => void) | undefined
     mockCommands.listStacksForRepository.mockResolvedValueOnce(ok({
-      stacks: [], candidates: [{ stack: candidate, overlappingStackIds: [] }], rejected: [],
+      stacks: [], candidates: [{ stack: candidate, overlappingStackIds: [] }], rejected: [], discoveryState: 'available',
     })).mockReturnValueOnce(new Promise<ReturnType<typeof listing>>(resolve => { finishReload = resolve }))
       .mockResolvedValueOnce(listing([]))
     mockCommands.adoptStackCandidate.mockResolvedValue(ok(candidate))
@@ -482,7 +483,7 @@ describe('useStacksStore', () => {
   it('does not report adoption complete until the adopted stack appears in the listing', async () => {
     const candidate = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValueOnce(ok({
-      stacks: [], candidates: [{ stack: candidate, overlappingStackIds: [] }], rejected: [],
+      stacks: [], candidates: [{ stack: candidate, overlappingStackIds: [] }], rejected: [], discoveryState: 'available',
     })).mockResolvedValueOnce(listing([]))
     mockCommands.adoptStackCandidate.mockResolvedValue(ok(candidate))
     const store = useStacksStore()
@@ -563,6 +564,21 @@ describe('useStacksStore', () => {
 
     expect(store.stateFor(repoPath).loadState).toBe('error')
     expect(store.stateFor(repoPath).stacks).toEqual([])
+  })
+
+  it('rejects a listing without discovery state as a validation failure', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok({ stacks: [stack], candidates: [], rejected: [] }))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+
+    expect(store.stateFor(repoPath).loadState).toBe('error')
+    expect(store.stateFor(repoPath).loadError?.code).toBe('validation')
+    expect(store.stateFor(repoPath).discoveryState).toBe('repositoryUnavailable')
+    expect(store.stateFor(repoPath).stacks).toEqual([])
+    expect(store.selectedStack(repoPath)).toBeNull()
+    expect(mutatingCalls()).toBe(0)
   })
 
   it('never calls a mutating IPC command before the single restack confirm, then applies exactly once', async () => {

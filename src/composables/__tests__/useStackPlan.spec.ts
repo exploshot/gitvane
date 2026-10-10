@@ -11,6 +11,7 @@ import {
   isStackEdge,
   isStackImportPreview,
   isStackList,
+  isStackListingPayload,
   isStackMergeDetection,
   isStackNode,
   isStackNodePreviewVerdict,
@@ -84,6 +85,13 @@ describe('useStackPlan type guards', () => {
     expect(isStackNode({ branchName: 'a' })).toBe(false)
     expect(isStackEdge({ childBranch: 'a', parentBranch: 'b', forkOid: 'c' })).toBe(false)
     expect(isStackList([diamondStackFixture(), { id: 'x' }])).toBe(false)
+  })
+
+  it('requires the discovery state in a stack listing', () => {
+    const payload = { stacks: [diamondStackFixture()], candidates: [], rejected: [], discoveryState: 'available' }
+    expect(isStackListingPayload(payload)).toBe(true)
+    expect(isStackListingPayload({ stacks: payload.stacks, candidates: payload.candidates, rejected: payload.rejected })).toBe(false)
+    expect(isStackListingPayload({ ...payload, discoveryState: 'repositoryUnavailable' })).toBe(true)
   })
 
   it('validates a preview and an operation from untrusted IPC shapes', () => {

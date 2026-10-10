@@ -44,7 +44,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   getToken.mockReset().mockResolvedValue({ status: 'ok', data: TOKEN_A })
   stackRevision.mockReset().mockResolvedValue({ status: 'ok', data: 0 })
-  listStacks.mockReset().mockResolvedValue({ status: 'ok', data: { stacks: [], candidates: [], rejected: [] } })
+  listStacks.mockReset().mockResolvedValue({ status: 'ok', data: { stacks: [], candidates: [], rejected: [], discoveryState: 'available' } })
   reconcileStack.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   clearGraphSeedFilters()
   watchInstances.clear()
@@ -120,7 +120,7 @@ describe('automatic repository refresh', () => {
 
   it('reloads the stack list and reconciliation after a repository watch invalidation', async () => {
     const stack = linearStackFixture()
-    listStacks.mockResolvedValue({ status: 'ok', data: { stacks: [stack], candidates: [], rejected: [] } })
+    listStacks.mockResolvedValue({ status: 'ok', data: { stacks: [stack], candidates: [], rejected: [], discoveryState: 'available' } })
     reconcileStack.mockResolvedValue({
       status: 'ok', data: stack.nodes.map(node => ({ branchName: node.branchName, outcome: { kind: 'inSync' } })),
     })
@@ -151,7 +151,7 @@ describe('automatic repository refresh', () => {
     await flushPromises()
     expect(listStacks).toHaveBeenCalledOnce()
     watchFor(tabId).invalidate()
-    release({ status: 'ok', data: { stacks: [], candidates: [], rejected: [] } })
+    release({ status: 'ok', data: { stacks: [], candidates: [], rejected: [], discoveryState: 'available' } })
     await flushPromises()
 
     expect(listStacks).toHaveBeenCalledOnce()

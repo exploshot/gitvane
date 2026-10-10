@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { AdvisoryCorpusSyncOutcome, JobId, Stack, StashEntry, StashListing, SyncAdvisoryCorpusRequest } from '@/types/generated/bindings'
 
 import { QA_COMMAND_UNAVAILABLE } from '@/constants/qa'
+import { isStackListingPayload } from '@/composables/useStackPlan'
 import { isRepositoryChangeToken } from '@/constants/repositoryRefresh'
 import { registeredCommandNames } from '@/tests/support/rustSource'
 
@@ -151,6 +152,11 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
     )
     control.fail('reconcile_stack')
     await expect(internals.invoke('reconcile_stack', { repoPath: QA_STACK_REPO, stack })).rejects.toMatchObject({ code: 'ipc' })
+  })
+
+  it('returns a valid stack listing from the QA IPC mock', async () => {
+    const listing = await internals.invoke('list_stacks_for_repository', { repoPath: QA_STACK_REPO })
+    expect(isStackListingPayload(listing)).toBe(true)
   })
 
   it('opens the selected QA repository and returns a valid change token', async () => {

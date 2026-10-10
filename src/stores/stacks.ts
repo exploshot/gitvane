@@ -100,7 +100,7 @@ interface StackRepoState {
   adoptionBusy: boolean
   adoptionError: IpcError | null
   discoveryRejected: StackListingPayload['rejected']
-  discoveryState: NonNullable<StackListingPayload['discoveryState']>
+  discoveryState: StackListingPayload['discoveryState']
   loadError: IpcError | null
   reconciliationByStack: Record<string, StackReconciliation[]>
   reconciliationErrors: Record<string, IpcError>
@@ -691,6 +691,7 @@ export const useStacksStore = defineStore('stacks', {
         if (!isStackListingPayload(listing)) {
           state.loadError = malformedPayloadError()
           state.loadState = 'error'
+          state.discoveryState = 'repositoryUnavailable'
           state.stacks = []
           state.discoveryCandidates = []
           state.discoveryRejected = []
@@ -700,7 +701,7 @@ export const useStacksStore = defineStore('stacks', {
         state.stacks = listing.stacks
         state.discoveryCandidates = listing.candidates
         state.discoveryRejected = listing.rejected
-        state.discoveryState = listing.discoveryState ?? 'available'
+        state.discoveryState = listing.discoveryState
         state.loadState = 'ready'
         if (state.discoveryState === 'available') void this.refreshOverlaps(repoPath)
         else {

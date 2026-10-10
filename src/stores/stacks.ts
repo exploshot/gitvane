@@ -666,7 +666,6 @@ export const useStacksStore = defineStore('stacks', {
     async load(repoPath: string): Promise<void> {
       const state = this.repoState(repoPath)
       this.ensureOverlapListener()
-      void this.refreshOverlaps(repoPath)
       const generation = (this.generations[repoPath] ?? 0) + 1
       this.generations[repoPath] = generation
       state.loadState = 'loading'
@@ -698,6 +697,11 @@ export const useStacksStore = defineStore('stacks', {
         state.discoveryRejected = listing.rejected
         state.discoveryState = listing.discoveryState ?? 'available'
         state.loadState = 'ready'
+        if (state.discoveryState === 'available') void this.refreshOverlaps(repoPath)
+        else {
+          state.overlapReport = null
+          state.overlapError = null
+        }
         if (!listing.stacks.some((stack) => stack.id === state.selectedStackId)) this.selectStack(repoPath, listing.stacks[0]?.id ?? null)
       } catch (reason: unknown) {
         if (this.generations[repoPath] !== generation) return
@@ -720,6 +724,13 @@ export const useStacksStore = defineStore('stacks', {
       const task = (async () => {
         this.reloading[repoPath] = true
         try {
+          await this.load(repoPath)
+          const state = this.repoState(repoPath)
+          if (state.loadState !== 'ready') return
+          if (state.discoveryState !== 'available') {
+            delete this.revisions[repoPath]
+            return
+          }
           let currentRevision = revision
           if (currentRevision === undefined) {
             const result = await commands.stackRevision(repoPath)
@@ -727,11 +738,9 @@ export const useStacksStore = defineStore('stacks', {
             currentRevision = result.data
           }
           if (typeof currentRevision !== 'number' || !Number.isSafeInteger(currentRevision) || currentRevision < 0) throw malformedPayloadError()
-          await this.load(repoPath)
-          const state = this.repoState(repoPath)
-          if (state.loadState === 'ready') this.revisions[repoPath] = currentRevision
+          this.revisions[repoPath] = currentRevision
           const selected = state.stacks.find((stack) => stack.id === state.selectedStackId)
-          if (state.loadState === 'ready' && selected !== undefined) await this.reconcile(repoPath, selected)
+          if (selected !== undefined) await this.reconcile(repoPath, selected)
         } catch (reason: unknown) {
           const state = this.repoState(repoPath)
           state.loadError = toIpcError(reason, STACK_COPY.ipcFailed)

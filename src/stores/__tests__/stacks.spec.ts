@@ -90,6 +90,7 @@ function rejectedSubmissionReceiptFixture(): StackSubmissionReceipt {
 
 const mockCommands = vi.hoisted(() => ({
   listStacksForRepository: vi.fn(),
+  stackRevision: vi.fn(),
   adoptStackCandidate: vi.fn(),
   getWorktreeOverlaps: vi.fn(),
   readStackBranchSummaries: vi.fn(),
@@ -532,6 +533,26 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).stacks).toEqual([stack])
     expect(store.stateFor(repoPath).selectedStackId).toBe(stack.id)
     expect(store.stateFor(repoPath).discoveryState).toBe('repositoryUnavailable')
+  })
+
+  it.each([repoPath, `${repoPath}/worktree`])('classifies a removed repository or worktree at %s before requesting its stack revision', async path => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok({
+      stacks: [stack], candidates: [], rejected: [], discoveryState: 'repositoryUnavailable',
+    }))
+    mockCommands.stackRevision.mockResolvedValue(err('repository unavailable'))
+    const store = useStacksStore()
+
+    await store.reload(path)
+
+    expect(mockCommands.listStacksForRepository).toHaveBeenCalledOnce()
+    expect(mockCommands.listStacksForRepository).toHaveBeenCalledWith(path)
+    expect(mockCommands.stackRevision).not.toHaveBeenCalled()
+    expect(mockCommands.getWorktreeOverlaps).not.toHaveBeenCalled()
+    expect(store.stateFor(path).loadState).toBe('ready')
+    expect(store.stateFor(path).loadError).toBeNull()
+    expect(store.stateFor(path).discoveryState).toBe('repositoryUnavailable')
+    expect(store.stateFor(path).stacks).toEqual([stack])
   })
 
   it('rejects a malformed stack list instead of storing it', async () => {

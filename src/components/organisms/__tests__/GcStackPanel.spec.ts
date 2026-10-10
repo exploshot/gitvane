@@ -311,6 +311,9 @@ it('shows rejected local candidates alongside a valid saved stack', async () => 
 
 it('shows typed repository discovery unavailability while keeping saved stacks visible', async () => {
   const stack = diamondStackFixture()
+  mockCommands.stackRevision.mockResolvedValue({
+    status: 'error', error: { code: 'repository_not_found', message: 'Repository unavailable' },
+  })
   mockCommands.listStacksForRepository.mockResolvedValue(ok({
     stacks: [stack], candidates: [], rejected: [], discoveryState: 'repositoryUnavailable',
   }))
@@ -321,6 +324,8 @@ it('shows typed repository discovery unavailability while keeping saved stacks v
   expect(wrapper.find('[data-stack-discovery-unavailable]').exists()).toBe(true)
   expect(wrapper.get('[data-stack-discovery-unavailable]').text()).toContain('automatic discovery is unavailable')
   expect(wrapper.text()).toContain(stack.id)
+  expect(mockCommands.stackRevision).not.toHaveBeenCalled()
+  expect(wrapper.find('[data-stack-load-error]').exists()).toBe(false)
 })
 
 it('shows a candidate and adopts it through the stack store', async () => {

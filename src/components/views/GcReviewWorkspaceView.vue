@@ -82,6 +82,8 @@ const previewContext = ref<{
   baseRevision: string | null
   headRevision: string
 } | null>(null)
+const previewRequest = computed(() => previewContext.value === null ? null
+  : reviews.records[previewContext.value.tabId]?.detail?.request ?? null)
 const previewWidth = PREVIEW_COMPARISON_WIDTH_PX
 const previewReturnFocus = ref<HTMLElement | null>(null)
 const showAnalysis = computed(() => analysis.active.analysis !== null)
@@ -783,8 +785,8 @@ watch(mode, (next) => {
       :tab-id="previewContext.tabId"
       :repository-path="previewContext.repositoryPath"
       :pull-request-id="previewContext.pullRequestId"
-      :base-revision="previewContext.baseRevision"
-      :head-revision="previewContext.headRevision"
+      :base-revision="previewRequest === null ? previewContext.baseRevision : previewRequest.baseOid"
+      :head-revision="previewRequest === null ? previewContext.headRevision : previewRequest.headOid"
       @close="onPreviewClosed"
     />
     <GcReviewShortcutSheet

@@ -266,6 +266,34 @@ describe('GcReviewWorkspaceView', () => {
     expect(wrapper.find('[data-ui="preview.comparison"]').exists()).toBe(false)
   })
 
+  it('warns when the open comparison no longer matches the live PR revisions', async () => {
+    const initial = review()
+    initial.request.baseOid = baseOid
+    commands.getProviderReview.mockResolvedValue({ status: 'ok', data: initial })
+    const id = openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    await wrapper.get('[data-ui="preview.action"]').trigger('click')
+    await flushPromises()
+
+    const record = useReviewTabsStore().records[id]
+    if (record?.detail === null || record === undefined) throw new Error('Review fixture did not load')
+    const nextBase = 'e'.repeat(40)
+    const nextHead = 'd'.repeat(40)
+    record.detail = { ...record.detail, request: { ...record.detail.request,
+      baseOid: nextBase, headOid: nextHead } }
+    await flushPromises()
+
+    expect(wrapper.get('[data-ui="preview.stale-pair"]').text()).toBe(PREVIEW_COPY.stalePair)
+    expect(wrapper.get('[data-ui="preview.refresh-pair"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="preview.refresh-pair"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-ui="preview.stale-pair"]').exists()).toBe(false)
+    expect(commands.resolvePreviewIdentity).toHaveBeenCalledWith('/repo', 'pull-request-7', nextBase)
+    expect(commands.resolvePreviewIdentity).toHaveBeenCalledWith('/repo', 'pull-request-7', nextHead)
+  })
+
   it('reconciles pending drafts when the provider head moves and shows orphaned locations', async () => {
     const initial = review()
     initial.request.baseOid = baseOid

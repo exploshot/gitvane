@@ -49,7 +49,6 @@ pub use dropped_entity_change::{DroppedEntityChange, NewDroppedEntityChange};
 
 mod commit_index;
 pub use commit_index::{CommitIndexStatus, CommitRange, HistoryIndexStatus};
-pub mod repository_insights;
 pub use repository_insights::{
     GraphDateBin, GraphDateMap, GraphDateMapOutcome, GraphDateSelection, GraphDateSelectionOutcome,
     GraphHeatMetric, GraphHeatPoint, GraphHeatRange, GraphHeatRangeOutcome,
@@ -938,6 +937,36 @@ pub struct GraphPageRequest {
     pub pinned_sha: Option<String>,
     pub cursor: Option<GraphCursor>,
     pub limit: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum HistorySearchMode {
+    Occurrences,
+    ChangedLines,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistorySearchRequest {
+    pub mode: HistorySearchMode,
+    pub pattern: String,
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HistorySearchHit {
+    pub sha: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HistorySearchOutcome {
+    pub hits: Vec<HistorySearchHit>,
+    pub examined: u32,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

@@ -77,6 +77,25 @@ fn admission_reports_an_unregistered_missing_path_as_unavailable() {
     );
 }
 
+#[test]
+fn admission_distinguishes_an_existing_non_repository_from_an_ungranted_repository() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let plain = root.path().join("plain");
+    std::fs::create_dir(&plain).expect("plain directory");
+    let repository = root.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    let scope = RepositoryScope::default();
+
+    assert!(matches!(
+        scope.admit(&plain),
+        Err(Error::RepositoryNotFound { path }) if path == plain
+    ));
+    assert!(matches!(
+        scope.admit(&repository),
+        Err(Error::RepositoryNotInSession { path: Some(path) }) if path == repository
+    ));
+}
+
 #[cfg(unix)]
 #[test]
 fn admission_marks_missing_git_directory_unavailable() {

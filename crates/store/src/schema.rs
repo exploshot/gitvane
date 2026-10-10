@@ -191,6 +191,7 @@ pub fn durable_table_registry() -> [&'static str; 18] {
         WORKSPACE_SESSION_TABLE.name(),
         COMMIT_NODE_CACHE_TABLE.name(),
         HISTORY_SIZE_CACHE_TABLE.name(),
+        COUPLING_CACHE_TABLE.name(),
         GRAPH_DATE_CACHE_TABLE.name(),
         GRAPH_HEAT_CACHE_TABLE.name(),
         CACHE_ENTRY_BYTES_TABLE.name(),

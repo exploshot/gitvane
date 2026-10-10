@@ -14,6 +14,102 @@ use shared_types::repository_insights::{
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::ReadResult;
 
+async fn non_repository_read(path: &str) -> IpcError {
+    ngg::ipc::dispatch::run_repository_read(
+        None,
+        path.to_owned(),
+        workspace_runtime::reads::ReadOperation::Status {},
+        workspace_runtime::reads::ReadServices::default(),
+        None,
+    )
+    .await
+    .expect_err("non repository read must be unavailable")
+}
+
+#[tokio::test]
+async fn existing_non_repository_is_typed_unavailable_through_ipc_scope() {
+    let directory = tempfile::tempdir().expect("non repository directory");
+    let path = directory.path().to_str().expect("UTF-8 path");
+    let error = non_repository_read(path).await;
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotFound);
+    let operation = ngg::ipc::dispatch::run_repository_operation(
+        path.to_owned(),
+        ngg::ipc::dispatch::GitOperationKind::Read,
+        || Ok(()),
+    )
+    .await
+    .expect_err("non repository operation must be unavailable");
+    assert_eq!(operation.code, IpcErrorCode::RepositoryNotFound);
+    let stack = ngg::ipc::dispatch::run_repository_identity_operation(
+        path.to_owned(),
+        ngg::ipc::dispatch::GitOperationKind::Read,
+        |identity_path| -> shared_errors::Result<std::path::PathBuf> { Ok(identity_path) },
+    )
+    .await
+    .expect_err("stack identity must be unavailable");
+    assert_eq!(stack.code, IpcErrorCode::RepositoryNotFound);
+    let draft = ngg::ipc::dispatch::run_repository_workdir_operation(
+        path.to_owned(),
+        ngg::ipc::dispatch::GitOperationKind::Read,
+        |_| Ok(()),
+    )
+    .await
+    .expect_err("review draft repository must be unavailable");
+    assert_eq!(draft.code, IpcErrorCode::RepositoryNotFound);
+    let history = ngg::ipc::dispatch::run_repository_read_in_lane(
+        None,
+        path.to_owned(),
+        workspace_runtime::reads::ReadOperation::Status {},
+        workspace_runtime::reads::ReadServices::default(),
+        None,
+        workspace_runtime::jobs::JobLane::Background,
+    )
+    .await
+    .expect_err("history repository must be unavailable");
+    assert_eq!(history.code, IpcErrorCode::RepositoryNotFound);
+
+    let coupling = validate_coupling_read(Err(error), &[]).expect("coupling unavailable");
+    assert!(matches!(
+        coupling,
+        CouplingReport::Unavailable { reason: CouplingUnavailableReason::Repository }
+    ));
+    let history = classify_history_size_read(Err(non_repository_read(path).await))
+        .expect("history unavailable");
+    assert!(matches!(
+        history,
+        HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Repository }
+    ));
+    let hotspots = classify_file_hotspots_read(Err(non_repository_read(path).await))
+        .expect("hotspots unavailable");
+    assert!(matches!(hotspots, FileHotspots::Unavailable { .. }));
+    let date_map = classify_graph_date_map_read(Err(non_repository_read(path).await))
+        .expect("date map unavailable");
+    assert!(matches!(
+        date_map,
+        GraphDateMapOutcome::Unavailable { reason: GraphInsightUnavailableReason::Repository }
+    ));
+    let selection = classify_graph_date_selection_read(Err(non_repository_read(path).await))
+        .expect("date selection unavailable");
+    assert!(matches!(
+        selection,
+        GraphDateSelectionOutcome::Unavailable {
+            reason: GraphInsightUnavailableReason::Repository
+        }
+    ));
+    let heat =
+        classify_graph_heat_read(Err(non_repository_read(path).await)).expect("heat unavailable");
+    assert!(matches!(
+        heat,
+        GraphHeatRangeOutcome::Unavailable { reason: GraphInsightUnavailableReason::Repository }
+    ));
+    let message =
+        unavailable_message_insights(non_repository_read(path).await).expect("message unavailable");
+    assert_eq!(message.availability, shared_types::MessageAvailability::Unavailable);
+    let stats = classify_agent_run_stats(Err(non_repository_read(path).await))
+        .expect("agent stats unavailable");
+    assert_eq!(stats, RepositoryAgentRunStatsOutcome::RepositoryUnavailable);
+}
+
 #[test]
 fn denied_coupling_read_remains_an_ipc_error() {
     let selected = vec!["src/a.ts".to_owned()];

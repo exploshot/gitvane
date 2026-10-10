@@ -165,8 +165,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 65;
-const TYPED_READ_COMMANDS: usize = 37;
+const READ_REGISTRY_COMMANDS: usize = 66;
+const TYPED_READ_COMMANDS: usize = 38;
 const REMOTE_SAMPLE_VARIANT: &str = "MessageInsightsSample";
 const REMOTE_SAMPLE_COMMANDS: usize = 1;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
@@ -187,6 +187,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "FileBlame",
     "FileHistory",
     "GraphPage",
+    "HistorySearch",
     "HistoryPurges",
     "HistorySize",
     "MergeConflicts",
@@ -450,7 +451,8 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 35] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 36] = [
+    "search_history",
     "start_agent_run",
     "start_preview",
     "analyze_dependencies",

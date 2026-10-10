@@ -701,7 +701,17 @@ impl RepositoryScope {
                 }
                 Ok(grant)
             }
-            None => Err(refuse_repository(path)),
+            None => {
+                let source = path.to_str().ok_or_else(|| refuse_repository(path))?;
+                match git_engine::repository_metadata(source) {
+                    Ok(_) => Err(refuse_repository(path)),
+                    Err(
+                        shared_errors::Error::RepositoryPathUnavailable { .. }
+                        | shared_errors::Error::RepositoryNotFound { .. },
+                    ) => Err(shared_errors::Error::RepositoryNotFound { path: path.to_path_buf() }),
+                    Err(_) => Err(refuse_repository(path)),
+                }
+            }
         }
     }
 

@@ -993,38 +993,24 @@ pub(super) fn delete(
                 interactive,
                 &policy,
             )?;
-            if !(current_oid.is_none()
-                && matches!(&error, Error::RemoteTransport { reason } if *reason == SSH_TRANSPORT_FAILED))
-            {
-                if current_oid != Some(deleted_oid) {
-                    return Err(Error::RemoteBranchDeleteRefused {
-                        remote_name: remote_name.to_owned(),
-                        branch_name: branch_name.to_owned(),
-                        expected_remote_oid: deleted_oid.to_string(),
-                        advertised_remote_oid: current_oid.map(|oid| oid.to_string()),
-                    });
-                }
-                return Err(classify_push_error(
-                    error,
-                    url,
-                    remote_name,
-                    branch_name,
-                    branch_ref,
-                    deleted_oid,
-                    observed,
-                ));
+            if current_oid != Some(deleted_oid) {
+                return Err(Error::RemoteBranchDeleteRefused {
+                    remote_name: remote_name.to_owned(),
+                    branch_name: branch_name.to_owned(),
+                    expected_remote_oid: deleted_oid.to_string(),
+                    advertised_remote_oid: current_oid.map(|oid| oid.to_string()),
+                });
             }
-        } else {
-            return Err(classify_push_error(
-                error,
-                url,
-                remote_name,
-                branch_name,
-                branch_ref,
-                deleted_oid,
-                observed,
-            ));
         }
+        return Err(classify_push_error(
+            error,
+            url,
+            remote_name,
+            branch_name,
+            branch_ref,
+            deleted_oid,
+            observed,
+        ));
     }
     Ok(DeleteRemoteBranchOutcome {
         remote_name: remote_name.to_owned(),

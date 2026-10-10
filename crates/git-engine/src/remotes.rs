@@ -1281,14 +1281,16 @@ fn push_named_branch_with_checkpoint(
             source,
         )?;
         if !is_tag
-            && update_pushed_tracking_refs(
-                &repo,
-                &remote_name,
-                &destination_ref,
-                local_oid,
-                environment,
+            && !matches!(
+                tracking_refs_match(
+                    &repo,
+                    &remote_name,
+                    &destination_ref,
+                    Some(local_oid),
+                    environment,
+                ),
+                Ok(true)
             )
-            .is_err()
         {
             outcome.warnings.push(shared_types::PushWarning::TrackingRefStale);
         }
@@ -1483,6 +1485,43 @@ fn update_pushed_tracking_refs(
             .map_err(|error| git_err(OP_PUSH, error))?;
     }
     Ok(())
+}
+
+fn tracking_refs_match(
+    repo: &Repository,
+    remote_name: &str,
+    destination_ref: &str,
+    expected: Option<Oid>,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<bool, Error> {
+    let refspecs = if environment == crate::GitEnvironmentPolicy::HonourCaller {
+        caller_fetch_values(
+            repo,
+            &format!("remote.{remote_name}{FETCH_CONFIG_SUFFIX}"),
+            environment,
+        )?
+    } else {
+        let remote = find_remote(repo, remote_name)?;
+        remote
+            .refspecs()
+            .filter(|spec| spec.direction() == Direction::Fetch)
+            .map(|spec| spec.str().map(str::to_owned).map_err(|error| git_err(OP_PUSH, error)))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    if excluded_by_refspecs(&refspecs, destination_ref) {
+        return Ok(true);
+    }
+    for refspec in refspecs {
+        let Some(tracking_ref) = pushed_tracking_ref(&refspec, destination_ref) else {
+            continue;
+        };
+        match repo.find_reference(&tracking_ref) {
+            Ok(reference) if reference.target() == expected => {}
+            Err(error) if error.code() == ErrorCode::NotFound && expected.is_none() => {}
+            Ok(_) | Err(_) => return Ok(false),
+        }
+    }
+    Ok(true)
 }
 
 fn remove_deleted_tracking_refs(
@@ -1683,7 +1722,10 @@ pub fn delete_remote_branch_with_checkpoint(
             checkpoint,
             source,
         )?;
-        if remove_deleted_tracking_refs(&repo, &remote_name, &branch_ref, environment).is_err() {
+        if !matches!(
+            tracking_refs_match(&repo, &remote_name, &branch_ref, None, environment),
+            Ok(true)
+        ) {
             outcome.warnings.push(shared_types::PushWarning::TrackingRefStale);
         }
         return Ok(outcome);

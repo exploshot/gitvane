@@ -1240,6 +1240,49 @@ fn failed_author_cleans_author_completed_before_cancellation() {
     run_live_flow_test(|| failed_author_cancels_concurrent_authors_inner(true));
 }
 
+#[test]
+fn abandoned_author_completion_removes_its_clean_worktree() {
+    run_live_flow_test(|| async {
+        let round_trip = reviewed_round_trip().await;
+        let run_id = AgentRunId::generate().expect("late author ID");
+        round_trip
+            .services
+            .abandon_author_worktrees(&[run_id])
+            .await
+            .expect("mark failed flow author");
+        let request = AgentRunRequest::new(
+            run_id,
+            round_trip.repository_path.clone(),
+            RunKind::Author,
+            format!("author:{}:{TITLE}", round_trip.staged.base_oid),
+            IsolationClass::MicroVm,
+            AgentRunInput::new(
+                BoundedText::new(INSTRUCTIONS.to_owned()).expect("author instructions"),
+                vec![],
+            )
+            .expect("author input"),
+        )
+        .expect("author request");
+        round_trip.services.submit(request).await.expect("late author submission");
+        tokio::time::timeout(STATE_DEADLINE, async {
+            loop {
+                let run = round_trip.services.get(run_id).await.expect("late author state");
+                if run.state == RunState::Completed
+                    && run.disposition == WorktreeDisposition::Removed
+                {
+                    assert!(
+                        !Path::new(run.worktree_path.as_deref().expect("worktree path")).exists()
+                    );
+                    break;
+                }
+                tokio::time::sleep(STATE_POLL).await;
+            }
+        })
+        .await
+        .expect("late author cleanup deadline");
+    });
+}
+
 async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
     let scratch = tempfile::tempdir().expect("flow scratch");
     let path = scratch.path().join("repository");

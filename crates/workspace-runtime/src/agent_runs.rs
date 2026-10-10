@@ -324,6 +324,7 @@ pub struct RunServices {
     mcp_host: Option<Arc<dyn RunMcpHost>>,
     bus: Option<BusService>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
+    abandoned_authors: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     terminal_recovery: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     pending_recovery_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopProof>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
@@ -497,6 +498,7 @@ impl RunServices {
             mcp_host: None,
             bus: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
+            abandoned_authors: Arc::new(AsyncMutex::new(HashSet::new())),
             terminal_recovery: Arc::new(AsyncMutex::new(HashSet::new())),
             pending_recovery_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
             outputs: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -2502,6 +2504,12 @@ impl RunServices {
                             entry.account_lease = None;
                             match cleanup_live(lifecycle.as_ref(), entry, &settled).await {
                                 Ok(_) => {
+                                    if settled.run.kind == RunKind::Author
+                                        && let Err(error) =
+                                            services.cleanup_abandoned_author(run_id).await
+                                    {
+                                        eprintln!("abandoned author cleanup failed: {error}");
+                                    }
                                     entries.remove(&run_id);
                                     #[cfg(feature = "test-support")]
                                     services.state_notify.notify_waiters();
@@ -2818,6 +2826,48 @@ impl RunServices {
             now_ms()?.max(record.run.updated_at_ms),
         )?;
         self.store.transition_agent_run(run_id, record.run.revision, next, step).await
+    }
+
+    pub async fn abandon_author_worktrees(&self, run_ids: &[AgentRunId]) -> Result<()> {
+        let mut abandoned = self.abandoned_authors.lock().await;
+        abandoned.extend(run_ids.iter().copied());
+        for run_id in run_ids {
+            let run = match self.get(*run_id).await {
+                Ok(run) => run,
+                Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => continue,
+                Err(error) => return Err(error),
+            };
+            if run.state == RunState::Completed
+                && run.disposition == WorktreeDisposition::CleanRemovable
+            {
+                self.remove_completed_author_worktree(*run_id).await?;
+                abandoned.remove(run_id);
+            } else if (run.state == RunState::Completed
+                && run.disposition != WorktreeDisposition::Active)
+                || matches!(
+                    run.state,
+                    RunState::Cancelled | RunState::Failed | RunState::RecoveryBlocked
+                )
+            {
+                abandoned.remove(run_id);
+            }
+        }
+        Ok(())
+    }
+
+    async fn cleanup_abandoned_author(&self, run_id: AgentRunId) -> Result<()> {
+        let mut abandoned = self.abandoned_authors.lock().await;
+        if !abandoned.contains(&run_id) {
+            return Ok(());
+        }
+        let run = self.get(run_id).await?;
+        if run.state == RunState::Completed
+            && run.disposition == WorktreeDisposition::CleanRemovable
+        {
+            self.remove_completed_author_worktree(run_id).await?;
+        }
+        abandoned.remove(&run_id);
+        Ok(())
     }
 
     pub async fn verify_fence(&self, run_id: AgentRunId, expected_fence: u64) -> Result<()> {

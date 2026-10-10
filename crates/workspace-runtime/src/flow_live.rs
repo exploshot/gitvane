@@ -280,19 +280,8 @@ impl LiveFlowRunner {
                 eprintln!("flow author cancellation failed: {error}");
             }
         }
-        for run_id in run_ids {
-            match self.runs.get(*run_id).await {
-                Ok(run)
-                    if run.state == RunState::Completed
-                        && run.disposition == WorktreeDisposition::CleanRemovable =>
-                {
-                    if let Err(error) = self.runs.remove_completed_author_worktree(*run_id).await {
-                        eprintln!("flow author cancellation failed: {error}");
-                    }
-                }
-                Ok(_) | Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => {}
-                Err(error) => eprintln!("flow author cancellation failed: {error}"),
-            }
+        if let Err(error) = self.runs.abandon_author_worktrees(run_ids).await {
+            eprintln!("flow author cancellation failed: {error}");
         }
     }
 

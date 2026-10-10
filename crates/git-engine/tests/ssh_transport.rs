@@ -552,6 +552,114 @@ fn ssh_delete_reports_stale_tracking_ref_after_remote_accepts_deletion() {
 }
 
 #[test]
+fn ssh_push_reports_stale_tracking_ref_after_remote_accepts_update() {
+    if isolated_ssh_test(
+        "ssh_transport::ssh_push_reports_stale_tracking_ref_after_remote_accepts_update",
+    ) {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-push-stale-tracking-ref");
+    local_transport(&fixture);
+    let old = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    let new = advance_local(&fixture);
+    let lock = fixture.local.path().join("refs/remotes/origin/main.lock");
+    std::fs::write(&lock, "tracking update blocked").unwrap();
+
+    let outcome = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), old);
+    assert!(outcome.warnings.contains(&PushWarning::TrackingRefStale));
+    std::fs::remove_file(lock).unwrap();
+}
+
+#[test]
+fn ssh_push_ignores_tracking_ref_without_fetch_mapping() {
+    if isolated_ssh_test("ssh_transport::ssh_push_ignores_tracking_ref_without_fetch_mapping") {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-push-unmapped-tracking-ref");
+    local_transport(&fixture);
+    fixture
+        .local
+        .config()
+        .unwrap()
+        .set_str("remote.origin.fetch", "+refs/heads/other:refs/remotes/origin/other")
+        .unwrap();
+    let old = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    let new = advance_local(&fixture);
+
+    let outcome = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), old);
+    assert!(!outcome.warnings.contains(&PushWarning::TrackingRefStale));
+}
+
+#[test]
+fn ssh_delete_refuses_concurrent_remote_deletion_after_failed_push() {
+    if isolated_ssh_test(
+        "ssh_transport::ssh_delete_refuses_concurrent_remote_deletion_after_failed_push",
+    ) {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-delete-concurrent-deletion");
+    local_transport(&fixture);
+    allow_current_branch_deletion(&fixture);
+    let before = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let hook = format!(
+        "#!/bin/sh\nset -e\nenv -u GIT_DIR -u GIT_WORK_TREE git --git-dir='{}' update-ref -d {MAIN_REF} {before}\n",
+        fixture.remote.path().display(),
+    );
+    install_pre_push_hook(&fixture.local, &hook);
+
+    let error = delete_remote_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &DeleteRemoteBranchRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            expected_remote_oid: Some(before.to_string()),
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::RemoteBranchDeleteRefused {
+        expected_remote_oid, advertised_remote_oid: None, ..
+    } if expected_remote_oid == before.to_string()));
+    assert!(fixture.remote.find_reference(MAIN_REF).is_err());
+}
+
+#[test]
 fn ssh_delete_refuses_stale_expected_remote_oid() {
     if isolated_ssh_test("ssh_transport::ssh_delete_refuses_stale_expected_remote_oid") {
         return;

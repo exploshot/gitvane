@@ -736,7 +736,7 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
                 let optional_booleans = &optional_booleans;
                 (MIN_EMITTED_VALUES..=joint_limit).flat_map(move |paths_min| {
                     let refs_min = joint_limit - paths_min + MIN_EMITTED_VALUES;
-                    (0..(1 << optional_booleans.len())).map(move |false_mask| {
+                    (0_u32..(1_u32 << optional_booleans.len())).map(move |false_mask| {
                         let boolean_clauses: Vec<_> = optional_booleans
                             .iter()
                             .enumerate()

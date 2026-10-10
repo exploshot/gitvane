@@ -17,7 +17,7 @@ const LIST_ABOUT: &str = "List unresolved merge conflicts";
 const RESOLVE_ABOUT: &str = "Resolve a conflicted path with ours or theirs";
 const LIST_COMMAND: &str = "conflicts.list";
 const RESOLVE_COMMAND: &str = "conflicts.resolve";
-const PATH_HELP: &str = "Conflicted path relative to the current directory";
+const PATH_HELP: &str = "Conflicted path shown by conflicts list";
 const OURS_HELP: &str = "Resolve using our side of the conflict";
 const THEIRS_HELP: &str = "Resolve using their side of the conflict";
 const CHOICE_REQUIRED: &str = "pass exactly one of --ours or --theirs";
@@ -194,7 +194,7 @@ async fn resolve(target: &Target, args: ResolveArgs) -> Result<Output, Failure> 
         (false, true) => ConflictResolutionChoice::Theirs,
         _ => return Err(Error::Validation { reason: CHOICE_REQUIRED.to_owned() }.into()),
     };
-    let path = target.path_argument(&args.path)?;
+    let path = target.conflict_path_argument(&args.path)?;
     let resolutions = vec![ConflictResolution { path: path.clone(), choice }];
     let result = target.mutate(MutationOperation::ResolveConflicts { resolutions }).await?;
     let MutationResult::ResolveConflicts(()) = &result else {

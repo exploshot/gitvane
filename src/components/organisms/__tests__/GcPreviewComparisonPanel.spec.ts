@@ -16,7 +16,7 @@ vi.mock('@/api/preview', () => api)
 vi.mock('@/components/atoms/GcModal.vue', async () => {
   const { defineComponent, h } = await import('vue')
   return { default: defineComponent({
-    props: ['open'],
+    props: { open: Boolean },
     setup(props, { slots }) { return () => props.open ? h('div', slots.default?.()) : null },
   }) }
 })
@@ -370,10 +370,9 @@ describe('GcPreviewComparisonPanel', () => {
     expect(wrapper.find('[data-ui="preview.before"]').exists()).toBe(false)
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.close}"]`).trigger('click')
     await flushPromises()
-    expect(store.stop).toHaveBeenCalledTimes(1)
-    expect(store.stop).toHaveBeenCalledWith(headId)
+    expect(store.stop).not.toHaveBeenCalled()
     wrapper.unmount()
-    expect(store.stop).toHaveBeenCalledTimes(1)
+    expect(store.stop).not.toHaveBeenCalled()
   })
 
   it('keeps the exact before and after commits when the PR is force pushed', async () => {
@@ -390,7 +389,7 @@ describe('GcPreviewComparisonPanel', () => {
     expect(wrapper.get('[data-ui="preview.stale-pair"]').text()).toBe(PREVIEW_COPY.stalePair)
     await wrapper.get('[data-ui="preview.refresh-pair"]').trigger('click')
     await flushPromises()
-    expect(store.stop).toHaveBeenCalledWith(baseId)
+    expect(store.stop).not.toHaveBeenCalledWith(baseId)
     expect(store.stop).toHaveBeenCalledWith(headId)
     expect(wrapper.findAllComponents(GcPreviewPanel)[1]?.props('revision')).toBe(NEXT_HEAD)
   })
@@ -422,11 +421,12 @@ describe('GcPreviewComparisonPanel', () => {
     await wrapper.get('[data-ui="preview.show-after"]').trigger('click')
     expect(wrapper.get('[data-ui="preview.before"]').isVisible()).toBe(false)
     expect(wrapper.find('[data-ui="preview.after"]').exists()).toBe(true)
-    expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.vm).toBe(sides[0]?.vm)
+    expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.element).toBe(sides[0]?.element)
     expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.props('browserVisible')).toBe(false)
     await wrapper.get('[data-ui="preview.show-before"]').trigger('click')
+    await flushPromises()
     expect(wrapper.get('[data-ui="preview.before"]').isVisible()).toBe(true)
-    expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.vm).toBe(sides[0]?.vm)
+    expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.element).toBe(sides[0]?.element)
     expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.props('browserVisible')).toBe(true)
     expect(store.stop).not.toHaveBeenCalled()
   })
@@ -442,8 +442,9 @@ describe('GcPreviewComparisonPanel', () => {
     await wrapper.get('[data-ui="preview.show-after"]').trigger('click')
     expect(wrapper.get('[data-ui="preview.before"]').isVisible()).toBe(false)
     await wrapper.get('[data-ui="preview.show-before"]').trigger('click')
+    await flushPromises()
     expect(wrapper.get('[data-ui="preview.before"]').isVisible()).toBe(true)
-    expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.vm).toBe(sides[0]?.vm)
+    expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.element).toBe(sides[0]?.element)
     expect(store.stop).not.toHaveBeenCalled()
   })
 
@@ -927,6 +928,8 @@ describe('GcPreviewComparisonPanel', () => {
   })
 
   it('stops both disposable sessions during teardown', async () => {
+    store.records[baseId] = { session: { phase: 'running', guestRunning: true } }
+    store.records[headId] = { session: { phase: 'ready', guestRunning: true } }
     const wrapper = mount(GcPreviewComparisonPanel, { props })
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.close}"]`).trigger('click')
     await flushPromises()

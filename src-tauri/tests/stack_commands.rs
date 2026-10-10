@@ -1895,12 +1895,11 @@ async fn typed_ipc_import_refuses_unsupported_or_busy_graphite_and_gitbutler_met
             refusal.refusal,
             Some(IpcRefusal::Stack { reason: IpcStackRefusal::ForeignSchemaUnsupported })
         ));
-        let listed = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
-            .await
-            .unwrap()
-            .stacks;
-        assert_eq!(listed.len(), 1);
-        assert!(matches!(&listed[0].provenance, StackProvenance::Native {}));
+        let listed =
+            ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
+        assert!(listed.stacks.is_empty());
+        assert_eq!(listed.candidates.len(), 1);
+        assert!(matches!(&listed.candidates[0].stack.provenance, StackProvenance::Native {}));
         assert_metadata_bytes_unchanged(&metadata_paths, &metadata_before);
         unsupported.push(tool);
 
@@ -1925,12 +1924,11 @@ async fn typed_ipc_import_refuses_unsupported_or_busy_graphite_and_gitbutler_met
             refusal.refusal,
             Some(IpcRefusal::Stack { reason: IpcStackRefusal::ForeignToolBusy })
         ));
-        let listed = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
-            .await
-            .unwrap()
-            .stacks;
-        assert_eq!(listed.len(), 1);
-        assert!(matches!(&listed[0].provenance, StackProvenance::Native {}));
+        let listed =
+            ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
+        assert!(listed.stacks.is_empty());
+        assert_eq!(listed.candidates.len(), 1);
+        assert!(matches!(&listed.candidates[0].stack.provenance, StackProvenance::Native {}));
         assert_metadata_bytes_unchanged(&metadata_paths, &metadata_before);
         busy.push(tool);
     }

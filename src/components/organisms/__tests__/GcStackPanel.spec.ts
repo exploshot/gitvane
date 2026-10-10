@@ -323,7 +323,7 @@ it('shows typed repository discovery unavailability while keeping saved stacks v
 
   expect(wrapper.find('[data-stack-discovery-unavailable]').exists()).toBe(true)
   expect(wrapper.get('[data-stack-discovery-unavailable]').text()).toContain('automatic discovery is unavailable')
-  expect(wrapper.text()).toContain(stack.id)
+  expect(wrapper.find(`[data-stack-id="${stack.id}"]`).exists()).toBe(true)
   expect(mockCommands.stackRevision).not.toHaveBeenCalled()
   expect(wrapper.find('[data-stack-load-error]').exists()).toBe(false)
 })

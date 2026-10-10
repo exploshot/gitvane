@@ -1034,6 +1034,7 @@ export const useStacksStore = defineStore('stacks', {
         state.checkoutRefresh = null
         state.checkoutRefreshError = null
         await this.load(repoPath)
+        if (state.loadState === 'error') state.restore = result.data
         await this.loadRecoveries(repoPath)
         await this.loadRestorePoints(repoPath)
         await this.afterMutation(repoPath)

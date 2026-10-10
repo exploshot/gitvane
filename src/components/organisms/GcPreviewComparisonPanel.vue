@@ -56,6 +56,7 @@ watch(repositoryUnavailable, unavailable => {
 const closing = ref(false)
 const stopError = ref(false)
 const pendingStops = new Set<string>()
+const pendingLookupStops = new Set<string>()
 const stale = computed(() => pair.value.tabId !== props.tabId
   || pair.value.repositoryPath !== props.repositoryPath
   || pair.value.pullRequestId !== props.pullRequestId
@@ -104,13 +105,28 @@ async function stopBoth(): Promise<boolean> {
   const sides = identicalRevisions.value
     ? [[headId.value, headState.value] as const]
     : [[baseId.value, baseState.value] as const, [headId.value, headState.value] as const]
+  for (const [id, state] of sides) {
+    if (pendingLookupStops.has(id) && state?.session === null && state.loading !== true
+      && (state.sessionLookups ?? 0) === 0 && state.unavailable == null && state.error == null) {
+      pendingLookupStops.delete(id)
+      pendingStops.delete(id)
+    }
+  }
   const targets = sides.filter(([id, state]) => active(state) || pendingStops.has(id))
   const results = await Promise.allSettled(targets.map(([id]) => store.stop(id)))
   results.forEach((result, index) => {
     const target = targets[index]
     if (target === undefined) return
-    if (result.status === 'fulfilled' && result.value) pendingStops.delete(target[0])
-    else pendingStops.add(target[0])
+    if (result.status === 'fulfilled' && result.value) {
+      pendingStops.delete(target[0])
+      pendingLookupStops.delete(target[0])
+    } else {
+      pendingStops.add(target[0])
+      if (target[1]?.session === null && (target[1]?.loading === true || (target[1]?.sessionLookups ?? 0) > 0)
+        && target[1]?.startPendingConfirmation !== true && target[1]?.unavailableFromSessionLookup !== true) {
+        pendingLookupStops.add(target[0])
+      }
+    }
   })
   return results.every(result => result.status === 'fulfilled' && result.value)
 }
@@ -267,7 +283,7 @@ defineExpose({
     <p v-if="!repositoryUnavailable && copiedFrom !== null" data-ui="preview.configuration-source">{{ copy.configurationSource(copiedFrom) }}</p>
     <p v-if="!repositoryUnavailable && configurationError !== null" role="status" data-ui="preview.configuration-error">{{ configurationError }}</p>
     <div class="comparison-sides" :class="{ 'comparison-sides--single': identicalRevisions || view !== 'sideBySide' }">
-      <section v-if="!identicalRevisions" v-show="view !== 'after'" class="comparison-side" :aria-label="copy.before" data-ui="preview.before">
+      <section v-if="!identicalRevisions" class="comparison-side" :style="{ display: view === 'after' ? 'none' : undefined }" :aria-label="copy.before" data-ui="preview.before">
         <p v-if="pair.baseRevision === null" role="status">{{ copy.baseAbsent }}</p>
         <template v-else>
           <GcPreviewPanel ref="basePane" :key="baseId" :tab-id="baseId"

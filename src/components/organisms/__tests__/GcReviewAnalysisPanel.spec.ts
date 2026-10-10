@@ -541,13 +541,13 @@ describe('GcReviewAnalysisPanel', () => {
     const wrapper = mount(GcReviewAnalysisPanel, { props: {
       analysis: twoStackAnalysis(), density: '1x', error: null, recovery: null,
     } })
-    expect(wrapper.text()).toContain('The runtime path establishes the expected behavior.')
+    expect(wrapper.text()).toContain('Start with the request path, then verify the binary asset has no line evidence.')
     await wrapper.setProps({ error: 'Link a local repository.', recovery: 'linkLocalRepository', repositoryUnavailable: true })
     expect(wrapper.find('.review-analysis-intent').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('The runtime path establishes the expected behavior.')
+    expect(wrapper.text()).not.toContain('Start with the request path, then verify the binary asset has no line evidence.')
     expect(wrapper.get('.review-analysis-empty').text()).toContain('Link a local repository.')
     await wrapper.setProps({ error: null, recovery: null, repositoryUnavailable: false })
-    expect(wrapper.text()).toContain('The runtime path establishes the expected behavior.')
+    expect(wrapper.text()).toContain('Start with the request path, then verify the binary asset has no line evidence.')
   })
 
   it.each(['over-budget preparation', 'inventory refusal'])('keeps retained analysis visible for %s', async error => {

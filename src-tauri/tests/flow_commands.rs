@@ -1,8 +1,27 @@
-use shared_types::flow::FlowNodeType;
+use agents::{LeaseService, SystemLeaseClock};
+use shared_types::flow::{FlowExecutionState, FlowNodeType, FlowPackage};
 use std::path::Path;
+use std::sync::Arc;
 
 use ngg::error::IpcErrorCode;
 use ngg::ipc::dispatch::{repository_scope, require_repository_available};
+use tauri::Manager;
+use workspace_runtime::agent_run_launch::RunLaunchConfig;
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::repository_scope::{GrantSource, repository_identity_from_directory};
+
+const FLOW_TEST_WORKERS: usize = 1;
+
+fn execution_package(repository_path: String) -> FlowPackage {
+    FlowPackage {
+        repository_path,
+        title: "GUI execution".to_owned(),
+        brief: "Implement the package".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: Some(vec!["Implement task".to_owned()]),
+    }
+}
 
 #[tokio::test]
 async fn flow_validation_command_rejects_missing_worker() {
@@ -90,4 +109,78 @@ async fn ungranted_flow_repository_is_refused_by_the_command_chokepoint() {
         repository_scope().admit(Path::new(path)),
         Err(shared_errors::Error::RepositoryNotInSession { .. })
     ));
+}
+
+#[tokio::test]
+async fn gui_flow_start_persists_vanished_repository_and_refuses_ungranted_repository() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repository = directory.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    let repository = repository.canonicalize().expect("canonical repository");
+    let scope = repository_scope();
+    let identity = repository_identity_from_directory(&repository).expect("repository identity");
+    scope
+        .grant_repository_identity(identity, &repository, GrantSource::UserDialog)
+        .expect("repository grant");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("flow store"));
+    let leases = Arc::new(
+        LeaseService::new(FLOW_TEST_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("lease service"),
+    );
+    let services = Arc::new(
+        RunServices::new(
+            ngg::ipc::dispatch::repository_scope_handle(),
+            Arc::clone(&store),
+            GitScheduler::default(),
+            leases,
+            DEFAULT_RUN_CAPACITY,
+            RunLaunchConfig::default(),
+        )
+        .expect("run services"),
+    );
+    let app = tauri::test::mock_app();
+    assert!(app.manage(Arc::clone(&store)));
+    assert!(app.manage(services));
+    assert!(app.manage(ngg::local_check_commands::LocalCheckVmCapability::from_runner(None)));
+    let vanished_path = repository.to_str().expect("repository path").to_owned();
+    std::fs::remove_dir_all(&repository).expect("remove repository");
+    let unavailable = ngg::flow_commands::start_flow_execution(
+        workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+        1,
+        execution_package(vanished_path),
+        app.state::<Arc<store::SqlStore>>(),
+        app.state::<Arc<RunServices>>(),
+        app.state::<ngg::local_check_commands::LocalCheckVmCapability>(),
+        app.handle().clone(),
+    )
+    .await
+    .expect("unavailable execution");
+    assert_eq!(unavailable.state, FlowExecutionState::Unavailable);
+    let executions = store
+        .list_flow_executions(workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned())
+        .await
+        .expect("stored executions");
+    assert_eq!(executions.len(), 1);
+    assert_eq!(executions[0], unavailable);
+
+    let ungranted = directory.path().join("ungranted");
+    git2::Repository::init(&ungranted).expect("ungranted repository");
+    let error = ngg::flow_commands::start_flow_execution(
+        workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+        1,
+        execution_package(ungranted.to_str().expect("ungranted path").to_owned()),
+        app.state::<Arc<store::SqlStore>>(),
+        app.state::<Arc<RunServices>>(),
+        app.state::<ngg::local_check_commands::LocalCheckVmCapability>(),
+        app.handle().clone(),
+    )
+    .await
+    .expect_err("ungranted repository");
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
+    let executions = store
+        .list_flow_executions(workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned())
+        .await
+        .expect("stored executions");
+    assert_eq!(executions.len(), 1);
+    assert_eq!(executions[0], unavailable);
 }

@@ -160,15 +160,38 @@ async fn vanished_repository_before_flow_start_persists_unavailable() {
 }
 
 #[tokio::test]
+async fn missing_git_metadata_before_flow_start_persists_unavailable() {
+    let (_directory, store, runner, package) = scoped_flow_fixture(false, false);
+    std::fs::remove_dir_all(std::path::Path::new(&package.repository_path).join(".git"))
+        .expect("remove Git metadata");
+    let service = FlowService::new(Arc::clone(&store), runner);
+    let unavailable =
+        service.start(built_in_definition().id, 1, package).await.expect("unavailable execution");
+    assert_eq!(unavailable.state, FlowExecutionState::Unavailable);
+    assert_eq!(
+        store.get_flow_execution(unavailable.id.clone()).await.expect("persisted execution"),
+        unavailable
+    );
+}
+
+#[tokio::test]
 async fn ungranted_repository_before_flow_start_remains_authorization_error() {
     let (_directory, store, runner, package) = scoped_flow_fixture(false, false);
     assert!(runner.scope.remove_repository_grant(&runner.identity).expect("revoke grant"));
-    let service = FlowService::new(store, runner);
+    let service = FlowService::new(Arc::clone(&store), runner);
     let error = service
         .start(built_in_definition().id, 1, package)
         .await
         .expect_err("ungranted repository");
     assert!(matches!(error, Error::RepositoryNotInSession { .. }));
+    assert_eq!(
+        store
+            .list_flow_executions(built_in_definition().id)
+            .await
+            .expect("stored executions")
+            .len(),
+        0
+    );
 }
 
 #[tokio::test]
@@ -257,6 +280,34 @@ async fn vanished_repository_before_resume_persists_unavailable() {
     assert_eq!(
         store.get_flow_execution(interrupted.id).await.expect("persisted execution"),
         unavailable
+    );
+}
+
+#[tokio::test]
+async fn revoked_grant_before_resume_preserves_interrupted_execution() {
+    let (_directory, store, runner, package) = scoped_flow_fixture(false, false);
+    let service = FlowService::new(Arc::clone(&store), runner.clone());
+    ensure_builtin(&store).await.expect("built-in flow");
+    let execution = flow_execution::start(
+        "resume-ungranted-repository".to_owned(),
+        1,
+        built_in_definition(),
+        package,
+        10,
+    )
+    .expect("execution");
+    store.create_flow_execution(execution.clone()).await.expect("save execution");
+    let interrupted = service.get(execution.id.clone()).await.expect("interrupted execution");
+    assert_eq!(interrupted.state, FlowExecutionState::Interrupted);
+    assert!(runner.scope.remove_repository_grant(&runner.identity).expect("revoke grant"));
+    let error = service
+        .resume(interrupted.id.clone(), interrupted.revision)
+        .await
+        .expect_err("ungranted repository");
+    assert!(matches!(error, Error::RepositoryNotInSession { .. }));
+    assert_eq!(
+        store.get_flow_execution(interrupted.id).await.expect("persisted execution"),
+        interrupted
     );
 }
 

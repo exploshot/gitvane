@@ -4346,33 +4346,20 @@ fn flow_package_repository_is_admitted_before_execution() {
         Some("FlowPackage")
     );
     let calls = EngineScan::of_block(block);
-    assert!(calls.calls.contains("require_repository_available"));
-    assert!(calls.calls.contains("run_repository_operation"));
+    assert!(calls.calls.contains("require_granted_repository_path"));
     assert!(calls.calls.contains("start"));
-    assert!(calls.dispatches);
-    let first = block.stmts.first().expect("repository availability check");
+    let first = block.stmts.first().expect("repository authorization check");
     assert!(matches!(first, syn::Stmt::Expr(Expr::Try(check), Some(_))
-        if matches!(check.expr.as_ref(), Expr::Call(call)
-            if called_name(&call.func).as_deref() == Some("require_repository_available")
-                && matches!(call.args.first(), Some(Expr::Reference(reference))
-                    if matches!(reference.expr.as_ref(), Expr::Field(field)
-                        if matches!(field.base.as_ref(), Expr::Path(path)
-                            if path.path.is_ident("package"))
-                            && matches!(&field.member, syn::Member::Named(name)
-                                if name == "repository_path"))))));
-    let binding = block.stmts.get(1).expect("repository path binding");
-    assert!(matches!(binding, syn::Stmt::Local(local)
-        if matches!(local.init.as_ref().map(|init| init.expr.as_ref()), Some(Expr::MethodCall(call))
-            if call.method == "clone"
-                && matches!(call.receiver.as_ref(), Expr::Field(field)
-                    if matches!(field.base.as_ref(), Expr::Path(path)
-                        if path.path.is_ident("package"))
-                        && matches!(&field.member, syn::Member::Named(name)
-                            if name == "repository_path")))));
-    let admitted = block.stmts.get(2).expect("repository admission");
-    assert!(matches!(admitted, syn::Stmt::Expr(Expr::Try(check), Some(_))
-        if history_call_names(&Block { brace_token: Default::default(), stmts: vec![syn::Stmt::Expr(*check.expr.clone(), None)] })
-            .contains("run_repository_operation")));
+        if matches!(check.expr.as_ref(), Expr::MethodCall(call)
+            if call.method == "require_granted_repository_path"
+                && matches!(call.args.first(), Some(Expr::Call(path))
+                    if called_name(&path.func).as_deref() == Some("new")
+                        && matches!(path.args.first(), Some(Expr::Reference(reference))
+                            if matches!(reference.expr.as_ref(), Expr::Field(field)
+                                if matches!(field.base.as_ref(), Expr::Path(path))
+                                    if path.path.is_ident("package"))
+                                    && matches!(&field.member, syn::Member::Named(name)
+                                        if name == "repository_path"))))));
 }
 
 // see NGG-346 (G6): inspect the registry gate reached by the command.

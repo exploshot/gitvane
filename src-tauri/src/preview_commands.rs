@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 #[cfg(target_os = "macos")]
@@ -38,7 +38,7 @@ use workspace_runtime::preview_adapter::{MAX_REACT_SOURCE_PATHS, PreviewAdapterS
 
 use crate::error::{IpcError, IpcErrorCode};
 use crate::ipc::dispatch::{
-    GitOperationKind, require_repository_available, run_repository_operation,
+    GitOperationKind, repository_scope, require_repository_available, run_repository_operation,
 };
 
 pub const PREVIEW_WEBVIEW_LABEL_PREFIX: &str = "preview-session-";
@@ -1239,6 +1239,7 @@ pub async fn read_preview_configuration_source(
     detection_only: bool,
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<PreviewConfigurationOutcome, IpcError> {
+    repository_scope().require_granted_repository_path(Path::new(&repository_path))?;
     if let Err(error) = require_repository_available(&repository_path) {
         return match IpcError::from(error) {
             error if error.code == IpcErrorCode::RepositoryPathUnavailable => {
@@ -1300,6 +1301,7 @@ pub async fn write_preview_configuration(
     repository_path: String,
     proposal: PreviewProposal,
 ) -> Result<PreviewExportOutcome, IpcError> {
+    repository_scope().require_granted_repository_path(Path::new(&repository_path))?;
     if let Err(error) = require_repository_available(&repository_path) {
         return match IpcError::from(error) {
             error if error.code == IpcErrorCode::RepositoryPathUnavailable => {
@@ -1367,6 +1369,7 @@ pub async fn resolve_preview_identity(
     revision: String,
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<PreviewIdentityOutcome, IpcError> {
+    repository_scope().require_granted_repository_path(Path::new(&repository_path))?;
     if let Err(error) = require_repository_available(&repository_path) {
         return match IpcError::from(error) {
             error if error.code == IpcErrorCode::RepositoryPathUnavailable => {
@@ -1407,6 +1410,7 @@ pub async fn start_preview(
     request: StartPreviewRequest,
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<PreviewStartOutcome, IpcError> {
+    repository_scope().require_granted_repository_path(Path::new(&request.repository_path))?;
     if request.validate().is_err() {
         return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
     }

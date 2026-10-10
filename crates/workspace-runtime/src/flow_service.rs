@@ -174,7 +174,7 @@ impl FlowService {
     ) -> Result<FlowExecution> {
         match driven {
             Ok(()) => Ok(execution),
-            Err(Error::RepositoryPathUnavailable { .. }) => {
+            Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
                 self.unavailable_execution(execution.id).await
             }
             Err(error) => Err(error),
@@ -189,7 +189,7 @@ impl FlowService {
     ) -> Result<FlowExecution> {
         let repository_missing = match self.runner.admit_repository(&package.repository_path) {
             Ok(()) => false,
-            Err(Error::RepositoryPathUnavailable { .. }) => true,
+            Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => true,
             Err(error) => return Err(error),
         };
         flows::ensure_builtin(self.store.as_ref()).await?;
@@ -315,7 +315,7 @@ impl FlowService {
         }
         match self.runner.admit_repository(&pending.package.repository_path) {
             Ok(()) => {}
-            Err(Error::RepositoryPathUnavailable { .. }) => {
+            Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
                 return self.unavailable_execution(id).await;
             }
             Err(error) => return Err(error),
@@ -451,7 +451,7 @@ impl FlowService {
         }
         match self.runner.admit_repository(&execution.package.repository_path) {
             Ok(()) => {}
-            Err(Error::RepositoryPathUnavailable { .. }) => {
+            Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
                 return self.unavailable_execution(execution.id).await;
             }
             Err(error) => return Err(error),

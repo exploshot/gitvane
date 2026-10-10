@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use shared_errors::{Error, FlowRejection};
@@ -14,9 +15,7 @@ use workspace_runtime::flows;
 use workspace_runtime::local_checks::LocalCheckGuest;
 
 use crate::error::IpcError;
-use crate::ipc::dispatch::{
-    GitOperationKind, require_repository_available, run_repository_operation,
-};
+use crate::ipc::dispatch::repository_scope;
 use crate::local_check_commands::{LocalCheckVmCapability, local_check_backend};
 
 fn flow_service(
@@ -48,12 +47,7 @@ pub async fn start_flow_execution(
     vm: State<'_, LocalCheckVmCapability>,
     app: AppHandle,
 ) -> Result<FlowExecution, IpcError> {
-    require_repository_available(&package.repository_path)?;
-    let repository_path = package.repository_path.clone();
-    run_repository_operation(repository_path.clone(), GitOperationKind::Read, move || {
-        require_repository_available(&repository_path)
-    })
-    .await?;
+    repository_scope().require_granted_repository_path(Path::new(&package.repository_path))?;
     flow_service(&store, &services, &vm, &app)
         .start(flow_id, version, package)
         .await

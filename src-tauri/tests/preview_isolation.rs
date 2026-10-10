@@ -2,24 +2,30 @@ use std::{
     fs,
     future::Future,
     path::PathBuf,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     task::{Context, Waker},
 };
 
 use ngg::error::IpcErrorCode;
+use ngg::ipc::dispatch::repository_scope;
 use ngg::preview_commands::{
     PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewOpenRegistry, PreviewSessionKey,
     PreviewWebviewOwner, await_preview_installation, clamp_preview_bounds,
     preview_adapter_ack_script, preview_adapter_epoch_script, preview_adapter_navigation_payload,
     preview_focus_script, preview_installation_is_current, preview_navigation_allowed,
     preview_route_url, preview_session_is_live, preview_session_key, preview_source_paths_script,
-    preview_start_admission, receive_preview_adapter_navigation,
+    preview_start_admission, read_preview_configuration_source, receive_preview_adapter_navigation,
+    start_preview,
 };
 use shared_types::preview::{
-    PREVIEW_ADAPTER_PROTOCOL_VERSION, PREVIEW_OID_BYTES, PreviewAdapterStatus, PreviewConnection,
-    PreviewIdentity, PreviewPhase, PreviewSession, PreviewStartOutcome, PreviewUnavailable,
+    PREVIEW_ADAPTER_PROTOCOL_VERSION, PREVIEW_OID_BYTES, PreviewAdapterStatus,
+    PreviewConfigurationOutcome, PreviewConnection, PreviewIdentity, PreviewPhase, PreviewSession,
+    PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
 };
+use tauri::Manager;
+use workspace_runtime::preview::PreviewService;
 use workspace_runtime::preview_adapter::PreviewAdapterState;
+use workspace_runtime::repository_scope::{GrantSource, repository_identity_from_directory};
 
 const CAPABILITY_DIRECTORY: &str = "capabilities";
 const CAPABILITY_FILE_COUNT: usize = 2;
@@ -39,6 +45,71 @@ fn preview_start_admission_classifies_repository_loss_by_error_code() {
         path: Some(PathBuf::from("/ungranted")),
     });
     let error = preview_start_admission(Err(unauthorized)).expect_err("authorization refusal");
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
+}
+
+#[tokio::test]
+async fn preview_start_and_configuration_separate_grant_from_vanished_path() {
+    let directory = tempfile::tempdir().expect("preview directory");
+    let repository = directory.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    let repository = repository.canonicalize().expect("canonical repository");
+    repository_scope()
+        .grant_repository_identity(
+            repository_identity_from_directory(&repository).expect("repository identity"),
+            &repository,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("preview store"));
+    let app = tauri::test::mock_app();
+    assert!(app.manage(Arc::new(PreviewService::new(store))));
+    let identity = PreviewIdentity {
+        repository_identity: "repository".to_owned(),
+        provider_repository_id: "provider".to_owned(),
+        pull_request_id: "review".to_owned(),
+        revision: "a".repeat(PREVIEW_OID_BYTES),
+    };
+    let vanished_path = repository.to_str().expect("repository path").to_owned();
+    std::fs::remove_dir_all(repository).expect("remove repository");
+    let outcome = start_preview(
+        StartPreviewRequest { repository_path: vanished_path.clone(), identity: identity.clone() },
+        app.state::<Arc<PreviewService>>(),
+    )
+    .await
+    .expect("typed preview start");
+    assert_eq!(outcome, PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
+    let configuration = read_preview_configuration_source(
+        vanished_path,
+        identity.clone(),
+        true,
+        app.state::<Arc<PreviewService>>(),
+    )
+    .await
+    .expect("typed preview configuration");
+    assert_eq!(
+        configuration,
+        PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository)
+    );
+
+    let ungranted = directory.path().join("ungranted");
+    git2::Repository::init(&ungranted).expect("ungranted repository");
+    let ungranted_path = ungranted.to_str().expect("ungranted path").to_owned();
+    let error = start_preview(
+        StartPreviewRequest { repository_path: ungranted_path.clone(), identity: identity.clone() },
+        app.state::<Arc<PreviewService>>(),
+    )
+    .await
+    .expect_err("ungranted preview start");
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
+    let error = read_preview_configuration_source(
+        ungranted_path,
+        identity,
+        true,
+        app.state::<Arc<PreviewService>>(),
+    )
+    .await
+    .expect_err("ungranted preview configuration");
     assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
 }
 

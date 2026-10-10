@@ -118,19 +118,17 @@ fn run_flow_json(directory: &std::path::Path, arguments: &[&str]) -> serde_json:
 #[test]
 fn gv_flow_run_start_status_and_stop_preserve_unavailable_execution() {
     let directory = tempfile::tempdir().expect("flow data directory");
+    let repository = directory.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
     let package = FlowPackage {
-        repository_path: directory
-            .path()
-            .join("missing-repository")
-            .to_str()
-            .expect("repository path")
-            .to_owned(),
+        repository_path: repository.to_str().expect("repository path").to_owned(),
         title: "CLI execution".to_owned(),
         brief: "Implement the package".to_owned(),
         target_branch: "main".to_owned(),
         plan: Some(vec!["Implement task".to_owned()]),
     };
     let package_json = serde_json::to_string(&package).expect("package JSON");
+    std::fs::remove_dir_all(&repository).expect("remove repository");
     let started = run_flow_json(
         directory.path(),
         &[

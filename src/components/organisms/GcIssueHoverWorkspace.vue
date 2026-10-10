@@ -20,13 +20,14 @@ import { useProvidersStore } from '@/stores/providers'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/api/ipcCommands'
-import type { ProviderRepository, TrackerIssuePreview } from '@/types/generated/bindings'
+import type { ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview } from '@/types/generated/bindings'
 
 const props = defineProps<{ view: string }>()
 const workspace = useWorkspaceStore()
 const tracker = useIssueTrackerStore()
 const toast = useToastStore()
 const { bindings } = storeToRefs(tracker)
+const retainedBindings = ref<{ tabId: string; repoPath: string; bindings: RepositoryTrackerBinding[] } | null>(null)
 const provider = ref<IssueProviderContext | null>(null)
 const providerRepository = ref<ProviderRepository | null>(null)
 const reviewRepository = ref<string | null>(null)
@@ -88,6 +89,20 @@ const path = computed(() => {
     return selected?.repoPath ?? null
   }
   return props.view === 'repository' && workspace.activeTab?.kind === 'repository' && workspace.activeTab.available ? workspace.activeTab.repoPath : null
+})
+watch(() => [workspace.activeTabId, props.view], () => { retainedBindings.value = null }, { flush: 'sync' })
+watch([bindings, () => tracker.loading, path], ([value, loading, repoPath]) => {
+  const active = workspace.activeTab
+  if (props.view !== 'repository' || active?.kind !== 'repository' || !active.available || repoPath === null
+    || tracker.repoPath !== repoPath || loading) return
+  retainedBindings.value = value.length > 0 ? { tabId: active.id, repoPath, bindings: value } : null
+}, { flush: 'sync' })
+const hoverBindings = computed(() => {
+  if (path.value !== null) return bindings.value
+  const active = workspace.activeTab
+  const retained = retainedBindings.value
+  return props.view === 'repository' && active?.kind === 'repository' && !active.available && retained !== null
+    && active.id === retained.tabId && active.repoPath === retained.repoPath ? retained.bindings : []
 })
 const providerPath = computed(() => providerReview.value === null ? path.value : null)
 watch(path, value => tracker.setRepository(value), { immediate: true, flush: 'sync' })
@@ -225,7 +240,7 @@ const assetContext = computed(() => JSON.stringify([context.value, hover.target.
 const loadAsset = useIssueTrackerAssets(assetContext, path)
 provide(ISSUE_HOVER_CONTEXT, {
   loadAsset,
-  bindings, provider, id: hover.id,
+  bindings: hoverBindings, provider, id: hover.id,
   active: reference => {
     const target = hover.target.value
     return hover.visible.value && target !== null && target.reference.connectionId === reference.connectionId && target.reference.issueId === reference.issueId

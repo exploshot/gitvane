@@ -283,7 +283,7 @@ defineExpose({
     <p v-if="!repositoryUnavailable && copiedFrom !== null" data-ui="preview.configuration-source">{{ copy.configurationSource(copiedFrom) }}</p>
     <p v-if="!repositoryUnavailable && configurationError !== null" role="status" data-ui="preview.configuration-error">{{ configurationError }}</p>
     <div class="comparison-sides" :class="{ 'comparison-sides--single': identicalRevisions || view !== 'sideBySide' }">
-      <section v-if="!identicalRevisions" class="comparison-side" :style="{ display: view === 'after' ? 'none' : '' }" :aria-label="copy.before" data-ui="preview.before">
+      <section v-if="!identicalRevisions" v-show="view !== 'after'" class="comparison-side" :aria-label="copy.before" data-ui="preview.before">
         <p v-if="pair.baseRevision === null" role="status">{{ copy.baseAbsent }}</p>
         <template v-else>
           <GcPreviewPanel ref="basePane" :key="baseId" :tab-id="baseId"

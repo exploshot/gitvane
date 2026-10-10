@@ -100,6 +100,7 @@ describe('GcPreviewComparisonPanel', () => {
     expect(firstSide.text()).not.toContain(PREVIEW_COPY.unavailableReason('repository'))
 
     await wrapper.get(`[data-ui="preview.show-${second}"]`).trigger('click')
+    await flushPromises()
     const secondSide = wrapper.get(`[data-ui="preview.${second}"]`)
     expect(secondSide.isVisible()).toBe(true)
     expect(secondSide.text()).toContain(PREVIEW_COPY.unavailableReason('repository'))

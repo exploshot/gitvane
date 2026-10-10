@@ -1657,9 +1657,11 @@ async fn run_tool(
             pickaxe_string,
             pickaxe_regex,
             path,
+            paths,
         } => {
             let bounded_limit = if follow.is_some()
                 || path.is_some()
+                || !paths.is_empty()
                 || pickaxe_string.is_some()
                 || pickaxe_regex.is_some()
             {
@@ -1681,6 +1683,7 @@ async fn run_tool(
                     pickaxe_string,
                     pickaxe_regex,
                     path,
+                    paths,
                 },
                 &cli.global,
                 None,

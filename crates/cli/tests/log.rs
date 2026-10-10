@@ -37,6 +37,84 @@ const WIDE_HISTORY_COMMITS: usize = 2;
 const PICKAXE_FILE_LIMIT: usize = 1024;
 const PICKAXE_UNRELATED_FILES: usize = PICKAXE_FILE_LIMIT + 1;
 const PICKAXE_BLOB_MODE: i32 = 0o100644;
+const PATH_LOG_LIMIT: &str = "1";
+const PATH_LOG_CURSOR_FIELD: &str = "nextCursor";
+const PATH_LOG_TIME_STEP: i64 = 10;
+
+#[test]
+fn path_log_filters_history_and_pages_with_json_request_echo() {
+    let fixture = common::repository();
+    let first = fixture.repo.find_commit(fixture.head).unwrap();
+    let base_time = first.author().when().seconds();
+    let changed_signature =
+        git2::Signature::new(AUTHOR, EMAIL, &git2::Time::new(base_time + PATH_LOG_TIME_STEP, 0))
+            .unwrap();
+    let unrelated_signature = git2::Signature::new(
+        AUTHOR,
+        EMAIL,
+        &git2::Time::new(base_time + 2 * PATH_LOG_TIME_STEP, 0),
+    )
+    .unwrap();
+    std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let changed = fixture
+        .repo
+        .commit(
+            Some("HEAD"),
+            &changed_signature,
+            &changed_signature,
+            "tracked change",
+            &tree,
+            &[&first],
+        )
+        .unwrap();
+    drop(tree);
+    std::fs::write(fixture.path.join("other.txt"), "unrelated\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new("other.txt")).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(changed).unwrap();
+    fixture
+        .repo
+        .commit(
+            Some("HEAD"),
+            &unrelated_signature,
+            &unrelated_signature,
+            "unrelated change",
+            &tree,
+            &[&parent],
+        )
+        .unwrap();
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["log", "--oneline", "--limit", PATH_LOG_LIMIT, "--", TRACKED]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "log", "log");
+    assert_eq!(reply["result"]["data"]["request"]["paths"][0], TRACKED);
+    let commits = reply["result"]["data"]["commits"].as_array().unwrap();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0]["sha"], changed.to_string());
+    assert!(reply["result"]["data"][PATH_LOG_CURSOR_FIELD].is_object());
+    let cursor = &reply["result"]["data"][PATH_LOG_CURSOR_FIELD];
+    let cursor = format!(
+        "{}:{}",
+        cursor["snapshotId"].as_str().unwrap(),
+        cursor["position"].as_str().unwrap()
+    );
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["log", "--oneline", "--limit", PATH_LOG_LIMIT, "--cursor", &cursor, "--", TRACKED],
+    );
+    assert_eq!(exit, 0);
+    assert_success(&reply, "log", "log");
+    let commits = reply["result"]["data"]["commits"].as_array().unwrap();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0]["sha"], fixture.head.to_string());
+}
 
 fn assert_pickaxe_log_matches_git(
     directory: &Path,

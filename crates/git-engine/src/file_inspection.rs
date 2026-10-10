@@ -135,6 +135,20 @@ pub fn file_history(
     file_history_with_index(repo_path, path, revision, None, checkpoint)
 }
 
+pub fn file_at_revision(repo_path: &str, revision: &str, path: &str) -> Result<Vec<u8>, Error> {
+    let selected_path = validated_diff_path(path)?;
+    let repo = open_repository(repo_path)?;
+    let selected = revision_commit(&repo, Some(revision))?;
+    let tree = selected.tree().map_err(|error| git_err(OPERATION, error))?;
+    if entry(&tree, &selected_path)?.is_none() {
+        return Err(Error::RevisionFileNotFound {
+            revision: revision.to_owned(),
+            path: path.to_owned(),
+        });
+    }
+    text_at(&repo, &tree, &selected_path, path)
+}
+
 pub fn file_history_with_index(
     repo_path: &str,
     path: &str,
@@ -243,7 +257,11 @@ pub fn file_history_with_index(
             }
         }
     }
-    if seen { Ok(history) } else { Err(refused(path, MISSING_FILE)) }
+    if seen {
+        Ok(history)
+    } else {
+        Err(Error::RevisionFileNotFound { revision: selected_sha, path: path.to_owned() })
+    }
 }
 
 pub fn file_blame(

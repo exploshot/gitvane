@@ -482,6 +482,9 @@ pub enum Error {
     #[error("revision '{revision}' was not found")]
     RevisionNotFound { revision: String },
 
+    #[error("path '{path}' was not found at revision '{revision}'")]
+    RevisionFileNotFound { revision: String, path: String },
+
     #[error(
         "revision '{revision}' is invalid; dependency analysis requires 4 to 40 hexadecimal commit ID characters"
     )]

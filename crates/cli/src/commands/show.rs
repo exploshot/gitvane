@@ -9,6 +9,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const COMMAND: &str = "show";
 const COMMIT_PREFIX: &str = "commit ";
+const BINARY_FILE: &str = "binary file cannot be displayed";
 
 #[derive(Serialize)]
 struct ShowResult {
@@ -23,6 +24,9 @@ struct ShowListing {
 }
 
 pub async fn run(target: &Target, revision: &str) -> Result<Output, Failure> {
+    if let Some((revision, path)) = revision.split_once(':') {
+        return file_at_revision(target, revision, path).await;
+    }
     let sha = resolve_revision(target, COMMAND, revision).await?;
     let request = GraphPageRequest {
         seed_filter: Some(GraphSeedFilter { hidden_refs: Vec::new(), solo_ref: Some(sha.clone()) }),
@@ -57,5 +61,39 @@ pub async fn run(target: &Target, revision: &str) -> Result<Output, Failure> {
         COMMAND,
         &ShowListing { operation: COMMAND, data: ShowResult { commit, files } },
         text,
+    )
+}
+
+#[derive(Serialize)]
+struct ShowFileAtRevision {
+    operation: &'static str,
+    data: ShowFileAtRevisionData,
+}
+
+#[derive(Serialize)]
+struct ShowFileAtRevisionData {
+    revision: String,
+    path: String,
+    content: String,
+}
+
+async fn file_at_revision(target: &Target, revision: &str, path: &str) -> Result<Output, Failure> {
+    let sha = resolve_revision(target, COMMAND, revision).await?;
+    let path = target.path_argument(path)?;
+    let result = target
+        .read(ReadOperation::FileAtRevision { path: path.clone(), revision: sha.clone() })
+        .await?;
+    let ReadResult::FileAtRevision(bytes) = result else {
+        return Err(result_mismatch(COMMAND));
+    };
+    let content = String::from_utf8(bytes)
+        .map_err(|_| Error::FileInspectionRefused { path: path.clone(), reason: BINARY_FILE })?;
+    Output::new(
+        COMMAND,
+        &ShowFileAtRevision {
+            operation: COMMAND,
+            data: ShowFileAtRevisionData { revision: sha, path, content: content.clone() },
+        },
+        content,
     )
 }

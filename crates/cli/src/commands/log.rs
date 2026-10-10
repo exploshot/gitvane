@@ -8,7 +8,7 @@ use shared_errors::Error;
 use shared_types::{
     BranchRef, GraphCursor, GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation, RefKind,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const COMMAND: &str = "log";
@@ -60,6 +60,18 @@ const NEXT_PREFIX: &str = "next ";
 const TRUNCATED_PREFIX: &str = "truncated: ";
 const SEARCH_TRUNCATED: &str = "search stopped at its commit or hit bound\n";
 const SEARCH_SHORT_SHA_CHARS: usize = 7;
+const PATH_CURSOR_KIND: &str = "path-history";
+const PATH_CURSOR_MAX_BYTES: usize = shared_types::remote_protocol::MAX_REQUEST_BYTES;
+const PATH_HISTORY_OPERATION: &str = "log";
+const PATH_FILTER_OPTIONS_UNSUPPORTED: &str =
+    "path-filtered log does not support graph, author, or date filters";
+const PATH_CURSOR_INVALID: &str = "path history cursor is invalid";
+const PATH_CURSOR_MALFORMED: &str = "path history cursor is malformed";
+const PATH_CURSOR_SELECTION_CHANGED: &str = "path history selection changed";
+const PATH_CURSOR_POSITION_INVALID: &str = "path history cursor position is invalid";
+const PATH_CURSOR_OUT_OF_RANGE: &str = "path history cursor is out of range";
+const PATH_CURSOR_SERIALIZATION_FAILED: &str = "path history cursor serialization failed";
+const REVISION_FILE_NOT_FOUND_CODE: &str = "revision_file_not_found";
 
 pub async fn search(
     target: &Target,
@@ -94,6 +106,35 @@ struct LogSelection {
     refs: Vec<String>,
     seed_filter: Option<GraphSeedFilter>,
     positive_refs: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct PathLogSelection {
+    refs: Vec<String>,
+    paths: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct PathLogRequest<'a> {
+    refs: &'a [String],
+    paths: &'a [String],
+    limit: Option<u32>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PathLogPage<'a> {
+    operation: &'static str,
+    data: PathLogData<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PathLogData<'a> {
+    request: PathLogRequest<'a>,
+    commits: &'a [shared_types::FileHistoryEntry],
+    next_cursor: Option<GraphCursor>,
 }
 
 struct WalkOptions {
@@ -134,7 +175,16 @@ pub async fn run(
     filter: git_engine::LogFilter,
     oneline: bool,
     refs: Vec<String>,
+    paths: Vec<String>,
 ) -> Result<Output, Failure> {
+    if !paths.is_empty() {
+        if graph || filter.author.is_some() || filter.since.is_some() || filter.until.is_some() {
+            return Err(
+                Error::Validation { reason: PATH_FILTER_OPTIONS_UNSUPPORTED.to_owned() }.into()
+            );
+        }
+        return path_history(target, limit, cursor, oneline, refs, paths).await;
+    }
     let complete_history = limit.is_none() && cursor.is_none();
     let mut combined: Option<GraphPage> = None;
     let mut text = String::new();
@@ -160,6 +210,179 @@ pub async fn run(
     .await?;
     let page = combined.ok_or_else(|| result_mismatch(COMMAND))?;
     Output::new(COMMAND, &ReadResult::GraphPage(page), text)
+}
+
+async fn path_history(
+    target: &Target,
+    limit: Option<u32>,
+    cursor: Option<GraphCursor>,
+    oneline: bool,
+    refs: Vec<String>,
+    paths: Vec<String>,
+) -> Result<Output, Failure> {
+    let mut positive = Vec::new();
+    let mut hidden = Vec::new();
+    for reference in &refs {
+        if let Some(reference) = reference.strip_prefix(HIDDEN_REF_PREFIX) {
+            if reference.is_empty() {
+                return Err(Error::Validation { reason: EMPTY_HIDDEN_REF.to_owned() }.into());
+            }
+            hidden.push(resolve_revision(target, COMMAND, reference).await?);
+        } else {
+            positive.push(resolve_revision(target, COMMAND, reference).await?);
+        }
+    }
+    if positive.is_empty() {
+        if hidden.is_empty() {
+            positive.push(resolve_revision(target, COMMAND, "HEAD").await?);
+        } else {
+            let result = target.read(ReadOperation::Branches {}).await?;
+            let ReadResult::Branches(branches) = result else {
+                return Err(result_mismatch(COMMAND));
+            };
+            positive.extend(branches.into_iter().map(|branch| branch.target_sha));
+        }
+    }
+    let selection = PathLogSelection { refs, paths: paths.clone() };
+    let offset = match cursor {
+        Some(cursor) => {
+            if cursor.snapshot_id != PATH_CURSOR_KIND
+                || cursor.position.len() > PATH_CURSOR_MAX_BYTES
+            {
+                return Err(Error::GraphCursorRejected {
+                    snapshot_id: cursor.snapshot_id,
+                    detail: PATH_CURSOR_INVALID.to_owned(),
+                }
+                .into());
+            }
+            let (offset, encoded) =
+                cursor.position.split_once(SELECTION_SEPARATOR).ok_or_else(|| {
+                    Error::GraphCursorRejected {
+                        snapshot_id: cursor.snapshot_id.clone(),
+                        detail: PATH_CURSOR_MALFORMED.to_owned(),
+                    }
+                })?;
+            let decoded =
+                URL_SAFE_NO_PAD.decode(encoded).map_err(|_| Error::GraphCursorRejected {
+                    snapshot_id: cursor.snapshot_id.clone(),
+                    detail: PATH_CURSOR_MALFORMED.to_owned(),
+                })?;
+            let previous = serde_json::from_slice::<PathLogSelection>(&decoded).map_err(|_| {
+                Error::GraphCursorRejected {
+                    snapshot_id: cursor.snapshot_id.clone(),
+                    detail: PATH_CURSOR_MALFORMED.to_owned(),
+                }
+            })?;
+            if previous != selection {
+                return Err(Error::GraphCursorRejected {
+                    snapshot_id: cursor.snapshot_id,
+                    detail: PATH_CURSOR_SELECTION_CHANGED.to_owned(),
+                }
+                .into());
+            }
+            offset.parse::<usize>().map_err(|_| Error::GraphCursorRejected {
+                snapshot_id: PATH_CURSOR_KIND.to_owned(),
+                detail: PATH_CURSOR_POSITION_INVALID.to_owned(),
+            })?
+        }
+        None => 0,
+    };
+    let mut commits = HashMap::new();
+    for revision in &positive {
+        for path in &paths {
+            let path = target.repository_path_argument(path)?;
+            let entries = path_history_entries(target, path, revision).await?;
+            for entry in entries {
+                commits.entry(entry.sha.clone()).or_insert(entry);
+            }
+        }
+    }
+    let mut excluded = HashSet::new();
+    for revision in &hidden {
+        for path in &paths {
+            let path = target.repository_path_argument(path)?;
+            let entries = path_history_entries(target, path, revision).await?;
+            excluded.extend(entries.into_iter().map(|entry| entry.sha));
+        }
+    }
+    let mut commits = commits
+        .into_iter()
+        .filter_map(|(sha, entry)| (!excluded.contains(&sha)).then_some(entry))
+        .collect::<Vec<_>>();
+    commits.sort_by(|left, right| {
+        right.timestamp.cmp(&left.timestamp).then_with(|| left.sha.cmp(&right.sha))
+    });
+    if offset > commits.len() {
+        return Err(Error::GraphCursorRejected {
+            snapshot_id: PATH_CURSOR_KIND.to_owned(),
+            detail: PATH_CURSOR_OUT_OF_RANGE.to_owned(),
+        }
+        .into());
+    }
+    let end = limit
+        .map_or(commits.len(), |value| offset.saturating_add(value as usize).min(commits.len()));
+    let page = commits[offset..end].to_vec();
+    let next_cursor = (end < commits.len())
+        .then(|| {
+            let bytes = serde_json::to_vec(&selection).map_err(|error| Error::Validation {
+                reason: format!("{PATH_CURSOR_SERIALIZATION_FAILED}: {error}"),
+            })?;
+            if bytes.len() > PATH_CURSOR_MAX_BYTES {
+                return Err(Error::Validation { reason: PATH_CURSOR_MALFORMED.to_owned() }.into());
+            }
+            Ok::<_, Failure>(GraphCursor {
+                snapshot_id: PATH_CURSOR_KIND.to_owned(),
+                position: format!(
+                    "{}{}{}",
+                    end,
+                    SELECTION_SEPARATOR,
+                    URL_SAFE_NO_PAD.encode(bytes)
+                ),
+            })
+        })
+        .transpose()?;
+    let mut text = String::new();
+    for entry in &page {
+        let sha = if oneline {
+            entry.sha.chars().take(SEARCH_SHORT_SHA_CHARS).collect::<String>()
+        } else {
+            entry.sha.clone()
+        };
+        text.push_str(&views::sanitize(&sha));
+        text.push(' ');
+        text.push_str(&views::sanitize(&entry.summary));
+        text.push('\n');
+    }
+    Output::new(
+        COMMAND,
+        &PathLogPage {
+            operation: PATH_HISTORY_OPERATION,
+            data: PathLogData {
+                request: PathLogRequest { refs: &selection.refs, paths: &selection.paths, limit },
+                commits: &page,
+                next_cursor,
+            },
+        },
+        text,
+    )
+}
+
+async fn path_history_entries(
+    target: &Target,
+    path: String,
+    revision: &str,
+) -> Result<Vec<shared_types::FileHistoryEntry>, Failure> {
+    match target
+        .read(ReadOperation::FileHistory { path, revision: Some(revision.to_owned()) })
+        .await
+    {
+        Ok(ReadResult::FileHistory(entries)) => Ok(entries),
+        Ok(_) => Err(result_mismatch(COMMAND)),
+        Err(Failure::Local(Error::RevisionFileNotFound { .. }))
+        | Err(Failure::Remote { code: REVISION_FILE_NOT_FOUND_CODE, .. }) => Ok(Vec::new()),
+        Err(Failure::Host { code, .. }) if code == REVISION_FILE_NOT_FOUND_CODE => Ok(Vec::new()),
+        Err(failure) => Err(failure),
+    }
 }
 
 pub async fn stream(

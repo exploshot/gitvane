@@ -1726,7 +1726,7 @@ async fn execute_in_worktree(
             task,
             backend,
         )
-        .map_err(worker_error)?;
+        .map_err(owned_worker_error)?;
         Ok((service, process))
     })();
     let (service, (process, mut output)) = match prepared {
@@ -1870,6 +1870,13 @@ fn bounded_reason(reason: &str) -> String {
 
 fn worker_error(error: impl std::fmt::Display) -> Error {
     Error::Agent { agent: OWNER.to_owned(), operation: TASK, detail: error.to_string() }
+}
+
+fn owned_worker_error(error: WorkerError) -> Error {
+    match error.repository_unavailable() {
+        Some(repository_error) => repository_error,
+        None => worker_error(error),
+    }
 }
 
 fn timestamp() -> Result<i64, Error> {

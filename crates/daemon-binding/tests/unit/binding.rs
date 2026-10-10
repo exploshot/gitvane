@@ -258,6 +258,82 @@ fn nested_advisory_timeout_is_busy_only_when_every_leaf_times_out() {
     assert!(matches!(worker_error(cancelled_with_timeout), Error::Agent { .. }));
 }
 
+#[test]
+fn nested_repository_loss_keeps_its_typed_error_during_worker_release() {
+    const MISSING_REPOSITORY: &str = "/repositories/disappeared";
+    type Wrap = fn(WorkerError, WorkerError) -> WorkerError;
+    type RepositoryError = fn(std::path::PathBuf) -> Error;
+    let wrappers: [(&str, Wrap); 2] = [
+        ("stopping", |cause, completion| WorkerError::StoppingFailed {
+            cause: Box::new(cause),
+            completion: Box::new(completion),
+        }),
+        ("release", |cause, release| WorkerError::ReleaseFailed {
+            cause: Box::new(cause),
+            release: Box::new(release),
+        }),
+    ];
+    let unavailable: [RepositoryError; 2] = [
+        |path| Error::RepositoryPathUnavailable { path },
+        |path| Error::RepositoryNotFound { path },
+    ];
+    let path = std::path::PathBuf::from(MISSING_REPOSITORY);
+    let mut cases = Vec::new();
+    for (name, wrap) in wrappers {
+        for repository_error in unavailable {
+            cases.push((
+                name,
+                wrap(
+                    WorkerError::Cancelled,
+                    WorkerError::Operation(repository_error(path.clone())),
+                ),
+                repository_error(path.clone()),
+            ));
+            cases.push((
+                name,
+                wrap(
+                    WorkerError::Operation(repository_error(path.clone())),
+                    WorkerError::Cancelled,
+                ),
+                repository_error(path.clone()),
+            ));
+        }
+    }
+    cases.push((
+        "nested release",
+        WorkerError::ReleaseFailed {
+            cause: Box::new(WorkerError::Cancelled),
+            release: Box::new(WorkerError::StoppingFailed {
+                cause: Box::new(WorkerError::JoinFailed),
+                completion: Box::new(WorkerError::Operation(Error::RepositoryPathUnavailable {
+                    path: path.clone(),
+                })),
+            }),
+        },
+        Error::RepositoryPathUnavailable { path: path.clone() },
+    ));
+    assert_eq!(cases.len(), 9);
+    for (name, error, expected) in cases {
+        let actual = worker_error(error);
+        assert_eq!(actual.code(), expected.code(), "{name}");
+        match (actual, expected) {
+            (
+                Error::RepositoryPathUnavailable { path: actual },
+                Error::RepositoryPathUnavailable { path: expected },
+            )
+            | (
+                Error::RepositoryNotFound { path: actual },
+                Error::RepositoryNotFound { path: expected },
+            ) => assert_eq!(actual, expected, "{name}"),
+            (actual, expected) => panic!("{name}: {actual:?} did not match {expected:?}"),
+        }
+    }
+    assert!(matches!(
+        worker_error(WorkerError::Operation(Error::RemotePeerClosed)),
+        Error::RemotePeerClosed
+    ));
+}
+
 fn leases() -> Arc<agents::LeaseService> {
     Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock::default())).unwrap())
 }

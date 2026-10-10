@@ -2208,6 +2208,9 @@ fn worker_owner(session: &Session, grant: &RemoteGrantId) -> String {
 }
 
 fn worker_error(error: WorkerError) -> Error {
+    if let Some(repository_error) = error.repository_unavailable() {
+        return repository_error;
+    }
     match error {
         WorkerError::Lease(LeaseError::OccupiedByAgent { worktree, owner, task_id }) => {
             Error::WorktreeOccupiedByAgent {

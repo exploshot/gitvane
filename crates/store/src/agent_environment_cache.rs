@@ -21,8 +21,8 @@ const CACHE_SUBJECT: &str = "agent_environment_cache";
 const KEY_HEX_BYTES: usize = 64;
 const DIGEST_HEX_BYTES: usize = 64;
 const DIRECTORY_MODE: u32 = 0o700;
-const FILE_MODE: u32 = 0o600;
 const MODE_BITS: u32 = 0o777;
+const PRIVATE_FILE_MODE: Mode = Mode::RUSR.union(Mode::WUSR);
 const MAX_RECORD_BYTES: u64 = 1024;
 const MAX_RECORD_READ_BYTES: u64 = MAX_RECORD_BYTES + 1;
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
@@ -112,7 +112,7 @@ impl AgentEnvironmentCache {
             open(
                 self.directory.join(LOCK_NAME),
                 OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::from_raw_mode(FILE_MODE),
+                PRIVATE_FILE_MODE,
             )
             .map_err(|error| failure("open_lock", error))?,
         );

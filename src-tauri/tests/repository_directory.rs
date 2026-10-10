@@ -22,7 +22,7 @@ fn opaque_refusal() -> IpcError {
 }
 
 #[tokio::test]
-async fn a_missing_directory_is_unavailable_by_the_dispatch_path() {
+async fn a_missing_ungranted_directory_is_refused_by_the_dispatch_path() {
     let root = tempfile::tempdir().expect("temporary directory");
     assert!(root.path().is_dir());
     let missing = root.path().join("missing");
@@ -30,7 +30,7 @@ async fn a_missing_directory_is_unavailable_by_the_dispatch_path() {
 
     let error = list_branches(path).await.expect_err("missing directory must fail");
 
-    assert_eq!(error.code, IpcErrorCode::RepositoryPathUnavailable);
+    assert_eq!(error, opaque_refusal());
 }
 
 #[tokio::test]

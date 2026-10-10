@@ -1341,7 +1341,11 @@ fn detail_text(detail: &AgentRunDetail) -> String {
             artifact.size_bytes
         )
     }));
-    lines.extend(detail.egress_denials.iter().take(MAX_HUMAN_ROWS).map(|denial| {
+    let mut denials: Vec<_> = detail.egress_denials.iter().collect();
+    denials.sort_by(|left, right| {
+        right.count.cmp(&left.count).then_with(|| left.host.cmp(&right.host))
+    });
+    lines.extend(denials.into_iter().take(MAX_HUMAN_ROWS).map(|denial| {
         let port = match denial.port {
             Some(port) => port.to_string(),
             None => "unknown".to_owned(),

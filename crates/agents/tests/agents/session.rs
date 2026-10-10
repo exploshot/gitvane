@@ -646,6 +646,7 @@ const GUEST_REQUEST_PREFIX_BYTES: usize = 4;
 const GUEST_REQUEST_COMMAND_INDEX: usize = 8;
 const GUEST_REQUEST_MAGIC: &[u8] = b"GVT1";
 const GUEST_FIRST_OUTPUT_SCRIPT: &[u8] = b"import sys; sys.stdout.write('x')";
+const GUEST_IO_SCRIPT: &[u8] = include_bytes!("../../../../tools/benchmarks/microvm/guest_io.py");
 const GUEST_ACK_FRAME_BYTES: usize = 8;
 const GUEST_INVALID_LENGTH_FRAME: [u8; 4] = [0; 4];
 const GUEST_STDOUT_KIND: u8 = 1;
@@ -2022,6 +2023,7 @@ impl Write for FakeDoorbellStream {
         if bytes.get(GUEST_REQUEST_PREFIX_BYTES..GUEST_REQUEST_COMMAND_INDEX)
             == Some(GUEST_REQUEST_MAGIC)
             && bytes.get(GUEST_REQUEST_COMMAND_INDEX) == Some(&python)
+            && bytes.windows(GUEST_IO_SCRIPT.len()).any(|part| part == GUEST_IO_SCRIPT)
         {
             let path = measured_payload_directory(&self.worktree_path).join(MEASURED_IO_FILE);
             let content = if self.failure == Some(Failure::HostIoMismatch) {
@@ -3286,7 +3288,7 @@ async fn challenge_cleanup_failure_on_mount_refusal_is_typed() {
         })
     ));
     assert!(!fixture.log.lock().expect("log").contains(&"issue"));
-    assert_mount_cleanup_residue(&fixture.records);
+    assert_mount_cleanup_residue(&fixture.records, MicroVmState::Stopping);
     remove_replaced_challenge(&worktree);
 }
 
@@ -3303,7 +3305,7 @@ async fn challenge_cleanup_failure_on_handshake_timeout_is_typed() {
         })
     ));
     assert!(!fixture.log.lock().expect("log").contains(&"issue"));
-    assert_mount_cleanup_residue(&fixture.records);
+    assert_mount_cleanup_residue(&fixture.records, MicroVmState::Stopping);
     remove_replaced_challenge(&worktree);
 }
 
@@ -3339,15 +3341,18 @@ async fn challenge_cleanup_failure_on_start_cancellation_records_mount_residue()
     })
     .await
     .expect("mount cleanup residue");
-    assert_mount_cleanup_residue(&records);
+    assert_mount_cleanup_residue(&records, MicroVmState::Failed);
     assert!(!log.lock().expect("log").contains(&"issue"));
     remove_replaced_challenge(&worktree);
 }
 
-fn assert_mount_cleanup_residue(records: &Arc<Mutex<Vec<MicroVmRecord>>>) {
+fn assert_mount_cleanup_residue(
+    records: &Arc<Mutex<Vec<MicroVmRecord>>>,
+    expected_state: MicroVmState,
+) {
     let records = records.lock().expect("records");
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].session.state, MicroVmState::Failed);
+    assert_eq!(records[0].session.state, expected_state);
     assert!(records[0].residue.iter().any(|item| item.kind == ResidueKind::Mount));
 }
 
@@ -4780,15 +4785,11 @@ async fn long_non_sse_gateway_response_completes_without_stopping_session() {
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
     tokio::time::timeout(EVENT_WAIT, started.notified()).await.expect("egress started");
     tokio::time::pause();
-    tokio::time::advance(SLOW_EGRESS_CHUNK_INTERVAL).await;
-    tokio::task::yield_now().await;
-    tokio::time::advance(SLOW_EGRESS_CHUNK_INTERVAL).await;
-    tokio::task::yield_now().await;
-    tokio::time::resume();
-    let event = tokio::time::timeout(EVENT_WAIT, events.recv())
+    let event = tokio::time::timeout(SLOW_EGRESS_RUNTIME, events.recv())
         .await
         .expect("egress event deadline")
         .expect("egress event");
+    tokio::time::resume();
     assert!(matches!(event, SessionEvent::EgressAllowed { .. }));
     let frames = wait_for_egress_frames(&replies, REQUEST_ID, REPLY_FRAMES).await;
     assert_eq!(frames.len(), REPLY_FRAMES);

@@ -116,7 +116,7 @@ fn text(path: &Path) -> String {
 }
 
 #[tokio::test]
-async fn an_unenrolled_repository_is_refused_and_an_absent_path_is_unavailable() {
+async fn an_unenrolled_repository_and_an_absent_ungranted_path_are_refused() {
     let root = tempfile::tempdir().unwrap();
     let present = repository(root.path(), "present");
     let absent = root.path().join("absent");
@@ -127,7 +127,7 @@ async fn an_unenrolled_repository_is_refused_and_an_absent_path_is_unavailable()
     let refused_absent = list_branches(text(&absent)).await.unwrap_err();
 
     assert_eq!(refused_repository, opaque_refusal());
-    assert_eq!(refused_absent.code, IpcErrorCode::RepositoryPathUnavailable);
+    assert_eq!(refused_absent, opaque_refusal());
 }
 
 #[tokio::test]

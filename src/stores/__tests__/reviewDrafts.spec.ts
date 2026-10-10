@@ -120,8 +120,8 @@ describe('review draft repository authorization', () => {
       code: 'not_found', message: 'repository missing',
     } })
     await store.refreshRepository(TAB_ID)
-    expect(store.records[TAB_ID].syncState).toBe('unavailable')
-    expect(store.records[TAB_ID].error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(store.records[TAB_ID].syncState).toBe('authorization')
+    expect(store.records[TAB_ID].error).toBe(REVIEW_REPOSITORY_AUTHORIZATION)
   })
 })
 

@@ -504,7 +504,7 @@ pub enum InsightsCommand {
         from_day: Option<i64>,
         #[arg(long, help = "Last UTC day as a Unix day number")]
         through_day: Option<i64>,
-        #[arg(long, value_enum, default_value_t = DEFAULT_GROUPING)]
+        #[arg(long, value_enum, default_value_t = DEFAULT_GROUPING, help = "Group activity by day, week or month")]
         group_by: GroupBy,
     },
 
@@ -680,7 +680,7 @@ pub async fn read(target: &Target, message: Option<String>) -> Result<MessageIns
 
 pub fn unavailable_message_insights(error: &Failure) -> MessageInsights {
     let reason = match error.code() {
-        "repository_not_found" | "repository_path_unavailable" => {
+        code if shared_errors::is_repository_unavailable_code(code) => {
             MessageUnavailableReason::Repository
         }
         "worktree" | "worktree_not_a_working_tree" => MessageUnavailableReason::Worktree,

@@ -445,9 +445,9 @@ pub enum PreviewCommand {
     },
     #[command(about = "Resolve a pull request preview identity")]
     Identity {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Pull request identifier")]
         pull_request_id: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Exact preview revision")]
         revision: String,
     },
     #[command(about = "Inspect and configure preview proposals")]
@@ -456,48 +456,51 @@ pub enum PreviewCommand {
         command: PreviewConfigCommand,
     },
     #[command(about = EXPORT_ABOUT)]
-    Export { pr: String },
+    Export {
+        #[arg(help = "Pull request identifier")]
+        pr: String,
+    },
     #[command(about = "Start a preview session")]
     Start {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Preview identity as JSON")]
         identity: String,
     },
     #[command(about = "Show a preview session")]
     Status {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Preview identity as JSON")]
         identity: String,
     },
     #[command(about = "Stop a preview session")]
     Stop {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Preview session identifier")]
         session_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Second preview session identifier")]
         other: Option<String>,
     },
     #[command(about = "Show preview session logs")]
     Logs {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Preview session identifier")]
         session_id: String,
     },
     #[command(about = "Show the live preview endpoint")]
     Endpoint {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Preview session identifier")]
         session_id: String,
     },
     #[command(about = "Prepare exact base and head preview sessions")]
     Compare {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Pull request identifier")]
         pull_request_id: String,
-        #[arg(long, value_enum, default_value = "after")]
+        #[arg(long, value_enum, default_value = "after", help = "Comparison side to launch first")]
         side: ComparisonSide,
     },
     #[command(about = "Probe a route for one or two preview sessions")]
     Route {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Preview session identifier")]
         session_id: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Route path to probe")]
         path: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Second preview session identifier")]
         other: Option<String>,
     },
 }
@@ -520,30 +523,35 @@ pub fn comparison_launch_sides(requested: ComparisonSide, capacity: usize) -> Ve
 pub enum PreviewConfigCommand {
     #[command(about = "Show resolved preview configuration")]
     Show {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Preview identity as JSON or pull request identifier")]
         identity: String,
     },
+    #[command(about = "Detect a preview proposal for a pull request")]
     Detect {
+        #[arg(help = "Pull request identifier")]
         pr: String,
     },
+    #[command(about = "Approve a detected pull request preview proposal")]
     Approve {
+        #[arg(help = "Pull request identifier")]
         pr: String,
+        #[arg(help = "Digest of the proposal to approve")]
         expected_proposal_digest: String,
     },
     #[command(about = "Save preview proposal layers")]
     Propose {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Preview identity as JSON")]
         identity: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Proposal layers as JSON")]
         layers: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Resolution context as JSON")]
         context: String,
     },
     #[command(about = "Authorize a local preview configuration")]
     Authorize {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Preview identity as JSON")]
         identity: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Local authorization as JSON")]
         authorization: String,
     },
 }

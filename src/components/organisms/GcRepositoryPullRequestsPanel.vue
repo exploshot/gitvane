@@ -39,6 +39,10 @@ const state = computed<PanelState>(() => {
 })
 const revalidating = ref(false)
 function mappingFailure(reason: unknown): PanelState {
+  if (typeof reason === 'object' && reason !== null && 'code' in reason
+    && reason.code === REPOSITORY_SESSION_ERROR_CODE) {
+    return { kind: 'authorization', message: REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session }
+  }
   return classifyProviderRepositoryError(reason) === 'unavailable'
     ? { kind: 'notLinked', reason: 'unavailable' }
     : { kind: 'error', message: errorMessage(reason, COPY.errorHeading) }

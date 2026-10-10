@@ -919,7 +919,7 @@ async fn gv_superseded_local_link_is_unavailable_until_explicit_relink() {
 }
 
 #[test]
-fn gv_unavailable_forward_link_has_a_nonzero_exit() {
+fn gv_unavailable_forward_link_has_a_successful_typed_outcome() {
     let outcome = ForwardRepositoryLinkOutcome {
         resolution: ForwardRepositoryLinkResolution::Unavailable,
         unrecognized_remotes: Vec::new(),
@@ -927,7 +927,7 @@ fn gv_unavailable_forward_link_has_a_nonzero_exit() {
     };
     let output = forward_link_output(&outcome).expect("CLI unavailable output");
     assert_eq!(output.result["resolution"]["kind"], "unavailable");
-    assert_eq!(output.exit_code(), gitvane_cli::reply::EXIT_UNAVAILABLE);
+    assert_eq!(output.exit_code(), gitvane_cli::reply::EXIT_SUCCESS);
 }
 
 fn submission_request(repository: &store::ProviderRepositoryRecord) -> ProviderReviewSubmit {

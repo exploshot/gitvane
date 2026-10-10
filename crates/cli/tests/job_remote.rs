@@ -419,11 +419,10 @@ async fn remote_job_progress_and_cancel_use_the_daemon_route_and_typed_replies()
     })
     .await
     .unwrap();
-    assert!(malformed.status.success());
+    assert_eq!(malformed.status.code(), Some(gitvane_cli::reply::EXIT_INVALID_INPUT.into()));
     assert!(malformed.stderr.is_empty());
     let report: Value = serde_json::from_slice(&malformed.stdout).unwrap();
-    assert_eq!(report["result"]["availability"], "unavailable");
-    assert_eq!(report["result"]["unavailableReason"], "readFailure");
+    common::assert_failure(&report, "validation", "invalid_input");
     disconnect_insights.store(true, Ordering::SeqCst);
     let runtime_path = runtime.clone();
     let disconnected = tokio::task::spawn_blocking(move || {

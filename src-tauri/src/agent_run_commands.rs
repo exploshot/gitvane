@@ -376,6 +376,8 @@ pub async fn get_agent_run_stats(
     services: State<'_, Arc<RunServices>>,
     cache: State<'_, Arc<store::StoreHandle>>,
 ) -> std::result::Result<RepositoryAgentRunStatsOutcome, IpcError> {
+    crate::ipc::dispatch::repository_scope()
+        .require_granted_repository_path(std::path::Path::new(&repository_path))?;
     let outcome = workspace_runtime::agent_stats::repository_agent_run_stats(
         services.inner(),
         repository_path,

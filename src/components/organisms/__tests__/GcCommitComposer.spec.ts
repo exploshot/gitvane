@@ -12,7 +12,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { CommitIdentity, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
 
-const commands = vi.hoisted(() => ({ getCommitIdentity: vi.fn(), getMessageInsights: vi.fn(), createCommit: vi.fn(), amendCommit: vi.fn(), listRemotes: vi.fn() }))
+const commands = vi.hoisted(() => ({ getCommitIdentity: vi.fn(), getMessageInsights: vi.fn(), getRepositoryCoupling: vi.fn(), createCommit: vi.fn(), amendCommit: vi.fn(), listRemotes: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 const MINIMUM_REMOTE_SHORTCUTS = 3

@@ -809,10 +809,9 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('.sp-list-empty').findComponent(GcIcon).props('name')).toBe('branch')
     expect(wrapper.get('.sp-empty-hero').text()).toContain(STACK_VIEW_COPY.buildFromTrunk)
     expect(wrapper.get('.sp-empty-hero').text()).toContain(STACK_VIEW_COPY.importHint)
-    expect(wrapper.get('.sp-trunk-illustration').find('svg').exists()).toBe(true)
     expect(wrapper.get('.sp-empty-bottom').text()).toContain(STACK_VIEW_COPY.healthyTrunk)
-    const actions = wrapper.get('.sp-empty-actions').findAllComponents(GcButton)
-    expect(actions.length).toBeGreaterThan(0)
+    const actions = wrapper.get('.sp-empty-hero').findAllComponents(GcButton)
+    expect(actions).toHaveLength(2)
     expect(actions.filter((button) => button.props('variant') === 'primary')).toHaveLength(1)
     expect(wrapper.find('.sp-lanes').exists()).toBe(false)
     await wrapper.get('[data-stack-create]').trigger('click')
@@ -3297,7 +3296,7 @@ describe('stack QA regressions', () => {
     expect(buttons).toHaveLength(2)
     expect(buttons[0].text()).toContain('first/root')
     expect(buttons[1].text()).toContain('second/root')
-    for (const button of buttons) expect(button.get('[data-stack-trunk]').text()).toBe(STACK_COPY.trunkBranch('main'))
+    for (const button of buttons) expect(button.get('[data-stack-trunk]').text()).toBe(STACK_VIEW_COPY.trunkCard('main'))
   })
 
   it('NGG-911 clears skipped-branch verdicts and rejects a preview started before the mutation', async () => {

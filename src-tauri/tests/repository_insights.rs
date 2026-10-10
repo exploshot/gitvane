@@ -28,11 +28,11 @@ async fn non_repository_read(path: &str) -> IpcError {
 }
 
 #[tokio::test]
-async fn existing_non_repository_is_typed_unavailable_through_ipc_scope() {
+async fn existing_ungranted_non_repository_is_refused_through_ipc_scope() {
     let directory = tempfile::tempdir().expect("non repository directory");
     let path = directory.path().to_str().expect("UTF-8 path");
     let error = non_repository_read(path).await;
-    assert_eq!(error.code, IpcErrorCode::RepositoryNotFound);
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
     let operation = ngg::ipc::dispatch::run_repository_operation(
         path.to_owned(),
         ngg::ipc::dispatch::GitOperationKind::Read,
@@ -40,7 +40,7 @@ async fn existing_non_repository_is_typed_unavailable_through_ipc_scope() {
     )
     .await
     .expect_err("non repository operation must be unavailable");
-    assert_eq!(operation.code, IpcErrorCode::RepositoryNotFound);
+    assert_eq!(operation.code, IpcErrorCode::RepositoryNotInSession);
     let stack = ngg::ipc::dispatch::run_repository_identity_operation(
         path.to_owned(),
         ngg::ipc::dispatch::GitOperationKind::Read,
@@ -48,7 +48,7 @@ async fn existing_non_repository_is_typed_unavailable_through_ipc_scope() {
     )
     .await
     .expect_err("stack identity must be unavailable");
-    assert_eq!(stack.code, IpcErrorCode::RepositoryNotFound);
+    assert_eq!(stack.code, IpcErrorCode::RepositoryNotInSession);
     let draft = ngg::ipc::dispatch::run_repository_workdir_operation(
         path.to_owned(),
         ngg::ipc::dispatch::GitOperationKind::Read,
@@ -56,7 +56,7 @@ async fn existing_non_repository_is_typed_unavailable_through_ipc_scope() {
     )
     .await
     .expect_err("review draft repository must be unavailable");
-    assert_eq!(draft.code, IpcErrorCode::RepositoryNotFound);
+    assert_eq!(draft.code, IpcErrorCode::RepositoryNotInSession);
     let history = ngg::ipc::dispatch::run_repository_read_in_lane(
         None,
         path.to_owned(),
@@ -67,47 +67,48 @@ async fn existing_non_repository_is_typed_unavailable_through_ipc_scope() {
     )
     .await
     .expect_err("history repository must be unavailable");
-    assert_eq!(history.code, IpcErrorCode::RepositoryNotFound);
+    assert_eq!(history.code, IpcErrorCode::RepositoryNotInSession);
 
-    let coupling = validate_coupling_read(Err(error), &[]).expect("coupling unavailable");
+    let refused = validate_coupling_read(Err(error), &[]).expect_err("grant refusal");
+    assert_eq!(refused.code, IpcErrorCode::RepositoryNotInSession);
+    let unavailable = || {
+        IpcError::from(shared_errors::Error::RepositoryPathUnavailable {
+            path: directory.path().to_path_buf(),
+        })
+    };
+    let coupling = validate_coupling_read(Err(unavailable()), &[]).expect("coupling unavailable");
     assert!(matches!(
         coupling,
         CouplingReport::Unavailable { reason: CouplingUnavailableReason::Repository }
     ));
-    let history = classify_history_size_read(Err(non_repository_read(path).await))
-        .expect("history unavailable");
+    let history = classify_history_size_read(Err(unavailable())).expect("history unavailable");
     assert!(matches!(
         history,
         HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Repository }
     ));
-    let hotspots = classify_file_hotspots_read(Err(non_repository_read(path).await))
-        .expect("hotspots unavailable");
+    let hotspots = classify_file_hotspots_read(Err(unavailable())).expect("hotspots unavailable");
     assert!(matches!(hotspots, FileHotspots::Unavailable { .. }));
-    let date_map = classify_graph_date_map_read(Err(non_repository_read(path).await))
-        .expect("date map unavailable");
+    let date_map = classify_graph_date_map_read(Err(unavailable())).expect("date map unavailable");
     assert!(matches!(
         date_map,
         GraphDateMapOutcome::Unavailable { reason: GraphInsightUnavailableReason::Repository }
     ));
-    let selection = classify_graph_date_selection_read(Err(non_repository_read(path).await))
-        .expect("date selection unavailable");
+    let selection =
+        classify_graph_date_selection_read(Err(unavailable())).expect("date selection unavailable");
     assert!(matches!(
         selection,
         GraphDateSelectionOutcome::Unavailable {
             reason: GraphInsightUnavailableReason::Repository
         }
     ));
-    let heat =
-        classify_graph_heat_read(Err(non_repository_read(path).await)).expect("heat unavailable");
+    let heat = classify_graph_heat_read(Err(unavailable())).expect("heat unavailable");
     assert!(matches!(
         heat,
         GraphHeatRangeOutcome::Unavailable { reason: GraphInsightUnavailableReason::Repository }
     ));
-    let message =
-        unavailable_message_insights(non_repository_read(path).await).expect("message unavailable");
+    let message = unavailable_message_insights(unavailable()).expect("message unavailable");
     assert_eq!(message.availability, shared_types::MessageAvailability::Unavailable);
-    let stats = classify_agent_run_stats(Err(non_repository_read(path).await))
-        .expect("agent stats unavailable");
+    let stats = classify_agent_run_stats(Err(unavailable())).expect("agent stats unavailable");
     assert_eq!(stats, RepositoryAgentRunStatsOutcome::RepositoryUnavailable);
 }
 
@@ -288,15 +289,18 @@ fn remote_coupling_error_keeps_its_typed_code() {
 }
 
 #[test]
-fn vanished_path_scope_refusal_remains_an_authorization_error() {
+fn vanished_path_is_typed_repository_unavailable() {
     let selected = vec!["src/a.ts".to_owned()];
     let directory = tempfile::tempdir().expect("directory");
     let missing = directory.path().join("vanished-repository");
     let vanished =
         Err(IpcError::from(shared_errors::Error::RepositoryPathUnavailable { path: missing }));
 
-    let error = validate_coupling_read(vanished, &selected).expect_err("scope refusal must fail");
-    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
+    let outcome = validate_coupling_read(vanished, &selected).expect("repository loss outcome");
+    assert!(matches!(
+        outcome,
+        CouplingReport::Unavailable { reason: CouplingUnavailableReason::Repository }
+    ));
 }
 
 #[test]

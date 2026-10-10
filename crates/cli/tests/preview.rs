@@ -219,7 +219,7 @@ fn preview_stop_pair_checks_both_repository_grants_before_teardown() {
     assert!(first_share.exists());
     assert!(second_share.exists());
     let (code, refusal) =
-        run(data.path(), &first.path, &["stop", VM_SESSION_ID, OTHER_VM_SESSION_ID]);
+        run(data.path(), &first.path, &["stop", VM_SESSION_ID, "--other", OTHER_VM_SESSION_ID]);
     assert_ne!(code, 0);
     common::assert_failure(&refusal, "repository_not_in_session", "refused");
     assert!(first_share.exists());
@@ -883,7 +883,6 @@ fn record_foreign_running_session(
     identity: &PreviewIdentity,
     data: &Path,
 ) -> std::path::PathBuf {
-    authorize_preview_identity(sql, identity);
     let foreign = sql.begin_preview_session(identity.clone()).expect("foreign session");
     let owner = agents::current_process_identity_json().expect("foreign owner");
     assert!(
@@ -1137,6 +1136,7 @@ fn preview_compare_rejects_launch_when_another_pull_request_uses_the_only_vm_slo
     }
     let mut foreign_identity = after.clone();
     foreign_identity.pull_request_id = FOREIGN_PULL_REQUEST_ID.to_owned();
+    authorize_preview_identity(&sql, &foreign_identity);
     let share = record_foreign_running_session(&sql, &foreign_identity, data.path());
     let global = gitvane_cli::GlobalArgs { repo: Some(fixture.path.clone()), ..Default::default() };
     let mut outputs = Vec::new();
@@ -1597,6 +1597,7 @@ fn preview_stop_pair_tears_down_both_durable_sessions() {
     store
         .confirm_preview_vm_stopped(before, before_generation, CONFIRMED_STOP_AT_MS)
         .expect("before guest stop proof");
+    drop(store);
     let (store, after, after_share, after_generation) =
         recorded_vm_with_id(data.path(), &fixture.path, &other_revision, OTHER_VM_SESSION_ID);
     store

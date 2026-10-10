@@ -72,7 +72,7 @@ fn full_path_column_present(connection: &mut SqliteConnection) -> bool {
 // see NGG-344: rows written before the fix carry owner/name in display_name
 // only, so the link resolver has no column it can key on.
 #[test]
-fn upgrading_past_the_full_path_migration_backfills_from_display_name() {
+fn upgrading_past_the_full_path_migration_backfills_and_allows_repository_history() {
     let directory = scratch();
     let mut connection = open_before_durable(directory.path());
 
@@ -122,7 +122,7 @@ fn upgrading_past_the_full_path_migration_backfills_from_display_name() {
         account_id.as_str()
     ))
     .execute(&mut connection);
-    assert!(duplicate.is_err(), "the migration must enforce one full_path per account");
+    assert!(duplicate.is_ok(), "superseded repository history permits repeated full paths");
 }
 
 // see NGG-344: two legacy rows can share a display_name; the migration must

@@ -243,7 +243,7 @@ it('shows unavailable without a toast when a linked GitLab path is reassigned', 
   await flushPromises()
 
   expect(ipc.mapLinkedProviderRepository).toHaveBeenCalledWith(gitlabAccount.connectionId, gitlabLinked.providerAccountId, gitlabLinked.fullPath, '42')
-  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
   expect(wrapper.text()).toContain(copy.unavailable)
   expect(ipc.listProviderIssues).not.toHaveBeenCalled()
   expect(useBackgroundTasksStore().failures).toHaveLength(0)
@@ -288,19 +288,16 @@ it('shows typed unavailable when no repository is open', async () => {
 })
 
 it('shows a typed unavailable remote session without a provider error toast', async () => {
-  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
-    resolution: { kind: 'unavailable' }, unrecognizedRemotes: [], unconnectedHosts: [],
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'remote_session_unavailable', message: 'remote session retired',
   } })
   const endpoint = 'remote://session/grant'
-  ipc.listBranches.mockResolvedValueOnce({ status: 'error', error: {
-    code: 'transport', message: 'remote session retired',
-  } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: endpoint } })
   await flushPromises()
 
   expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalledWith(endpoint)
   expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
-  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(wrapper.text()).toContain(copy.remoteSessionUnavailable)
   expect(useToastStore().items).toEqual([])
   expect(ipc.listBranches).not.toHaveBeenCalled()
   expect(ipc.mapLinkedProviderRepository).not.toHaveBeenCalled()
@@ -1458,7 +1455,7 @@ it('shows unavailable without a failed job, toast or retry when a mapped GitLab 
     await flushPromises()
 
     expect(ipc.listProviderIssues).toHaveBeenCalledTimes(2)
-    expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+    expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
     expect(wrapper.text()).toContain(copy.unavailable)
     expect(wrapper.findAll('.issue-row')).toHaveLength(0)
     expect(useBackgroundTasksStore().failures).toHaveLength(0)

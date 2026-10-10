@@ -1031,9 +1031,23 @@ async fn stopping_flow_removes_its_completed_author_worktree() {
     );
 }
 
-#[tokio::test]
-async fn live_flow_delivers_three_independent_author_pull_requests() {
-    Box::pin(deliver_three_independent_author_pull_requests()).await;
+const LIVE_FLOW_STACK_BYTES: usize = 32 * 1024 * 1024;
+
+#[test]
+fn live_flow_delivers_three_independent_author_pull_requests() {
+    std::thread::Builder::new()
+        .stack_size(LIVE_FLOW_STACK_BYTES)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .thread_stack_size(LIVE_FLOW_STACK_BYTES)
+                .build()
+                .expect("live flow runtime")
+                .block_on(Box::pin(deliver_three_independent_author_pull_requests()));
+        })
+        .expect("live flow thread")
+        .join()
+        .expect("live flow completes");
 }
 
 async fn deliver_three_independent_author_pull_requests() {

@@ -3,7 +3,6 @@ import { reactive, ref } from 'vue'
 import { PreviewApiError, approvePreviewConfiguration, exportPreviewConfiguration, getPreviewConfiguration, getPreviewSession, readPreviewConfigurationSource, resolvePreviewIdentity, savePreviewProposal, startPreview, stopPreview, writePreviewConfiguration } from '@/api/preview'
 import { IpcApiError } from '@/api/ipcResult'
 import { PREVIEW_COPY } from '@/constants/preview'
-import { REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE } from '@/constants/reviewRepository'
 import { REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { IpcError, PreviewConfigurationSource, PreviewIdentity, PreviewProposal, PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewUnavailable, ResolutionContext } from '@/types/generated/bindings'
@@ -70,13 +69,9 @@ const STALE_PROPOSAL_CODE = 'preview_proposal_stale'
 const DEFINITIVE_START_REFUSALS = new Set<PreviewUnavailable>([
   'repository', 'pullRequest', 'configuration', 'authorization',
 ])
-const MISSING_REPOSITORY_CODES = new Set<IpcError['code']>([
-  'repository_not_found', REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_NOT_IN_SESSION,
-])
-
 function repositoryFailure(reason: unknown): boolean {
   return (reason instanceof IpcApiError || reason instanceof PreviewApiError)
-    && MISSING_REPOSITORY_CODES.has(reason.ipcError.code)
+    && REPOSITORY_LOSS_ERROR_CODES.has(reason.ipcError.code)
 }
 
 function supersededSave(error: unknown): boolean {
@@ -92,7 +87,8 @@ function staleProposal(error: unknown): boolean {
 }
 
 function repositoryGrantRefused(error: unknown): boolean {
-  return error instanceof PreviewApiError && error.ipcError.code === REPOSITORY_SESSION_ERROR_CODE
+  return (error instanceof PreviewApiError || error instanceof IpcApiError)
+    && error.ipcError.code === REPOSITORY_SESSION_ERROR_CODE
 }
 
 export function transitionPreviewStatus(status: PreviewStatus, event: PreviewStatusEvent): PreviewStatus {
@@ -304,7 +300,7 @@ export const usePreviewStore = defineStore('preview', () => {
     }
   }
 
-  async approve(tabId: string): Promise<void> {
+  async function approve(tabId: string): Promise<void> {
     const state = records.value[tabId]
     if (state === undefined || state.status.kind !== 'configured' || state.identity === null || state.settings === null
       || unsavedDraft(state)) return
@@ -505,9 +501,9 @@ export const usePreviewStore = defineStore('preview', () => {
           state.unavailableFromSessionLookup = false
           state.status = error.ipcError.code === REPOSITORY_SESSION_ERROR_CODE
             ? { kind: 'authorization' }
-            : MISSING_REPOSITORY_CODES.has(error.ipcError.code)
+            : REPOSITORY_LOSS_ERROR_CODES.has(error.ipcError.code)
               ? { kind: 'unavailable', reason: 'repository' } : state.status
-          state.error = MISSING_REPOSITORY_CODES.has(error.ipcError.code) ? null : error.ipcError.message
+          state.error = REPOSITORY_LOSS_ERROR_CODES.has(error.ipcError.code) ? null : error.ipcError.message
           tasks.fail(taskId, error.ipcError.message, null)
         } else {
           state.startPendingConfirmation = true

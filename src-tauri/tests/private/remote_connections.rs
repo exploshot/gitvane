@@ -24,7 +24,6 @@ const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-
 const FIXTURE_REPO_GRANT: &str = "fixture-grant-one";
 const OUT_OF_SCOPE_GRANT: &str = "fixture-grant-other";
 const OUT_OF_SCOPE_HOST: &str = "other.example.test";
-const FIXTURE_HOST: &str = "fixture.example.test";
 const INSIGHTS_WINDOW: &str = "insights";
 const INSIGHTS_REPOSITORY_PATH: &str = "/fixture/repository";
 const INSIGHTS_INTENT: &[u8] = br#"{"schemaVersion":1,"host":"fixture.example.test","port":22,"repository":{"label":"Remote fixture","path":"/fixture/repository"}}"#;
@@ -126,7 +125,18 @@ async fn repository_pr_insights_command_admits_grant_before_unavailable_state() 
     .expect_err("active session must refuse ungranted endpoint");
     assert_eq!(denied.code, IpcErrorCode::RepositoryNotInSession);
 
-    let different_host = endpoint.replace(FIXTURE_HOST, OUT_OF_SCOPE_HOST);
+    let parsed = shared_types::endpoint::parse_repository_endpoint(&endpoint).expect("endpoint");
+    let shared_types::RepositoryEndpoint::Remote { port, path, .. } = parsed else {
+        panic!("fixture endpoint must be remote")
+    };
+    let different_host = shared_types::endpoint::repository_endpoint_uri(
+        &shared_types::RepositoryEndpoint::Remote {
+            host: OUT_OF_SCOPE_HOST.to_owned(),
+            port,
+            path,
+        },
+    )
+    .expect("different host endpoint");
     assert_ne!(different_host, endpoint);
     let denied = crate::repository_insights_commands::repository_pr_insights_command(
         different_host,

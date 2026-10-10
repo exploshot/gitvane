@@ -90,7 +90,7 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
       watched?.state.loadChangeToken, watched?.state.refreshRevision,
       unavailable, watched === null, pathAvailability.value, listenerUnavailable.value,
       watchRevision.value] as const
-  }, async ([path, loadState, , , , tabUnavailable, standalone, pathUnavailable, listenerFailed], _previous, onCleanup) => {
+  }, async ([path, loadState, , , , tabUnavailable, standalone, pathUnavailable, listenerFailed], previous, onCleanup) => {
     const currentRequest = ++request
     let timer: ReturnType<typeof setTimeout> | null = null
     onCleanup(() => {
@@ -98,7 +98,9 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
       if (timer !== null) clearTimeout(timer)
     })
     const unavailable = tabUnavailable || pathUnavailable !== 'available'
-    result.value = path === null || path === undefined || unavailable
+    const preserveTypedFailure = unavailable && path === previous?.[0]
+      && (result.value?.state === 'repositoryUnavailable' || result.value?.state === 'readError')
+    if (!preserveTypedFailure) result.value = path === null || path === undefined || unavailable
       ? { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
       : null
     if (path === null || path === undefined || tabUnavailable || (loadState !== undefined && loadState !== 'ready')) return

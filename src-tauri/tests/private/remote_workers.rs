@@ -700,7 +700,7 @@ async fn unknown_foreign_and_local_callers_cannot_list_launch_or_break() {
     register(&harness.service, &harness.windows, SIDE, service_window()).await;
     let endpoint = harness.endpoint.as_str();
     let refusals = [
-        (harness.route(GHOST), IpcError::from(Error::RemoteSessionUnavailable)),
+        (harness.route(GHOST), transport_error(WINDOW_UNREGISTERED)),
         (harness.route(SIDE), IpcError::from(Error::RepositoryNotInSession { path: None })),
         (None, IpcError::from(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME })),
     ];

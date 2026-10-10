@@ -144,10 +144,7 @@ fn preview_mapping_open_validation_failure_keeps_its_typed_error() {
 #[test]
 fn preview_mapping_remote_lifecycle_failures_are_typed_unavailable() {
     let grant = shared_errors::Error::RepositoryNotInSession { path: None };
-    let session = shared_errors::Error::ProcessStateUnavailable {
-        state: "remote session",
-        owner: "gitvane-daemon",
-    };
+    let session = shared_errors::Error::RemoteSessionUnavailable;
     let repository = shared_errors::Error::RepositoryPathUnavailable {
         path: std::path::PathBuf::from("missing"),
     };
@@ -463,9 +460,14 @@ fn preview_mapping_closed_webview_clears_the_running_session_snapshot() {
         PREVIEW_TEST_GENERATION as u64,
     )
     .expect("close webview mapping");
+    let mappings =
+        store.read_preview_mapping(identity.repository_identity.clone()).expect("mapping state");
+    assert_eq!(mappings.len(), 1);
+    assert!(mappings[0].adapter.is_none());
     let session =
         store.get_preview_session(identity).expect("preview session").expect("running preview");
     assert_eq!(session.phase, shared_types::preview::PreviewPhase::Running);
+    drop(store);
     assert_eq!(
         preview_json(&fixture.path, &data_dir)["result"],
         json!({"kind": "unavailable", "value": "session"})
@@ -883,19 +885,19 @@ fn pr_link_does_not_classify_remote_authorization_as_unavailable() {
         message: "repository scope refused".to_owned(),
     };
     assert!(!gitvane_cli::commands::pr::unavailable_target_failure(&denied));
+    let lost = gitvane_cli::Failure::Local(shared_errors::Error::RemoteSessionUnavailable);
+    assert!(gitvane_cli::commands::pr::unavailable_target_failure(&lost));
 }
 
 #[test]
-fn hotspots_json_reports_unavailable_when_history_status_fails() {
+fn hotspots_json_reports_git_failure_when_history_status_fails() {
     let fixture = common::repository();
     let reference = fixture.path.join(".git/refs/heads/broken");
     std::fs::write(reference, format!("{BROKEN_REF_OID}\n")).expect("broken history ref");
     assert!(git_engine::get_commit_graph(fixture.path.to_str().expect("repository path")).is_err());
     let (exit, reply) = common::json_in(&fixture.path, ["insights", "hotspots", "--since", "0"]);
-    assert_eq!(exit, 0, "{reply}");
-    assert_eq!(reply["status"], "success");
-    assert_eq!(reply["result"]["state"], "unavailable");
-    assert!(reply["result"]["reason"].as_str().is_some_and(|reason| !reason.is_empty()));
+    assert_eq!(exit, gitvane_cli::reply::EXIT_INTERNAL, "{reply}");
+    common::assert_failure(&reply, "git", "internal");
 }
 
 #[test]
@@ -979,15 +981,16 @@ fn owners_shutdown_failure_does_not_report_available_files() {
     )
     .expect_err("ownership read failure must remain typed");
     assert_eq!(failure.code(), "repo");
-    let output = insights::unavailable_for(
+    let refusal = insights::unavailable_for(
         &InsightsCommand::Owners { since: Some(0) },
         shared_errors::Error::ProviderRepositoryNotAdmitted {
             repository: "missing remote grant".to_owned(),
         }
         .into(),
     )
-    .expect("missing remote grant is typed repository loss");
-    assert_eq!(output.result["state"], "repositoryUnavailable");
+    .expect_err("missing remote grant is authorization refusal");
+    assert_eq!(refusal.code(), "provider_repository_not_admitted");
+    assert_eq!(refusal.exit_code(), gitvane_cli::reply::EXIT_REFUSED);
 }
 
 #[test]

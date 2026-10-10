@@ -2140,6 +2140,24 @@ pub async fn recover_stack_operations(
         let admission =
             match dispatch::repository_scope().admit(std::path::Path::new(&grant.canonical_path)) {
                 Ok(admission) => admission,
+                Err(shared_errors::Error::RepositoryNotInSession { .. }) => {
+                    match dispatch::restore_recorded_repository_grant(
+                        &grant.identity,
+                        std::path::Path::new(&grant.canonical_path),
+                    )? {
+                        dispatch::RestoredGrant::Granted => dispatch::repository_scope()
+                            .admit(std::path::Path::new(&grant.canonical_path))?,
+                        dispatch::RestoredGrant::Unavailable(reason) => {
+                            seed.repositories_unavailable += 1;
+                            seed.unavailable_reasons.push(reason);
+                            continue;
+                        }
+                        dispatch::RestoredGrant::IdentityMismatch => {
+                            seed.repositories_failed += 1;
+                            continue;
+                        }
+                    }
+                }
                 Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
                     seed.repositories_unavailable += 1;
                     let reason = git_engine::repository_unavailable_reason(std::path::Path::new(

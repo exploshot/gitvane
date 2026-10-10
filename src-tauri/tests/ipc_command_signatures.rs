@@ -11,7 +11,7 @@ const FLOW_EXECUTION_SIGNATURES: [&str; 7] = [
     "async listFlowExecutions(flowId: string) : Promise<Result<FlowExecution[], IpcError>> {",
     "async getFlowExecution(id: string) : Promise<Result<FlowExecution, IpcError>> {",
     "async getFlowExecutionForRun(runId: string) : Promise<Result<FlowExecution | null, IpcError>> {",
-    "async startFlowExecution(flowId: string, version: number, package: FlowPackage) : Promise<Result<FlowExecution, IpcError>> {",
+    "async startFlowExecution(flowId: string, version: number, flowPackage: FlowPackage) : Promise<Result<FlowExecution, IpcError>> {",
     "async approveFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {",
     "async rejectFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {",
     "async stopFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {",

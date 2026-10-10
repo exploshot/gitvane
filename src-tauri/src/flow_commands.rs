@@ -41,13 +41,14 @@ fn flow_service<R: Runtime>(
 pub async fn start_flow_execution(
     flow_id: String,
     version: u32,
-    package: FlowPackage,
+    flow_package: FlowPackage,
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
     vm: State<'_, LocalCheckVmCapability>,
     app: AppHandle,
 ) -> Result<FlowExecution, IpcError> {
-    start_flow_execution_with_runtime(flow_id, version, package, store, services, vm, app).await
+    start_flow_execution_with_runtime(flow_id, version, flow_package, store, services, vm, app)
+        .await
 }
 
 pub async fn start_flow_execution_with_runtime<R: Runtime>(

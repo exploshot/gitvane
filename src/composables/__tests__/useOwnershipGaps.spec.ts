@@ -157,7 +157,7 @@ describe('linked review repository ownership without a repository tab', () => {
     const { wrapper } = render()
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('available')
-    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs + REPOSITORY_REFRESH.watchRetryInitialMs)
     expect(wrapper.attributes('data-state')).toBe('repositoryUnavailable')
     expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
     expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
@@ -231,8 +231,6 @@ describe('linked review repository ownership without a repository tab', () => {
   it('stops recovery polling after a local tab watcher reconnects', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const store = useRepositoryStore()
-    store.registerTab('local-recovery')
-    store.$patch({ repoPath: REPO, loadState: 'ready' })
     const { wrapper } = render()
     await flushPromises()
     send('repository-invalidated', {
@@ -241,11 +239,11 @@ describe('linked review repository ownership without a repository tab', () => {
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('unavailable')
 
-    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
-    expect(mocks.watch).toHaveBeenCalledTimes(2)
-    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    store.registerTab('local-recovery')
+    store.$patch({ repoPath: REPO, loadState: 'ready' })
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('available')
+    expect(mocks.watch).toHaveBeenCalledTimes(1)
     const readsAfterRecovery = vi.mocked(getOwnershipGaps).mock.calls.length
     expect(readsAfterRecovery).toBeGreaterThan(1)
 
@@ -365,7 +363,7 @@ describe('linked review repository ownership without a repository tab', () => {
     })
     await flushPromises()
     expect(wrapper.attributes('data-repository-available')).toBe('false')
-    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs + REPOSITORY_REFRESH.watchRetryInitialMs)
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('readError')
     expect(wrapper.attributes('data-repository-available')).toBe('false')

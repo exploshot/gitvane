@@ -331,7 +331,7 @@ describe('GcPreviewComparisonPanel', () => {
     expect(store.stop.mock.invocationCallOrder[0]!).toBeLessThan(
       api.revokePreviewAuthorization.mock.invocationCallOrder[0]!)
     expect(store.open).toHaveBeenCalledWith(baseId, props.repositoryPath, props.pullRequestId, BASE, true)
-    expect(store.records[baseId]).toMatchObject({ status: { kind: 'configured', session: { phase: 'stopped' } } })
+    expect(store.records[baseId]).toMatchObject({ status: { kind: 'configured', session: null } })
     expect(wrapper.get('[data-ui="preview.configuration-source"]').text()).toContain(HEAD)
   })
 

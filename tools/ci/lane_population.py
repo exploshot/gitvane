@@ -75,7 +75,7 @@ EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
     'git-engine': '09e34da0cf4b7a13a1081b1c34d432cceb0c65e09349bba5704e4efad06ea95b',
     'agents': 'fe0f5e37931146481b735b24d3dc9f3a6d950edfa47baec1f4645bb14a82d1a8',
-    'ngg': 'be8ac77eef3f04154444083849743f2cccba23ba5624f54b63e6bcd148ac4104',
+    'ngg': 'de0dd318348f42825c1d5264d21430259c1e1a662bb1f31971612cb9046fe2ce',
     'gitvane-core': '58f35c144b2f16db5c42158042cc42f4c474674db17327a4688e95a42ed6e5e1',
     'gitvane-core/review_analysis': '35b2b5d29bceb1d13e0e0d26c8a8f99040a9305e02ef4faa421c3f9cd7b58383',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
@@ -88,16 +88,16 @@ EXPECTED_NAME_DIGESTS = {
     'daemon-binding/binding_unit': '8b544095657fe6c91dc9b6d8e30f9782ac966bd7db04f150c5fd3e891aa9c124',
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': '485cf936df71bdffb8741307dcc0e57dafafc119d6ef31bb9f07b0914e6ec393',
-    'store': '1ea5d4cd7cd9f57acde996376187bf20a4fc8076c72a308d0062ee29bb8426a7',
+    'store': '836f9f64715538de520bfdb0b6a9782090d3d239b12cdc73dc468380d687ab2a',
     'providers': 'fb36bbd2159a559acb8482dea6a63aed141958ad4dc56341bfc222855d1862ac',
     'shared-errors': 'b1c86137d20aa24921b6ead30757a6c7f13774913075242ffeba105f50c4529c',
     'shared-types': '63d54b57f1d3fd5aca5c5c435ab4d3071075e77508b2995dff554b14470c821a',
     'workspace-runtime': '2048ba6feb2dc4f408dc5bb6ab8462a3c6d0e3c0886bf76887fcaa3782f8f016',
     'workspace-runtime+lease-test-support': '19366f15781b473c9c5f2447c79a14268a05961b793004e99fda17f6be329f53',
-    'gitvane-cli': '321ddd872a8ee9e3f3680c7fd8ecdd39448f164481ca5d0e106e3c42ea78ec94',
+    'gitvane-cli': '714ca84e1d8dede7f30fdb99d229feb2c8165e6ec919334f73746a9094d48ed3',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
 }
-MACOS_NAME_DIGESTS = {'ngg': 'a618a353452feecf2f02b1740ec8d16c132c628306caab328db3d3cc4e681f3a'}
+MACOS_NAME_DIGESTS = {'ngg': '02035958466cef87f921b2744834b764a94c98ceccb1f64f6543b2dc892802d0'}
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2164),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 960),

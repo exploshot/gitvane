@@ -21,8 +21,10 @@ vi.mock('@/api/preview', () => browser)
 
 const OID_LENGTH = 40
 const REVISION = 'a'.repeat(OID_LENGTH)
+const proposalExecution = { install: { executable: 'npm', args: ['ci'] },
+  start: { executable: 'npm', args: ['run', 'dev'] }, readiness: { port: 3000, route: '/' }, requirements: [] }
 const props = { tabId: 'review', repositoryPath: '/repo', pullRequestId: 'pull:1', revision: REVISION,
-  width: PREVIEW_PANEL_DEFAULT_WIDTH_PX, changedPaths: ['src/App.vue'] }
+  width: PREVIEW_PANEL_DEFAULT_WIDTH_PX, changedPaths: ['src/App.vue'], changedPathsComplete: true }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
 enableAutoUnmount(afterEach)
 
@@ -71,7 +73,7 @@ describe('GcPreviewPanel', () => {
   })
 
   it('keeps a rejected detected draft editable for correction', async () => {
-    const proposal = { capabilities: { browser: true }, image: 'image', toolchain: 'toolchain', projectRoot: '.' }
+    const proposal = { ...proposalExecution, capabilities: { browser: true }, image: 'image', toolchain: 'toolchain', projectRoot: '.' }
     preview.records.review = { status: { kind: 'rejected', reason: 'invalidConfiguration' },
       source: 'detected', draftText: '{', settings: { localAuthorization: null, proposal }, staleRevision: null }
     const wrapper = mount(GcPreviewPanel, { props })
@@ -82,7 +84,7 @@ describe('GcPreviewPanel', () => {
   })
 
   it('shows a configuration conflict and keeps approval disabled while the local draft is editable', () => {
-    const proposal = { capabilities: { browser: true }, image: 'image', toolchain: 'toolchain', projectRoot: 'web' }
+    const proposal = { ...proposalExecution, capabilities: { browser: true }, image: 'image', toolchain: 'toolchain', projectRoot: 'web' }
     preview.records.review = { status: { kind: 'conflict' }, source: 'detected',
       draftText: JSON.stringify(proposal, null, 2), draftRevision: 1, savedDraftRevision: 1,
       settings: { localAuthorization: null, proposal: { ...proposal, projectRoot: 'app' } }, staleRevision: null }
@@ -96,7 +98,7 @@ describe('GcPreviewPanel', () => {
   })
 
   it('shows a detected draft editor and approval as separate actions', async () => {
-    const proposal = { capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' }
+    const proposal = { ...proposalExecution, capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' }
     preview.records.review = { status: { kind: 'configured', session: null }, source: 'detected',
       identity: { repositoryIdentity: 'directory:1:2' }, draftText: JSON.stringify(proposal, null, 2),
       settings: { localAuthorization: null, proposal },
@@ -114,7 +116,7 @@ describe('GcPreviewPanel', () => {
   })
 
   it('disables Save while a detected draft save is pending', () => {
-    const proposal = { capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' }
+    const proposal = { ...proposalExecution, capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' }
     preview.records.review = { status: { kind: 'configured', session: null }, source: 'detected',
       draftText: JSON.stringify(proposal, null, 2), savingDraft: true,
       settings: { localAuthorization: null, proposal }, staleRevision: null }
@@ -128,7 +130,7 @@ describe('GcPreviewPanel', () => {
   it('keeps approval and execution disabled while detected edits are unsaved', () => {
     preview.records.review = { status: { kind: 'configured', session: null }, source: 'detected',
       identity: { repositoryIdentity: 'directory:1:2' }, draftText: '{"projectRoot":"web"}',
-      settings: { localAuthorization: null, proposal: { capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' } },
+      settings: { localAuthorization: null, proposal: { ...proposalExecution, capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' } },
       staleRevision: null }
     const wrapper = mount(GcPreviewPanel, { props })
     expect(wrapper.get('[data-ui="preview.approve"]').attributes('disabled')).toBeDefined()
@@ -137,7 +139,7 @@ describe('GcPreviewPanel', () => {
   })
 
   it('keeps approval disabled for a newer unsaved draft revision', () => {
-    const proposal = { capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: 'web' }
+    const proposal = { ...proposalExecution, capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: 'web' }
     preview.records.review = { status: { kind: 'configured', session: null }, source: 'detected',
       identity: { repositoryIdentity: 'directory:1:2' }, draftText: JSON.stringify(proposal, null, 2),
       draftRevision: 2, savedDraftRevision: 1, settings: { localAuthorization: null, proposal }, staleRevision: null }
@@ -148,7 +150,7 @@ describe('GcPreviewPanel', () => {
 
   it('shows local authorization as the next step for an unapproved draft', () => {
     preview.records.review = { status: { kind: 'configured', session: null },
-      source: 'file', settings: { localAuthorization: null, proposal: { capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' } },
+      source: 'file', settings: { localAuthorization: null, proposal: { ...proposalExecution, capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' } },
       staleRevision: null }
     const wrapper = mount(GcPreviewPanel, { props })
     expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe(PREVIEW_COPY.authorization)

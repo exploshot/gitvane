@@ -13,6 +13,7 @@ import {
 import GcRepositoryPullRequestsPanel from '@/components/organisms/GcRepositoryPullRequestsPanel.vue'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
+import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
@@ -636,8 +637,8 @@ describe('GcRepositoryPullRequestsPanel', () => {
       code: 'repository_not_in_session', message: 'Grant denied',
     } })
     const { wrapper } = mountPanel('remote://session/grant')
-    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('error'))
-    expect(wrapper.text()).toContain('Grant denied')
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('authorization'))
+    expect(wrapper.text()).toContain(REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session)
     expect(wrapper.text()).not.toContain(COPY.repositoryUnavailableHeading)
   })
 

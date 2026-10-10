@@ -105,8 +105,9 @@ const RESULT_MISMATCH: &str = "remote result mismatch";
 const INVALID_READ_RESPONSE: &str = "indexed history response is invalid";
 const MUTATION_JOB: &str = "remote mutations do not accept a job identity";
 const WINDOW_UNREGISTERED: &str = "remote window not registered";
-const FIXTURE_HOST: &str = "fixture.example.test";
 const OUT_OF_SCOPE_HOST: &str = "other.example.test";
+const FIXTURE_GRANT: &str = "fixture-grant-one";
+const OUT_OF_SCOPE_GRANT: &str = "fixture-grant-other";
 const FOREIGN_JOB: &str = "remote job belongs to another window";
 const STALE_SEQUENCE: &str = "job sequence must increase";
 const DUPLICATE_JOB: &str = "job identity has already been submitted";
@@ -1000,7 +1001,18 @@ async fn unknown_foreign_and_unrouted_windows_are_refused_without_local_fallback
     }
     assert!(harness.observed(0).is_empty(), "{:?}", harness.observed(0));
 
-    let different_host = endpoint.replace(FIXTURE_HOST, OUT_OF_SCOPE_HOST);
+    let parsed = shared_types::endpoint::parse_repository_endpoint(endpoint).unwrap();
+    let shared_types::RepositoryEndpoint::Remote { port, path, .. } = parsed else {
+        panic!("fixture endpoint must be remote")
+    };
+    let different_host = shared_types::endpoint::repository_endpoint_uri(
+        &shared_types::RepositoryEndpoint::Remote {
+            host: OUT_OF_SCOPE_HOST.to_owned(),
+            port,
+            path,
+        },
+    )
+    .unwrap();
     assert_ne!(different_host, endpoint);
     let denied = dispatched(harness.route(MAIN), &different_host, ReadOperation::Branches {})
         .await
@@ -1059,7 +1071,7 @@ async fn closed_and_replaced_sessions_fence_pending_and_stale_requests() {
             reason: shared_types::repository_insights::ActivityUnavailableReason::RemoteSession,
         }
     ));
-    let never_granted = old.replace(FIXTURE_HOST, OUT_OF_SCOPE_HOST);
+    let never_granted = old.replace(FIXTURE_GRANT, OUT_OF_SCOPE_GRANT);
     let error = dispatched(route, &never_granted, ReadOperation::Branches {}).await.unwrap_err();
     assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
     let error = staged(route, &old, CHANGED_FILE, None).await.unwrap_err();
@@ -1072,7 +1084,7 @@ async fn closed_and_replaced_sessions_fence_pending_and_stale_requests() {
     assert_ne!(endpoint, old);
     let route = harness.route(MAIN);
     let error = dispatched(route, &old, ReadOperation::Branches {}).await.unwrap_err();
-    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
+    assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
     let operation = ReadOperation::CommitGraph { seed_filter: None };
     let graph = dispatched(route, &endpoint, operation).await.unwrap().into_commit_graph().unwrap();
     assert_eq!(graph.len(), 1);

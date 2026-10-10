@@ -2859,6 +2859,9 @@ async fn startup_recovery_scan_counts_paused_and_crash_orphaned_operations_once_
             .unwrap();
     }
 
+    let restored = ngg::ipc::seed_repository_scope(&sql_store).unwrap();
+    assert_eq!(restored.restored, 1);
+    assert_eq!(restored.unavailable, 1);
     let seed = ngg::ipc::recover_stack_operations(&sql_store).await.unwrap();
 
     assert_eq!(seed.repositories_scanned, 1);

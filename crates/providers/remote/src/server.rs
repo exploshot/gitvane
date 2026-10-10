@@ -480,6 +480,9 @@ impl<H: ReadHandler> RemoteServer<H> {
                                         | std::io::ErrorKind::BrokenPipe
                                         | std::io::ErrorKind::UnexpectedEof
                                 ) => return Ok(()),
+                            Some(Err(WebSocketError::Capacity(_))) => {
+                                return Err(transport("request frame exceeds limit"));
+                            }
                             _ => return Err(transport("unsupported or failed WebSocket frame")),
                         };
                         if let Some((message, request_size, chunk_permit)) = message {

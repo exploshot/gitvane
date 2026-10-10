@@ -629,7 +629,11 @@ async function resolve(path: string | null): Promise<void> {
     const link = await resolveRepositoryIssueProviderLink(path)
     if (owner !== generation) return
     if (link.kind !== 'connected') {
-      if (link.kind === 'unavailable') { unavailableRepository(); state.value = link; return }
+      if (link.kind === 'unavailable') {
+        unavailableRepository()
+        state.value = { ...link, message: link.scope === 'remoteSession' ? copy.remoteSessionUnavailable : copy.unavailable }
+        return
+      }
       if (link.kind === 'authorization') { unavailableRepository(); state.value = link; return }
       state.value = link
       if (link.kind === 'error') failure(path)

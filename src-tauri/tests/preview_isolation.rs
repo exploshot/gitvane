@@ -324,6 +324,7 @@ async fn preview_stop_requires_repository_grant_before_stopping_stored_session()
     let app = tauri::test::mock_app();
     assert!(app.manage(Arc::new(PreviewService::new(Arc::clone(&store)))));
     assert!(app.manage(PreviewWebviews::default()));
+    let before_refusal = store.get_preview_session(identity.clone()).expect("session");
     let error = stop_preview(
         identity.clone(),
         session.generation,
@@ -333,10 +334,7 @@ async fn preview_stop_requires_repository_grant_before_stopping_stored_session()
     .await
     .expect_err("grant refusal");
     assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
-    assert_eq!(
-        store.get_preview_session(identity.clone()).expect("session"),
-        Some(session.clone())
-    );
+    assert_eq!(store.get_preview_session(identity.clone()).expect("session"), before_refusal);
     repository_scope()
         .grant_repository_identity(
             repository_identity_from_directory(&repository).expect("grant identity"),

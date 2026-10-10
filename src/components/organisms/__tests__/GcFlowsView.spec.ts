@@ -130,7 +130,7 @@ describe('GcFlowsView', () => {
     await rows[1]?.trigger('click')
     expect(wrapper.emitted('selectRun')).toEqual([[second.runId]])
     await wrapper.setProps({ runId: second.runId, runHistoryPhase: 'unavailable' })
-    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain('Run history unavailable')
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
     await wrapper.get('[data-ui="agent-workspace.flows.open-workbench"]').trigger('click')
     expect(wrapper.emitted('openWorkbench')).toHaveLength(1)
   })
@@ -460,7 +460,7 @@ describe('GcFlowsView', () => {
     await flushPromises()
     expect(wrapper.find('[data-ui="flow.run-receipts"]').exists()).toBe(false)
     await wrapper.setProps({ runHistoryPhase: 'unavailable' })
-    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain(AGENT_WORKSPACE_COPY.unavailable)
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
     expect(wrapper.find('[data-ui="flow.run-receipts"]').exists()).toBe(false)
   })
   it('edits the designer and saves an immutable version after the draft', async () => {
@@ -571,6 +571,7 @@ describe('GcFlowsView', () => {
     await wrapper.get('[data-ui="flow.yaml-apply"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toContain('YAML')
+    await wrapper.get('[data-ui="flow.editor.visual"]').trigger('click')
     expect(wrapper.getComponent(GcNodeCanvas).props('graph').nodes.find(node => node.id === 'worker')?.label).toBe('YAML worker')
   })
 

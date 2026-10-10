@@ -234,7 +234,6 @@ function recordRepositoryUnavailable(state: StackRepoState, error: IpcError): vo
   if (!isRepositoryUnavailableCode(error.code)) return
   state.repositoryUnavailableError = error
   state.stacks = []
-  state.selectedStackId = null
 }
 
 function isSubmissionRemoteTip(value: unknown): value is StackSubmissionRemoteTip {
@@ -790,7 +789,7 @@ export const useStacksStore = defineStore('stacks', {
           state.stacks = []
           state.discoveryCandidates = []
           state.discoveryRejected = []
-          this.selectStack(repoPath, null)
+          if (!isRepositoryUnavailableCode(result.error.code)) this.selectStack(repoPath, null)
           return
         }
         const listing: unknown = result.data
@@ -851,7 +850,7 @@ export const useStacksStore = defineStore('stacks', {
         state.stacks = []
         state.discoveryCandidates = []
         state.discoveryRejected = []
-        this.selectStack(repoPath, null)
+        if (!isRepositoryUnavailableCode(state.loadError.code)) this.selectStack(repoPath, null)
       } finally {
         if (this.generations[repoPath] === generation) state.repositoryLoadGeneration += 1
       }

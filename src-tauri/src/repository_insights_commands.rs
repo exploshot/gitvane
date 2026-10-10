@@ -29,12 +29,15 @@ pub fn insight_loss(error: &IpcError) -> Option<InsightLoss> {
     if insight_refusal(error) {
         return None;
     }
-    match error.code {
-        IpcErrorCode::RepositoryPathUnavailable
-        | IpcErrorCode::RepositoryNotFound
-        | IpcErrorCode::WorktreeNotAWorkingTree => Some(InsightLoss::Repository),
-        IpcErrorCode::RemotePeerClosed => Some(InsightLoss::RemoteSession),
-        _ => None,
+    if error.is_repository_unavailable() {
+        Some(InsightLoss::Repository)
+    } else {
+        match error.code {
+            IpcErrorCode::RemotePeerClosed | IpcErrorCode::RemoteSessionUnavailable => {
+                Some(InsightLoss::RemoteSession)
+            }
+            _ => None,
+        }
     }
 }
 

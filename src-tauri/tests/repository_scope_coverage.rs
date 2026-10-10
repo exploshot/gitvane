@@ -499,11 +499,12 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 37] = [
     "continue_branch_integration_rebase",
     "abort_branch_integration_rebase",
 ];
-const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 21] = [
+const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 22] = [
     "save_workspace_session",
     "load_recent_repositories",
     "replace_recent_repositories",
     "get_provider_review",
+    "get_ci_insights",
     "get_provider_job_log",
     "load_provider_review_page",
     "submit_provider_review",
@@ -580,7 +581,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 154] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 176] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -593,10 +594,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 154] = [
     (MANAGED_REVIEW_DISPATCH_SOURCE, "prepare_review_sandbox"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "initialize_git_network"),
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
-    ("../crates/workspace-runtime/src/preview.rs", "PreviewService::recover"),
     ("../crates/workspace-runtime/src/preview.rs", "PreviewService::check_source"),
     ("../crates/workspace-runtime/src/preview.rs", "PreviewService::discard_preparation"),
-    ("../crates/workspace-runtime/src/preview.rs", "PreviewService::fail_preparation"),
     ("../crates/workspace-runtime/src/preview.rs", "prepare_preview_workspace_recorded"),
     ("../crates/workspace-runtime/src/overlap.rs", "OverlapIndex::assess_overlaps_with_checkpoint"),
     ("../crates/workspace-runtime/src/overlap.rs", "load_changed_ranges"),
@@ -675,10 +674,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 154] = [
     ("../crates/workspace-runtime/src/local_review_quality.rs", "thread"),
     ("../crates/workspace-runtime/src/local_review_quality.rs", "thread_refusal"),
     ("../crates/workspace-runtime/src/local_review_quality.rs", "resolve_thread"),
-    ("../crates/workspace-runtime/src/local_review_quality.rs", "run_checks"),
     ("../crates/workspace-runtime/src/local_review_quality.rs", "run_checks_with_gate"),
     ("../crates/workspace-runtime/src/local_review_quality.rs", "local_check_refusal"),
-    ("../crates/workspace-runtime/src/local_review_quality.rs", "merge"),
     // see NGG-304
     ("../crates/workspace-runtime/src/local_checks.rs", "execute_in_worktree"),
     ("../crates/workspace-runtime/src/agent_author.rs", "use"),
@@ -716,14 +713,17 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 154] = [
     ("../crates/workspace-runtime/src/agent_tooling.rs", "use"),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
-        "RepositoryScope::validate_repository_admission",
+        "RepositoryScope::validate_repository_admission_after_authorization",
     ),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
         "RepositoryScope::restore_repository_grant",
     ),
     ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::prepare_entry"),
-    ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::admit"),
+    (
+        "../crates/workspace-runtime/src/repository_scope.rs",
+        "RepositoryScope::admit_after_authorization",
+    ),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
         "RepositoryScope::authorize_retained_sequencer",
@@ -769,7 +769,10 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 154] = [
     ("../crates/workspace-runtime/src/mutations.rs", "use"),
     ("../crates/workspace-runtime/src/mutations.rs", "dispatch_mutation"),
     // see NGG-304
-    ("../crates/workspace-runtime/src/mutations.rs", "merge_local_pull_request_mutation"),
+    (
+        "../crates/workspace-runtime/src/mutations.rs",
+        "merge_local_pull_request_mutation_on_target_with_checkpoint",
+    ),
     // see NGG-304
     ("../crates/workspace-runtime/src/mutations.rs", "merge_outcome"),
     // see NGG-304
@@ -833,6 +836,38 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 154] = [
     ("../crates/workspace-runtime/src/conflict_agent.rs", "VerifiedPausedConflict::bundle"),
     ("../crates/workspace-runtime/src/conflict_agent.rs", "VerifiedPausedConflict::bundle_with"),
     ("../crates/workspace-runtime/src/conflict_agent.rs", "verified_paused_node"),
+    (
+        "../crates/workspace-runtime/src/agent_runs.rs",
+        "RunServices::remove_completed_author_worktree",
+    ),
+    ("../crates/workspace-runtime/src/agent_runs.rs", "path_available"),
+    ("../crates/workspace-runtime/src/agent_stats.rs", "scope_refusal_or_missing_repository"),
+    ("../crates/workspace-runtime/src/flow_execution.rs", "record_task"),
+    ("../crates/workspace-runtime/src/flow_live.rs", "LiveFlowRunner::gate"),
+    ("../crates/workspace-runtime/src/flow_live.rs", "LiveFlowRunner::integrate_pull_requests"),
+    ("../crates/workspace-runtime/src/flow_live.rs", "LiveFlowRunner::open_pull_requests"),
+    ("../crates/workspace-runtime/src/flow_live.rs", "LiveFlowRunner::run_authors"),
+    ("../crates/workspace-runtime/src/flow_live.rs", "ScopedFlowCheckGate::create"),
+    ("../crates/workspace-runtime/src/flow_live.rs", "ScopedFlowCheckGate::remove"),
+    ("../crates/workspace-runtime/src/flow_live.rs", "use"),
+    ("../crates/workspace-runtime/src/history_size.rs", "audit"),
+    ("../crates/workspace-runtime/src/local_agent_review.rs", "prepare_local_agent_review"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "merge_with_target"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "run_checks_inner"),
+    ("../crates/workspace-runtime/src/overlap.rs", "worktree_unavailable_reason"),
+    ("../crates/workspace-runtime/src/ownership_gaps.rs", "from_hotspots"),
+    ("../crates/workspace-runtime/src/ownership_gaps.rs", "read_source"),
+    ("../crates/workspace-runtime/src/preview.rs", "PreviewService::drain_recorded_residue_with"),
+    ("../crates/workspace-runtime/src/preview.rs", "PreviewService::start_inner"),
+    ("../crates/workspace-runtime/src/preview_configuration.rs", "use"),
+    ("../crates/workspace-runtime/src/preview_configuration.rs", "write_preview_configuration"),
+    ("../crates/workspace-runtime/src/preview_mapping.rs", "read_repository"),
+    ("../crates/workspace-runtime/src/preview_mapping.rs", "worktree_matches"),
+    (
+        "../crates/workspace-runtime/src/repository_scope.rs",
+        "RepositoryScope::admitted_worktree_for_common_directory",
+    ),
+    ("src/ipc/dispatch.rs", "require_repository_available"),
 ];
 
 #[test]
@@ -2462,6 +2497,49 @@ fn verified_agent_run_scoped_commands(universe: &Universe) -> BTreeSet<String> {
     verified
 }
 
+fn verified_phase4_scoped_commands(universe: &Universe) -> BTreeSet<String> {
+    let stats = universe.commands.get("get_agent_run_stats").expect("stats command");
+    assert!(takes_repository_path(&stats.0));
+    let stats_calls = EngineScan::of_block(&stats.1).calls;
+    assert!(stats_calls.contains("require_granted_repository_path"));
+    assert!(stats_calls.contains("repository_agent_run_stats"));
+
+    let flow = universe.commands.get("start_flow_execution").expect("flow command");
+    assert!(EngineScan::of_block(&flow.1).calls.contains("start_flow_execution_with_runtime"));
+    let flow_source = parse("src/flow_commands.rs");
+    let flow_functions = free_functions(&flow_source);
+    let flow_delegate =
+        flow_functions.get("start_flow_execution_with_runtime").expect("flow delegate");
+    assert!(
+        EngineScan::of_block(&flow_delegate.block)
+            .calls
+            .contains("require_granted_repository_path")
+    );
+
+    let insights = universe
+        .commands
+        .get("get_repository_pr_insights")
+        .expect("repository PR insights command");
+    assert!(takes_repository_path(&insights.0));
+    assert!(EngineScan::of_block(&insights.1).calls.contains("repository_pr_insights_command"));
+    let insight_source = parse("src/repository_insights_commands.rs");
+    let insight_functions = free_functions(&insight_source);
+    let command = insight_functions
+        .get("repository_pr_insights_command")
+        .expect("repository PR insights delegate");
+    assert!(EngineScan::of_block(&command.block).calls.contains("repository_pr_insights_state"));
+    let state = insight_functions
+        .get("repository_pr_insights_state")
+        .expect("repository PR insights state");
+    let state_calls = EngineScan::of_block(&state.block).calls;
+    assert!(state_calls.contains("run_repository_read"));
+    assert!(state_calls.contains("run_repository_identity_operation"));
+    ["get_agent_run_stats", "start_flow_execution", "get_repository_pr_insights"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
 fn verified_agent_tooling_scoped_commands(universe: &Universe) -> BTreeSet<String> {
     let source = parse(AGENT_TOOLING_RUNTIME_MODULE);
     let methods: BTreeMap<String, &syn::ImplItemFn> = source
@@ -3979,6 +4057,7 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     );
     dispatched.extend(delegated);
     dispatched.extend(verified_agent_run_scoped_commands(&universe));
+    dispatched.extend(verified_phase4_scoped_commands(&universe));
     verified_local_check_command(&universe);
     dispatched.insert(RUN_LOCAL_CHECKS_COMMAND.to_owned());
     dispatched.extend(verified_agent_tooling_scoped_commands(&universe));
@@ -4248,6 +4327,7 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
 
     let mut dispatched = dispatched_commands(&universe);
     dispatched.extend(verified_agent_run_scoped_commands(&universe));
+    dispatched.extend(verified_phase4_scoped_commands(&universe));
     verified_local_check_command(&universe);
     dispatched.insert(RUN_LOCAL_CHECKS_COMMAND.to_owned());
     let repository_provider_link_source = parse("src/repository_provider_link_commands.rs");
@@ -4464,9 +4544,15 @@ fn flow_package_repository_is_admitted_before_execution() {
         Some("FlowPackage")
     );
     let calls = EngineScan::of_block(block);
-    assert!(calls.calls.contains("require_granted_repository_path"));
-    assert!(calls.calls.contains("start"));
-    let first = block.stmts.first().expect("repository authorization check");
+    assert!(calls.calls.contains("start_flow_execution_with_runtime"));
+    let flow = parse("src/flow_commands.rs");
+    let functions = free_functions(&flow);
+    let delegate =
+        functions.get("start_flow_execution_with_runtime").expect("flow execution delegate");
+    let delegate_calls = EngineScan::of_block(&delegate.block).calls;
+    assert!(delegate_calls.contains("require_granted_repository_path"));
+    assert!(delegate_calls.contains("start"));
+    let first = delegate.block.stmts.first().expect("repository authorization check");
     assert!(matches!(first, syn::Stmt::Expr(Expr::Try(check), Some(_))
         if matches!(check.expr.as_ref(), Expr::MethodCall(call)
             if call.method == "require_granted_repository_path"
@@ -7567,12 +7653,21 @@ fn managed_review_dispatch_requires_root_request_and_control_capabilities() {
     let startup = parse(BINARY_ROOT);
     let startup_functions = free_functions(&startup);
     let main = startup_functions.get("main").expect("startup must exist");
-    let syn::Stmt::Expr(Expr::If(initialization), _) = &main.block.stmts[1] else {
-        panic!("network globals must be initialized before runtime startup")
-    };
-    let calls = history_call_names(&Block {
-        brace_token: Default::default(),
-        stmts: vec![syn::Stmt::Expr((*initialization.cond).clone(), None)],
+    let initialization = main.block.stmts.iter().position(|statement| {
+        let syn::Stmt::Expr(Expr::If(initialization), _) = statement else {
+            return false;
+        };
+        history_call_names(&Block {
+            brace_token: Default::default(),
+            stmts: vec![syn::Stmt::Expr((*initialization.cond).clone(), None)],
+        })
+        .contains("initialize_git_network")
     });
-    assert!(calls.contains("initialize_git_network"));
+    let runtime = main.block.stmts.iter().position(|statement| {
+        matches!(statement, syn::Stmt::Local(local)
+            if matches!(&local.pat, Pat::Ident(pattern) if pattern.ident == "runtime"))
+    });
+    assert!(
+        matches!((initialization, runtime), (Some(initialization), Some(runtime)) if initialization < runtime)
+    );
 }

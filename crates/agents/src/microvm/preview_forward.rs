@@ -21,6 +21,7 @@ const PROBE_DEADLINE: Duration = Duration::from_secs(15);
 const PROBE_INTERVAL: Duration = Duration::from_millis(150);
 const ACCEPT_INTERVAL: Duration = Duration::from_millis(20);
 const ADMISSION_DISCONNECT_SETTLE: Duration = Duration::from_millis(20);
+const ADMISSION_DISCONNECT_GRACE: Duration = Duration::from_millis(200);
 const RESPONSE_READ_TIMEOUT: Duration = Duration::from_millis(100);
 const MAX_HEAD_BYTES: usize = 32 * 1024;
 const MAX_CHUNK_LINE_BYTES: usize = 1024;
@@ -151,12 +152,6 @@ impl PreviewForwarder {
                             }
                             if registered.len() >= MAX_CONNECTIONS + MAX_PENDING_CONNECTIONS {
                                 let _ = client.write_all(BAD_GATEWAY_RESPONSE);
-                                continue;
-                            }
-                            if registered.len() >= MAX_CONNECTIONS
-                                && registered.values().all(|slot| !slot.established)
-                            {
-                                let _ = client.write_all(CAPACITY_RESPONSE);
                                 continue;
                             }
                             registered.insert(
@@ -342,7 +337,13 @@ fn admit_authenticated_connection(
     client: &TcpStream,
 ) -> Result<AdmissionOutcome> {
     if connections.lock().map_err(|_| failure())?.len() > MAX_CONNECTIONS {
-        thread::sleep(ADMISSION_DISCONNECT_SETTLE);
+        let deadline = Instant::now() + ADMISSION_DISCONNECT_GRACE;
+        while Instant::now() < deadline {
+            if client_socket_state(client)? == ClientState::Closed {
+                return Ok(AdmissionOutcome::Rejected(AdmissionRejection::Disconnected));
+            }
+            thread::sleep(ADMISSION_DISCONNECT_SETTLE);
+        }
     }
     let mut connections = connections.lock().map_err(|_| failure())?;
     let state = client_socket_state(client)?;
@@ -825,6 +826,14 @@ fn forward(
             return Err(error);
         }
     };
+    let pending_at_capacity = {
+        let connections = connections.lock().map_err(|_| failure())?;
+        connections.len() > MAX_CONNECTIONS && connections.values().all(|slot| !slot.established)
+    };
+    if pending_at_capacity {
+        client.write_all(CAPACITY_RESPONSE).map_err(|_| failure())?;
+        return Err(failure());
+    }
     let mut guest = match backend.connect_vsock(PREVIEW_PORT) {
         Ok(guest) => guest,
         Err(error) => {

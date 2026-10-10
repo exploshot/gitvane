@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use providers::contract::{dto as domain, identity};
 use providers::transport::pagination::PageCursor;
-use shared_errors::Error;
+use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS};
 use shared_types::provider::ProviderRepository;
 use shared_types::repository_insights::CI_INSIGHT_MAX_ATTEMPTS;
 use shared_types::{CiCheckAttempt, CiInsights, CiInsightsUnavailableReason};
@@ -105,6 +105,20 @@ pub async fn head_attempts(
 }
 
 pub async fn collect(
+    service: &ProviderService,
+    cache: &store::StoreHandle,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<CiInsights, Error> {
+    match collect_read(service, cache, repository, number).await {
+        Err(Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. }) => {
+            Ok(unavailable(CiInsightsUnavailableReason::RepositoryUnavailable))
+        }
+        other => other,
+    }
+}
+
+async fn collect_read(
     service: &ProviderService,
     cache: &store::StoreHandle,
     repository: ProviderRepository,

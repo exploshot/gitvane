@@ -317,6 +317,107 @@ impl HttpTransport for NoHttp {
     }
 }
 
+struct MissingRepositoryHttp {
+    status: StatusCode,
+    requests: AtomicUsize,
+}
+
+impl HttpTransport for MissingRepositoryHttp {
+    fn send(&self, _request: Request) -> ResponseFuture<'_> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        let status = self.status;
+        Box::pin(async move {
+            Ok(HttpResponse {
+                status,
+                headers: reqwest::header::HeaderMap::new(),
+                body: b"{}".to_vec(),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn ci_insights_deleted_provider_repository_is_unavailable() {
+    let cases = [(StatusCode::NOT_FOUND, true), (StatusCode::FORBIDDEN, false)];
+    assert!(cases.len() >= 2);
+    for (status, missing) in cases {
+        let directory = tempfile::tempdir().expect("store directory");
+        let sql = Arc::new(
+            store::open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("sql store"),
+        );
+        let service =
+            ProviderService::new(Arc::clone(&sql), Arc::clone(&sql)).expect("provider service");
+        let kind = providers::contract::identity::ProviderKind::GitHub;
+        let api = InstanceOrigin::parse(API_ORIGIN).expect("API origin");
+        let web = InstanceOrigin::parse(WEB_ORIGIN).expect("web origin");
+        let instance = ProviderInstance::new(kind, Deployment::Cloud, api.clone(), web);
+        let scope =
+            AccountScope::new(instance, AccountId::new(REMOTE_ACCOUNT_ID).expect("remote account"));
+        let credential = BoundCredential::new(
+            scope,
+            api,
+            AuthScheme::default_for(kind),
+            ApiToken::new("fixture-token").expect("token"),
+        )
+        .expect("bound credential");
+        let transport = Arc::new(MissingRepositoryHttp { status, requests: AtomicUsize::new(0) });
+        let adapter = Adapter::GitHub(
+            GithubAdapter::new(ApiClient::new(credential, transport.clone()).expect("client"))
+                .expect("adapter"),
+        );
+        let connection = Arc::new(Connection::new(
+            shared_types::provider::ProviderAccount {
+                connection_id: CONNECTION_ID.to_owned(),
+                kind: ProviderKind::GitHub,
+                deployment: shared_types::provider::ProviderDeployment::Cloud,
+                account_id: REMOTE_ACCOUNT_ID.to_owned(),
+                login: "fixture".to_owned(),
+                api_origin: API_ORIGIN.to_owned(),
+                web_origin: WEB_ORIGIN.to_owned(),
+                server_version: None,
+            },
+            adapter,
+            true,
+        ));
+        service
+            .install_test_connection(connection, store::RecordId::generate().expect("account id"))
+            .await;
+        let (cache, _) = store::open_cache_store(
+            &directory.path().join(CACHE_DIRECTORY),
+            &store::CacheInstance::gui(),
+        )
+        .expect("cache store");
+        let report = gitvane_core::ci_insights::collect(
+            &service,
+            &cache,
+            ProviderRepository {
+                connection_id: CONNECTION_ID.to_owned(),
+                remote_id: REMOTE_ID.to_owned(),
+                full_path: FULL_PATH.to_owned(),
+                web_url: String::new(),
+                can_write: false,
+            },
+            7,
+        )
+        .await;
+        assert!(transport.requests.load(Ordering::SeqCst) >= 1);
+        if missing {
+            assert!(matches!(
+                report,
+                Ok(CiInsights::Unavailable {
+                    reason: shared_types::CiInsightsUnavailableReason::RepositoryUnavailable
+                })
+            ));
+        } else {
+            assert!(matches!(
+                report,
+                Err(Error::ProviderResponse { status_code, .. })
+                    if status_code == StatusCode::FORBIDDEN.as_u16()
+            ));
+        }
+    }
+}
+
 fn review(number: u64) -> WorkspaceReview {
     WorkspaceReview {
         connection_id: "missing-connection".to_owned(),

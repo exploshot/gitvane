@@ -34,7 +34,7 @@ CONSOLIDATED_TESTS = {
     'shared-errors': ('shared_errors_integration', 26),
     'shared-types': ('shared_types_integration', 415),
     'workspace-runtime': ('workspace_runtime_integration', 828),
-    'gitvane-cli': ('gitvane_cli_integration', 1091),
+    'gitvane-cli': ('gitvane_cli_integration', 1092),
 }
 MACOS_CONSOLIDATED_TESTS = {'ngg': 545}
 ADDITIONAL_TESTS = (
@@ -47,7 +47,7 @@ ADDITIONAL_TESTS = (
     ('daemon-binding', 'worker_binding', 32),
     ('gitvane-daemon', 'daemon_unit', 31),
     ('gitvane-daemon', 'owned_process', 19),
-    ('gitvane-core', 'review_analysis', 7),
+    ('gitvane-core', 'review_analysis', 8),
     ('review-analysis', 'ordering', 75),
 )
 TOOLS_CI_TEST_COUNT = 262
@@ -76,7 +76,7 @@ EXPECTED_NAME_DIGESTS = {
     'agents': '1eee2b81296d7de2fd6f100ec41980cd3ad0db80d50d03c0289646dac4d31c2c',
     'ngg': 'ccdfc05883def9b7253b584540adf98e30ad6485f97548b0c9518378fac99f45',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
-    'gitvane-core/review_analysis': '5ed0828fa1f6527d24fc7a44f55b8c687f7e0b579d277aa4e883a271c3301667',
+    'gitvane-core/review_analysis': 'a12bed2b075383316567ad795cd46405e16cc5fe35153c3e924caf291bc22588',
     'review-analysis/ordering': '45e5e941765b495485759f0c9eed369b4c4be07d38bb67a87a33dd01a65d4ae4',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
     'gitvane-core/stack_import_binding': '74fbd6048733c71e398f8e9adc448a3b880f6ed85f6a8c93509f71603ef963f7',
@@ -93,7 +93,7 @@ EXPECTED_NAME_DIGESTS = {
     'shared-types': '9c028a541418ee30b4c16b8c4d2bd96b2c82da61579e328807f018f97410cad5',
     'workspace-runtime': '8139c556f3fafb87d4277958dd2d01106000e58b6885048af6f2684200a823de',
     'workspace-runtime+lease-test-support': 'abde805dfa05e1f54c1f30d34b8244c772de67b6eb2a0622fa26f6ff8a614feb',
-    'gitvane-cli': '7938dcd4bcde72bc89182883f1e6061fec688705a6450e13e86c8f984a1ee560',
+    'gitvane-cli': 'f15a65bafe416b37d493d1fb3df7c1dedc3ddde1d474f52f8ef69556396487be',
 }
 MACOS_NAME_DIGESTS = {'ngg': '0e957eaed31c59c027c220bcae0feda89e09031a340611a9bdd4c4252f11dce3'}
 FILTERED_TESTS = {

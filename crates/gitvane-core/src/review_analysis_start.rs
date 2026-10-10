@@ -32,7 +32,8 @@ use workspace_runtime::review_precompute::ReviewPrecomputeCancellation;
 
 use crate::provider_service::{Connection, ProviderService};
 use crate::review_analysis::{
-    admitted_linked_review_repository, managed_review_identity, resolve_review_record,
+    admitted_linked_review_repository, ensure_stored_review_link_available,
+    managed_review_identity, resolve_review_record,
 };
 use crate::review_hotspots::ReviewHotspotWindow;
 
@@ -773,6 +774,15 @@ pub async fn start_review_analysis(
     let (target, captured) = capture(&review, store, provider, &connection, cancellation).await?;
     let linked =
         admitted_linked_review_repository(&target.repository.id, store, &repository_scope).await?;
+    if linked.is_none()
+        && !matches!(
+            captured.inventory_completeness,
+            providers::review_capture::ReviewInventoryCompleteness::Complete
+        )
+    {
+        ensure_stored_review_link_available(&target.repository.id, store, &repository_scope)
+            .await?;
+    }
     let selection = if let Some((_, admission)) = linked.as_ref() {
         let fence = inventory_fence(&captured);
         let admission = admission.clone();

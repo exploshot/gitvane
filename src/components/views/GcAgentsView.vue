@@ -1135,7 +1135,8 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
           </GcCard>
         </div>
         <GcFlowsView v-if="surface === 'flows'" :run-id="selectedRunId" :run-detail="detail"
-          :run-history-phase="selectedRunUnavailable ? 'unavailable' : history.phase" :show-run="showFlowRun" />
+          :run-history-phase="selectedRunUnavailable ? 'unavailable' : history.phase" :show-run="showFlowRun"
+          :bus-principal-id="busPrincipalId" />
       </div>
       <p
         v-if="authorMessage"

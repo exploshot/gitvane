@@ -216,11 +216,17 @@ pub fn validate(definition: &FlowDefinition) -> Result<()> {
 }
 
 pub fn import_yaml(yaml: &str) -> Result<FlowDefinition> {
+    let definition = parse_draft_yaml(yaml)?;
+    validate(&definition)?;
+    Ok(definition)
+}
+
+pub fn parse_draft_yaml(yaml: &str) -> Result<FlowDefinition> {
     if yaml.len() > MAX_FLOW_YAML_BYTES {
         return Err(rejected(FlowRejection::Yaml));
     }
     let definition = serde_saphyr::from_str(yaml).map_err(|_| rejected(FlowRejection::Yaml))?;
-    validate(&definition)?;
+    validate_draft(&definition)?;
     Ok(definition)
 }
 

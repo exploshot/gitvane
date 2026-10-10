@@ -6,6 +6,7 @@ import {
   listAgentWorktreeOwners, pauseAgentRun, resumeAgentRun, subscribeAgentRuns,
 } from '@/api/agentRuns'
 import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_PAGE_LIMIT, agentRunGroup } from '@/constants/agentRuns'
+import { isRepositoryUnavailableCode } from '@/constants/repositoryRefresh'
 import type { AgentRunGroup } from '@/constants/agentRuns'
 import type { AgentRun, AgentRunEvent, AgentWorktreeOwnership } from '@/types/generated/bindings'
 
@@ -59,9 +60,10 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   function fail(reason: unknown, path: string, epoch: number): void {
     if (!current(path, epoch) || phase.value === 'repositoryUnavailable') return
     error.value = reason instanceof Error ? reason.message : AGENT_RUN_COPY.failed
-    if (reason instanceof AgentRunApiError &&
-      ['repository_not_found', 'repository_path_unavailable', 'repository_not_in_session'].includes(reason.ipcError.code)) {
+    if (reason instanceof AgentRunApiError && isRepositoryUnavailableCode(reason.ipcError.code)) {
       phase.value = 'repositoryUnavailable'
+      runs.value = {}
+      owners.value = []
     } else {
       phase.value = 'error'
     }

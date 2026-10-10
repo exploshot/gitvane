@@ -43,4 +43,9 @@ export const REPOSITORY_SESSION_ERROR_CODE = 'repository_not_in_session'
 
 export const REPOSITORY_UNAVAILABLE_ERROR_CODES: ReadonlySet<string> = new Set([
   'repository_not_found', 'repository_path_unavailable', REPOSITORY_SESSION_ERROR_CODE,
+  'transport_repository_not_found', 'repository_endpoint_unsupported',
 ])
+
+export function isRepositoryUnavailableCode(code: string): boolean {
+  return REPOSITORY_UNAVAILABLE_ERROR_CODES.has(code)
+}

@@ -11,7 +11,10 @@ const mocks = vi.hoisted(() => ({
   saveFlowVersion: vi.fn(), importFlowYaml: vi.fn(), exportFlowYaml: vi.fn(),
   validateFlow: vi.fn(), parseFlowYaml: vi.fn(), renderFlowYaml: vi.fn(),
   simulateFlow: vi.fn(),
+  listRecentBusInbox: vi.fn(),
 }))
+
+vi.mock('@/api/agentBus', () => ({ listRecentBusInbox: mocks.listRecentBusInbox }))
 
 vi.mock('@/api/flows', () => ({
   ...mocks,
@@ -74,6 +77,7 @@ beforeEach(() => {
       { node_id: 'done', outcome: null, attempt: 0 },
     ],
   } as FlowSimulation)
+  mocks.listRecentBusInbox.mockResolvedValue({ rows: [], nextSeq: 0, hasMore: false })
 })
 afterEach(() => { vi.unstubAllGlobals() })
 
@@ -95,12 +99,31 @@ describe('GcFlowsView', () => {
     expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain(run.runId)
     expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain('no recorded flow link')
     expect(wrapper.get('[data-ui="flow.run-steps"]').text()).toContain('execution · succeeded')
-    expect(wrapper.get('[data-ui="flow.run-receipts"]').text()).toContain('snapshot')
-    expect(wrapper.get('[data-ui="flow.run-receipts"]').text()).toContain('12 bytes')
+    expect(wrapper.get('[data-ui="flow.run-artifacts"]').text()).toContain('snapshot')
+    expect(wrapper.get('[data-ui="flow.run-artifacts"]').text()).toContain('12 bytes')
     await wrapper.get('[data-flow="example"] button').trigger('click')
     await flushPromises()
     await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
     expect(wrapper.get('[data-ui="flow.run-steps"]').text()).toContain('execution · succeeded')
+  })
+
+  it('shows agent bus delivery receipts when the run has no artifacts', async () => {
+    const run = agentRun()
+    mocks.listRecentBusInbox.mockResolvedValue({ rows: [{
+      message: { sender: 'gui', id: 'message', seq: 1, threadId: 'thread', kind: 'note', body: 'hello', sentAtMs: 1, provenance: 'human' },
+      delivery: null,
+      receipts: [{ id: 'receipt', recipient: run.runId, state: 'acked', ackedAtMs: 2, refusalReason: null }],
+    }], nextSeq: 1, hasMore: false })
+    const wrapper = mount(GcFlowsView, { props: {
+      runId: run.runId, runDetail: { run, worktreeAvailability: 'none', steps: [], artifacts: [],
+        nextStepSequence: null, nextArtifactId: null },
+      runHistoryPhase: 'ready', showRun: true, busPrincipalId: 'gui',
+    } })
+    await flushPromises()
+    expect(mocks.listRecentBusInbox).toHaveBeenCalledWith('gui', expect.any(Number))
+    expect(wrapper.get('[data-ui="flow.run-receipts"]').text()).toContain('Delivered')
+    expect(wrapper.find('[data-ui="flow.run-artifacts"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain('No artifacts were recorded.')
   })
 
   it('shows unavailable run history and never reuses a different run receipt', async () => {

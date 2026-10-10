@@ -5,19 +5,97 @@ use std::process::Command as ProcessCommand;
 
 #[test]
 fn flow_subcommands_parse_without_a_repository() {
-    let cases: [&[&str]; 6] = [
+    let cases: [&[&str]; 14] = [
         &["gv", "flow", "list"],
         &["gv", "flow", "show", "flow-example"],
+        &["gv", "flow", "create", "flow.yaml"],
+        &["gv", "flow", "duplicate", "flow-example", "flow-copy", "Flow copy"],
+        &["gv", "flow", "archive", "flow-example"],
+        &["gv", "flow", "restore", "flow-example"],
+        &["gv", "flow", "save-draft", "flow.yaml"],
+        &["gv", "flow", "save-version", "flow-example"],
+        &["gv", "flow", "parse", "flow.yaml"],
+        &["gv", "flow", "render", "flow.yaml"],
         &["gv", "flow", "validate", "flow.yaml"],
         &["gv", "flow", "simulate", "flow-example"],
         &["gv", "flow", "import", "flow.yaml"],
         &["gv", "flow", "export", "flow-example"],
     ];
-    assert_eq!(cases.len(), 6);
+    assert_eq!(cases.len(), 14);
     for case in cases {
         let cli = Cli::try_parse_from(case.iter().copied()).expect("flow command");
         assert!(matches!(cli.command, Command::Flow { .. }));
     }
+}
+
+#[test]
+fn flow_mutations_match_gui_flow_actions() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let mut definition = workspace_runtime::flows::built_in_definition();
+    definition.id = "cli-flow".to_owned();
+    definition.name = "CLI flow".to_owned();
+    let create_yaml = workspace_runtime::flows::export_yaml(&definition).expect("valid YAML");
+    let path = directory.path().join("flow.yaml");
+    std::fs::write(&path, create_yaml).expect("write flow");
+    let yaml_path = path.to_str().expect("YAML path");
+
+    let run = |arguments: &[&str]| -> serde_json::Value {
+        let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+            .args(arguments)
+            .arg("--json")
+            .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
+            .output()
+            .expect("run gv flow");
+        assert!(
+            output.status.success(),
+            "{}: {}",
+            arguments.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).expect("flow JSON")
+    };
+
+    let created = run(&["flow", "create", yaml_path]);
+    assert_eq!(created["result"]["summary"]["id"], definition.id);
+    let parsed = run(&["flow", "parse", yaml_path]);
+    assert_eq!(parsed["result"]["id"], definition.id);
+    let rendered = run(&["flow", "render", yaml_path]);
+    assert!(rendered["result"].as_str().expect("rendered YAML").contains("cli-flow"));
+    let duplicated = run(&["flow", "duplicate", "cli-flow", "cli-copy", "CLI copy"]);
+    assert_eq!(duplicated["result"]["summary"]["id"], "cli-copy");
+    assert_eq!(duplicated["result"]["summary"]["name"], "CLI copy");
+    let archived = run(&["flow", "archive", "cli-copy"]);
+    assert_eq!(archived["result"]["archived"], true);
+    let restored = run(&["flow", "restore", "cli-copy"]);
+    assert_eq!(restored["result"]["archived"], false);
+
+    definition.name = "Edited draft".to_owned();
+    definition.edges.pop().expect("built-in connection");
+    assert!(workspace_runtime::flows::validate(&definition).is_err());
+    std::fs::write(
+        &path,
+        workspace_runtime::flows::render_draft_yaml(&definition).expect("draft YAML"),
+    )
+    .expect("write draft");
+    let saved_draft = run(&["flow", "save-draft", yaml_path]);
+    assert_eq!(saved_draft["result"]["draft"]["name"], "Edited draft");
+    let failed_version = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["flow", "save-version", "cli-flow", "--json"])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
+        .output()
+        .expect("reject invalid version");
+    assert!(!failed_version.status.success());
+
+    definition.edges = workspace_runtime::flows::built_in_definition().edges;
+    std::fs::write(
+        &path,
+        workspace_runtime::flows::render_draft_yaml(&definition).expect("valid draft YAML"),
+    )
+    .expect("write valid draft");
+    run(&["flow", "save-draft", yaml_path]);
+    let version = run(&["flow", "save-version", "cli-flow"]);
+    assert_eq!(version["result"]["number"], 1);
+    assert_eq!(version["result"]["definition"]["name"], "Edited draft");
 }
 
 #[test]

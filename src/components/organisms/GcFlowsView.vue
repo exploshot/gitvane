@@ -5,6 +5,7 @@ import {
   importFlowYaml, listFlows, parseFlowYaml, renderFlowYaml, restoreFlow,
   saveFlowDraft, saveFlowVersion, simulateFlow, validateFlow,
 } from '@/api/flows'
+import { listRecentBusInbox } from '@/api/agentBus'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -15,8 +16,9 @@ import {
   FLOW_MAX_PARALLEL_AGENTS, FLOW_MAX_POSITION, FLOW_MAX_RETRIES, FLOW_MAX_STEPS, FLOW_NODE_TYPES,
   FLOW_MAX_YAML_BYTES, FLOW_PROVIDERS, FLOW_TABS, FLOW_VALIDATION_COPY, FLOW_WORKSPACE,
 } from '@/constants/flows'
+import { AGENT_BUS_COPY, AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus'
 import type {
-  AgentRunDetail, AgentRunId, FlowDefinition, FlowNodeType, FlowRecord, FlowSimulation, FlowSummary,
+  AgentRunDetail, AgentRunId, BusConversationReceipt, BusPrincipalId, FlowDefinition, FlowNodeType, FlowRecord, FlowSimulation, FlowSummary,
 } from '@/types/generated/bindings'
 import type { NodeCanvasGraph, NodeCanvasNode } from '@/types/nodeCanvas'
 
@@ -30,6 +32,7 @@ const props = defineProps<{
   runDetail?: AgentRunDetail | null
   runHistoryPhase?: 'loading' | 'ready' | 'unavailable' | 'error'
   showRun?: boolean
+  busPrincipalId?: BusPrincipalId | null
 }>()
 
 const phase = ref<Phase>('loading')
@@ -59,11 +62,32 @@ const clipboard = ref<FlowNode[]>([])
 const past = ref<FlowDefinition[]>([])
 const future = ref<FlowDefinition[]>([])
 const dirty = ref(false)
+const busReceipts = ref<BusConversationReceipt[]>([])
+const busReceiptsPhase = ref<'idle' | 'loading' | 'ready' | 'unavailable'>('idle')
+let busReceiptGeneration = 0
 const recordedRun = computed(() => props.showRun && props.runHistoryPhase === 'ready'
   && props.runId !== null && props.runId !== undefined && props.runDetail !== null
   && props.runDetail !== undefined && props.runDetail.run.runId === props.runId ? props.runDetail : null)
 const runUnavailable = computed(() => props.showRun && props.runId !== null && props.runId !== undefined
   && (props.runHistoryPhase === 'unavailable' || props.runHistoryPhase === 'error'))
+watch(() => [props.showRun, props.runId, props.busPrincipalId] as const, ([showRun, runId, principalId]) => {
+  const generation = ++busReceiptGeneration
+  busReceipts.value = []
+  if (!showRun || !runId || !principalId) {
+    busReceiptsPhase.value = 'idle'
+    return
+  }
+  busReceiptsPhase.value = 'loading'
+  void listRecentBusInbox(principalId, AGENT_BUS_PAGE_LIMIT).then(page => {
+    if (generation !== busReceiptGeneration) return
+    busReceipts.value = page.rows.flatMap(row => row.message.sender === runId
+      ? row.delivery === null ? [] : [row.delivery]
+      : row.receipts.filter(receipt => receipt.recipient === runId))
+    busReceiptsPhase.value = 'ready'
+  }).catch(() => {
+    if (generation === busReceiptGeneration) busReceiptsPhase.value = 'unavailable'
+  })
+}, { immediate: true })
 let validationGeneration = 0
 let yamlGeneration = 0
 let selectionGeneration = 0
@@ -624,8 +648,17 @@ onMounted(() => { void refresh() })
           </li>
         </ol>
         <h4>{{ FLOW_COPY.receipts }}</h4>
-        <GcEmptyState v-if="recordedRun.artifacts.length === 0" icon="file" :line="FLOW_COPY.noReceipts" />
-        <ul v-else data-ui="flow.run-receipts">
+        <GcEmptyState v-if="busReceiptsPhase === 'unavailable' || busReceiptsPhase === 'idle'" icon="warning" :line="FLOW_COPY.receiptsUnavailable" />
+        <GcEmptyState v-else-if="busReceiptsPhase === 'ready' && busReceipts.length === 0" icon="agents" :line="FLOW_COPY.noReceipts" />
+        <ul v-else-if="busReceiptsPhase === 'ready'" data-ui="flow.run-receipts">
+          <li v-for="receipt in busReceipts" :key="receipt.id">
+            {{ receipt.recipient }} · {{ AGENT_BUS_COPY.deliveryState[receipt.state] }}
+            <span v-if="receipt.refusalReason"> · {{ receipt.refusalReason }}</span>
+          </li>
+        </ul>
+        <h4>{{ FLOW_COPY.artifacts }}</h4>
+        <GcEmptyState v-if="recordedRun.artifacts.length === 0" icon="file" :line="FLOW_COPY.noArtifacts" />
+        <ul v-else data-ui="flow.run-artifacts">
           <li v-for="artifact in recordedRun.artifacts" :key="artifact.id">
             {{ artifact.kind }} · {{ artifact.id }} · {{ artifact.sizeBytes }} {{ FLOW_COPY.bytes }}
           </li>

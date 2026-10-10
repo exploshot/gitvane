@@ -48,7 +48,7 @@ import {
 } from '@/constants/stacks'
 import { STACK_VIEW_COPY, STACK_ROW_PR_STATES, STACK_ROW_REVIEW_STATES, STACK_BRANCH_UNAVAILABLE_REASONS } from '@/constants/stackView'
 import { useRepositoryStore } from '@/stores/repository'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { isRepositoryUnavailableCode } from '@/constants/repositoryRefresh'
 import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/api/ipcCommands'
 import type {
@@ -223,7 +223,10 @@ function stackIpcError(reason: unknown): IpcError {
 }
 
 function recordRepositoryUnavailable(state: StackRepoState, error: IpcError): void {
-  if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) state.repositoryUnavailableError = error
+  if (!isRepositoryUnavailableCode(error.code)) return
+  state.repositoryUnavailableError = error
+  state.stacks = []
+  state.selectedStackId = null
 }
 
 function isSubmissionRemoteTip(value: unknown): value is StackSubmissionRemoteTip {
@@ -755,8 +758,8 @@ export const useStacksStore = defineStore('stacks', {
         state.branchSummaryState = 'idle'
         state.branchSummaries = []
         state.branchSummaryError = null
-        if (state.createError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.createError.code)) state.createError = null
-        if (state.renameError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.renameError.code)) state.renameError = null
+        if (state.createError !== null && isRepositoryUnavailableCode(state.createError.code)) state.createError = null
+        if (state.renameError !== null && isRepositoryUnavailableCode(state.renameError.code)) state.renameError = null
         if (!result.data.some((stack) => stack.id === state.selectedStackId)) this.selectStack(repoPath, result.data[0]?.id ?? null)
       } catch (reason: unknown) {
         if (this.generations[repoPath] !== generation) return

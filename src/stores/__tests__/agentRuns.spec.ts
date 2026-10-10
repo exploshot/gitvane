@@ -32,6 +32,16 @@ beforeEach(() => {
 })
 
 describe('agent runs store', () => {
+  it.each(['transport_repository_not_found', 'repository_endpoint_unsupported'])
+  ('clears cached runs when %s makes the repository unavailable', async code => {
+    const store = useAgentRunsStore()
+    await store.open(AGENT_TEST_REPOSITORY)
+    expect(Object.keys(store.runs)).toHaveLength(1)
+    mocks.pauseAgentRun.mockRejectedValueOnce(new AgentRunApiError({ code, message: 'Repository unavailable' } as never))
+    await store.act(agentRun(), 'pause')
+    expect(store.phase).toBe('repositoryUnavailable')
+    expect(store.runs).toEqual({})
+  })
   it('refreshes an already admitted run so a second cancel uses its running revision', async () => {
     const store = useAgentRunsStore()
     await store.open(AGENT_TEST_REPOSITORY)

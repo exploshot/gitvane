@@ -14,12 +14,46 @@ const FLOW_VALIDATE: &str = "flow.validate";
 const FLOW_SIMULATE: &str = "flow.simulate";
 const FLOW_IMPORT: &str = "flow.import";
 const FLOW_EXPORT: &str = "flow.export";
+const FLOW_CREATE: &str = "flow.create";
+const FLOW_DUPLICATE: &str = "flow.duplicate";
+const FLOW_ARCHIVE: &str = "flow.archive";
+const FLOW_RESTORE: &str = "flow.restore";
+const FLOW_SAVE_DRAFT: &str = "flow.save-draft";
+const FLOW_SAVE_VERSION: &str = "flow.save-version";
+const FLOW_PARSE: &str = "flow.parse";
+const FLOW_RENDER: &str = "flow.render";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum FlowCommand {
     List,
     Show {
         id: String,
+    },
+    Create {
+        path: PathBuf,
+    },
+    Duplicate {
+        id: String,
+        new_id: String,
+        name: String,
+    },
+    Archive {
+        id: String,
+    },
+    Restore {
+        id: String,
+    },
+    SaveDraft {
+        path: PathBuf,
+    },
+    SaveVersion {
+        id: String,
+    },
+    Parse {
+        path: PathBuf,
+    },
+    Render {
+        path: PathBuf,
     },
     Validate {
         path: PathBuf,
@@ -82,6 +116,17 @@ pub async fn run(command: FlowCommand) -> Result<Output, Failure> {
                 format!("Valid flow: {}\n", definition.name),
             );
         }
+        FlowCommand::Parse { path } => {
+            let definition = flows::import_yaml(&read_yaml(&path)?)?;
+            let json = serde_json::to_string_pretty(&definition)
+                .map_err(|error| Error::Ipc { detail: error.to_string() })?;
+            return Output::new(FLOW_PARSE, &definition, format!("{json}\n"));
+        }
+        FlowCommand::Render { path } => {
+            let definition = flows::parse_draft_yaml(&read_yaml(&path)?)?;
+            let yaml = flows::render_draft_yaml(&definition)?;
+            return Output::new(FLOW_RENDER, &yaml, yaml.clone());
+        }
         other => other,
     };
     let sql = connection()?;
@@ -107,7 +152,40 @@ pub async fn run(command: FlowCommand) -> Result<Output, Failure> {
             let text = flows::render_draft_yaml(&record.draft)?;
             Output::new(FLOW_SHOW, &record, text)
         }
-        FlowCommand::Validate { .. } => Err(flow_error(FlowRejection::Yaml).into()),
+        FlowCommand::Create { path } => {
+            let definition = flows::import_yaml(&read_yaml(&path)?)?;
+            let record = sql.create_flow(definition).await?;
+            Output::new(FLOW_CREATE, &record, format!("Created {}\n", record.summary.id))
+        }
+        FlowCommand::Duplicate { id, new_id, name } => {
+            let source = sql.get_flow(id).await?;
+            let mut definition = source.draft;
+            definition.id = new_id;
+            definition.name = name;
+            flows::validate(&definition)?;
+            let record = sql.create_flow(definition).await?;
+            Output::new(FLOW_DUPLICATE, &record, format!("Duplicated {}\n", record.summary.id))
+        }
+        FlowCommand::Archive { id } => {
+            let summary = sql.set_flow_archived(id, true).await?;
+            Output::new(FLOW_ARCHIVE, &summary, format!("Archived {}\n", summary.id))
+        }
+        FlowCommand::Restore { id } => {
+            let summary = sql.set_flow_archived(id, false).await?;
+            Output::new(FLOW_RESTORE, &summary, format!("Restored {}\n", summary.id))
+        }
+        FlowCommand::SaveDraft { path } => {
+            let definition = flows::parse_draft_yaml(&read_yaml(&path)?)?;
+            let record = sql.save_flow_draft(definition).await?;
+            Output::new(FLOW_SAVE_DRAFT, &record, format!("Saved draft {}\n", record.summary.id))
+        }
+        FlowCommand::SaveVersion { id } => {
+            let version = sql.save_flow_version(id, flows::validate).await?;
+            Output::new(FLOW_SAVE_VERSION, &version, format!("Saved version {}\n", version.number))
+        }
+        FlowCommand::Validate { .. } | FlowCommand::Parse { .. } | FlowCommand::Render { .. } => {
+            Err(flow_error(FlowRejection::Yaml).into())
+        }
         FlowCommand::Simulate { id, choices } => {
             let record = sql.get_flow(id.clone()).await?;
             let simulation = flows::simulate(&record.draft, parse_choices(&choices)?)?;

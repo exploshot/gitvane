@@ -81,6 +81,18 @@ describe('agent bus store', () => {
     expect(bus.phase).toBe('unavailable')
   })
 
+  it.each(['transport_repository_not_found', 'repository_endpoint_unsupported'])
+  ('clears cached messages when %s makes the repository unavailable', async code => {
+    const bus = useAgentBusStore()
+    mocks.listBusInbox.mockResolvedValueOnce({ rows: [incoming], nextSeq: 1, hasMore: true })
+    await bus.open(principal)
+    expect(bus.rows).toHaveLength(1)
+    mocks.listBusInbox.mockRejectedValueOnce(new AgentBusApiError({ code, message: 'Repository unavailable' }))
+    await bus.loadMore()
+    expect(bus.phase).toBe('unavailable')
+    expect(bus.rows).toEqual([])
+  })
+
   it('pages the inbox and uses one subscription to refresh without duplicates', async () => {
     const bus = useAgentBusStore()
     let changed: (() => void) | undefined

@@ -56,6 +56,7 @@ async fn run() -> Result<ExitCode, Error> {
             limit: None,
             cursor: None,
             follow: None,
+            path: None,
             pickaxe_string: None,
             pickaxe_regex: None,
             ..

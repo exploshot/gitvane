@@ -28,6 +28,7 @@ async function connectedLink(linked: LinkedProviderRepository, providers: Return
 }
 
 async function resolveProviderLink(repoPath: string, allowUnverified: boolean): Promise<RepositoryProviderLink> {
+  const providers = useProvidersStore()
   let outcome: Awaited<ReturnType<typeof commands.resolveRepositoryProviderLink>>
   try {
     outcome = await commands.resolveRepositoryProviderLink(repoPath)
@@ -41,7 +42,6 @@ async function resolveProviderLink(repoPath: string, allowUnverified: boolean): 
   if (outcome.status === 'error') return REPOSITORY_UNAVAILABLE_ERROR_CODES.has(outcome.error.code)
     ? { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
     : { kind: 'error', message: outcome.error.message }
-  const providers = useProvidersStore()
   const resolution = outcome.data.resolution
   switch (resolution.kind) {
     case 'unavailable': return { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }

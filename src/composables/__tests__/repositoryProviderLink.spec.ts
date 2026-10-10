@@ -7,6 +7,7 @@ import { useRepositoryProviderAccount } from '@/composables/repositoryProviderLi
 import { bootstrapProviderAccounts, resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
+import { useProvidersStore } from '@/stores/providers'
 import type {
   ForwardRepositoryLinkOutcome, IpcError, LinkedProviderRepository, ProviderAccountView, Result,
 } from '@/types/generated/bindings'
@@ -59,6 +60,24 @@ describe('useRepositoryProviderAccount', () => {
     expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledWith(REPO_PATH)
     expect(accountId.value).toBe(linked.providerAccountId)
     expect(failure.value).toBeNull()
+  })
+
+  it('keeps the initiating account store while the link lookup is pending', async () => {
+    let finish!: (value: Result<ForwardRepositoryLinkOutcome, IpcError>) => void
+    bindings.resolveRepositoryProviderLink.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const firstPinia = createPinia()
+    setActivePinia(firstPinia)
+    const first = setup()
+    const secondPinia = createPinia()
+    setActivePinia(secondPinia)
+    useProvidersStore(secondPinia).$patch({ accountsLoaded: true })
+
+    finish(ok(outcome({ kind: 'resolved', repository: linked })))
+    await flushPromises()
+
+    expect(first.accountId.value).toBe(linked.providerAccountId)
+    expect(useProvidersStore(firstPinia).accounts).toEqual([account])
+    expect(useProvidersStore(secondPinia).accounts).toEqual([])
   })
 
   it('restores accounts once across repeated checkout switches', async () => {

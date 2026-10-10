@@ -1615,6 +1615,7 @@ async fn run_tool(
             if let Command::Log {
                 limit,
                 follow: None,
+                path: None,
                 pickaxe_string: None,
                 pickaxe_regex: None,
                 ..
@@ -1646,12 +1647,15 @@ async fn run_tool(
             pickaxe_regex,
             path,
         } => {
-            let bounded_limit =
-                if follow.is_some() || pickaxe_string.is_some() || pickaxe_regex.is_some() {
-                    limit
-                } else {
-                    Some(limit.map_or(MCP_LOG_PAGE_LIMIT, |value| value.min(MCP_LOG_PAGE_LIMIT)))
-                };
+            let bounded_limit = if follow.is_some()
+                || path.is_some()
+                || pickaxe_string.is_some()
+                || pickaxe_regex.is_some()
+            {
+                limit
+            } else {
+                Some(limit.map_or(MCP_LOG_PAGE_LIMIT, |value| value.min(MCP_LOG_PAGE_LIMIT)))
+            };
             run_contained(
                 Command::Log {
                     limit: bounded_limit,

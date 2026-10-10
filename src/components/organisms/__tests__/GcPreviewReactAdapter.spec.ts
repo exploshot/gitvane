@@ -7,9 +7,7 @@ const bridgeSource = readFileSync(resolve('src-tauri/src/preview_adapter_bridge.
 const reactSource = readFileSync(resolve('crates/workspace-runtime/src/preview_react_adapter.js'), 'utf8')
 const install = new Function('window', 'config', `${bridgeSource}\n${reactSource}\ninstallPreviewAdapterBridge(window, config);installReactPreviewAdapter(window, config)`)
 const VITE_COUNTER = resolve('src/components/organisms/__tests__/fixtures/preview/react-vite/src/Counter.jsx')
-const VITE_19_COUNTER = resolve('src/components/organisms/__tests__/fixtures/preview/react-vite-19/src/Counter.jsx')
 const NEXT_COUNTER = resolve('src/components/organisms/__tests__/fixtures/preview/react-next/src/Counter.jsx')
-const NEXT_18_COUNTER = resolve('src/components/organisms/__tests__/fixtures/preview/react-next-18/src/Counter.jsx')
 const MAX_REACT_FIBERS = 10_000
 const MAX_REACT_SOURCE_PATHS = 256
 const REPEATED_COMMITS = 3
@@ -186,7 +184,7 @@ describe('React preview adapter', () => {
   })
 
   it('maps a Vite React 19 development stack to its changed source file', () => {
-    expect(readFileSync(VITE_19_COUNTER, 'utf8')).toContain('useState')
+    expect(readFileSync(VITE_COUNTER, 'utf8')).toContain('useState')
     const app = fixture(['src/Counter.jsx'], '19.1.1')
     const fiber = hostFiber('/scratch/src/Counter.jsx')
     Reflect.deleteProperty(fiber, '_debugSource')
@@ -200,7 +198,7 @@ describe('React preview adapter', () => {
   })
 
   it('maps a Next 14 React 18 client component after hydration', () => {
-    expect(readFileSync(NEXT_18_COUNTER, 'utf8')).toContain("'use client'")
+    expect(readFileSync(NEXT_COUNTER, 'utf8')).toContain("'use client'")
     const app = fixture(['src/Counter.jsx'], '18.3.1', true)
     const fiber = hostFiber('/scratch/src/Counter.jsx')
     app.hook.onCommitFiberRoot(app.rendererId, { current: { child: fiber } })

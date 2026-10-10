@@ -167,8 +167,15 @@ fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
     assert_eq!(missing.len(), nodes.len());
     assert_eq!(missing, [false, true]);
     assert_eq!(
-        store::append_repository_activity(&db, "repo", "third", 0, nodes.len(), &[third.clone()])
-            .expect("incremental append"),
+        store::append_repository_activity(
+            &db,
+            "repo",
+            "third",
+            0,
+            nodes.len(),
+            std::slice::from_ref(&third)
+        )
+        .expect("incremental append"),
         2
     );
     let members = std::collections::HashSet::from([commits[1].sha.clone(), third.sha.clone()]);
@@ -450,7 +457,7 @@ fn digest_and_cache_capacity_are_bounded_without_changing_durable_schema() {
         let repo = format!("repo-{index}");
         let commit = node(index as usize);
         begin_commit_index(&db, &repo, "s").expect("bounded namespace");
-        append_indexed_commits(&db, &repo, "s", 0, &[commit.clone()])
+        append_indexed_commits(&db, &repo, "s", 0, std::slice::from_ref(&commit))
             .expect("incomplete population");
         let activity = shared_types::repository_insights::ActivityCommit {
             sha: commit.sha.clone(),

@@ -5,7 +5,6 @@ const CURRENT_SCHEMA_VERSION: u32 = 20;
 const V14: u32 = 14;
 const V15: u32 = 15;
 const V16: u32 = 16;
-const V17: u32 = 17;
 const V19: u32 = 19;
 const AGENT_STATS_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("agent_run_stats_cache_v2");

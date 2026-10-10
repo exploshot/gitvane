@@ -6,6 +6,11 @@ mod backend;
 mod guest_mcp;
 #[cfg(target_os = "linux")]
 mod linux_backend;
+#[path = "../../../../tools/benchmarks/microvm/live_guest.rs"]
+mod live_guest;
+#[cfg(target_os = "linux")]
+#[path = "live_linux.rs"]
+mod live_linux;
 #[path = "measurement.rs"]
 mod measurement;
 #[path = "../../../../tools/benchmarks/microvm/harness.rs"]

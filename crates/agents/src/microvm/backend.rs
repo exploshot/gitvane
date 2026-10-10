@@ -1,10 +1,12 @@
 use std::{
+    collections::VecDeque,
     fs::File,
     future::Future,
     io::{Read, Write},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     pin::Pin,
+    sync::Mutex,
     time::Duration,
 };
 
@@ -21,9 +23,40 @@ pub const GUEST_CID: u32 = 3;
 pub const RELAY_PORT: u32 = 1024;
 pub const EGRESS_PORT: u32 = 1026;
 pub const PREVIEW_PORT: u32 = 1027;
-pub const SHARE_TAG: &str = "gitvane-worktree";
+pub use super::protocol::SHARE_TAG;
 pub const MAX_SCRATCH_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub(crate) const SHA256_BYTES: usize = 32;
+pub const CONSOLE_TAIL_BYTES: usize = 64 * 1024;
+
+pub struct ConsoleTail {
+    bytes: Mutex<VecDeque<u8>>,
+    session_id: MicroVmSessionId,
+}
+
+impl ConsoleTail {
+    pub fn new(session_id: MicroVmSessionId) -> Self {
+        Self { bytes: Mutex::new(VecDeque::new()), session_id }
+    }
+
+    pub fn record(&self, chunk: &[u8]) -> Result<()> {
+        let mut bytes = self.bytes.lock().map_err(|_| self.failed())?;
+        for byte in chunk {
+            if bytes.len() == CONSOLE_TAIL_BYTES {
+                bytes.pop_front();
+            }
+            bytes.push_back(*byte);
+        }
+        Ok(())
+    }
+
+    pub fn snapshot(&self) -> Result<Vec<u8>> {
+        self.bytes.lock().map(|bytes| bytes.iter().copied().collect()).map_err(|_| self.failed())
+    }
+
+    fn failed(&self) -> Error {
+        Error::MicroVmFailed { stage: MicroVmStage::Stream, session_id: self.session_id.clone() }
+    }
+}
 
 pub struct GuestArtifacts {
     pub kernel: PathBuf,
@@ -129,8 +162,6 @@ pub struct DevicePlan {
     kernel_sha256: [u8; SHA256_BYTES],
     #[cfg(target_os = "macos")]
     base_disk_sha256: [u8; SHA256_BYTES],
-    #[cfg(target_os = "macos")]
-    scratch_bytes: u64,
 }
 
 impl DevicePlan {
@@ -211,8 +242,6 @@ impl DevicePlan {
             kernel_sha256: spec.kernel_sha256,
             #[cfg(target_os = "macos")]
             base_disk_sha256: spec.base_disk_sha256,
-            #[cfg(target_os = "macos")]
-            scratch_bytes: spec.scratch_bytes,
         })
     }
 
@@ -237,10 +266,6 @@ impl DevicePlan {
     #[cfg(target_os = "macos")]
     pub(crate) fn artifact_digests(&self) -> ([u8; SHA256_BYTES], [u8; SHA256_BYTES]) {
         (self.kernel_sha256, self.base_disk_sha256)
-    }
-    #[cfg(target_os = "macos")]
-    pub(crate) fn scratch_bytes(&self) -> u64 {
-        self.scratch_bytes
     }
 }
 
@@ -363,11 +388,18 @@ pub type GuestExitFuture<'a> = Pin<Box<dyn Future<Output = Result<GuestExit>> + 
 pub trait BackendDriver: Send + Sync {
     fn stop(&self, grace: Duration) -> Result<GuestExit>;
     fn wait(&self) -> GuestExitFuture<'_>;
+    fn probe_liveness(&self) -> Result<bool>;
     fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>>;
     fn share_binding(&self) -> ShareBinding {
         ShareBinding::GuestAttestation
     }
     fn recovery_identity(&self) -> Result<Option<String>> {
+        Ok(None)
+    }
+    fn in_process_vm_active(&self) -> Result<bool> {
+        Ok(false)
+    }
+    fn console_tail(&self) -> Result<Option<Vec<u8>>> {
         Ok(None)
     }
 }
@@ -389,6 +421,9 @@ impl BackendHandle {
     pub async fn wait(&self) -> Result<GuestExit> {
         self.inner.wait().await
     }
+    pub fn probe_liveness(&self) -> Result<bool> {
+        self.inner.probe_liveness()
+    }
     pub fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
         if port != RELAY_PORT && port != EGRESS_PORT && port != PREVIEW_PORT {
             return Err(refusal(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
@@ -398,8 +433,14 @@ impl BackendHandle {
     pub fn recovery_identity(&self) -> Result<Option<String>> {
         self.inner.recovery_identity()
     }
+    pub fn in_process_vm_active(&self) -> Result<bool> {
+        self.inner.in_process_vm_active()
+    }
     pub fn share_binding(&self) -> ShareBinding {
         self.inner.share_binding()
+    }
+    pub fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+        self.inner.console_tail()
     }
     pub fn from_driver(inner: Box<dyn BackendDriver>) -> Self {
         Self { inner }
@@ -409,6 +450,20 @@ impl BackendHandle {
 #[cfg(target_os = "macos")]
 pub fn start_macos(plan: &DevicePlan) -> Result<BackendHandle> {
     super::macos::VzActor::start(plan)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn stage_macos_artifacts_for_test(
+    plan: &DevicePlan,
+) -> Result<(tempfile::TempDir, super::overlay::StagedScratch, Vec<Device>)> {
+    super::macos::stage_artifacts(plan)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn release_macos_staged_scratch_for_test(
+    directory: &super::overlay::StagedScratch,
+) -> Result<()> {
+    directory.release()
 }
 
 #[cfg(target_os = "linux")]

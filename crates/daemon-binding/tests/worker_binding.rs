@@ -102,6 +102,7 @@ fn fake_vm_id() -> MicroVmSessionId {
 fn clean_vm_report() -> TeardownReport {
     TeardownReport {
         session_id: fake_vm_id(),
+        scratch_used_bytes: None,
         guest_stopped: true,
         sidecars_reaped: true,
         mounts_released: true,
@@ -2528,6 +2529,7 @@ fn session_id() -> shared_errors::Result<MicroVmSessionId> {
 fn report(clean: bool) -> shared_errors::Result<TeardownReport> {
     Ok(TeardownReport {
         session_id: session_id()?,
+        scratch_used_bytes: None,
         guest_stopped: clean,
         sidecars_reaped: clean,
         mounts_released: clean,

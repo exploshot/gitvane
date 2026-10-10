@@ -27,6 +27,14 @@ EXISTING_POOL_HISTORY_COMMANDS = (
     "getPoolHistoryRetention",
     "setPoolHistoryRetention",
 )
+BRANCH_COMMANDS = (
+    "inspectContextTarget",
+    "getFileHistory",
+    "getFileBlame",
+    "getCommitIndexStatus",
+    "getFileHotspots",
+    "getOwnershipGaps",
+)
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"
@@ -152,7 +160,7 @@ tauri_specta::collect_commands![
             for parts in [command.split("_")]
         ]
         self.assertEqual(len(names), len(registered))
-        for name in NEW_COMMANDS + ("searchHistory",) + EXISTING_POOL_HISTORY_COMMANDS:
+        for name in set(NEW_COMMANDS + EXISTING_POOL_HISTORY_COMMANDS + BRANCH_COMMANDS + ("searchHistory",)):
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
         self.assertEqual(names, expected)

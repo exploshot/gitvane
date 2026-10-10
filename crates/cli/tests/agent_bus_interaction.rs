@@ -91,6 +91,10 @@ struct DoorbellGuest {
 }
 
 impl MicroVmBackendHandle for DoorbellGuest {
+    fn probe_liveness(&self) -> AgentRunFuture<bool> {
+        Box::pin(async { Ok(true) })
+    }
+
     fn session_id(&self) -> MicroVmSessionId {
         MicroVmSessionId::try_from(self.run_id.to_hex()).expect("session ID")
     }
@@ -118,6 +122,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
         Box::pin(async move {
             Ok(TeardownReport {
                 session_id,
+                scratch_used_bytes: None,
                 guest_stopped: true,
                 sidecars_reaped: true,
                 mounts_released: true,

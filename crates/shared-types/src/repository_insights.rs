@@ -1,6 +1,41 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OwnershipGapFile {
+    pub path: String,
+    pub commit_count: u32,
+    pub insertions: u64,
+    pub deletions: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OwnershipGapDirectory {
+    pub path: String,
+    pub uncovered_hotspot_files: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum OwnershipGaps {
+    Available {
+        since: i64,
+        codeowners_path: Option<String>,
+        files: Vec<OwnershipGapFile>,
+        directories: Vec<OwnershipGapDirectory>,
+    },
+    IndexBuilding,
+    SnapshotReplaced,
+    Unavailable {
+        reason: String,
+    },
+    RepositoryUnavailable {
+        reason: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChangelogEntry {
     pub oid: String,
@@ -10,7 +45,7 @@ pub struct ChangelogEntry {
     pub ticket_keys: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChangelogGroup {
     pub kind: String,
@@ -18,7 +53,7 @@ pub struct ChangelogGroup {
     pub commits: Vec<ChangelogEntry>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChangelogReport {
     pub from_ref: String,
@@ -27,6 +62,7 @@ pub struct ChangelogReport {
     pub breaking_changes: Vec<ChangelogEntry>,
     pub markdown: String,
 }
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CouplingCommit {

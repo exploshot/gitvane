@@ -29,6 +29,7 @@ pub mod operational_repository;
 pub mod operational_settings;
 pub mod overlap;
 pub mod overlap_watch;
+pub mod ownership_gaps;
 pub mod path_probe;
 pub mod preview;
 pub mod pull_request_inbox_sweep;

@@ -2,7 +2,12 @@
 
 let
   lib = pkgs.lib;
-  busybox = pkgs.busybox;
+  busybox = pkgs.busybox.override {
+    extraConfig = ''
+      CONFIG_INIT y
+      CONFIG_FEATURE_USE_INITTAB y
+    '';
+  };
   cc = pkgs.stdenv.cc;
   git = pkgs.gitMinimal;
   nodejs = pkgs.nodejs_22;
@@ -49,7 +54,7 @@ let
     version = "1";
     dontUnpack = true;
     buildPhase = ''
-      $CC -O2 -Wall -Wextra -Werror -static -include ${commandHeader} -include ${./guest-input.h} -include ${./guest-inbox.h} ${./guest-task-service.c} -o gitvane-task-service
+      $CC -O2 -Wall -Wextra -Werror -static -D_GNU_SOURCE -include ${commandHeader} -include ${./guest-input.h} -include ${./guest-inbox.h} -include ${./guest-sha256.h} -include ${./guest-profile-control.h} ${./guest-task-service.c} -o gitvane-task-service
       $CC -O2 -Wall -Wextra -Werror -static ${./guest-preview-proxy.c} -o gitvane-preview-proxy
     '';
     installPhase = ''
@@ -61,31 +66,125 @@ let
   egressClient = pkgs.writeShellScriptBin "gitvane-egress" ''
     exec /bin/python3 /etc/gitvane/egress.py request "$@"
   '';
-  kernel = pkgs.linux.override {
-    structuredExtraConfig = with lib.kernel; {
-      DEVTMPFS = yes;
-      EXT4_FS = yes;
-      PCI = yes;
-      PROC_FS = yes;
-      SYSFS = yes;
-      TMPFS = yes;
-      VIRTIO = yes;
-      VIRTIO_BLK = yes;
-      VIRTIO_CONSOLE = yes;
-      FUSE_FS = yes;
-      VIRTIO_FS = yes;
-      VIRTIO_MMIO = yes;
-      VIRTIO_PCI = yes;
-      VSOCKETS = yes;
-      VIRTIO_VSOCKETS = yes;
-      CGROUPS = yes;
-      CGROUP_PIDS = yes;
-    } // lib.optionalAttrs (system == "x86_64-linux") {
-      PVH = yes;
-    };
+  kernelCommonConfig = pkgs.writeText "gitvane-guest-kernel-common.config" ''
+    CONFIG_64BIT=y
+    CONFIG_PRINTK=y
+    CONFIG_TTY=y
+    CONFIG_UNIX98_PTYS=y
+    CONFIG_BLK_DEV=y
+    CONFIG_BLOCK=y
+    CONFIG_EXT4_FS=y
+    CONFIG_DEVTMPFS=y
+    CONFIG_PROC_FS=y
+    CONFIG_SYSFS=y
+    CONFIG_SHMEM=y
+    CONFIG_TMPFS=y
+    CONFIG_FUSE_FS=y
+    CONFIG_VIRTIO_FS=y
+    CONFIG_PCI=y
+    CONFIG_VIRTIO_MENU=y
+    CONFIG_VIRTIO=y
+    CONFIG_VIRTIO_BLK=y
+    CONFIG_VIRTIO_CONSOLE=y
+    CONFIG_VIRTIO_MMIO=y
+    CONFIG_VIRTIO_PCI=y
+    CONFIG_HW_RANDOM=y
+    CONFIG_HW_RANDOM_VIRTIO=y
+    CONFIG_VSOCKETS=y
+    CONFIG_VIRTIO_VSOCKETS=y
+    CONFIG_CGROUPS=y
+    CONFIG_CGROUP_PIDS=y
+    CONFIG_MEMCG=y
+    CONFIG_BINFMT_ELF=y
+    CONFIG_BINFMT_SCRIPT=y
+    CONFIG_NET=y
+    CONFIG_UNIX=y
+    CONFIG_INET=y
+    CONFIG_NETDEVICES=y
+    CONFIG_FUTEX=y
+    CONFIG_EPOLL=y
+    CONFIG_EVENTFD=y
+    CONFIG_TIMERFD=y
+    CONFIG_SIGNALFD=y
+    CONFIG_INOTIFY_USER=y
+    CONFIG_MEMFD_CREATE=y
+    CONFIG_FILE_LOCKING=y
+    CONFIG_MULTIUSER=y
+    CONFIG_POSIX_TIMERS=y
+    # CONFIG_MODULES is not set
+  '';
+  kernelArchConfig = pkgs.writeText "gitvane-guest-kernel-arch.config" (
+    if system == "x86_64-linux" then ''
+      CONFIG_HYPERVISOR_GUEST=y
+      CONFIG_PVH=y
+      CONFIG_SERIAL_8250=y
+      CONFIG_SERIAL_8250_CONSOLE=y
+    '' else ''
+      CONFIG_OF=y
+      CONFIG_ARM_GIC=y
+      CONFIG_ARM_GIC_V3=y
+      CONFIG_ARM_PSCI_FW=y
+      CONFIG_PCI_HOST_GENERIC=y
+      CONFIG_SERIAL_AMBA_PL011=y
+      CONFIG_SERIAL_AMBA_PL011_CONSOLE=y
+    ''
+  );
+  kernelConfig = pkgs.stdenvNoCC.mkDerivation {
+    name = "gitvane-guest-kernel.config";
+    src = pkgs.linux.src;
+    depsBuildBuild = [ pkgs.buildPackages.stdenv.cc pkgs.buildPackages.bison pkgs.buildPackages.flex ];
+    postPatch = ''
+      patchShebangs scripts/
+    '';
+    buildPhase = ''
+      make ARCH=${pkgs.stdenv.hostPlatform.linuxArch} HOSTCC=${pkgs.buildPackages.stdenv.cc.targetPrefix}gcc allnoconfig
+      for fragment in ${kernelCommonConfig} ${kernelArchConfig}; do
+        while IFS= read -r option; do
+          case "$option" in
+            CONFIG_*=y)
+              name="''${option#CONFIG_}"
+              scripts/config --file .config --enable "''${name%=y}"
+              ;;
+          esac
+        done < "$fragment"
+      done
+      scripts/config --file .config --disable MODULES
+      make ARCH=${pkgs.stdenv.hostPlatform.linuxArch} HOSTCC=${pkgs.buildPackages.stdenv.cc.targetPrefix}gcc olddefconfig
+      for fragment in ${kernelCommonConfig} ${kernelArchConfig}; do
+        while IFS= read -r option; do
+          case "$option" in
+            CONFIG_*=y)
+              if ! grep -Fqx "$option" .config; then
+                name="''${option%%=*}"
+                printf 'kernel config dropped %s; resolved entry: ' "$option" >&2
+                grep -E "^$name=|^# $name is not set$" .config >&2 || printf 'absent\n' >&2
+                exit 1
+              fi
+              ;;
+          esac
+        done < "$fragment"
+      done
+      if ! grep -Fqx '# CONFIG_MODULES is not set' .config; then
+        printf 'kernel config did not disable CONFIG_MODULES\n' >&2
+        exit 1
+      fi
+    '';
+    installPhase = ''
+      cp .config "$out"
+    '';
   };
+  kernelBase = pkgs.linuxManualConfig {
+    inherit (pkgs.linux) version src modDirVersion;
+    configfile = kernelConfig;
+    config = { CONFIG_MODULES = "n"; };
+  };
+  kernel = kernelBase.overrideAttrs (previous: {
+    postInstall = (previous.postInstall or "") + lib.optionalString (system == "x86_64-linux") ''
+      cp vmlinux "$out/vmlinux"
+    '';
+  });
   kernelImage =
-    if system == "x86_64-linux" then "${kernel.dev}/vmlinux" else "${kernel}/Image";
+    if system == "x86_64-linux" then "${kernel}/vmlinux" else "${kernel}/Image";
   filesystemUuid = "8c564dfb-f19d-4ea1-9c39-72c95a2c1e2d";
   sourceDateEpoch = "1";
   filesystemBlockBytes = 4096;
@@ -124,26 +223,62 @@ let
   init = pkgs.writeScript "gitvane-guest-init" ''
     #!${busybox}/bin/sh
     set -eu
-    ${busybox}/bin/mount -o remount,ro /
+    stage=devtmpfs
+    trap 'status=$?; if [ "$status" -ne 0 ]; then printf "gitvane-init: failed at %s (exit %s)\n" "$stage" "$status" >&2; fi' EXIT
+    ${busybox}/bin/mount -t devtmpfs devtmpfs /dev
+    exec </dev/console >/dev/console 2>&1
+    step() {
+      stage="$1"
+      printf 'gitvane-init: %s\n' "$stage"
+    }
+    step devtmpfs
+    step proc
     ${busybox}/bin/mount -t proc proc /proc
+    step root-read-only
+    ${busybox}/bin/mount -o remount,ro /
+    step sysfs
     ${busybox}/bin/mount -t sysfs sysfs /sys
+    step cgroup
     ${busybox}/bin/mkdir -p /sys/fs/cgroup
     ${busybox}/bin/mount -t cgroup2 none /sys/fs/cgroup
-    printf '+pids' > /sys/fs/cgroup/cgroup.subtree_control
-    ${busybox}/bin/mount -t devtmpfs devtmpfs /dev
+    printf '+pids +memory' > /sys/fs/cgroup/cgroup.subtree_control
+    step loopback
     ${busybox}/bin/ip link set lo up
+    step scratch-format
     ${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdb
+    step scratch-mount
     ${busybox}/bin/mount -t ext4 /dev/vdb /scratch
+    step scratch-permissions
     ${busybox}/bin/chown ${toString previewUid}:${toString previewGid} /scratch
     ${busybox}/bin/chmod ${previewScratchMode} /scratch
+    step run-tmpfs
     ${busybox}/bin/mount -t tmpfs tmpfs /run
+    step tmp-tmpfs
     ${busybox}/bin/mount -t tmpfs tmpfs /tmp
     ${busybox}/bin/chmod ${temporaryMode} /tmp
+    step runtime-directory
     ${busybox}/bin/mkdir -p /run/gitvane
+    step worktree-virtiofs
     ${busybox}/bin/mount -t virtiofs gitvane-worktree /worktree
     export HOME=/run/gitvane
     export PATH=/bin
-    exec ${busybox}/bin/init
+    step services
+    exec ${busybox}/sbin/init
+  '';
+  startService = pkgs.writeScript "gitvane-start-service" ''
+    #!${busybox}/bin/sh
+    name="$1"
+    shift
+    exec >/dev/console 2>&1
+    printf 'gitvane-service: %s start\n' "$name"
+    "$@"
+    status=$?
+    if [ "$status" -eq 0 ]; then
+      printf 'gitvane-service: %s exit %s\n' "$name" "$status"
+    else
+      printf 'gitvane-service: %s failure %s\n' "$name" "$status"
+    fi
+    exit "$status"
   '';
 in
 pkgs.stdenvNoCC.mkDerivation {
@@ -153,9 +288,11 @@ pkgs.stdenvNoCC.mkDerivation {
     nativeBuildInputs = [ pkgs.e2fsprogs pkgs.fakeroot pkgs.gzip pkgs.libfaketime pkgs.proot pkgs.python3 ];
     buildPhase = ''
       export LC_ALL=C
-      for option in CGROUPS CGROUP_PIDS DEVTMPFS EXT4_FS FUSE_FS PCI PROC_FS SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
+      for option in CGROUPS CGROUP_PIDS MEMCG DEVTMPFS EXT4_FS FUSE_FS HW_RANDOM HW_RANDOM_VIRTIO PCI PROC_FS SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MENU VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
         grep -qx "CONFIG_$option=y" ${kernel.configfile}
       done
+      grep -qx '# CONFIG_MODULES is not set' ${kernel.configfile}
+      ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_HYPERVISOR_GUEST=y" ${kernel.configfile}''}
       ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_PVH=y" ${kernel.configfile}''}
       python3 - ${manifest} ${kernelImage} <<'PY' > guest-manifest.json
 import hashlib
@@ -174,11 +311,18 @@ PY
       done
       cp guest-manifest.json root/etc/gitvane/guest-manifest.json
       cp ${./guest-egress.py} root/etc/gitvane/egress.py
+      cp ${./egress-timeouts.json} root/etc/gitvane/egress-timeouts.json
       cp ${init} root/init
       chmod 0555 root/init
-      printf '::once:/bin/python3 /etc/gitvane/egress.py service\n::once:/bin/gitvane-task-service\n::once:/bin/gitvane-preview-proxy\n' > root/etc/inittab
+      cp ${startService} root/etc/gitvane/start-service
+      chmod 0555 root/etc/gitvane/start-service
+      cat > root/etc/inittab <<'EOF'
+::once:/etc/gitvane/start-service egress /bin/python3 /etc/gitvane/egress.py service
+::once:/etc/gitvane/start-service task /bin/gitvane-task-service
+::once:/etc/gitvane/start-service preview /bin/gitvane-preview-proxy
+EOF
+      test -x root${busybox}/sbin/init
       ln -s /init root/sbin/init
-      ln -s ${busybox}/bin/busybox root/bin/true
       ln -s ${busybox}/bin/chown root/bin/chown
       ${lib.concatMapStringsSep "\n      " (command:
         "ln -s ${commandPackages.${command.package}}/${command.target} root${command.path}"
@@ -209,6 +353,8 @@ PY
       dumpe2fs -h rootfs.img 2>/dev/null | grep -E '^Filesystem features:' | grep -qw read-only
       debugfs -R 'cat /etc/gitvane/guest-manifest.json' rootfs.img > extracted-manifest.json
       cmp guest-manifest.json extracted-manifest.json
+      debugfs -R 'cat /etc/inittab' rootfs.img > extracted-inittab
+      cmp root/etc/inittab extracted-inittab
       ${busybox}/bin/sh ${./guest-lint-smoke.sh} rootfs.img
       gzip -n -9 -c rootfs.img > rootfs.img.gz
       python3 - "$(stat -c %s rootfs.img)" "$(stat -c %s rootfs.img.gz)" <<'PY' > size-report.json

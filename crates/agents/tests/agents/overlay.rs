@@ -2,10 +2,25 @@ use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
+use std::path::PathBuf;
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
 
-use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
+use super::live_guest;
+
+use agents::microvm::overlay::{
+    BaseImage, STAGED_SCRATCH_DIRECTORY_NAME, STAGED_SCRATCH_FILE_NAME, STAGED_SCRATCH_LINK_COUNT,
+    ScratchLayer, ScratchQuota, ScratchRoot, StagedScratch,
+};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, microvm::ResidueKind};
+#[cfg(target_os = "linux")]
+use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
+#[cfg(target_os = "linux")]
+use shared_types::microvm::{GuestArchitecture, MicroVmState, SessionDescription};
+#[cfg(target_os = "linux")]
+use store::MicroVmRecord;
 
 const SESSION_A: &str = "0123456789abcdef0123456789abcdef";
 const SESSION_B: &str = "fedcba9876543210fedcba9876543210";
@@ -14,6 +29,7 @@ const SCRATCH_BYTES: u64 = 4096;
 const OVER_CEILING_BYTES: u64 = 65 * 1024 * 1024 * 1024;
 const BASE_BYTES: &[u8] = b"small fake ext4 rootfs";
 const STAT_BLOCK_BYTES: u64 = 512;
+const LIVE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
 
 fn session(value: &str) -> MicroVmSessionId {
     MicroVmSessionId::try_from(value.to_owned()).expect("session ID")
@@ -38,6 +54,30 @@ fn quota() -> ScratchQuota {
 fn temp() -> tempfile::TempDir {
     let parent = std::env::temp_dir().canonicalize().expect("canonical temp parent");
     tempfile::tempdir_in(parent).expect("temp")
+}
+
+#[test]
+fn scratch_root_reports_pinned_device() {
+    let temp = temp();
+    let path = temp.path().join("scratch");
+    let root = root(&path);
+    let device = fs::metadata(&path).expect("scratch metadata").dev();
+    assert_eq!(root.device().expect("pinned device"), device);
+    fs::rename(&path, temp.path().join("moved")).expect("move scratch root");
+    assert_eq!(root.device().expect("pinned device after move"), device);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn scratch_root_reports_pinned_mount_after_path_move() {
+    let temp = temp();
+    let path = temp.path().join("scratch");
+    let root = root(&path);
+    let mounted_device = root.mounted_device().expect("pinned mount");
+    assert!(mounted_device.starts_with("/dev/disk"));
+    fs::rename(&path, temp.path().join("moved")).expect("move scratch root");
+    assert!(!path.exists());
+    assert_eq!(root.mounted_device().expect("pinned mount after move"), mounted_device);
 }
 
 #[test]
@@ -155,6 +195,80 @@ fn reclaim_only_proven_owned_orphans() {
 }
 
 #[test]
+fn reclaim_orphan_after_scratch_staging_crash() {
+    let temp = temp();
+    let root_path = temp.path().join("scratch");
+    let root = root(&root_path);
+    let base = base(&temp.path().join("base.img"));
+    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("create");
+    let scratch_path = layer.scratch_path();
+    let device = layer.scratch_device();
+    let staged = StagedScratch::create(&scratch_path, device.file()).expect("stage scratch");
+    let stage_path = root_path.join(SESSION_A).join(STAGED_SCRATCH_DIRECTORY_NAME);
+    let staged_link = stage_path.join(STAGED_SCRATCH_FILE_NAME);
+    assert_eq!(staged.path(), stage_path.as_path());
+    assert!(staged_link.is_file());
+    assert_eq!(
+        fs::metadata(&scratch_path).expect("scratch metadata").nlink(),
+        STAGED_SCRATCH_LINK_COUNT
+    );
+    assert_eq!(fs::read_dir(&root_path).expect("session population").count(), 1);
+    std::mem::forget(staged);
+    let residue = ScratchLayer::reclaim_orphans(&root, &[]).expect("reclaim crashed stage");
+    assert!(residue.is_empty());
+    assert!(!root_path.join(SESSION_A).exists());
+    assert!(!staged_link.exists());
+}
+
+#[test]
+fn reclaim_orphan_after_empty_scratch_stage_crash() {
+    let temp = temp();
+    let root_path = temp.path().join("scratch");
+    let root = root(&root_path);
+    let base = base(&temp.path().join("base.img"));
+    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("create");
+    let stage_path = root_path.join(SESSION_A).join(STAGED_SCRATCH_DIRECTORY_NAME);
+    fs::create_dir(&stage_path).expect("stage directory");
+    fs::set_permissions(&stage_path, fs::Permissions::from_mode(0o700))
+        .expect("private stage directory");
+    assert_eq!(fs::read_dir(&root_path).expect("session population").count(), 1);
+    assert_eq!(fs::read_dir(&stage_path).expect("empty stage").count(), 0);
+    let residue = ScratchLayer::reclaim_orphans(&root, &[]).expect("reclaim empty stage");
+    assert!(residue.is_empty());
+    assert!(!root_path.join(SESSION_A).exists());
+    assert!(!stage_path.exists());
+    assert!(!layer.scratch_path().exists());
+}
+
+#[test]
+fn reclaim_preserves_unexpected_staging_entry() {
+    let temp = temp();
+    let root_path = temp.path().join("scratch");
+    let root = root(&root_path);
+    let base = base(&temp.path().join("base.img"));
+    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("create");
+    let scratch_path = layer.scratch_path();
+    let device = layer.scratch_device();
+    let staged = StagedScratch::create(&scratch_path, device.file()).expect("stage scratch");
+    let stage_path = staged.path().to_path_buf();
+    let unexpected = stage_path.join("unexpected");
+    fs::write(&unexpected, b"retain").expect("unexpected stage entry");
+    assert_eq!(fs::read_dir(&root_path).expect("session population").count(), 1);
+    assert_eq!(fs::read_dir(&stage_path).expect("stage population").count(), 2);
+    std::mem::forget(staged);
+    let residue = ScratchLayer::reclaim_orphans(&root, &[]).expect("reclaim refused stage");
+    assert_eq!(residue.len(), 1);
+    assert!(residue.iter().all(|item| item.kind == ResidueKind::Overlay));
+    assert!(unexpected.is_file());
+    assert!(stage_path.join(STAGED_SCRATCH_FILE_NAME).is_file());
+    assert!(scratch_path.is_file());
+    fs::remove_file(unexpected).expect("remove unexpected entry");
+    assert_eq!(fs::read_dir(&stage_path).expect("retry stage population").count(), 1);
+    assert!(ScratchLayer::reclaim_orphans(&root, &[]).expect("retry reclaim").is_empty());
+    assert!(!root_path.join(SESSION_A).exists());
+}
+
+#[test]
 fn swapped_root_is_refused_without_touching_replacement() {
     let temp = temp();
     let root_path = temp.path().join("scratch");
@@ -173,6 +287,13 @@ fn swapped_root_is_refused_without_touching_replacement() {
     ));
     assert!(!replacement.join(SESSION_A).exists());
     assert!(!moved.join(SESSION_A).exists());
+    assert!(matches!(
+        ScratchLayer::recorded_used_bytes(
+            &session(SESSION_B),
+            &ScratchLayer::planned_path(&root, &session(SESSION_B))
+        ),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. })
+    ));
     ScratchLayer::reclaim_orphans(&root, &[]).expect("reclaim pinned root");
     assert!(!moved.join(SESSION_B).exists());
     assert!(!replacement.join(SESSION_B).exists());
@@ -218,4 +339,212 @@ fn discard_retains_a_replaced_session_directory() {
     fs::remove_dir_all(&original).expect("remove replacement");
     fs::rename(&moved, &original).expect("restore session");
     assert!(retry.discard().expect("discard restored session").is_empty());
+}
+
+#[test]
+#[ignore]
+fn live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded() {
+    let worktree = temp();
+    live_guest::install_fixture(worktree.path());
+    let root = live_guest::external_scratch_root();
+    let first =
+        live_guest::LiveGuest::start(worktree.path(), &root, "33333333333333333333333333333333");
+    let installed = first.command("install");
+    assert_eq!(installed, b"gitvane_guest_fixture:installed\n");
+    let first_scratch = first.scratch_path();
+    assert!(first_scratch.is_file());
+    assert!(first.scratch_used_bytes().expect("scratch usage") > 0);
+    let first_scratch = first.stop();
+    assert!(!first_scratch.exists());
+    let second =
+        live_guest::LiveGuest::start(worktree.path(), &root, "44444444444444444444444444444444");
+    assert_eq!(second.command("check-absent"), b"gitvane_guest_fixture:absent\n");
+    let second_scratch = second.stop();
+    assert!(!second_scratch.exists());
+    let mut checked = 0;
+    for path in [first_scratch, second_scratch] {
+        checked += 1;
+        assert!(!path.parent().expect("layer directory").exists());
+    }
+    assert!(checked > 0);
+}
+
+#[test]
+#[ignore]
+fn live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file() {
+    let worktree = temp();
+    live_guest::install_fixture(worktree.path());
+    let root = live_guest::external_scratch_root();
+    let guest =
+        live_guest::LiveGuest::start(worktree.path(), &root, "66666666666666666666666666666666");
+    let scratch = guest.scratch_path();
+    let before = fs::metadata(&scratch).expect("scratch allocation");
+    assert_eq!(before.len(), LIVE_SCRATCH_BYTES);
+    assert_eq!(guest.command("fill-quota"), b"scratch-quota:refused\n");
+    let used = guest.scratch_used_bytes().expect("quota usage");
+    assert!(used > 0);
+    assert!(used <= LIVE_SCRATCH_BYTES);
+    let after = fs::metadata(&scratch).expect("bounded scratch allocation");
+    assert_eq!(after.len(), before.len());
+    assert_eq!(after.blocks(), before.blocks());
+    assert!(!guest.stop().parent().expect("layer directory").exists());
+}
+
+#[test]
+#[ignore]
+fn killed_native_guest_reconciles_layer_and_inventories_files() {
+    const CHILD: &str = "GITVANE_GUEST_CRASH_CHILD";
+    const WORKTREE: &str = "GITVANE_GUEST_CRASH_WORKTREE";
+    const READY: &str = "GITVANE_GUEST_CRASH_READY";
+    const ROOT: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+    const SESSION: &str = "55555555555555555555555555555555";
+    let session = session(SESSION);
+    if std::env::var_os(CHILD).is_some() {
+        let worktree = PathBuf::from(std::env::var_os(WORKTREE).expect("worktree"));
+        let root = live_guest::external_scratch_root();
+        let guest = live_guest::LiveGuest::start(&worktree, &root, SESSION);
+        guest.command("install");
+        #[cfg(target_os = "linux")]
+        let identity = guest.recovery_identity().expect("Linux recovery identity");
+        #[cfg(target_os = "macos")]
+        let identity = {
+            assert!(guest.recovery_identity().is_none());
+            String::new()
+        };
+        let ready = PathBuf::from(std::env::var_os(READY).expect("ready path"));
+        fs::write(ready, identity).expect("ready identity");
+        loop {
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+    let root_path =
+        tempfile::tempdir_in(PathBuf::from(std::env::var_os(ROOT).expect("external root")))
+            .expect("isolated scratch root");
+    let root = ScratchRoot::new(root_path.path().to_path_buf()).expect("isolated root");
+    let worktree = temp();
+    live_guest::install_fixture(worktree.path());
+    let fixture_before = fs::read(worktree.path().join("guest_filesystem.py")).expect("fixture");
+    let package_before =
+        fs::read(worktree.path().join("gitvane_guest_fixture.py")).expect("package");
+    let ready = worktree.path().join("ready");
+    let mut child = Command::new(std::env::current_exe().expect("test executable"))
+        .arg("killed_native_guest_reconciles_layer_and_inventories_files")
+        .arg("--nocapture")
+        .arg("--ignored")
+        .env(CHILD, "1")
+        .env(WORKTREE, worktree.path())
+        .env(READY, &ready)
+        .env(ROOT, root_path.path())
+        .spawn()
+        .expect("native child");
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !ready.exists() {
+        assert!(Instant::now() < deadline, "guest boot deadline");
+        assert!(child.try_wait().expect("child status").is_none(), "guest child exited");
+        thread::sleep(Duration::from_millis(100));
+    }
+    let identity = fs::read_to_string(&ready).expect("recovery identity");
+    let scratch = ScratchLayer::planned_path(&root, &session);
+    assert!(scratch.is_file());
+    let before =
+        fs::read_dir(scratch.parent().expect("layer directory")).expect("layer inventory").count();
+    assert!(before > 0);
+    child.kill().expect("kill VMM owner");
+    child.wait().expect("reap VMM owner");
+    #[cfg(target_os = "linux")]
+    {
+        let mut description = SessionDescription::new(
+            AgentRunId::generate().expect("run id"),
+            IsolationClass::MicroVm,
+            if cfg!(target_arch = "aarch64") {
+                GuestArchitecture::Aarch64
+            } else {
+                GuestArchitecture::X86_64
+            },
+            "a".repeat(64),
+        )
+        .expect("description");
+        description.session_id = session.clone();
+        description.state = MicroVmState::Booting;
+        let record = MicroVmRecord {
+            session: description,
+            run_fence: 1,
+            sidecar_digest: None,
+            process_identity: serde_json::json!({
+                "session_id": SESSION,
+                "run_fence": 1,
+                "backend": identity,
+            })
+            .to_string(),
+            scratch_path: scratch.to_str().expect("scratch path").to_owned(),
+            worktree_identity: "guest-filesystem-fixture".to_owned(),
+            created_at_ms: 0,
+            updated_at_ms: 0,
+            oauth_revoked_at_ms: None,
+            residue: Vec::new(),
+        };
+        let report = agents::microvm::session::SessionBackend::recover(
+            &agents::microvm::session::NativeSessionBackend,
+            &record,
+            RunAttempt::new(1),
+        )
+        .expect("native reconcile");
+        assert!(report.guest_stopped && report.overlay_removed);
+        assert!(report.residue.is_empty());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        assert!(identity.is_empty());
+        let residue = ScratchLayer::reclaim_recorded(&session, &scratch)
+            .expect("reconcile terminated VZ owner");
+        assert!(residue.is_empty());
+    }
+    assert!(!scratch.exists());
+    let after = fs::read_dir(root_path.path()).expect("remaining layer inventory").count();
+    assert_eq!(after, 0);
+    assert_eq!(
+        fs::read(worktree.path().join("guest_filesystem.py")).expect("fixture"),
+        fixture_before
+    );
+    assert_eq!(
+        fs::read(worktree.path().join("gitvane_guest_fixture.py")).expect("package"),
+        package_before
+    );
+    assert!(!worktree.path().join("site-packages").exists());
+}
+
+#[test]
+fn scratch_usage_reads_ext4_blocks_and_rejects_invalid_counts() {
+    let temp = temp();
+    let root = root(&temp.path().join("scratch"));
+    let base = base(&temp.path().join("base.img"));
+    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("create");
+    let mut disk = layer.scratch_device().file().try_clone().expect("disk");
+    use std::io::{Seek, SeekFrom};
+    const SUPERBLOCK_OFFSET: u64 = 1024;
+    const BLOCK_COUNT_OFFSET: u64 = 4;
+    const FREE_COUNT_OFFSET: u64 = 12;
+    const BLOCK_SIZE_OFFSET: u64 = 24;
+    const MAGIC_OFFSET: u64 = 56;
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + BLOCK_COUNT_OFFSET)).expect("blocks");
+    disk.write_all(&4_u32.to_le_bytes()).expect("blocks");
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + FREE_COUNT_OFFSET)).expect("free");
+    disk.write_all(&3_u32.to_le_bytes()).expect("free");
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + BLOCK_SIZE_OFFSET)).expect("block size");
+    disk.write_all(&0_u32.to_le_bytes()).expect("block size");
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + MAGIC_OFFSET)).expect("magic");
+    disk.write_all(&[0x53, 0xef]).expect("magic");
+    assert_eq!(layer.used_bytes().expect("initial usage"), 1024);
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + FREE_COUNT_OFFSET)).expect("free");
+    disk.write_all(&2_u32.to_le_bytes()).expect("free");
+    assert_eq!(layer.used_bytes().expect("grown usage"), 2048);
+    assert_eq!(
+        ScratchLayer::recorded_used_bytes(&session(SESSION_A), &layer.scratch_path())
+            .expect("recorded usage"),
+        2048
+    );
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + FREE_COUNT_OFFSET)).expect("free");
+    disk.write_all(&5_u32.to_le_bytes()).expect("invalid free");
+    assert!(layer.used_bytes().is_err());
+    assert!(layer.discard().expect("discard").is_empty());
 }

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::agent_runtime::{AgentRun, AgentRunId, AgentRunStep};
+use crate::microvm::EgressDenyReason;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +35,19 @@ pub struct AgentRunDetail {
     pub artifacts: Vec<AgentArtifact>,
     pub next_step_sequence: Option<u64>,
     pub next_artifact_id: Option<String>,
+    pub egress_denials: Vec<AgentEgressDenial>,
+    pub egress_denial_overflow: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentEgressDenial {
+    pub host: String,
+    pub port: Option<u16>,
+    pub reason: EgressDenyReason,
+    pub count: u64,
+    pub first_seen_at_ms: i64,
+    pub last_seen_at_ms: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

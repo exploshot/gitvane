@@ -7,7 +7,7 @@ use clap::Subcommand;
 use gitvane_core::agent_tooling::{SharedMcpHost, tooling_service};
 use gitvane_core::conflict_agent::{self, PausedNodeTarget};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
-use gitvane_core::model_providers::{self, MODEL_PROVIDER_PROFILE_DIRECTORY};
+use gitvane_core::model_providers;
 use serde::Serialize;
 use shared_errors::{AgentRunError, ConflictAgentRefusal, Error, ErrorClass};
 use shared_types::ConflictAgentLane;
@@ -416,9 +416,8 @@ async fn available_lane(
     };
     let root = data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&root)?);
-    let snapshot =
-        model_providers::snapshot_with_probe(store, &root.join(MODEL_PROVIDER_PROFILE_DIRECTORY))
-            .await?;
+    let profile_root = model_providers::model_provider_profile_root(&root);
+    let snapshot = model_providers::snapshot_with_probe(store, &profile_root).await?;
     Ok(conflict_agent::eligible_conflict_lane(&snapshot, &family))
 }
 
@@ -450,11 +449,7 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
         Arc::clone(&store),
         bus.clone(),
     ));
-    let gui_resources =
-        gitvane_core::conflict_host::discover_resource_directory(root.clone()).await?;
-    let resource_dir = gitvane_core::agent_run_setup::discover_packaged_resource_directory(
-        gui_resources.as_deref(),
-    );
+    let resource_dir = gitvane_core::agent_run_setup::discover_packaged_resource_directory();
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
         store,
         &root,

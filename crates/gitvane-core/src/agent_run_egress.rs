@@ -1,13 +1,15 @@
 use agents::microvm::session::{
-    GatewayEgressDecision, GatewayEgressMethod, GatewayEgressOutcome, GatewayEgressRequest,
-    GatewayEgressResponse, GatewayEgressVerdict, GatewayFuture, SessionGateway,
+    GatewayEgressBody, GatewayEgressDecision, GatewayEgressMethod, GatewayEgressOutcome,
+    GatewayEgressRequest, GatewayEgressResponse, GatewayEgressVerdict, GatewayFuture,
+    SessionGateway,
 };
 use providers::egress::{
-    CredentialAttachment, EgressDecision, EgressMethod, EgressPolicy, EgressRefusal, EgressRequest,
-    EgressService, Gateway, GatewayCapability, HttpTransport, NoCredentials, PinnedHttpsTransport,
-    ProfileCredentials, Resolver, SystemResolver,
+    CredentialAttachment, EgressBody, EgressDecision, EgressMethod, EgressPolicy, EgressRefusal,
+    EgressRequest, EgressService, Gateway, GatewayCapability, HttpTransport, NoCredentials,
+    PinnedHttpsTransport, ProfileCredentials, Resolver, SystemResolver,
 };
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_types::account_registry::AccountId;
 use shared_types::microvm::{EgressDenyReason, EgressHost};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -47,7 +49,24 @@ impl ProviderSessionGateway {
     }
 
     pub fn configured(store: Arc<store::SqlStore>) -> Self {
-        let mut gateway = Self::new();
+        Self::configured_with_components(
+            store,
+            Arc::new(SystemResolver),
+            Arc::new(PinnedHttpsTransport),
+        )
+    }
+
+    pub fn configured_with_components(
+        store: Arc<store::SqlStore>,
+        resolver: Arc<dyn Resolver + Send + Sync>,
+        transport: Arc<dyn HttpTransport>,
+    ) -> Self {
+        let mut gateway = Self::with_components(
+            EgressPolicy::new(Vec::new()),
+            Arc::new(NoCredentials),
+            resolver,
+            transport,
+        );
         gateway.profile_store = Some(store);
         gateway
     }
@@ -95,7 +114,13 @@ impl Default for ProviderSessionGateway {
 }
 
 impl SessionGateway for ProviderSessionGateway {
-    fn issue(&self, session: &MicroVmSessionId, nonce: &[u8], revision: u64) -> Result<Vec<u8>> {
+    fn issue(
+        &self,
+        session: &MicroVmSessionId,
+        nonce: &[u8],
+        revision: u64,
+        account_id: Option<&AccountId>,
+    ) -> Result<Vec<u8>> {
         let nonce: [u8; SESSION_NONCE_BYTES] = nonce.try_into().map_err(|_| denied())?;
         if revision == 0 {
             return Err(denied());
@@ -106,7 +131,12 @@ impl SessionGateway for ProviderSessionGateway {
                 if !profiles.unavailable.is_empty() {
                     return Err(denied());
                 }
-                let (policy, credentials) = ProfileCredentials::from_profiles(&profiles.profiles)?;
+                let registry = store.load_configured_account_registry()?;
+                let (policy, credentials) = ProfileCredentials::from_configuration(
+                    &profiles.profiles,
+                    &registry,
+                    account_id,
+                )?;
                 Arc::new(SessionEgress {
                     service: EgressService::new(policy),
                     credentials: Arc::new(credentials),
@@ -168,7 +198,12 @@ impl SessionGateway for ProviderSessionGateway {
                 .service
                 .execute(
                     session,
-                    EgressRequest { url: request.url, method, account_id: request.account_id },
+                    EgressRequest {
+                        url: request.url,
+                        method,
+                        account_id: request.account_id,
+                        headers: request.headers,
+                    },
                     &request.body,
                     self.resolver.as_ref(),
                     self.transport.as_ref(),
@@ -195,7 +230,10 @@ impl SessionGateway for ProviderSessionGateway {
                 decisions,
                 response: exchange.response.map(|response| GatewayEgressResponse {
                     status: response.status,
-                    body: response.body,
+                    body: match response.body {
+                        EgressBody::Complete(bytes) => GatewayEgressBody::Complete(bytes),
+                        EgressBody::Streaming(receiver) => GatewayEgressBody::Streaming(receiver),
+                    },
                 }),
             })
         })

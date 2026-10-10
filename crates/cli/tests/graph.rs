@@ -299,7 +299,7 @@ fn graph_refuses_an_unreadable_repository_with_a_typed_error() {
     let fixture = common::repository();
     let missing = fixture.path.join("missing");
     let output = common::gv(["graph", "--repo", missing.to_str().unwrap(), "--json"]);
-    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_NOT_FOUND)));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_failure(&reply, "repository_path_unavailable", "not_found");
 }
@@ -373,7 +373,7 @@ fn graph_initial_refuses_bad_filter_pin_and_missing_repository() {
 
     let missing = fixture.path.join("missing");
     let output = common::gv(["--repo", missing.to_str().unwrap(), "--json", "graph", "initial"]);
-    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_NOT_FOUND)));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_failure(&reply, "repository_path_unavailable", "not_found");
 }

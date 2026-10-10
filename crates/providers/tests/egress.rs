@@ -1,18 +1,27 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::net::{IpAddr, SocketAddr};
-use std::sync::Mutex;
+use std::io::{Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener};
+use std::sync::mpsc as sync_mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use providers::egress::{
-    AllowedHost, Connector, CredentialAttachment, EgressDecision, EgressMethod, EgressPolicy,
-    EgressProxy, EgressRefusal, EgressRequest, EgressService, Gateway, HttpFuture, HttpResponse,
-    HttpTransport, MAX_EGRESS_EVENTS, PinnedDestination, ProfileCredentials, Resolver,
+    AllowedHost, Connector, CredentialAttachment, EgressBody, EgressDecision, EgressMethod,
+    EgressPolicy, EgressProxy, EgressRefusal, EgressRequest, EgressService, Gateway, HttpFuture,
+    HttpResponse, HttpTransport, MAX_EGRESS_EVENTS, NoCredentials, PinnedDestination,
+    PinnedHttpsTransport, ProfileCredentials, Resolver, egress_timeout_contract,
+    receive_upstream_response,
 };
+use providers::model_lanes::{ModelKeychain, ModelSecret};
 use reqwest::{
     Url,
     header::{AUTHORIZATION, HeaderName, HeaderValue},
 };
 use shared_errors::{MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
+};
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
@@ -24,6 +33,429 @@ const PUBLIC_V6: &str = "2606:4700:4700::1111";
 const OTHER_PUBLIC_V4: &str = "9.9.9.9";
 const FIRST_ACCOUNT: &str = "101";
 const SECOND_ACCOUNT: &str = "202";
+const MODEL_ACCOUNT_ID: &str = "11111111-1111-1111-1111-111111111111";
+const DISABLED_ACCOUNT_ID: &str = "22222222-2222-2222-2222-222222222222";
+const MODEL_HOST: &str = "api.anthropic.com";
+const DISABLED_MODEL_HOST: &str = "api.openai.com";
+const CHATGPT_MODEL_HOST: &str = "chatgpt.com";
+const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
+const CHATGPT_SUBSCRIPTION_ID: &str = "acct-subscription";
+const PACKAGE_HOST: &str = "registry.npmjs.org";
+const LARGE_POST_BYTES: usize = 32 * 1024;
+const TEST_MODEL_HANDLE: &str = "keychain:egress-test";
+const TEST_MODEL_SECRET: &[u8] = b"controlled-test-secret";
+
+#[test]
+fn guest_first_reply_budget_exceeds_host_header_and_body_budget() {
+    let contract = egress_timeout_contract().expect("timeout contract");
+    let guest: serde_json::Value =
+        serde_json::from_str(include_str!("../../../nix/egress-timeouts.json"))
+            .expect("guest timeout contract");
+    assert_eq!(guest["first_reply_seconds"], contract.first_reply_seconds);
+    assert_eq!(guest["inter_chunk_seconds"], contract.inter_chunk_seconds);
+    assert_eq!(guest["total_seconds"], contract.total_seconds);
+    assert_eq!(guest["allowed_chunk_count"], contract.allowed_chunk_count);
+    assert_eq!(
+        contract.total_seconds,
+        contract.inter_chunk_seconds * (contract.allowed_chunk_count - 1)
+    );
+    assert!(
+        contract.first_reply_seconds > contract.inter_chunk_seconds * contract.allowed_chunk_count
+    );
+}
+
+struct TestModelKeychain;
+
+impl ModelKeychain for TestModelKeychain {
+    fn read(&self, handle: &str) -> Result<ModelSecret> {
+        assert_eq!(handle, TEST_MODEL_HANDLE);
+        ModelSecret::new(TEST_MODEL_SECRET.to_vec())
+    }
+}
+
+#[test]
+fn configured_model_key_is_attached_only_to_its_account_and_origin() {
+    let mut account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::ClaudeCode, true);
+    account.credential =
+        AccountCredentialReference::ApiKey { handle: TEST_MODEL_HANDLE.to_owned() };
+    let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
+    assert_eq!(registry.accounts().len(), 1);
+    let (_, credentials) = ProfileCredentials::from_configuration_with_keychain(
+        &[],
+        &registry,
+        Some(&AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account")),
+        Arc::new(TestModelKeychain),
+    )
+    .expect("policy");
+    let url = Url::parse(&format!("https://{MODEL_HOST}/v1/messages")).expect("model URL");
+    let (name, value) = credentials
+        .authorization(MODEL_HOST, MODEL_ACCOUNT_ID, &url)
+        .expect("authorization")
+        .expect("header");
+    assert_eq!(name, HeaderName::from_static("x-api-key"));
+    assert_eq!(value.as_bytes(), TEST_MODEL_SECRET);
+    assert_denied(credentials.authorization(MODEL_HOST, DISABLED_ACCOUNT_ID, &url));
+    assert_denied(credentials.authorization(DISABLED_MODEL_HOST, MODEL_ACCOUNT_ID, &url));
+}
+const PRIVATE_REBIND_ADDRESS: &str = "10.1.2.3";
+
+struct ControlledResolver {
+    first: IpAddr,
+    second: Option<IpAddr>,
+    calls: Cell<usize>,
+}
+
+impl Resolver for ControlledResolver {
+    fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>> {
+        let calls = self.calls.get();
+        self.calls.set(calls + 1);
+        Ok(vec![if calls == 0 { self.first } else { self.second.unwrap_or(self.first) }])
+    }
+}
+
+#[tokio::test]
+#[ignore]
+async fn production_gateway_public_tls_denial_rebinding_and_redirect() {
+    let host = std::env::var("NGG_EGRESS_TEST_HOST").expect("controlled TLS host");
+    let address: IpAddr = std::env::var("NGG_EGRESS_TEST_PUBLIC_IP")
+        .expect("controlled public address")
+        .parse()
+        .expect("public address");
+    let redirect_url = std::env::var("NGG_EGRESS_TEST_REDIRECT_URL").expect("redirect fixture");
+    assert_eq!(Url::parse(&redirect_url).expect("redirect url").host_str(), Some(host.as_str()));
+    let policy =
+        EgressPolicy::new(vec![AllowedHost::new(&host, vec![EgressMethod::Get]).expect("host")]);
+    let transport = PinnedHttpsTransport;
+    let resolver = ControlledResolver { first: address, second: None, calls: Cell::new(0) };
+    let denied = EgressService::new(policy.clone())
+        .execute(session('a'), request(OTHER_HOST), &[], &resolver, &transport, &NoCredentials)
+        .await
+        .expect("denial exchange");
+    assert_denied(denied.response);
+    assert_eq!(denied.decisions.len(), 1);
+    assert_eq!(
+        denied.decisions[0].decision,
+        EgressDecision::Refused(EgressRefusal::HostNotAllowed)
+    );
+    assert_eq!(resolver.calls.get(), 0);
+    let rebinding = ControlledResolver {
+        first: address,
+        second: Some(PRIVATE_REBIND_ADDRESS.parse().expect("private address")),
+        calls: Cell::new(0),
+    };
+    let refused_rebind = EgressService::new(policy.clone())
+        .execute(session('b'), request(&host), &[], &rebinding, &transport, &NoCredentials)
+        .await
+        .expect("rebinding exchange");
+    assert_denied(refused_rebind.response);
+    assert_eq!(refused_rebind.decisions.len(), 1);
+    assert_eq!(
+        refused_rebind.decisions[0].decision,
+        EgressDecision::Refused(EgressRefusal::AddressForbidden)
+    );
+    assert_eq!(rebinding.calls.get(), 2);
+    let redirect = EgressService::new(policy)
+        .execute(
+            session('c'),
+            EgressRequest {
+                url: redirect_url,
+                method: EgressMethod::Get,
+                account_id: String::new(),
+                headers: Vec::new(),
+            },
+            &[],
+            &ControlledResolver { first: address, second: None, calls: Cell::new(0) },
+            &transport,
+            &NoCredentials,
+        )
+        .await
+        .expect("redirect exchange");
+    assert_denied(redirect.response);
+    assert_eq!(redirect.decisions.len(), 2);
+    assert_eq!(redirect.decisions[0].decision, EgressDecision::Allowed);
+    assert_eq!(
+        redirect.decisions[1].decision,
+        EgressDecision::Refused(EgressRefusal::RedirectNotAllowed)
+    );
+}
+
+fn model_account(id: &str, tool: AccountToolKind, enabled: bool) -> AccountProfile {
+    AccountProfile {
+        id: AccountId::try_from(id.to_owned()).expect("account id"),
+        tool,
+        label: id.to_owned(),
+        credential: AccountCredentialReference::SubscriptionProfile,
+        enabled,
+        concurrency_cap: 1,
+        created_at_unix_seconds: 1,
+        updated_at_unix_seconds: 1,
+    }
+}
+
+#[test]
+fn configured_model_and_package_policy_is_exact_and_account_bound() {
+    let accounts = vec![
+        model_account(MODEL_ACCOUNT_ID, AccountToolKind::ClaudeCode, true),
+        model_account(DISABLED_ACCOUNT_ID, AccountToolKind::Codex, false),
+    ];
+    assert_eq!(accounts.len(), 2);
+    let registry = AccountRegistry::new(accounts, Vec::new(), Vec::new()).expect("registry");
+    let (policy, credentials) = ProfileCredentials::from_configuration(
+        &[],
+        &registry,
+        Some(&AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account")),
+    )
+    .expect("policy");
+    assert!(policy.hosts().len() >= 2);
+    let model = policy.hosts().iter().find(|entry| entry.host() == MODEL_HOST).expect("model");
+    assert_eq!(model.methods(), &[EgressMethod::Get, EgressMethod::Post]);
+    assert!(policy.hosts().iter().all(|entry| entry.host() != DISABLED_MODEL_HOST));
+    let package =
+        policy.hosts().iter().find(|entry| entry.host() == PACKAGE_HOST).expect("package");
+    assert_eq!(package.methods(), &[EgressMethod::Get]);
+    let url = Url::parse(&format!("https://{MODEL_HOST}/v1/messages")).expect("url");
+    assert!(
+        credentials
+            .authorization(MODEL_HOST, MODEL_ACCOUNT_ID, &url)
+            .expect("selected subscription")
+            .is_none()
+    );
+    assert_denied(credentials.authorization(MODEL_HOST, DISABLED_ACCOUNT_ID, &url));
+    assert!(credentials.authorization(PACKAGE_HOST, "", &url).expect("package").is_none());
+    assert!(
+        credentials
+            .authorization(PACKAGE_HOST, MODEL_ACCOUNT_ID, &url)
+            .expect("package account")
+            .is_none()
+    );
+}
+
+#[test]
+fn unselected_model_accounts_have_no_egress_policy() {
+    let accounts = vec![
+        model_account(MODEL_ACCOUNT_ID, AccountToolKind::ClaudeCode, true),
+        model_account(DISABLED_ACCOUNT_ID, AccountToolKind::Codex, true),
+    ];
+    assert_eq!(accounts.len(), 2);
+    let registry = AccountRegistry::new(accounts, Vec::new(), Vec::new()).expect("registry");
+    let (policy, credentials) =
+        ProfileCredentials::from_configuration(&[], &registry, None).expect("policy");
+    assert!(!policy.hosts().is_empty());
+    assert!(
+        policy
+            .hosts()
+            .iter()
+            .all(|entry| entry.host() != MODEL_HOST && entry.host() != DISABLED_MODEL_HOST)
+    );
+    let url = Url::parse(&format!("https://{MODEL_HOST}/v1/messages")).expect("url");
+    assert_denied(credentials.authorization(MODEL_HOST, MODEL_ACCOUNT_ID, &url));
+}
+
+#[test]
+fn selected_model_account_excludes_other_enabled_accounts_and_credentials() {
+    let accounts = vec![
+        model_account(MODEL_ACCOUNT_ID, AccountToolKind::ClaudeCode, true),
+        model_account(DISABLED_ACCOUNT_ID, AccountToolKind::Codex, true),
+    ];
+    assert_eq!(accounts.len(), 2);
+    let registry = AccountRegistry::new(accounts, Vec::new(), Vec::new()).expect("registry");
+    let selected = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account");
+    let (policy, credentials) =
+        ProfileCredentials::from_configuration(&[], &registry, Some(&selected))
+            .expect("selected policy");
+    assert!(policy.hosts().len() >= 2);
+    assert!(policy.hosts().iter().any(|entry| entry.host() == MODEL_HOST));
+    assert!(policy.hosts().iter().all(|entry| entry.host() != DISABLED_MODEL_HOST));
+    let url = Url::parse(&format!("https://{MODEL_HOST}/v1/messages")).expect("model URL");
+    assert!(
+        credentials.authorization(MODEL_HOST, MODEL_ACCOUNT_ID, &url).expect("selected").is_none()
+    );
+    assert_denied(credentials.authorization(MODEL_HOST, DISABLED_ACCOUNT_ID, &url));
+    let other = AccountId::try_from(DISABLED_ACCOUNT_ID.to_owned()).expect("other account");
+    let (other_policy, _) =
+        ProfileCredentials::from_configuration(&[], &registry, Some(&other)).expect("other policy");
+    assert!(other_policy.hosts().len() >= 2);
+    assert!(other_policy.hosts().iter().any(|entry| entry.host() == CHATGPT_MODEL_HOST));
+    assert!(other_policy.hosts().iter().all(|entry| entry.host() != MODEL_HOST));
+}
+
+#[test]
+fn selected_codex_subscription_is_limited_to_chatgpt_model_path() {
+    let account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Codex, true);
+    let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
+    assert_eq!(registry.accounts().len(), 1);
+    let selected = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account");
+    let (policy, _) =
+        ProfileCredentials::from_configuration(&[], &registry, Some(&selected)).expect("policy");
+    assert!(policy.hosts().len() >= 2);
+    assert!(policy.hosts().iter().any(|host| host.host() == CHATGPT_MODEL_HOST));
+    assert!(policy.hosts().iter().all(|host| host.host() != DISABLED_MODEL_HOST));
+    let id = session('a');
+    let (mut proxy, nonce) = EgressProxy::new(id.clone(), policy).expect("proxy");
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    assert_denied(proxy.authorize(
+        &id,
+        &nonce,
+        &EgressRequest {
+            url: format!("https://{CHATGPT_MODEL_HOST}/api/auth/session"),
+            method: EgressMethod::Get,
+            account_id: MODEL_ACCOUNT_ID.to_owned(),
+            headers: Vec::new(),
+        },
+        &resolver,
+    ));
+    assert_eq!(resolver.answers.borrow().len(), 1);
+}
+
+#[tokio::test]
+async fn configured_post_accepts_real_cli_body_above_old_bound() {
+    let registry = AccountRegistry::new(
+        vec![model_account(MODEL_ACCOUNT_ID, AccountToolKind::ClaudeCode, true)],
+        Vec::new(),
+        Vec::new(),
+    )
+    .expect("registry");
+    let (policy, _) = ProfileCredentials::from_configuration(
+        &[],
+        &registry,
+        Some(&AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account")),
+    )
+    .expect("policy");
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let transport = FakeHttpTransport::new(vec![reply(200, None)]);
+    let body = vec![b'x'; LARGE_POST_BYTES];
+    assert!(body.len() > 16 * 1024);
+    let exchange = EgressService::new(policy)
+        .execute(
+            session('a'),
+            EgressRequest {
+                url: format!("https://{MODEL_HOST}/v1/messages"),
+                method: EgressMethod::Post,
+                account_id: MODEL_ACCOUNT_ID.to_owned(),
+                headers: Vec::new(),
+            },
+            &body,
+            &resolver,
+            &transport,
+            &NoCredentials,
+        )
+        .await
+        .expect("exchange");
+    assert_eq!(exchange.response.expect("response").status, 200);
+    assert_eq!(transport.calls.lock().expect("calls").len(), 1);
+}
+
+#[tokio::test]
+async fn guest_auth_headers_cannot_leave_selected_model_host() {
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let transport = FakeHttpTransport::new(vec![reply(200, None)]);
+    let policy = EgressPolicy::new(vec![
+        AllowedHost::new(MODEL_HOST, vec![EgressMethod::Post]).expect("model host"),
+        AllowedHost::new(PACKAGE_HOST, vec![EgressMethod::Get]).expect("package host"),
+    ]);
+    assert_eq!(policy.hosts().len(), 2);
+    let service = EgressService::new(policy);
+    let package = service
+        .execute(
+            session('a'),
+            EgressRequest {
+                url: format!("https://{PACKAGE_HOST}/package"),
+                method: EgressMethod::Get,
+                account_id: MODEL_ACCOUNT_ID.to_owned(),
+                headers: vec![("authorization".to_owned(), "Bearer guest-secret".to_owned())],
+            },
+            &[],
+            &resolver,
+            &transport,
+            &NoCredentials,
+        )
+        .await
+        .expect("package decision");
+    assert_denied(package.response);
+    assert!(!package.decisions.is_empty());
+    assert_eq!(
+        package.decisions[0].decision,
+        EgressDecision::Refused(EgressRefusal::InvalidRequest)
+    );
+    let invalid_header = service
+        .execute(
+            session('b'),
+            EgressRequest {
+                url: format!("https://{MODEL_HOST}/v1/messages"),
+                method: EgressMethod::Post,
+                account_id: MODEL_ACCOUNT_ID.to_owned(),
+                headers: vec![("host".to_owned(), PACKAGE_HOST.to_owned())],
+            },
+            b"{}",
+            &resolver,
+            &transport,
+            &NoCredentials,
+        )
+        .await
+        .expect("header decision");
+    assert_denied(invalid_header.response);
+    assert!(!invalid_header.decisions.is_empty());
+    assert_eq!(
+        invalid_header.decisions[0].decision,
+        EgressDecision::Refused(EgressRefusal::InvalidRequest)
+    );
+    assert_eq!(transport.calls.lock().expect("calls").len(), 0);
+}
+
+#[tokio::test]
+async fn codex_account_header_reaches_only_chatgpt_transport() {
+    let policy = EgressPolicy::new(vec![
+        AllowedHost::new(CHATGPT_MODEL_HOST, vec![EgressMethod::Post]).expect("chatgpt host"),
+        AllowedHost::new(MODEL_HOST, vec![EgressMethod::Post]).expect("anthropic host"),
+    ]);
+    assert_eq!(policy.hosts().len(), 2);
+    let service = EgressService::new(policy);
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let transport = FakeHttpTransport::new(vec![reply(200, None)]);
+    let headers = vec![(CHATGPT_ACCOUNT_HEADER.to_owned(), CHATGPT_SUBSCRIPTION_ID.to_owned())];
+    let allowed = service
+        .execute(
+            session('a'),
+            EgressRequest {
+                url: format!("https://{CHATGPT_MODEL_HOST}/backend-api/codex/responses"),
+                method: EgressMethod::Post,
+                account_id: MODEL_ACCOUNT_ID.to_owned(),
+                headers: headers.clone(),
+            },
+            b"{}",
+            &resolver,
+            &transport,
+            &NoCredentials,
+        )
+        .await
+        .expect("chatgpt decision");
+    assert_eq!(allowed.response.expect("response").status, 200);
+    let denied = service
+        .execute(
+            session('b'),
+            EgressRequest {
+                url: format!("https://{MODEL_HOST}/v1/messages"),
+                method: EgressMethod::Post,
+                account_id: MODEL_ACCOUNT_ID.to_owned(),
+                headers: headers.clone(),
+            },
+            b"{}",
+            &resolver,
+            &transport,
+            &NoCredentials,
+        )
+        .await
+        .expect("anthropic decision");
+    assert_denied(denied.response);
+    assert_eq!(denied.decisions.len(), 1);
+    assert_eq!(
+        denied.decisions[0].decision,
+        EgressDecision::Refused(EgressRefusal::InvalidRequest)
+    );
+    let calls = transport.calls.lock().expect("calls");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].headers, headers);
+}
 
 struct FakeResolver {
     answers: RefCell<Vec<IpAddr>>,
@@ -98,6 +530,7 @@ fn request(host: &str) -> EgressRequest {
         url: format!("https://{host}/path"),
         method: EgressMethod::Get,
         account_id: FIRST_ACCOUNT.to_owned(),
+        headers: Vec::new(),
     }
 }
 
@@ -143,9 +576,16 @@ fn assert_denied<T>(result: Result<T>) {
     ));
 }
 
+struct RecordedHttpCall {
+    address: SocketAddr,
+    tls_host: String,
+    authorization: Option<HeaderValue>,
+    headers: Vec<(String, String)>,
+}
+
 struct FakeHttpTransport {
     replies: Mutex<VecDeque<HttpResponse>>,
-    calls: Mutex<Vec<(SocketAddr, String, Option<HeaderValue>)>>,
+    calls: Mutex<Vec<RecordedHttpCall>>,
 }
 
 impl FakeHttpTransport {
@@ -158,18 +598,19 @@ impl HttpTransport for FakeHttpTransport {
     fn exchange<'a>(
         &'a self,
         destination: &'a PinnedDestination,
-        _request: &'a EgressRequest,
+        request: &'a EgressRequest,
         _body: &'a [u8],
         authorization: Option<(HeaderName, HeaderValue)>,
     ) -> HttpFuture<'a> {
         if let Some((name, _)) = &authorization {
             assert_eq!(name, &AUTHORIZATION);
         }
-        self.calls.lock().expect("calls").push((
-            destination.address(),
-            destination.tls_host().to_owned(),
-            authorization.map(|(_, value)| value),
-        ));
+        self.calls.lock().expect("calls").push(RecordedHttpCall {
+            address: destination.address(),
+            tls_host: destination.tls_host().to_owned(),
+            authorization: authorization.map(|(_, value)| value),
+            headers: request.headers.clone(),
+        });
         let reply = self.replies.lock().expect("replies").pop_front().expect("reply");
         Box::pin(async move { Ok(reply) })
     }
@@ -192,7 +633,75 @@ impl CredentialAttachment for FakeCredentials {
 }
 
 fn reply(status: u16, location: Option<&str>) -> HttpResponse {
-    HttpResponse { status, location: location.map(str::to_owned), body: b"ok".to_vec() }
+    HttpResponse {
+        status,
+        location: location.map(str::to_owned),
+        body: EgressBody::Complete(b"ok".to_vec()),
+    }
+}
+
+#[tokio::test]
+async fn upstream_sse_chunk_arrives_before_upstream_finishes() {
+    const FIRST_EVENT: &[u8] = b"data: one\n\n";
+    const SECOND_EVENT: &[u8] = b"data: two\n\n";
+    const TEST_TIMEOUT: Duration = Duration::from_secs(2);
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let address = listener.local_addr().expect("address");
+    let (finish, released) = sync_mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().expect("connection");
+        socket.set_read_timeout(Some(TEST_TIMEOUT)).expect("read timeout");
+        let mut request = [0_u8; 1024];
+        assert!(socket.read(&mut request).expect("request") > 0);
+        socket
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: Text/Event-Stream; charset=utf-8\r\nTransfer-Encoding: chunked\r\n\r\nB\r\ndata: one\n\n\r\n",
+            )
+            .expect("first event");
+        released.recv_timeout(TEST_TIMEOUT).expect("release");
+        socket.write_all(b"B\r\ndata: two\n\n\r\n0\r\n\r\n").expect("second event");
+    });
+    let client = reqwest::Client::builder().no_proxy().build().expect("client");
+    let response = client.get(format!("http://{address}/events")).send().await.expect("response");
+    let response = tokio::time::timeout(TEST_TIMEOUT, receive_upstream_response(response))
+        .await
+        .expect("receive deadline")
+        .expect("upstream response");
+    let EgressBody::Streaming(mut stream) = response.body else {
+        panic!("SSE body must stream");
+    };
+    let mut first = Vec::new();
+    while first.len() < FIRST_EVENT.len() {
+        let chunk = tokio::time::timeout(TEST_TIMEOUT, stream.recv())
+            .await
+            .expect("first event deadline")
+            .expect("first event result")
+            .expect("first event chunk")
+            .expect("first event body");
+        first.extend_from_slice(&chunk);
+    }
+    assert_eq!(first.as_slice(), FIRST_EVENT);
+    finish.send(()).expect("release upstream");
+    let mut second = Vec::new();
+    while second.len() < SECOND_EVENT.len() {
+        let chunk = tokio::time::timeout(TEST_TIMEOUT, stream.recv())
+            .await
+            .expect("second event deadline")
+            .expect("second event result")
+            .expect("second event chunk")
+            .expect("second event body");
+        second.extend_from_slice(&chunk);
+    }
+    assert_eq!(second.as_slice(), SECOND_EVENT);
+    assert!(
+        tokio::time::timeout(TEST_TIMEOUT, stream.recv())
+            .await
+            .expect("completion deadline")
+            .expect("stream completion")
+            .expect("completion")
+            .is_none()
+    );
+    server.join().expect("server");
 }
 
 #[tokio::test]
@@ -210,9 +719,9 @@ async fn live_egress_uses_pinned_address_and_tls_authority() {
     assert_eq!(exchange.decisions[0].decision, EgressDecision::Allowed);
     let calls = transport.calls.lock().expect("calls");
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].0.ip(), PUBLIC_V4.parse::<IpAddr>().expect("address"));
-    assert_eq!(calls[0].1, ALLOWED_HOST);
-    assert_eq!(calls[0].2, Some(HeaderValue::from_static("Bearer host-only-secret")));
+    assert_eq!(calls[0].address.ip(), PUBLIC_V4.parse::<IpAddr>().expect("address"));
+    assert_eq!(calls[0].tls_host, ALLOWED_HOST);
+    assert_eq!(calls[0].authorization, Some(HeaderValue::from_static("Bearer host-only-secret")));
     assert_eq!(
         credentials.hosts.lock().expect("hosts").as_slice(),
         &[format!("{ALLOWED_HOST}|{FIRST_ACCOUNT}")]
@@ -364,6 +873,7 @@ fn arbitrary_host_and_method_are_refused_without_dns() {
             url: request(ALLOWED_HOST).url,
             method: EgressMethod::Post,
             account_id: FIRST_ACCOUNT.to_owned(),
+            headers: Vec::new(),
         },
         &resolver,
     ));
@@ -524,6 +1034,7 @@ fn invalid_authorities_are_refused_and_events_exclude_request_data() {
                 url: url.to_owned(),
                 method: EgressMethod::Get,
                 account_id: FIRST_ACCOUNT.to_owned(),
+                headers: Vec::new(),
             },
             &resolver,
         ));

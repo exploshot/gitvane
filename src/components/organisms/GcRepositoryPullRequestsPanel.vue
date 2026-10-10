@@ -10,6 +10,7 @@ import {
 } from '@/composables/providerRepositoryMappingCache'
 import type { ProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import { resolveRepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
@@ -36,6 +37,11 @@ const state = computed<PanelState>(() => {
   return { kind: 'loading' }
 })
 const revalidating = ref(false)
+function mappingFailure(reason: unknown): PanelState {
+  return classifyProviderRepositoryError(reason) === 'unavailable'
+    ? { kind: 'notLinked', reason: 'unavailable' }
+    : { kind: 'error', message: errorMessage(reason, COPY.errorHeading) }
+}
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => COPY.loading,
   failure: () => state.value.kind === 'error' || state.value.kind === 'unavailable' ? state.value.message : null })
@@ -97,7 +103,7 @@ async function load(repoPath: string | null): Promise<void> {
   try {
     link = await resolveRepositoryProviderLink(repoPath)
   } catch (reason: unknown) {
-    if (owner === generation) showState(repoPath, { kind: 'error', message: errorMessage(reason, COPY.errorHeading) })
+    if (owner === generation) showState(repoPath, mappingFailure(reason))
     return
   }
   if (owner !== generation || repositoryIdentity(repoPath) !== identity) return

@@ -7,7 +7,7 @@ import {
   REMOTE_CONNECT_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
   REMOTE_HOST_SPECS_SCHEMA_VERSION, SSH_CONFIG_PORT,
 } from '@/constants/remoteConnect'
-import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
+import { isRemoteRepository, remoteInvalidationAllowed } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/api/ipcCommands'
@@ -282,7 +282,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       }
       if (event.event.type === 'disconnected') {
         record.health = { status: 'disconnected', reason: event.event.reason, cause: event.event.cause }
-      } else if (record.health.status !== 'reconnecting') {
+      } else if (remoteInvalidationAllowed(record.health.status)) {
         record.health = { status: 'invalidated', kind: event.event.kind }
       }
     },

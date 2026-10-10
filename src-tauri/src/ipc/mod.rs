@@ -11,6 +11,7 @@ use dispatch::{
     GitOperationKind, run_git_operation, run_repository_mutation, run_repository_operation,
     run_repository_read, run_repository_read_in_lane, run_repository_transport,
 };
+use shared_types::repository_insights::OwnershipGaps;
 use shared_types::{
     AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest,
     BranchRef, BranchRenameRequest, BranchUpstreamRequest, CheckoutOutcome, CheckoutRequest,
@@ -35,7 +36,7 @@ use tauri_plugin_dialog::DialogExt;
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 
-use crate::error::IpcError;
+use crate::error::{IpcError, IpcErrorCode};
 use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::routing::{self as remote_routing, RemoteRoute};
 use crate::remote_connections::service::RemoteConnectionService;
@@ -67,6 +68,7 @@ pub fn record_repository_scope(
 }
 
 const BLOCKING_IPC_TASK_FAILED: &str = "blocking IPC task failed";
+const OWNERSHIP_GAPS_UNAVAILABLE_PREFIX: &str = "ownership insights unavailable: ";
 
 pub async fn blocking_ipc<T: Send + 'static>(
     work: impl FnOnce() -> shared_errors::Result<T> + Send + 'static,
@@ -2411,6 +2413,91 @@ pub async fn get_file_hotspots(
         )
     })
     .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_ownership_gaps(
+    repo_path: String,
+    since: i64,
+    history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<OwnershipGaps, IpcError> {
+    let is_remote = remote_routing::is_remote(&repo_path).map_err(IpcError::from)?;
+    let remotes = match ownership_gaps_remotes_preflight(
+        route(&window, &remote, &windows),
+        repo_path.clone(),
+    )
+    .await
+    {
+        Ok(remotes) => remotes,
+        Err(error) => return ownership_gaps_read_error(error),
+    };
+    let provider_kind = gitvane_core::repository_provider_links::resolve_ownership_provider_kind(
+        sql_store.inner(),
+        &remotes,
+    )
+    .await
+    .map_err(IpcError::from)?;
+    if is_remote {
+        let target = route(&window, &remote, &windows);
+        return match remote_routing::read(
+            target,
+            &repo_path,
+            ReadOperation::CurrentOwnershipGaps { since, provider_kind },
+        )
+        .await
+        {
+            Ok(result) => result.into_ownership_gaps().map_err(IpcError::from),
+            Err(error) => ownership_gaps_read_error(error),
+        };
+    }
+    let query_path = repo_path.clone();
+    let service = Arc::clone(history.inner());
+    match dispatch::run_history_query(query_path, GitOperationKind::HeavyRead, move |admission| {
+        service.runtime_service().current_ownership_gaps(
+            &repo_path,
+            &admission.runtime_admission()?,
+            since,
+            provider_kind,
+            &|| admission.checkpoint(),
+        )
+    })
+    .await
+    {
+        Ok(gaps) => Ok(gaps),
+        Err(error) => ownership_gaps_read_error(error),
+    }
+}
+
+pub async fn ownership_gaps_remotes_preflight(
+    route: Option<RemoteRoute<'_>>,
+    repo_path: String,
+) -> Result<Vec<RemoteEntry>, IpcError> {
+    let result = run_repository_read(
+        route,
+        repo_path,
+        ReadOperation::ResolveRepositoryProviderLink {},
+        ReadServices::default(),
+        None,
+    )
+    .await?;
+    result.into_resolve_repository_provider_link().map_err(IpcError::from)
+}
+
+pub fn ownership_gaps_read_error(error: IpcError) -> Result<OwnershipGaps, IpcError> {
+    let reason = format!("{OWNERSHIP_GAPS_UNAVAILABLE_PREFIX}{}", error.message);
+    match error.code {
+        IpcErrorCode::RepositoryNotFound
+        | IpcErrorCode::RepositoryPathUnavailable
+        | IpcErrorCode::RepositoryNotInSession => {
+            Ok(OwnershipGaps::RepositoryUnavailable { reason })
+        }
+        _ => Err(error),
+    }
 }
 
 #[tauri::command]

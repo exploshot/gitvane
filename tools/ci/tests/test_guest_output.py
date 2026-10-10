@@ -7,6 +7,33 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class GuestOutputTests(unittest.TestCase):
+    def test_session_readiness_is_consumed_before_output_budget_and_benchmark_samples_real_output(self):
+        host = (ROOT / 'crates/agents/src/microvm/session.rs').read_text()
+        guest = (ROOT / 'nix/guest-task-service.c').read_text()
+        harness = (ROOT / 'tools/benchmarks/microvm/harness.rs').read_text()
+        handshake = host.split('impl GuestTransport for NativeGuestTransport', 1)[1]
+        ready = host.split('pub fn read_output_ready_bounded(', 1)[1].split('\n}\n', 1)[0]
+        self.assertLess(
+            handshake.index('read_output_ready_bounded(output.as_mut(), &description.session_id, nonce)?;'),
+            handshake.index('let output_tx = self.output_tx.clone();'),
+        )
+        self.assertIn('frame.payload() != OUTPUT_READY_MESSAGE', ready)
+        self.assertIn('send_output_ready(channel, bytes, read_deadline_ms)', guest)
+        self.assertIn('session.run_guest_task(&guest_task(', harness)
+        self.assertIn('first.stdout.as_slice() != GUEST_FIRST_OUTPUT_BYTES', harness)
+        self.assertIn('events.try_recv()', harness)
+        self.assertNotIn('events.recv()', harness)
+
+    def test_guest_cancel_frame_terminates_task_and_sends_timeout_ack(self):
+        service = (ROOT / 'nix/guest-task-service.c').read_text()
+        self.assertIn('#define CANCEL_FRAME "\\0\\0\\0\\004CAN1"', service)
+        self.assertIn('memcmp(cancel, CANCEL_FRAME, sizeof(cancel))', service)
+        self.assertIn('if (cancelled) {', service)
+        self.assertIn('terminal_deadline_ms += TERMINAL_EXPIRY_SIGNAL_MS;', service)
+        self.assertIn('timed_out = 1;', service)
+        self.assertIn('if (kill(-child, SIGKILL) != 0', service)
+        self.assertIn('return send_timeout_frame(channel, terminal_deadline_ms);', service)
+
     def test_guest_output_writer_is_nonblocking_framed_and_deadline_bounded(self):
         service = (ROOT / 'nix/guest-task-service.c').read_text()
         checks = (ROOT / 'crates/workspace-runtime/src/local_checks.rs').read_text()

@@ -66,6 +66,8 @@ const STDIN_PATH: &str = "-";
 const GLOBAL_OVERRIDE: &str = "tool arguments must not override the server's global options";
 const PROVIDER_TOKEN_ENV_REFUSED: &str = "MCP provider tools use only the saved credential";
 const PROVIDER_TOKEN_ENV: &str = "token_env";
+const PROVIDER_REMOTE_ID_REFUSED: &str = "MCP provider tools use the admitted repository";
+const PROVIDER_REMOTE_ID: &str = "remote_id";
 const RESOURCE_DIR_OVERRIDE: &str = "MCP tools cannot override the host resource directory";
 const RESOURCE_DIR_ARG: &str = "resource_dir";
 const RESOURCE_DIR_TOOLS: [&str; 3] =
@@ -544,7 +546,8 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
     let mut required = Vec::new();
     for arg in command.get_arguments() {
         let name = arg.get_id().as_str();
-        if (GRANTED_PROVIDER_TOOLS.contains(&tool) && name == PROVIDER_TOKEN_ENV)
+        if (GRANTED_PROVIDER_TOOLS.contains(&tool)
+            && (name == PROVIDER_TOKEN_ENV || name == PROVIDER_REMOTE_ID))
             || (RESOURCE_DIR_TOOLS.contains(&tool) && name == RESOURCE_DIR_ARG)
         {
             continue;
@@ -1470,6 +1473,9 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
         if GRANTED_PROVIDER_TOOLS.contains(&tool.name.as_str()) && name == PROVIDER_TOKEN_ENV {
             return Err(argument_error(PROVIDER_TOKEN_ENV_REFUSED));
         }
+        if GRANTED_PROVIDER_TOOLS.contains(&tool.name.as_str()) && name == PROVIDER_REMOTE_ID {
+            return Err(argument_error(PROVIDER_REMOTE_ID_REFUSED));
+        }
         if RESOURCE_DIR_TOOLS.contains(&tool.name.as_str()) && name == RESOURCE_DIR_ARG {
             return Err(argument_error(RESOURCE_DIR_OVERRIDE));
         }
@@ -1720,21 +1726,31 @@ async fn run_contained(
     if let Command::Account {
         command:
             AccountCommand::Provider {
-                command: ProviderAccountCommand::Map { connection_id, full_path, .. },
+                command: ProviderAccountCommand::Map { connection_id, full_path, remote_id, .. },
             },
     } = &command
     {
+        if remote_id.is_some() {
+            return Err(
+                Error::ProviderRepositoryNotAdmitted { repository: full_path.clone() }.into()
+            );
+        }
         admit_provider_issue(global, connection_id, full_path).await?;
     }
     if let Command::Issue {
         command:
             IssueCommand::Provider {
                 command:
-                    ProviderIssueCommand::List { connection_id, repository, .. }
-                    | ProviderIssueCommand::Show { connection_id, repository, .. },
+                    ProviderIssueCommand::List { connection_id, repository, remote_id, .. }
+                    | ProviderIssueCommand::Show { connection_id, repository, remote_id, .. },
             },
     } = &command
     {
+        if remote_id.is_some() {
+            return Err(
+                Error::ProviderRepositoryNotAdmitted { repository: repository.clone() }.into()
+            );
+        }
         admit_provider_issue(global, connection_id, repository).await?;
     }
     commands::run_with_placement(

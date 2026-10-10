@@ -1,11 +1,15 @@
 abi <abi/4.0>,
 
-profile gitvane /usr/bin/ngg {
+profile gitvane /usr/bin/{ngg,gv} {
   userns,
   /** rwlkm,
   network,
   dbus,
   signal,
+  ptrace (read) peer=gitvane-cloud-hypervisor,
+  ptrace (read) peer=gitvane-virtiofsd,
+  change_profile -> gitvane-cloud-hypervisor,
+  change_profile -> gitvane-virtiofsd,
   /** Pix,
 }
 
@@ -14,6 +18,8 @@ profile gitvane-cloud-hypervisor /usr/bin/cloud-hypervisor {
   /** rwlkm,
   network,
   signal,
+  ptrace (readby) peer=gitvane,
+  ptrace (readby) peer=unconfined,
   /** Pix,
 }
 
@@ -22,6 +28,8 @@ profile gitvane-virtiofsd /usr/bin/virtiofsd {
   /** rwlkm,
   network,
   signal,
+  ptrace (readby) peer=gitvane,
+  ptrace (readby) peer=unconfined,
   capability sys_admin,
   /** Pix,
 }

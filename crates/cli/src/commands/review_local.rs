@@ -201,7 +201,7 @@ fn sql() -> Result<Arc<store::SqlStore>, Error> {
 fn resource_directory(explicit: Option<PathBuf>) -> Result<Option<PathBuf>, Error> {
     match explicit {
         Some(directory) => Ok(Some(directory)),
-        None => gitvane_core::agent_run_setup::discover_packaged_resource_directory(None),
+        None => gitvane_core::agent_run_setup::discover_packaged_resource_directory(),
     }
 }
 

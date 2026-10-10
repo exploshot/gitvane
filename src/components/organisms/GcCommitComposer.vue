@@ -12,8 +12,7 @@ import { COUPLING_RENAMED_FILE_KIND, COUPLING_STAGED_IGNORED } from '@/constants
 import { couplingFilePaths } from '@/utils/repositoryCoupling'
 import { COMMIT_DRAFT_SUSPENSION_NONE, COMMIT_DRAFT_SUSPENSION_STEP } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
-import { useWorkspaceStore } from '@/stores/workspace'
-import type { CommitDraftInput, TabId } from '@/stores/workspace'
+import { useWorkspaceStore, type CommitDraftInput, type TabId } from '@/stores/workspace'
 
 interface CommitDraftOwner { key: TabId, path: string }
 

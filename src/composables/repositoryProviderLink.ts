@@ -1,6 +1,7 @@
 import { ref, watch } from 'vue'
 
 import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
+import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import type { NotLinkedReason } from '@/constants/repositoryPullRequestsPanel'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
@@ -37,13 +38,20 @@ async function resolveProviderLink(repoPath: string, allowUnverified: boolean): 
       && typeof reason.code === 'string' && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(reason.code)) {
       return { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
     }
+    if (classifyProviderRepositoryError(reason) === 'unavailable') return { kind: 'notLinked', reason: 'unavailable' }
     throw reason
   }
-  if (outcome.status === 'error') return REPOSITORY_UNAVAILABLE_ERROR_CODES.has(outcome.error.code)
-    ? { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
-    : { kind: 'error', message: outcome.error.message }
+  if (outcome.status === 'error') {
+    if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(outcome.error.code)) {
+      return { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
+    }
+    return classifyProviderRepositoryError(outcome.error) === 'unavailable'
+      ? { kind: 'notLinked', reason: 'unavailable' }
+      : { kind: 'error', message: outcome.error.message }
+  }
   const resolution = outcome.data.resolution
   switch (resolution.kind) {
+    case 'superseded': return { kind: 'notLinked', reason: 'unavailable' }
     case 'unavailable': return { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
     case 'noRemote': return { kind: 'notLinked', reason: 'noRemote' }
     case 'unrecognizedRemotes': return { kind: 'notLinked', reason: 'unrecognizedRemotes' }

@@ -866,7 +866,10 @@ impl Local {
             let completed = self.wait_history(&started.snapshot).await?;
             return Ok(ReadResult::CommitIndexStatus(completed));
         }
-        if matches!(&operation, ReadOperation::CurrentFileHotspots { .. }) {
+        if matches!(
+            &operation,
+            ReadOperation::CurrentFileHotspots { .. } | ReadOperation::CurrentOwnershipGaps { .. }
+        ) {
             loop {
                 let result = self.read(operation.clone()).await?;
                 if matches!(
@@ -874,6 +877,9 @@ impl Local {
                     ReadResult::FileHotspots(
                         workspace_runtime::file_hotspots::FileHotspots::IndexBuilding
                             | workspace_runtime::file_hotspots::FileHotspots::SnapshotReplaced
+                    ) | ReadResult::OwnershipGaps(
+                        shared_types::repository_insights::OwnershipGaps::IndexBuilding
+                            | shared_types::repository_insights::OwnershipGaps::SnapshotReplaced
                     )
                 ) {
                     tokio::time::sleep(HISTORY_PROGRESS_POLL).await;

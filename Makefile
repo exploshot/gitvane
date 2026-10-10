@@ -531,6 +531,23 @@ microvm-measurement-testbin: gate-lock-acquire
 	chmod +x "$$temporary"; \
 	mv "$$temporary" "$$target"
 
+.PHONY: microvm-measurement-macos-testbin
+microvm-measurement-macos-testbin: gate-lock-acquire
+	@set -eu; \
+	mkdir -p dist/microvm; \
+	target="dist/microvm/agents_integration-macos-arm64"; \
+	temporary=$$(mktemp dist/microvm/.export-macos.XXXXXX); \
+	cleanup() { status=$$?; trap - EXIT INT TERM HUP; rm -f "$$temporary"; \
+		if [ "$$status" -ne 0 ]; then rm -f "$$target"; fi; \
+		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
+	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
+	sdk="$${MACOS_SDK:-}"; if [ -z "$$sdk" ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path); fi; \
+	test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'microvm-measurement-macos-testbin: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
+	$(DAGGER_RUN) microvm-measurement-macos-test-bin --source=. --macos-sdk="$$sdk" export --path="$$temporary"; \
+	test -s "$$temporary"; \
+	chmod +x "$$temporary"; \
+	mv "$$temporary" "$$target"
+
 .PHONY: build-e2e-fixtures
 build-e2e-fixtures: gate-lock-acquire
 	@set -eu; \

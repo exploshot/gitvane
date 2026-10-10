@@ -1,6 +1,5 @@
-import { commands } from '@/types/generated/bindings'
+import { commands, type GraphDateMap, type GraphDateSelection, type GraphHeatMetric, type GraphHeatRange } from '@/types/generated/bindings'
 import { unwrapIpc } from '@/api/ipcResult'
-import type { GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatRange } from '@/types/generated/bindings'
 import { GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 
 export type { GraphHeatMetric, GraphHeatRange, GraphDateMap, GraphDateSelection } from '@/types/generated/bindings'

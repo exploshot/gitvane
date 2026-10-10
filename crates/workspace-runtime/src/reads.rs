@@ -46,6 +46,10 @@ const RESULT_MISMATCH: &str = "repository read response does not match its opera
     deny_unknown_fields
 )]
 pub enum ReadOperation {
+    CurrentOwnershipGaps {
+        since: i64,
+        provider_kind: Option<shared_types::provider::ProviderKind>,
+    },
     CurrentFileHotspots {
         since: i64,
     },
@@ -250,6 +254,7 @@ pub enum ReadOperation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ReadResult {
+    OwnershipGaps(shared_types::repository_insights::OwnershipGaps),
     FileHotspots(crate::file_hotspots::FileHotspots),
     Coupling(crate::repository_insights::CouplingSample),
     CommitIndexStatus(HistoryIndexStatus),
@@ -326,6 +331,7 @@ impl shared_types::remote_protocol::RpcOperation for ReadOperation {
 impl ReadOperation {
     pub fn command_name(&self) -> &'static str {
         match self {
+            Self::CurrentOwnershipGaps { .. } => "get_ownership_gaps",
             Self::CurrentFileHotspots { .. } => "get_file_hotspots",
             Self::FileHotspots { .. } => "get_file_hotspots",
             Self::Coupling { .. } => "get_repository_coupling",
@@ -395,6 +401,7 @@ impl ReadOperation {
 
     fn kind(&self) -> GitOperationKind {
         match self {
+            Self::CurrentOwnershipGaps { .. } => GitOperationKind::HeavyRead,
             Self::CurrentFileHotspots { .. } | Self::FileHotspots { .. } => {
                 GitOperationKind::HeavyRead
             }
@@ -466,6 +473,7 @@ impl ReadOperation {
 
 impl ReadResult {
     crate::result_accessors::result_accessors!(RESULT_MISMATCH;
+        into_ownership_gaps => OwnershipGaps: shared_types::repository_insights::OwnershipGaps,
         into_file_hotspots => FileHotspots: crate::file_hotspots::FileHotspots,
         into_commit_index_status => CommitIndexStatus: HistoryIndexStatus,
         into_commit_index_progress => CommitIndexProgress: HistoryIndexStatus,
@@ -542,7 +550,8 @@ impl ReadResult {
     pub fn matches(&self, operation: &ReadOperation) -> bool {
         matches!(
             (self, operation),
-            (Self::FileHotspots(_), ReadOperation::CurrentFileHotspots { .. })
+            (Self::OwnershipGaps(_), ReadOperation::CurrentOwnershipGaps { .. })
+                | (Self::FileHotspots(_), ReadOperation::CurrentFileHotspots { .. })
                 | (Self::FileHotspots(_), ReadOperation::FileHotspots { .. })
                 | (Self::CommitIndexStatus(_), ReadOperation::CommitIndexStatus { .. })
                 | (Self::Coupling(_), ReadOperation::Coupling { .. })
@@ -837,6 +846,16 @@ fn dispatch_read(
     progress: &impl Fn(u32) -> Result<(), Error>,
 ) -> Result<ReadResult, Error> {
     match operation {
+        ReadOperation::CurrentOwnershipGaps { since, provider_kind } => {
+            let result = history_index(services)?.current_ownership_gaps(
+                path,
+                &authority.history_admission()?,
+                since,
+                provider_kind,
+                checkpoint,
+            )?;
+            Ok(ReadResult::OwnershipGaps(result))
+        }
         ReadOperation::HistorySearch { request } => {
             let outcome = git_engine::search_history(path, &request, progress)?;
             validated(ReadResult::HistorySearch(outcome), &ReadOperation::HistorySearch { request })

@@ -252,6 +252,10 @@ pub struct ContainedVmLaunch {
 }
 
 impl ContainedVmLaunch {
+    pub fn new(worktree: PathBuf, common: PathBuf, directory: Arc<File>, fence: u64) -> Self {
+        Self { worktree, common, directory, fence }
+    }
+
     pub fn worktree(&self) -> &Path {
         &self.worktree
     }
@@ -547,12 +551,12 @@ fn contained_run_inner(context: &WorkerContext, run: ContainedRun) -> WorkerResu
         teardown_verified: false,
     };
     let id = backend.session_id().map_err(WorkerError::Operation)?;
-    let launch = ContainedVmLaunch {
-        worktree: launch_path,
-        common: launch_common,
-        directory: launch_directory,
-        fence: permit._permit.fence(),
-    };
+    let launch = ContainedVmLaunch::new(
+        launch_path,
+        launch_common,
+        launch_directory,
+        permit._permit.fence(),
+    );
     #[cfg(feature = "test-support")]
     start_observer.notify_contained_before_start()?;
     if let Err(error) = launch_state().and_then(|()| context.checkpoint()) {

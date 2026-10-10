@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { effectScope, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { useRepositoryProviderAccount } from '@/composables/repositoryProviderLink'
+import { resolveRepositoryProviderLink, useRepositoryProviderAccount } from '@/composables/repositoryProviderLink'
 import { bootstrapProviderAccounts, resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
@@ -178,6 +178,13 @@ describe('useRepositoryProviderAccount', () => {
     expect(accountId.value).toBeNull()
     expect(failure.value).toBe(REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable)
     expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(1)
+    expect(bindings.listProviderAccounts).not.toHaveBeenCalled()
+  })
+
+  it('treats a superseded provider identity as unavailable without loading an account', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'superseded', fullPath: linked.fullPath, replacementRemoteId: '43' })))
+    const result = await resolveRepositoryProviderLink(REPO_PATH)
+    expect(result).toEqual({ kind: 'notLinked', reason: 'unavailable' })
     expect(bindings.listProviderAccounts).not.toHaveBeenCalled()
   })
 

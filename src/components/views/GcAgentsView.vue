@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { startAgentRun, getAgentAuthorArtifact, readAgentArtifactChunk } from '@/api/agentRuns'
+import { startAgentRun, getAgentAuthorArtifact, getAgentRunDetail, readAgentArtifactChunk } from '@/api/agentRuns'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -19,6 +19,8 @@ import {
   AGENT_AUTHOR_TASK_PREFIX, AGENT_DATE_KEY_LENGTH, AGENT_DETAIL_TABS, AGENT_RAIL_GROUPS, AGENT_RUN_COPY,
   AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_MAX_ARTIFACT_BYTES, AGENT_LOG_ARTIFACT_KIND,
   AGENT_RUN_OUTPUT_ARTIFACT_KIND_PREFIX,
+  AGENT_EGRESS_DENIAL_ARTIFACT_KIND, AGENT_EGRESS_DENIAL_COPY,
+  AGENT_EGRESS_DENIAL_MAX_BYTES, AGENT_EGRESS_HOST_PATTERN,
   AGENT_RUN_SHORT_ID_LENGTH,
   AGENT_WORKSPACE_COPY, AGENT_WORKSPACE_SURFACES,
   AGENT_WORKBENCH_COPY, agentRunGroup, AGENT_METRICS_DAY_LIMIT,
@@ -84,6 +86,11 @@ const selectedRun = computed(() => agentRuns.phase !== 'ready' || selectedRunId.
 const selectedRunUnavailable = computed(() => selectedRunId.value !== null
   && agentRuns.phase !== 'loading' && selectedRun.value === null)
 const detail = computed(() => history.value.phase === 'ready' && selectedRun.value !== null ? history.value.detail : null)
+type EgressReason = keyof typeof AGENT_EGRESS_DENIAL_COPY.reasons
+const egressDenials = ref<{ host: string; reason: EgressReason; count: number; port: number | null }[]>([])
+const egressOverflow = ref(0)
+const egressUnavailable = ref(false)
+let egressGeneration = 0
 const partialHistory = computed(() => detail.value !== null
   && (detail.value.nextStepSequence !== null || detail.value.nextArtifactId !== null))
 const recordedLog = ref<{ phase: 'loading' | 'ready' | 'unavailable'; text: string }>({ phase: 'loading', text: '' })
@@ -146,7 +153,10 @@ watch(() => repository.repoPath, path => {
   if (path === null) void agentRuns.open(null)
   else loadAgentRuns(path)
 }, { immediate: true })
-watch(detail, value => { void loadRecordedLog(value) }, { immediate: true })
+watch(detail, value => {
+  void loadRecordedLog(value)
+  void loadEgressDenials(value)
+}, { immediate: true })
 watch(runList, runs => {
   const first = runs[0]
   if (selectedRunId.value === null && first !== undefined) selectRun(first.runId)
@@ -156,7 +166,56 @@ watch(() => shell.agentRunTarget, runId => {
   selectRun(runId)
   shell.agentRunTarget = null
 })
-onBeforeUnmount(() => { logGeneration += 1; agentRuns.stop() })
+onBeforeUnmount(() => { logGeneration += 1; egressGeneration += 1; agentRuns.stop() })
+
+async function loadEgressDenials(value: AgentRunDetail | null): Promise<void> {
+  const generation = ++egressGeneration
+  egressDenials.value = []
+  egressOverflow.value = 0
+  egressUnavailable.value = false
+  if (value === null) return
+  egressDenials.value = value.egressDenials ?? []
+  egressOverflow.value = value.egressDenialOverflow ?? 0
+  let page = value
+  let afterStepSequence = page.nextStepSequence ?? page.steps.at(-1)?.sequence ?? null
+  while (true) {
+    const artifacts = page.artifacts.filter(artifact => artifact.kind === AGENT_EGRESS_DENIAL_ARTIFACT_KIND)
+    for (const artifact of artifacts) {
+      try {
+        if (artifact.sizeBytes > AGENT_EGRESS_DENIAL_MAX_BYTES) throw new RangeError(AGENT_EGRESS_DENIAL_COPY.unavailable)
+        const chunk = await readAgentArtifactChunk(artifact.id, 0, AGENT_EGRESS_DENIAL_MAX_BYTES)
+        if (!chunk.eof || chunk.bytes.length !== artifact.sizeBytes) throw new RangeError(AGENT_EGRESS_DENIAL_COPY.unavailable)
+        const record: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(chunk.bytes)))
+        if (typeof record !== 'object' || record === null || Array.isArray(record)) throw new RangeError(AGENT_EGRESS_DENIAL_COPY.unavailable)
+        const host = (record as Record<string, unknown>).host
+        const reason = (record as Record<string, unknown>).reason
+        if (typeof host !== 'string' || !AGENT_EGRESS_HOST_PATTERN.test(host)
+          || typeof reason !== 'string' || !Object.hasOwn(AGENT_EGRESS_DENIAL_COPY.reasons, reason)) {
+          throw new RangeError(AGENT_EGRESS_DENIAL_COPY.unavailable)
+        }
+        if (generation !== egressGeneration) return
+        egressDenials.value.push({ host, reason: reason as EgressReason, count: 1, port: null })
+      } catch {
+        if (generation !== egressGeneration) return
+        egressUnavailable.value = true
+      }
+    }
+    const cursor = page.nextArtifactId
+    if (cursor === null) return
+    try {
+      page = await getAgentRunDetail(value.run.runId, afterStepSequence, cursor)
+      if (generation !== egressGeneration) return
+      if (page.nextArtifactId !== null && (page.artifacts.length === 0 || page.nextArtifactId <= cursor)) {
+        throw new RangeError(AGENT_EGRESS_DENIAL_COPY.unavailable)
+      }
+      afterStepSequence = page.nextStepSequence ?? afterStepSequence
+    } catch {
+      if (generation !== egressGeneration) return
+      egressUnavailable.value = true
+      return
+    }
+  }
+}
 
 function loadAgentRuns(path: string): void {
   if (agentRuns.repositoryPath === path && (agentRuns.phase === 'loading' || agentRuns.phase === 'ready')) return
@@ -785,6 +844,14 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                     v-show="detailTab === 'overview'"
                     class="agents-overview"
                   >
+                    <section v-if="egressDenials.length > 0 || egressOverflow > 0 || egressUnavailable" data-ui="agent-workspace.egress-denied">
+                      <h4>{{ AGENT_EGRESS_DENIAL_COPY.title }}</h4>
+                      <p v-for="(denial, index) in egressDenials" :key="index">
+                        {{ denial.host }}<template v-if="denial.port !== null">:{{ denial.port }}</template> · {{ AGENT_EGRESS_DENIAL_COPY.reasons[denial.reason] }} · {{ AGENT_EGRESS_DENIAL_COPY.count(denial.count) }}
+                      </p>
+                      <p v-if="egressOverflow > 0">{{ AGENT_EGRESS_DENIAL_COPY.overflow(egressOverflow) }}</p>
+                      <p v-if="egressUnavailable">{{ AGENT_EGRESS_DENIAL_COPY.unavailable }}</p>
+                    </section>
                     <div class="agents-update">
                       <strong>
                         {{ AGENT_WORKBENCH_COPY.latestUpdate }}

@@ -1,11 +1,17 @@
+import ast
 import importlib.util
+import http.client
+import io
 import json
 import socket
 import struct
 import threading
 import unittest
+import tempfile
+import time
 from pathlib import Path
 from unittest import mock
+from types import SimpleNamespace
 
 
 MODULE_PATH = Path(__file__).resolve().parents[3] / 'nix' / 'guest-egress.py'
@@ -20,10 +26,219 @@ CAPABILITY = [7] * 32
 ACCOUNT_ID = '101'
 HOST = 'api.example.test'
 SOCKET_TIMEOUT_SECONDS = 0.05
+ROUTING_DEADLINE_SECONDS = 1
+MAILBOX_CAPACITY = 2
 HTTP_OK = 200
+LARGE_REPLY_BYTES = 128 * 1024
+REPLY_CHUNK_BYTES = 64 * 1024 - module.STATUS_BYTES - module.LENGTH_BYTES
+LARGE_POST_BYTES = 32 * 1024
+SLOW_READ_DELAY_SECONDS = 0.02
+UPSTREAM_CHUNK_HEADROOM_SECONDS = 1
 
 
 class GuestEgressTests(unittest.TestCase):
+    def test_guest_first_reply_covers_host_chunk_budget(self):
+        contract = json.loads(MODULE_PATH.with_name('egress-timeouts.json').read_text())
+        image = MODULE_PATH.with_name('agent-guest-image.nix').read_text()
+        self.assertIn('cp ${./egress-timeouts.json} root/etc/gitvane/egress-timeouts.json',
+                      image)
+        self.assertEqual(module.FIRST_REPLY_TIMEOUT_SECONDS, contract['first_reply_seconds'])
+        self.assertEqual(module.INTER_CHUNK_TIMEOUT_SECONDS, contract['inter_chunk_seconds'])
+        self.assertGreaterEqual(module.FIRST_REPLY_TIMEOUT_SECONDS,
+                                module.INTER_CHUNK_TIMEOUT_SECONDS *
+                                contract['allowed_chunk_count'])
+        self.assertGreater(module.FIRST_REPLY_TIMEOUT_SECONDS,
+                           module.INTER_CHUNK_TIMEOUT_SECONDS +
+                           contract['total_seconds'])
+        self.assertGreater(module.GUEST_INTER_CHUNK_TIMEOUT_SECONDS,
+                           module.INTER_CHUNK_TIMEOUT_SECONDS)
+
+    def test_late_first_reply_survives_two_upstream_chunk_waits(self):
+        mailbox = module.ReplyMailbox()
+        elapsed = module.INTER_CHUNK_TIMEOUT_SECONDS * 2 - UPSTREAM_CHUNK_HEADROOM_SECONDS
+        self.assertGreater(elapsed, module.GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
+        waits = 0
+
+        def deliver_after_two_waits(_timeout):
+            nonlocal waits
+            waits += 1
+            if waits == 2:
+                mailbox.frames.append(b'complete')
+
+        with mock.patch.object(module.time, 'monotonic', side_effect=[0, 0, elapsed]), \
+                mock.patch.object(mailbox.condition, 'wait', side_effect=deliver_after_two_waits):
+            self.assertEqual(mailbox.receive(), b'complete')
+        self.assertEqual(waits, 2)
+
+    def bridge_for(self, host):
+        bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+        threading.Thread(target=bridge.read_responses, daemon=True).start()
+        return bridge
+
+    def test_slow_client_drains_complete_reply_while_fast_client_finishes(self):
+        host, remote = socket.socketpair()
+        with host, remote:
+            bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+            with mock.patch.object(module, 'MAX_QUEUED_REPLY_FRAMES', MAILBOX_CAPACITY):
+                first_id, first_mailbox = bridge.submit(b'{}')
+                first_request = module.read_message(remote)
+                self.assertEqual(first_request[module.HEADER_BYTES:module.HEADER_BYTES + 5],
+                                 bytes((module.EGRESS_REQUEST,)) +
+                                 struct.pack('>I', MAILBOX_CAPACITY))
+                header = first_request[:66]
+
+                def reply(sequence, request_id, payload):
+                    module.write_message(remote, header + struct.pack('>Q', sequence) +
+                                         struct.pack('>Q', request_id) + payload)
+
+                reader = threading.Thread(target=bridge.read_responses, daemon=True)
+                reader.start()
+                try:
+                    body = [b'a', b'b', b'c', b'd', b'e']
+                    self.assertGreater(len(body), MAILBOX_CAPACITY)
+                    for sequence, part in enumerate(body[:MAILBOX_CAPACITY], 1):
+                        reply(sequence, first_id, part)
+                    second_id, second_mailbox = bridge.submit(b'{}')
+                    second_request = module.read_message(remote)
+                    self.assertEqual(second_request[66:module.HEADER_BYTES],
+                                     struct.pack('>Q', second_id))
+                    reply(MAILBOX_CAPACITY + 1, second_id, b'healthy')
+                    with second_mailbox.condition:
+                        ready = second_mailbox.condition.wait_for(
+                            lambda: bool(second_mailbox.frames),
+                            timeout=ROUTING_DEADLINE_SECONDS,
+                        )
+                    self.assertTrue(ready)
+                    self.assertEqual(second_mailbox.receive(), b'healthy')
+                    received = []
+                    for index, part in enumerate(body):
+                        received.append(first_mailbox.receive())
+                        bridge.credit(first_id)
+                        control = module.read_message(remote)
+                        self.assertEqual(control[module.HEADER_BYTES:],
+                                         bytes((module.EGRESS_CREDIT,)) +
+                                         struct.pack('>QI', first_id, 1))
+                        if index + MAILBOX_CAPACITY < len(body):
+                            reply(MAILBOX_CAPACITY + 2 + index, first_id,
+                                  body[index + MAILBOX_CAPACITY])
+                    self.assertGreater(len(received), 0)
+                    self.assertEqual(b''.join(received), b''.join(body))
+                finally:
+                    bridge.fail()
+                    remote.shutdown(socket.SHUT_RDWR)
+                    reader.join(1)
+                self.assertFalse(reader.is_alive())
+
+    def test_slow_local_client_receives_every_byte_with_credit_backpressure(self):
+        host, remote = socket.socketpair()
+        client, peer = socket.socketpair()
+        body = bytes(index % 251 for index in range(LARGE_REPLY_BYTES))
+        chunks = [body[index:index + REPLY_CHUNK_BYTES]
+                  for index in range(0, len(body), REPLY_CHUNK_BYTES)]
+        self.assertGreater(len(chunks), MAILBOX_CAPACITY)
+        controls = []
+
+        def answer():
+            request = module.read_message(remote)
+            header = request[:66]
+            request_id = request[66:module.HEADER_BYTES]
+            for index, chunk in enumerate(chunks):
+                if index >= MAILBOX_CAPACITY:
+                    controls.append(module.read_message(remote)[module.HEADER_BYTES:])
+                content = struct.pack('>HI', HTTP_OK, len(body)) + chunk if index == 0 else chunk
+                module.write_message(remote, header + struct.pack('>Q', index + 1) +
+                                     request_id + content)
+
+        with host, remote, client, peer, \
+                mock.patch.object(module, 'MAX_QUEUED_REPLY_FRAMES', MAILBOX_CAPACITY):
+            bridge = self.bridge_for(host)
+            remote.settimeout(ROUTING_DEADLINE_SECONDS)
+            peer.settimeout(ROUTING_DEADLINE_SECONDS)
+            producer = threading.Thread(target=answer)
+            server = threading.Thread(target=module.serve_client, args=(client, bridge))
+            producer.start()
+            module.write_message(peer, json.dumps({
+                'account_id': ACCOUNT_ID,
+                'url': f'https://{HOST}/',
+                'method': 'GET',
+                'body': [],
+            }).encode())
+            server.start()
+            replies = []
+            for _ in chunks:
+                replies.append(module.read_message(peer))
+                time.sleep(SLOW_READ_DELAY_SECONDS)
+            server.join(ROUTING_DEADLINE_SECONDS)
+            producer.join(ROUTING_DEADLINE_SECONDS)
+            self.assertFalse(server.is_alive())
+            self.assertFalse(producer.is_alive())
+            self.assertGreater(len(replies), 0)
+            self.assertEqual(replies[0][:module.STATUS_BYTES + module.LENGTH_BYTES],
+                             struct.pack('>HI', HTTP_OK, len(body)))
+            self.assertEqual(replies[0][module.STATUS_BYTES + module.LENGTH_BYTES:] +
+                             b''.join(replies[1:]), body)
+            self.assertEqual(len(controls), len(chunks) - MAILBOX_CAPACITY)
+            self.assertTrue(all(control[0] == module.EGRESS_CREDIT for control in controls))
+
+    def test_disconnected_waiting_client_sends_cancel_without_host_reply(self):
+        host, remote = socket.socketpair()
+        client, peer = socket.socketpair()
+        with host, remote, client, peer:
+            bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+            module.write_message(peer, json.dumps({
+                'account_id': ACCOUNT_ID,
+                'url': f'https://{HOST}/',
+                'method': 'GET',
+                'body': [],
+            }).encode())
+            worker = threading.Thread(target=module.serve_client, args=(client, bridge))
+            remote.settimeout(ROUTING_DEADLINE_SECONDS)
+            with mock.patch.object(module, 'CLIENT_POLL_SECONDS', SOCKET_TIMEOUT_SECONDS):
+                worker.start()
+                request = module.read_message(remote)
+                peer.close()
+                cancel = module.read_message(remote)
+                worker.join(ROUTING_DEADLINE_SECONDS)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(cancel[module.HEADER_BYTES:],
+                             bytes((module.EGRESS_CANCEL,)) +
+                             request[66:module.HEADER_BYTES])
+
+    def test_idle_response_deadline_sends_cancel(self):
+        host, remote = socket.socketpair()
+        client, peer = socket.socketpair()
+        with host, remote, client, peer:
+            bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+            module.write_message(peer, json.dumps({
+                'account_id': ACCOUNT_ID,
+                'url': f'https://{HOST}/',
+                'method': 'GET',
+                'body': [],
+            }).encode())
+            worker = threading.Thread(target=module.serve_client, args=(client, bridge))
+            remote.settimeout(ROUTING_DEADLINE_SECONDS)
+            with mock.patch.object(module, 'FIRST_REPLY_TIMEOUT_SECONDS', SOCKET_TIMEOUT_SECONDS):
+                worker.start()
+                request = module.read_message(remote)
+                cancel = module.read_message(remote)
+                worker.join(ROUTING_DEADLINE_SECONDS)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(cancel[module.HEADER_BYTES:],
+                             bytes((module.EGRESS_CANCEL,)) +
+                             request[66:module.HEADER_BYTES])
+
+    def test_oversized_request_is_refused_without_failing_bridge(self):
+        host, remote = socket.socketpair()
+        with host, remote:
+            bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+            with mock.patch.object(module, 'MAX_REQUEST_PAYLOAD', len(b'{}')):
+                with self.assertRaisesRegex(ValueError, 'request too large'):
+                    bridge.submit(b'overlong')
+                request_id, _ = bridge.submit(b'{}')
+            request = module.read_message(remote)
+            self.assertEqual(request[66:module.HEADER_BYTES], struct.pack('>Q', request_id))
+            self.assertFalse(bridge.failed)
+
     def test_incomplete_client_times_out_and_next_client_is_forwarded(self):
         host, remote = socket.socketpair()
         stalled, stalled_peer = socket.socketpair()
@@ -35,18 +250,20 @@ class GuestEgressTests(unittest.TestCase):
             forwarded.append(frame)
             module.write_message(
                 remote,
-                frame[:module.HEADER_BYTES] + struct.pack('>H', HTTP_OK) + b'ok',
+                frame[:module.HEADER_BYTES] + frame[66:module.HEADER_BYTES] +
+                struct.pack('>HI', HTTP_OK, 2) + b'ok',
             )
 
         with host, remote, stalled, stalled_peer, client, client_peer:
+            bridge = self.bridge_for(host)
             remote.settimeout(1)
             client_peer.settimeout(1)
             worker = threading.Thread(target=answer)
             worker.start()
             stalled_peer.sendall(struct.pack('>I', 8) + b'{')
             with mock.patch.object(module, 'CLIENT_TIMEOUT_SECONDS', SOCKET_TIMEOUT_SECONDS):
-                sequence = module.serve_client(stalled, host, IDENTITY, CAPABILITY, 0)
-                self.assertEqual(sequence, 0)
+                module.serve_client(stalled, bridge)
+                self.assertEqual(bridge.sequence, 0)
                 payload = json.dumps({
                     'account_id': ACCOUNT_ID,
                     'url': f'https://{HOST}/',
@@ -54,10 +271,492 @@ class GuestEgressTests(unittest.TestCase):
                     'body': [],
                 }).encode()
                 module.write_message(client_peer, payload)
-                sequence = module.serve_client(client, host, IDENTITY, CAPABILITY, sequence)
+                module.serve_client(client, bridge)
             worker.join(1)
             self.assertFalse(worker.is_alive())
-            self.assertEqual(sequence, 1)
+            self.assertEqual(bridge.sequence, 1)
             self.assertEqual(len(forwarded), 1)
-            self.assertEqual(json.loads(forwarded[0][module.HEADER_BYTES:])['account_id'], ACCOUNT_ID)
-            self.assertEqual(module.read_message(client_peer), struct.pack('>H', HTTP_OK) + b'ok')
+            self.assertEqual(json.loads(forwarded[0][module.HEADER_BYTES + 5:])['account_id'],
+                             ACCOUNT_ID)
+            self.assertEqual(module.read_message(client_peer), struct.pack('>HI', HTTP_OK, 2) + b'ok')
+
+    def test_large_response_chunks_arrive_complete_and_in_order(self):
+        host, remote = socket.socketpair()
+        client, client_peer = socket.socketpair()
+        body = bytes(index % 251 for index in range(LARGE_REPLY_BYTES))
+        chunks = [body[index:index + REPLY_CHUNK_BYTES]
+                  for index in range(0, len(body), REPLY_CHUNK_BYTES)]
+        self.assertGreaterEqual(len(chunks), 2)
+        self.assertEqual(sum(map(len, chunks)), LARGE_REPLY_BYTES)
+
+        def answer():
+            request = module.read_message(remote)
+            header = request[:module.HEADER_BYTES - 8]
+            request_id = request[module.HEADER_BYTES - module.REQUEST_ID_BYTES:module.HEADER_BYTES]
+            for index, chunk in enumerate(chunks, 1):
+                payload = struct.pack('>HI', HTTP_OK, len(body)) + chunk if index == 1 else chunk
+                module.write_message(remote, header + struct.pack('>Q', index) + request_id + payload)
+
+        with host, remote, client, client_peer:
+            bridge = self.bridge_for(host)
+            remote.settimeout(1)
+            client_peer.settimeout(1)
+            worker = threading.Thread(target=answer)
+            sequences = []
+            server = threading.Thread(target=lambda: sequences.append(
+                module.serve_client(client, bridge)))
+            worker.start()
+            request = json.dumps({
+                'account_id': ACCOUNT_ID,
+                'url': f'https://{HOST}/',
+                'method': 'GET',
+                'body': [],
+            }).encode()
+            module.write_message(client_peer, request)
+            server.start()
+            replies = [module.read_message(client_peer) for _ in chunks]
+            server.join(1)
+            worker.join(1)
+            self.assertFalse(server.is_alive())
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(sequences, [None])
+            self.assertEqual(replies[0][:module.STATUS_BYTES + module.LENGTH_BYTES],
+                             struct.pack('>HI', HTTP_OK, LARGE_REPLY_BYTES))
+            self.assertEqual(replies[0][module.STATUS_BYTES + module.LENGTH_BYTES:] +
+                             b''.join(replies[1:]), body)
+
+    def test_stream_frame_reaches_client_before_host_finishes(self):
+        host, remote = socket.socketpair()
+        client, client_peer = socket.socketpair()
+        release = threading.Event()
+        first = b'data: one\n\n'
+
+        def answer():
+            request = module.read_message(remote)
+            header = request[:module.HEADER_BYTES - 8]
+            request_id = request[module.HEADER_BYTES - module.REQUEST_ID_BYTES:module.HEADER_BYTES]
+            module.write_message(remote, header + struct.pack('>Q', 1) + request_id + struct.pack('>HI', HTTP_OK,
+                                                                module.STREAM_LENGTH))
+            module.write_message(remote, header + struct.pack('>Q', 2) + request_id +
+                                 bytes((module.STREAM_DATA,)) + first)
+            if release.wait(1):
+                module.write_message(remote, header + struct.pack('>Q', 3) + request_id +
+                                     bytes((module.STREAM_END,)))
+
+        with host, remote, client, client_peer:
+            bridge = self.bridge_for(host)
+            remote.settimeout(1)
+            client_peer.settimeout(1)
+            worker = threading.Thread(target=answer)
+            server = threading.Thread(target=lambda: module.serve_client(client, bridge))
+            worker.start()
+            module.write_message(client_peer, json.dumps({
+                'account_id': ACCOUNT_ID,
+                'url': f'https://{HOST}/',
+                'method': 'GET',
+                'body': [],
+            }).encode())
+            server.start()
+            self.assertEqual(module.read_message(client_peer),
+                             struct.pack('>HI', HTTP_OK, module.STREAM_LENGTH))
+            self.assertEqual(module.read_message(client_peer),
+                             bytes((module.STREAM_DATA,)) + first)
+            release.set()
+            self.assertEqual(module.read_message(client_peer), bytes((module.STREAM_END,)))
+            server.join(1)
+            worker.join(1)
+            self.assertFalse(server.is_alive())
+            self.assertFalse(worker.is_alive())
+
+    def test_second_client_completes_while_first_stream_remains_open(self):
+        host, remote = socket.socketpair()
+        first, first_peer = socket.socketpair()
+        second, second_peer = socket.socketpair()
+        first_forwarded = threading.Event()
+        release = threading.Event()
+        event = b'data: one\n\n'
+
+        def answer():
+            first_request = module.read_message(remote)
+            first_id = first_request[66:module.HEADER_BYTES]
+            first_forwarded.set()
+            header = first_request[:66]
+            module.write_message(remote, header + struct.pack('>Q', 1) + first_id +
+                                 struct.pack('>HI', HTTP_OK, module.STREAM_LENGTH))
+            module.write_message(remote, header + struct.pack('>Q', 2) + first_id +
+                                 bytes((module.STREAM_DATA,)) + event)
+            while True:
+                second_request = module.read_message(remote)
+                if second_request[module.HEADER_BYTES] == module.EGRESS_REQUEST:
+                    break
+            second_id = second_request[66:module.HEADER_BYTES]
+            module.write_message(remote, header + struct.pack('>Q', 3) + second_id +
+                                 struct.pack('>HI', HTTP_OK, 2) + b'ok')
+            if release.wait(1):
+                module.write_message(remote, header + struct.pack('>Q', 4) + first_id +
+                                     bytes((module.STREAM_END,)))
+
+        with host, remote, first, first_peer, second, second_peer:
+            remote.settimeout(1)
+            first_peer.settimeout(1)
+            second_peer.settimeout(1)
+            payload = json.dumps({
+                'account_id': ACCOUNT_ID,
+                'url': f'https://{HOST}/',
+                'method': 'GET',
+                'body': [],
+            }).encode()
+            module.write_message(first_peer, payload)
+            module.write_message(second_peer, payload)
+            listener = mock.Mock()
+            calls = iter(((first, None), (second, None)))
+
+            def accept():
+                result = next(calls)
+                if result[0] is second and not first_forwarded.wait(1):
+                    raise TimeoutError('first request was not forwarded')
+                return result
+
+            listener.accept.side_effect = accept
+            worker = threading.Thread(target=answer)
+            worker.start()
+            try:
+                with self.assertRaises(StopIteration):
+                    module.serve_local_clients(listener, module.EgressBridge(host, IDENTITY,
+                                                                              CAPABILITY))
+                self.assertEqual(module.read_message(first_peer),
+                                 struct.pack('>HI', HTTP_OK, module.STREAM_LENGTH))
+                self.assertEqual(module.read_message(first_peer),
+                                 bytes((module.STREAM_DATA,)) + event)
+                self.assertEqual(module.read_message(second_peer),
+                                 struct.pack('>HI', HTTP_OK, 2) + b'ok')
+                self.assertFalse(release.is_set())
+                release.set()
+                self.assertEqual(module.read_message(first_peer), bytes((module.STREAM_END,)))
+            finally:
+                release.set()
+                worker.join(1)
+            self.assertFalse(worker.is_alive())
+
+    def test_disconnected_stream_client_does_not_end_vsock_service(self):
+        host, remote = socket.socketpair()
+        client, client_peer = socket.socketpair()
+
+        def answer():
+            request = module.read_message(remote)
+            header = request[:module.HEADER_BYTES - 8]
+            request_id = request[module.HEADER_BYTES - module.REQUEST_ID_BYTES:module.HEADER_BYTES]
+            module.write_message(remote, header + struct.pack('>Q', 1) + request_id + struct.pack('>HI', HTTP_OK,
+                                                                module.STREAM_LENGTH))
+            module.write_message(remote, header + struct.pack('>Q', 2) + request_id +
+                                 bytes((module.STREAM_DATA,)) + b'data: one\n\n')
+            module.write_message(remote, header + struct.pack('>Q', 3) + request_id +
+                                 bytes((module.STREAM_END,)))
+
+        with host, remote, client, client_peer:
+            bridge = self.bridge_for(host)
+            remote.settimeout(1)
+            worker = threading.Thread(target=answer)
+            worker.start()
+            module.write_message(client_peer, json.dumps({
+                'account_id': ACCOUNT_ID,
+                'url': f'https://{HOST}/',
+                'method': 'GET',
+                'body': [],
+            }).encode())
+            client_peer.close()
+            module.serve_client(client, bridge)
+            self.assertEqual(bridge.sequence, 2)
+            worker.join(1)
+            self.assertFalse(worker.is_alive())
+
+    def test_request_streams_all_chunks_before_closing_local_channel(self):
+        body = bytes(index % 251 for index in range(LARGE_REPLY_BYTES))
+        output = io.BytesIO()
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+                listener.bind(path)
+                listener.listen(1)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        module.read_message(connection)
+                        module.write_message(connection, struct.pack('>HI', HTTP_OK, len(body)) +
+                                             body[:REPLY_CHUNK_BYTES])
+                        for index in range(REPLY_CHUNK_BYTES, len(body), REPLY_CHUNK_BYTES):
+                            module.write_message(connection, body[index:index + REPLY_CHUNK_BYTES])
+
+                worker = threading.Thread(target=answer)
+                worker.start()
+                with mock.patch.object(module, 'SOCKET_PATH', path), \
+                        mock.patch.object(module.sys, 'argv', ['egress.py', 'request', ACCOUNT_ID,
+                                                              'GET', f'https://{HOST}/']), \
+                        mock.patch.object(module.sys, 'stdout', SimpleNamespace(buffer=output)):
+                    self.assertEqual(module.request(), 0)
+                worker.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(output.getvalue(), body)
+
+    def test_post_body_above_previous_limit_is_forwarded(self):
+        body = b'p' * LARGE_POST_BYTES
+        self.assertGreater(len(body), 16 * 1024)
+        forwarded = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+                listener.bind(path)
+                listener.listen(1)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        forwarded.append(json.loads(module.read_message(connection)))
+                        module.write_message(connection, struct.pack('>HI', HTTP_OK, 0))
+
+                worker = threading.Thread(target=answer)
+                worker.start()
+                with mock.patch.object(module, 'SOCKET_PATH', path), \
+                        mock.patch.object(module.sys, 'argv', ['egress.py', 'request', ACCOUNT_ID,
+                                                              'POST', f'https://{HOST}/']), \
+                        mock.patch.object(module.sys, 'stdin', SimpleNamespace(buffer=io.BytesIO(body))), \
+                        mock.patch.object(module.sys, 'stdout', SimpleNamespace(buffer=io.BytesIO())):
+                    self.assertEqual(module.request(), 0)
+                worker.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(len(forwarded), 1)
+                self.assertEqual(bytes(forwarded[0]['body']), body)
+
+    def test_model_http_bridge_forwards_selected_account_and_host_chunks(self):
+        account = '11111111-1111-1111-1111-111111111111'
+        body = b'{"stream": true}'
+        reply_body = b'data: first\n\ndata: second\n\n'
+        forwarded = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(1)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        forwarded.append(json.loads(module.read_message(connection)))
+                        first = reply_body[:10]
+                        module.write_message(connection,
+                                             struct.pack('>HI', HTTP_OK, len(reply_body)) + first)
+                        module.write_message(connection, reply_body[len(first):])
+
+                host = threading.Thread(target=answer)
+                http_worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                http_worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=1)
+                        client.request('POST', f'/anthropic/{account}/v1/messages', body,
+                                       {'x-api-key': 'guest-token'})
+                        response = client.getresponse()
+                        self.assertEqual(response.status, HTTP_OK)
+                        self.assertEqual(response.getheader('content-type'), 'text/event-stream')
+                        self.assertEqual(response.read(), reply_body)
+                        client.close()
+                finally:
+                    server.shutdown()
+                    http_worker.join(1)
+                    host.join(1)
+                self.assertFalse(http_worker.is_alive())
+                self.assertFalse(host.is_alive())
+                self.assertEqual(len(forwarded), 1)
+                self.assertEqual(forwarded[0]['account_id'], account)
+                self.assertEqual(forwarded[0]['url'], 'https://api.anthropic.com/v1/messages')
+                self.assertEqual(bytes(forwarded[0]['body']), body)
+                self.assertIn(['x-api-key', 'guest-token'], forwarded[0]['headers'])
+
+    def test_model_http_bridge_delivers_sse_before_host_finishes(self):
+        account = '11111111-1111-1111-1111-111111111111'
+        first = b'data: one\n\n'
+        second = b'data: two\n\n'
+        release = threading.Event()
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(1)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        module.read_message(connection)
+                        module.write_message(connection,
+                                             struct.pack('>HI', HTTP_OK, module.STREAM_LENGTH))
+                        module.write_message(connection, bytes((module.STREAM_DATA,)) + first)
+                        if release.wait(1):
+                            module.write_message(connection, bytes((module.STREAM_DATA,)) + second)
+                            module.write_message(connection, bytes((module.STREAM_END,)))
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=1)
+                        client.request('POST', f'/anthropic/{account}/v1/messages', b'{}')
+                        response = client.getresponse()
+                        self.assertEqual(response.status, HTTP_OK)
+                        self.assertIsNone(response.getheader('content-length'))
+                        self.assertEqual(response.getheader('transfer-encoding'), 'chunked')
+                        self.assertEqual(response.getheader('content-type'), 'text/event-stream')
+                        self.assertEqual(response.read(len(first)), first)
+                        release.set()
+                        self.assertEqual(response.read(), second)
+                        client.close()
+                finally:
+                    release.set()
+                    server.shutdown()
+                    worker.join(1)
+                    host.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(host.is_alive())
+
+    def test_model_http_bridge_reports_midstream_failure(self):
+        account = '11111111-1111-1111-1111-111111111111'
+        first = b'data: one\n\n'
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(1)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        module.read_message(connection)
+                        module.write_message(connection,
+                                             struct.pack('>HI', HTTP_OK, module.STREAM_LENGTH))
+                        module.write_message(connection, bytes((module.STREAM_DATA,)) + first)
+                        module.write_message(connection, bytes((module.STREAM_FAILED,)))
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=1)
+                        client.request('POST', f'/anthropic/{account}/v1/messages', b'{}')
+                        response = client.getresponse()
+                        self.assertEqual(response.status, HTTP_OK)
+                        with self.assertRaises(http.client.IncompleteRead) as caught:
+                            response.read()
+                        self.assertEqual(caught.exception.partial, first)
+                        client.close()
+                finally:
+                    server.shutdown()
+                    worker.join(1)
+                    host.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(host.is_alive())
+
+    def test_model_http_bridge_reports_unavailable_host_channel(self):
+        account = '11111111-1111-1111-1111-111111111111'
+        with tempfile.TemporaryDirectory() as directory, \
+                module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+            missing = str(Path(directory) / 'missing.sock')
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                with mock.patch.object(module, 'SOCKET_PATH', missing):
+                    client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                        timeout=1)
+                    client.request('GET', f'/openai/{account}/v1/models')
+                    response = client.getresponse()
+                    self.assertEqual(response.status, 503)
+                    response.read()
+                    client.close()
+            finally:
+                server.shutdown()
+                worker.join(1)
+            self.assertFalse(worker.is_alive())
+
+    def test_codex_http_bridge_maps_only_chatgpt_model_path(self):
+        account = '22222222-2222-2222-2222-222222222222'
+        forwarded = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(1)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        forwarded.append(json.loads(module.read_message(connection)))
+                        module.write_message(connection, struct.pack('>HI', HTTP_OK, 2) + b'ok')
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=1)
+                        client.request('GET', f'/chatgpt/{account}/api/auth/session')
+                        denied = client.getresponse()
+                        self.assertEqual(denied.status, 400)
+                        denied.read()
+                        client.request('POST',
+                                       f'/chatgpt/{account}/backend-api/codex/responses', b'{}',
+                                       {'Authorization': 'Bearer subscription-token',
+                                        'ChatGPT-Account-ID': 'acct-subscription'})
+                        accepted = client.getresponse()
+                        self.assertEqual(accepted.status, HTTP_OK)
+                        self.assertEqual(accepted.read(), b'ok')
+                        client.close()
+                finally:
+                    server.shutdown()
+                    worker.join(1)
+                    host.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(host.is_alive())
+                self.assertEqual(len(forwarded), 1)
+                self.assertEqual(forwarded[0]['account_id'], account)
+                self.assertEqual(forwarded[0]['url'],
+                                 'https://chatgpt.com/backend-api/codex/responses')
+                self.assertIn(['authorization', 'Bearer subscription-token'],
+                              forwarded[0]['headers'])
+                self.assertIn(['chatgpt-account-id', 'acct-subscription'],
+                              forwarded[0]['headers'])
+
+    def test_stream_response_requires_true_json_field(self):
+        bodies = [
+            b'{"stream":true}',
+            b'{"stream" : true}',
+            b'{"model":"test","stream": true}',
+        ]
+        self.assertGreater(len(bodies), 0)
+        for body in bodies:
+            with self.subTest(body=body):
+                self.assertTrue(module.is_stream_request(body))
+        self.assertFalse(module.is_stream_request(b'{"stream":false}'))
+        self.assertFalse(module.is_stream_request(b'{"message":"\\"stream\\":true"}'))
+        self.assertFalse(module.is_stream_request(b'not json'))
+
+    def test_http_error_statuses_use_named_constants(self):
+        methods = ast.walk(ast.parse(MODULE_PATH.read_text()))
+        calls = [node for node in methods if isinstance(node, ast.Call) and
+                 isinstance(node.func, ast.Attribute) and node.func.attr == 'send_error']
+        self.assertGreaterEqual(len(calls), 3)
+        names = {'HTTP_BAD_REQUEST', 'HTTP_REQUEST_TOO_LARGE', 'HTTP_SERVICE_UNAVAILABLE'}
+        self.assertEqual({call.args[0].id for call in calls
+                          if len(call.args) == 1 and isinstance(call.args[0], ast.Name)}, names)
+        self.assertTrue(all(len(call.args) == 1 and isinstance(call.args[0], ast.Name)
+                            for call in calls))

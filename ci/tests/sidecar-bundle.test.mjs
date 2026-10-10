@@ -9,9 +9,9 @@ const entrypoint = readFileSync(new URL('../src/index.ts', import.meta.url), 'ut
 test('sidecar bundle uses the two native Linux architectures', () => {
   const architectures = Object.keys(GUEST_ARCHITECTURES)
   assert.equal(architectures.length, 2)
-  assert.equal(selectGuestArchitecture('', 'x86_64'), 'x86_64-linux')
-  assert.equal(selectGuestArchitecture('', 'aarch64'), 'aarch64-linux')
-  assert.match(source, /selectGuestArchitecture\(requestedArch, engineMachine\)/)
+  assert.equal(selectGuestArchitecture('', 'linux/amd64'), 'x86_64-linux')
+  assert.equal(selectGuestArchitecture('', 'linux/arm64'), 'aarch64-linux')
+  assert.match(source, /selectGuestArchitecture\(requestedArch, await dag\.defaultPlatform\(\)\)/)
 })
 
 test('sidecar bundle entrypoint and manifest wiring are declared', () => {

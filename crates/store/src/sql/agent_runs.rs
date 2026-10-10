@@ -863,6 +863,28 @@ impl AgentRunRepository {
         )
     }
 
+    pub(crate) fn transition_in_transaction(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+        revision: u64,
+        next: &AgentRunRecord,
+        step: &AgentRunStep,
+    ) -> Result<AgentRun> {
+        Self::transition_uncommitted(
+            connection,
+            run_id,
+            revision,
+            next,
+            step,
+            TransitionOutputPolicy {
+                capacity: None,
+                retain_unread: false,
+                requeue_output: false,
+                admission_capacity: None,
+            },
+        )
+    }
+
     pub fn transition_admitting(
         connection: &mut SqliteConnection,
         run_id: AgentRunId,
@@ -918,6 +940,19 @@ impl AgentRunRepository {
         step: &AgentRunStep,
         output: TransitionOutputPolicy,
     ) -> Result<AgentRun> {
+        write_transaction(connection, TRANSITION_OPERATION, AGENT_RUNS_TABLE, |connection| {
+            Self::transition_uncommitted(connection, run_id, revision, next, step, output)
+        })
+    }
+
+    fn transition_uncommitted(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+        revision: u64,
+        next: &AgentRunRecord,
+        step: &AgentRunStep,
+        output: TransitionOutputPolicy,
+    ) -> Result<AgentRun> {
         let TransitionOutputPolicy { capacity, retain_unread, requeue_output, admission_capacity } =
             output;
         let row = DbAgentRun::from_record(next)?;
@@ -927,7 +962,7 @@ impl AgentRunRepository {
         {
             return Err(invalid_request());
         }
-        write_transaction(connection, TRANSITION_OPERATION, AGENT_RUNS_TABLE, |connection| {
+        {
             let current = Self::get(connection, run_id)?;
             if current.run.revision != revision {
                 return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
@@ -1142,7 +1177,7 @@ impl AgentRunRepository {
                 next.run.updated_at_ms,
             )?;
             Ok(next.run.clone())
-        })
+        }
     }
 
     pub fn list(

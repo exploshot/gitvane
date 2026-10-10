@@ -1,6 +1,9 @@
 export const REPOSITORY_REFRESH = {
   intervalMs: 15_000,
   reconciliationMs: 60_000,
+  watchRetryInitialMs: 1_000,
+  watchRetryMaxMs: 15_000,
+  watchRetryMultiplier: 2,
   tokenPattern: /^[a-f0-9]{40}$/,
 } as const
 

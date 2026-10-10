@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcIssueIntake from '@/components/organisms/GcIssueIntake.vue'
 import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
+import { PROVIDER_LINK_RECORD_MISSING_CODE, PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
 import { SAFE_MARKDOWN_MAX_SOURCE_BYTES } from '@/composables/useSafeMarkdown'
 import { ISSUE_ROW_HEIGHT_PX, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TIME_UNIT_MS, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -16,7 +17,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { TrackerIssuePreview } from '@/types/generated/bindings'
 
 const ipc = vi.hoisted(() => ({
-  resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn(), mapProviderRepository: vi.fn(),
+  resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn(), mapLinkedProviderRepository: vi.fn(),
   listProviderIssues: vi.fn(), getProviderIssue: vi.fn(), openProviderIssueInBrowser: vi.fn(), listAssignedIssueTrackerIssues: vi.fn(),
   listOpenIssueTrackerIssues: vi.fn(),
   listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), getIssueTrackerPreview: vi.fn(), openIssueTrackerIssue: vi.fn(),
@@ -69,7 +70,7 @@ beforeEach(() => {
   ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: {
     resolution: { kind: 'resolved', repository: linked }, unrecognizedRemotes: [], unconnectedHosts: [],
   } })
-  ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: repository })
+  ipc.mapLinkedProviderRepository.mockResolvedValue({ status: 'ok', data: { repository } })
   ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [issue], nextCursor: null } })
   ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: issue })
   ipc.openProviderIssueInBrowser.mockResolvedValue({ status: 'ok', data: null })
@@ -84,7 +85,7 @@ it('loads the OAuth-connected remote provider issues without a tracker project k
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
 
-  expect(ipc.mapProviderRepository).toHaveBeenCalledWith(account.connectionId, linked.fullPath)
+  expect(ipc.mapLinkedProviderRepository).toHaveBeenCalledWith(account.connectionId, linked.providerAccountId, linked.fullPath, null)
   expect(ipc.listProviderIssues).toHaveBeenCalledWith(repository, null, 'open')
   expect(ipc.listAssignedIssueTrackerIssues).not.toHaveBeenCalled()
   expect(wrapper.findAll('li')).toHaveLength(1)
@@ -149,13 +150,104 @@ it('uses the linked GitLab account for a GitLab remote', async () => {
   ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
     resolution: { kind: 'resolved', repository: gitlabLinked }, unrecognizedRemotes: [], unconnectedHosts: [],
   } })
-  ipc.mapProviderRepository.mockResolvedValueOnce({ status: 'ok', data: gitlabRepository })
+  ipc.mapLinkedProviderRepository.mockResolvedValueOnce({ status: 'ok', data: { repository: gitlabRepository } })
 
   mount(GcIssueIntake, { props: { repoPath: '/repos/project' } })
   await flushPromises()
 
-  expect(ipc.mapProviderRepository).toHaveBeenCalledWith(gitlabAccount.connectionId, gitlabLinked.fullPath)
+  expect(ipc.mapLinkedProviderRepository).toHaveBeenCalledWith(gitlabAccount.connectionId, gitlabLinked.providerAccountId, gitlabLinked.fullPath, null)
   expect(ipc.listProviderIssues).toHaveBeenCalledWith(gitlabRepository, null, 'open')
+})
+
+it('loads renamed GitLab issues through the linked numeric project id', async () => {
+  const gitlabAccount = { ...account, connectionId: 'gitlab|2', kind: 'gitLab', accountId: '2',
+    apiOrigin: 'https://gitlab.com/api/v4', webOrigin: 'https://gitlab.com',
+    providerAccountId: 'provider_account:2' }
+  const oldLink = { providerAccountId: gitlabAccount.providerAccountId, host: 'gitlab.com', fullPath: 'group/old-name' }
+  const current = { ...repository, connectionId: gitlabAccount.connectionId, fullPath: 'group/new-name',
+    webUrl: 'https://gitlab.com/group/new-name' }
+  ipc.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [gitlabAccount], unavailable: [] } })
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
+    resolution: { kind: 'unverified', repository: oldLink, linkedRemoteId: current.remoteId },
+    unrecognizedRemotes: [], unconnectedHosts: [],
+  } })
+  ipc.mapLinkedProviderRepository.mockImplementation(async (_connectionId: string, _accountId: string, _path: string, remoteId: string | null) =>
+    remoteId === current.remoteId
+      ? { status: 'ok', data: { repository: current, staleRemoteUrl: { remoteFullPath: oldLink.fullPath, currentFullPath: current.fullPath } } }
+      : { status: 'error', error: { code: 'provider', message: '301 Moved Permanently' } })
+
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/renamed' } })
+  await flushPromises()
+
+  expect(ipc.mapLinkedProviderRepository).toHaveBeenCalledWith(gitlabAccount.connectionId, oldLink.providerAccountId, oldLink.fullPath, current.remoteId)
+  expect(ipc.listProviderIssues).toHaveBeenCalledWith(current, null, 'open')
+  expect(wrapper.findAll('li')).toHaveLength(1)
+  expect(useToastStore().items).toHaveLength(0)
+})
+
+it('shows unavailable when a linked provider repository disappears from the cache', async () => {
+  ipc.mapLinkedProviderRepository.mockResolvedValueOnce({ status: 'error', error: {
+    code: PROVIDER_LINK_RECORD_MISSING_CODE, message: 'provider repository missing',
+  } })
+
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/removed' } })
+  await flushPromises()
+
+  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(ipc.listProviderIssues).not.toHaveBeenCalled()
+  expect(useToastStore().items).toHaveLength(0)
+})
+
+it('shows unavailable without a toast when a linked GitLab project was deleted', async () => {
+  const gitlabAccount = { ...account, connectionId: 'gitlab|2', kind: 'gitLab', accountId: '2',
+    apiOrigin: 'https://gitlab.com/api/v4', webOrigin: 'https://gitlab.com',
+    providerAccountId: 'provider_account:2' }
+  const gitlabLinked = { providerAccountId: gitlabAccount.providerAccountId, host: 'gitlab.com', fullPath: 'group/deleted' }
+  ipc.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [gitlabAccount], unavailable: [] } })
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
+    resolution: { kind: 'unverified', repository: gitlabLinked, linkedRemoteId: '42' },
+    unrecognizedRemotes: [], unconnectedHosts: [],
+  } })
+  ipc.mapLinkedProviderRepository.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'provider_not_found', message: '404 Project Not Found',
+  } })
+
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/deleted-gitlab' } })
+  await flushPromises()
+
+  expect(ipc.mapLinkedProviderRepository).toHaveBeenCalledWith(gitlabAccount.connectionId, gitlabLinked.providerAccountId, gitlabLinked.fullPath, '42')
+  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(ipc.listProviderIssues).not.toHaveBeenCalled()
+  expect(ipc.mapLinkedProviderRepository.mock.calls.length).toBeGreaterThan(0)
+  expect(useToastStore().items).toHaveLength(0)
+})
+
+it('shows unavailable without a toast when a linked GitLab path is reassigned', async () => {
+  const path = '/repos/reassigned-gitlab'
+  const gitlabAccount = { ...account, connectionId: 'gitlab|2', kind: 'gitLab', accountId: '2',
+    apiOrigin: 'https://gitlab.com/api/v4', webOrigin: 'https://gitlab.com',
+    providerAccountId: 'provider_account:2' }
+  const gitlabLinked = { providerAccountId: gitlabAccount.providerAccountId, host: 'gitlab.com', fullPath: 'group/reassigned' }
+  ipc.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [gitlabAccount], unavailable: [] } })
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
+    resolution: { kind: 'unverified', repository: gitlabLinked, linkedRemoteId: '42' },
+    unrecognizedRemotes: [], unconnectedHosts: [],
+  } })
+  ipc.mapLinkedProviderRepository.mockResolvedValueOnce({ status: 'error', error: {
+    code: PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE, message: 'project path reassigned',
+  } })
+  useToastStore().show({ key: `repository-issues:${path}`, kind: 'error', message: copy.loadFailed })
+  expect(useToastStore().items).toHaveLength(1)
+
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: path } })
+  await flushPromises()
+
+  expect(ipc.mapLinkedProviderRepository).toHaveBeenCalledWith(gitlabAccount.connectionId, gitlabLinked.providerAccountId, gitlabLinked.fullPath, '42')
+  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(ipc.listProviderIssues).not.toHaveBeenCalled()
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useToastStore().items).toHaveLength(0)
 })
 
 it('loads issues for a connected remote without a cached provider repository', async () => {
@@ -166,7 +258,7 @@ it('loads issues for a connected remote without a cached provider repository', a
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/uncached' } })
   await flushPromises()
 
-  expect(ipc.mapProviderRepository).toHaveBeenCalledWith(account.connectionId, linked.fullPath)
+  expect(ipc.mapLinkedProviderRepository).toHaveBeenCalledWith(account.connectionId, linked.providerAccountId, linked.fullPath, null)
   expect(ipc.listProviderIssues).toHaveBeenCalledWith(repository, null, 'open')
   expect(wrapper.findAll('li')).toHaveLength(1)
 })
@@ -211,7 +303,7 @@ it('shows a typed unavailable remote session without a provider error toast', as
   expect(wrapper.text()).toContain(copy.unavailable)
   expect(useToastStore().items).toEqual([])
   expect(ipc.listBranches).not.toHaveBeenCalled()
-  expect(ipc.mapProviderRepository).not.toHaveBeenCalled()
+  expect(ipc.mapLinkedProviderRepository).not.toHaveBeenCalled()
   expect(ipc.listProviderIssues).not.toHaveBeenCalled()
   expect(ipc.getIssueTrackerBindings).not.toHaveBeenCalled()
 })
@@ -298,7 +390,7 @@ it('shows a missing local repository without provider or branch error toasts', a
 })
 
 it('toasts repository mapping failures after resolving a connected account', async () => {
-  ipc.mapProviderRepository.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Access expired' } })
+  ipc.mapLinkedProviderRepository.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Access expired' } })
 
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
@@ -633,7 +725,7 @@ it.each(['gitHub', 'gitLab'] as const)('lists unmentioned closed %s issues from 
     apiOrigin: 'https://gitlab.com/api/v4', webOrigin: 'https://gitlab.com' }
   const selectedRepository = { ...repository, connectionId: selectedAccount.connectionId }
   ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [selectedAccount], unavailable: [] } })
-  ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: selectedRepository })
+  ipc.mapLinkedProviderRepository.mockResolvedValue({ status: 'ok', data: { repository: selectedRepository } })
   const closed = { ...issue, number: 978, id: '978', title: 'Unmentioned closed issue', state: 'closed', source: kind }
   ipc.listProviderIssues.mockImplementation(async (_target: unknown, _cursor: unknown, state: string) => ({
     status: 'ok', data: { items: state === 'closed' ? [closed] : [issue], nextCursor: null },
@@ -716,7 +808,7 @@ it('looks up a closed GitLab issue mentioned by a branch', async () => {
   ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: {
     resolution: { kind: 'resolved', repository: gitlabLinked }, unrecognizedRemotes: [], unconnectedHosts: [],
   } })
-  ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: gitlabRepository })
+  ipc.mapLinkedProviderRepository.mockResolvedValue({ status: 'ok', data: { repository: gitlabRepository } })
   ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [], nextCursor: null } })
   ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'group/project#47', kind: 'localBranch', remoteName: null }] })
   ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: { ...issue, number: 47, id: '47', title: 'Closed GitLab issue',
@@ -1338,6 +1430,42 @@ it('shows an unavailable state and clears old rows when automatic provider sync 
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(copy.notSynced)
     expect(useToastStore().items).toEqual([])
     expect(vi.getTimerCount()).toBe(0)
+  } finally { wrapper.unmount(); vi.useRealTimers() }
+})
+
+it('shows unavailable without a failed job, toast or retry when a mapped GitLab project disappears during issue listing', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const gitlabAccount = { ...account, connectionId: 'gitlab|2', kind: 'gitLab', accountId: '2',
+    apiOrigin: 'https://gitlab.com/api/v4', webOrigin: 'https://gitlab.com',
+    providerAccountId: 'provider_account:2' }
+  const gitlabLinked = { providerAccountId: gitlabAccount.providerAccountId, host: 'gitlab.com', fullPath: 'group/project' }
+  const gitlabRepository = { ...repository, connectionId: gitlabAccount.connectionId, fullPath: gitlabLinked.fullPath,
+    webUrl: 'https://gitlab.com/group/project' }
+  ipc.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [gitlabAccount], unavailable: [] } })
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
+    resolution: { kind: 'resolved', repository: gitlabLinked }, unrecognizedRemotes: [], unconnectedHosts: [],
+  } })
+  ipc.mapLinkedProviderRepository.mockResolvedValueOnce({ status: 'ok', data: { repository: gitlabRepository } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/gitlab-project' } })
+  try {
+    await flushPromises()
+    expect(ipc.mapLinkedProviderRepository).toHaveBeenCalledTimes(1)
+    expect(wrapper.findAll('.issue-row')).toHaveLength(1)
+    ipc.listProviderIssues.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'provider_not_found', message: '404 Project Not Found',
+    } })
+    await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
+    await flushPromises()
+
+    expect(ipc.listProviderIssues).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+    expect(wrapper.text()).toContain(copy.unavailable)
+    expect(wrapper.findAll('.issue-row')).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(ISSUE_SYNC_FAILURE_BACKOFF_MS)
+    expect(ipc.listProviderIssues).toHaveBeenCalledTimes(2)
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
 

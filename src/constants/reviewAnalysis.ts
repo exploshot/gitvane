@@ -24,6 +24,8 @@ export const REVIEW_SECOND_PAGE_ORDINAL = 1
 export const REVIEW_HOTSPOT_WINDOW_SECONDS = 90 * 24 * 60 * 60
 export const REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND = 1000
 export const REVIEW_HOTSPOT_INDEX_POLL_MS = 300
+export const OWNERSHIP_SYNTAX_UNKNOWN_REASON = 'ownership syntax unknown'
+export type OwnershipWatchReason = 'budget' | 'unavailable'
 
 export const REVIEW_ANALYSIS_COPY = {
   title: 'Review plan',
@@ -34,6 +36,16 @@ export const REVIEW_ANALYSIS_COPY = {
   files: 'Files to inspect',
   hotspotsRepositoryUnavailable: 'The local repository is unavailable for file hotspots.',
   hotspotsUnavailable: 'File hotspots are unavailable.',
+  ownersTitle: 'CODEOWNERS coverage gaps',
+  ownersNoGaps: 'Every hotspot file has a matching owner rule.',
+  ownersUnavailable: 'CODEOWNERS coverage is unavailable.',
+  ownersNotLive: (reason: string) => `Coverage is not live: ${reason}`,
+  ownersWatchReason: {
+    budget: 'the native watcher directory or scan budget was exceeded.',
+    unavailable: 'native change notifications are unavailable.',
+  } satisfies Record<OwnershipWatchReason, string>,
+  ownersDirectoryFiles: (count: number) => `${pluralize(count, 'uncovered hotspot file')}`,
+  ownersFileDetail: (commitCount: number) => `${pluralize(commitCount, 'commit')}`,
   hotspotBadge: (file: FileHotspot) => `Hotspot · ${file.commitCount} commits`,
   hotspotDetail: (file: FileHotspot) =>
     `${file.commitCount} commits · +${file.insertions} −${file.deletions} · last touched ${new Date(file.lastTouch * REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND).toLocaleDateString()}`,

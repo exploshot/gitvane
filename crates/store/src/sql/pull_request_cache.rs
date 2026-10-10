@@ -17,7 +17,9 @@ use crate::sql::records::{
     MAX_TEXT_FIELD_BYTES, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
     fold_login, validate_login, validate_provider_origin, validate_text_field,
 };
-use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
+use crate::sql::repositories::provider_repository::{
+    ProviderRepositoryRepository, active_provider_repository,
+};
 use crate::sql::tables::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE};
 use crate::sql::types::{
     CredentialReference, ProviderHost, PullRequestState, RecordId, StoredDeployment,
@@ -261,6 +263,7 @@ pub fn next_conflict_retry_after(
 
     let retry = pr_dsl::pull_request
         .inner_join(repo_dsl::provider_repository)
+        .filter(active_provider_repository())
         .filter(repo_dsl::provider_account_id.eq(provider_account_id))
         .filter(pr_dsl::state.eq(PullRequestState::Open))
         .filter(pr_dsl::has_conflict.is_null())
@@ -406,6 +409,7 @@ pub(crate) fn register_account_repository(
     use crate::sql::schema::provider_repository::dsl as repo_dsl;
 
     let recorded_repository_id: Option<RecordId> = repo_dsl::provider_repository
+        .filter(active_provider_repository())
         .filter(repo_dsl::provider_account_id.eq(account_id))
         .filter(repo_dsl::remote_repository_id.eq(remote_repository_id))
         .select(repo_dsl::id)
@@ -672,6 +676,7 @@ pub fn list_pull_request_cache_targets(
             let query_limit = PROVIDER_REPOSITORY_LIST_LIMIT + 1;
             let mut query = repo_dsl::provider_repository
                 .inner_join(account_dsl::provider_account)
+                .filter(active_provider_repository())
                 .into_boxed();
 
             if let Some(cursor) = after {

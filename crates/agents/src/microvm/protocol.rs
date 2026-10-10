@@ -3,6 +3,7 @@ use std::{collections::VecDeque, io::Read};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::MAX_SESSION_EVENT_BYTES;
+use subtle::ConstantTimeEq;
 
 pub const PROTOCOL_VERSION: u8 = 1;
 pub const FRAME_LENGTH_PREFIX_BYTES: usize = 4;
@@ -16,8 +17,13 @@ pub const FRAME_METADATA_BYTES: usize = FRAME_VERSION_BYTES
     + HOST_NONCE_BYTES
     + FRAME_SEQUENCE_BYTES;
 pub const MAX_FRAME_PAYLOAD_BYTES: usize = MAX_SESSION_EVENT_BYTES;
+pub const MAX_EGRESS_FRAME_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 pub const HOST_NONCE_BYTES: usize = 32;
+pub const SHARE_CHALLENGE_HEX_BYTES: usize = HOST_NONCE_BYTES * 2;
 pub const MANIFEST_DIGEST_HEX_BYTES: usize = 64;
+pub const SHARE_MOUNT_POINT: &str = "/worktree";
+pub const SHARE_FILESYSTEM: &str = "virtiofs";
+pub const SHARE_TAG: &str = "gitvane-worktree";
 pub const DEFAULT_STDIO_QUEUE_FRAMES: usize = 16;
 pub const DEFAULT_CONTROL_QUEUE_FRAMES: usize = 8;
 pub const DEFAULT_MCP_QUEUE_FRAMES: usize = 8;
@@ -83,10 +89,14 @@ pub struct FrameLimits {
 
 impl FrameLimits {
     pub fn new(max_payload_bytes: usize) -> Result<Self> {
-        if max_payload_bytes == 0 || max_payload_bytes > MAX_FRAME_PAYLOAD_BYTES {
+        if max_payload_bytes == 0 || max_payload_bytes > MAX_EGRESS_FRAME_PAYLOAD_BYTES {
             return Err(invalid_frame());
         }
         Ok(Self { max_payload_bytes })
+    }
+
+    pub fn egress() -> Self {
+        Self { max_payload_bytes: MAX_EGRESS_FRAME_PAYLOAD_BYTES }
     }
 
     pub fn max_payload_bytes(self) -> usize {
@@ -118,7 +128,10 @@ impl GuestFrame {
         payload: Vec<u8>,
         limits: FrameLimits,
     ) -> Result<Self> {
-        if payload.len() > limits.max_payload_bytes || sequence == 0 {
+        if payload.len() > limits.max_payload_bytes
+            || (channel != GuestChannel::Egress && payload.len() > MAX_FRAME_PAYLOAD_BYTES)
+            || sequence == 0
+        {
             return Err(invalid_frame());
         }
         Ok(Self { channel, session_id, nonce, sequence, payload })
@@ -145,7 +158,10 @@ impl GuestFrame {
     }
 
     pub fn encode(&self, limits: FrameLimits) -> Result<Vec<u8>> {
-        if self.payload.len() > limits.max_payload_bytes {
+        if self.payload.len() > limits.max_payload_bytes
+            || (self.channel != GuestChannel::Egress
+                && self.payload.len() > MAX_FRAME_PAYLOAD_BYTES)
+        {
             return Err(invalid_frame());
         }
         let body_len =
@@ -188,6 +204,9 @@ impl GuestFrame {
         reader.read_exact(&mut header).map_err(|_| invalid_frame())?;
         let (channel, session_id, nonce, sequence) = parse_header(&header)?;
         let payload_len = total_len - FRAME_LENGTH_PREFIX_BYTES - FRAME_METADATA_BYTES;
+        if channel != GuestChannel::Egress && payload_len > MAX_FRAME_PAYLOAD_BYTES {
+            return Err(invalid_frame());
+        }
         let mut payload = vec![0; payload_len];
         reader.read_exact(&mut payload).map_err(|_| invalid_frame())?;
         Self::new(channel, session_id, nonce, sequence, payload, limits)
@@ -270,13 +289,21 @@ pub struct GuestHandshake {
     pub nonce: Vec<u8>,
     pub manifest_digest: String,
     #[serde(default)]
-    pub mount_root: Option<MountIdentity>,
+    pub mount_root: Option<MountReport>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MountReport {
+    pub mount_point: String,
+    pub filesystem: String,
+    pub tag: String,
+    pub challenge: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MountIdentity {
-    pub device: u64,
-    pub inode: u64,
+    pub sha256: String,
 }
 
 impl GuestHandshake {
@@ -287,7 +314,7 @@ impl GuestHandshake {
                 reason: MicroVmRefusal::InvalidGuestProtocol,
             })?;
         if let Some(root) = value.get(MOUNT_ROOT_FIELD) {
-            serde_json::from_value::<Option<MountIdentity>>(root.clone()).map(drop).map_err(
+            serde_json::from_value::<Option<MountReport>>(root.clone()).map(drop).map_err(
                 |_| Error::MicroVmRefused {
                     stage: MicroVmStage::Mount,
                     reason: MicroVmRefusal::ShareMountMismatch,
@@ -300,8 +327,15 @@ impl GuestHandshake {
         })
     }
 
-    pub fn verify_mount_root(&self, expected: MountIdentity) -> Result<()> {
-        if self.mount_root != Some(expected) {
+    pub fn verify_mount_root(&self, expected_challenge: &str) -> Result<()> {
+        if !matches!(&self.mount_root, Some(report)
+            if report.mount_point == SHARE_MOUNT_POINT
+                && report.filesystem == SHARE_FILESYSTEM
+                && report.tag == SHARE_TAG
+                && report.challenge.len() == SHARE_CHALLENGE_HEX_BYTES
+                && expected_challenge.len() == SHARE_CHALLENGE_HEX_BYTES
+                && bool::from(report.challenge.as_bytes().ct_eq(expected_challenge.as_bytes())))
+        {
             return Err(Error::MicroVmRefused {
                 stage: MicroVmStage::Mount,
                 reason: MicroVmRefusal::ShareMountMismatch,

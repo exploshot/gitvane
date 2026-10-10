@@ -95,7 +95,8 @@ pub(crate) fn conditional() {}
         files = [(tests / module).resolve() for module in modules]
         self.assertIn('mod linux_backend;', main)
         files.append(tests / 'linux_backend.rs')
-        self.assertEqual(len(files), 13)
+        self.assertGreater(len(files), 0)
+        self.assertEqual(len(files), 15)
         declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:pub\s+)?(?:async\s+)?fn\s+(\w+)')
         names = []
         for file in files:
@@ -293,22 +294,21 @@ pub(crate) fn conditional() {}
         for package, main_path, expected_modules in cases:
             main = root / main_path
             modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
+            self.assertGreater(len(modules), 0)
             self.assertEqual(len(modules), expected_modules)
-            names = []
-            for relative in modules:
-                source = (main.parent / relative).resolve()
-                names.extend(re.findall(
-                    r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
-                    source.read_text(),
-                ))
+            names = module.declared_target_test_names(main, 'x86_64-unknown-linux-gnu')
+            self.assertGreater(len(names), 0)
             if package == 'providers':
-                self.assertIn('rejected_named_record_keeps_a_package_marker', names)
-                self.assertIn('rejected_package_marker_survives_missing_and_invalid_identifiers', names)
-                self.assertIn('rejection_before_package_identity_has_no_marker', names)
+                self.assertIn('advisory_sync::rejected_named_record_keeps_a_package_marker', names)
+                self.assertIn('advisory_sync::rejected_package_marker_survives_missing_and_invalid_identifiers', names)
+                self.assertIn('advisory_sync::rejection_before_package_identity_has_no_marker', names)
+                self.assertIn('egress::production_gateway_public_tls_denial_rebinding_and_redirect', names)
             self.assertEqual(len(names), module.CONSOLIDATED_TESTS[package][1])
             self.assertEqual(len(set(names)), len(names))
+            basenames = [name.rsplit('::', 1)[-1] for name in names]
+            self.assertGreater(len(basenames), 0)
             self.assertEqual(
-                hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+                hashlib.sha256('\n'.join(sorted(basenames)).encode()).hexdigest(),
                 module.EXPECTED_NAME_DIGESTS[package],
             )
 

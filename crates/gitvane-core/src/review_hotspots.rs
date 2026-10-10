@@ -1,6 +1,6 @@
 use review_analysis::{
-    ReviewAnalysisPhaseDurations, ReviewHotspotInput, ReviewOrderRuleInput,
-    analyze_pull_request_with_rules_and_hotspots,
+    ReviewAnalysisCallbacks, ReviewAnalysisPhaseDurations, ReviewHotspotInput,
+    ReviewOrderRuleInput, analyze_pull_request_with_rules_and_hotspots,
 };
 use shared_errors::{Error, Result, ReviewRepositoryRejection};
 use shared_types::{ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage};
@@ -50,9 +50,7 @@ pub fn analyze_with_repository_hotspots(
                 inventory,
                 rules,
                 &availability,
-                progress,
-                begin,
-                publish,
+                ReviewAnalysisCallbacks { progress, begin, publish },
             );
         }
     };
@@ -83,8 +81,6 @@ pub fn analyze_with_repository_hotspots(
         inventory,
         rules,
         &availability,
-        progress,
-        begin,
-        publish,
+        ReviewAnalysisCallbacks { progress, begin, publish },
     )
 }

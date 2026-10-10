@@ -11,6 +11,8 @@ use shared_types::{
 use crate::views::{render_table, sanitize};
 
 const STALE_REMOTE_URL_HINT: &str = "remote URL is stale";
+const SUPERSEDED_IDENTITY: &str = "repository identity superseded";
+const SUPERSEDED_BY_PROJECT: &str = "repository identity superseded by project";
 
 const LIST_TITLE: &str = "Pull requests";
 const LIST_HEADERS: [&str; 11] = [
@@ -169,6 +171,12 @@ pub fn saved_view_matches(matches: &SavedPrViewResults) -> String {
 pub fn link(outcome: &ForwardRepositoryLinkOutcome) -> String {
     let verdict = match &outcome.resolution {
         ForwardRepositoryLinkResolution::Unavailable => "repository unavailable".to_owned(),
+        ForwardRepositoryLinkResolution::Superseded { replacement_remote_id, .. } => {
+            match replacement_remote_id {
+                Some(remote_id) => format!("{SUPERSEDED_BY_PROJECT} {}", sanitize(remote_id)),
+                None => SUPERSEDED_IDENTITY.to_owned(),
+            }
+        }
         ForwardRepositoryLinkResolution::NoRemote => "no remotes".to_owned(),
         ForwardRepositoryLinkResolution::UnrecognizedRemotes => "remotes unrecognized".to_owned(),
         ForwardRepositoryLinkResolution::UnconnectedHost => "provider host unconnected".to_owned(),

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { commands } from '@/types/generated/bindings'
 import { unwrapIpc } from '@/api/ipcResult'
+import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
+import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -9,9 +10,8 @@ import GcReviewAnalysisFileTree from '@/components/molecules/GcReviewAnalysisFil
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
-import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import type { ReviewAnalysisRecovery, ReviewPageRecovery } from '@/stores/reviewAnalysis'
-import { expansionNodeKey, useReviewDensity } from '@/composables/useReviewDensity'
+import { expansionNodeKey, useReviewDensity, type ReviewFoldGroup } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY as copy,
   REVIEW_ANALYSIS_ICONS,
@@ -25,22 +25,23 @@ import {
   REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND,
   REVIEW_HOTSPOT_INDEX_POLL_MS,
 } from '@/constants/reviewAnalysis'
-import type {
-  FileHotspot,
-  FileHotspots,
-  ReviewAnalysis,
-  ReviewAnalysisManifest,
-  ReviewAnchor,
-  ReviewBranch,
-  ReviewDensity,
-  ReviewFile,
-  ReviewNodeId,
-  ReviewSection,
-  ReviewStack,
-  ReviewStackTree,
-  SetReviewDensityRequest,
-  SetReviewNodeExpandedRequest,
-  SetReviewNodesExpandedRequest,
+import {
+  commands,
+  type FileHotspot,
+  type FileHotspots,
+  type ReviewAnalysis,
+  type ReviewAnalysisManifest,
+  type ReviewAnchor,
+  type ReviewBranch,
+  type ReviewDensity,
+  type ReviewFile,
+  type ReviewNodeId,
+  type ReviewSection,
+  type ReviewStack,
+  type ReviewStackTree,
+  type SetReviewDensityRequest,
+  type SetReviewNodeExpandedRequest,
+  type SetReviewNodesExpandedRequest,
 } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
@@ -114,18 +115,21 @@ const view = useReviewDensity(
   () => props.expandedNodeKeysByStackId,
 )
 const hotspotResult = ref<FileHotspots | null>(null)
+const ownership = useOwnershipGaps(() => props.repositoryPath)
 let hotspotRequest = 0
-watch(() => [props.repositoryPath, props.analysis?.scope.headOid] as const, async ([path], _previous, onCleanup) => {
+watch(() => [props.repositoryPath, props.analysis?.scope.headOid,
+  ownership.repositoryAvailable.value, ownership.repositoryRevision.value] as const,
+async ([path, , repositoryAvailable], _previous, onCleanup) => {
   const request = ++hotspotRequest
   let timer: ReturnType<typeof setTimeout> | null = null
   onCleanup(() => {
     hotspotRequest += 1
     if (timer !== null) clearTimeout(timer)
   })
-  hotspotResult.value = path === null || path === undefined
+  hotspotResult.value = path === null || path === undefined || !repositoryAvailable
     ? { state: 'unavailable', reason: copy.hotspotsRepositoryUnavailable }
     : null
-  if (path === null || path === undefined) return
+  if (path === null || path === undefined || !repositoryAvailable) return
   const repositoryPath = path
   const current = (): boolean => request === hotspotRequest
   const since = Math.floor(Date.now() / REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
@@ -362,6 +366,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
     </div>
     <template v-if="analysis !== null && !needsRepository">
       <p v-if="hotspotResult?.state === 'unavailable'" class="review-analysis-unavailable" role="status">{{ copy.hotspotsUnavailable }}</p>
+      <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" />
       <section class="review-analysis-intent">
         <p class="review-analysis-label">{{ copy.intent }}</p>
         <p>{{ analysis.summary }}</p>

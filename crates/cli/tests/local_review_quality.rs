@@ -926,7 +926,6 @@ async fn local_review_agent_uses_owned_configured_host() {
         .args(["review", "local", "agent", "capability", "--resource-dir", resource])
         .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data)
         .env(RUNNER_PROFILES_ENV, RUNNER_PROFILE)
-        .env(RESOURCE_DIR_ENV, resource)
         .output()
         .expect("capability command");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -1220,7 +1219,7 @@ async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
     assert_eq!(unavailable["result"]["data"]["data"]["reason"]["kind"], "VmUnavailable");
 
     let resources = review_resources(fixture.temp.path());
-    let discovered = Command::new(env!("CARGO_BIN_EXE_gv"))
+    let environment_only = Command::new(env!("CARGO_BIN_EXE_gv"))
         .arg("--repo")
         .arg(&fixture.path)
         .arg("--json")
@@ -1228,11 +1227,33 @@ async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
         .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data)
         .env(RESOURCE_DIR_ENV, &resources)
         .output()
-        .expect("discovered VM command");
-    assert!(discovered.status.success(), "{}", String::from_utf8_lossy(&discovered.stderr));
-    let discovered: Value = serde_json::from_slice(&discovered.stdout).expect("check run JSON");
-    assert_eq!(discovered["result"]["data"]["kind"], "Started");
-    assert_eq!(discovered["result"]["data"]["data"]["run"]["verdict"]["kind"], "NotRun");
+        .expect("environment-only VM command");
+    assert!(environment_only.status.success());
+    let environment_only: Value =
+        serde_json::from_slice(&environment_only.stdout).expect("environment-only check run JSON");
+    assert_eq!(environment_only["result"]["data"]["kind"], "Refused");
+    assert_eq!(environment_only["result"]["data"]["data"]["reason"]["kind"], "VmUnavailable");
+    let explicit = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args([
+            "review",
+            "local",
+            "check",
+            "run",
+            "--request",
+            &checks,
+            "--resource-dir",
+            resources.to_str().expect("resource path"),
+        ])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data)
+        .output()
+        .expect("explicit VM command");
+    assert!(explicit.status.success(), "{}", String::from_utf8_lossy(&explicit.stderr));
+    let explicit: Value = serde_json::from_slice(&explicit.stdout).expect("check run JSON");
+    assert_eq!(explicit["result"]["data"]["kind"], "Started");
+    assert_eq!(explicit["result"]["data"]["data"]["run"]["verdict"]["kind"], "NotRun");
 
     let latest = request(json!({"repository_path":path,"id":REVIEW_ID,"head_oid":second_text}));
     let (code, unconfigured) = json_command(
@@ -1246,9 +1267,9 @@ async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
 
     let sql = store::open_peer_sql_store(&data).expect("shared SQL store");
     let common = fixture.repo.path().canonicalize().expect("common repository");
-    let started_at = discovered["result"]["data"]["data"]["run"]["started_at"]
+    let started_at = explicit["result"]["data"]["data"]["run"]["started_at"]
         .as_i64()
-        .expect("discovered run timestamp")
+        .expect("explicit run timestamp")
         + 1;
     let run = shared_types::LocalCheckRun {
         head_oid: shared_types::LocalCommitOid::new(second_text.clone()),

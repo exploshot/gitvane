@@ -1,8 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
+import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
-import type { Pinia } from 'pinia'
 
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import GcCouplingWarnings from '@/components/molecules/GcCouplingWarnings.vue'

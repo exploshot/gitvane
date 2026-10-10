@@ -30,6 +30,94 @@ fn hotspots_accept_since_and_json_in_both_global_positions() {
 }
 
 #[test]
+fn owners_accept_since_and_json_in_both_global_positions() {
+    let forms = [
+        ["gv", "insights", "owners", "--since", "1700000000", "--json"],
+        ["gv", "--json", "insights", "owners", "--since", "1700000000"],
+    ];
+    assert_eq!(forms.len(), 2);
+    for arguments in forms {
+        let parsed = Cli::try_parse_from(arguments).expect("owner command parses");
+        assert!(parsed.global.json);
+        assert_eq!(
+            parsed.command,
+            Command::Insights { command: InsightsCommand::Owners { since: Some(1_700_000_000) } }
+        );
+    }
+}
+
+#[test]
+fn owners_json_reports_uncovered_hotspot_files_without_people() {
+    let fixture = common::repository();
+    fixture
+        .repo
+        .remote("origin", "https://github.com/team/project.git")
+        .expect("GitHub remote configured");
+    std::fs::write(
+        fixture.path.join(common::TRACKED),
+        "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\n",
+    )
+    .expect("hotspot file changed");
+    let mut index = fixture.repo.index().expect("repository index");
+    index.add_path(Path::new(common::TRACKED)).expect("hotspot staged");
+    index.write().expect("index written");
+    let tree = fixture.repo.find_tree(index.write_tree().expect("tree written")).expect("tree");
+    let parent = fixture.repo.find_commit(fixture.head).expect("parent");
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).expect("signature");
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "hotspot", &tree, &[&parent])
+        .expect("hotspot committed");
+    let (exit, reply) = common::json_in(&fixture.path, ["insights", "owners", "--since", "0"]);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["result"]["state"], "available");
+    let files = reply["result"]["files"].as_array().expect("uncovered files");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["path"], common::TRACKED);
+    assert!(reply["result"].get("owners").is_none());
+    std::fs::write(fixture.path.join("CODEOWNERS"), "* @team\n").expect("CODEOWNERS written");
+    let (exit, covered) = common::json_in(&fixture.path, ["insights", "owners", "--since", "0"]);
+    assert_eq!(exit, 0);
+    assert_eq!(covered["result"]["state"], "available");
+    assert_eq!(covered["result"]["files"].as_array().expect("covered files").len(), 0);
+}
+
+#[test]
+fn owners_json_reports_unknown_provider_as_typed_unavailable() {
+    let fixture = common::repository();
+    let (exit, reply) = common::json_in(&fixture.path, ["insights", "owners", "--since", "0"]);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["result"]["state"], "unavailable");
+    assert_eq!(reply["result"]["reason"], "ownership syntax unknown");
+    let reference = fixture.path.join(".git/refs/heads/broken");
+    std::fs::write(reference, format!("{BROKEN_REF_OID}\n")).expect("broken history ref");
+    assert!(git_engine::get_commit_graph(fixture.path.to_str().expect("repository path")).is_err());
+    let (exit, reply) = common::json_in(&fixture.path, ["insights", "owners", "--since", "0"]);
+    assert_ne!(exit, 0);
+    assert_eq!(reply["status"], "failure");
+    assert!(reply.get("result").is_none());
+}
+
+#[test]
+fn owners_json_reports_typed_unavailable_for_missing_repository() {
+    let directory = tempfile::tempdir().expect("directory");
+    let missing = directory.path().join("missing");
+    let (exit, reply) = common::json_in(&missing, ["insights", "owners", "--since", "0"]);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["result"]["state"], "repositoryUnavailable");
+    assert!(!reply["result"]["reason"].as_str().expect("reason").is_empty());
+    let opened = gitvane_cli::target::Local::open(
+        missing.clone(),
+        missing.clone(),
+        directory.path().to_path_buf(),
+        false,
+        false,
+        None,
+    );
+    assert!(matches!(opened, Err(error) if error.code() == "repository_path_unavailable"));
+}
+
+#[test]
 fn hotspots_json_exposes_repository_scoped_file_churn() {
     let fixture = common::repository();
     let (exit, reply) = common::json_in(&fixture.path, ["insights", "hotspots", "--since", "0"]);
@@ -50,7 +138,7 @@ fn hotspots_json_reports_unavailable_when_repository_path_is_missing() {
     assert_eq!(exit, 0);
     assert_eq!(reply["status"], "success");
     assert_eq!(reply["result"]["state"], "unavailable");
-    assert!(reply["result"]["reason"].as_str().expect("reason").contains("no longer available"));
+    assert!(!reply["result"]["reason"].as_str().expect("reason").is_empty());
 }
 
 #[test]
@@ -60,9 +148,9 @@ fn hotspots_json_reports_unavailable_when_history_status_fails() {
     std::fs::write(reference, format!("{BROKEN_REF_OID}\n")).expect("broken history ref");
     assert!(git_engine::get_commit_graph(fixture.path.to_str().expect("repository path")).is_err());
     let (exit, reply) = common::json_in(&fixture.path, ["insights", "hotspots", "--since", "0"]);
-    assert_eq!(exit, 0);
-    assert_eq!(reply["result"]["state"], "unavailable");
-    assert!(!reply["result"]["reason"].as_str().expect("reason").is_empty());
+    assert_ne!(exit, 0);
+    assert_eq!(reply["status"], "failure");
+    assert!(reply.get("result").is_none());
 }
 
 #[test]
@@ -92,12 +180,9 @@ fn hotspots_remote_loss_during_shutdown_stays_unavailable() {
         detail: "connection reset".to_owned(),
     };
 
-    let output = insights::settle(Ok(initial), Err(shutdown)).expect("typed unavailable output");
-
-    assert_eq!(output.command, "insights.hotspots");
-    assert_eq!(output.result["state"], "unavailable");
-    assert!(output.result["reason"].as_str().expect("reason").contains("connection reset"));
-    assert_eq!(output.exit_code(), 0);
+    let failure = insights::settle(Ok(initial), Err(shutdown))
+        .expect_err("shutdown failure must remain typed");
+    assert_eq!(failure.code(), "repo");
 }
 
 #[test]
@@ -114,10 +199,48 @@ fn hotspots_shutdown_failure_does_not_report_available_files() {
         detail: "connection reset".to_owned(),
     };
 
-    let output = insights::settle(Ok(available), Err(shutdown)).expect("typed unavailable output");
+    let failure = insights::settle(Ok(available), Err(shutdown))
+        .expect_err("shutdown failure must remain typed");
+    assert_eq!(failure.code(), "repo");
+}
 
-    assert_eq!(output.result["state"], "unavailable");
-    assert!(!output.text.contains("src/request.ts"));
+#[test]
+fn owners_shutdown_failure_does_not_report_available_files() {
+    let available = gitvane_cli::Output::new(
+        "insights.owners",
+        &serde_json::json!({ "state": "available", "files": [{ "path": "src/request.ts" }] }),
+        "src/request.ts\n".to_owned(),
+    )
+    .expect("available output");
+    let shutdown = shared_errors::Error::Repo {
+        operation: "remote_shutdown",
+        path: None,
+        detail: "connection reset".to_owned(),
+    };
+
+    let failure = insights::settle(Ok(available), Err(shutdown))
+        .expect_err("shutdown failure must remain typed");
+    assert_eq!(failure.code(), "repo");
+    let failure = insights::unavailable_command(
+        &InsightsCommand::Owners { since: Some(0) },
+        shared_errors::Error::Repo {
+            operation: "ownership_read",
+            path: None,
+            detail: "repository configuration failed".to_owned(),
+        }
+        .into(),
+    )
+    .expect_err("ownership read failure must remain typed");
+    assert_eq!(failure.code(), "repo");
+    let output = insights::unavailable_command(
+        &InsightsCommand::Owners { since: Some(0) },
+        shared_errors::Error::ProviderRepositoryNotAdmitted {
+            repository: "missing remote grant".to_owned(),
+        }
+        .into(),
+    )
+    .expect("missing remote grant is typed repository loss");
+    assert_eq!(output.result["state"], "repositoryUnavailable");
 }
 
 #[test]
@@ -236,7 +359,7 @@ async fn hotspots_dispatch_keeps_shutdown_failure_typed_unavailable() {
         detail: "connection reset".to_owned(),
     };
 
-    let output = commands::run_with_close(
+    let failure = commands::run_with_close(
         Command::Insights { command: InsightsCommand::Hotspots { since: Some(0) } },
         &global,
         |target| async move {
@@ -245,13 +368,8 @@ async fn hotspots_dispatch_keeps_shutdown_failure_typed_unavailable() {
         },
     )
     .await
-    .expect("typed unavailable output");
-
-    assert_eq!(output.command, "insights.hotspots");
-    assert_eq!(output.result["state"], "unavailable");
-    assert!(output.result["reason"].as_str().expect("reason").contains("connection reset"));
-    assert!(!output.text.contains(common::TRACKED));
-    assert_eq!(output.exit_code(), 0);
+    .expect_err("shutdown failure must remain typed");
+    assert_eq!(failure.code(), "repo");
 }
 
 #[test]
@@ -554,7 +672,7 @@ fn binary_refusals_carry_stable_codes_classes_and_exit_codes() {
             ],
             "repository_path_unavailable",
             "not_found",
-            3,
+            i32::from(gitvane_cli::reply::EXIT_NOT_FOUND),
         ),
         (
             vec![

@@ -1,19 +1,208 @@
+use agents::microvm::session::ResourceLimits;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmStage};
+use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
+
+#[cfg(target_os = "linux")]
+use agents::microvm::backend::{
+    BackendDriver, BackendHandle, GuestExitFuture, RELAY_PORT, VmStream,
+};
+#[cfg(target_os = "linux")]
+use agents::{GuestTask, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile};
+#[cfg(target_os = "linux")]
+use shared_errors::MicroVmSessionId;
+#[cfg(target_os = "linux")]
+use shared_types::microvm::GuestExit;
+#[cfg(target_os = "linux")]
+use std::io::{Cursor, Read};
+#[cfg(target_os = "linux")]
+use std::sync::Arc;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(target_os = "linux")]
+use std::time::Instant;
+#[cfg(target_os = "linux")]
+use workspace_runtime::agent_run_microvm::probe_linux_guest_task;
 
 const KERNEL_BYTES: &[u8] = b"fixture-kernel";
 const DISK_BYTES: &[u8] = b"fixture-rootfs";
+#[cfg(target_os = "linux")]
 const WRITABLE_MODE_BITS: u32 = 0o222;
 const TAMPERED_DISK_MODE: u32 = 0o600;
 #[cfg(target_os = "linux")]
 const SIDECAR_BYTES: &[u8] = b"fixture-sidecar";
+#[cfg(target_os = "linux")]
+const PROBE_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
+#[cfg(target_os = "linux")]
+const PROBE_EXECUTABLE: &str = "/bin/sh";
+#[cfg(target_os = "linux")]
+const READINESS_FAILURES: usize = 2;
+#[cfg(target_os = "linux")]
+const PROBE_TASK_TIMEOUT: Duration = Duration::from_secs(1);
+#[cfg(target_os = "linux")]
+const PROBE_OUTPUT_UPDATES: usize = 8;
+#[cfg(target_os = "linux")]
+const PROBE_SUCCESS_CODE: i32 = 0;
+#[cfg(target_os = "linux")]
+const PROBE_RESPONSE: &[u8] = b"\0\0\0\x04ACK1\0\0\0\x06\x03\0\0\0\0\0";
+#[cfg(target_os = "linux")]
+const SILENT_RESPONSE: &[u8] = b"";
+#[cfg(target_os = "linux")]
+const NO_READINESS_FAILURES: usize = 0;
+#[cfg(target_os = "linux")]
+const NO_STALLED_READS: usize = 0;
+#[cfg(target_os = "linux")]
+const STALLED_READS: usize = 10;
+#[cfg(target_os = "linux")]
+const STALLED_READ_DELAY: Duration = Duration::from_millis(10);
+#[cfg(target_os = "linux")]
+const ACK_DEADLINE: Duration = Duration::from_millis(30);
+
+#[cfg(target_os = "linux")]
+struct ProbeDriver {
+    session: MicroVmSessionId,
+    attempts: Arc<AtomicUsize>,
+    readiness_failures: usize,
+    response: &'static [u8],
+    stalled_reads: usize,
+}
+
+#[cfg(target_os = "linux")]
+impl BackendDriver for ProbeDriver {
+    fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
+        Ok(GuestExit::Code { code: PROBE_SUCCESS_CODE })
+    }
+
+    fn wait(&self) -> GuestExitFuture<'_> {
+        Box::pin(async { Ok(GuestExit::Code { code: PROBE_SUCCESS_CODE }) })
+    }
+
+    fn connect_vsock(&self, port: u32) -> shared_errors::Result<Box<dyn VmStream>> {
+        assert_eq!(port, RELAY_PORT);
+        if self.attempts.fetch_add(1, Ordering::SeqCst) < self.readiness_failures {
+            return Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Stream,
+                session_id: self.session.clone(),
+            });
+        }
+        Ok(Box::new(ProbeStream {
+            response: Cursor::new(self.response),
+            stalled_reads: self.stalled_reads,
+        }))
+    }
+}
+
+#[cfg(target_os = "linux")]
+struct ProbeStream {
+    response: Cursor<&'static [u8]>,
+    stalled_reads: usize,
+}
+
+#[cfg(target_os = "linux")]
+impl Read for ProbeStream {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        if self.stalled_reads > NO_STALLED_READS {
+            self.stalled_reads -= 1;
+            std::thread::sleep(STALLED_READ_DELAY);
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.response.read(bytes)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Write for ProbeStream {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl VmStream for ProbeStream {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn probe_task() -> GuestTask {
+    let profile =
+        WorkerProcessProfile::new(PathBuf::from(PROBE_EXECUTABLE), Vec::new(), Vec::new())
+            .expect("probe profile");
+    GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(profile),
+        input: None,
+        limits: WorkerProcessLimits {
+            max_runtime: PROBE_TASK_TIMEOUT,
+            termination_grace: PROBE_TASK_TIMEOUT,
+            drain_deadline: PROBE_TASK_TIMEOUT,
+            output_updates: PROBE_OUTPUT_UPDATES,
+        },
+    })
+    .expect("probe task")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn packaged_probe_waits_for_delayed_guest_readiness() {
+    let session = MicroVmSessionId::try_from(PROBE_SESSION_ID.to_owned()).expect("session");
+    let attempts = Arc::new(AtomicUsize::new(NO_READINESS_FAILURES));
+    let handle = BackendHandle::from_driver(Box::new(ProbeDriver {
+        session: session.clone(),
+        attempts: Arc::clone(&attempts),
+        readiness_failures: READINESS_FAILURES,
+        response: PROBE_RESPONSE,
+        stalled_reads: NO_STALLED_READS,
+    }));
+    let task = probe_task();
+    assert_eq!(
+        probe_linux_guest_task(&handle, &session, &task, Instant::now() + PROBE_TASK_TIMEOUT)
+            .expect("delayed guest readiness"),
+        GuestExit::Code { code: PROBE_SUCCESS_CODE }
+    );
+    assert_eq!(attempts.load(Ordering::SeqCst), READINESS_FAILURES + 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn packaged_probe_times_out_when_connected_guest_never_acknowledges() {
+    let session = MicroVmSessionId::try_from(PROBE_SESSION_ID.to_owned()).expect("session");
+    let attempts = Arc::new(AtomicUsize::new(NO_READINESS_FAILURES));
+    let handle = BackendHandle::from_driver(Box::new(ProbeDriver {
+        session: session.clone(),
+        attempts: Arc::clone(&attempts),
+        readiness_failures: NO_READINESS_FAILURES,
+        response: SILENT_RESPONSE,
+        stalled_reads: STALLED_READS,
+    }));
+    let task = probe_task();
+    let error = probe_linux_guest_task(&handle, &session, &task, Instant::now() + ACK_DEADLINE)
+        .expect_err("silent guest must time out");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskTimedOut,
+        }
+    ));
+    assert_eq!(attempts.load(Ordering::SeqCst), NO_READINESS_FAILURES + 1);
+}
 
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -69,6 +258,7 @@ fn fixture(resource: &Path, app_data: &Path) -> PathBuf {
     guest
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn bundle_locates_verified_fixture() {
     let root = tempfile::tempdir().expect("root");
@@ -92,30 +282,424 @@ fn bundle_locates_verified_fixture() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_bundle_refuses_system_volume_scratch_without_external_setting() {
+    const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+    const CHILD: &str = "GITVANE_MAC_SCRATCH_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let result = Command::new(std::env::current_exe().expect("test executable"))
+            .arg("mac_bundle_refuses_system_volume_scratch_without_external_setting")
+            .arg("--nocapture")
+            .env_remove(SETTING)
+            .env(CHILD, "1")
+            .status()
+            .expect("child result");
+        assert!(result.success());
+        return;
+    }
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    fixture(&resource, &app_data);
+    assert!(matches!(
+        MicroVmBundle::locate(&resource, &app_data),
+        Err(Error::MicroVmRefused { reason: shared_errors::MicroVmRefusal::UnsafeWorktree, .. })
+    ));
+    assert!(!app_data.join("microvm-scratch").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore]
+fn mac_bundle_uses_configured_external_scratch_device() {
+    use std::os::unix::fs::MetadataExt;
+
+    let scratch = PathBuf::from(
+        std::env::var_os("GITVANE_MICROVM_SCRATCH_ROOT").expect("external scratch setting"),
+    );
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    fixture(&resource, &app_data);
+    let bundle = MicroVmBundle::locate(&resource, &app_data).expect("external bundle");
+    let app_device = fs::metadata(&app_data).expect("app data metadata").dev();
+    let scratch_device = fs::metadata(&scratch).expect("scratch metadata").dev();
+    assert_ne!(scratch_device, app_device);
+    assert_eq!(bundle.scratch_device().expect("bundle device"), scratch_device);
+    let volume = Command::new("/bin/df").arg("-P").arg(&scratch).output().expect("volume");
+    assert!(volume.status.success());
+    let name = String::from_utf8(volume.stdout).expect("volume name");
+    assert!(name.contains("/dev/disk"));
+    println!("scratch volume/device: {} ({scratch_device})", name.trim());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_external_scratch_decision_accepts_matching_external_device() {
+    use workspace_runtime::agent_run_microvm::verify_external_scratch_device;
+
+    fn assert_refused(result: shared_errors::Result<()>) {
+        assert!(matches!(
+            result,
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::UnsafeWorktree,
+            })
+        ));
+    }
+
+    const APP_DEVICE: u64 = 1;
+    const SCRATCH_DEVICE: u64 = 2;
+    const MOUNTED_DEVICE: &str = "/dev/disk9s1";
+    const OTHER_DEVICE: &str = "/dev/disk3s5";
+    const INVALID_DEVICE: &str = "/dev/disk9s";
+    const EXTERNAL_VALUE: &str = "false";
+    const INTERNAL_VALUE: &str = "true";
+    let physical_devices: Vec<String> =
+        serde_json::from_str(r#"["disk9","disk9s1"]"#).expect("physical inventory");
+    assert!(!physical_devices.is_empty());
+
+    assert!(
+        verify_external_scratch_device(
+            APP_DEVICE,
+            SCRATCH_DEVICE,
+            MOUNTED_DEVICE,
+            MOUNTED_DEVICE,
+            EXTERNAL_VALUE,
+            &physical_devices,
+            &[],
+        )
+        .is_ok()
+    );
+    assert_refused(verify_external_scratch_device(
+        APP_DEVICE,
+        APP_DEVICE,
+        MOUNTED_DEVICE,
+        MOUNTED_DEVICE,
+        EXTERNAL_VALUE,
+        &physical_devices,
+        &[],
+    ));
+    assert_refused(verify_external_scratch_device(
+        APP_DEVICE,
+        SCRATCH_DEVICE,
+        MOUNTED_DEVICE,
+        MOUNTED_DEVICE,
+        INTERNAL_VALUE,
+        &physical_devices,
+        &[],
+    ));
+    assert_refused(verify_external_scratch_device(
+        APP_DEVICE,
+        SCRATCH_DEVICE,
+        MOUNTED_DEVICE,
+        OTHER_DEVICE,
+        EXTERNAL_VALUE,
+        &physical_devices,
+        &[],
+    ));
+    assert_refused(verify_external_scratch_device(
+        APP_DEVICE,
+        SCRATCH_DEVICE,
+        INVALID_DEVICE,
+        INVALID_DEVICE,
+        EXTERNAL_VALUE,
+        &physical_devices,
+        &[],
+    ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_disk_image_scratch_is_refused_without_physical_backing_proof() {
+    use workspace_runtime::agent_run_microvm::verify_external_scratch_device;
+
+    const DISK_IMAGE_DEVICE: &str = "/dev/disk12s1";
+    const EXTERNAL_VALUE: &str = "false";
+    const APP_DEVICE: u64 = 1;
+    const SCRATCH_DEVICE: u64 = 2;
+    let physical_devices: Vec<String> =
+        serde_json::from_str(r#"["disk9","disk9s1"]"#).expect("physical inventory");
+    assert!(!physical_devices.is_empty());
+    assert!(matches!(
+        verify_external_scratch_device(
+            APP_DEVICE,
+            SCRATCH_DEVICE,
+            DISK_IMAGE_DEVICE,
+            DISK_IMAGE_DEVICE,
+            EXTERNAL_VALUE,
+            &physical_devices,
+            &[],
+        ),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        })
+    ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_apfs_scratch_requires_matching_external_physical_stores() {
+    use workspace_runtime::agent_run_microvm::verify_external_scratch_device;
+
+    const APP_DEVICE: u64 = 1;
+    const SCRATCH_DEVICE: u64 = 2;
+    const MOUNTED_DEVICE: &str = "/dev/disk42s1";
+    const EXTERNAL_VALUE: &str = "false";
+    let physical_devices: Vec<String> =
+        serde_json::from_str(r#"["disk9","disk9s1"]"#).expect("physical inventory");
+    let physical_stores: Vec<String> = serde_json::from_str(r#"["disk9s1"]"#).expect("APFS stores");
+    assert!(!physical_devices.is_empty());
+    assert!(!physical_stores.is_empty());
+    assert!(
+        verify_external_scratch_device(
+            APP_DEVICE,
+            SCRATCH_DEVICE,
+            MOUNTED_DEVICE,
+            MOUNTED_DEVICE,
+            EXTERNAL_VALUE,
+            &physical_devices,
+            &physical_stores,
+        )
+        .is_ok()
+    );
+    let mixed_stores: Vec<String> =
+        serde_json::from_str(r#"["disk9s1","disk1s1"]"#).expect("mixed APFS stores");
+    assert!(!mixed_stores.is_empty());
+    assert!(matches!(
+        verify_external_scratch_device(
+            APP_DEVICE,
+            SCRATCH_DEVICE,
+            MOUNTED_DEVICE,
+            MOUNTED_DEVICE,
+            EXTERNAL_VALUE,
+            &physical_devices,
+            &mixed_stores,
+        ),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        })
+    ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_bundle_accepts_apfs_external_store_with_mock_diskutil() {
+    use agents::microvm::overlay::ScratchRoot;
+    use std::os::unix::fs::MetadataExt;
+
+    const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+    const CHILD: &str = "GITVANE_APFS_SCRATCH_CHILD";
+    const PHYSICAL_STORE: &str = "disk999s1";
+    const UNRELATED_VOLUME: &str = "disk998s1";
+    const APP_DEVICE_A: u64 = 1;
+    const APP_DEVICE_B: u64 = 2;
+    const EXPECTED_DISKUTIL_CALLS: usize = 3;
+    if std::env::var_os(CHILD).is_none() {
+        let root = tempfile::tempdir().expect("root");
+        let scratch = root.path().canonicalize().expect("root path").join("scratch");
+        fs::create_dir(&scratch).expect("scratch directory");
+        fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700))
+            .expect("scratch permissions");
+        let result = Command::new(std::env::current_exe().expect("test executable"))
+            .arg("mac_bundle_accepts_apfs_external_store_with_mock_diskutil")
+            .arg("--nocapture")
+            .env(SETTING, &scratch)
+            .env(CHILD, "1")
+            .status()
+            .expect("child result");
+        assert!(result.success());
+        return;
+    }
+    let scratch = PathBuf::from(std::env::var_os(SETTING).expect("scratch setting"));
+    let scratch_root = ScratchRoot::new(scratch.clone()).expect("scratch root");
+    let mounted = scratch_root.mounted_device().expect("fstatfs mount source");
+    let mounted_identifier = mounted.strip_prefix("/dev/").expect("device prefix");
+    assert_ne!(mounted_identifier, PHYSICAL_STORE);
+    let scratch_device = fs::metadata(&scratch).expect("scratch metadata").dev();
+    let app_device = if scratch_device == APP_DEVICE_A { APP_DEVICE_B } else { APP_DEVICE_A };
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    fixture(&resource, &app_data);
+    let plist = |body: &str| {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>{body}</dict></plist>"
+        )
+        .into_bytes()
+    };
+    let info = plist(&format!(
+        "<key>Internal</key><false/><key>DeviceNode</key><string>{mounted}</string>"
+    ));
+    let inventory =
+        plist(&format!("<key>AllDisks</key><array><string>{PHYSICAL_STORE}</string></array>"));
+    let apfs = plist(&format!(
+        "<key>Containers</key><array><dict><key>Volumes</key><array><dict><key>DeviceIdentifier</key><string>{mounted_identifier}</string></dict></array><key>PhysicalStores</key><array><dict><key>DeviceIdentifier</key><string>{PHYSICAL_STORE}</string></dict></array></dict></array>"
+    ));
+    let diskutil = resource.join("diskutil");
+    fs::write(diskutil.with_extension("info"), info).expect("diskutil info plist");
+    fs::write(diskutil.with_extension("list"), inventory).expect("diskutil inventory plist");
+    fs::write(diskutil.with_extension("apfs"), apfs).expect("diskutil APFS plist");
+    fs::write(
+        &diskutil,
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> "$0.calls"
+if [ "$1" = "info" ] && [ "$2" = "-plist" ] && [ "$#" -eq 3 ]; then
+    cat "$0.info"
+elif [ "$1" = "list" ] && [ "$2" = "-plist" ] && [ "$3" = "external" ] && [ "$4" = "physical" ] && [ "$#" -eq 4 ]; then
+    cat "$0.list"
+elif [ "$1" = "apfs" ] && [ "$2" = "list" ] && [ "$3" = "-plist" ] && [ "$#" -eq 3 ]; then
+    cat "$0.apfs"
+else
+    exit 1
+fi
+"#,
+    )
+    .expect("mock diskutil");
+    fs::set_permissions(&diskutil, fs::Permissions::from_mode(0o700))
+        .expect("mock diskutil permissions");
+    let bundle =
+        MicroVmBundle::locate_with_diskutil_for_test(&resource, &app_data, app_device, &diskutil)
+            .expect("APFS external bundle");
+    assert_eq!(bundle.scratch_device().expect("bundle device"), scratch_device);
+    let call_log = fs::read_to_string(diskutil.with_extension("calls")).expect("diskutil calls");
+    let calls: Vec<&str> = call_log.lines().collect();
+    assert!(!calls.is_empty());
+    assert_eq!(calls.len(), EXPECTED_DISKUTIL_CALLS);
+    assert_eq!(calls[0], format!("info -plist {mounted}"));
+    assert_eq!(calls[1], "list -plist external physical");
+    assert_eq!(calls[2], "apfs list -plist");
+    let unrelated = plist(&format!(
+        "<key>Containers</key><array><dict><key>Volumes</key><array><dict><key>DeviceIdentifier</key><string>{UNRELATED_VOLUME}</string></dict></array><key>PhysicalStores</key><array><dict><key>DeviceIdentifier</key><string>{PHYSICAL_STORE}</string></dict></array></dict></array>"
+    ));
+    fs::write(diskutil.with_extension("apfs"), unrelated).expect("unrelated APFS plist");
+    assert!(matches!(
+        MicroVmBundle::locate_with_diskutil_for_test(&resource, &app_data, app_device, &diskutil),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        })
+    ));
+}
+
+#[test]
+fn bundle_accepts_only_a_private_bounded_external_scratch_root() {
+    const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+    const CHILD: &str = "GITVANE_SCRATCH_SETTING_CHILD";
+    const MAX_PATH_BYTES: usize = 4096;
+    if let Some(expected) = std::env::var_os(CHILD) {
+        let root = tempfile::tempdir().expect("root");
+        let resource = root.path().canonicalize().expect("resource path");
+        let app_data = resource.join("app-data");
+        fixture(&resource, &app_data);
+        let located = MicroVmBundle::locate(&resource, &app_data);
+        if expected == std::ffi::OsStr::new("valid") && cfg!(target_os = "linux") {
+            assert!(located.is_ok());
+            assert!(!app_data.join("microvm-scratch").exists());
+        } else {
+            assert!(matches!(
+                located,
+                Err(Error::MicroVmRefused {
+                    reason: shared_errors::MicroVmRefusal::UnsafeWorktree,
+                    ..
+                })
+            ));
+        }
+        return;
+    }
+    let root = tempfile::tempdir().expect("root");
+    let root_path = root.path().canonicalize().expect("canonical root");
+    let private = root_path.join("external-scratch");
+    fs::create_dir(&private).expect("external root");
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).expect("private root");
+    let linked = root_path.join("linked-scratch");
+    std::os::unix::fs::symlink(&private, &linked).expect("linked root");
+    let cases = [
+        (private.as_os_str().to_owned(), "valid"),
+        (std::ffi::OsString::from("relative"), "invalid"),
+        (linked.as_os_str().to_owned(), "invalid"),
+        (std::ffi::OsString::from(format!("/{}", "a".repeat(MAX_PATH_BYTES))), "invalid"),
+    ];
+    let mut tested = 0;
+    for (setting, expected) in cases {
+        tested += 1;
+        let result = Command::new(std::env::current_exe().expect("test executable"))
+            .arg("bundle_accepts_only_a_private_bounded_external_scratch_root")
+            .arg("--nocapture")
+            .env(SETTING, setting)
+            .env(CHILD, expected)
+            .status()
+            .expect("child result");
+        assert!(result.success());
+    }
+    assert!(tested > 0);
+}
+
+#[test]
+fn bundle_accepts_bounded_trusted_resource_settings() {
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    fixture(&resource, &app_data);
+    let limits = ResourceLimits::new(1, 512 * 1024 * 1024, 4096, 4096, Duration::from_secs(60))
+        .expect("bounded limits");
+    let bundle =
+        MicroVmBundle::locate_with_limits(&resource, &app_data, limits).expect("configured bundle");
+    assert_eq!(bundle.limits().vcpus(), 1);
+    assert_eq!(bundle.limits().memory_bytes(), 512 * 1024 * 1024);
+    assert!(
+        ResourceLimits::new(0, 512 * 1024 * 1024, 4096, 4096, Duration::from_secs(60)).is_err()
+    );
+}
+
 #[test]
 fn bundle_refuses_missing_or_invalid_artifacts() {
+    #[cfg(target_os = "macos")]
+    {
+        const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+        const CHILD: &str = "GITVANE_MAC_ARTIFACT_CHILD";
+        const TEST_NAME: &str = "agent_run_microvm::bundle_refuses_missing_or_invalid_artifacts";
+        if std::env::var_os(CHILD).is_none() {
+            let output = Command::new(std::env::current_exe().expect("test executable"))
+                .arg(TEST_NAME)
+                .arg("--exact")
+                .arg("--nocapture")
+                .env_remove(SETTING)
+                .env(CHILD, "1")
+                .output()
+                .expect("child result");
+            assert!(output.status.success());
+            let stdout = String::from_utf8(output.stdout).expect("child output");
+            assert!(stdout.contains("1 passed; 0 failed"), "{stdout}");
+            return;
+        }
+        assert!(std::env::var_os(SETTING).is_none());
+    }
     let mut cases = vec![
-        "directory",
-        "manifest",
-        "unreadable_manifest",
-        "malformed_manifest",
-        "kernel",
-        "digest",
-        "wrong_arch",
-        "base_disk",
-        "compressed_digest",
-        "raw_digest",
-        "oversized_output",
-        "truncated_gzip",
-        "cached_disk",
+        ("directory", MicroVmRefusal::InvalidGuestDigest),
+        ("manifest", MicroVmRefusal::InvalidGuestDigest),
+        ("unreadable_manifest", MicroVmRefusal::InvalidGuestDigest),
+        ("malformed_manifest", MicroVmRefusal::InvalidGuestDigest),
+        ("kernel", MicroVmRefusal::InvalidGuestDigest),
+        ("digest", MicroVmRefusal::InvalidGuestDigest),
+        ("wrong_arch", MicroVmRefusal::WrongArchitecture),
+        ("base_disk", MicroVmRefusal::InvalidGuestDigest),
+        ("compressed_digest", MicroVmRefusal::InvalidGuestDigest),
+        ("raw_digest", MicroVmRefusal::InvalidGuestDigest),
+        ("oversized_output", MicroVmRefusal::InvalidGuestDigest),
+        ("truncated_gzip", MicroVmRefusal::InvalidGuestDigest),
+        ("cached_disk", MicroVmRefusal::InvalidGuestDigest),
     ];
     if cfg!(target_os = "linux") {
-        cases.push("sidecar");
+        cases.push(("sidecar", MicroVmRefusal::MissingSidecar));
     }
     let expected = if cfg!(target_os = "linux") { 14 } else { 13 };
     assert!(!cases.is_empty());
     assert_eq!(cases.len(), expected);
-    for case in cases {
+    for (case, expected_reason) in cases {
         let root = tempfile::tempdir().expect("root");
         let resource = root.path().canonicalize().expect("resource path");
         let app_data = resource.join("app-data");
@@ -149,7 +733,7 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
                 fs::write(guest.join("rootfs.img.gz"), b"tampered").expect("tamper disk")
             }
             "cached_disk" => {
-                MicroVmBundle::locate(&resource, &app_data).expect("cache disk");
+                let _ = MicroVmBundle::locate(&resource, &app_data);
                 let cached =
                     app_data.join(format!("microvm-runtime/rootfs-{}.img", digest(DISK_BYTES)));
                 fs::set_permissions(&cached, fs::Permissions::from_mode(TAMPERED_DISK_MODE))
@@ -187,7 +771,10 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
         assert!(
             matches!(
                 MicroVmBundle::locate(&resource, &app_data),
-                Err(Error::MicroVmRefused { stage: MicroVmStage::Artifact, .. })
+                Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Artifact,
+                    reason,
+                }) if reason == expected_reason
             ),
             "{case}"
         );

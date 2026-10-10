@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 
+import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import { commands } from '@/types/generated/bindings'
 import type { LinkedProviderRepository, MappedProviderRepository } from '@/types/generated/bindings'
@@ -9,6 +10,7 @@ export const PROVIDER_REPOSITORY_REVALIDATION_TTL_MS = 60_000
 
 export type ProviderMapping =
   | { kind: 'resolved'; mapped: MappedProviderRepository }
+  | { kind: 'notLinked'; reason: 'unavailable' }
   | { kind: 'unavailable'; scope: 'provider'; message: string }
 
 type Entry = { key: string; value: ProviderMapping; checkedAt: number; remoteSignature: string | null }
@@ -101,9 +103,13 @@ export function revalidateProviderMapping(
       )
       value = result.status === 'ok'
         ? { kind: 'resolved', mapped: result.data }
-        : { kind: 'unavailable', scope: 'provider', message: result.error.message }
+        : classifyProviderRepositoryError(result.error) === 'unavailable'
+          ? { kind: 'notLinked', reason: 'unavailable' }
+          : { kind: 'unavailable', scope: 'provider', message: result.error.message }
     } catch (reason: unknown) {
-      value = { kind: 'unavailable', scope: 'provider', message: errorMessage(reason, REPOSITORY_PULL_REQUESTS_PANEL_COPY.unavailableHeading) }
+      value = classifyProviderRepositoryError(reason) === 'unavailable'
+        ? { kind: 'notLinked', reason: 'unavailable' }
+        : { kind: 'unavailable', scope: 'provider', message: errorMessage(reason, REPOSITORY_PULL_REQUESTS_PANEL_COPY.unavailableHeading) }
     }
     if ((generations.get(repoPath) ?? 0) === generation) {
       entries.set(cacheKey, { key, value, checkedAt: Date.now(), remoteSignature })

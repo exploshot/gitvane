@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use shared_errors::{Error, HistoryIndexRetry, Result};
 use shared_types::HistoryIndexStatus;
+use shared_types::provider::ProviderKind;
+use shared_types::repository_insights::OwnershipGaps;
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::history_index::{HistoryIndexService, HistoryOwner};
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
@@ -49,10 +51,22 @@ async fn history_index_refuses_a_repository_that_no_longer_opens() {
     let result = fixture.history().start_admitted_history(
         fixture.path.to_str().unwrap().to_owned(),
         None,
-        authority,
+        authority.clone(),
         false,
     );
     assert!(matches!(result, Err(Error::RepositoryPathUnavailable { .. })));
+    std::fs::remove_dir_all(fixture.path.join(".git")).expect("remove Git metadata");
+    let result = fixture
+        .history()
+        .current_ownership_gaps(
+            fixture.path.to_str().expect("UTF-8 repository path"),
+            &authority,
+            0,
+            Some(ProviderKind::GitHub),
+            &|| Ok(()),
+        )
+        .expect("typed ownership result");
+    assert!(matches!(result, OwnershipGaps::RepositoryUnavailable { .. }));
 }
 
 fn git(path: &Path, arguments: &[&str]) {

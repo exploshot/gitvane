@@ -36,6 +36,8 @@ mod job_sequence_ledger;
 mod mcp_approvals;
 #[path = "../migration_seam.rs"]
 mod migration_seam;
+#[path = "../ownership_gaps_cache.rs"]
+mod ownership_gaps_cache;
 #[path = "../pinned_range_allocation.rs"]
 mod pinned_range_allocation;
 #[path = "../provider_profiles.rs"]

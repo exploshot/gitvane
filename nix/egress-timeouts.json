@@ -1,0 +1,6 @@
+{
+  "first_reply_seconds": 510,
+  "inter_chunk_seconds": 120,
+  "total_seconds": 360,
+  "allowed_chunk_count": 4
+}

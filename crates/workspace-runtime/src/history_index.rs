@@ -768,6 +768,86 @@ fn index_snapshot(
 }
 
 impl HistoryIndexService {
+    pub fn completed_commit_order(
+        &self,
+        admission: &HistoryAdmission,
+    ) -> Result<Option<Vec<String>>> {
+        self.validate(admission)?;
+        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
+        let Some(entry) = entries.values().find(|entry| {
+            entry.authority.owner == admission.owner
+                && entry.canonical_repo.as_path() == admission.repository_key()
+                && !entry.cancel.load(Ordering::Acquire)
+        }) else {
+            return Ok(None);
+        };
+        if entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.is_some() {
+            return Ok(None);
+        }
+        let Some(status) = store::get_commit_index_status(&self.db, &entry.store_key)? else {
+            return Ok(None);
+        };
+        if !status.is_complete || status.snapshot != entry.snapshot {
+            return Ok(None);
+        }
+        let mut commits = Vec::new();
+        let mut start = 0;
+        while start < status.indexed_count {
+            admission.checkpoint()?;
+            let page = store::get_commit_range(
+                &self.db,
+                &entry.store_key,
+                &entry.snapshot,
+                start,
+                BATCH_SIZE as u32,
+            )?;
+            if page.nodes.is_empty() {
+                return Err(invalid("completed history index has a missing page"));
+            }
+            start += page.nodes.len() as u64;
+            commits.extend(page.nodes.into_iter().map(|node| node.sha));
+        }
+        self.validate(admission)?;
+        Ok(Some(commits))
+    }
+
+    pub fn complete_nodes(
+        &self,
+        admission: &HistoryAdmission,
+        max_nodes: u64,
+    ) -> Result<Option<Vec<shared_types::CommitNode>>> {
+        self.validate(admission)?;
+        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
+        let entry = entries.values().find(|entry| {
+            entry.authority.owner == admission.owner
+                && entry.canonical_repo.as_path() == admission.repository_key()
+        });
+        let Some(entry) = entry else { return Ok(None) };
+        let status = store::get_commit_index_status(&self.db, &entry.store_key)?;
+        let Some(status) = status else { return Ok(None) };
+        if !status.is_complete
+            || status.snapshot != entry.snapshot
+            || status.indexed_count > max_nodes
+        {
+            return Ok(None);
+        }
+        let mut nodes = Vec::with_capacity(status.indexed_count as usize);
+        while (nodes.len() as u64) < status.indexed_count {
+            let range = store::get_commit_range(
+                &self.db,
+                &entry.store_key,
+                &entry.snapshot,
+                nodes.len() as u64,
+                store::COMMIT_INDEX_MAX_RANGE,
+            )?;
+            if range.nodes.is_empty() {
+                return Err(invalid("complete history index has a missing range"));
+            }
+            nodes.extend(range.nodes);
+        }
+        self.validate(admission)?;
+        Ok(Some(nodes))
+    }
     fn hotspot_snapshot_replaced(
         &self,
         admission: &HistoryAdmission,
@@ -907,85 +987,28 @@ impl HistoryIndexService {
             Err(error) => Err(error),
         }
     }
-    pub fn completed_commit_order(
-        &self,
-        admission: &HistoryAdmission,
-    ) -> Result<Option<Vec<String>>> {
-        self.validate(admission)?;
-        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
-        let Some(entry) = entries.values().find(|entry| {
-            entry.authority.owner == admission.owner
-                && entry.canonical_repo.as_path() == admission.repository_key()
-                && !entry.cancel.load(Ordering::Acquire)
-        }) else {
-            return Ok(None);
-        };
-        if entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.is_some() {
-            return Ok(None);
-        }
-        let Some(status) = store::get_commit_index_status(&self.db, &entry.store_key)? else {
-            return Ok(None);
-        };
-        if !status.is_complete || status.snapshot != entry.snapshot {
-            return Ok(None);
-        }
-        let mut commits = Vec::new();
-        let mut start = 0;
-        while start < status.indexed_count {
-            admission.checkpoint()?;
-            let page = store::get_commit_range(
-                &self.db,
-                &entry.store_key,
-                &entry.snapshot,
-                start,
-                BATCH_SIZE as u32,
-            )?;
-            if page.nodes.is_empty() {
-                return Err(invalid("completed history index has a missing page"));
-            }
-            start += page.nodes.len() as u64;
-            commits.extend(page.nodes.into_iter().map(|node| node.sha));
-        }
-        self.validate(admission)?;
-        Ok(Some(commits))
-    }
 
-    pub fn complete_nodes(
+    pub fn current_ownership_gaps(
         &self,
+        repo: &str,
         admission: &HistoryAdmission,
-        max_nodes: u64,
-    ) -> Result<Option<Vec<shared_types::CommitNode>>> {
-        self.validate(admission)?;
-        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
-        let entry = entries.values().find(|entry| {
-            entry.authority.owner == admission.owner
-                && entry.canonical_repo.as_path() == admission.repository_key()
-        });
-        let Some(entry) = entry else { return Ok(None) };
-        let status = store::get_commit_index_status(&self.db, &entry.store_key)?;
-        let Some(status) = status else { return Ok(None) };
-        if !status.is_complete
-            || status.snapshot != entry.snapshot
-            || status.indexed_count > max_nodes
-        {
-            return Ok(None);
-        }
-        let mut nodes = Vec::with_capacity(status.indexed_count as usize);
-        while (nodes.len() as u64) < status.indexed_count {
-            let range = store::get_commit_range(
-                &self.db,
-                &entry.store_key,
-                &entry.snapshot,
-                nodes.len() as u64,
-                store::COMMIT_INDEX_MAX_RANGE,
-            )?;
-            if range.nodes.is_empty() {
-                return Err(invalid("complete history index has a missing range"));
+        since: i64,
+        provider_kind: Option<shared_types::provider::ProviderKind>,
+        checkpoint: &dyn Fn() -> Result<()>,
+    ) -> Result<shared_types::repository_insights::OwnershipGaps> {
+        let hotspots = match self.current_file_hotspots(repo, admission, since, checkpoint) {
+            Ok(hotspots) => hotspots,
+            Err(Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. }) => {
+                return Ok(
+                    shared_types::repository_insights::OwnershipGaps::RepositoryUnavailable {
+                        reason: crate::ownership_gaps::UNAVAILABLE_REPOSITORY.to_owned(),
+                    },
+                );
             }
-            nodes.extend(range.nodes);
-        }
-        self.validate(admission)?;
-        Ok(Some(nodes))
+            Err(error) => return Err(error),
+        };
+        checkpoint()?;
+        crate::ownership_gaps::from_hotspots(&self.db, repo, provider_kind, hotspots)
     }
     fn reserve_retiring_pin_workers<'a>(
         &self,

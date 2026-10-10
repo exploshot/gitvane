@@ -213,6 +213,12 @@ pub struct ProviderRepositoryRecord {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderRepositoryHistoryRecord {
+    pub repository: ProviderRepositoryRecord,
+    pub superseded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderRepositoryListing {
     pub repositories: Vec<ProviderRepositoryRecord>,
     pub has_more: bool,

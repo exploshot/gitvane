@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { commands } from '@/types/generated/bindings'
-import type { CouplingRelation } from '@/types/generated/bindings'
+import { commands, type CouplingRelation } from '@/types/generated/bindings'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { COUPLING_COPY } from '@/constants/repositoryCoupling'
 

@@ -1,13 +1,17 @@
+#[cfg(target_os = "macos")]
+use std::ffi::CStr;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
+#[cfg(target_os = "macos")]
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use rustix::fs::{
-    AtFlags, Dir, FallocateFlags, Mode, OFlags, fallocate, fchmod, fstatvfs, mkdirat, open, openat,
-    unlinkat,
+    AtFlags, Dir, FallocateFlags, Mode, OFlags, fallocate, fchmod, fstatvfs, linkat, mkdirat, open,
+    openat, unlinkat,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{
@@ -25,6 +29,18 @@ const UNTRUSTED_MODE_BITS: u32 = 0o077;
 const SESSION_MARKER: &str = "gitvane-microvm-scratch-v2";
 const MARKER_NAME: &str = ".owner";
 const SCRATCH_NAME: &str = "scratch.raw";
+pub const STAGED_SCRATCH_DIRECTORY_NAME: &str = ".vz-scratch-stage";
+pub const STAGED_SCRATCH_FILE_NAME: &str = "scratch-disk";
+pub const STAGED_SCRATCH_LINK_COUNT: u64 = 2;
+const EXT4_SUPERBLOCK_OFFSET: u64 = 1024;
+const EXT4_SUPERBLOCK_BYTES: usize = 1024;
+const EXT4_BLOCK_COUNT_OFFSET: usize = 4;
+const EXT4_FREE_COUNT_OFFSET: usize = 12;
+const EXT4_BLOCK_SHIFT_OFFSET: usize = 24;
+const EXT4_MAGIC_OFFSET: usize = 56;
+const EXT4_MAGIC: [u8; 2] = [0x53, 0xef];
+const EXT4_MAX_BLOCK_SHIFT: u32 = 6;
+const EXT4_BASE_BLOCK_BYTES: u64 = 1024;
 
 #[derive(Clone)]
 pub struct ScratchRoot {
@@ -36,6 +52,27 @@ impl ScratchRoot {
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
+
+    pub fn device(&self) -> Result<u64> {
+        Ok(self.directory.metadata().map_err(|_| failed(MicroVmStage::Preflight))?.dev())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn mounted_device(&self) -> Result<String> {
+        let mut stats = std::mem::MaybeUninit::<libc::statfs>::uninit();
+        if unsafe { libc::fstatfs(self.directory.as_raw_fd(), stats.as_mut_ptr()) } != 0 {
+            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree));
+        }
+        let stats = unsafe { stats.assume_init() };
+        let bytes = stats.f_mntfromname.map(|byte| byte as u8);
+        let device = CStr::from_bytes_until_nul(&bytes)
+            .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree))?;
+        device
+            .to_str()
+            .map(str::to_owned)
+            .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree))
+    }
+
     pub fn new(path: PathBuf) -> Result<Self> {
         let directory = open_directory(&path, MicroVmStage::Preflight)?;
         let metadata = directory.metadata().map_err(|_| failed(MicroVmStage::Preflight))?;
@@ -79,6 +116,84 @@ impl ScratchQuota {
 pub struct BlockDevice {
     file: Arc<File>,
     read_only: bool,
+}
+
+pub struct StagedScratch {
+    path: PathBuf,
+    parent: File,
+    directory: File,
+}
+
+impl StagedScratch {
+    pub fn create(source_path: &Path, source: &File) -> Result<Self> {
+        let parent_path = source_path.parent().ok_or_else(|| failed(MicroVmStage::Mount))?;
+        let parent = File::open(parent_path).map_err(|_| failed(MicroVmStage::Mount))?;
+        mkdirat(&parent, STAGED_SCRATCH_DIRECTORY_NAME, Mode::from_raw_mode(DIRECTORY_MODE as _))
+            .map_err(|_| failed(MicroVmStage::Mount))?;
+        let directory = File::from(
+            openat(
+                &parent,
+                STAGED_SCRATCH_DIRECTORY_NAME,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(|_| {
+                let _ = unlinkat(&parent, STAGED_SCRATCH_DIRECTORY_NAME, AtFlags::REMOVEDIR);
+                failed(MicroVmStage::Mount)
+            })?,
+        );
+        let source_name = source_path.file_name().ok_or_else(|| failed(MicroVmStage::Mount))?;
+        let current_parent = File::open(parent_path).map_err(|_| failed(MicroVmStage::Mount))?;
+        if !same_file(&parent, &current_parent) {
+            return Err(failed(MicroVmStage::Mount));
+        }
+        let staged =
+            Self { path: parent_path.join(STAGED_SCRATCH_DIRECTORY_NAME), parent, directory };
+        linkat(
+            &staged.parent,
+            source_name,
+            &staged.directory,
+            STAGED_SCRATCH_FILE_NAME,
+            AtFlags::empty(),
+        )
+        .map_err(|_| failed(MicroVmStage::Mount))?;
+        let source_metadata = source.metadata().map_err(|_| failed(MicroVmStage::Mount))?;
+        let linked = File::from(
+            openat(
+                &staged.directory,
+                STAGED_SCRATCH_FILE_NAME,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+                Mode::empty(),
+            )
+            .map_err(|_| failed(MicroVmStage::Mount))?,
+        );
+        let target_metadata = linked.metadata().map_err(|_| failed(MicroVmStage::Mount))?;
+        if !target_metadata.is_file()
+            || source_metadata.dev() != target_metadata.dev()
+            || source_metadata.ino() != target_metadata.ino()
+            || target_metadata.nlink() != STAGED_SCRATCH_LINK_COUNT
+        {
+            return Err(failed(MicroVmStage::Mount));
+        }
+        Ok(staged)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn release(&self) -> Result<()> {
+        unlinkat(&self.directory, STAGED_SCRATCH_FILE_NAME, AtFlags::empty())
+            .map_err(|_| failed(MicroVmStage::Mount))?;
+        Ok(())
+    }
+}
+
+impl Drop for StagedScratch {
+    fn drop(&mut self) {
+        let _ = unlinkat(&self.directory, STAGED_SCRATCH_FILE_NAME, AtFlags::empty());
+        let _ = unlinkat(&self.parent, STAGED_SCRATCH_DIRECTORY_NAME, AtFlags::REMOVEDIR);
+    }
 }
 
 impl BlockDevice {
@@ -164,6 +279,10 @@ impl ScratchLayer {
         BlockDevice { file: self.scratch.clone(), read_only: false }
     }
 
+    pub fn used_bytes(&self) -> Result<u64> {
+        used_bytes_file(&self.scratch)
+    }
+
     pub fn discard(self) -> Result<Vec<TeardownResidue>> {
         discard_directory(&self.root, &self.session, Some(self.directory.as_ref()))
     }
@@ -214,6 +333,87 @@ impl ScratchLayer {
         }
         discard_directory(&root, session, None)
     }
+
+    pub fn recorded_used_bytes(session: &MicroVmSessionId, recorded_path: &Path) -> Result<u64> {
+        let parent = recorded_path
+            .parent()
+            .ok_or_else(|| refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree))?;
+        let root_path = parent
+            .parent()
+            .ok_or_else(|| refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree))?;
+        let root = ScratchRoot::new(root_path.to_path_buf())?;
+        if recorded_path != Self::planned_path(&root, session) {
+            return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree));
+        }
+        let directory = File::from(
+            openat(
+                root.directory.as_ref(),
+                session.as_str(),
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(|_| failed(MicroVmStage::Reconcile))?,
+        );
+        if !owned_directory(&directory, session) || !directory_matches(&root, session, &directory) {
+            return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree));
+        }
+        let scratch = File::from(
+            openat(
+                &directory,
+                SCRATCH_NAME,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+                Mode::empty(),
+            )
+            .map_err(|_| failed(MicroVmStage::Reconcile))?,
+        );
+        let metadata = scratch.metadata().map_err(|_| failed(MicroVmStage::Reconcile))?;
+        if !metadata.is_file()
+            || metadata.nlink() != 1
+            || metadata.uid() != rustix::process::geteuid().as_raw()
+        {
+            return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree));
+        }
+        used_bytes_file(&scratch)
+    }
+}
+
+fn used_bytes_file(file: &File) -> Result<u64> {
+    let mut superblock = [0_u8; EXT4_SUPERBLOCK_BYTES];
+    file.read_exact_at(&mut superblock, EXT4_SUPERBLOCK_OFFSET)
+        .map_err(|_| failed(MicroVmStage::Stop))?;
+    let capacity = file.metadata().map_err(|_| failed(MicroVmStage::Stop))?.len();
+    ext4_used_bytes(&superblock, capacity)
+}
+
+fn ext4_used_bytes(superblock: &[u8; EXT4_SUPERBLOCK_BYTES], capacity: u64) -> Result<u64> {
+    if superblock[EXT4_MAGIC_OFFSET..EXT4_MAGIC_OFFSET + EXT4_MAGIC.len()] != EXT4_MAGIC {
+        return Err(failed(MicroVmStage::Stop));
+    }
+    let blocks = u32::from_le_bytes(
+        superblock[EXT4_BLOCK_COUNT_OFFSET..EXT4_BLOCK_COUNT_OFFSET + 4]
+            .try_into()
+            .map_err(|_| failed(MicroVmStage::Stop))?,
+    ) as u64;
+    let free = u32::from_le_bytes(
+        superblock[EXT4_FREE_COUNT_OFFSET..EXT4_FREE_COUNT_OFFSET + 4]
+            .try_into()
+            .map_err(|_| failed(MicroVmStage::Stop))?,
+    ) as u64;
+    let shift = u32::from_le_bytes(
+        superblock[EXT4_BLOCK_SHIFT_OFFSET..EXT4_BLOCK_SHIFT_OFFSET + 4]
+            .try_into()
+            .map_err(|_| failed(MicroVmStage::Stop))?,
+    );
+    if shift > EXT4_MAX_BLOCK_SHIFT {
+        return Err(failed(MicroVmStage::Stop));
+    }
+    let block_bytes =
+        EXT4_BASE_BLOCK_BYTES.checked_shl(shift).ok_or_else(|| failed(MicroVmStage::Stop))?;
+    let total = blocks.checked_mul(block_bytes).ok_or_else(|| failed(MicroVmStage::Stop))?;
+    if blocks == 0 || free > blocks || total > capacity {
+        return Err(failed(MicroVmStage::Stop));
+    }
+    (blocks - free).checked_mul(block_bytes).ok_or_else(|| failed(MicroVmStage::Stop))
 }
 
 fn initialize(
@@ -298,6 +498,12 @@ fn discard_directory(
     if !owned_directory(&directory, session) {
         return Ok(vec![overlay_residue(&path)]);
     }
+    if !directory_matches(root, session, &directory) {
+        return Ok(vec![overlay_residue(&path)]);
+    }
+    if !discard_staged_scratch(&directory) {
+        return Ok(vec![overlay_residue(&path.join(STAGED_SCRATCH_DIRECTORY_NAME))]);
+    }
     let entries = match Dir::read_from(&directory) {
         Ok(entries) => entries,
         Err(_) => return Ok(vec![overlay_residue(&path)]),
@@ -354,6 +560,75 @@ fn discard_directory(
         }
     }
     Ok(residue)
+}
+
+fn discard_staged_scratch(directory: &File) -> bool {
+    let staged = match openat(
+        directory,
+        STAGED_SCRATCH_DIRECTORY_NAME,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => File::from(fd),
+        Err(rustix::io::Errno::NOENT) => return true,
+        Err(_) => return false,
+    };
+    let Ok(metadata) = staged.metadata() else {
+        return false;
+    };
+    if metadata.uid() != rustix::process::geteuid().as_raw()
+        || metadata.mode() & UNTRUSTED_MODE_BITS != 0
+    {
+        return false;
+    }
+    let entries = match Dir::read_from(&staged) {
+        Ok(entries) => entries,
+        Err(_) => return false,
+    };
+    let mut has_link = false;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return false;
+        };
+        let name = entry.file_name().to_bytes();
+        if name == b"." || name == b".." {
+            continue;
+        }
+        if name != STAGED_SCRATCH_FILE_NAME.as_bytes() || has_link {
+            return false;
+        }
+        has_link = true;
+    }
+    if has_link {
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+        let Ok(original) = openat(directory, SCRATCH_NAME, flags, Mode::empty()) else {
+            return false;
+        };
+        let Ok(link) = openat(&staged, STAGED_SCRATCH_FILE_NAME, flags, Mode::empty()) else {
+            return false;
+        };
+        let original = File::from(original);
+        let link = File::from(link);
+        let (Ok(original_metadata), Ok(link_metadata)) = (original.metadata(), link.metadata())
+        else {
+            return false;
+        };
+        if !original_metadata.is_file()
+            || !link_metadata.is_file()
+            || original_metadata.uid() != rustix::process::geteuid().as_raw()
+            || original_metadata.nlink() != STAGED_SCRATCH_LINK_COUNT
+            || !same_file(&original, &link)
+        {
+            return false;
+        }
+        if unlinkat(&staged, STAGED_SCRATCH_FILE_NAME, AtFlags::empty()).is_err() {
+            return false;
+        }
+    }
+    matches!(
+        unlinkat(directory, STAGED_SCRATCH_DIRECTORY_NAME, AtFlags::REMOVEDIR),
+        Ok(()) | Err(rustix::io::Errno::NOENT)
+    )
 }
 
 fn same_file(left: &File, right: &File) -> bool {

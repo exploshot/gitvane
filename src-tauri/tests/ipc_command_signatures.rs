@@ -96,10 +96,10 @@ fn registered_command_signatures_match_the_specta_export() {
 }
 #[test]
 fn graph_insight_signatures_are_pinned_in_the_registered_order() {
-    let signatures: Vec<&str> =
-        include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
     let registered = ipc_registration::registered_source_commands();
     assert!(registered.len() >= MINIMUM_COMMAND_POPULATION);
+    let signatures: Vec<&str> =
+        include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
     assert_eq!(signatures.len(), registered.len());
     let insights = signatures
         .iter()

@@ -74,6 +74,7 @@ fn escaped_session_id() -> MicroVmSessionId {
 fn escaped_report() -> TeardownReport {
     TeardownReport {
         session_id: escaped_session_id(),
+        scratch_used_bytes: None,
         guest_stopped: true,
         sidecars_reaped: true,
         mounts_released: true,

@@ -1,7 +1,6 @@
 import { vi } from 'vitest'
 
-import type { commands } from '@/types/generated/bindings'
-import type { IpcError } from '@/types/generated/bindings'
+import type { commands, IpcError } from '@/types/generated/bindings'
 
 // NGG-62
 type Commands = typeof commands

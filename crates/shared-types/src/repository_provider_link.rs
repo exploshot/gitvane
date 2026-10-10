@@ -25,6 +25,10 @@ pub struct UnrecognizedRemote {
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ForwardRepositoryLinkResolution {
     Unavailable,
+    Superseded {
+        full_path: String,
+        replacement_remote_id: Option<String>,
+    },
     NoRemote,
     UnrecognizedRemotes,
     UnconnectedHost,

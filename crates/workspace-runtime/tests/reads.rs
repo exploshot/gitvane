@@ -332,6 +332,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::CommitPatch(_)
             | ReadResult::FileHotspots(_)
             | ReadResult::Coupling(_)
+            | ReadResult::OwnershipGaps(_)
             | ReadResult::GraphDateMap(_)
             | ReadResult::GraphDateSelection(_)
             | ReadResult::GraphHeatRange(_)

@@ -22,7 +22,8 @@ use ngg::review_draft_commands::compute_anchor_context_hash;
 use providers::contract::identity;
 use providers::oauth::config::{api_origin, web_origin};
 use providers::transport::origin::InstanceOrigin;
-use shared_errors::{Error, RemoteProtocolRefusal};
+use shared_errors::{Error, HistoryIndexRetry, RemoteProtocolRefusal};
+use shared_types::repository_insights::OwnershipGaps;
 use shared_types::{
     AnchorContextHashRequest, DiffSide, ForwardRepositoryLinkResolution,
     ReverseRepositoryLinkResolution,
@@ -145,6 +146,101 @@ async fn vanished_local_repository_discovery_returns_unavailable() {
         .expect("vanished repository is unavailable");
     assert_eq!(outcome.resolution, ForwardRepositoryLinkResolution::Unavailable);
     assert!(ngg::ipc::dispatch::remove_repository_grant(&recorded_identity).expect("remove grant"));
+}
+
+#[tokio::test]
+async fn ownership_remotes_preflight_reports_removed_repository() {
+    let clone = local_clone(CLONE_NAME);
+    let identity = repository_identity_from_directory(&clone.worktree).expect("worktree identity");
+    let recorded_identity = identity.as_str().to_string();
+    grant_repository_to_scope(identity, &clone.worktree, GrantSource::UserDialog)
+        .expect("worktree grant");
+    std::fs::remove_dir_all(&clone.worktree).expect("remove admitted worktree");
+
+    let error = ngg::ipc::ownership_gaps_remotes_preflight(
+        None,
+        clone.worktree.to_str().expect("UTF-8 worktree path").to_string(),
+    )
+    .await
+    .expect_err("removed repository must return typed unavailability");
+    let result = ngg::ipc::ownership_gaps_read_error(error)
+        .expect("removed repository must return typed unavailability");
+    assert!(matches!(result, OwnershipGaps::RepositoryUnavailable { .. }));
+    assert!(ngg::ipc::dispatch::remove_repository_grant(&recorded_identity).expect("remove grant"));
+    let source = include_str!("../src/ipc/mod.rs");
+    let command = source
+        .split_once("pub async fn get_ownership_gaps(")
+        .expect("ownership command")
+        .1
+        .split_once("pub async fn ownership_gaps_remotes_preflight(")
+        .expect("ownership preflight boundary")
+        .0;
+    let preflight = command
+        .split_once("let remotes = match ownership_gaps_remotes_preflight(")
+        .expect("remotes preflight")
+        .1
+        .split_once("let provider_kind =")
+        .expect("provider resolution")
+        .0;
+    let remote = command
+        .split_once("return match remote_routing::read(")
+        .expect("remote history read")
+        .1
+        .split_once("let query_path =")
+        .expect("local history read")
+        .0;
+    let local =
+        command.split_once("match dispatch::run_history_query(").expect("local history query").1;
+    assert!(preflight.contains("Err(error) => return ownership_gaps_read_error(error)"));
+    assert!(remote.contains("Err(error) => ownership_gaps_read_error(error)"));
+    assert!(local.contains("Err(error) => ownership_gaps_read_error(error)"));
+}
+
+#[tokio::test]
+async fn ownership_remotes_preflight_reports_dangling_worktree_git_file() {
+    let clone = local_clone(CLONE_NAME);
+    let linked_path = clone.root.path().join(LINKED_WORKTREE_NAME);
+    linked_worktree_identity(&clone, LINKED_WORKTREE_NAME);
+    let identity = repository_identity_from_directory(&linked_path).expect("worktree identity");
+    let recorded_identity = identity.as_str().to_string();
+    grant_repository_to_scope(identity, &linked_path, GrantSource::UserDialog)
+        .expect("worktree grant");
+    let git_directory =
+        git2::Repository::open(&linked_path).expect("linked worktree").path().to_path_buf();
+    std::fs::remove_dir_all(git_directory).expect("remove linked Git directory");
+    assert!(linked_path.join(".git").is_file());
+
+    let error = ngg::ipc::ownership_gaps_remotes_preflight(
+        None,
+        linked_path.to_str().expect("UTF-8 worktree path").to_string(),
+    )
+    .await
+    .expect_err("dangling worktree must return typed unavailability");
+    let result = ngg::ipc::ownership_gaps_read_error(error)
+        .expect("dangling worktree must return typed unavailability");
+    assert!(matches!(result, OwnershipGaps::RepositoryUnavailable { .. }));
+    assert!(ngg::ipc::dispatch::remove_repository_grant(&recorded_identity).expect("remove grant"));
+}
+
+#[test]
+fn ownership_remotes_preflight_keeps_other_read_failures_scoped_to_ownership() {
+    let error = IpcError::from(Error::Repo {
+        operation: DISCOVERY_OPERATION,
+        path: None,
+        detail: DISCOVERY_FAILURE_DETAIL.to_string(),
+    });
+    let failure = ngg::ipc::ownership_gaps_read_error(error)
+        .expect_err("repository discovery failure must remain typed");
+    assert_eq!(failure.code, IpcErrorCode::Repo);
+    let error =
+        IpcError::from(Error::RemoteProtocol { reason: RemoteProtocolRefusal::InvalidEnvelope });
+    let failure = ngg::ipc::ownership_gaps_read_error(error)
+        .expect_err("malformed remote response must remain typed");
+    assert_eq!(failure.code, IpcErrorCode::RemoteProtocol);
+    let error = IpcError::from(Error::HistoryIndexRetry { reason: HistoryIndexRetry::WorkersBusy });
+    let failure =
+        ngg::ipc::ownership_gaps_read_error(error).expect_err("busy history must remain typed");
+    assert_eq!(failure.code, IpcErrorCode::Busy);
 }
 
 fn provider_host(raw: &str) -> ProviderHost {

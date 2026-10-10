@@ -13,21 +13,28 @@ use diesel::sql_types::{BigInt, Text};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentHistoryRejection, Error, Result};
 use shared_types::agent_history::{
-    AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRetentionPolicy,
-    AgentRetentionSweep, AgentRunDetail,
+    AgentArtifact, AgentArtifactChunk, AgentEgressDenial, AgentHistoryWorktreeAvailability,
+    AgentRetentionPolicy, AgentRetentionSweep, AgentRunDetail,
 };
-use shared_types::agent_runtime::{AgentRun, AgentRunId, WorktreeDisposition};
+use shared_types::agent_runtime::{
+    AgentRun, AgentRunId, AgentRunStep, RunState, RunStepKind, WorktreeDisposition,
+};
+use shared_types::microvm::{EgressDenyReason, EgressHost};
 
 use crate::secure_fs::{create_private_directory, create_private_staging_file};
-use crate::sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRepository};
+use crate::sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRepository};
 use crate::sql::error::{sql_err, write_transaction};
 use crate::sql::pool_history_retention;
-use crate::sql::schema::{agent_artifacts, agent_runs, bus_principals, microvm_sessions};
+use crate::sql::schema::{
+    agent_artifacts, agent_egress_denial_overflow, agent_egress_denials, agent_runs,
+    bus_principals, microvm_sessions,
+};
 use crate::sql::worker::SqlStore;
 
 pub const AGENT_ARTIFACT_MAX_BYTES: usize = 8 * 1024 * 1024;
 pub const AGENT_ARTIFACT_CHUNK_MAX_BYTES: u32 = 64 * 1024;
 pub const AGENT_ARTIFACTS_PER_RUN_MAX: i64 = 100;
+pub const AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX: i64 = 32;
 pub const AGENT_RETENTION_BATCH_MAX: u32 = 100;
 pub const AGENT_ARTIFACT_ORPHAN_GRACE_MS: i64 = 60 * 60 * 1000;
 const ARTIFACT_DIRECTORY: &str = "agent-artifacts";
@@ -37,11 +44,27 @@ const ARTIFACT_ID_BYTES: usize = 16;
 const ARTIFACT_KIND_MAX_BYTES: usize = 128;
 const HISTORY_OPERATION: &str = "agent_history";
 const HISTORY_TABLE: &str = "agent_artifacts";
+const EGRESS_LEDGER_TABLE: &str = "agent_egress_denials";
+const EGRESS_UNKNOWN_PORT: i32 = 0;
+const EGRESS_COUNT_INCREMENT: i64 = 1;
 const TERMINAL_COMPLETED: &str = "completed";
 const TERMINAL_FAILED: &str = "failed";
 const TERMINAL_CANCELLED: &str = "cancelled";
 const MICROVM_STOPPED: &str = "stopped";
 const MICROVM_FAILED: &str = "failed";
+
+pub struct AgentEgressDenialRecordInput {
+    pub host: String,
+    pub port: Option<u16>,
+    pub reason: EgressDenyReason,
+    pub seen_at_ms: i64,
+}
+
+pub struct AgentArtifactWriteInput {
+    pub kind: String,
+    pub bytes: Vec<u8>,
+    pub created_at_ms: i64,
+}
 
 #[derive(Queryable, Insertable)]
 #[diesel(table_name = agent_artifacts)]
@@ -55,6 +78,25 @@ struct ArtifactRow {
     size_bytes: i64,
     created_at_ms: i64,
     expires_at_ms: Option<i64>,
+}
+
+#[derive(Queryable, Insertable, AsChangeset)]
+#[diesel(table_name = agent_egress_denials)]
+struct EgressDenialRow {
+    run_id: String,
+    host: String,
+    port: i32,
+    reason: String,
+    count: i64,
+    first_seen_at_ms: i64,
+    last_seen_at_ms: i64,
+}
+
+#[derive(Queryable, Insertable, AsChangeset)]
+#[diesel(table_name = agent_egress_denial_overflow)]
+struct EgressOverflowRow {
+    run_id: String,
+    count: i64,
 }
 
 #[derive(QueryableByName)]
@@ -196,6 +238,28 @@ fn to_artifact(row: ArtifactRow) -> Result<AgentArtifact> {
         created_at_ms: row.created_at_ms,
         expires_at_ms: row.expires_at_ms,
     })
+}
+
+fn to_egress_denial(row: EgressDenialRow) -> Result<AgentEgressDenial> {
+    let port = match row.port {
+        EGRESS_UNKNOWN_PORT => None,
+        value => Some(u16::try_from(value).map_err(|_| unavailable())?),
+    };
+    Ok(AgentEgressDenial {
+        host: row.host,
+        port,
+        reason: serde_json::from_str(&row.reason).map_err(|_| unavailable())?,
+        count: u64::try_from(row.count).map_err(|_| unavailable())?,
+        first_seen_at_ms: row.first_seen_at_ms,
+        last_seen_at_ms: row.last_seen_at_ms,
+    })
+}
+
+fn increment_count(count: i64) -> Result<i64> {
+    if count < EGRESS_COUNT_INCREMENT {
+        return Err(unavailable());
+    }
+    Ok(count.saturating_add(EGRESS_COUNT_INCREMENT))
 }
 
 fn worktree_availability(run: &AgentRun) -> AgentHistoryWorktreeAvailability {
@@ -349,6 +413,23 @@ impl SqlStore {
             } else {
                 None
             };
+            let denial_rows: Vec<EgressDenialRow> = agent_egress_denials::table
+                .filter(agent_egress_denials::run_id.eq(run_id.to_hex()))
+                .order((
+                    agent_egress_denials::first_seen_at_ms.asc(),
+                    agent_egress_denials::host.asc(),
+                ))
+                .limit(AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX + 1)
+                .load(connection)
+                .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
+            if denial_rows.len() > AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX as usize {
+                return Err(unavailable());
+            }
+            let overflow: Option<EgressOverflowRow> = agent_egress_denial_overflow::table
+                .find(run_id.to_hex())
+                .first(connection)
+                .optional()
+                .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
             Ok(AgentRunDetail {
                 worktree_availability: worktree_availability(&run),
                 run,
@@ -356,6 +437,125 @@ impl SqlStore {
                 artifacts: rows.into_iter().map(to_artifact).collect::<Result<Vec<_>>>()?,
                 next_step_sequence,
                 next_artifact_id,
+                egress_denials: denial_rows
+                    .into_iter()
+                    .map(to_egress_denial)
+                    .collect::<Result<Vec<_>>>()?,
+                egress_denial_overflow: match overflow {
+                    Some(row) => u64::try_from(row.count).map_err(|_| unavailable())?,
+                    None => 0,
+                },
+            })
+        })
+        .await
+    }
+
+    pub async fn record_agent_egress_denial(
+        &self,
+        run_id: AgentRunId,
+        revision: u64,
+        next: AgentRunRecord,
+        step: AgentRunStep,
+        input: AgentEgressDenialRecordInput,
+    ) -> Result<()> {
+        let AgentEgressDenialRecordInput { host, port, reason, seen_at_ms } = input;
+        if seen_at_ms < 0
+            || EgressHost::try_from(host.clone()).is_err()
+            || port.is_some_and(|value| i32::from(value) == EGRESS_UNKNOWN_PORT)
+            || step.kind != RunStepKind::EgressDenied
+            || step.run_id != run_id
+            || next.run.run_id != run_id
+        {
+            return Err(invalid());
+        }
+        let port = match port {
+            Some(value) => i32::from(value),
+            None => EGRESS_UNKNOWN_PORT,
+        };
+        let reason = serde_json::to_string(&reason).map_err(|_| invalid())?;
+        self.call(move |connection| {
+            write_transaction(connection, HISTORY_OPERATION, EGRESS_LEDGER_TABLE, |connection| {
+                let current = AgentRunRepository::get(connection, run_id)?;
+                if current.run.revision != revision {
+                    return Err(Error::AgentRun {
+                        reason: shared_errors::AgentRunError::RevisionConflict {
+                            run_id: run_id.to_hex(),
+                        },
+                    });
+                }
+                if current.run.state != RunState::Running {
+                    return Err(invalid());
+                }
+                let key = (run_id.to_hex(), host.clone(), port, reason.clone());
+                let existing: Option<EgressDenialRow> = agent_egress_denials::table
+                    .find(key.clone())
+                    .first(connection)
+                    .optional()
+                    .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
+                if let Some(mut row) = existing {
+                    row.count = increment_count(row.count)?;
+                    row.last_seen_at_ms = row.last_seen_at_ms.max(seen_at_ms);
+                    diesel::update(agent_egress_denials::table.find(key))
+                        .set(&row)
+                        .execute(connection)
+                        .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
+                    AgentRunRepository::transition_in_transaction(
+                        connection, run_id, revision, &next, &step,
+                    )?;
+                    return Ok(());
+                }
+                let count: i64 = agent_egress_denials::table
+                    .filter(agent_egress_denials::run_id.eq(run_id.to_hex()))
+                    .count()
+                    .get_result(connection)
+                    .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
+                if count >= AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX {
+                    let existing: Option<EgressOverflowRow> = agent_egress_denial_overflow::table
+                        .find(run_id.to_hex())
+                        .first(connection)
+                        .optional()
+                        .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
+                    match existing {
+                        Some(mut row) => {
+                            row.count = increment_count(row.count)?;
+                            diesel::update(
+                                agent_egress_denial_overflow::table.find(run_id.to_hex()),
+                            )
+                            .set(&row)
+                            .execute(connection)
+                            .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
+                        }
+                        None => {
+                            diesel::insert_into(agent_egress_denial_overflow::table)
+                                .values(EgressOverflowRow {
+                                    run_id: run_id.to_hex(),
+                                    count: EGRESS_COUNT_INCREMENT,
+                                })
+                                .execute(connection)
+                                .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
+                        }
+                    }
+                    AgentRunRepository::transition_in_transaction(
+                        connection, run_id, revision, &next, &step,
+                    )?;
+                    return Ok(());
+                }
+                AgentRunRepository::transition_in_transaction(
+                    connection, run_id, revision, &next, &step,
+                )?;
+                diesel::insert_into(agent_egress_denials::table)
+                    .values(EgressDenialRow {
+                        run_id: run_id.to_hex(),
+                        host,
+                        port,
+                        reason,
+                        count: EGRESS_COUNT_INCREMENT,
+                        first_seen_at_ms: seen_at_ms,
+                        last_seen_at_ms: seen_at_ms,
+                    })
+                    .execute(connection)
+                    .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
+                Ok(())
             })
         })
         .await
@@ -370,6 +570,44 @@ impl SqlStore {
         bytes: Vec<u8>,
         created_at_ms: i64,
     ) -> Result<AgentArtifact> {
+        self.write_agent_artifact_record(
+            app_data_dir,
+            run_id,
+            step_sequence,
+            AgentArtifactWriteInput { kind, bytes, created_at_ms },
+            None,
+        )
+        .await
+    }
+
+    pub async fn write_agent_artifact_with_transition(
+        &self,
+        app_data_dir: &Path,
+        run_id: AgentRunId,
+        revision: u64,
+        next: AgentRunRecord,
+        step: AgentRunStep,
+        input: AgentArtifactWriteInput,
+    ) -> Result<AgentArtifact> {
+        self.write_agent_artifact_record(
+            app_data_dir,
+            run_id,
+            Some(step.sequence),
+            input,
+            Some((revision, next, step)),
+        )
+        .await
+    }
+
+    async fn write_agent_artifact_record(
+        &self,
+        app_data_dir: &Path,
+        run_id: AgentRunId,
+        step_sequence: Option<u64>,
+        input: AgentArtifactWriteInput,
+        transition: Option<(u64, AgentRunRecord, AgentRunStep)>,
+    ) -> Result<AgentArtifact> {
+        let AgentArtifactWriteInput { kind, bytes, created_at_ms } = input;
         if bytes.len() > AGENT_ARTIFACT_MAX_BYTES
             || kind.is_empty()
             || kind.len() > ARTIFACT_KIND_MAX_BYTES
@@ -402,7 +640,13 @@ impl SqlStore {
         let result = self
             .call(move |connection| {
                 write_transaction(connection, HISTORY_OPERATION, HISTORY_TABLE, |connection| {
-                    AgentRunRepository::get(connection, run_id)?;
+                    if let Some((revision, next, step)) = transition {
+                        AgentRunRepository::transition_in_transaction(
+                            connection, run_id, revision, &next, &step,
+                        )?;
+                    } else {
+                        AgentRunRepository::get(connection, run_id)?;
+                    }
                     let count: i64 = agent_artifacts::table
                         .filter(agent_artifacts::run_id.eq(run_id.to_hex()))
                         .count()

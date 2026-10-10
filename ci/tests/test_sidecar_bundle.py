@@ -1,5 +1,6 @@
 import json
 import re
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -39,7 +40,7 @@ class SidecarBundleTests(unittest.TestCase):
         fields = set(re.findall(r'"(schemaVersion|arch|name|version|byteLength|sha256)"', source))
         self.assertEqual(len(fields), 6)
         self.assertEqual(fields, {'schemaVersion', 'arch', 'name', 'version', 'byteLength', 'sha256'})
-        self.assertIn('selectGuestArchitecture(requestedArch, engineMachine)', source)
+        self.assertIn('selectGuestArchitecture(requestedArch, await dag.defaultPlatform())', source)
         self.assertIn('nix build --rebuild --no-link', source)
         self.assertIn('async sidecarBundle(', ENTRYPOINT.read_text())
         self.assertNotIn('passt', source)
@@ -50,9 +51,10 @@ class SidecarBundleTests(unittest.TestCase):
         self.assertNotIn('resources', base['bundle'])
         config = json.loads(LINUX_BUNDLE_CONFIG.read_text())
         binaries = config['bundle']['externalBin']
-        self.assertEqual(len(binaries), 3)
+        self.assertEqual(len(binaries), 4)
         self.assertEqual(set(binaries), {
             'binaries/gitvane-structural-helper',
+            'binaries/gv',
             'binaries/cloud-hypervisor',
             'binaries/virtiofsd',
         })
@@ -75,6 +77,8 @@ class SidecarBundleTests(unittest.TestCase):
         self.assertIn('sidecars.file(\'virtiofsd\')', builder)
         self.assertIn('sidecars.file(\'manifest.json\')', builder)
         self.assertIn("withDirectory('/src/src-tauri/resources/guest-image', guest)", builder)
+        self.assertIn(".withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--target', target,", builder)
+        self.assertIn('`${TAURI_CLI_BUNDLE}-${target}`', builder)
         self.assertIn("withDirectory('/src/src-tauri/resources/sidecars', sidecars)", builder)
         self.assertEqual(builder.count('check_sidecar_bundle.py /tmp/gitvane-deb'), 1)
         self.assertEqual(builder.count("'/src/tools/ci/check_sidecar_bundle.py', '/tmp/squashfs-root'"), 1)
@@ -85,11 +89,11 @@ class SidecarBundleTests(unittest.TestCase):
         attachments = re.findall(r'^profile [^ ]+ (/usr/bin/[^ ]+) \{', profile, re.MULTILINE)
         self.assertEqual(len(attachments), 3)
         self.assertEqual(set(attachments), {
-            '/usr/bin/ngg', '/usr/bin/cloud-hypervisor', '/usr/bin/virtiofsd'
+            '/usr/bin/{ngg,gv}', '/usr/bin/cloud-hypervisor', '/usr/bin/virtiofsd'
         })
         self.assertIn('abi <abi/4.0>', profile)
         self.assertEqual(profile.count('userns,'), 3)
-        self.assertNotIn('unconfined', profile)
+        self.assertNotRegex(profile, r'(?m)^\s*unconfined\b|\b[Uu]x\b')
         postinst = POSTINST.read_text()
         self.assertIn('/sys/module/apparmor/parameters/enabled', postinst)
         self.assertIn("grep -q '^Y$'", postinst)
@@ -97,8 +101,41 @@ class SidecarBundleTests(unittest.TestCase):
         self.assertIn('command -v apparmor_parser', postinst)
         self.assertIn('apparmor_parser -r /etc/apparmor.d/gitvane || :', postinst)
         self.assertEqual(profile.count('/** Pix,'), 3)
+        self.assertIn('change_profile -> gitvane-cloud-hypervisor,', profile)
+        self.assertIn('change_profile -> gitvane-virtiofsd,', profile)
+        self.assertEqual(profile.count('ptrace (read) peer=gitvane-'), 2)
+        self.assertEqual(profile.count('ptrace (readby) peer=gitvane,'), 2)
+        self.assertEqual(profile.count('ptrace (readby) peer=unconfined,'), 2)
         self.assertEqual(profile.count('  dbus,'), 1)
         self.assertEqual(profile.count('  signal,'), 3)
+
+    def test_packaged_microvm_entrypoints_attach_to_enforced_parent_profile(self):
+        gui_manifest = tomllib.loads((ROOT / 'src-tauri/Cargo.toml').read_text())
+        cli_manifest = tomllib.loads((ROOT / 'crates/cli/Cargo.toml').read_text())
+        launchers = {
+            gui_manifest['package']['default-run'],
+            *(binary['name'] for binary in cli_manifest['bin']),
+        }
+        self.assertGreater(len(launchers), 0)
+        bundle = json.loads(LINUX_BUNDLE_CONFIG.read_text())['bundle']
+        packaged = {gui_manifest['package']['default-run']}
+        packaged.update(Path(path).name for path in bundle['externalBin'])
+        self.assertGreaterEqual(len(packaged), len(launchers))
+        self.assertTrue(launchers <= packaged)
+
+        profile = PROFILE.read_text()
+        parent = re.findall(r'^profile gitvane (/usr/bin/[^ ]+) \{([^}]+)\}',
+                            profile, re.MULTILINE | re.DOTALL)
+        self.assertEqual(len(parent), 1)
+        attachment, rules = parent[0]
+        alternatives = re.fullmatch(r'/usr/bin/\{([^{}]+)\}', attachment)
+        self.assertIsNotNone(alternatives)
+        attached = {f'/usr/bin/{name}' for name in alternatives.group(1).split(',')}
+        self.assertGreaterEqual(len(attached), len(launchers))
+        self.assertEqual(attached, {f'/usr/bin/{name}' for name in launchers})
+        self.assertIn('userns,', rules)
+        self.assertIn('change_profile -> gitvane-cloud-hypervisor,', rules)
+        self.assertIn('change_profile -> gitvane-virtiofsd,', rules)
 
     def test_apparmor_profiles_use_nonexec_file_rules(self):
         profile = PROFILE.read_text()

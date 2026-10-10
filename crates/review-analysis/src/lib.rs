@@ -1287,9 +1287,7 @@ pub fn analyze_pull_request_with_rules_and_publication(
         inventory,
         ReviewOrderRuleInput { table: rule_table, source: table_source },
         &ReviewHotspotInput::Available(BTreeMap::new()),
-        progress,
-        begin,
-        publish,
+        ReviewAnalysisCallbacks { progress, begin, publish },
     )
 }
 
@@ -1297,6 +1295,12 @@ pub fn analyze_pull_request_with_rules_and_publication(
 pub enum ReviewHotspotInput {
     Available(BTreeMap<String, u32>),
     Unavailable { reason: String },
+}
+
+pub struct ReviewAnalysisCallbacks<'a> {
+    pub progress: &'a mut dyn FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
+    pub begin: &'a mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
+    pub publish: &'a mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1310,10 +1314,9 @@ pub fn analyze_pull_request_with_rules_and_hotspots(
     inventory: &ReviewAnalysisInventory,
     rules: ReviewOrderRuleInput<'_>,
     hotspots: &ReviewHotspotInput,
-    progress: &mut impl FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
-    begin: &mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
-    publish: &mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
+    callbacks: ReviewAnalysisCallbacks<'_>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
+    let ReviewAnalysisCallbacks { progress, begin, publish } = callbacks;
     let empty_scores = BTreeMap::new();
     let (hotspot_scores, hotspot_unavailable_reason) = match hotspots {
         ReviewHotspotInput::Available(scores) => (scores, None),

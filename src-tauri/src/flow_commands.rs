@@ -7,7 +7,7 @@ use shared_types::flow::{
     FlowDefinition, FlowExecution, FlowPackage, FlowRecord, FlowSimulation, FlowSummary,
     FlowVersion,
 };
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Runtime, State};
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_service::{FlowService, reconcile_execution, reconcile_running};
@@ -18,11 +18,11 @@ use crate::error::IpcError;
 use crate::ipc::dispatch::repository_scope;
 use crate::local_check_commands::{LocalCheckVmCapability, local_check_backend};
 
-fn flow_service(
+fn flow_service<R: Runtime>(
     store: &State<'_, Arc<store::SqlStore>>,
     services: &State<'_, Arc<RunServices>>,
     vm: &State<'_, LocalCheckVmCapability>,
-    app: &AppHandle,
+    app: &AppHandle<R>,
 ) -> FlowService {
     let guest = if vm.0.is_some() {
         local_check_backend(app).map(|backend| Arc::new(backend) as Arc<dyn LocalCheckGuest>)
@@ -46,6 +46,18 @@ pub async fn start_flow_execution(
     services: State<'_, Arc<RunServices>>,
     vm: State<'_, LocalCheckVmCapability>,
     app: AppHandle,
+) -> Result<FlowExecution, IpcError> {
+    start_flow_execution_with_runtime(flow_id, version, package, store, services, vm, app).await
+}
+
+pub async fn start_flow_execution_with_runtime<R: Runtime>(
+    flow_id: String,
+    version: u32,
+    package: FlowPackage,
+    store: State<'_, Arc<store::SqlStore>>,
+    services: State<'_, Arc<RunServices>>,
+    vm: State<'_, LocalCheckVmCapability>,
+    app: AppHandle<R>,
 ) -> Result<FlowExecution, IpcError> {
     repository_scope().require_granted_repository_path(Path::new(&package.repository_path))?;
     flow_service(&store, &services, &vm, &app)

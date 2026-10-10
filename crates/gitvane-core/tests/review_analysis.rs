@@ -25,6 +25,7 @@ use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, origin::InstanceOrigin,
 };
 use reqwest::{Request, StatusCode};
+use review_analysis::ReviewOrderRuleInput;
 use serde_json::json;
 use shared_errors::Error;
 use shared_errors::ReviewOrderRuleSource;

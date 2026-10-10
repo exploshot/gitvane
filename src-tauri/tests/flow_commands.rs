@@ -144,7 +144,7 @@ async fn gui_flow_start_persists_vanished_repository_and_refuses_ungranted_repos
     assert!(app.manage(ngg::local_check_commands::LocalCheckVmCapability::from_runner(None)));
     let vanished_path = repository.to_str().expect("repository path").to_owned();
     std::fs::remove_dir_all(&repository).expect("remove repository");
-    let unavailable = ngg::flow_commands::start_flow_execution(
+    let unavailable = ngg::flow_commands::start_flow_execution_with_runtime(
         workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
         1,
         execution_package(vanished_path),
@@ -165,7 +165,7 @@ async fn gui_flow_start_persists_vanished_repository_and_refuses_ungranted_repos
 
     let ungranted = directory.path().join("ungranted");
     git2::Repository::init(&ungranted).expect("ungranted repository");
-    let error = ngg::flow_commands::start_flow_execution(
+    let error = ngg::flow_commands::start_flow_execution_with_runtime(
         workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
         1,
         execution_package(ungranted.to_str().expect("ungranted path").to_owned()),

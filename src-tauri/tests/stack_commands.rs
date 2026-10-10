@@ -1579,8 +1579,8 @@ async fn verify_named_stack_command_persists_selected_branches_and_rejects_dupli
     let reloaded = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path.clone())
         .await
         .unwrap();
-    assert_eq!(reloaded.len(), 1);
-    assert_eq!(reloaded[0], created);
+    assert_eq!(reloaded.stacks.len(), 1);
+    assert_eq!(reloaded.stacks[0], created);
 
     let duplicate = ngg::stack_commands::create_stack_impl(
         None,
@@ -1633,7 +1633,7 @@ async fn verify_named_stack_command_rejects_invalid_names_and_unavailable_reposi
     let listed = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path.clone())
         .await
         .unwrap();
-    assert_eq!(listed.len(), 0);
+    assert!(listed.stacks.is_empty());
 
     std::fs::remove_dir_all(path.join(GIT_DIRECTORY)).unwrap();
     let unavailable = ngg::stack_commands::create_stack_impl(

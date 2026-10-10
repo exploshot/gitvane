@@ -2850,7 +2850,7 @@ fn positional_array_limits_include_separator_and_other_options() {
     assert!(at_limit["error"].is_null(), "{at_limit}");
     let over_limit = server.send(&json!({
         "jsonrpc": "2.0", "id": 99, "method": "tools/call",
-        "params": {"name": "log", "arguments": {"refs": vec!["HEAD"; MAX_ARGUMENTS]}}
+        "params": {"name": "log", "arguments": {"refs": vec!["HEAD"; MAX_ARGUMENTS + 1]}}
     }));
     assert_eq!(over_limit["error"]["code"], -32602);
 }

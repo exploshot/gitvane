@@ -50,6 +50,8 @@ const GUEST_FIRST_OUTPUT_BYTES: &[u8] = b"x";
 const GUEST_WORKTREE_PATH: &str = "/worktree";
 const GUEST_IO_DIRECTORY_PREFIX: &str = "ngg-microvm-bench-";
 const GUEST_IO_FILE: &str = "ngg-microvm-bench-payload";
+const HOST_CLOCK_START_FILE: &str = "ngg-microvm-bench-clock-start";
+const HOST_CLOCK_END_FILE: &str = "ngg-microvm-bench-clock-end";
 const GUEST_IO_SCRIPT: &str = include_str!("guest_io.py");
 const GUEST_PHASE_FAILED: &str = "guest command phase failed";
 const GUEST_IO_INVALID: &str = "guest VirtioFS sample is incomplete or invalid";
@@ -304,6 +306,13 @@ pub struct GuestIoTimes {
     pub read_start_ns: u64,
     pub read_end_ns: u64,
     pub bytes: usize,
+}
+
+fn filesystem_clock(marker: &Path) -> MeasurementResult<std::time::SystemTime> {
+    File::create(marker)
+        .and_then(|file| file.metadata())
+        .and_then(|metadata| metadata.modified())
+        .map_err(|_| MeasurementError::Invalid(HOST_IO_INVALID))
 }
 
 pub fn guest_io_sample(times: GuestIoTimes) -> MeasurementResult<GuestIoSample> {
@@ -877,7 +886,8 @@ impl SessionCycle for MicroVmCycle {
                     if !true_result.stdout.is_empty() || !true_result.stderr.is_empty() {
                         return Err(MeasurementError::Invalid(GUEST_PHASE_FAILED));
                     }
-                    let host_start = std::time::SystemTime::now();
+                    let host_start =
+                        filesystem_clock(&payload_dir.path().join(HOST_CLOCK_START_FILE))?;
                     let byte_count = GUEST_IO_BYTES.to_string();
                     let mode = format!("{GUEST_IO_MODE:o}");
                     let content_byte = GUEST_IO_CONTENT_BYTE.to_string();
@@ -894,7 +904,7 @@ impl SessionCycle for MicroVmCycle {
                             ],
                         )?)
                         .await?;
-                    let host_end = std::time::SystemTime::now();
+                    let host_end = filesystem_clock(&payload_dir.path().join(HOST_CLOCK_END_FILE))?;
                     if io_result.exit_code != 0 {
                         return Err(MeasurementError::GuestExit {
                             command: GUEST_PYTHON_PROGRAM,

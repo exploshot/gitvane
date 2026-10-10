@@ -212,7 +212,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Worktrees",
 ];
 const INDEXED_HISTORY_COMMANDS: usize = 11;
-const CLI_TYPED_READ_COMMANDS: usize = 18;
+const CLI_TYPED_READ_COMMANDS: usize = 19;
 const STATUS_SNAPSHOT_HELPER: &str = "status_snapshot";
 const STATUS_SNAPSHOT_CHUNK_HELPER: &str = "status_snapshot_chunk";
 const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS] = [
@@ -243,6 +243,12 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "paused",
     ),
     ("LogPage", "get_log_page", "../crates/cli/src/commands/log.rs", "walk"),
+    (
+        "FileAtRevision",
+        "get_file_at_revision",
+        "../crates/cli/src/commands/show.rs",
+        "file_at_revision",
+    ),
     ("StashShowConfig", "stash_show_config", "../crates/cli/src/commands/stash.rs", "show"),
     ("StashShowPatch", "stash_show_patch", "../crates/cli/src/commands/stash.rs", "show"),
     (

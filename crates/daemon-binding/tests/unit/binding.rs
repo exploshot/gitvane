@@ -534,13 +534,11 @@ async fn revocation_deactivates_grant_before_waiting_for_worker_slots() {
     let revoking = std::thread::spawn(move || {
         cancel_workers(&revoking_session, Some(&revoking_id), Some(&revoking_grant))
     });
-    tokio::time::timeout(DEADLINE, async {
-        while grant.active.load(Ordering::SeqCst) {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    let deadline = std::time::Instant::now() + DEADLINE;
+    while grant.active.load(Ordering::SeqCst) {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
     let stop = RequestStop {
         job: job_id(&session, "revoke-before-cancel"),
         cancellation: Cancellation::default(),

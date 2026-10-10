@@ -709,16 +709,14 @@ async fn run_pr_configuration(
         };
         return configuration_unavailable(name, export, reason);
     };
-    if export {
-        if let Some(settings) = service.settings(identity.clone())? {
-            let outcome = with_scoped_repository(&path, || {
-                Ok(workspace_runtime::preview_configuration::write_preview_configuration(
-                    &path,
-                    &settings.proposal,
-                ))
-            })?;
-            return Output::new(name, &outcome, format!("{outcome:?}\n"));
-        }
+    if export && let Some(settings) = service.settings(identity.clone())? {
+        let outcome = with_scoped_repository(&path, || {
+            Ok(workspace_runtime::preview_configuration::write_preview_configuration(
+                &path,
+                &settings.proposal,
+            ))
+        })?;
+        return Output::new(name, &outcome, format!("{outcome:?}\n"));
     }
     let context = match service.configuration_context(&path, &identity).await {
         Ok(context) => context,

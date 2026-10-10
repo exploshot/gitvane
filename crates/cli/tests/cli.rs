@@ -326,7 +326,7 @@ fn preview_mapping_reports_each_changed_file_state_and_instance_count() {
     let result = preview_json(&fixture.path, &data_dir);
     let files =
         result["result"]["value"][0]["result"]["value"]["files"].as_array().expect("mapped files");
-    assert!(files.len() >= 1);
+    assert!(!files.is_empty());
     assert_eq!(files.len(), 4);
     assert_eq!(
         files[0],
@@ -375,7 +375,7 @@ fn preview_mapping_reports_unavailable_files_when_adapter_is_absent() {
     let result = preview_json(&fixture.path, &data_dir);
     let files =
         result["result"]["value"][0]["result"]["value"]["files"].as_array().expect("changed files");
-    assert!(files.len() >= 1);
+    assert!(!files.is_empty());
     assert_eq!(files.len(), 1);
     assert_eq!(files[0]["status"], "unavailable");
 }
@@ -418,7 +418,7 @@ fn preview_mapping_resolves_project_relative_svelte_sources() {
     let result = preview_json(&fixture.path, &data_dir);
     let files =
         result["result"]["value"][0]["result"]["value"]["files"].as_array().expect("Svelte files");
-    assert!(files.len() >= 1);
+    assert!(!files.is_empty());
     assert_eq!(files.len(), 2);
     assert_eq!(
         files[0],
@@ -616,8 +616,6 @@ fn preview_mapping_reports_unpublished_session_without_hiding_published_session(
     assert!(text.contains("pull:unpublished preview mapping unavailable"));
 }
 const BROKEN_REF_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const DAEMON_TOKEN_BYTES: usize = 32;
-const DAEMON_TOKEN_BYTE: u8 = 7;
 
 #[test]
 fn hotspots_accept_since_and_json_in_both_global_positions() {

@@ -47,10 +47,10 @@ async fn insights_activity_json_matches_the_indexed_repository_projection() {
     let result = &reply["result"];
     assert_eq!(result["state"], "ready");
     let calendar = result["calendar"].as_array().expect("calendar");
-    assert!(calendar.len() >= 1);
+    assert!(!calendar.is_empty());
     assert_eq!(result["punchCard"].as_array().expect("punch card").len(), 7 * 24);
-    assert!(result["volume"].as_array().expect("volume").len() >= 1);
-    assert!(result["largest"].as_array().expect("largest").len() >= 1);
+    assert!(!result["volume"].as_array().expect("volume").is_empty());
+    assert!(!result["largest"].as_array().expect("largest").is_empty());
     assert!(!result.to_string().contains("author"));
 
     let missing_repository = fixture.temp.path().join("missing-repository");

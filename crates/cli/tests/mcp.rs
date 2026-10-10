@@ -248,7 +248,7 @@ fn mcp_advertises_preview_mapping_with_typed_unavailable_result() {
     let mut server = Server::start(&fixture.path);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1700, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().expect("advertised tools");
-    assert!(tools.len() >= 1);
+    assert!(!tools.is_empty());
     let mapping: Vec<_> = tools.iter().filter(|tool| tool["name"] == "preview.mapping").collect();
     assert_eq!(mapping.len(), 1);
     let result = call_tool(&mut server, 1701, "preview.mapping", json!({}));

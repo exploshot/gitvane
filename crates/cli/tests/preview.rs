@@ -679,7 +679,7 @@ fn preview_log_events_skip_seen_bytes_after_tail_eviction() {
         recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
     store.put_preview_logs(identity.clone(), generation, b"latest".to_vec(), 10).expect("logs");
     let session = store.get_preview_session(identity).expect("session").expect("record");
-    assert!(session.logs.len() > 0);
+    assert!(!session.logs.is_empty());
     let (new_bytes, next) =
         gitvane_cli::commands::preview::new_preview_log_bytes(&session, 12).expect("log delta");
     assert_eq!(new_bytes, b"test");
@@ -1670,7 +1670,7 @@ fn missing_repository_refuses_every_preview_verb_without_creating_store() {
         &["logs", VM_SESSION_ID],
         &["endpoint", VM_SESSION_ID],
     ];
-    assert!(commands.len() > 0);
+    assert!(!commands.is_empty());
     for command in commands {
         let (code, reply) = run(data.path(), &missing, command);
         assert_ne!(code, 0, "{reply}");
@@ -1702,7 +1702,7 @@ fn mcp_advertises_preview_verbs_and_returns_typed_unavailable_status() {
     let tools = listed["result"]["tools"].as_array().expect("tools");
     assert!(!tools.is_empty());
     let names = tools.iter().filter_map(|tool| tool["name"].as_str()).collect::<Vec<_>>();
-    assert!(names.len() > 0);
+    assert!(!names.is_empty());
     for name in [
         "preview.config.show",
         "preview.config.propose",

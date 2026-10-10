@@ -316,7 +316,7 @@ async fn gv_flow_run_approve_reject_and_resume_use_saved_revisions() {
         .list_flow_executions(workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned())
         .await
         .expect("saved executions");
-    assert!(saved.len() > 0);
+    assert!(!saved.is_empty());
     assert_eq!(saved.len(), states.len());
     drop(sql);
     let approved = run_flow_json(

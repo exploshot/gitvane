@@ -107,7 +107,6 @@ const MUTATION_JOB: &str = "remote mutations do not accept a job identity";
 const WINDOW_UNREGISTERED: &str = "remote window not registered";
 const FIXTURE_HOST: &str = "fixture.example.test";
 const OUT_OF_SCOPE_HOST: &str = "other.example.test";
-const FOREIGN_ENDPOINT: &str = "remote endpoint belongs to another window";
 const ENDPOINT_UNREGISTERED: &str = "remote endpoint not registered";
 const FOREIGN_JOB: &str = "remote job belongs to another window";
 const STALE_SEQUENCE: &str = "job sequence must increase";

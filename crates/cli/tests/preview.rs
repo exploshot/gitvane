@@ -921,6 +921,7 @@ fn authorize_comparison_pair(sql: &store::SqlStore, identities: &[PreviewIdentit
                 proposal: configuration.clone(),
             }],
             configuration.clone(),
+            None,
         )
         .expect("configuration");
         sql.set_preview_authorization(
@@ -968,6 +969,7 @@ fn preview_compare_reports_unavailable_base_without_relabeling_head() {
             proposal: configuration.clone(),
         }],
         configuration.clone(),
+        None,
     )
     .expect("configuration");
     let (code, reply) = run(data.path(), &fixture.path, &["compare", pull_id.as_str()]);
@@ -1035,6 +1037,7 @@ fn preview_compare_preserves_foreign_session_when_capacity_is_full() {
                 proposal: configuration.clone(),
             }],
             configuration.clone(),
+            None,
         )
         .expect("configuration");
         sql.set_preview_authorization(
@@ -1101,6 +1104,7 @@ fn preview_compare_rejects_launch_when_another_pull_request_uses_the_only_vm_slo
                 proposal: configuration.clone(),
             }],
             configuration.clone(),
+            None,
         )
         .expect("configuration");
         sql.set_preview_authorization(
@@ -1400,6 +1404,7 @@ fn preview_compare_requires_authorization_before_reporting_prepared() {
                 proposal: configuration.clone(),
             }],
             configuration.clone(),
+            None,
         )
         .expect("configuration");
     }

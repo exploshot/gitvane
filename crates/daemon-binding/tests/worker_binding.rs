@@ -1316,10 +1316,11 @@ async fn vanished_worktree_before_worker_start_is_repository_unavailable() -> Te
     timeout(WAIT, entered.notified()).await?;
     std::fs::remove_dir_all(&worktree)?;
     release.send(())?;
-    let refused = failure(timeout(WAIT, task).await???)?;
-    let typed = refused.typed.as_ref().ok_or("missing typed failure")?;
-    assert!(shared_errors::is_repository_unavailable_code(typed.code()?));
-    assert_eq!(typed.class()?, ErrorClass::NotFound);
+    let Err(refused) = timeout(WAIT, task).await?? else {
+        return Err("expected a refusal".into());
+    };
+    assert!(shared_errors::is_repository_unavailable_code(refused.code()));
+    assert_eq!(refused.class(), ErrorClass::NotFound);
     assert_eq!(daemon.binding.active_workers(&daemon.session())?, 0);
     assert!(daemon.leases.snapshot()?.is_empty());
     Ok(())
@@ -1357,10 +1358,11 @@ async fn worktree_without_git_metadata_before_worker_start_is_repository_unavail
     std::fs::remove_file(worktree.join(".git"))?;
     assert!(worktree.is_dir());
     release.send(())?;
-    let refused = failure(timeout(WAIT, task).await???)?;
-    let typed = refused.typed.as_ref().ok_or("missing typed failure")?;
-    assert_eq!(typed.code()?, Error::RepositoryPathUnavailable { path: worktree }.code());
-    assert_eq!(typed.class()?, ErrorClass::NotFound);
+    let Err(refused) = timeout(WAIT, task).await?? else {
+        return Err("expected a refusal".into());
+    };
+    assert_eq!(refused.code(), Error::RepositoryPathUnavailable { path: worktree }.code());
+    assert_eq!(refused.class(), ErrorClass::NotFound);
     assert_eq!(daemon.binding.active_workers(&daemon.session())?, 0);
     assert!(daemon.leases.snapshot()?.is_empty());
     Ok(())

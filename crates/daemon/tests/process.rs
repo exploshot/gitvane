@@ -126,7 +126,7 @@ async fn preview_mapping_read_preserves_data_directory_failure() {
         "GitVane daemon ready"
     );
     let socket = root.path().join("gitvane.sock");
-    let mut client = RemoteClient::<RepositoryOperation, RepositoryResult>::connect_private_stream(
+    let client = RemoteClient::<RepositoryOperation, RepositoryResult>::connect_private_stream(
         UnixStream::connect(&socket).await.unwrap(),
         &AuthSecret::from_bytes(TOKEN),
         hello(),

@@ -1851,6 +1851,7 @@ fn connect_error_variant(error: &ConnectError) -> &'static str {
         ConnectError::Timeout { .. } => "Timeout",
         ConnectError::OutputTooLarge { .. } => "OutputTooLarge",
         ConnectError::Exited { .. } => "Exited",
+        ConnectError::LauncherExited => "LauncherExited",
         ConnectError::HostKeyChanged { .. } => "HostKeyChanged",
         ConnectError::HostKeyUnverified { .. } => "HostKeyUnverified",
         ConnectError::AuthenticationRefused { .. } => "AuthenticationRefused",

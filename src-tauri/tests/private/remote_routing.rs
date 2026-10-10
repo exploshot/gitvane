@@ -2,8 +2,8 @@ use super::read_jobs::{
     JobKind, READ_JOB_CAPACITY, READ_SEQUENCE_CAPACITY, ReadJobs, TransportSettlement,
 };
 use super::routing::{
-    RemoteRoute, cancel_job, list_leases, poll_job, read, read_job, repository_transport,
-    reserve_local,
+    RemoteRoute, cancel_job, list_leases, list_worker_profiles, poll_job, read, read_job,
+    repository_transport, reserve_local,
 };
 use super::service::{RegisteredRemoteWindow, RemoteConnectionService};
 use super::tests::{
@@ -1109,21 +1109,26 @@ async fn retired_session_reconnects_on_the_same_window_and_preserves_grant_histo
 #[tokio::test]
 async fn supervisor_retirement_fences_a_pending_read() {
     let harness = Harness::new(1).await;
-    let route = harness.route(MAIN);
-    let endpoint = harness.endpoint.as_str();
-    let script = &harness.scripts[0].0;
-    let pending =
-        read(route, endpoint, ReadOperation::CommitIndexProgress { snapshot: SNAPSHOT.to_owned() });
-    tokio::pin!(pending);
-    tokio::select! {
-        () = script.blocked.notified() => {}
-        result = &mut pending => panic!("read finished before the host: {result:?}"),
+    {
+        let route = harness.route(MAIN);
+        let endpoint = harness.endpoint.as_str();
+        let script = &harness.scripts[0].0;
+        let pending = read(
+            route,
+            endpoint,
+            ReadOperation::CommitIndexProgress { snapshot: SNAPSHOT.to_owned() },
+        );
+        tokio::pin!(pending);
+        tokio::select! {
+            () = script.blocked.notified() => {}
+            result = &mut pending => panic!("read finished before the host: {result:?}"),
+        }
+        let session = recover(&harness.registry.state).endpoints[endpoint].session.clone();
+        session.request_stop();
+        script.gate.notify_one();
+        let error = tokio::time::timeout(WAIT, pending).await.unwrap().unwrap_err();
+        assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
     }
-    let session = recover(&harness.registry.state).endpoints[endpoint].session.clone();
-    session.request_stop();
-    script.gate.notify_one();
-    let error = tokio::time::timeout(WAIT, pending).await.unwrap().unwrap_err();
-    assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
     harness.finish().await;
 }
 

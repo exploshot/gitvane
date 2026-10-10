@@ -365,7 +365,8 @@ pub async fn run_local_check_suite_contained(
     checks: Result<Vec<ResolvedLocalCheck>, LocalCheckRunRefusal>,
     guest: Option<&dyn LocalCheckGuest>,
 ) -> Result<RunLocalChecksOutcome, Error> {
-    run_local_check_suite_contained_inner(repo_path, pr_id, head_oid, checks, guest, None).await
+    run_local_check_suite_contained_inner(repo_path, pr_id, head_oid, checks, guest, None, None)
+        .await
 }
 
 pub async fn run_flow_check_suite_contained(
@@ -376,8 +377,37 @@ pub async fn run_flow_check_suite_contained(
     guest: Option<&dyn LocalCheckGuest>,
     progress: &dyn FlowProgress,
 ) -> Result<RunLocalChecksOutcome, Error> {
-    run_local_check_suite_contained_inner(repo_path, pr_id, head_oid, checks, guest, Some(progress))
-        .await
+    run_local_check_suite_contained_inner(
+        repo_path,
+        pr_id,
+        head_oid,
+        checks,
+        guest,
+        Some(progress),
+        None,
+    )
+    .await
+}
+
+pub async fn run_flow_check_suite_contained_with_gate(
+    repo_path: &str,
+    pr_id: &str,
+    head_oid: &str,
+    checks: Result<Vec<ResolvedLocalCheck>, LocalCheckRunRefusal>,
+    guest: Option<&dyn LocalCheckGuest>,
+    progress: &dyn FlowProgress,
+    gate: &dyn LocalCheckMutationGate,
+) -> Result<RunLocalChecksOutcome, Error> {
+    run_local_check_suite_contained_inner(
+        repo_path,
+        pr_id,
+        head_oid,
+        checks,
+        guest,
+        Some(progress),
+        Some(gate),
+    )
+    .await
 }
 
 async fn run_local_check_suite_contained_inner(
@@ -387,6 +417,7 @@ async fn run_local_check_suite_contained_inner(
     checks: Result<Vec<ResolvedLocalCheck>, LocalCheckRunRefusal>,
     guest: Option<&dyn LocalCheckGuest>,
     progress: Option<&dyn FlowProgress>,
+    gate: Option<&dyn LocalCheckMutationGate>,
 ) -> Result<RunLocalChecksOutcome, Error> {
     let Some(guest) = guest else {
         return Ok(RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::VmUnavailable });
@@ -423,7 +454,7 @@ async fn run_local_check_suite_contained_inner(
                 guest,
                 None,
                 None,
-                None,
+                gate,
                 progress,
             )
             .await?,

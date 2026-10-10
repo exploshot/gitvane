@@ -464,7 +464,8 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         Arc::clone(&sql_store),
         &app_data_dir,
         agent_resource_dir.as_deref(),
-    );
+    )
+    .with_repository_scope(ngg::ipc::dispatch::repository_scope_handle());
     #[cfg(feature = "wdio-webdriver")]
     let mut preview_service = preview_service;
     #[cfg(feature = "wdio-webdriver")]

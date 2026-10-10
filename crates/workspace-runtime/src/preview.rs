@@ -25,6 +25,8 @@ use shared_types::preview::{
 use shared_types::repository_configuration::ResolutionContext;
 use store::{LocalDirectoryPath, RecordId, SqlStore};
 
+use crate::repository_scope::RepositoryScope;
+
 const INVALID_REQUEST: &str = "invalid preview request";
 const PREVIEW_STATE_POISONED: &str = "preview state is unavailable";
 const PREVIEW_PROJECT_ROOT_UNAVAILABLE: &str = "preview project root is unavailable";
@@ -158,6 +160,7 @@ pub struct PreviewService {
     logs: Arc<Mutex<BTreeMap<PreviewIdentity, PreviewLogs>>>,
     owner_process_identity: Option<String>,
     peer: bool,
+    repository_scope: Option<Arc<RepositoryScope>>,
     #[cfg(feature = "wdio-preview-fixture")]
     wdio_fixture: Option<PreviewWdioFixture>,
 }
@@ -235,6 +238,27 @@ impl PreviewResidue {
 }
 
 impl PreviewService {
+    pub fn with_repository_scope(mut self, scope: Arc<RepositoryScope>) -> Self {
+        self.repository_scope = Some(scope);
+        self
+    }
+
+    fn with_repository<T>(
+        &self,
+        repository_path: &str,
+        operation: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let Some(scope) = &self.repository_scope else {
+            return operation();
+        };
+        let admission = scope.admit(Path::new(repository_path))?;
+        scope.with_valid_admission(&admission, || admission.with_binding(operation))
+    }
+
+    pub fn admit_repository(&self, repository_path: &str) -> Result<()> {
+        self.with_repository(repository_path, || Ok(()))
+    }
+
     pub fn invalidate_adapter(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
         crate::preview_mapping::invalidate(&self.store, identity, generation)
     }
@@ -648,6 +672,7 @@ impl PreviewService {
             logs: Arc::new(Mutex::new(BTreeMap::new())),
             owner_process_identity: None,
             peer: true,
+            repository_scope: None,
             #[cfg(feature = "wdio-preview-fixture")]
             wdio_fixture: None,
         }
@@ -672,6 +697,7 @@ impl PreviewService {
             logs: Arc::new(Mutex::new(BTreeMap::new())),
             owner_process_identity,
             peer: false,
+            repository_scope: None,
             #[cfg(feature = "wdio-preview-fixture")]
             wdio_fixture: None,
         }
@@ -1197,19 +1223,20 @@ impl PreviewService {
         &self,
         request: &StartPreviewRequest,
     ) -> std::result::Result<ResolutionContext, PreviewUnavailable> {
-        let common = match git_engine::repository_identity(&request.repository_path) {
-            Ok(common) => common,
-            Err(_) => return Err(PreviewUnavailable::Repository),
-        };
-        let (worktree_path, branch_name) =
-            git_engine::preview_source_context(&request.repository_path)
-                .map_err(|_| PreviewUnavailable::Repository)?;
-        let worktree_identity = RepositoryIdentity::from_directory(&worktree_path)
+        let (common, branch_name, worktree_identity, actual) = self
+            .with_repository(&request.repository_path, || {
+                let common = git_engine::repository_identity(&request.repository_path)?;
+                let (worktree_path, branch_name) =
+                    git_engine::preview_source_context(&request.repository_path)?;
+                let worktree_identity = RepositoryIdentity::from_directory(&worktree_path)
+                    .map_err(|_| Error::RepositoryPathUnavailable {
+                        path: worktree_path.clone(),
+                    })?;
+                let actual = RepositoryIdentity::from_directory(&common)
+                    .map_err(|_| Error::RepositoryPathUnavailable { path: common.clone() })?;
+                Ok((common, branch_name, worktree_identity, actual))
+            })
             .map_err(|_| PreviewUnavailable::Repository)?;
-        let actual = match RepositoryIdentity::from_directory(&common) {
-            Ok(identity) => identity,
-            Err(_) => return Err(PreviewUnavailable::Repository),
-        };
         if actual.as_str() != request.identity.repository_identity {
             return Err(PreviewUnavailable::Repository);
         }
@@ -1283,6 +1310,7 @@ impl PreviewService {
         if request.validate().is_err() {
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
         }
+        self.admit_repository(&request.repository_path)?;
         if self.peer {
             return Ok(PreviewStartOutcome::Unavailable(match self.check_source(&request).await {
                 Ok(_) => PreviewUnavailable::Guest,
@@ -1303,8 +1331,12 @@ impl PreviewService {
             .map_err(|_| invalid())?;
         let context = match self.check_source(&request).await {
             Ok(context) => context,
-            Err(reason) => return Ok(PreviewStartOutcome::Unavailable(reason)),
+            Err(reason) => {
+                self.admit_repository(&request.repository_path)?;
+                return Ok(PreviewStartOutcome::Unavailable(reason));
+            }
         };
+        self.admit_repository(&request.repository_path)?;
         let settings = match self.store.get_preview_settings(request.identity.clone()) {
             Ok(Some(settings)) => settings,
             Ok(None) => {
@@ -1380,29 +1412,38 @@ impl PreviewService {
             session
         };
         let repository_path = request.repository_path;
+        let scope = self.repository_scope.clone();
         let store = Arc::clone(&self.store);
         let snapshot_identity = session.identity.clone();
         let snapshot_generation = session.generation;
         let launch_proposal = proposal.clone();
         let prepared = tokio::task::spawn_blocking(move || {
             let mut record_failed = false;
-            let result = prepare_preview_workspace_recorded(
-                &authorization,
-                &repository_path,
-                &proposal,
-                |path| {
-                    let path = path.to_str().ok_or_else(invalid)?;
-                    store
-                        .record_preview_snapshot(
-                            snapshot_identity,
-                            snapshot_generation,
-                            path.to_owned(),
-                        )
-                        .inspect_err(|_| {
-                            record_failed = true;
-                        })
-                },
-            );
+            let prepare = || {
+                prepare_preview_workspace_recorded(
+                    &authorization,
+                    &repository_path,
+                    &proposal,
+                    |path| {
+                        let path = path.to_str().ok_or_else(invalid)?;
+                        store
+                            .record_preview_snapshot(
+                                snapshot_identity,
+                                snapshot_generation,
+                                path.to_owned(),
+                            )
+                            .inspect_err(|_| {
+                                record_failed = true;
+                            })
+                    },
+                )
+            };
+            let result = match scope {
+                Some(scope) => scope.admit(Path::new(&repository_path)).and_then(|admission| {
+                    scope.with_valid_admission(&admission, || admission.with_binding(prepare))
+                }),
+                None => prepare(),
+            };
             (result, record_failed)
         })
         .await;
@@ -1411,6 +1452,12 @@ impl PreviewService {
             Ok((Err(error), record_failed)) => {
                 let cleanup_error = matches!(error, Error::LocalCheckCleanupFailed { .. });
                 self.fail_preparation(&session, cleanup_error)?;
+                if matches!(
+                    &error,
+                    Error::RepositoryNotInSession { .. } | Error::RepositoryPathUnavailable { .. }
+                ) {
+                    return Err(error);
+                }
                 let unavailable = if record_failed {
                     PreviewUnavailable::Storage
                 } else {

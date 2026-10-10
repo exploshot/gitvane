@@ -30,11 +30,10 @@ fn flow_service(
     } else {
         None
     };
-    let runner = Arc::new(LiveFlowRunner::new(
-        Arc::clone(services.inner()),
-        Arc::clone(store.inner()),
-        guest,
-    ));
+    let runner = Arc::new(
+        LiveFlowRunner::new(Arc::clone(services.inner()), Arc::clone(store.inner()), guest)
+            .with_repository_scope(crate::ipc::dispatch::repository_scope_handle()),
+    );
     FlowService::new(Arc::clone(store.inner()), runner)
 }
 
@@ -51,7 +50,10 @@ pub async fn start_flow_execution(
 ) -> Result<FlowExecution, IpcError> {
     require_repository_available(&package.repository_path)?;
     let repository_path = package.repository_path.clone();
-    run_repository_operation(repository_path, GitOperationKind::Read, || Ok(())).await?;
+    run_repository_operation(repository_path.clone(), GitOperationKind::Read, move || {
+        require_repository_available(&repository_path)
+    })
+    .await?;
     flow_service(&store, &services, &vm, &app)
         .start(flow_id, version, package)
         .await

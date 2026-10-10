@@ -20,6 +20,9 @@ use workspace_runtime::flows::{
     MAX_FLOW_YAML_BYTES, built_in_definition, ensure_builtin, export_yaml, import_yaml,
     render_draft_yaml, simulate, validate,
 };
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
 
 fn rejects(definition: &shared_types::flow::FlowDefinition, reason: FlowRejection) {
     assert_eq!(validate(definition), Err(Error::Flow { reason }));
@@ -66,6 +69,114 @@ impl FlowNodeRunner for StubFlowRunner {
             Ok(())
         })
     }
+}
+
+struct ScopedStubFlowRunner {
+    inner: StubFlowRunner,
+    scope: Arc<RepositoryScope>,
+    identity: String,
+    revoke_during_plan: bool,
+}
+
+impl FlowNodeRunner for ScopedStubFlowRunner {
+    fn admit_repository(&self, repository_path: &str) -> shared_errors::Result<()> {
+        let admission = self.scope.admit(std::path::Path::new(repository_path))?;
+        self.scope.with_valid_admission(&admission, || admission.with_binding(|| Ok(())))
+    }
+
+    fn execute<'a>(
+        &'a self,
+        node: &'a FlowNode,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
+        Box::pin(async move {
+            let result = self.inner.execute(node, execution, progress).await?;
+            if self.revoke_during_plan && node.kind == FlowNodeType::AgentsPlan {
+                assert!(self.scope.remove_repository_grant(&self.identity)?);
+            }
+            Ok(result)
+        })
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        self.inner.integrate(execution, progress)
+    }
+}
+
+fn scoped_flow_fixture(
+    revoke_during_plan: bool,
+) -> (tempfile::TempDir, Arc<store::SqlStore>, Arc<ScopedStubFlowRunner>, FlowPackage) {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let repository = directory.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&repository).expect("repository identity");
+    scope
+        .grant_repository_identity(identity.clone(), &repository, GrantSource::UserDialog)
+        .expect("repository grant");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("flow store"));
+    let runner = Arc::new(ScopedStubFlowRunner {
+        inner: StubFlowRunner::new(&[
+            "completed",
+            "completed",
+            "accepted",
+            "completed",
+            "passed",
+            "cleanup",
+        ]),
+        scope,
+        identity: identity.as_str().to_owned(),
+        revoke_during_plan,
+    });
+    let mut package = package();
+    package.repository_path = repository.to_str().expect("repository path").to_owned();
+    (directory, store, runner, package)
+}
+
+#[tokio::test]
+async fn revoked_grant_after_start_refuses_flow_approval_before_merge() {
+    let (_directory, store, runner, package) = scoped_flow_fixture(false);
+    let service = FlowService::new(store, runner.clone());
+    let started =
+        service.start(built_in_definition().id, 1, package).await.expect("review checkpoint");
+    assert_eq!(started.state, FlowExecutionState::WaitingReview);
+    let delivery =
+        service.approve(started.id, started.revision).await.expect("delivery checkpoint");
+    assert_eq!(delivery.state, FlowExecutionState::WaitingDelivery);
+    assert!(runner.scope.remove_repository_grant(&runner.identity).expect("revoke grant"));
+    let error = service.approve(delivery.id, delivery.revision).await.expect_err("revoked grant");
+    assert!(matches!(error, Error::RepositoryNotInSession { .. }));
+    assert_eq!(*runner.inner.integrations.lock().expect("integrations"), 0);
+}
+
+#[tokio::test]
+async fn vanished_repository_after_start_refuses_flow_approval_as_unavailable() {
+    let (_directory, store, runner, package) = scoped_flow_fixture(false);
+    let repository = std::path::PathBuf::from(&package.repository_path);
+    let service = FlowService::new(store, runner.clone());
+    let started =
+        service.start(built_in_definition().id, 1, package).await.expect("review checkpoint");
+    std::fs::remove_dir_all(repository).expect("remove repository");
+    let error =
+        service.approve(started.id, started.revision).await.expect_err("missing repository");
+    assert!(matches!(error, Error::RepositoryPathUnavailable { .. }));
+    assert_eq!(*runner.inner.integrations.lock().expect("integrations"), 0);
+}
+
+#[tokio::test]
+async fn revoked_grant_between_flow_nodes_stops_before_next_node() {
+    let (_directory, store, runner, package) = scoped_flow_fixture(true);
+    let service = FlowService::new(store, runner.clone());
+    let error =
+        service.start(built_in_definition().id, 1, package).await.expect_err("revoked grant");
+    assert!(matches!(error, Error::RepositoryNotInSession { .. }));
+    assert_eq!(runner.inner.outcomes.lock().expect("outcomes").len(), 5);
+    assert_eq!(*runner.inner.integrations.lock().expect("integrations"), 0);
 }
 
 fn package() -> FlowPackage {

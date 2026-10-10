@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use clap::Subcommand;
-use shared_errors::{Error, ErrorClass, FlowRejection};
+use shared_errors::{Error, FlowRejection};
 use shared_types::agent_runtime::validate_agent_run_repository_path;
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowNode, FlowPackage};
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
@@ -189,25 +189,11 @@ async fn live_runner(
             .flatten();
         let guest =
             backend.map(|backend| Arc::new(BackendGuest::new(backend)) as Arc<dyn LocalCheckGuest>);
-        Ok(Arc::new(LiveFlowRunner::new(runs, store, guest)) as Arc<dyn FlowNodeRunner>)
+        Ok(Arc::new(LiveFlowRunner::new(runs, store, guest).with_repository_scope(local.scope()))
+            as Arc<dyn FlowNodeRunner>)
     }
     .await;
     Failure::settle(result, target.close().await)
-}
-
-async fn runner_for_repository(
-    store: Arc<store::SqlStore>,
-    repository_path: &str,
-) -> Result<Arc<dyn FlowNodeRunner>, Failure> {
-    match live_runner(store, repository_path).await {
-        Ok(runner) => Ok(runner),
-        Err(failure)
-            if matches!(failure.class(), ErrorClass::Unavailable | ErrorClass::NotFound) =>
-        {
-            Ok(Arc::new(UnavailableRunner))
-        }
-        Err(failure) => Err(failure),
-    }
 }
 
 async fn run_execution(
@@ -218,8 +204,7 @@ async fn run_execution(
         FlowRunCommand::Start { id, version, package } => {
             let package = parse_package(&package)?;
             validate_agent_run_repository_path(&package.repository_path)?;
-            let runner =
-                runner_for_repository(Arc::clone(&store), &package.repository_path).await?;
+            let runner = live_runner(Arc::clone(&store), &package.repository_path).await?;
             let execution = FlowService::new(store, runner).start(id, version, package).await?;
             execution_output(FLOW_RUN_START, &execution)
         }
@@ -231,8 +216,7 @@ async fn run_execution(
         FlowRunCommand::Approve { id, revision } => {
             let execution = store.get_flow_execution(id.clone()).await?;
             let runner =
-                runner_for_repository(Arc::clone(&store), &execution.package.repository_path)
-                    .await?;
+                live_runner(Arc::clone(&store), &execution.package.repository_path).await?;
             let service = FlowService::new(store, runner);
             let execution = service.approve(id, revision).await?;
             execution_output(FLOW_RUN_APPROVE, &execution)
@@ -240,8 +224,7 @@ async fn run_execution(
         FlowRunCommand::Reject { id, revision } => {
             let execution = store.get_flow_execution(id.clone()).await?;
             let runner =
-                runner_for_repository(Arc::clone(&store), &execution.package.repository_path)
-                    .await?;
+                live_runner(Arc::clone(&store), &execution.package.repository_path).await?;
             let service = FlowService::new(store, runner);
             let execution = service.reject(id, revision).await?;
             execution_output(FLOW_RUN_REJECT, &execution)
@@ -249,8 +232,7 @@ async fn run_execution(
         FlowRunCommand::Resume { id, revision } => {
             let execution = store.get_flow_execution(id.clone()).await?;
             let runner =
-                runner_for_repository(Arc::clone(&store), &execution.package.repository_path)
-                    .await?;
+                live_runner(Arc::clone(&store), &execution.package.repository_path).await?;
             let service = FlowService::new(store, runner);
             let execution = service.resume(id, revision).await?;
             execution_output(FLOW_RUN_RESUME, &execution)

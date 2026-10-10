@@ -1243,7 +1243,11 @@ pub async fn read_preview_configuration_source(
     run_repository_operation(repository_path.clone(), GitOperationKind::Read, || Ok(())).await?;
     let context = match service.configuration_context(&repository_path, &identity).await {
         Ok(context) => context,
-        Err(reason) => return Ok(PreviewConfigurationOutcome::Unavailable(reason)),
+        Err(reason) => {
+            run_repository_operation(repository_path.clone(), GitOperationKind::Read, || Ok(()))
+                .await?;
+            return Ok(PreviewConfigurationOutcome::Unavailable(reason));
+        }
     };
     let path = repository_path.clone();
     let service = Arc::clone(&service);

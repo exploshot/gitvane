@@ -23,6 +23,9 @@ use workspace_runtime::preview::{
     PreviewService, prepare_preview_workspace, prepare_preview_workspace_recorded,
 };
 use workspace_runtime::preview_adapter::PreviewAdapterState;
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
 
 const ADAPTER_SESSION_ID: &str = "preview-session";
 const ADAPTER_REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -1197,6 +1200,32 @@ const DEAD_PROCESS_IDENTITY: &str = "{\"pid\":4294967295,\"start_time\":1,\"boot
 const PREVIEW_TEST_ENDPOINT: &str = "http://127.0.0.1:3000";
 const HTTP_PROBE_OK: u16 = 200;
 const HTTP_PROBE_NOT_FOUND: u16 = 404;
+
+#[tokio::test]
+async fn preview_start_rechecks_the_repository_grant() {
+    let data = tempfile::tempdir().expect("preview data");
+    let repository_path = data.path().join("repository");
+    Repository::init(&repository_path).expect("repository");
+    let identity = repository_identity_from_directory(&repository_path).expect("identity");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(identity.clone(), &repository_path, GrantSource::UserDialog)
+        .expect("grant");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let service = PreviewService::new(store).with_repository_scope(Arc::clone(&scope));
+    assert!(scope.remove_repository_grant(identity.as_str()).expect("revoke"));
+    let request = StartPreviewRequest {
+        repository_path: repository_path.to_str().expect("path").to_owned(),
+        identity: PreviewIdentity {
+            repository_identity: identity.as_str().to_owned(),
+            provider_repository_id: "11111111111111111111111111111111".to_owned(),
+            pull_request_id: "22222222222222222222222222222222".to_owned(),
+            revision: "a".repeat(PREVIEW_OID_BYTES),
+        },
+    };
+    let error = service.start(request).await.expect_err("revoked repository grant");
+    assert!(matches!(error, Error::RepositoryNotInSession { .. }));
+}
 
 #[test]
 fn local_approval_is_bound_to_the_current_proposal_digest() {

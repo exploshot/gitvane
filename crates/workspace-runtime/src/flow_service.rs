@@ -87,15 +87,25 @@ struct StoreProgress {
     revision: tokio::sync::Mutex<u64>,
     cancellation: watch::Receiver<bool>,
     publication: Arc<tokio::sync::Mutex<()>>,
+    runner: Arc<dyn FlowNodeRunner>,
+    repository_path: String,
 }
 
 impl StoreProgress {
-    fn new(store: Arc<store::SqlStore>, revision: u64, driver: &DriverGuard) -> Self {
+    fn new(
+        store: Arc<store::SqlStore>,
+        revision: u64,
+        driver: &DriverGuard,
+        runner: Arc<dyn FlowNodeRunner>,
+        repository_path: String,
+    ) -> Self {
         Self {
             store,
             revision: tokio::sync::Mutex::new(revision),
             cancellation: driver.driver.cancellation.subscribe(),
             publication: Arc::clone(&driver.driver.publication),
+            runner,
+            repository_path,
         }
     }
 }
@@ -109,7 +119,7 @@ impl FlowProgress for StoreProgress {
         if *self.cancellation.borrow() {
             return Err(rejected(FlowRejection::ExecutionChanged));
         }
-        Ok(())
+        self.runner.admit_repository(&self.repository_path)
     }
 
     fn cancelled<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
@@ -153,6 +163,7 @@ impl FlowService {
         version: u32,
         package: FlowPackage,
     ) -> Result<FlowExecution> {
+        self.runner.admit_repository(&package.repository_path)?;
         flows::ensure_builtin(self.store.as_ref()).await?;
         let record = self.store.get_flow(flow_id).await?;
         if record.summary.archived {
@@ -172,7 +183,13 @@ impl FlowService {
         let mut execution =
             flow_execution::start(id, version, pinned.definition, package, now_ms()?)?;
         self.store.create_flow_execution(execution.clone()).await?;
-        let progress = StoreProgress::new(Arc::clone(&self.store), execution.revision, &driver);
+        let progress = StoreProgress::new(
+            Arc::clone(&self.store),
+            execution.revision,
+            &driver,
+            Arc::clone(&self.runner),
+            execution.package.repository_path.clone(),
+        );
         let driven = flow_execution::drive_with_progress(
             self.runner.as_ref(),
             &progress,
@@ -240,6 +257,8 @@ impl FlowService {
     }
 
     pub async fn approve(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
+        let pending = self.store.get_flow_execution(id.clone()).await?;
+        self.runner.admit_repository(&pending.package.repository_path)?;
         if matches!(
             self.get(id.clone()).await?.state,
             FlowExecutionState::Interrupted | FlowExecutionState::Unavailable
@@ -252,7 +271,13 @@ impl FlowService {
             .ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
         let mut driver = register_driver(&id, lock)?;
         let (mut execution, review_decided) = self.claim(id, expected_revision, true).await?;
-        let progress = StoreProgress::new(Arc::clone(&self.store), execution.revision, &driver);
+        let progress = StoreProgress::new(
+            Arc::clone(&self.store),
+            execution.revision,
+            &driver,
+            Arc::clone(&self.runner),
+            execution.package.repository_path.clone(),
+        );
         let driven = if review_decided {
             flow_execution::drive_with_progress(
                 self.runner.as_ref(),
@@ -282,7 +307,13 @@ impl FlowService {
             .ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
         let mut driver = register_driver(&id, lock)?;
         let (mut execution, _) = self.claim(id, expected_revision, false).await?;
-        let progress = StoreProgress::new(Arc::clone(&self.store), execution.revision, &driver);
+        let progress = StoreProgress::new(
+            Arc::clone(&self.store),
+            execution.revision,
+            &driver,
+            Arc::clone(&self.runner),
+            execution.package.repository_path.clone(),
+        );
         let driven = if execution.state == FlowExecutionState::Rejected {
             Ok(())
         } else {
@@ -362,7 +393,14 @@ impl FlowService {
         if execution.revision != expected_revision {
             return Err(rejected(FlowRejection::ExecutionChanged));
         }
-        let progress = StoreProgress::new(Arc::clone(&self.store), expected_revision, &driver);
+        self.runner.admit_repository(&execution.package.repository_path)?;
+        let progress = StoreProgress::new(
+            Arc::clone(&self.store),
+            expected_revision,
+            &driver,
+            Arc::clone(&self.runner),
+            execution.package.repository_path.clone(),
+        );
         let driven = flow_execution::resume_with_progress(
             self.runner.as_ref(),
             &progress,

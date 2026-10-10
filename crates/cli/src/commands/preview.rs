@@ -322,6 +322,7 @@ pub async fn run_foreground_start(
         }
     };
     if let PreviewStartOutcome::Unavailable(reason) = PreviewService::peer(Arc::clone(&store))
+        .with_repository_scope(scoped_repository(&repository_path)?)
         .start(StartPreviewRequest {
             repository_path: repository_path.clone(),
             identity: identity.clone(),
@@ -345,7 +346,8 @@ pub async fn run_foreground_start(
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .map_err(|_| Error::Ipc { detail: SIGNAL_UNAVAILABLE.to_owned() })?;
     let service =
-        PreviewService::from_resources(Arc::clone(&store), &directory, Some(&resource_dir));
+        PreviewService::from_resources(Arc::clone(&store), &directory, Some(&resource_dir))
+            .with_repository_scope(scoped_repository(&repository_path)?);
     let outcome =
         service.start(StartPreviewRequest { repository_path, identity: identity.clone() }).await?;
     let session = match outcome {
@@ -549,9 +551,26 @@ fn selected_repository(global: &GlobalArgs, identity: &PreviewIdentity) -> Optio
         return None;
     }
     let (path, common) = repository_location(global)?;
-    git_engine::preview_source_context(&path).ok()?;
+    with_scoped_repository(&path, || git_engine::preview_source_context(&path)).ok()?;
     let actual = RepositoryIdentity::from_directory(&common).ok()?;
     (actual.as_str() == identity.repository_identity).then_some(path)
+}
+
+fn scoped_repository(path: &str) -> Result<Arc<RepositoryScope>, Failure> {
+    let directory = Path::new(path);
+    let identity = repository_identity_from_directory(directory)?;
+    let scope = Arc::new(RepositoryScope::default());
+    scope.grant_repository_identity(identity, directory, GrantSource::HostConfiguration)?;
+    Ok(scope)
+}
+
+fn with_scoped_repository<T>(
+    path: &str,
+    operation: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Failure> {
+    let scope = scoped_repository(path)?;
+    let admission = scope.admit(Path::new(path))?;
+    Ok(scope.with_valid_admission(&admission, || admission.with_binding(operation))?)
 }
 
 fn repository_location(global: &GlobalArgs) -> Option<(String, PathBuf)> {
@@ -669,7 +688,8 @@ async fn run_pr_configuration(
         Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
     };
     let service =
-        PreviewService::from_resources(Arc::clone(&sql), &directory, resource_dir().as_deref());
+        PreviewService::from_resources(Arc::clone(&sql), &directory, resource_dir().as_deref())
+            .with_repository_scope(scoped_repository(&path)?);
     let id =
         RecordId::parse(pr).map_err(|_| Error::Validation { reason: INVALID_PR.to_owned() })?;
     let record = sql.find_pull_request(id).await?;
@@ -685,10 +705,12 @@ async fn run_pr_configuration(
     };
     if export {
         if let Some(settings) = service.settings(identity.clone())? {
-            let outcome = workspace_runtime::preview_configuration::write_preview_configuration(
-                &path,
-                &settings.proposal,
-            );
+            let outcome = with_scoped_repository(&path, || {
+                Ok(workspace_runtime::preview_configuration::write_preview_configuration(
+                    &path,
+                    &settings.proposal,
+                ))
+            })?;
             return Output::new(name, &outcome, format!("{outcome:?}\n"));
         }
     }
@@ -696,16 +718,20 @@ async fn run_pr_configuration(
         Ok(context) => context,
         Err(reason) => return configuration_unavailable(name, export, reason),
     };
-    let source = service.configuration_source(&path, &identity, &context, detection_only);
+    let source = with_scoped_repository(&path, || {
+        Ok(service.configuration_source(&path, &identity, &context, detection_only))
+    })?;
     if export {
         let outcome = match &source {
             PreviewConfigurationOutcome::Draft(draft) => {
                 let settings = service.settings(identity)?;
                 let proposal =
                     settings.as_ref().map_or(&draft.proposal, |settings| &settings.proposal);
-                workspace_runtime::preview_configuration::write_preview_configuration(
-                    &path, proposal,
-                )
+                with_scoped_repository(&path, || {
+                    Ok(workspace_runtime::preview_configuration::write_preview_configuration(
+                        &path, proposal,
+                    ))
+                })?
             }
             PreviewConfigurationOutcome::Rejected(reason) => {
                 PreviewExportOutcome::Rejected(*reason)
@@ -890,7 +916,8 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
                 Arc::clone(&store),
                 &directory,
                 resource_dir.as_deref(),
-            );
+            )
+            .with_repository_scope(scoped_repository(&repository_path)?);
             let outcome = owner
                 .start(StartPreviewRequest { repository_path, identity: identity.clone() })
                 .await?;
@@ -948,7 +975,7 @@ async fn run_session_command(
     let Some((path, _)) = repository_location(global) else {
         return unavailable_for(name, PreviewUnavailable::Repository);
     };
-    if git_engine::preview_source_context(&path).is_err() {
+    if with_scoped_repository(&path, || git_engine::preview_source_context(&path)).is_err() {
         return unavailable_for(name, PreviewUnavailable::Repository);
     }
     let directory = match crate::data_dir::app_data_dir() {
@@ -1422,7 +1449,11 @@ async fn prepare_comparison(
     let Some((repository_path, common)) = repository_location(global) else {
         return Ok((unavailable_for(COMPARE, PreviewUnavailable::Repository)?, None));
     };
-    if git_engine::preview_source_context(&repository_path).is_err() {
+    if with_scoped_repository(&repository_path, || {
+        git_engine::preview_source_context(&repository_path)
+    })
+    .is_err()
+    {
         return Ok((unavailable_for(COMPARE, PreviewUnavailable::Repository)?, None));
     }
     let directory = match data_directory {
@@ -1470,18 +1501,21 @@ async fn prepare_comparison(
     let available_slots = capacity.saturating_sub(active_count);
     let mut live = if launch && available_slots > 0 {
         let resource_dir = resource_dir();
-        let service = Arc::new(match launcher {
-            Some(launcher) => PreviewService::with_launcher_and_clock(
-                Arc::clone(&store),
-                launcher,
-                Arc::new(SystemPreviewClock),
-            ),
-            None => PreviewService::from_resources(
-                Arc::clone(&store),
-                &directory,
-                resource_dir.as_deref(),
-            ),
-        });
+        let service = Arc::new(
+            match launcher {
+                Some(launcher) => PreviewService::with_launcher_and_clock(
+                    Arc::clone(&store),
+                    launcher,
+                    Arc::new(SystemPreviewClock),
+                ),
+                None => PreviewService::from_resources(
+                    Arc::clone(&store),
+                    &directory,
+                    resource_dir.as_deref(),
+                ),
+            }
+            .with_repository_scope(scoped_repository(&repository_path)?),
+        );
         let guard_service = Arc::clone(&service);
         Some(LiveComparison {
             service,
@@ -1625,7 +1659,11 @@ async fn run_route(
     let Some((repository_path, _)) = repository_location(global) else {
         return unavailable_route_output(path, &session_ids);
     };
-    if git_engine::preview_source_context(&repository_path).is_err() {
+    if with_scoped_repository(&repository_path, || {
+        git_engine::preview_source_context(&repository_path)
+    })
+    .is_err()
+    {
         return unavailable_route_output(path, &session_ids);
     }
     let directory = match crate::data_dir::app_data_dir() {

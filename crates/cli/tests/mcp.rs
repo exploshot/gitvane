@@ -2342,6 +2342,9 @@ fn schema_accepts(schema: &Value, input: &Value) -> bool {
     let Some(object) = input.as_object() else {
         return false;
     };
+    if schema["minProperties"].as_u64().is_some_and(|minimum| (object.len() as u64) < minimum) {
+        return false;
+    }
     if schema["required"].as_array().is_some_and(|required| {
         required.iter().any(|name| !object.contains_key(name.as_str().unwrap()))
     }) {
@@ -2842,6 +2845,59 @@ fn mcp_log_refs_schema_limit_has_no_separator_slot() {
         "params": {"name": "log", "arguments": {"refs": vec!["HEAD"; MAX_ARGUMENTS + 1]}}
     }));
     assert_eq!(over_limit["error"]["code"], -32602);
+}
+
+#[test]
+fn mcp_log_refs_and_paths_schema_counts_separator_at_argument_limit() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 97, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let log_tool = tools.iter().find(|tool| tool["name"] == "log").unwrap();
+    let refs_count =
+        log_tool["inputSchema"]["properties"]["refs"]["maxItems"].as_u64().unwrap() as usize;
+    let paths_count = MAX_ARGUMENTS - refs_count - 1;
+    assert!(paths_count > 0);
+    let at_limit =
+        json!({"refs": vec!["HEAD"; refs_count], "paths": vec![common::TRACKED; paths_count]});
+    assert!(schema_accepts(&log_tool["inputSchema"], &at_limit));
+    let accepted = server.send(&json!({
+        "jsonrpc": "2.0", "id": 98, "method": "tools/call",
+        "params": {"name": "log", "arguments": at_limit}
+    }));
+    assert!(accepted["error"].is_null(), "{accepted}");
+    let over_limit =
+        json!({"refs": vec!["HEAD"; refs_count], "paths": vec![common::TRACKED; paths_count + 1]});
+    assert!(!schema_accepts(&log_tool["inputSchema"], &over_limit));
+    let rejected = server.send(&json!({
+        "jsonrpc": "2.0", "id": 99, "method": "tools/call",
+        "params": {"name": "log", "arguments": over_limit}
+    }));
+    assert_eq!(rejected["error"]["code"], -32602);
+    let paths_with_option = paths_count - 1;
+    let with_option = json!({
+        "limit": 1,
+        "refs": vec!["HEAD"; refs_count],
+        "paths": vec![common::TRACKED; paths_with_option]
+    });
+    assert!(schema_accepts(&log_tool["inputSchema"], &with_option));
+    let accepted_with_option = server.send(&json!({
+        "jsonrpc": "2.0", "id": 100, "method": "tools/call",
+        "params": {"name": "log", "arguments": with_option}
+    }));
+    assert!(accepted_with_option["error"].is_null(), "{accepted_with_option}");
+    let over_with_option = json!({
+        "limit": 1,
+        "refs": vec!["HEAD"; refs_count],
+        "paths": vec![common::TRACKED; paths_count]
+    });
+    assert!(!schema_accepts(&log_tool["inputSchema"], &over_with_option));
+    let rejected_with_option = server.send(&json!({
+        "jsonrpc": "2.0", "id": 101, "method": "tools/call",
+        "params": {"name": "log", "arguments": over_with_option}
+    }));
+    assert_eq!(rejected_with_option["error"]["code"], -32602);
 }
 
 #[test]

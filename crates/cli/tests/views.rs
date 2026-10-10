@@ -55,6 +55,21 @@ fn push_views_show_ignored_hook_warnings() {
 }
 
 #[test]
+fn push_views_and_json_report_stale_tracking_ref_after_success() {
+    let pushed = PushOutcome {
+        remote_name: "origin".into(),
+        branch_name: "main".into(),
+        local_oid: "a".repeat(40),
+        advertised_remote_oid: None,
+        warnings: vec![PushWarning::TrackingRefStale],
+    };
+    let rendered = views::push(&pushed);
+    assert!(rendered.contains("Pushed"));
+    assert!(rendered.contains("local remote-tracking ref is stale"));
+    assert_eq!(serde_json::to_value(&pushed).unwrap()["warnings"], json!(["trackingRefStale"]));
+}
+
+#[test]
 fn human_view_keeps_requested_first_then_sorts_branch_and_path_without_truncation() {
     let long_path = format!("/repo/{}", "nested-directory/".repeat(20));
     let input = result(vec![

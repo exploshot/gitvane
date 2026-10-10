@@ -1231,6 +1231,7 @@ pub struct PushOutcome {
 #[serde(rename_all = "camelCase")]
 pub enum PushWarning {
     IgnoredHook { path: String },
+    TrackingRefStale,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

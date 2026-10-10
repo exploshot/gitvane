@@ -11,6 +11,8 @@ const PUSH_HEADERS: [&str; 4] = ["REMOTE", "BRANCH", "LOCAL", "REMOTE_OID"];
 const NO_REMOTE_OID: &str = "(none)";
 const DELETE_TITLE: &str = "Deleted remote branch";
 const IGNORED_HOOK_WARNING: &str = "was ignored because it's not set as executable";
+const TRACKING_REF_STALE_WARNING: &str =
+    "push succeeded, but the local remote-tracking ref is stale; fetch to refresh it";
 
 pub fn fetch(outcome: &FetchOutcome) -> String {
     let title = format!("Fetched {}", sanitize(&outcome.remote_name));
@@ -102,6 +104,7 @@ fn warnings(items: &[PushWarning]) -> String {
             PushWarning::IgnoredHook { path } => {
                 format!("warning: hook '{}' {IGNORED_HOOK_WARNING}\n", sanitize(path))
             }
+            PushWarning::TrackingRefStale => format!("warning: {TRACKING_REF_STALE_WARNING}\n"),
         })
         .collect::<String>()
 }

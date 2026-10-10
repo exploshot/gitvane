@@ -1266,7 +1266,7 @@ fn push_named_branch_with_checkpoint(
         }
     };
     if ssh_transport::is_ssh(&effective_url)? {
-        let outcome = ssh_transport::push(
+        let mut outcome = ssh_transport::push(
             &repo,
             ssh_transport::TransportTarget { repo_path, url: &effective_url, environment },
             &remote_name,
@@ -1281,13 +1281,17 @@ fn push_named_branch_with_checkpoint(
             source,
         )?;
         if !is_tag {
-            update_pushed_tracking_refs(
+            if update_pushed_tracking_refs(
                 &repo,
                 &remote_name,
                 &destination_ref,
                 local_oid,
                 environment,
-            )?;
+            )
+            .is_err()
+            {
+                outcome.warnings.push(shared_types::PushWarning::TrackingRefStale);
+            }
         }
         return Ok(outcome);
     }
@@ -1429,15 +1433,25 @@ fn push_named_branch_with_checkpoint(
     if !rejected.is_empty() {
         return Err(Error::PushRejected { remote_name, rejections: rejected });
     }
-    if !is_tag {
-        update_pushed_tracking_refs(&repo, &remote_name, &destination_ref, local_oid, environment)?;
+    let mut warnings: Vec<_> = warning.into_iter().collect();
+    if !is_tag
+        && update_pushed_tracking_refs(
+            &repo,
+            &remote_name,
+            &destination_ref,
+            local_oid,
+            environment,
+        )
+        .is_err()
+    {
+        warnings.push(shared_types::PushWarning::TrackingRefStale);
     }
     Ok(PushOutcome {
         remote_name,
         branch_name,
         local_oid: local_oid.to_string(),
         advertised_remote_oid: advertised_oid.map(|oid| oid.to_string()),
-        warnings: warning.into_iter().collect(),
+        warnings,
     })
 }
 

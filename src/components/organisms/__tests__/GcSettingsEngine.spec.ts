@@ -191,6 +191,18 @@ describe('GcSettingsEngine', () => {
     expect(wrapper.get('[data-settings-engine-push-warning]').text()).toContain('ignored because')
   })
 
+  it('shows a stale tracking ref warning after a successful push', async () => {
+    const { wrapper } = mountEngine()
+    await flushPromises()
+    mocks.pushBranch.mockResolvedValue({ status: 'ok', data: {
+      remoteName: origin.name, branchName: 'main', localOid: pushed, advertisedRemoteOid: head,
+      warnings: ['trackingRefStale'],
+    } })
+    await wrapper.get('[data-settings-engine-push]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-settings-engine-push-warning]').text()).toContain('local remote-tracking ref is stale')
+  })
+
   it('refuses to push a detached HEAD while still allowing a fetch', async () => {
     const { wrapper } = mountEngine({ status: { head, headSha: head, detached: true, entries: [] }, branches: [localBranch(false)] })
     await flushPromises()

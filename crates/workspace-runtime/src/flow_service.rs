@@ -32,11 +32,11 @@ struct Driver {
     cancellation: watch::Sender<bool>,
     finished: watch::Sender<Option<bool>>,
     publication: Arc<tokio::sync::Mutex<()>>,
+    lock: Mutex<Option<store::FlowExecutionDriverLock>>,
 }
 
 struct DriverGuard {
     driver: Arc<Driver>,
-    lock: Option<store::FlowExecutionDriverLock>,
     acknowledged: bool,
 }
 
@@ -49,7 +49,6 @@ impl DriverGuard {
 
 impl Drop for DriverGuard {
     fn drop(&mut self) {
-        self.lock.take();
         self.driver.finished.send_replace(Some(self.acknowledged));
     }
 }
@@ -72,9 +71,10 @@ fn register_driver(id: &str, lock: store::FlowExecutionDriverLock) -> Result<Dri
         cancellation,
         finished,
         publication: Arc::new(tokio::sync::Mutex::new(())),
+        lock: Mutex::new(Some(lock)),
     });
     entries.insert(id.to_owned(), Arc::downgrade(&driver));
-    Ok(DriverGuard { driver, lock: Some(lock), acknowledged: false })
+    Ok(DriverGuard { driver, acknowledged: false })
 }
 
 fn active_driver(id: &str) -> Result<Option<Arc<Driver>>> {
@@ -393,7 +393,7 @@ impl FlowService {
         ) {
             return Err(rejected(FlowRejection::Checkpoint));
         }
-        let acknowledged = if let Some(driver) = active_driver(&execution.id)? {
+        let (acknowledged, _lock) = if let Some(driver) = active_driver(&execution.id)? {
             let mut finished = driver.finished.subscribe();
             {
                 let _publication = driver.publication.lock().await;
@@ -409,15 +409,21 @@ impl FlowService {
                     .await
                     .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
             };
+            let lock = driver
+                .lock
+                .lock()
+                .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?
+                .take()
+                .ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
             execution = self.store.get_flow_execution(execution.id.clone()).await?;
-            acknowledged
+            (acknowledged, lock)
         } else {
-            true
+            let lock = self
+                .store
+                .try_lock_flow_execution_driver(&execution.id)?
+                .ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
+            (true, lock)
         };
-        let _lock = self
-            .store
-            .try_lock_flow_execution_driver(&execution.id)?
-            .ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
         let current_revision = execution.revision;
         if !acknowledged || self.runner.cleanup_stopped(&execution).await.is_err() {
             if execution.state == FlowExecutionState::Unavailable {

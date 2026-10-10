@@ -587,7 +587,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 176] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 177] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -601,6 +601,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 176] = [
     (MANAGED_REVIEW_DISPATCH_SOURCE, "initialize_git_network"),
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
     ("../crates/workspace-runtime/src/repository_settings.rs", "policy_at"),
+    ("../crates/workspace-runtime/src/repository_settings.rs", "use"),
     ("../crates/workspace-runtime/src/preview.rs", "PreviewService::check_source"),
     ("../crates/workspace-runtime/src/preview.rs", "PreviewService::discard_preparation"),
     ("../crates/workspace-runtime/src/preview.rs", "prepare_preview_workspace_recorded"),

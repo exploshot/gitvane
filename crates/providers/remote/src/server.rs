@@ -44,8 +44,8 @@ use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, 
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
 use crate::connection::{
-    self, AuthSecret, Cancellation, ENDPOINT, HANDSHAKE_TIMEOUT, HEARTBEAT_TIMED_OUT, Heartbeat,
-    HeartbeatTick, REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport,
+    self, AuthSecret, Cancellation, ENDPOINT, HANDSHAKE_TIMEOUT, Heartbeat, HeartbeatTick,
+    REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport,
 };
 
 const READ_CANCELLATION_GRACE: Duration = Duration::from_millis(250);
@@ -466,7 +466,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                     None => None,
                                 }
                             }
-                            Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| transport("pong write timed out"))?.map_err(|_| transport("pong write failed"))?; None }
+                            Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| Error::RemotePeerClosed)?.map_err(|error| connection::socket_failure(error, "pong write failed"))?; None }
                             Some(Ok(Message::Pong(payload))) => { heartbeat.pong(&payload)?; None }
                             Some(Ok(Message::Close(_)))
                             | Some(Err(WebSocketError::ConnectionClosed))
@@ -611,7 +611,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                             }
                         }
                         if let HeartbeatTick::PongTimedOut = heartbeat.tick(&mut socket).await? {
-                            return Err(transport(HEARTBEAT_TIMED_OUT));
+                            return Err(Error::RemotePeerClosed);
                         }
                     }
                 }

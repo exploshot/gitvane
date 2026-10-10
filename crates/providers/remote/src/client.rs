@@ -410,7 +410,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                             bytes -= entry.bytes;
                             if let Some(reply) = entry.reply.take() { let _closed_receiver = reply.send(Ok(response)); }
                         }
-                        Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| transport("pong write timed out"))?.map_err(|_| transport("pong write failed"))?; }
+                        Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| peer_closed(loss_limit))?.map_err(|error| connection::socket_failure(error, "pong write failed"))?; }
                         Some(Ok(Message::Pong(payload))) => heartbeat.pong(&payload)?,
                         Some(Ok(Message::Close(_))) | None => return Err(peer_closed(loss_limit)),
                         Some(Err(error)) => {
@@ -479,7 +479,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                             entry.cancel_sent = true;
                         }
                         if entry.cancel_sent && now >= entry.deadline + HANDSHAKE_TIMEOUT {
-                            return Err(transport("remote read did not acknowledge cancellation"));
+                            return Err(peer_closed(loss_limit));
                         }
                     }
                     if let HeartbeatTick::PongTimedOut = heartbeat.tick(&mut socket).await? {
@@ -513,7 +513,12 @@ fn limited(
     reason: &'static str,
 ) -> Error {
     let _already_classified = loss_limit.set(limit);
-    transport(reason)
+    match limit {
+        RemoteLossLimit::PongTimeout | RemoteLossLimit::PeerClosed => Error::RemotePeerClosed,
+        RemoteLossLimit::InvalidationSize
+        | RemoteLossLimit::FrameSize
+        | RemoteLossLimit::QueueOverflow => transport(reason),
+    }
 }
 
 fn peer_closed(loss_limit: &OnceLock<RemoteLossLimit>) -> Error {

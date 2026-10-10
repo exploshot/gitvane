@@ -14,15 +14,19 @@ use providers_remote::{
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
+use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
 use shared_types::remote_codec::{ProtocolBinding, decode_welcome, encode_hello};
-use shared_types::remote_events::InvalidationKind;
+use shared_types::remote_connect::RemoteLossLimit;
+use shared_types::remote_events::{InvalidationKind, MAX_INVALIDATION_BYTES};
 use shared_types::remote_protocol::*;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Notify, oneshot};
 use tokio::time::timeout;
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+type Fixture<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const WAIT: Duration = Duration::from_secs(2);
 const COUNT_POLL: Duration = Duration::from_millis(1);
 const REAP_GRACE_EXCEEDED: Duration = Duration::from_secs(1);
@@ -38,6 +42,14 @@ const AUTH_SECRET_HEX_BYTE: &str = "07";
 const SOCKET_URL: &str = "ws://localhost/gitvane";
 const CAPACITY_EXHAUSTED: &str = "client request capacity exhausted";
 const ADMISSION_TIMED_OUT: &str = "client request admission timed out";
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+const PONG_DEADLINE: Duration = Duration::from_secs(10);
+const DRIVER_TICK: Duration = Duration::from_millis(50);
+const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
+const SHORT_READ_DEADLINE: Duration = Duration::from_millis(100);
+const SCRIPTED_SESSION: &str = "scripted-session";
+const SCRIPTED_INCARNATION: &str = "scripted-incarnation";
+const SCRIPTED_VERSION: &str = "scripted-version";
 const GRANT: &str = "fixture-grant-one";
 const HOST_GRANT: &str = "fixture-host-grant-one";
 fn grant() -> Result<RemoteGrantId> {
@@ -264,6 +276,43 @@ async fn connect_with(
     .await?;
     Ok((client, task))
 }
+async fn scripted_handshake(
+    stream: UnixStream,
+) -> Fixture<(WebSocketStream<UnixStream>, ServerWelcome)> {
+    use shared_types::remote_codec::{decode_hello, encode_welcome};
+    let mut socket = tokio_tungstenite::accept_async(stream).await?;
+    let hello_frame = socket.next().await.ok_or("missing client hello")??;
+    let hello_text = hello_frame.into_text()?;
+    let client_hello = decode_hello(hello_text.as_bytes())?;
+    let welcome = ServerWelcome {
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        client_nonce: client_hello.client_nonce.clone(),
+        session_id: RemoteSessionId::try_from(SCRIPTED_SESSION.to_owned())?,
+        incarnation: RemoteIncarnationId::try_from(SCRIPTED_INCARNATION.to_owned())?,
+        daemon_version: ProtocolText::try_from(SCRIPTED_VERSION.to_owned())?,
+        request_bytes: limits().request_bytes,
+        response_bytes: limits().response_bytes,
+    };
+    let catalog = RepositoryGrants {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        method: CatalogMethod::RepositoryGrants,
+        session_id: welcome.session_id.clone(),
+        incarnation: welcome.incarnation.clone(),
+        host_grant_id: host_grant()?,
+        repositories: vec![GrantedRepository {
+            grant_id: grant()?,
+            label: ProtocolText::try_from("Scripted repository".to_owned())?,
+            repository_path: "/fixture/repository".to_owned(),
+        }],
+    };
+    catalog.validate()?;
+    socket
+        .send(Message::Text(String::from_utf8(encode_welcome(&welcome, &client_hello)?)?.into()))
+        .await?;
+    socket.send(Message::Text(serde_json::to_string(&catalog)?.into())).await?;
+    Ok((socket, welcome))
+}
 fn reservation(limits: &TransportLimits) -> usize {
     limits.request_bytes * REQUEST_BUFFER_COPIES + limits.response_bytes
 }
@@ -371,6 +420,39 @@ async fn client_close_during_http_upgrade_is_typed() -> TestResult {
     let observed = timeout(WAIT, task).await??;
     assert!(matches!(observed, Err(Error::RemotePeerClosed)));
     assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn idle_http_handshakes_remain_transport_errors_before_a_session_exists() -> TestResult {
+    let (client_stream, _server_stream) = UnixStream::pair()?;
+    let client_task = tokio::spawn(async move {
+        RemoteClient::<Operation, u32>::connect_private_stream(
+            client_stream,
+            &AuthSecret::from_bytes([7; AUTH_SECRET_BYTES]),
+            hello()?,
+            limits(),
+        )
+        .await
+    });
+    let (server_stream, _client_stream) = UnixStream::pair()?;
+    let server_task = tokio::spawn(async move {
+        server(Arc::new(State::default()), limits())?.serve_private_stream(server_stream).await
+    });
+    tokio::task::yield_now().await;
+    tokio::time::pause();
+    tokio::time::advance(HANDSHAKE_DEADLINE).await;
+    tokio::time::resume();
+    let client_result = timeout(WAIT, client_task).await??;
+    let Err(Error::RemoteTransport { reason: client_reason }) = client_result else {
+        panic!("idle client handshake must be a transport error")
+    };
+    assert_eq!(client_reason, "HTTP handshake timed out");
+    let server_result = timeout(WAIT, server_task).await??;
+    let Err(Error::RemoteTransport { reason: server_reason }) = server_result else {
+        panic!("idle server handshake must be a transport error")
+    };
+    assert_eq!(server_reason, "HTTP handshake timed out");
     Ok(())
 }
 
@@ -586,6 +668,7 @@ async fn peer_close_keeps_later_requests_typed() -> TestResult {
     assert!(join.is_cancelled());
     let first = timeout(WAIT, pending).await??;
     assert!(matches!(first, Err(Error::RemotePeerClosed)));
+    assert_eq!(client.loss_limit(), Some(RemoteLossLimit::PeerClosed));
     let later = timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 2 })).await?;
     assert!(matches!(later, Err(Error::RemotePeerClosed)));
     Ok(())
@@ -895,16 +978,161 @@ async fn missing_pong_disconnects_at_the_heartbeat_deadline() -> TestResult {
     let state = Arc::new(State::default());
     let (_socket, _, task) = raw(server(Arc::clone(&state), limits())?).await?;
     tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(5)).await;
+    tokio::time::advance(HEARTBEAT_INTERVAL).await;
     tokio::task::yield_now().await;
-    tokio::time::advance(Duration::from_secs(10)).await;
+    tokio::time::advance(PONG_DEADLINE).await;
     let missed_pong = timeout(WAIT, task).await??;
-    let Err(error) = missed_pong else { panic!("a missed pong deadline must be refused") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "heartbeat timed out");
+    assert!(matches!(missed_pong, Err(Error::RemotePeerClosed)));
     assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn client_missed_pong_ends_in_flight_and_later_granted_reads_as_peer_closed() -> TestResult {
+    let (client_stream, server_stream) = UnixStream::pair()?;
+    let (received, ready) = oneshot::channel();
+    let server_task = tokio::spawn(async move {
+        let (mut socket, _) = scripted_handshake(server_stream).await?;
+        let frame = socket.next().await.ok_or("missing granted read")??;
+        assert!(frame.is_text());
+        received.send(()).map_err(|_| "read signal receiver closed")?;
+        std::future::pending::<()>().await;
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    });
+    let client = Arc::new(
+        RemoteClient::<Operation, u32>::connect_private_stream(
+            client_stream,
+            &AuthSecret::from_bytes([7; AUTH_SECRET_BYTES]),
+            hello()?,
+            limits(),
+        )
+        .await?,
+    );
+    let in_flight = spawn_request(&client, Operation::Held { value: 1 }).await;
+    timeout(WAIT, ready).await??;
+    tokio::time::pause();
+    tokio::time::advance(HEARTBEAT_INTERVAL).await;
+    tokio::task::yield_now().await;
+    tokio::time::advance(PONG_DEADLINE).await;
+    tokio::time::advance(DRIVER_TICK).await;
+    tokio::time::resume();
+    let first = timeout(WAIT, in_flight).await??;
+    assert!(matches!(first, Err(Error::RemotePeerClosed)));
+    assert_eq!(client.loss_limit(), Some(RemoteLossLimit::PongTimeout));
+    let later = timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 2 })).await?;
+    assert!(matches!(later, Err(Error::RemotePeerClosed)));
+    assert!(matches!(timeout(WAIT, client.shutdown()).await?, Err(Error::RemotePeerClosed)));
+    server_task.abort();
+    let _joined = server_task.await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn unacknowledged_read_cancellation_ends_the_client_session() -> TestResult {
+    let (client_stream, server_stream) = UnixStream::pair()?;
+    let (received, ready) = oneshot::channel();
+    let server_task = tokio::spawn(async move {
+        let (mut socket, _) = scripted_handshake(server_stream).await?;
+        let frame = socket.next().await.ok_or("missing granted read")??;
+        assert!(frame.is_text());
+        received.send(()).map_err(|_| "read signal receiver closed")?;
+        std::future::pending::<()>().await;
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    });
+    let mut bounded = limits();
+    bounded.request_timeout = SHORT_READ_DEADLINE;
+    let client = Arc::new(
+        RemoteClient::<Operation, u32>::connect_private_stream(
+            client_stream,
+            &AuthSecret::from_bytes([7; AUTH_SECRET_BYTES]),
+            hello()?,
+            bounded,
+        )
+        .await?,
+    );
+    let timed_read = spawn_request(&client, Operation::Held { value: 1 }).await;
+    timeout(WAIT, ready).await??;
+    tokio::time::pause();
+    tokio::time::advance(SHORT_READ_DEADLINE + DRIVER_TICK).await;
+    tokio::task::yield_now().await;
+    tokio::time::advance(HANDSHAKE_DEADLINE + DRIVER_TICK).await;
+    tokio::time::resume();
+    let first = timeout(WAIT, timed_read).await??;
+    assert!(matches!(first, Err(Error::RemoteTransport { reason: "remote read timed out" })));
+    let later = timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 2 })).await?;
+    assert!(matches!(later, Err(Error::RemotePeerClosed)));
+    assert_eq!(client.loss_limit(), Some(RemoteLossLimit::PeerClosed));
+    assert!(matches!(timeout(WAIT, client.shutdown()).await?, Err(Error::RemotePeerClosed)));
+    server_task.abort();
+    let _joined = server_task.await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn oversized_server_frames_keep_limit_failures_as_transport_errors() -> TestResult {
+    for limit in [RemoteLossLimit::InvalidationSize, RemoteLossLimit::FrameSize] {
+        let (client_stream, server_stream) = UnixStream::pair()?;
+        let server_task = tokio::spawn(async move {
+            let (mut socket, welcome) = scripted_handshake(server_stream).await?;
+            let mut frame = match limit {
+                RemoteLossLimit::InvalidationSize => {
+                    let event = notification(&welcome, 1)?;
+                    serde_json::to_string(&event)?
+                }
+                RemoteLossLimit::FrameSize => {
+                    let request = socket.next().await.ok_or("missing read request")??;
+                    let request: RpcRequest<Operation> =
+                        serde_json::from_str(&request.into_text()?)?;
+                    serde_json::to_string(&RpcResponse::Success(RpcSuccess {
+                        jsonrpc: request.jsonrpc,
+                        protocol_version: request.protocol_version,
+                        session_id: request.session_id,
+                        incarnation: request.incarnation,
+                        id: request.id,
+                        grant_id: request.grant_id,
+                        result: 1u32,
+                    }))?
+                }
+                _ => return Err("unexpected fixture limit".into()),
+            };
+            let padding = match limit {
+                RemoteLossLimit::InvalidationSize => MAX_INVALIDATION_BYTES,
+                RemoteLossLimit::FrameSize => limits().response_bytes,
+                _ => return Err("unexpected fixture limit".into()),
+            };
+            frame.push_str(&" ".repeat(padding));
+            socket.send(Message::Text(frame.into())).await?;
+            Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+        });
+        let client = Arc::new(
+            RemoteClient::<Operation, u32>::connect_private_stream(
+                client_stream,
+                &AuthSecret::from_bytes([7; AUTH_SECRET_BYTES]),
+                hello()?,
+                limits(),
+            )
+            .await?,
+        );
+        let pending = if limit == RemoteLossLimit::FrameSize {
+            Some(spawn_request(&client, Operation::Immediate { value: 1 }).await)
+        } else {
+            None
+        };
+        timeout(WAIT, client.clone_progress_disconnected()).await?;
+        timeout(WAIT, server_task).await??.map_err(|error| error.to_string())?;
+        assert_eq!(client.loss_limit(), Some(limit));
+        if let Some(pending) = pending {
+            let read = timeout(WAIT, pending).await??;
+            assert!(matches!(read, Err(Error::RemoteTransport { .. })));
+        }
+        let later =
+            timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 2 })).await?;
+        assert!(matches!(later, Err(Error::RemoteTransport { .. })));
+        assert!(matches!(
+            timeout(WAIT, client.shutdown()).await?,
+            Err(Error::RemoteTransport { .. })
+        ));
+    }
     Ok(())
 }
 
@@ -1443,6 +1671,52 @@ async fn discontinuity_supersedes_in_flight_changed_validation() -> TestResult {
     assert_eq!(changed.sequence.value(), 3);
     client.close().await?;
     timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn stalled_invalidation_validation_is_a_server_error() -> TestResult {
+    let (sink, events) = providers_remote::invalidation_channel();
+    let state = Arc::new(State::default());
+    let server = Arc::new(RemoteServer::new(
+        EventHandler {
+            reads: Handler(Arc::clone(&state)),
+            events: std::sync::Mutex::new(Some(events)),
+        },
+        AuthSecret::from_bytes([7; AUTH_SECRET_BYTES]),
+        RemoteIncarnationId::try_from(SCRIPTED_INCARNATION.to_owned())?,
+        ProtocolText::try_from(SCRIPTED_VERSION.to_owned())?,
+        limits(),
+    )?);
+    let (stream, task) = pair(server).await?;
+    let client = RemoteClient::<Operation, u32>::connect_private_stream(
+        stream,
+        &AuthSecret::from_bytes([7; AUTH_SECRET_BYTES]),
+        hello()?,
+        limits(),
+    )
+    .await?;
+    let (entered, ready) = oneshot::channel();
+    sink.publish(providers_remote::PendingInvalidation::new(
+        notification(client.welcome(), 1)?,
+        async move {
+            entered
+                .send(())
+                .map_err(|_| Error::RemoteTransport { reason: "fixture signal closed" })?;
+            std::future::pending().await
+        },
+        || Ok(()),
+    )?)?;
+    timeout(WAIT, ready).await??;
+    tokio::time::pause();
+    tokio::time::advance(HANDSHAKE_DEADLINE).await;
+    tokio::time::resume();
+    let result = timeout(WAIT, task).await??;
+    assert!(matches!(
+        result,
+        Err(Error::RemoteTransport { reason: "invalidation grant validation timed out" })
+    ));
+    assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
     Ok(())
 }
 

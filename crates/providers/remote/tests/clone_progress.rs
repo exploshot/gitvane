@@ -18,6 +18,7 @@ use shared_types::remote_clone::{
     CloneProgressUpdate, CloneStage, MAX_CLONE_DESTINATION_BYTES, MAX_RETIRED_CLONE_JOB_IDS,
 };
 use shared_types::remote_codec::{decode_hello, decode_welcome, encode_hello, encode_welcome};
+use shared_types::remote_connect::RemoteLossLimit;
 use shared_types::remote_events::{
     InvalidationKind, InvalidationMethod, RepositoryInvalidation, ServerMessage,
 };
@@ -624,6 +625,11 @@ async fn client_driver_fails_the_connection_once_the_clone_progress_queue_is_ful
         panic!("expected RemoteTransport, got {error:?}")
     };
     assert_eq!(reason, CLONE_PROGRESS_QUEUE_EXHAUSTED);
+    assert_eq!(client.loss_limit(), Some(RemoteLossLimit::QueueOverflow));
+    assert!(matches!(
+        client.request(grant()?, Operation::Echo { value: 1 }).await,
+        Err(Error::RemoteTransport { reason: CLONE_PROGRESS_QUEUE_EXHAUSTED })
+    ));
     peer.abort();
     let _joined = peer.await;
     Ok(())

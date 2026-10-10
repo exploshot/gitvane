@@ -74,14 +74,14 @@ fn packaged_probe_and_cli_refuse_missing_adjacent_resources() {
         run_packaged_linux_probe(&executable),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::InvalidGuestDigest,
+            reason: MicroVmRefusal::GuestLayerUnavailable,
         })
     ));
     assert!(matches!(
         run_packaged_linux_probe(std::path::Path::new("ngg")),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::InvalidGuestDigest,
+            reason: MicroVmRefusal::GuestLayerUnavailable,
         })
     ));
 }

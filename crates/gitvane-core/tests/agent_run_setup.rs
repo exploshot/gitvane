@@ -46,21 +46,17 @@ fn cli_resources_follow_only_the_adjacent_macos_bundle() {
     let contents = directory.path().join("GitVane.app/Contents");
     let executable = contents.join("MacOS/gv");
     let resources = contents.join("Resources");
-    std::fs::create_dir_all(resources.join("guest-image")).expect("guest directory");
-    std::fs::write(resources.join("guest-image/manifest.json"), b"fixture")
-        .expect("guest manifest");
+    std::fs::create_dir_all(&resources).expect("resources directory");
     assert_eq!(
         packaged_cli_resource_directory(&executable).expect("resource discovery"),
         Some(resources.clone())
     );
-    std::fs::remove_file(resources.join("guest-image/manifest.json")).expect("remove manifest");
+    std::fs::remove_dir(&resources).expect("remove resources");
     let home = directory.path().join("home");
     let installed = home.join("Applications/GitVane.app/Contents/Resources");
-    std::fs::create_dir_all(installed.join("guest-image")).expect("installed guest directory");
-    std::fs::write(installed.join("guest-image/manifest.json"), b"fixture")
-        .expect("installed guest manifest");
+    std::fs::create_dir_all(&installed).expect("installed resources");
     assert_eq!(packaged_cli_resource_directory(&executable).expect("resource discovery"), None);
-    assert!(installed.join("guest-image/manifest.json").exists());
+    assert!(installed.exists());
 }
 
 #[cfg(target_os = "linux")]
@@ -70,21 +66,17 @@ fn cli_resources_follow_only_the_adjacent_linux_bundle() {
     let executable = directory.path().join("usr/bin/gv");
     let resources = directory.path().join("usr/lib/GitVane");
     std::fs::create_dir_all(executable.parent().expect("bin directory")).expect("bin directory");
-    std::fs::create_dir_all(resources.join("guest-image")).expect("guest directory");
-    std::fs::write(resources.join("guest-image/manifest.json"), b"fixture")
-        .expect("guest manifest");
+    std::fs::create_dir_all(&resources).expect("resources directory");
     assert_eq!(
         packaged_cli_resource_directory(&executable).expect("resource discovery"),
         Some(executable.parent().expect("bin directory").join("../lib/GitVane"))
     );
     let appdir = directory.path().join("appdir");
     let app_resources = appdir.join("usr/lib/GitVane");
-    std::fs::create_dir_all(app_resources.join("guest-image")).expect("appimage guest directory");
-    std::fs::write(app_resources.join("guest-image/manifest.json"), b"fixture")
-        .expect("appimage guest manifest");
-    std::fs::remove_file(resources.join("guest-image/manifest.json")).expect("remove manifest");
+    std::fs::create_dir_all(&app_resources).expect("appimage resources");
+    std::fs::remove_dir(&resources).expect("remove resources");
     assert_eq!(packaged_cli_resource_directory(&executable).expect("resource discovery"), None);
-    assert!(app_resources.join("guest-image/manifest.json").exists());
+    assert!(app_resources.exists());
 }
 
 #[cfg(target_os = "linux")]
@@ -93,9 +85,7 @@ fn standalone_cli_ignores_running_gui_appimage_resources() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let executable = directory.path().join("standalone/gv");
     let resources = directory.path().join("mounted-appimage/usr/lib/GitVane");
-    std::fs::create_dir_all(resources.join("guest-image")).expect("guest directory");
-    std::fs::write(resources.join("guest-image/manifest.json"), b"fixture")
-        .expect("guest manifest");
+    std::fs::create_dir_all(&resources).expect("resources directory");
     assert_eq!(packaged_cli_resource_directory(&executable).expect("resource discovery"), None);
 }
 
@@ -107,22 +97,17 @@ fn cli_and_gui_resources_do_not_fall_back_to_another_linux_installation() {
     let other_resources = directory.path().join("other/usr/lib/GitVane");
     std::fs::create_dir_all(executable.parent().expect("relocated bin directory"))
         .expect("relocated bin directory");
-    std::fs::create_dir_all(other_resources.join("guest-image")).expect("other guest directory");
-    std::fs::write(other_resources.join("guest-image/manifest.json"), b"fixture")
-        .expect("other guest manifest");
+    std::fs::create_dir_all(&other_resources).expect("other resources");
     let missing_resources = directory.path().join("relocated/usr/lib/GitVane");
     assert_eq!(packaged_cli_resource_directory(&executable).expect("CLI resources missing"), None);
-    assert!(other_resources.join("guest-image/manifest.json").exists());
+    assert!(other_resources.exists());
     assert_eq!(packaged_gui_resource_directory(&executable).expect("GUI resources missing"), None);
     assert_eq!(
         packaged_gui_resource_directory(std::path::Path::new("ngg"))
             .expect("GUI executable unavailable"),
         None
     );
-    std::fs::create_dir_all(missing_resources.join("guest-image"))
-        .expect("current guest directory");
-    std::fs::write(missing_resources.join("guest-image/manifest.json"), b"fixture")
-        .expect("current guest manifest");
+    std::fs::create_dir_all(&missing_resources).expect("current resources");
     assert_eq!(
         packaged_gui_resource_directory(&executable).expect("GUI resources present"),
         Some(executable.parent().expect("relocated bin directory").join("../lib/GitVane"))
@@ -138,7 +123,7 @@ fn absent_guest_image_selects_no_bundle() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let resources = directory.path().join("resources");
     std::fs::create_dir_all(&resources).expect("resource directory");
-    assert!(!guest_image_installed(&resources).expect("absent guest image"));
+    assert!(!guest_image_installed(directory.path()).expect("absent guest image"));
     assert!(!guest_image_installed(&directory.path().join("missing")).expect("missing resources"));
     assert!(matches!(locate_installed_bundle(&resources, directory.path()), Ok(None)));
     assert!(matches!(locate_installed_worker_backend(&resources, directory.path()), Ok(None)));
@@ -148,10 +133,10 @@ fn absent_guest_image_selects_no_bundle() {
 fn installed_invalid_guest_bundle_reports_typed_refusal() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let resources = directory.path().join("resources");
-    std::fs::create_dir_all(resources.join("guest-image")).expect("guest directory");
-    std::fs::write(resources.join("guest-image/manifest.json"), b"fixture")
+    std::fs::create_dir_all(directory.path().join("guest-image")).expect("guest directory");
+    std::fs::write(directory.path().join("guest-image/manifest.json"), b"fixture")
         .expect("guest manifest");
-    assert!(guest_image_installed(&resources).expect("installed guest image"));
+    assert!(guest_image_installed(directory.path()).expect("installed guest image"));
     assert!(matches!(
         locate_installed_bundle(&resources, directory.path()),
         Err(Error::MicroVmRefused { stage: MicroVmStage::Artifact, .. })
@@ -163,13 +148,13 @@ fn installed_invalid_guest_bundle_reports_typed_refusal() {
 fn dangling_guest_manifest_reports_typed_refusal() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let resources = directory.path().join("resources");
-    std::fs::create_dir_all(resources.join("guest-image")).expect("guest directory");
+    std::fs::create_dir_all(directory.path().join("guest-image")).expect("guest directory");
     std::os::unix::fs::symlink(
         directory.path().join("absent-manifest.json"),
-        resources.join("guest-image/manifest.json"),
+        directory.path().join("guest-image/manifest.json"),
     )
     .expect("dangling manifest");
-    assert!(guest_image_installed(&resources).expect("installed guest image"));
+    assert!(guest_image_installed(directory.path()).expect("installed guest image"));
     assert!(matches!(
         locate_installed_bundle(&resources, directory.path()),
         Err(Error::MicroVmRefused { stage: MicroVmStage::Artifact, .. })
@@ -187,15 +172,16 @@ fn unreadable_guest_image_probe_reports_typed_refusal() {
     let resources = directory.path().join("resources");
     std::fs::create_dir_all(executable.parent().expect("bin directory")).expect("bin directory");
     std::fs::create_dir_all(&resources).expect("resource directory");
-    std::fs::write(resources.join("guest-image"), b"not a directory").expect("guest file");
-    assert!(artifact_refused(&guest_image_installed(&resources)));
+    std::fs::write(directory.path().join("guest-image"), b"not a directory").expect("guest file");
+    assert!(artifact_refused(&guest_image_installed(directory.path())));
     assert!(artifact_refused(&locate_installed_bundle(&resources, directory.path())));
     #[cfg(target_os = "linux")]
     let adjacent = directory.path().join("lib/GitVane");
     #[cfg(target_os = "macos")]
     let adjacent = directory.path().join("GitVane.app/Contents/Resources");
-    std::fs::create_dir_all(&adjacent).expect("adjacent resource directory");
-    std::fs::write(adjacent.join("guest-image"), b"not a directory").expect("adjacent guest file");
+    std::fs::create_dir_all(adjacent.parent().expect("adjacent parent"))
+        .expect("adjacent parent directory");
+    std::fs::write(&adjacent, b"not a directory").expect("adjacent resources file");
     #[cfg(target_os = "linux")]
     assert!(artifact_refused(&packaged_gui_resource_directory(&executable)));
     assert!(artifact_refused(&packaged_cli_resource_directory(&executable)));

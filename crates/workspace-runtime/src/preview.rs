@@ -328,7 +328,7 @@ impl PreviewService {
             None => Arc::new(agents::microvm::preview::MicroVmPreviewLauncher::unavailable(
                 Error::MicroVmRefused {
                     stage: shared_errors::MicroVmStage::Artifact,
-                    reason: shared_errors::MicroVmRefusal::InvalidGuestDigest,
+                    reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
                 },
             )),
         };

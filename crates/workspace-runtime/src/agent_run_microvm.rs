@@ -350,7 +350,7 @@ impl MicroVmBundle {
         if !resource_dir.is_absolute() || !app_data_dir.is_absolute() {
             return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
         }
-        let guest_dir = resource_dir.join(GUEST_DIRECTORY);
+        let guest_dir = app_data_dir.join(GUEST_DIRECTORY);
         let manifest_path = guest_dir.join(MANIFEST_FILE);
         let bytes = read_artifact(&manifest_path, MAX_MANIFEST_BYTES)?;
         let manifest = decode_guest_manifest(&bytes).map_err(artifact_error)?;
@@ -486,7 +486,7 @@ fn verify_disk(
 ) -> Result<u64> {
     let mut file = File::from(
         open(path, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-            .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?,
+            .map_err(artifact_open_error)?,
     );
     let metadata =
         file.metadata().map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
@@ -562,7 +562,7 @@ fn unpack_disk(
 fn read_artifact(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
     let file = File::from(
         open(path, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-            .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?,
+            .map_err(artifact_open_error)?,
     );
     let metadata =
         file.metadata().map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
@@ -786,6 +786,14 @@ fn host_architecture() -> Result<GuestArchitecture> {
     #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
     {
         Err(artifact_error(MicroVmRefusal::WrongArchitecture))
+    }
+}
+
+fn artifact_open_error(error: rustix::io::Errno) -> Error {
+    if error == rustix::io::Errno::NOENT {
+        artifact_error(MicroVmRefusal::GuestLayerUnavailable)
+    } else {
+        artifact_error(MicroVmRefusal::InvalidGuestDigest)
     }
 }
 

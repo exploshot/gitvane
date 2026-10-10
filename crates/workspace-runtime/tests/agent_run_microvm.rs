@@ -220,7 +220,7 @@ fn compressed_disk() -> Vec<u8> {
 
 fn fixture(resource: &Path, app_data: &Path) -> PathBuf {
     fs::create_dir_all(app_data).expect("app data");
-    let guest = resource.join("guest-image");
+    let guest = app_data.join("guest-image");
     fs::create_dir_all(&guest).expect("guest directory");
     fs::write(guest.join("kernel"), KERNEL_BYTES).expect("kernel");
     let compressed = compressed_disk();
@@ -284,6 +284,23 @@ fn bundle_locates_verified_fixture() {
             & WRITABLE_MODE_BITS,
         0
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn bundle_refuses_bundled_image_when_cached_layer_is_missing() {
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    let guest = fixture(&resource, &app_data);
+    fs::rename(&guest, resource.join("guest-image")).expect("move image into resources");
+    assert!(matches!(
+        MicroVmBundle::locate(&resource, &app_data),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::GuestLayerUnavailable,
+        })
+    ));
 }
 
 #[cfg(target_os = "macos")]
@@ -683,14 +700,14 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
         assert!(std::env::var_os(SETTING).is_none());
     }
     let mut cases = vec![
-        ("directory", MicroVmRefusal::InvalidGuestDigest),
-        ("manifest", MicroVmRefusal::InvalidGuestDigest),
+        ("directory", MicroVmRefusal::GuestLayerUnavailable),
+        ("manifest", MicroVmRefusal::GuestLayerUnavailable),
         ("unreadable_manifest", MicroVmRefusal::InvalidGuestDigest),
         ("malformed_manifest", MicroVmRefusal::InvalidGuestDigest),
-        ("kernel", MicroVmRefusal::InvalidGuestDigest),
+        ("kernel", MicroVmRefusal::GuestLayerUnavailable),
         ("digest", MicroVmRefusal::InvalidGuestDigest),
         ("wrong_arch", MicroVmRefusal::WrongArchitecture),
-        ("base_disk", MicroVmRefusal::InvalidGuestDigest),
+        ("base_disk", MicroVmRefusal::GuestLayerUnavailable),
         ("compressed_digest", MicroVmRefusal::InvalidGuestDigest),
         ("raw_digest", MicroVmRefusal::InvalidGuestDigest),
         ("oversized_output", MicroVmRefusal::InvalidGuestDigest),

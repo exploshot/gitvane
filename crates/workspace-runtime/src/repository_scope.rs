@@ -410,7 +410,11 @@ impl RepositoryScope {
         for (entry, granted_metadata) in entries {
             let Some(metadata) = granted_metadata else { continue };
             if metadata.common() != common_directory {
-                if entry.canonical.is_dir() && !metadata.gitdir().is_dir() {
+                if entry
+                    .canonical
+                    .to_str()
+                    .is_none_or(|text| git_engine::repository_metadata(text).is_err())
+                {
                     unreadable_grant.get_or_insert_with(|| {
                         shared_errors::Error::RepositoryPathUnavailable {
                             path: common_directory.to_path_buf(),
@@ -698,7 +702,13 @@ impl RepositoryScope {
                     let common =
                         grant.granted_common.as_deref().ok_or_else(|| refuse_repository(path))?;
                     let canonical = path.canonicalize().map_err(|_| refuse_repository(path))?;
-                    registered_worktree(common, &canonical).map_err(|_| refuse_repository(path))?;
+                    registered_worktree(common, &canonical).map_err(|error| {
+                        if shared_errors::is_repository_unavailable_code(error.code()) {
+                            error
+                        } else {
+                            refuse_repository(path)
+                        }
+                    })?;
                 }
                 Ok(grant)
             }
@@ -832,18 +842,10 @@ fn registered_worktree(common: &Path, canonical: &Path) -> shared_errors::Result
 
 fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
     let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
-    let git_metadata = canonical.join(GIT_DIRECTORY);
-    if git_metadata.is_dir() {
-        let directory = git_metadata.canonicalize().map_err(|_| refuse_repository(canonical))?;
-        if directory != common {
-            return Err(refuse_repository(canonical));
-        }
-    } else if !git_metadata.is_file() {
-        return Err(refuse_repository(canonical));
-    }
-    let current =
-        git_engine::repository_identity(target).map_err(|_| refuse_repository(canonical))?;
-    if current != common {
+    let metadata = git_engine::repository_metadata(target).map_err(|_| {
+        shared_errors::Error::RepositoryPathUnavailable { path: canonical.to_path_buf() }
+    })?;
+    if metadata.common() != common {
         return Err(refuse_repository(canonical));
     }
     Ok(())

@@ -89,7 +89,6 @@ const INBOX_DOORBELL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::
 const INBOX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const INBOX_LEASE_FAST_RETRIES: usize = 3;
 const INBOX_WAKE_PROMPT: &str = "Call mcp__gitvane__inbox_list to read pending inbox messages, then handle them according to your existing task instructions.";
-const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
 #[cfg(feature = "test-support")]
 const TEST_DIRECT_RUNNER_ENVIRONMENT: &str = "GITVANE_TEST_DIRECT_AGENT_RUNNER";
 #[cfg(feature = "test-support")]
@@ -4647,14 +4646,11 @@ fn repository_id(path: &Path) -> Result<String> {
 }
 
 fn path_available(path: &Path) -> Result<bool> {
-    match std::fs::metadata(path) {
-        Ok(metadata) => Ok(metadata.is_dir()),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(Error::Repo {
-            operation: WORKTREE_OWNERSHIP_OPERATION,
-            path: Some(path.to_path_buf()),
-            detail: error.to_string(),
-        }),
+    let text = path.to_str().ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
+    match git_engine::repository_metadata(text) {
+        Ok(_) => Ok(true),
+        Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => Ok(false),
+        Err(error) => Err(error),
     }
 }
 

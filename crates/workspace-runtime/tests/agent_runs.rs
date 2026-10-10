@@ -8252,3 +8252,22 @@ async fn ownership_reports_vanished_worktree_and_repository() {
             if path == repository_path
     ));
 }
+
+#[tokio::test]
+async fn ownership_reports_repository_with_missing_git_metadata_as_unavailable() {
+    let fixture = fixture().await;
+    let repository_path = fixture.path.to_str().expect("repository path").to_owned();
+    std::fs::rename(fixture.path.join(".git"), fixture._scratch.path().join("held-git"))
+        .expect("remove git metadata");
+    assert!(fixture.path.is_dir());
+    let snapshot = fixture
+        .services
+        .list_worktree_ownership(repository_path.clone())
+        .await
+        .expect("repository snapshot");
+    assert!(matches!(
+        snapshot,
+        AgentWorktreeOwnershipSnapshot::RepositoryUnavailable { repository_path: path }
+            if path == repository_path
+    ));
+}

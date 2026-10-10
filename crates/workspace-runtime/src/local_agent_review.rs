@@ -317,7 +317,7 @@ pub fn prepare_local_agent_review(
     request: StartLocalAgentReviewRequest,
 ) -> Result<std::result::Result<PreparedLocalAgentReview, LocalAgentReviewAvailability>> {
     let path = Path::new(&request.repository_path);
-    if !path.is_absolute() || !path.is_dir() {
+    if !path.is_absolute() || git_engine::repository_metadata(&request.repository_path).is_err() {
         return Ok(Err(LocalAgentReviewAvailability::RepositoryUnavailable));
     }
     let (record, files) = match pinned_pull_request(

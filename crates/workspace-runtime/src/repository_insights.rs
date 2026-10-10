@@ -241,7 +241,7 @@ pub fn missing_relations(
 pub fn coupling_sample(
     repo_path: &str,
     cache: Option<&store::StoreHandle>,
-) -> Result<CouplingSample, shared_errors::Error> {
+) -> Result<CouplingSample> {
     let head = match git_engine::coupling_head(repo_path) {
         Ok(head) => head,
         Err(error) => return repository_unavailable(error),
@@ -253,7 +253,7 @@ pub fn coupling_sample_at_head(
     repo_path: &str,
     cache: Option<&store::StoreHandle>,
     resolved_head: Option<&str>,
-) -> Result<CouplingSample, shared_errors::Error> {
+) -> Result<CouplingSample> {
     let repository = match git_engine::repository_identity(repo_path) {
         Ok(path) => match path.to_str() {
             Some(path) => path.to_owned(),
@@ -302,9 +302,7 @@ pub fn coupling_sample_at_head(
     Ok(sample(&snapshot.commits))
 }
 
-fn repository_unavailable(
-    error: shared_errors::Error,
-) -> Result<CouplingSample, shared_errors::Error> {
+fn repository_unavailable(error: shared_errors::Error) -> Result<CouplingSample> {
     if shared_errors::is_repository_unavailable_code(error.code()) {
         Ok(CouplingSample::Unavailable { reason: CouplingUnavailableReason::Repository })
     } else {

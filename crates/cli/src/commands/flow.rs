@@ -277,9 +277,8 @@ async fn live_runner(
         let runs = review_local::services(local, Arc::clone(&store), None)
             .map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?;
         let root = crate::data_dir::app_data_dir()?;
-        let resource_dir =
-            gitvane_core::agent_run_setup::discover_packaged_resource_directory(None)
-                .map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?;
+        let resource_dir = gitvane_core::agent_run_setup::discover_packaged_resource_directory()
+            .map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?;
         let backend = resource_dir
             .map(|directory| {
                 gitvane_core::agent_run_setup::locate_installed_worker_backend(&directory, &root)

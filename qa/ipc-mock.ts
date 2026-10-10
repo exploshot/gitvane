@@ -744,6 +744,13 @@ function unavailableQaCommand(): never {
 
 export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   list_flows: unavailableQaCommand,
+  list_flow_executions: (): unknown[] => [],
+  get_flow_execution: unavailableQaCommand,
+  get_flow_execution_for_run: (): null => null,
+  start_flow_execution: unavailableQaCommand,
+  approve_flow_execution: unavailableQaCommand,
+  reject_flow_execution: unavailableQaCommand,
+  stop_flow_execution: unavailableQaCommand,
   get_flow: unavailableQaCommand,
   create_flow: unavailableQaCommand,
   duplicate_flow: unavailableQaCommand,
@@ -800,6 +807,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   list_local_agent_reviews: (): LocalAgentReviewListOutcome => ({ kind: 'unavailable', data: 'repositoryUnavailable' }),
   settle_local_agent_suggestion: (): LocalAgentSuggestionOutcome => ({ kind: 'unavailable', data: 'repositoryUnavailable' }),
   get_agent_run: (): AgentRun => AGENT_RUN,
+  get_agent_run_stats: () => ({ state: 'repositoryUnavailable' }),
   get_agent_run_detail: (): AgentRunDetail => AGENT_RUN_DETAIL,
   read_agent_artifact_chunk: (args): AgentArtifactChunk => ({ artifactId: args?.artifactId as string, offset: args?.offset as number, bytes: [], eof: true }),
   list_agent_runs: (): AgentRunPage => AGENT_RUN_PAGE,
@@ -1078,6 +1086,12 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_feedback_kinds: (): FeedbackKind[] => [],
   submit_feedback: (): FeedbackReceipt => ({ issueId: '' }),
   get_commit_graph: (): CommitGraph => ({ nodes: commits, layout: graphLayout }),
+  get_message_insights: () => ({
+    availability: 'unavailable', unavailableReason: 'repository', historyComplete: false,
+    sampledCommits: 0, conventionalPercent: 0, conventional: false, scopes: [], ticketKeys: [],
+    ticketPosition: null, subjectLengths: [], subjectLimit: null, suggestedType: null,
+    suggestedScope: null, warnings: [],
+  }),
   get_changelog: unavailableQaCommand,
   get_repository_pr_insights: unavailableQaCommand,
   get_repository_activity: unavailableQaCommand,
@@ -1105,6 +1119,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_commit_graph_page: (): GraphPage => ({
     snapshotId: HEAD_SHA, nodes: commits, layout: graphLayout, openingRails: [], nextCursor: null, hasMore: false, truncation: null,
   }),
+  get_history_size: () => ({ status: 'unavailable', data: { reason: 'repository' } }),
   issue_job_sequence: (): number => {
     if (jobSequence >= MAX_JOB_SEQUENCE) throw { code: 'validation', message: 'job sequence is exhausted' } satisfies IpcError
     return ++jobSequence
@@ -1302,10 +1317,19 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   set_preview_viewport: unavailableQaCommand,
   navigate_preview: unavailableQaCommand,
   close_preview_webview: unavailableQaCommand,
+  get_preview_adapter: () => ({
+    status: 'unavailable', adapterName: null, adapterVersion: null, buildMode: null,
+    capabilities: [], instances: [], routeCandidates: [],
+  }),
+  focus_preview_instance: (): null => null,
+  read_preview_configuration_source: () => ({ kind: 'unavailable', value: 'repository' }),
+  export_preview_configuration: (): string => '',
+  write_preview_configuration: () => ({ kind: 'unavailable', value: 'repository' }),
+  approve_preview_configuration: (): null => null,
   get_workspace_session: (): null => null,
   save_workspace_session: (): null => null,
   get_store_identity: (): StoreIdentity => ({
-    fileName: 'state.redb', schemaVersion: 6, commitGraphCacheRows: commits.length,
+    fileName: 'state.redb', schemaVersion: 20, commitGraphCacheRows: commits.length,
     worktreeViewStateRows: 0, appSettingsRows: 1, workspaceSessionRows: 1,
   }),
   get_application_identity: (): ApplicationIdentity => ({ name: 'GitVane', version: '0.0.0-qa' }),

@@ -14,14 +14,14 @@ use agents::microvm::session::McpHostChannel;
 use agents::{
     ANTHROPIC_BASE_URL_KEY, AccountLeaseGuard, AgentCliDriver, AgentLaunchRequest,
     AgentResumeRequest, AgentRunFuture, ClaudeCodeDriver, CodexDriver, GuestMcpAdmission,
-    LaneDispatcher, LaneLaunch, PoolAdmission, PoolPackage, RunnerControlFrame, RunnerExitEvidence,
-    RunnerLiveness, RunnerOutputFrame, RunnerOutputStream,
+    LaneDispatcher, LaneLaunch, PoolAdmission, PoolPackage, PublicationPermit, RunnerControlFrame,
+    RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerOutputStream,
 };
 use agents::{
     AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, RepositoryLeaseFence,
-    RepositoryLeaseScope, RepositoryLeaseStatus, RunContext, RunHandle, RunLifecycle,
-    RunTransition, RunnerStopProof, RunnerStopReport, RunnerStopVerdict, WorktreeAuthority,
-    apply_run_transition,
+    RepositoryLeasePermit, RepositoryLeaseScope, RepositoryLeaseStatus, RunContext, RunHandle,
+    RunLifecycle, RunTransition, RunnerStopProof, RunnerStopReport, RunnerStopVerdict,
+    WorktreeAuthority, apply_run_transition,
 };
 use git_engine::{
     AgentWorktreeIdentity, agent_worktree_path, inspect_agent_worktree,

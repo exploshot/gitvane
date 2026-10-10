@@ -16,7 +16,8 @@ import viteConfig from '../../vite.config'
 
 const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
-const QA_MOCK_COMMAND_COUNT_FLOOR = 20
+const STORE_SCHEMA_PATH = 'crates/store/src/schema.rs'
+const QA_REGISTERED_COMMAND_COUNT = 377
 const QA_INSIGHT_COMMAND_COUNT = 9
 const QA_PLUGIN_NAME = 'ngg-qa-ipc'
 const QA_STACK_REPO = '/qa/gitvane'
@@ -47,8 +48,15 @@ function missingCoverage(registered: string[], covered: string[]): string[] {
 function registeredCommands(): string[] {
   const source = readFileSync(resolve(ROOT, REGISTRY_PATH), 'utf8')
   const registered = registeredCommandNames(source)
-  expect(registered.length).toBeGreaterThanOrEqual(QA_MOCK_COMMAND_COUNT_FLOOR)
+  expect(registered.length).toBe(QA_REGISTERED_COMMAND_COUNT)
   return registered
+}
+
+function storeSchemaVersion(): number {
+  const source = readFileSync(resolve(ROOT, STORE_SCHEMA_PATH), 'utf8')
+  const match = source.match(/pub const SCHEMA_VERSION: u32 = (\d+);/)
+  if (!match) throw new Error('Missing store schema version')
+  return Number(match[1])
 }
 
 async function hasLiteralFixture(name: string): Promise<boolean> {
@@ -115,6 +123,32 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
     expect(Object.hasOwn(fixtures, 'dispatch_conflict_agent')).toBe(true)
     expect(Object.hasOwn(fixtures, 'get_conflict_agent_proposal')).toBe(true)
     expect(Object.hasOwn(fixtures, 'accept_conflict_agent_proposal')).toBe(true)
+  })
+
+  it('returns Rust-shaped outcomes for the newly covered IPC commands', async () => {
+    expect(await internals.invoke('list_flow_executions', { flowId: 'qa-flow' })).toEqual([])
+    expect(await internals.invoke('get_flow_execution_for_run', { runId: 'qa-run' })).toBeNull()
+    expect(await internals.invoke('get_agent_run_stats', { repositoryPath: QA_STACK_REPO })).toEqual({
+      state: 'repositoryUnavailable',
+    })
+    expect(await internals.invoke('get_message_insights', { repoPath: QA_STACK_REPO, message: null })).toMatchObject({
+      availability: 'unavailable', unavailableReason: 'repository', historyComplete: false,
+    })
+    expect(await internals.invoke('get_history_size')).toEqual({
+      status: 'unavailable', data: { reason: 'repository' },
+    })
+    expect(await internals.invoke('get_preview_adapter')).toEqual({
+      status: 'unavailable', adapterName: null, adapterVersion: null, buildMode: null,
+      capabilities: [], instances: [], routeCandidates: [],
+    })
+    expect(await internals.invoke('read_preview_configuration_source')).toEqual({
+      kind: 'unavailable', value: 'repository',
+    })
+    expect(await internals.invoke('write_preview_configuration')).toEqual({
+      kind: 'unavailable', value: 'repository',
+    })
+    const identity = await internals.invoke('get_store_identity') as { schemaVersion: number }
+    expect(identity.schemaVersion).toBe(storeSchemaVersion())
   })
 
   it('returns typed unavailable local agent review fixtures', async () => {

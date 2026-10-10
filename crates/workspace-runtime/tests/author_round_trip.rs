@@ -88,6 +88,9 @@ const FLOW_CHECK_TIMEOUT_SECS: u64 = 30;
 const FLOW_STOP_POLL: Duration = Duration::from_millis(20);
 const FLOW_AWAIT_SETTLE: Duration = Duration::from_millis(100);
 const FLOW_TEST_TARGET_BRANCH: &str = "HEAD";
+const FLOW_AGENT_WORKERS: usize = 3;
+const FLOW_EXPECTED_OVERLAP: usize = 2;
+const FLOW_AUTHOR_HOLD: Duration = Duration::from_millis(250);
 
 struct CommittingRunner {
     revision_inputs: Arc<Mutex<Vec<String>>>,
@@ -240,7 +243,10 @@ fn commit_in_worktree(path: &Path, content: &str) {
         .expect("agent commit");
 }
 
-struct FlowAuthorRunner;
+struct FlowAuthorRunner {
+    active: Arc<AtomicUsize>,
+    peak: Arc<AtomicUsize>,
+}
 
 impl AgentRunner for FlowAuthorRunner {
     fn isolation(&self) -> IsolationClass {
@@ -248,9 +254,13 @@ impl AgentRunner for FlowAuthorRunner {
     }
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let active = Arc::clone(&self.active);
+        let peak = Arc::clone(&self.peak);
         Box::pin(async move {
             let reviewer = context.task.starts_with(REVIEW_TASK_PREFIX);
             if !reviewer {
+                let count = active.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(count, Ordering::SeqCst);
                 assert!(context.task.starts_with(NEW_AUTHOR_PREFIX));
                 let file_name = format!("task-{}.txt", context.run_id.to_hex());
                 let repository = Repository::open(&context.worktree.canonical_path)
@@ -286,6 +296,10 @@ impl AgentRunner for FlowAuthorRunner {
                 events: Mutex::new(Some(receiver)),
             };
             tokio::spawn(async move {
+                if !reviewer {
+                    tokio::time::sleep(FLOW_AUTHOR_HOLD).await;
+                    active.fetch_sub(1, Ordering::SeqCst);
+                }
                 if reviewer {
                     sender
                         .send(SessionEvent::Stdout {
@@ -1073,7 +1087,7 @@ where
 }
 
 #[test]
-fn live_flow_delivers_three_independent_author_pull_requests() {
+fn live_flow_runs_authors_concurrently_and_delivers_three_pull_requests() {
     run_live_flow_test(deliver_three_independent_author_pull_requests);
 }
 
@@ -1106,7 +1120,7 @@ async fn deliver_three_independent_author_pull_requests() {
         .expect("repository grant");
     let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("flow store"));
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+        LeaseService::new(FLOW_AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
             .expect("flow leases"),
     );
     let mut launch = RunLaunchConfig::default();
@@ -1126,6 +1140,8 @@ async fn deliver_three_independent_author_pull_requests() {
             Vec::new(),
         )
         .expect("guest profile");
+    let active = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
     let services = Arc::new(
         RunServices::new(
             scope,
@@ -1136,7 +1152,7 @@ async fn deliver_three_independent_author_pull_requests() {
             launch,
         )
         .expect("flow run services")
-        .with_runner_for_test(Arc::new(FlowAuthorRunner)),
+        .with_runner_for_test(Arc::new(FlowAuthorRunner { active, peak: Arc::clone(&peak) })),
     );
     services.reconcile().await.expect("flow startup reconciliation");
     let runner = Arc::new(LiveFlowRunner::new(services, Arc::clone(&store), None));
@@ -1160,6 +1176,7 @@ async fn deliver_three_independent_author_pull_requests() {
     assert!(!review.plan.is_empty());
     assert_eq!(authors.agent_run_ids.len(), review.plan.len());
     assert_eq!(authors.local_pull_request_ids.len(), review.plan.len());
+    assert!(peak.load(Ordering::SeqCst) >= FLOW_EXPECTED_OVERLAP);
     let unique = authors.local_pull_request_ids.iter().collect::<BTreeSet<_>>();
     assert_eq!(unique.len(), authors.local_pull_request_ids.len());
     let common = git_engine::repository_identity(&repository_path).expect("repository identity");

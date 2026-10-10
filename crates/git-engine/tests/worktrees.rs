@@ -1085,6 +1085,43 @@ fn prune_lists_legacy_staging_without_deleting_it_or_a_forged_marker_target() {
     assert!(marker.exists());
 }
 
+#[test]
+fn prune_does_not_list_sibling_repository_staging() {
+    let root = tempfile::tempdir().unwrap();
+    let first = build_fixture_at(root.path().join("first"));
+    let second = build_fixture_at(root.path().join("second"));
+    let staging_root = root.path().join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir(&staging_root).unwrap();
+    let stage = tempfile::Builder::new()
+        .prefix(CHECKOUT_STAGING_PREFIX)
+        .tempdir_in(&staging_root)
+        .unwrap()
+        .keep();
+    let token = stage.file_name().unwrap().to_str().unwrap();
+    std::fs::write(stage.join(REMOVAL_PROVENANCE_FILE), token).unwrap();
+    let recovery = second.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let marker = recovery.join(token);
+    std::fs::write(
+        &marker,
+        serde_json::to_vec(&serde_json::json!({
+            "repository_identity": second.repo.commondir().canonicalize().unwrap(),
+            "original_checkout": root.path().join("removed"),
+            "admin": second.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join("removed"),
+            "staging_directory": stage,
+            "token": token,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let result = git_engine::prune_worktrees(repo_path(&first)).unwrap();
+
+    assert!(result.unrecovered_staged_paths.is_empty());
+    assert!(stage.is_dir());
+    assert!(marker.is_file());
+}
+
 #[cfg(unix)]
 #[test]
 fn prune_reports_unrecorded_staging_files_and_symlinks_without_following_them() {

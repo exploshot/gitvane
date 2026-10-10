@@ -72,6 +72,7 @@ const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const PATH_OUTSIDE_REPOSITORY: &str = "path must be inside the selected repository";
+const PATH_CONTAINS_NUL: &str = "path must not contain NUL";
 const DAEMON_RUNTIME_DIRECTORY_ENV: &str = "GITVANE_DAEMON_RUNTIME_DIR";
 const DAEMON_RUNTIME_BASE_ENV: &str = "GITVANE_DAEMON_RUNTIME_BASE";
 const DAEMON_RUNTIME_BASE_PREFIX: &str = "gv-";
@@ -270,6 +271,15 @@ impl Target {
         match self {
             Self::Local(local) => local.repository_path_argument(value),
             Self::Remote(_) => Ok(normalized_remote_pathspec(value)),
+        }
+    }
+
+    pub fn repository_tree_path_argument(&self, value: &str) -> Result<String, Failure> {
+        match self {
+            Self::Local(local) => lexical_repository_path(&local.path, value),
+            Self::Remote(remote) => {
+                lexical_repository_path(Path::new(&remote.repository_path), value)
+            }
         }
     }
 
@@ -639,6 +649,34 @@ fn normalized_remote_pathspec(value: &str) -> String {
         Some(rest) if !rest.is_empty() => rest.to_owned(),
         _ => value.to_owned(),
     }
+}
+
+fn lexical_repository_path(root: &Path, value: &str) -> Result<String, Failure> {
+    if value.contains('\0') {
+        return Err(Error::Validation { reason: PATH_CONTAINS_NUL.to_owned() }.into());
+    }
+    let supplied = Path::new(value);
+    let relative = if supplied.is_absolute() {
+        supplied
+            .strip_prefix(root)
+            .map_err(|_| Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })?
+    } else {
+        supplied
+    };
+    let mut normalized = PathBuf::new();
+    for component in relative.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir if normalized.pop() => {}
+            Component::Normal(segment) => normalized.push(segment),
+            _ => {
+                return Err(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() }.into());
+            }
+        }
+    }
+    normalized.to_str().map(str::to_owned).ok_or_else(|| {
+        Failure::Local(Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
+    })
 }
 
 fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf, PathBuf), Failure> {

@@ -3016,6 +3016,9 @@ fn list_unrecovered_staged_removals(
                 {
                     continue;
                 }
+                if !listed_staging_belongs_to_repository(common, &entry.path(), &name)? {
+                    continue;
+                }
                 paths.insert(path_as_string(&entry.path(), PRUNE_OPERATION)?);
             }
         }
@@ -3023,6 +3026,40 @@ fn list_unrecovered_staged_removals(
     let mut paths = paths.into_iter().collect::<Vec<_>>();
     paths.sort();
     Ok(paths)
+}
+
+fn listed_staging_belongs_to_repository(
+    common: &Path,
+    path: &Path,
+    name: &str,
+) -> Result<bool, Error> {
+    if !name.starts_with(REMOVAL_STAGING_PREFIX) {
+        return Ok(true);
+    }
+    let provenance = path.join(REMOVAL_PROVENANCE_FILE);
+    match std::fs::symlink_metadata(&provenance) {
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(true);
+        }
+        Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+        Ok(_) => {}
+    }
+    let marker = common.join(REMOVAL_RECOVERY_DIRECTORY).join(name);
+    Ok(match read_removal_record(&marker) {
+        RemovalRecordRead::Checkout(record) => {
+            record.staging == path
+                && record.admin.parent() == Some(common.join(WORKTREE_ADMIN_DIR).as_path())
+        }
+        RemovalRecordRead::Provenance(record) => {
+            record.repository_identity == common && record.staging_directory == path
+        }
+        RemovalRecordRead::Admin(_) | RemovalRecordRead::Invalid => false,
+    })
 }
 
 pub fn get_worktree_states(

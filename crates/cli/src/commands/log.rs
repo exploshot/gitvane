@@ -167,16 +167,18 @@ pub fn parse_cursor(value: &str) -> Result<GraphCursor, Error> {
     Ok(GraphCursor { snapshot_id: snapshot_id.to_owned(), position: position.to_owned() })
 }
 
-pub async fn run(
-    target: &Target,
-    limit: Option<u32>,
-    cursor: Option<GraphCursor>,
-    graph: bool,
-    filter: git_engine::LogFilter,
-    oneline: bool,
-    refs: Vec<String>,
-    paths: Vec<String>,
-) -> Result<Output, Failure> {
+pub struct LogRequest {
+    pub limit: Option<u32>,
+    pub cursor: Option<GraphCursor>,
+    pub graph: bool,
+    pub filter: git_engine::LogFilter,
+    pub oneline: bool,
+    pub refs: Vec<String>,
+    pub paths: Vec<String>,
+}
+
+pub async fn run(target: &Target, request: LogRequest) -> Result<Output, Failure> {
+    let LogRequest { limit, cursor, graph, filter, oneline, refs, paths } = request;
     if !paths.is_empty() {
         if graph || filter.author.is_some() || filter.since.is_some() || filter.until.is_some() {
             return Err(
@@ -290,7 +292,7 @@ async fn path_history(
     let mut commits = HashMap::new();
     for revision in &positive {
         for path in &paths {
-            let path = target.repository_path_argument(path)?;
+            let path = target.repository_tree_path_argument(path)?;
             let entries = path_history_entries(target, path, revision).await?;
             for entry in entries {
                 commits.entry(entry.sha.clone()).or_insert(entry);
@@ -307,7 +309,7 @@ async fn path_history(
     let mut excluded = HashSet::new();
     for revision in &hidden {
         for path in &paths {
-            let path = target.repository_path_argument(path)?;
+            let path = target.repository_tree_path_argument(path)?;
             let entries = path_history_entries(target, path, revision).await?;
             excluded.extend(entries.into_iter().map(|entry| entry.sha));
         }

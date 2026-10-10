@@ -888,13 +888,15 @@ async fn dispatch(
             }
             log::run(
                 target,
-                limit,
-                cursor,
-                graph,
-                git_engine::LogFilter { author, since, until },
-                oneline,
-                refs,
-                paths,
+                log::LogRequest {
+                    limit,
+                    cursor,
+                    graph,
+                    filter: git_engine::LogFilter { author, since, until },
+                    oneline,
+                    refs,
+                    paths,
+                },
             )
             .await
         }

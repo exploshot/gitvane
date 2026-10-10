@@ -138,6 +138,54 @@ fn path_log_reports_typed_lookup_failure_when_no_selected_revision_contains_path
     assert_eq!(commits[0]["sha"], fixture.head.to_string());
 }
 
+#[cfg(unix)]
+#[test]
+fn path_log_uses_tree_path_when_checkout_directory_is_symlinked() {
+    const HISTORY_DIRECTORY: &str = "history";
+    const REDIRECT_DIRECTORY: &str = "redirect";
+    const HISTORY_FILE: &str = "history/tracked.txt";
+    const REDIRECT_FILE: &str = "redirect/tracked.txt";
+
+    let fixture = common::repository();
+    std::fs::create_dir(fixture.path.join(HISTORY_DIRECTORY)).unwrap();
+    std::fs::create_dir(fixture.path.join(REDIRECT_DIRECTORY)).unwrap();
+    std::fs::write(fixture.path.join(HISTORY_FILE), "historical\n").unwrap();
+    std::fs::write(fixture.path.join(REDIRECT_FILE), "other\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(HISTORY_FILE)).unwrap();
+    index.add_path(Path::new(REDIRECT_FILE)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let historical = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "historical path", &tree, &[&parent])
+        .unwrap();
+    drop(tree);
+    std::fs::remove_dir_all(fixture.path.join(HISTORY_DIRECTORY)).unwrap();
+    std::os::unix::fs::symlink(REDIRECT_DIRECTORY, fixture.path.join(HISTORY_DIRECTORY)).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["log", "--", HISTORY_FILE]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "log", "log");
+    let commits = reply["result"]["data"]["commits"].as_array().unwrap();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0]["sha"], historical.to_string());
+    assert_eq!(commits[0]["path"], HISTORY_FILE);
+
+    let normalized = format!("{HISTORY_DIRECTORY}/../{HISTORY_FILE}");
+    let (exit, reply) = json_in(&fixture.path, ["log", "--", &normalized]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["result"]["data"]["commits"][0]["path"], HISTORY_FILE);
+
+    for invalid in ["../outside", "/outside"] {
+        let (exit, reply) = json_in(&fixture.path, ["log", "--", invalid]);
+        assert_eq!(exit, 2, "{reply}");
+        assert_failure(&reply, "validation", "invalid_input");
+    }
+}
+
 fn assert_pickaxe_log_matches_git(
     directory: &Path,
     flag: &str,

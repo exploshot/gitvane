@@ -58,6 +58,35 @@ const MALFORMED_CURSOR: &str = "cursor must be formatted as SNAPSHOT:POSITION";
 const EMPTY_HIDDEN_REF: &str = "hidden ref filter must not be empty after '^'";
 const NEXT_PREFIX: &str = "next ";
 const TRUNCATED_PREFIX: &str = "truncated: ";
+const SEARCH_TRUNCATED: &str = "search stopped at its commit or hit bound\n";
+const SEARCH_SHORT_SHA_CHARS: usize = 7;
+
+pub async fn search(
+    target: &Target,
+    request: shared_types::HistorySearchRequest,
+    oneline: bool,
+) -> Result<Output, Failure> {
+    let result = target.read(ReadOperation::HistorySearch { request }).await?;
+    let ReadResult::HistorySearch(outcome) = &result else {
+        return Err(result_mismatch(COMMAND));
+    };
+    let mut text = String::new();
+    for hit in &outcome.hits {
+        let sha = if oneline {
+            hit.sha.chars().take(SEARCH_SHORT_SHA_CHARS).collect::<String>()
+        } else {
+            hit.sha.clone()
+        };
+        text.push_str(&views::sanitize(&sha));
+        text.push(' ');
+        text.push_str(&views::sanitize(&hit.summary));
+        text.push('\n');
+    }
+    if outcome.truncated {
+        text.push_str(SEARCH_TRUNCATED);
+    }
+    Output::new(COMMAND, &result, text)
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

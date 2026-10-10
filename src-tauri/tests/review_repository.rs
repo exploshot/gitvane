@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use syn::{FnArg, Item, Type};
 
-const EXPECTED_COMMAND_COUNT: usize = 338;
+const EXPECTED_COMMAND_COUNT: usize = 339;
 mod ipc_registration {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/ipc_registration.rs"));
 }
@@ -63,6 +63,17 @@ fn ipc_inventory_matches_registered_commands() {
         "get_graph_date_selection",
         "get_graph_heat_range",
         "resolve_preview_identity",
+        "save_preview_proposal",
+        "authorize_preview_configuration",
+        "get_preview_configuration",
+        "start_preview",
+        "get_preview_session",
+        "stop_preview",
+        "open_preview_webview",
+        "set_preview_viewport",
+        "navigate_preview",
+        "close_preview_webview",
+        "search_history",
         "inspect_context_target",
         "get_file_history",
         "get_file_blame",

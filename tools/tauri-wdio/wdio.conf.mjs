@@ -6,6 +6,7 @@ const SINGLE_APP_INSTANCE = 1
 const ELEMENT_WAIT_MS = 15000
 const CONNECTION_WAIT_MS = 90000
 const FLOW_TIMEOUT_MS = 120000
+const PREVIEW_PERMISSION_SPEC = 'tests/preview-permissions.e2e.mjs'
 
 const tauriServiceOptions = {
   appBinaryPath: binary,
@@ -15,7 +16,8 @@ const tauriServiceOptions = {
 
 export const config = {
   runner: 'local',
-  specs: [resolve('tests/repository.e2e.mjs')],
+  specs: [resolve('tests/repository.e2e.mjs'),
+    ...(process.env.GITVANE_E2E_PREVIEW_SESSION_ID ? [resolve(PREVIEW_PERMISSION_SPEC)] : [])],
   maxInstances: SINGLE_APP_INSTANCE,
   capabilities: [{
     browserName: 'tauri',

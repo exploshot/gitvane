@@ -377,6 +377,12 @@ fn worker(directory: &TempDir, clock: &Arc<TestClock>) -> GuiBusStore {
         .expect("GUI bus store")
 }
 
+fn cli_worker(directory: &TempDir, clock: &Arc<TestClock>) -> GuiBusStore {
+    Arc::new(open_cli_bus_sql_store(directory.path()).expect("CLI SQL store"))
+        .bus_with_test_clock(clock.clone())
+        .expect("CLI bus store")
+}
+
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread().build().expect("runtime")
 }
@@ -1650,7 +1656,7 @@ fn clock_regression_fails_closed_for_every_lease_operation_and_after_reopen() {
     let directory = scratch();
     seed(&mut open(&directory));
     let clock = Arc::new(TestClock::new(BASE_TIME));
-    let worker = worker(&directory, &clock);
+    let worker = cli_worker(&directory, &clock);
     let runtime = runtime();
     runtime.block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID))).expect("send");
     let delivery = runtime
@@ -1680,7 +1686,8 @@ fn clock_regression_fails_closed_for_every_lease_operation_and_after_reopen() {
         Err(Error::AgentBus { reason: AgentBusRejection::ClockRegression })
     ));
     runtime.block_on(worker.close()).expect("close SQL worker");
-    let reopened = self::worker(&directory, &clock);
+    drop(worker);
+    let reopened = cli_worker(&directory, &clock);
     let reopened_result = runtime.block_on(reopened.expire_bus_leases(SWEEP_LIMIT));
     assert!(matches!(
         reopened_result,

@@ -19,7 +19,7 @@ fn gv_log_follow_and_path_alias_emit_file_history_json() {
         .unwrap();
     for flag in ["--follow", "--path"] {
         let (code, reply) = json_in(&fixture.path, ["log", flag, TRACKED]);
-        assert_eq!(code, 0);
+        assert_eq!(code, 0, "{flag}: {reply}");
         assert_success(&reply, "log", "fileHistory");
         let entries = reply["result"]["data"].as_array().unwrap();
         assert_eq!(entries.len(), EXPECTED_HISTORY);

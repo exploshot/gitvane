@@ -1,5 +1,6 @@
 import type { IconName } from '@/constants/shell'
 import type {
+  FileHotspot,
   IpcReviewRepositoryRefusal,
   ReviewRepositoryPhase,
   ReviewRepositoryProgress,
@@ -20,6 +21,9 @@ export const REVIEW_FAILURE_TOAST_PREFIX = 'review-analysis:'
 export const REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS = 180_000
 export const REVIEW_FIRST_PAGE_ORDINAL = 0
 export const REVIEW_SECOND_PAGE_ORDINAL = 1
+export const REVIEW_HOTSPOT_WINDOW_SECONDS = 90 * 24 * 60 * 60
+export const REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND = 1000
+export const REVIEW_HOTSPOT_INDEX_POLL_MS = 300
 
 export const REVIEW_ANALYSIS_COPY = {
   title: 'Review plan',
@@ -28,6 +32,11 @@ export const REVIEW_ANALYSIS_COPY = {
   confidence: 'Analysis confidence',
   stacks: 'Review route',
   files: 'Files to inspect',
+  hotspotsRepositoryUnavailable: 'The local repository is unavailable for file hotspots.',
+  hotspotsUnavailable: 'File hotspots are unavailable.',
+  hotspotBadge: (file: FileHotspot) => `Hotspot · ${file.commitCount} commits`,
+  hotspotDetail: (file: FileHotspot) =>
+    `${file.commitCount} commits · +${file.insertions} −${file.deletions} · last touched ${new Date(file.lastTouch * REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND).toLocaleDateString()}`,
   noPlanTitle: 'No review plan yet',
   noPlanBody: 'Run an analysis to arrange this pull request into a focused review route.',
   analyze: 'Analyze pull request',

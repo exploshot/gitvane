@@ -81,6 +81,16 @@ class TauriWdioArtifactTests(unittest.TestCase):
         self.assertIn('node --test tools/tauri-wdio/guest-session.test.mjs', macos)
         self.assertIn('node run.mjs', macos)
 
+    def test_native_permission_acceptance_requires_completed_spec_receipt(self):
+        launcher = (ROOT / 'tools/tauri-wdio/run.mjs').read_text()
+        guest = (ROOT / 'tools/tauri-wdio/guest-session.mjs').read_text()
+        spec = (ROOT / 'tools/tauri-wdio/tests/preview-permissions.e2e.mjs').read_text()
+        self.assertIn('assert.equal(guestSession.permissionAcceptanceCount(), 1', launcher)
+        self.assertIn("request.url === PERMISSION_ACCEPTANCE_PATH && request.method === 'POST'", guest)
+        self.assertIn('assert.equal(reports.notification, \'denied\')', spec)
+        self.assertLess(spec.index("assert.equal(reports.notification, 'denied')"),
+                        spec.index("fetch(new URL(PERMISSION_ACCEPTANCE_PATH, endpoint), { method: 'POST' })"))
+
     def test_macos_preview_bundle_enables_pnpm_for_tauri_build_hook(self):
         workflow = (ROOT / '.github/workflows/verify.yml').read_text()
         macos = workflow.split('  macos-preview-wdio:\n', 1)[1].split('\n  verify:', 1)[0]

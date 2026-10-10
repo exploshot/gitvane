@@ -1,7 +1,7 @@
 use shared_types::PrSizeBand;
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 use store::{CommitOid, PullRequestFacts, PullRequestRecord, PullRequestState, RecordId};
-use workspace_runtime::pr_flow_insights::{compute, load};
+use workspace_runtime::pr_flow_insights::{compute, load_by_repository_identity};
 
 const REPOSITORY_ID: &str = "11111111111111111111111111111111";
 const HEAD_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -148,19 +148,32 @@ async fn locked_merge_requests_count_as_open_for_flow_metrics() {
     assert_eq!(insights.time_open.median_seconds, Some(400));
     assert_eq!(insights.open_large_pull_requests, 1);
     assert!(insights.suggest_split_into_stack);
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn admitted_identity_read_does_not_reopen_a_retargeted_path() {
     let directory = tempfile::tempdir().unwrap();
     let sql = store::open_app_sql_store(&directory.path().join("sql")).unwrap();
     let (cache, _) =
         store::open_cache_store(&directory.path().join("cache"), &store::CacheInstance::gui())
             .unwrap();
-    let invalid = load(std::path::Path::new(""), &sql, &cache).await;
+    let invalid = load_by_repository_identity(std::path::Path::new(""), &sql, &cache).await;
     assert!(matches!(invalid, Err(shared_errors::Error::Validation { .. })));
-    let missing = directory.path().join("missing");
-    let missing = load(&missing, &sql, &cache).await.unwrap();
+    let admitted = directory.path().join("admitted.git");
+    let replaced = directory.path().join("replaced.git");
+    let selected = directory.path().join("selected.git");
+    std::fs::create_dir(&admitted).unwrap();
+    std::fs::create_dir(&replaced).unwrap();
+    std::os::unix::fs::symlink(&admitted, &selected).unwrap();
+    let identity = selected.canonicalize().unwrap();
+    std::fs::remove_file(&selected).unwrap();
+    std::os::unix::fs::symlink(&replaced, &selected).unwrap();
+    let state = load_by_repository_identity(&identity, &sql, &cache).await.unwrap();
     assert!(matches!(
-        missing,
+        state,
         shared_types::RepositoryPrInsightsState::Unavailable {
-            reason: shared_types::PrInsightsUnavailableReason::Repository,
+            reason: shared_types::PrInsightsUnavailableReason::ProviderLink,
         }
     ));
 }

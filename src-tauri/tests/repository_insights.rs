@@ -1,11 +1,11 @@
 use ngg::error::{IpcError, IpcErrorCode};
-use ngg::repository_insights_commands::{unavailable_for_scope_refusal, validate_coupling_read};
+use ngg::repository_insights_commands::{admission_failure, validate_coupling_read};
 use tauri::Manager;
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::ReadResult;
 
 #[tokio::test]
-async fn remote_repository_pr_insights_returns_typed_session_unavailable() {
+async fn remote_repository_pr_insights_refuses_unsupported_endpoint() {
     let directory = tempfile::tempdir().expect("directory");
     let sql = store::open_peer_sql_store(directory.path()).expect("SQL store");
     let instance = store::CacheInstance::cli().expect("cache instance");
@@ -14,20 +14,24 @@ async fn remote_repository_pr_insights_returns_typed_session_unavailable() {
     assert!(app.manage(std::sync::Arc::new(sql)));
     assert!(app.manage(std::sync::Arc::new(cache)));
 
-    let state = ngg::repository_insights_commands::get_repository_pr_insights(
+    let error = ngg::repository_insights_commands::get_repository_pr_insights(
         "remote://review-host/worktree".to_owned(),
         app.state::<std::sync::Arc<store::SqlStore>>(),
         app.state::<std::sync::Arc<store::StoreHandle>>(),
     )
     .await
-    .expect("remote session state");
+    .expect_err("remote endpoint must fail");
 
-    assert!(matches!(
-        state,
-        shared_types::RepositoryPrInsightsState::Unavailable {
-            reason: shared_types::PrInsightsUnavailableReason::RemoteSession
-        }
-    ));
+    assert_eq!(error.code, IpcErrorCode::RepositoryEndpointUnsupported);
+}
+
+#[test]
+fn pr_insights_scope_refusal_is_an_authorization_error() {
+    let refusal = IpcError::from(shared_errors::Error::RepositoryNotInSession { path: None });
+    assert_eq!(
+        admission_failure(refusal).expect_err("scope refusal must fail").code,
+        IpcErrorCode::RepositoryNotInSession
+    );
 }
 
 #[test]
@@ -127,21 +131,15 @@ fn remote_coupling_error_keeps_its_typed_code() {
 }
 
 #[test]
-fn vanished_repository_coupling_read_is_typed_unavailable() {
+fn vanished_path_scope_refusal_remains_an_authorization_error() {
     let selected = vec!["src/a.ts".to_owned()];
     let directory = tempfile::tempdir().expect("directory");
     let missing = directory.path().join("vanished-repository");
     let vanished =
         Err(IpcError::from(shared_errors::Error::RepositoryNotInSession { path: Some(missing) }));
 
-    let report = validate_coupling_read(vanished, &selected).expect("unavailable report");
-
-    assert!(matches!(
-        report,
-        shared_types::repository_insights::CouplingReport::Unavailable {
-            reason: shared_types::repository_insights::CouplingUnavailableReason::Repository
-        }
-    ));
+    let error = validate_coupling_read(vanished, &selected).expect_err("scope refusal must fail");
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
 }
 
 #[test]
@@ -155,32 +153,6 @@ fn admitted_scope_refusal_for_an_existing_path_remains_an_ipc_error() {
     let error = validate_coupling_read(denied, &selected).expect_err("denied read must fail");
 
     assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
-}
-
-#[test]
-fn denied_metadata_error_does_not_mark_repository_unavailable() {
-    let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-    let refusal = IpcError::from(shared_errors::Error::RepositoryNotInSession { path: None });
-
-    let error = unavailable_for_scope_refusal(refusal, Err(denied))
-        .expect_err("permission errors must preserve the scope refusal");
-
-    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
-}
-
-#[test]
-fn replaced_worktree_parent_reports_coupling_unavailable() {
-    let refusal = IpcError::from(shared_errors::Error::RepositoryNotInSession { path: None });
-    let missing = std::io::Error::from(std::io::ErrorKind::NotADirectory);
-
-    let report = unavailable_for_scope_refusal(refusal, Err(missing)).expect("unavailable report");
-
-    assert!(matches!(
-        report,
-        shared_types::repository_insights::CouplingReport::Unavailable {
-            reason: shared_types::repository_insights::CouplingUnavailableReason::Repository
-        }
-    ));
 }
 
 #[test]

@@ -6,11 +6,9 @@ const mockCommands = vi.hoisted(() => ({ getRepositoryPrInsights: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: mockCommands }))
 
 describe('repository PR insights IPC', () => {
-  it('returns typed unavailable state when the IPC session is gone', async () => {
+  it('preserves a failed IPC session', async () => {
     mockCommands.getRepositoryPrInsights.mockRejectedValueOnce(new Error('session closed'))
-    await expect(getRepositoryPrInsights('/missing')).resolves.toEqual({
-      kind: 'unavailable', reason: 'remoteSession',
-    })
+    await expect(getRepositoryPrInsights('/missing')).rejects.toThrow('session closed')
   })
 
   it('passes through repository scoped insights', async () => {

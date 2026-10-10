@@ -73,15 +73,15 @@ fn insights_on_a_non_repository_return_typed_unavailable() {
 }
 
 #[test]
-fn hotspots_json_reports_unavailable_when_history_status_fails() {
+fn hotspots_json_preserves_history_status_failure() {
     let fixture = common::repository();
     let reference = fixture.path.join(".git/refs/heads/broken");
     std::fs::write(reference, format!("{BROKEN_REF_OID}\n")).expect("broken history ref");
     assert!(git_engine::get_commit_graph(fixture.path.to_str().expect("repository path")).is_err());
     let (exit, reply) = common::json_in(&fixture.path, ["insights", "hotspots", "--since", "0"]);
-    assert_eq!(exit, 0);
-    assert_eq!(reply["result"]["state"], "unavailable");
-    assert!(!reply["result"]["reason"].as_str().expect("reason").is_empty());
+    assert_ne!(exit, 0);
+    assert_eq!(reply["status"], "failure");
+    assert!(reply.get("result").is_none());
 }
 
 #[test]
@@ -102,7 +102,7 @@ fn hotspots_cli_preserves_transient_read_states() {
 }
 
 #[test]
-fn hotspots_remote_loss_during_shutdown_stays_unavailable() {
+fn hotspots_remote_loss_during_shutdown_returns_failure() {
     let initial = insights::unavailable("remote session lost during read".to_owned())
         .expect("typed unavailable output");
     let shutdown = shared_errors::Error::Repo {
@@ -111,12 +111,8 @@ fn hotspots_remote_loss_during_shutdown_stays_unavailable() {
         detail: "connection reset".to_owned(),
     };
 
-    let output = insights::settle(Ok(initial), Err(shutdown)).expect("typed unavailable output");
-
-    assert_eq!(output.command, "insights.hotspots");
-    assert_eq!(output.result["state"], "unavailable");
-    assert!(output.result["reason"].as_str().expect("reason").contains("connection reset"));
-    assert_eq!(output.exit_code(), 0);
+    let failure = insights::settle(Ok(initial), Err(shutdown)).expect_err("shutdown must fail");
+    assert!(failure.message().contains("connection reset"));
 }
 
 #[test]
@@ -133,10 +129,8 @@ fn hotspots_shutdown_failure_does_not_report_available_files() {
         detail: "connection reset".to_owned(),
     };
 
-    let output = insights::settle(Ok(available), Err(shutdown)).expect("typed unavailable output");
-
-    assert_eq!(output.result["state"], "unavailable");
-    assert!(!output.text.contains("src/request.ts"));
+    let failure = insights::settle(Ok(available), Err(shutdown)).expect_err("shutdown must fail");
+    assert!(failure.message().contains("connection reset"));
 }
 
 #[test]
@@ -153,12 +147,8 @@ fn coupling_shutdown_failure_does_not_report_ready_relations() {
         detail: "connection reset".to_owned(),
     };
 
-    let output = insights::settle(Ok(ready), Err(shutdown)).expect("typed unavailable output");
-
-    assert_eq!(output.result["status"], "unavailable");
-    assert_eq!(output.result["reason"], "repository");
-    assert!(!output.text.contains("Coupling based on recent commits"));
-    assert_eq!(output.exit_code(), 0);
+    let failure = insights::settle(Ok(ready), Err(shutdown)).expect_err("shutdown must fail");
+    assert!(failure.message().contains("connection reset"));
 }
 
 #[test]
@@ -192,15 +182,12 @@ fn coupling_remote_repository_loss_is_typed_unavailable() {
 }
 
 #[tokio::test]
-async fn coupling_remote_session_loss_is_typed_unavailable() {
+async fn coupling_remote_session_loss_is_a_transport_failure() {
     let lost = shared_errors::Error::RemoteTransport { reason: "remote connection closed" };
 
-    let output = insights::present_coupling(Err(lost.into()), "src/a.ts")
-        .expect("typed session loss must be unavailable");
-
-    assert_eq!(output.result["status"], "unavailable");
-    assert_eq!(output.result["reason"], "repository");
-    assert_eq!(output.exit_code(), 0);
+    let failure = insights::present_coupling(Err(lost.into()), "src/a.ts")
+        .expect_err("session loss must fail");
+    assert_eq!(failure.code(), "remote_transport");
 
     let directory = tempfile::tempdir().expect("directory");
     let runtime = directory.path().join("missing-runtime");
@@ -216,24 +203,40 @@ async fn coupling_remote_session_loss_is_typed_unavailable() {
         &global,
     )
     .await
-    .expect("typed unavailable output when opening a remote session");
+    .expect_err("opening a missing remote session must fail");
 
-    assert_eq!(opened.command, "insights.coupling");
-    assert_eq!(opened.result["status"], "unavailable");
-    assert_eq!(opened.result["reason"], "repository");
-    assert_eq!(opened.exit_code(), 0);
+    assert_eq!(opened.class(), shared_errors::ErrorClass::Transport);
 }
 
 #[test]
-fn coupling_remote_connection_loss_is_typed_unavailable() {
+fn coupling_remote_connection_loss_is_a_transport_failure() {
     let lost =
         shared_errors::Error::RemoteConnection { message: "remote session unavailable".to_owned() };
 
-    let output = insights::present_coupling(Err(lost.into()), "src/a.ts")
-        .expect("typed session loss must be unavailable");
+    let failure = insights::present_coupling(Err(lost.into()), "src/a.ts")
+        .expect_err("session loss must fail");
+    assert_eq!(failure.code(), "remote_connect");
+}
 
-    assert_eq!(output.result["status"], "unavailable");
-    assert_eq!(output.result["reason"], "repository");
+#[test]
+fn insights_history_open_refusals_remain_typed_failures() {
+    fn assert_refusal(command: InsightsCommand) {
+        let denied = gitvane_cli::Failure::Local(shared_errors::Error::RepositoryNotInSession {
+            path: None,
+        });
+        let failure =
+            insights::unavailable_for(&command, denied).expect_err("scope refusal must fail");
+        assert_eq!(failure.code(), "repository_not_in_session");
+        let denied =
+            gitvane_cli::Failure::Local(shared_errors::Error::ProviderRepositoryNotAdmitted {
+                repository: "repository".to_owned(),
+            });
+        let failure =
+            insights::unavailable_for(&command, denied).expect_err("invalid grant must fail");
+        assert_eq!(failure.code(), "provider_repository_not_admitted");
+    }
+    assert_refusal(InsightsCommand::Hotspots { since: Some(0) });
+    assert_refusal(InsightsCommand::Coupling { path: common::TRACKED.to_owned() });
 }
 
 #[test]
@@ -249,7 +252,7 @@ fn coupling_malformed_read_fails() {
 }
 
 #[tokio::test]
-async fn hotspots_dispatch_keeps_shutdown_failure_typed_unavailable() {
+async fn hotspots_dispatch_keeps_shutdown_failure_typed() {
     let fixture = common::repository();
     let global = GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() };
     let shutdown = shared_errors::Error::Repo {
@@ -258,7 +261,7 @@ async fn hotspots_dispatch_keeps_shutdown_failure_typed_unavailable() {
         detail: "connection reset".to_owned(),
     };
 
-    let output = commands::run_with_close(
+    let failure = commands::run_with_close(
         Command::Insights { command: InsightsCommand::Hotspots { since: Some(0) } },
         &global,
         |target| async move {
@@ -267,13 +270,9 @@ async fn hotspots_dispatch_keeps_shutdown_failure_typed_unavailable() {
         },
     )
     .await
-    .expect("typed unavailable output");
+    .expect_err("shutdown failure must remain typed");
 
-    assert_eq!(output.command, "insights.hotspots");
-    assert_eq!(output.result["state"], "unavailable");
-    assert!(output.result["reason"].as_str().expect("reason").contains("connection reset"));
-    assert!(!output.text.contains(common::TRACKED));
-    assert_eq!(output.exit_code(), 0);
+    assert!(failure.message().contains("connection reset"));
 }
 
 #[test]

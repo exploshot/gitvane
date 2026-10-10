@@ -70,9 +70,13 @@ async fn insights_activity_json_matches_the_indexed_repository_projection() {
         .output()
         .unwrap();
     let remote_reply: serde_json::Value = serde_json::from_slice(&remote.stdout).unwrap();
-    assert_eq!(remote.status.code(), Some(0), "{remote_reply}");
-    assert_eq!(remote_reply["result"]["state"], "unavailable");
-    assert_eq!(remote_reply["result"]["reason"], "repository");
+    assert_eq!(
+        remote.status.code(),
+        Some(i32::from(gitvane_cli::reply::EXIT_TRANSPORT)),
+        "{remote_reply}"
+    );
+    assert_eq!(remote_reply["status"], "failure");
+    assert_eq!(remote_reply["class"], "transport");
 
     let missing_repository =
         std::env::temp_dir().join(format!("gitvane-missing-activity-{}", std::process::id()));
@@ -125,9 +129,8 @@ async fn insights_activity_json_matches_the_indexed_repository_projection() {
     let transport_failure = gitvane_cli::Failure::Local(shared_errors::Error::RemoteTransport {
         reason: "session interrupted",
     });
-    let result = activity_read_failure(transport_failure).expect("unavailable activity");
-    assert_eq!(result.result["state"], "unavailable");
-    assert_eq!(result.result["reason"], "repository");
+    let result = activity_read_failure(transport_failure).expect_err("transport failure");
+    assert_eq!(result.code(), "remote_transport");
 
     let fixture = common::repository();
     let global = GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() };
@@ -160,12 +163,11 @@ fn insights_activity_preserves_invalid_remote_token_and_grant_failures() {
     assert_eq!(response.status.code(), Some(2), "{reply}");
     assert_failure(&reply, "validation", "invalid_input");
 
-    let grant_error = gitvane_cli::Failure::Local(shared_errors::Error::Validation {
-        reason: "the daemon grants no repository with this label".to_owned(),
-    });
+    let grant_error =
+        gitvane_cli::Failure::Local(shared_errors::Error::RepositoryNotInSession { path: None });
     let failure =
         activity_read_failure(grant_error).expect_err("invalid grant must remain a failure");
-    assert_eq!(failure.code(), "validation");
+    assert_eq!(failure.code(), "repository_not_in_session");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -176,7 +178,7 @@ async fn insights_activity_preserves_shutdown_failure_after_read_failure() {
         detail: "read failed".to_owned(),
     });
     let shutdown_error = shared_errors::Error::Ipc { detail: "shutdown failed".to_owned() };
-    let failure = settle_activity(Err(read_error), Err(shutdown_error), false)
+    let failure = settle_activity(Err(read_error), Err(shutdown_error))
         .expect_err("read and shutdown failures must remain visible");
     assert!(matches!(&failure, gitvane_cli::Failure::Settlement { .. }));
     assert!(failure.message().contains("read failed"));
@@ -186,37 +188,34 @@ async fn insights_activity_preserves_shutdown_failure_after_read_failure() {
         crate::ci_insights::InterruptedRead::First,
     )
     .await;
-    assert_eq!(reply["command"], "insights.activity");
-    assert_eq!(reply["result"]["state"], "unavailable");
-    assert_eq!(reply["result"]["reason"], "repository");
+    assert_eq!(reply["status"], "failure");
+    assert_eq!(reply["class"], "transport");
     let progress = crate::ci_insights::interrupted_remote_command(
         &["insights", "activity"],
         crate::ci_insights::InterruptedRead::Progress,
     )
     .await;
-    assert_eq!(progress["result"]["state"], "unavailable");
-    assert_eq!(progress["result"]["reason"], "repository");
+    assert_eq!(progress["status"], "failure");
+    assert_eq!(progress["class"], "transport");
     let activity = crate::ci_insights::interrupted_remote_command(
         &["insights", "activity"],
         crate::ci_insights::InterruptedRead::Activity,
     )
     .await;
-    assert_eq!(activity["result"]["state"], "unavailable");
-    assert_eq!(activity["result"]["reason"], "repository");
+    assert_eq!(activity["status"], "failure");
+    assert_eq!(activity["class"], "transport");
     let activity =
         RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::Repository };
     let output = gitvane_cli::Output::new("insights.activity", &activity, String::new())
         .expect("activity output");
-    let result = settle_activity(Ok(output), Err(shared_errors::Error::RemotePeerClosed), true)
-        .expect("recovered activity");
-    assert_eq!(result.result["state"], "unavailable");
-    assert_eq!(result.result["reason"], "repository");
+    let failure = settle_activity(Ok(output), Err(shared_errors::Error::RemotePeerClosed))
+        .expect_err("remote session loss must fail");
+    assert_eq!(failure.code(), "remote_peer_closed");
     let output = gitvane_cli::Output::new("insights.activity", &activity, String::new())
         .expect("activity output");
     let failure = settle_activity(
         Ok(output),
         Err(shared_errors::Error::Ipc { detail: "shutdown failed".to_owned() }),
-        true,
     )
     .expect_err("unrelated shutdown failure");
     assert_eq!(failure.code(), "ipc");

@@ -29,6 +29,9 @@ const PRS_COMMAND: &str = "insights.prs";
 const PRS_ABOUT: &str = "Summarize synced pull request flow for this repository";
 const AVAILABLE_TEXT: &str = "Repository pull request insights are available.\n";
 const UNAVAILABLE_TEXT: &str = "Repository pull request insights are unavailable.\n";
+const INVALID_PR_INSIGHTS_REPOSITORY_PATH: &str =
+    "pull request insights repository path is not UTF-8";
+const PR_INSIGHTS_CURRENT_DIRECTORY: &str = "pr_insights_current_directory";
 const ACTIVITY_ABOUT: &str =
     "Show the contribution calendar, punch card, volume and largest commits";
 const SECONDS_PER_DAY: u64 = 86400;
@@ -105,13 +108,10 @@ pub async fn activity(
     target: &Target,
 ) -> Result<Output, Failure> {
     let query = activity_query(from_day, through_day, group_by)?;
-    activity_for_query(query, target).await.map(|(output, _)| output)
+    activity_for_query(query, target).await
 }
 
-async fn activity_for_query(
-    query: ActivityQuery,
-    target: &Target,
-) -> Result<(Output, bool), Failure> {
+async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Output, Failure> {
     let indexed = match target
         .indexed_read(
             ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
@@ -120,7 +120,7 @@ async fn activity_for_query(
         .await
     {
         Ok(indexed) => indexed,
-        Err(error) => return recovered_activity(error),
+        Err(error) => return activity_read_failure(error),
     };
     let ReadResult::CommitIndexStatus(mut status) = indexed else {
         return Err(result_mismatch(COMMAND));
@@ -132,7 +132,7 @@ async fn activity_for_query(
         {
             Ok(progress) => progress,
             Err(error) => {
-                return recovered_activity(error);
+                return activity_read_failure(error);
             }
         };
         let ReadResult::CommitIndexProgress(next) = progress else {
@@ -157,7 +157,7 @@ async fn activity_for_query(
     .await
     {
         Ok(activity) => activity,
-        Err(error) => return recovered_activity(error),
+        Err(error) => return activity_read_failure(error),
     };
     let text = match &activity {
         RepositoryActivity::Ready { calendar, indexed_count, .. } => {
@@ -166,31 +166,7 @@ async fn activity_for_query(
         RepositoryActivity::Building => return Err(result_mismatch(COMMAND)),
         RepositoryActivity::Unavailable { .. } => UNAVAILABLE.to_owned(),
     };
-    Ok((Output::new(COMMAND, &activity, text)?, false))
-}
-
-fn recovered_activity(error: Failure) -> Result<(Output, bool), Failure> {
-    let lost_session = is_lost_session(error.code());
-    activity_read_failure(error).map(|output| (output, lost_session))
-}
-
-fn is_lost_session(code: &str) -> bool {
-    matches!(code, "remote_peer_closed" | "remote_transport")
-}
-
-fn settle_insight(
-    output: Result<Output, Failure>,
-    closed: Result<(), Error>,
-    recovered_session: bool,
-) -> Result<Output, Failure> {
-    match (output, closed) {
-        (Ok(output), Err(Error::RemotePeerClosed | Error::RemoteTransport { .. }))
-            if recovered_session =>
-        {
-            Ok(output)
-        }
-        (output, closed) => Failure::settle(output, closed),
-    }
+    Output::new(COMMAND, &activity, text)
 }
 
 fn activity_query(
@@ -229,43 +205,28 @@ pub async fn activity_global(
     let query = activity_query(from_day, through_day, group_by)?;
     let target = match Target::open(global).await {
         Ok(target) => target,
-        Err(error) => {
-            return activity_open_failure(error);
-        }
+        Err(error) => return activity_read_failure(error),
     };
     let output = activity_for_query(query, &target).await;
     let closed = target.close().await;
-    match output {
-        Ok((output, recovered_session)) => settle_activity(Ok(output), closed, recovered_session),
-        Err(error) => settle_activity(Err(error), closed, false),
-    }
+    settle_activity(output, closed)
 }
 
 pub fn settle_activity(
     output: Result<Output, Failure>,
     closed: Result<(), Error>,
-    recovered_session: bool,
 ) -> Result<Output, Failure> {
-    settle_insight(output, closed, recovered_session)
+    Failure::settle(output, closed)
 }
 
 pub fn activity_read_failure(failure: Failure) -> Result<Output, Failure> {
     match failure.code() {
         "repository_not_found"
         | "repository_path_unavailable"
-        | "transport_repository_not_found"
-        | "remote_peer_closed"
-        | "remote_transport" => unavailable_activity(ActivityUnavailableReason::Repository),
-        _ => Err(failure),
-    }
-}
-
-fn activity_open_failure(failure: Failure) -> Result<Output, Failure> {
-    match failure.code() {
-        "remote_transport" | "remote_connect" => {
+        | "transport_repository_not_found" => {
             unavailable_activity(ActivityUnavailableReason::Repository)
         }
-        _ => activity_read_failure(failure),
+        _ => Err(failure),
     }
 }
 
@@ -278,40 +239,58 @@ async fn local_prs(global: &GlobalArgs) -> Result<RepositoryPrInsightsState, Fai
         Some(path) => path.clone(),
         None => match std::env::current_dir() {
             Ok(path) => path,
-            Err(_) => {
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
                 return Ok(RepositoryPrInsightsState::Unavailable {
                     reason: PrInsightsUnavailableReason::Repository,
                 });
             }
+            Err(error) => {
+                return Err(Error::Repo {
+                    operation: PR_INSIGHTS_CURRENT_DIRECTORY,
+                    path: None,
+                    detail: error.to_string(),
+                }
+                .into());
+            }
         },
     };
     let Some(raw) = path.to_str() else {
-        return Ok(RepositoryPrInsightsState::Unavailable {
-            reason: PrInsightsUnavailableReason::Repository,
-        });
+        return Err(
+            Error::Validation { reason: INVALID_PR_INSIGHTS_REPOSITORY_PATH.to_owned() }.into()
+        );
     };
-    if let Err(error) = git_engine::repository_identity(raw) {
-        return match error.code() {
-            "repository_not_found" | "repository_path_unavailable" => {
-                Ok(RepositoryPrInsightsState::Unavailable {
-                    reason: PrInsightsUnavailableReason::Repository,
-                })
-            }
-            _ => Err(error.into()),
-        };
-    }
+    let canonical = match git_engine::repository_identity(raw) {
+        Ok(canonical) => canonical,
+        Err(error) => {
+            return match error.code() {
+                "repository_not_found" | "repository_path_unavailable" => {
+                    Ok(RepositoryPrInsightsState::Unavailable {
+                        reason: PrInsightsUnavailableReason::Repository,
+                    })
+                }
+                _ => Err(error.into()),
+            };
+        }
+    };
     let directory = data_dir::app_data_dir()?;
     let sql = store::open_peer_sql_store(&directory)?;
     let instance = store::CacheInstance::cli()?;
     let (cache, _) = store::open_cache_store(&directory, &instance)?;
-    Ok(workspace_runtime::pr_flow_insights::load(&path, &sql, &cache).await?)
+    Ok(workspace_runtime::pr_flow_insights::load_by_repository_identity(&canonical, &sql, &cache)
+        .await?)
 }
 
 pub async fn prs(global: &GlobalArgs) -> Result<Output, Failure> {
     let state = if global.remote.is_some() {
-        RepositoryPrInsightsState::Unavailable {
-            reason: PrInsightsUnavailableReason::RemoteSession,
+        return Err(Error::RepositoryEndpointUnsupported {
+            scheme: shared_types::endpoint::REMOTE_SCHEME,
         }
+        .into());
     } else {
         local_prs(global).await?
     };
@@ -335,39 +314,21 @@ fn output(report: &CiInsights) -> Result<Output, Failure> {
 pub async fn run(number: Option<u64>, global: &GlobalArgs) -> Result<Output, Failure> {
     let target = match Target::open(global).await {
         Ok(target) => target,
-        Err(error) => return ci_open_failure(error),
+        Err(error) => return ci_collect_failure(error),
     };
     let report = collect(number, &target).await;
-    let recovered_session =
-        report.as_ref().err().is_some_and(|error| is_lost_session(error.code()));
     let output = match report {
         Ok(report) => output(&report),
         Err(error) => ci_collect_failure(error),
     };
-    settle_insight(output, target.close().await, recovered_session)
+    Failure::settle(output, target.close().await)
 }
 
 fn ci_collect_failure(error: Failure) -> Result<Output, Failure> {
     match error.code() {
         "repository_not_found"
         | "repository_path_unavailable"
-        | "transport_repository_not_found"
-        | "remote_peer_closed"
-        | "remote_transport" => {
-            output(&unavailable_ci(CiInsightsUnavailableReason::RepositoryUnavailable))
-        }
-        _ => Err(error),
-    }
-}
-
-fn ci_open_failure(error: Failure) -> Result<Output, Failure> {
-    match error.code() {
-        "repository_not_found"
-        | "repository_path_unavailable"
-        | "transport_repository_not_found"
-        | "remote_peer_closed"
-        | "remote_transport"
-        | "remote_connect" => {
+        | "transport_repository_not_found" => {
             output(&unavailable_ci(CiInsightsUnavailableReason::RepositoryUnavailable))
         }
         _ => Err(error),
@@ -502,10 +463,21 @@ pub fn unavailable(reason: String) -> Result<Output, Failure> {
 
 pub fn unavailable_for(command: &InsightsCommand, error: Failure) -> Result<Output, Failure> {
     match command {
-        InsightsCommand::Hotspots { .. } => unavailable(error.message()),
+        InsightsCommand::Hotspots { .. } => unavailable_for_hotspots(error),
         InsightsCommand::Coupling { .. } => unavailable_for_coupling(error),
         _ => Err(error),
     }
+}
+
+fn unavailable_for_hotspots(error: Failure) -> Result<Output, Failure> {
+    if repository_gone(&error) { unavailable(error.message()) } else { Err(error) }
+}
+
+fn repository_gone(error: &Failure) -> bool {
+    matches!(
+        error.code(),
+        "repository_not_found" | "repository_path_unavailable" | "transport_repository_not_found"
+    )
 }
 
 pub fn present(hotspots: FileHotspots) -> Result<Output, Failure> {
@@ -530,12 +502,7 @@ pub fn settle(
     outcome: Result<Output, Failure>,
     released: Result<(), Error>,
 ) -> Result<Output, Failure> {
-    match (outcome, released) {
-        (Ok(output), Ok(())) => Ok(output),
-        (Ok(output), Err(_)) if output.command == COUPLING_COMMAND => coupling_unavailable(),
-        (Ok(_), Err(error)) => unavailable(error.to_string()),
-        (Err(error), released) => Failure::settle(Err(error), released),
-    }
+    Failure::settle(outcome, released)
 }
 
 pub async fn run_history(command: InsightsCommand, target: &Target) -> Result<Output, Failure> {
@@ -559,7 +526,7 @@ pub async fn run_history(command: InsightsCommand, target: &Target) -> Result<Ou
                 match target.indexed_read(ReadOperation::CurrentFileHotspots { since }, None).await
                 {
                     Ok(result) => result,
-                    Err(error) => return unavailable(error.message()),
+                    Err(error) => return unavailable_for_hotspots(error),
                 };
             let ReadResult::FileHotspots(hotspots) = result else {
                 return Err(result_mismatch(HOTSPOTS_COMMAND));
@@ -619,26 +586,7 @@ pub fn present_coupling(
 }
 
 fn unavailable_for_coupling(error: Failure) -> Result<Output, Failure> {
-    match error {
-        Failure::Local(
-            Error::RepositoryNotFound { .. }
-            | Error::RepositoryPathUnavailable { .. }
-            | Error::RemoteConnection { .. }
-            | Error::RemotePeerClosed
-            | Error::RemoteTransport { .. },
-        )
-        | Failure::Remote {
-            code:
-                "repository_not_found"
-                | "repository_path_unavailable"
-                | "transport_repository_not_found"
-                | "remote_connect"
-                | "remote_peer_closed"
-                | "remote_transport",
-            ..
-        } => coupling_unavailable(),
-        error => Err(error),
-    }
+    if repository_gone(&error) { coupling_unavailable() } else { Err(error) }
 }
 
 fn coupling_unavailable() -> Result<Output, Failure> {

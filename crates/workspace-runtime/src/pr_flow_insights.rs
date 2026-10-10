@@ -162,21 +162,11 @@ pub fn compute(
     })
 }
 
-pub async fn load(
-    path: &Path,
+pub async fn load_by_repository_identity(
+    canonical: &Path,
     sql: &SqlStore,
     cache: &StoreHandle,
 ) -> Result<RepositoryPrInsightsState> {
-    let raw_path = path
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: INVALID_REPOSITORY_PATH.to_owned() })?;
-    let canonical = match git_engine::repository_identity(raw_path) {
-        Ok(canonical) => canonical,
-        Err(Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. }) => {
-            return Ok(unavailable(PrInsightsUnavailableReason::Repository));
-        }
-        Err(error) => return Err(error),
-    };
     let raw_canonical = canonical
         .to_str()
         .ok_or_else(|| Error::Validation { reason: INVALID_REPOSITORY_PATH.to_owned() })?;

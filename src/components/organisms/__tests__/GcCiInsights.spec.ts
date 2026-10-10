@@ -71,14 +71,24 @@ describe('GcCiInsights', () => {
     expect(wrapper.find('[data-ui="ci-insights.failure"]').exists()).toBe(false)
   })
 
-  it('renders unavailable when the remote session closes during a CI read', async () => {
+  it('preserves a transport failure when the remote session closes during a CI read', async () => {
     commands.getCiInsights.mockResolvedValueOnce({ status: 'error', error: {
       code: 'transport', message: 'Remote session closed',
     } })
     const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
     await flushPromises()
-    expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(true)
-    expect(wrapper.find('[data-ui="ci-insights.failure"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="ci-insights.failure"]').text()).toContain('transport: Remote session closed')
+  })
+
+  it('preserves a session scope refusal on a CI read', async () => {
+    commands.getCiInsights.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'repository_not_in_session', message: 'Repository access denied',
+    } })
+    const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
+    await flushPromises()
+    expect(wrapper.find('[data-ui="ci-insights.failure"]').text()).toContain('repository_not_in_session: Repository access denied')
+    expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
   })
 
   it('keeps a newer CI result after an older request rejects', async () => {

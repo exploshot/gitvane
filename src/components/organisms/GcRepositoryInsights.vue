@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REPOSITORY_GONE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import {
   INSIGHTS_COPY as copy, INSIGHTS_DAY_MS, INSIGHTS_DEFAULT_DAYS, INSIGHTS_HEAT_CLASSES,
   INSIGHTS_HISTORY_DAYS, INSIGHTS_HOURS, INSIGHTS_POLL_MS, INSIGHTS_SELECTION_LIMIT,
@@ -83,7 +83,7 @@ function failed(error: InsightFailure): void {
   hasMore.value = false
 }
 function handleError(error: IpcError): void {
-  if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) unavailable()
+  if (REPOSITORY_GONE_ERROR_CODES.has(error.code)) unavailable()
   else failed(error)
 }
 function clearTimer(): void {
@@ -206,6 +206,8 @@ function more(): void {
 
 watch(() => props.repoPath, repo => { void start(repo) }, { immediate: true })
 watch([fromDay, throughDay, grouping], () => {
+  if (snapshot.value === null) return
+  if (activity.value?.state === 'unavailable') { void load(generation); return }
   activity.value = null
   selected.value = null
   matching.value = []

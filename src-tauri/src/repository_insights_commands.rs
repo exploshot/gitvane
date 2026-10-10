@@ -9,7 +9,6 @@ use crate::error::{IpcError, IpcErrorCode};
 use crate::ipc::route;
 use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::service::RemoteConnectionService;
-use shared_errors::Error;
 use shared_types::repository_insights::CouplingReport;
 use shared_types::repository_insights::{ActivityUnavailableReason, RepositoryActivity};
 use workspace_runtime::file_hotspots::FileHotspots;
@@ -28,23 +27,35 @@ pub async fn get_repository_pr_insights(
 
 pub async fn repository_pr_insights_state(
     repo_path: &str,
-    sql: &store::SqlStore,
-    cache: &store::StoreHandle,
+    sql: &Arc<store::SqlStore>,
+    cache: &Arc<store::StoreHandle>,
 ) -> Result<RepositoryPrInsightsState, IpcError> {
     if crate::remote_routing::is_remote(repo_path)? {
-        return Ok(RepositoryPrInsightsState::Unavailable {
-            reason: PrInsightsUnavailableReason::RemoteSession,
-        });
+        return Err(shared_errors::Error::RepositoryEndpointUnsupported {
+            scheme: shared_types::endpoint::REMOTE_SCHEME,
+        }
+        .into());
     }
-    if let Err(error) =
-        dispatch::run_repository_operation(repo_path.to_owned(), GitOperationKind::Read, || Ok(()))
-            .await
+    let sql = Arc::clone(sql);
+    let cache = Arc::clone(cache);
+    match dispatch::run_repository_identity_operation(
+        repo_path.to_owned(),
+        GitOperationKind::Read,
+        move |canonical| {
+            gitvane_core::stack_journal::block_on(
+                workspace_runtime::pr_flow_insights::load_by_repository_identity(
+                    &canonical,
+                    sql.as_ref(),
+                    cache.as_ref(),
+                ),
+            )
+        },
+    )
+    .await
     {
-        return admission_failure(error);
+        Ok(state) => Ok(state),
+        Err(error) => admission_failure(error),
     }
-    workspace_runtime::pr_flow_insights::load(std::path::Path::new(repo_path), sql, cache)
-        .await
-        .map_err(IpcError::from)
 }
 
 pub fn admission_failure(error: IpcError) -> Result<RepositoryPrInsightsState, IpcError> {
@@ -54,9 +65,6 @@ pub fn admission_failure(error: IpcError) -> Result<RepositoryPrInsightsState, I
                 reason: PrInsightsUnavailableReason::Repository,
             })
         }
-        IpcErrorCode::RepositoryNotInSession => Ok(RepositoryPrInsightsState::Unavailable {
-            reason: PrInsightsUnavailableReason::RemoteSession,
-        }),
         _ => Err(error),
     }
 }
@@ -89,21 +97,6 @@ fn repository_is_unavailable(error: &IpcError) -> bool {
     matches!(error.code, IpcErrorCode::RepositoryNotFound | IpcErrorCode::RepositoryPathUnavailable)
 }
 
-pub fn repository_metadata_is_not_found(error: &std::io::Error) -> bool {
-    matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
-}
-
-pub fn unavailable_for_scope_refusal(
-    refusal: IpcError,
-    metadata: std::io::Result<()>,
-) -> Result<CouplingReport, IpcError> {
-    if metadata.is_err_and(|error| repository_metadata_is_not_found(&error)) {
-        Ok(coupling_unavailable())
-    } else {
-        Err(refusal)
-    }
-}
-
 pub fn validate_coupling_read(
     result: Result<workspace_runtime::reads::ReadResult, IpcError>,
     selected: &[String],
@@ -113,12 +106,6 @@ pub fn validate_coupling_read(
         Err(error) => {
             if repository_is_unavailable(&error) {
                 return Ok(coupling_unavailable());
-            }
-            if let Some(source) = error.source.as_deref()
-                && let Error::RepositoryNotInSession { path: Some(path) } = source
-            {
-                let metadata = path.metadata().map(|_| ());
-                return unavailable_for_scope_refusal(error, metadata);
             }
             return Err(error);
         }

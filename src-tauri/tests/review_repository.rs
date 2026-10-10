@@ -28,13 +28,8 @@ fn ipc_inventory_matches_registered_commands() {
     let session = ngg::repository_insights_commands::admission_failure(ngg::error::IpcError::from(
         shared_errors::Error::RepositoryNotInSession { path: None },
     ))
-    .expect("typed missing session");
-    assert!(matches!(
-        session,
-        shared_types::RepositoryPrInsightsState::Unavailable {
-            reason: shared_types::PrInsightsUnavailableReason::RemoteSession,
-        }
-    ));
+    .expect_err("scope refusal must fail");
+    assert_eq!(session.code, ngg::error::IpcErrorCode::RepositoryNotInSession);
     let validation =
         ngg::repository_insights_commands::admission_failure(ngg::error::IpcError::from(
             shared_errors::Error::Validation { reason: "invalid repository selection".to_owned() },

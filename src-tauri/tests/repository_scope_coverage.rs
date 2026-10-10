@@ -4613,6 +4613,29 @@ fn indexed_history_engine_helpers_stay_inside_the_admitted_read_dispatch() {
 }
 
 #[test]
+fn pr_insight_lookup_uses_one_admitted_repository_identity() {
+    let commands = parse("src/repository_insights_commands.rs");
+    let command_functions = free_functions(&commands);
+    let command = command_functions
+        .get("repository_pr_insights_state")
+        .expect("PR insights command must exist");
+    let command_calls = history_call_names(&command.block);
+    assert!(command_calls.len() >= 2);
+    assert!(command_calls.contains("run_repository_identity_operation"));
+    assert!(command_calls.contains("load_by_repository_identity"));
+    assert!(!command_calls.contains("run_repository_operation"));
+
+    let runtime = parse("../crates/workspace-runtime/src/pr_flow_insights.rs");
+    let runtime_functions = free_functions(&runtime);
+    let read = runtime_functions
+        .get("load_by_repository_identity")
+        .expect("PR insight lookup must accept the admitted identity");
+    let read_calls = history_call_names(&read.block);
+    assert!(!read_calls.is_empty());
+    assert!(!read_calls.contains("repository_identity"));
+}
+
+#[test]
 fn overlap_assessment_runs_inside_the_repository_grant() {
     let universe = universe();
     assert!(universe.commands.contains_key("get_worktree_overlaps"));

@@ -5,7 +5,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import { CiInsightsApiError, getCiInsights } from '@/api/ciInsights'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { CI_INSIGHTS_COPY as copy } from '@/constants/ciInsights'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REPOSITORY_GONE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { CiInsights, ProviderRepository } from '@/types/generated/bindings'
 
 const props = defineProps<{ repository: ProviderRepository | null; number: number; repoPath: string | null }>()
@@ -37,7 +37,7 @@ async function refresh(): Promise<void> {
     if (current === generation) result.value = report
   } catch (error) {
     if (current === generation) {
-      if (error instanceof CiInsightsApiError && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.ipcError.code)) {
+      if (error instanceof CiInsightsApiError && REPOSITORY_GONE_ERROR_CODES.has(error.ipcError.code)) {
         result.value = { kind: 'unavailable', data: { reason: 'repositoryUnavailable' } }
       } else if (error instanceof CiInsightsApiError) {
         failure.value = error.ipcError

@@ -201,6 +201,18 @@ async fn absent_repository_returns_typed_unavailable_result() {
     assert_invalid_remote_grant().await;
 }
 
+#[tokio::test]
+async fn pr_insights_remote_session_is_a_typed_unsupported_endpoint() {
+    let global = GlobalArgs {
+        remote: Some(std::path::PathBuf::from("/missing-runtime")),
+        ..GlobalArgs::default()
+    };
+    let failure = gitvane_cli::commands::insights::prs(&global)
+        .await
+        .expect_err("remote PR insights must fail");
+    assert_eq!(failure.code(), "repository_endpoint_unsupported");
+}
+
 async fn assert_invalid_remote_token() {
     let directory = tempfile::tempdir().expect("directory");
     std::fs::write(directory.path().join("token"), INVALID_REMOTE_TOKEN).expect("token");
@@ -250,10 +262,10 @@ async fn assert_invalid_remote_grant() {
     .await
     .expect("gv task");
     serving.abort();
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_REFUSED)));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).expect("gv reply");
-    assert_eq!(reply["code"], "validation");
-    assert_eq!(reply["class"], "invalid_input");
+    assert_eq!(reply["code"], "repository_not_in_session");
+    assert_eq!(reply["class"], "refused");
 }
 
 #[tokio::test]
@@ -375,9 +387,9 @@ async fn remote_ci_command_dispatch_reads_session_before_provider_unavailable() 
     let interrupted =
         interrupted_remote_command(&["insights", "ci", "--number", "17"], InterruptedRead::First)
             .await;
-    assert_eq!(interrupted["command"], "insights.ci");
-    assert_eq!(interrupted["result"]["kind"], "unavailable");
-    assert_eq!(interrupted["result"]["data"]["reason"], "repositoryUnavailable");
+    assert_eq!(interrupted["status"], "failure");
+    assert_eq!(interrupted["class"], "transport");
+    assert!(interrupted.get("result").is_none());
 }
 
 pub(super) async fn interrupted_remote_command(
@@ -427,6 +439,6 @@ pub(super) async fn interrupted_remote_command(
         .await
         .expect("gv must finish")
         .expect("gv task");
-    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_TRANSPORT)));
     serde_json::from_slice(&output.stdout).expect("gv reply")
 }

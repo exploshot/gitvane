@@ -98,17 +98,45 @@ describe('repository insights', () => {
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
     expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
     expect(commands.getRepositoryActivity).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="insights.from"]').setValue(String(today))
+    await wrapper.get('[role="group"] button:not([aria-pressed="true"])').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
+    expect(commands.getRepositoryActivity).not.toHaveBeenCalled()
   })
 
-  it('renders unavailable when the remote session closes during an activity read', async () => {
+  it('keeps a typed unavailable activity visible while a changed filter reloads', async () => {
+    commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'ok', data: {
+      state: 'unavailable', reason: 'repository',
+    } })
+    const wrapper = mountInsights()
+    await flushPromises()
+    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
+    commands.getRepositoryActivity.mockReturnValueOnce(new Promise(() => {}))
+    await wrapper.get('[data-ui="insights.from"]').setValue(String(today))
+    expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
+  })
+
+  it('renders a transport failure when the remote session closes during an activity read', async () => {
     commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'error', error: {
       code: 'transport', message: 'Remote session closed',
     } })
     const wrapper = mountInsights()
     await flushPromises()
     expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(1)
-    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
-    expect(wrapper.find('[data-ui="insights.failure"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="insights.failure"]').text()).toContain('transport: Remote session closed')
+  })
+
+  it('preserves a session scope refusal on an activity read', async () => {
+    commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'repository_not_in_session', message: 'Repository access denied',
+    } })
+    const wrapper = mountInsights()
+    await flushPromises()
+    expect(wrapper.find('[data-ui="insights.failure"]').text()).toContain('repository_not_in_session: Repository access denied')
+    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
   })
 
   it('preserves a typed status failure instead of reporting repository loss', async () => {

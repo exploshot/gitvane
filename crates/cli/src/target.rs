@@ -55,8 +55,6 @@ const DAEMON_UNREACHABLE: &str = "gitvane-daemon runtime directory is unreachabl
 const NONCE_OPERATION: &str = "cli_handshake_nonce";
 const REMOTE_REQUEST_EXCEEDS_LIMIT: &str = "remote request exceeds the negotiated transfer limit";
 const TOKEN_INVALID: &str = "daemon token must be exactly 32 bytes";
-const GRANT_MISSING: &str = "the daemon grants no repository with this label";
-const GRANT_AMBIGUOUS: &str = "the daemon grants several repositories with this label";
 const LOCAL_ONLY: &str = "this command runs only against a local repository";
 const MUTATION_COMMAND: &str = "mutation";
 const READ_COMMAND: &str = "read";
@@ -1225,10 +1223,10 @@ impl Remote {
                     selected = Some(Self { client, grant, repository_path });
                 }
                 (Some(_), Some(_)) => {
-                    return Err(Error::Validation { reason: GRANT_AMBIGUOUS.to_owned() }.into());
+                    return Err(Error::RepositoryNotInSession { path: None }.into());
                 }
                 (Some(_), None) => {
-                    return Err(Error::Validation { reason: GRANT_AMBIGUOUS.to_owned() }.into());
+                    return Err(Error::RepositoryNotInSession { path: None }.into());
                 }
                 (None, _) => {}
             }
@@ -1246,9 +1244,9 @@ impl Remote {
             .map(|entry| (entry.grant_id.clone(), entry.repository_path.clone()));
         let (grant, repository_path) = match (matches.next(), matches.next()) {
             (Some(grant), None) => grant,
-            (None, _) => return Err(Error::Validation { reason: GRANT_MISSING.to_owned() }.into()),
+            (None, _) => return Err(Error::RepositoryNotInSession { path: None }.into()),
             (Some(_), Some(_)) => {
-                return Err(Error::Validation { reason: GRANT_AMBIGUOUS.to_owned() }.into());
+                return Err(Error::RepositoryNotInSession { path: None }.into());
             }
         };
         Ok(Self { client, grant, repository_path })

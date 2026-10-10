@@ -577,8 +577,9 @@ describe('GcRepositoryPullRequestsPanel', () => {
       code: 'repository_not_found', message: 'Checkout no longer exists',
     } })
     const { wrapper, pinia } = mountPanel('/repos/missing')
-    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('notLinked'))
-    expect(wrapper.text()).toContain(COPY.notLinkedReason.unavailable)
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('unavailable'))
+    expect(wrapper.text()).toContain(COPY.repositoryUnavailableHeading)
+    expect(wrapper.text()).toContain(COPY.repositoryUnavailable)
     expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
     expect(useToastStore(pinia).items).toHaveLength(0)
   })

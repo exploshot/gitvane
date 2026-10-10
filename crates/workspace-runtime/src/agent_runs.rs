@@ -675,6 +675,12 @@ impl RunServices {
                     eprintln!("agent run terminal recovery cleanup failed: {error}");
                     continue;
                 }
+                if current.run.kind == RunKind::Author
+                    && let Err(error) = self.cleanup_abandoned_author(run_id).await
+                {
+                    eprintln!("abandoned author cleanup failed: {error}");
+                    continue;
+                }
                 entries.remove(&run_id);
                 self.outputs.lock().await.remove(&run_id);
                 self.terminal_recovery.lock().await.remove(&run_id);
@@ -2831,17 +2837,31 @@ impl RunServices {
     pub async fn abandon_author_worktrees(&self, run_ids: &[AgentRunId]) -> Result<()> {
         let mut abandoned = self.abandoned_authors.lock().await;
         abandoned.extend(run_ids.iter().copied());
+        let mut first_error = None;
         for run_id in run_ids {
             let run = match self.get(*run_id).await {
                 Ok(run) => run,
                 Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => continue,
-                Err(error) => return Err(error),
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                    continue;
+                }
             };
             if run.state == RunState::Completed
                 && run.disposition == WorktreeDisposition::CleanRemovable
             {
-                self.remove_completed_author_worktree(*run_id).await?;
-                abandoned.remove(run_id);
+                match self.remove_completed_author_worktree(*run_id).await {
+                    Ok(_) => {
+                        abandoned.remove(run_id);
+                    }
+                    Err(error) => {
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                        }
+                    }
+                }
             } else if (run.state == RunState::Completed
                 && run.disposition != WorktreeDisposition::Active)
                 || matches!(
@@ -2852,7 +2872,10 @@ impl RunServices {
                 abandoned.remove(run_id);
             }
         }
-        Ok(())
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     async fn cleanup_abandoned_author(&self, run_id: AgentRunId) -> Result<()> {

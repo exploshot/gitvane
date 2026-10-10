@@ -57,6 +57,8 @@ use workspace_runtime::repository_scope::{
 };
 
 const FILE: &str = "fixture.txt";
+const DIRTY_WORKTREE_FILE: &str = "untracked.txt";
+const ROUND_TRIP_AUTHOR_RUN_COUNT: usize = 2;
 const BASE_CONTENT: &str = "keep\nold\nbase-tail\n";
 const AUTHOR_CONTENT: &str = "keep\nnew\nhead-tail\n";
 const REVISION_CONTENT: &str = "keep\nrevised\nhead-tail\n";
@@ -234,6 +236,7 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
 struct CommittingRunner {
     revision_inputs: Arc<Mutex<Vec<String>>>,
     review_inputs: Arc<Mutex<Vec<String>>>,
+    stop_failure_run: Arc<Mutex<Option<AgentRunId>>>,
 }
 
 struct CompletedGuest {
@@ -354,6 +357,17 @@ impl AgentRunner for CommittingRunner {
     }
 
     fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        let fail = {
+            let mut selected = self.stop_failure_run.lock().expect("stop failure run");
+            if selected.as_ref() == Some(&handle.run_id()) {
+                selected.take().is_some()
+            } else {
+                false
+            }
+        };
+        if fail {
+            return Box::pin(async { Err(Error::AgentRun { reason: AgentRunError::Persistence }) });
+        }
         handle.stop_micro_vm()
     }
 
@@ -692,6 +706,7 @@ struct RoundTrip {
     revised: LocalPullRequest,
     report: LocalAgentReviewReport,
     revision_inputs: Arc<Mutex<Vec<String>>>,
+    stop_failure_run: Arc<Mutex<Option<AgentRunId>>>,
     _scratch: tempfile::TempDir,
 }
 
@@ -741,6 +756,7 @@ async fn reviewed_round_trip() -> RoundTrip {
         .expect("guest profile");
     let revision_inputs = Arc::new(Mutex::new(Vec::new()));
     let review_inputs = Arc::new(Mutex::new(Vec::new()));
+    let stop_failure_run = Arc::new(Mutex::new(None));
     let services = RunServices::new(
         scope,
         Arc::clone(&store),
@@ -753,6 +769,7 @@ async fn reviewed_round_trip() -> RoundTrip {
     .with_runner_for_test(Arc::new(CommittingRunner {
         revision_inputs: Arc::clone(&revision_inputs),
         review_inputs: Arc::clone(&review_inputs),
+        stop_failure_run: Arc::clone(&stop_failure_run),
     }));
     services.reconcile().await.expect("startup reconciliation");
 
@@ -909,6 +926,7 @@ async fn reviewed_round_trip() -> RoundTrip {
         revised,
         report,
         revision_inputs,
+        stop_failure_run,
         _scratch: scratch,
     }
 }
@@ -1280,6 +1298,83 @@ fn abandoned_author_completion_removes_its_clean_worktree() {
         })
         .await
         .expect("late author cleanup deadline");
+    });
+}
+
+#[test]
+fn terminal_recovery_removes_abandoned_author_worktree() {
+    run_live_flow_test(|| async {
+        let round_trip = reviewed_round_trip().await;
+        let run_id = AgentRunId::generate().expect("late author ID");
+        *round_trip.stop_failure_run.lock().expect("stop failure run") = Some(run_id);
+        round_trip
+            .services
+            .abandon_author_worktrees(&[run_id])
+            .await
+            .expect("mark abandoned author");
+        let request = AgentRunRequest::new(
+            run_id,
+            round_trip.repository_path.clone(),
+            RunKind::Author,
+            format!("author:{}:{TITLE}", round_trip.staged.base_oid),
+            IsolationClass::MicroVm,
+            AgentRunInput::new(
+                BoundedText::new(INSTRUCTIONS.to_owned()).expect("author instructions"),
+                vec![],
+            )
+            .expect("author input"),
+        )
+        .expect("author request");
+        round_trip.services.submit(request).await.expect("author submission");
+        tokio::time::timeout(STATE_DEADLINE, async {
+            loop {
+                let run = round_trip.services.get(run_id).await.expect("author state");
+                if run.state == RunState::Completed
+                    && run.disposition == WorktreeDisposition::Removed
+                {
+                    assert_eq!(
+                        *round_trip.stop_failure_run.lock().expect("stop failure run"),
+                        None
+                    );
+                    assert!(
+                        !Path::new(run.worktree_path.as_deref().expect("worktree path")).exists()
+                    );
+                    break;
+                }
+                tokio::time::sleep(STATE_POLL).await;
+            }
+        })
+        .await
+        .expect("terminal recovery cleanup deadline");
+    });
+}
+
+#[test]
+fn abandoned_author_cleanup_attempts_later_runs_after_failure() {
+    run_live_flow_test(|| async {
+        let round_trip = reviewed_round_trip().await;
+        assert_eq!(round_trip.author_run_ids.len(), ROUND_TRIP_AUTHOR_RUN_COUNT);
+        let first = round_trip.author_run_ids[0];
+        let second = round_trip.author_run_ids[1];
+        let first_run = round_trip.services.get(first).await.expect("first author");
+        let second_run = round_trip.services.get(second).await.expect("second author");
+        let first_path = first_run.worktree_path.expect("first worktree");
+        let second_path = second_run.worktree_path.expect("second worktree");
+        std::fs::write(Path::new(&first_path).join(DIRTY_WORKTREE_FILE), "dirty")
+            .expect("dirty first worktree");
+
+        let error = round_trip
+            .services
+            .abandon_author_worktrees(&[first, second])
+            .await
+            .expect_err("first worktree removal fails");
+        assert!(matches!(error, Error::WorktreeRemoveDirty { .. }));
+        assert!(Path::new(&first_path).is_dir());
+        assert!(!Path::new(&second_path).exists());
+        assert_eq!(
+            round_trip.services.get(second).await.expect("removed author").disposition,
+            WorktreeDisposition::Removed
+        );
     });
 }
 

@@ -33,6 +33,7 @@ use git_engine::{
 use shared_types::PushWarning;
 
 const REMOTE_URL: &str = "git@example.test:repository.git";
+const MISSING_TRACKING_TARGET: &str = "refs/heads/missing";
 const DENY_DELETE_CURRENT: &str = "receive.denyDeleteCurrent";
 const ALLOW_CURRENT_BRANCH_DELETION: &str = "ignore";
 const ENV_KEYS: [&str; 31] = [
@@ -547,6 +548,44 @@ fn ssh_delete_reports_stale_tracking_ref_after_remote_accepts_deletion() {
     assert!(fixture.remote.find_reference(MAIN_REF).is_err());
     assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), tracking_before);
     assert_eq!(outcome.deleted_remote_oid, remote_oid.to_string());
+    assert!(outcome.warnings.contains(&PushWarning::TrackingRefStale));
+    std::fs::remove_file(lock).unwrap();
+}
+
+#[test]
+fn ssh_delete_reports_symbolic_tracking_ref_without_target() {
+    if isolated_ssh_test("ssh_transport::ssh_delete_reports_symbolic_tracking_ref_without_target") {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-delete-symbolic-tracking-ref");
+    local_transport(&fixture);
+    allow_current_branch_deletion(&fixture);
+    let remote_oid = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    fixture
+        .local
+        .reference_symbolic(TRACKING_REF, MISSING_TRACKING_TARGET, true, "symbolic tracking")
+        .unwrap();
+    assert!(fixture.local.find_reference(TRACKING_REF).unwrap().target().is_none());
+    let lock = fixture.local.path().join("refs/remotes/origin/main.lock");
+    std::fs::write(&lock, "tracking deletion blocked").unwrap();
+
+    let outcome = delete_remote_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &DeleteRemoteBranchRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            expected_remote_oid: Some(remote_oid.to_string()),
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert!(fixture.remote.find_reference(MAIN_REF).is_err());
+    assert!(fixture.local.find_reference(TRACKING_REF).is_ok());
     assert!(outcome.warnings.contains(&PushWarning::TrackingRefStale));
     std::fs::remove_file(lock).unwrap();
 }

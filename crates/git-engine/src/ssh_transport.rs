@@ -1012,11 +1012,18 @@ pub(super) fn delete(
             observed,
         ));
     }
+    let mut warnings: Vec<_> = warning.into_iter().collect();
+    if !matches!(
+        super::tracking_refs_match(repo, remote_name, branch_ref, None, environment),
+        Ok(true)
+    ) {
+        warnings.push(PushWarning::TrackingRefStale);
+    }
     Ok(DeleteRemoteBranchOutcome {
         remote_name: remote_name.to_owned(),
         branch_name: branch_name.to_owned(),
         deleted_remote_oid: deleted_oid.to_string(),
-        warnings: warning.into_iter().collect(),
+        warnings,
     })
 }
 

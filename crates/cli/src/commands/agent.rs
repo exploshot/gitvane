@@ -206,13 +206,13 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
         AgentEnvCommand::Status | AgentEnvCommand::Rebuild => {}
     }
     let repository = local.path();
-    let repository_path = repository.to_str().ok_or_else(|| Error::AgentRun {
-        reason: AgentRunError::EnvironmentRepositoryUnavailable,
-    })?;
+    let repository_path = repository
+        .to_str()
+        .ok_or(Error::AgentRun { reason: AgentRunError::EnvironmentRepositoryUnavailable })?;
     let status = git_engine::get_repository_status(repository_path)?;
-    let revision = status.head_sha.ok_or_else(|| Error::AgentRun {
-        reason: AgentRunError::EnvironmentRepositoryUnavailable,
-    })?;
+    let revision = status
+        .head_sha
+        .ok_or(Error::AgentRun { reason: AgentRunError::EnvironmentRepositoryUnavailable })?;
     let repository_id =
         workspace_runtime::repository_scope::repository_identity_from_directory(repository)?;
     let plan = workspace_runtime::agent_environment::agent_environment_at_revision(

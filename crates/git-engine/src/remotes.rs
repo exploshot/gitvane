@@ -1516,6 +1516,7 @@ fn tracking_refs_match(
             continue;
         };
         match repo.find_reference(&tracking_ref) {
+            Ok(_) if expected.is_none() => return Ok(false),
             Ok(reference) if reference.target() == expected => {}
             Err(error) if error.code() == ErrorCode::NotFound && expected.is_none() => {}
             Ok(_) | Err(_) => return Ok(false),
@@ -1713,7 +1714,7 @@ pub fn delete_remote_branch_with_checkpoint(
         }
     };
     if ssh_transport::is_ssh(&effective_url)? {
-        let mut outcome = ssh_transport::delete(
+        return ssh_transport::delete(
             &repo,
             ssh_transport::TransportTarget { repo_path, url: &effective_url, environment },
             &remote_name,
@@ -1721,14 +1722,7 @@ pub fn delete_remote_branch_with_checkpoint(
             expected_oid,
             checkpoint,
             source,
-        )?;
-        if !matches!(
-            tracking_refs_match(&repo, &remote_name, &branch_ref, None, environment),
-            Ok(true)
-        ) {
-            outcome.warnings.push(shared_types::PushWarning::TrackingRefStale);
-        }
-        return Ok(outcome);
+        );
     }
     let mut remote = repo
         .remote_anonymous(&effective_url)

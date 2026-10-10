@@ -173,7 +173,7 @@ describe('GcPreviewComparisonPanel', () => {
   })
 
   it('keeps both panels mounted while switching sides and shares the selected viewport', async () => {
-    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    const wrapper = mount(GcPreviewComparisonPanel, { props, attachTo: document.body })
     const sides = wrapper.findAllComponents(GcPreviewPanel)
     expect(sides).toHaveLength(2)
     expect(wrapper.get('[data-ui="preview.before"]').isVisible()).toBe(true)
@@ -205,7 +205,7 @@ describe('GcPreviewComparisonPanel', () => {
   it('does not let one side failure or unequal readiness tear down the other', async () => {
     store.records[baseId] = { status: { kind: 'unavailable', reason: 'workspace' }, starting: false }
     store.records[headId] = { status: { kind: 'configured', session: { phase: 'ready' } }, starting: false }
-    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    const wrapper = mount(GcPreviewComparisonPanel, { props, attachTo: document.body })
     const sides = wrapper.findAllComponents(GcPreviewPanel)
     expect(sides).toHaveLength(2)
     expect(store.stop).not.toHaveBeenCalled()

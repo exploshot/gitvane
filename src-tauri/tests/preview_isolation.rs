@@ -453,7 +453,8 @@ fn preview_webview_cannot_inherit_main_webview_capabilities() {
     #[cfg(target_os = "linux")]
     {
         assert!(webview_source.contains("self.0.inner().connect_permission_request"));
-        assert!(opener.contains(
+        assert!(opener.contains("install_preview_permission_handler(platform)"));
+        assert!(webview_source.contains(
             "register_preview_permission_handler(&WebkitPreviewPermissionPlatform(platform))"
         ));
     }

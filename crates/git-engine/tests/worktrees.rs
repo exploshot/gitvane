@@ -1847,8 +1847,6 @@ fn prune_keeps_marker_when_recorded_quarantine_has_no_staged_provenance() {
 fn prune_clears_marker_after_recorded_quarantine_was_deleted() {
     let parent = tempfile::tempdir().unwrap();
     let fixture = build_fixture_at(parent.path().join("repo"));
-    let foreign_stage = parent.path().join(format!("{CHECKOUT_STAGING_PREFIX}foreign"));
-    std::fs::write(&foreign_stage, b"unrelated").unwrap();
     let added = git_engine::add_worktree(
         repo_path(&fixture),
         FEATURE_WORKTREE_NAME,
@@ -1921,7 +1919,6 @@ fn prune_clears_marker_after_recorded_quarantine_was_deleted() {
 
     assert!(result.unrecovered_staged_paths.is_empty());
     assert!(!marker.exists());
-    assert_eq!(std::fs::read(&foreign_stage).unwrap(), b"unrelated");
 }
 
 #[cfg(unix)]

@@ -687,10 +687,7 @@ where
     let closed = close(target).await;
     match insights_kind {
         Some(kind @ (insights::InsightsKind::Messages | insights::InsightsKind::Size)) => {
-            match closed {
-                Ok(()) => output,
-                Err(error) => insights::unavailable_close(error, global, kind),
-            }
+            insights::settle_messages_size(output, closed, kind)
         }
         Some(insights::InsightsKind::Hotspots | insights::InsightsKind::Coupling) => {
             insights::settle(output, closed)

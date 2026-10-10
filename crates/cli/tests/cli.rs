@@ -413,6 +413,48 @@ fn gv_insights_preserve_loss_and_refusal_across_commands() {
 }
 
 #[test]
+fn insight_read_failure_wins_over_session_loss_during_close() {
+    use shared_errors::{Error, ErrorClass};
+
+    let global = GlobalArgs {
+        remote: Some(Path::new("/run/gitvane").to_path_buf()),
+        ..GlobalArgs::default()
+    };
+    let kinds = [InsightsKind::Messages, InsightsKind::Size];
+    let failures = [
+        ("repository_not_in_session", ErrorClass::Refused),
+        ("remote_protocol", ErrorClass::Transport),
+    ];
+    assert_eq!(kinds.len(), 2);
+    assert_eq!(failures.len(), 2);
+    for kind in kinds {
+        for (code, class) in failures {
+            let read = gitvane_cli::Failure::Remote {
+                code,
+                class,
+                message: "remote read failed".to_owned(),
+            };
+            let result =
+                insights::settle_messages_size(Err(read), Err(Error::RemotePeerClosed), kind);
+            let error = result.expect_err("read failure must win");
+            assert_eq!(error.code(), code);
+            assert_eq!(error.class(), class);
+            assert!(error.message().contains("remote read failed"));
+        }
+        let output = insights::unavailable_open(
+            gitvane_cli::Failure::Local(Error::RemotePeerClosed),
+            &global,
+            kind,
+        )
+        .expect("session loss is an unavailable insight");
+        let result = insights::settle_messages_size(Ok(output), Err(Error::RemotePeerClosed), kind)
+            .expect("successful read with lost session remains unavailable");
+        let field = if matches!(kind, InsightsKind::Messages) { "availability" } else { "status" };
+        assert_eq!(result.result[field], "unavailable");
+    }
+}
+
+#[test]
 fn coupling_malformed_read_fails() {
     let malformed = workspace_runtime::reads::ReadResult::FileHotspots(
         workspace_runtime::file_hotspots::FileHotspots::IndexBuilding,

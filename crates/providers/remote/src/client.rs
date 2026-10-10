@@ -68,6 +68,7 @@ pub struct RemoteClient<P, R> {
     catalog: RepositoryGrants,
     driver: Mutex<Option<JoinHandle<Result<()>>>>,
     loss_limit: Arc<OnceLock<RemoteLossLimit>>,
+    terminal: Arc<OnceLock<Error>>,
 }
 
 struct ClientStreams {
@@ -166,6 +167,8 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         let streams = ClientStreams { invalidations: events, progress: frames, workers: outputs };
         let loss_limit = Arc::new(OnceLock::new());
         let driver_loss_limit = Arc::clone(&loss_limit);
+        let terminal = Arc::new(OnceLock::new());
+        let driver_terminal = Arc::clone(&terminal);
         let driver = tokio::spawn(async move {
             let _disconnected = CancelOnDrop(disconnected);
             let _progress_disconnected = CancelOnDrop(progress_disconnected);
@@ -177,6 +180,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 streams,
                 DriverSession { welcome: event_welcome, granted },
                 &driver_loss_limit,
+                &driver_terminal,
             )
             .await
         });
@@ -196,6 +200,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
             catalog,
             driver: Mutex::new(Some(driver)),
             loss_limit,
+            terminal,
         })
     }
 
@@ -286,7 +291,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 _bytes: budget,
             }))
             .await
-            .map_err(|_| transport(CONNECTION_CLOSED))?;
+            .map_err(|_| self.closed_error())?;
         match result.await {
             Ok(result) => result,
             Err(_) => {
@@ -294,7 +299,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 if sent_id != 0 {
                     fallback.id = RequestId::new(sent_id)?;
                 }
-                unavailable_response(&fallback, sent_id != 0, CONNECTION_CLOSED)
+                unavailable_response(&fallback, sent_id != 0, self.closed_error())
             }
         }
     }
@@ -303,9 +308,9 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         let admission = async {
             tokio::select! {
                 permit = Arc::clone(&self.bytes).acquire_many_owned(reservation) => {
-                    permit.map_err(|_| transport(CONNECTION_CLOSED))
+                    permit.map_err(|_| self.closed_error())
                 }
-                () = self.sender.closed() => Err(transport(CONNECTION_CLOSED)),
+                () = self.sender.closed() => Err(self.closed_error()),
             }
         };
         timeout(self.admission_timeout, admission)
@@ -313,12 +318,19 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
             .map_err(|_| transport(ADMISSION_TIMED_OUT))?
     }
 
+    fn closed_error(&self) -> Error {
+        match self.terminal.get() {
+            Some(Error::RemotePeerClosed) => Error::RemotePeerClosed,
+            Some(_) | None => transport(CONNECTION_CLOSED),
+        }
+    }
+
     pub async fn shutdown(&self) -> Result<()> {
         shutdown_driver(&self.driver, &self.sender, Command::Close).await
     }
 
     pub async fn close(&self) -> Result<()> {
-        self.sender.send(Command::Close).await.map_err(|_| transport(CONNECTION_CLOSED))
+        self.sender.send(Command::Close).await.map_err(|_| self.closed_error())
     }
 }
 
@@ -335,6 +347,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
     streams: ClientStreams,
     session: DriverSession,
     loss_limit: &OnceLock<RemoteLossLimit>,
+    terminal: &OnceLock<Error>,
 ) -> Result<()> {
     let DriverSession { welcome, granted } = session;
     let mut event_order = InvalidationOrder::default();
@@ -386,7 +399,17 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                         }
                         Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| transport("pong write timed out"))?.map_err(|_| transport("pong write failed"))?; }
                         Some(Ok(Message::Pong(payload))) => heartbeat.pong(&payload)?,
-                        Some(Ok(Message::Close(_))) | None => return Err(limited(loss_limit, RemoteLossLimit::PeerClosed, CONNECTION_CLOSED)),
+                        Some(Ok(Message::Close(_))) | None => {
+                            let _already_classified = loss_limit.set(RemoteLossLimit::PeerClosed);
+                            return Err(Error::RemotePeerClosed);
+                        }
+                        Some(Err(error)) => {
+                            let failure = connection::socket_failure(error, "unsupported or failed WebSocket frame");
+                            if matches!(&failure, Error::RemotePeerClosed) {
+                                let _already_classified = loss_limit.set(RemoteLossLimit::PeerClosed);
+                            }
+                            return Err(failure);
+                        }
                         _ => return Err(transport("unsupported or failed WebSocket frame")),
                     }
                 }
@@ -433,7 +456,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                         let now = Instant::now();
                         if now >= entry.deadline {
                             entry.cancellation.request();
-                            if let Some(reply) = entry.reply.take() { let _closed_receiver = reply.send(unavailable_response(&entry.request, true, "remote read timed out")); }
+                            if let Some(reply) = entry.reply.take() { let _closed_receiver = reply.send(unavailable_response(&entry.request, true, transport("remote read timed out"))); }
                         }
                         if entry.cancellation.requested() && !entry.cancel_sent {
                             let cancel = CancelNotification {
@@ -456,12 +479,19 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
             }
         }
     }.await;
+    if let Err(error) = &result {
+        let _already_recorded = terminal.set(error.clone());
+    }
     for (_, mut entry) in pending {
         if let Some(reply) = entry.reply.take() {
+            let error = match &result {
+                Ok(()) => transport(CONNECTION_CLOSED),
+                Err(error) => error.clone(),
+            };
             let _closed_receiver = reply.send(unavailable_response(
                 &entry.request,
                 entry.attempted.load(Ordering::Acquire) != 0,
-                CONNECTION_CLOSED,
+                error,
             ));
         }
     }
@@ -541,7 +571,7 @@ fn register_launch<P: RpcOperation, R: 'static>(
 fn unavailable_response<P: RpcOperation, R>(
     request: &RpcRequest<P>,
     attempted: bool,
-    reason: &'static str,
+    error: Error,
 ) -> Result<RpcResponse<R>> {
     let indeterminate = matches!(
         request.method,
@@ -554,7 +584,7 @@ fn unavailable_response<P: RpcOperation, R>(
     ) || launch(request).is_some()
         || lease_break(request);
     if !attempted || !indeterminate {
-        return Err(transport(reason));
+        return Err(error);
     }
     Ok(RpcResponse::Failure(RpcErrorResponse {
         jsonrpc: JsonRpcVersion::V2,

@@ -399,6 +399,26 @@ async fn client_close_during_welcome_write_is_typed() -> TestResult {
 }
 
 #[tokio::test]
+async fn server_closes_during_established_read_as_peer_closed() -> TestResult {
+    let state = Arc::new(State::default());
+    let (client, server_task) = connect(server(Arc::clone(&state), limits())?).await?;
+    let client = Arc::new(client);
+    let request = spawn_request(&client, Operation::Held { value: 1 }).await;
+    count(&state.started, 1).await?;
+    server_task.abort();
+    let terminated = server_task.await.expect_err("server task must terminate");
+    assert!(terminated.is_cancelled());
+    let result = timeout(WAIT, request).await??;
+    assert!(matches!(&result, Err(Error::RemotePeerClosed)), "{result:?}");
+    assert_eq!(
+        client.loss_limit(),
+        Some(shared_types::remote_connect::RemoteLossLimit::PeerClosed)
+    );
+    assert!(matches!(timeout(WAIT, client.shutdown()).await?, Err(Error::RemotePeerClosed)));
+    Ok(())
+}
+
+#[tokio::test]
 async fn multiplexed_reads_complete_out_of_order() -> TestResult {
     let state = Arc::new(State::default());
     let (client, task) = connect(server(Arc::clone(&state), limits())?).await?;
@@ -568,10 +588,14 @@ async fn disconnect_and_server_task_abort_cancel_reads_and_close_sessions() -> T
         count(&state.sessions, 0).await?;
         let held_result = timeout(WAIT, held).await??;
         let Err(error) = held_result else { panic!("held request must fail after disconnect") };
-        let Error::RemoteTransport { reason } = error else {
-            panic!("expected RemoteTransport, got {error:?}")
-        };
-        assert_eq!(reason, "remote connection closed");
+        if abort {
+            assert!(matches!(&error, Error::RemotePeerClosed), "{error:?}");
+        } else {
+            let Error::RemoteTransport { reason } = error else {
+                panic!("expected RemoteTransport, got {error:?}")
+            };
+            assert_eq!(reason, CONNECTION_CLOSED);
+        }
     }
     Ok(())
 }
@@ -1105,10 +1129,14 @@ async fn close_and_driver_failure_wake_queued_mutations_as_unsent() -> TestResul
         }
         let unsent = timeout(WAIT, queued).await??;
         let Err(error) = unsent else { panic!("an unsent mutation must not report unknown") };
-        let Error::RemoteTransport { reason } = error else {
-            panic!("expected RemoteTransport, got {error:?}")
-        };
-        assert_eq!(reason, CONNECTION_CLOSED, "abort={abort}");
+        if abort {
+            assert!(matches!(&error, Error::RemotePeerClosed), "{error:?}");
+        } else {
+            let Error::RemoteTransport { reason } = error else {
+                panic!("expected RemoteTransport, got {error:?}")
+            };
+            assert_eq!(reason, CONNECTION_CLOSED);
+        }
         assert_unknown(timeout(WAIT, attempted).await???);
         count(&state.cancelled, 1).await?;
         assert_eq!(state.started.load(Ordering::SeqCst), 1, "abort={abort}");

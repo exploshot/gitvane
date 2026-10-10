@@ -122,11 +122,21 @@ pub fn unavailable_open(
     render(unavailable_message_insights(&error))
 }
 
-pub fn unavailable_close(
-    error: shared_errors::Error,
-    _global: &GlobalArgs,
+pub fn settle_messages_size(
+    outcome: Result<Output, Failure>,
+    closed: Result<(), shared_errors::Error>,
     kind: InsightsKind,
 ) -> Result<Output, Failure> {
+    match outcome {
+        Ok(output) => match closed {
+            Ok(()) => Ok(output),
+            Err(error) => unavailable_close(error, kind),
+        },
+        Err(error) => Failure::settle(Err(error), closed),
+    }
+}
+
+fn unavailable_close(error: shared_errors::Error, kind: InsightsKind) -> Result<Output, Failure> {
     let failure = Failure::Local(error);
     if !(if matches!(kind, InsightsKind::Size | InsightsKind::Coupling) {
         unavailable_size_read(&failure)

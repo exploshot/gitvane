@@ -63,8 +63,6 @@ const SEARCH_SHORT_SHA_CHARS: usize = 7;
 const PATH_CURSOR_KIND: &str = "path-history";
 const PATH_CURSOR_MAX_BYTES: usize = shared_types::remote_protocol::MAX_REQUEST_BYTES;
 const PATH_HISTORY_OPERATION: &str = "log";
-const PATH_FILTER_OPTIONS_UNSUPPORTED: &str =
-    "path-filtered log does not support graph, author, or date filters";
 const PATH_CURSOR_INVALID: &str = "path history cursor is invalid";
 const PATH_CURSOR_MALFORMED: &str = "path history cursor is malformed";
 const PATH_CURSOR_SELECTION_CHANGED: &str = "path history selection changed";
@@ -178,15 +176,18 @@ pub struct LogRequest {
 }
 
 pub async fn run(target: &Target, request: LogRequest) -> Result<Output, Failure> {
-    let LogRequest { limit, cursor, graph, filter, oneline, refs, paths } = request;
+    let LogRequest { limit, cursor, graph, mut filter, oneline, refs, paths } = request;
     if !paths.is_empty() {
         if graph || filter.author.is_some() || filter.since.is_some() || filter.until.is_some() {
-            return Err(
-                Error::Validation { reason: PATH_FILTER_OPTIONS_UNSUPPORTED.to_owned() }.into()
-            );
+            filter.paths = paths
+                .iter()
+                .map(|path| target.repository_tree_path_argument(path))
+                .collect::<Result<Vec<_>, _>>()?;
+        } else {
+            return path_history(target, limit, cursor, oneline, refs, paths).await;
         }
-        return path_history(target, limit, cursor, oneline, refs, paths).await;
     }
+    let path_probe = (!paths.is_empty()).then(|| (refs.clone(), paths.clone()));
     let complete_history = limit.is_none() && cursor.is_none();
     let mut combined: Option<GraphPage> = None;
     let mut text = String::new();
@@ -211,6 +212,11 @@ pub async fn run(target: &Target, request: LogRequest) -> Result<Output, Failure
     })
     .await?;
     let page = combined.ok_or_else(|| result_mismatch(COMMAND))?;
+    if page.nodes.is_empty()
+        && let Some((refs, paths)) = path_probe
+    {
+        path_history(target, Some(1), None, oneline, refs, paths).await?;
+    }
     Output::new(COMMAND, &ReadResult::GraphPage(page), text)
 }
 

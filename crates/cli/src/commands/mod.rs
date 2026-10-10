@@ -513,7 +513,7 @@ pub async fn stream_log(
     let result = log::stream(
         &target,
         graph,
-        git_engine::LogFilter { author, since, until },
+        git_engine::LogFilter { author, since, until, ..git_engine::LogFilter::default() },
         oneline,
         refs,
         emit,
@@ -559,7 +559,7 @@ pub async fn stream_log_json(
     let result = log::stream_json(
         &target,
         graph,
-        git_engine::LogFilter { author, since, until },
+        git_engine::LogFilter { author, since, until, ..git_engine::LogFilter::default() },
         oneline,
         refs,
         emit,
@@ -892,7 +892,12 @@ async fn dispatch(
                     limit,
                     cursor,
                     graph,
-                    filter: git_engine::LogFilter { author, since, until },
+                    filter: git_engine::LogFilter {
+                        author,
+                        since,
+                        until,
+                        ..git_engine::LogFilter::default()
+                    },
                     oneline,
                     refs,
                     paths,

@@ -47,6 +47,7 @@ const PAGE_LOOKAHEAD_NODES: usize = 1;
 const MAX_SEED_TIPS: usize = 10_000;
 const MAX_GRAPH_PARENT_WALK_TIME: Duration = Duration::from_secs(5);
 const MAX_REVISION_BYTES: usize = 4096;
+const MAX_LOG_PATHS: usize = 256;
 const RESPONSE_ENVELOPE_BYTES: usize = 1024;
 const MAX_AGE: Duration = Duration::from_secs(600);
 const CHECKPOINT_INTERVAL: usize = 256;
@@ -108,6 +109,8 @@ pub struct LogFilter {
     pub author: Option<String>,
     pub since: Option<String>,
     pub until: Option<String>,
+    #[serde(default)]
+    pub paths: Vec<String>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -809,6 +812,12 @@ fn git_log_command(
         command.arg(format!("--until={until}"));
     }
     command.arg(REV_LIST_STDIN_OPTION).stdin(Stdio::from(input));
+    if !filter.paths.is_empty() {
+        command.arg("--");
+        for path in &filter.paths {
+            command.arg(format!(":(literal){path}"));
+        }
+    }
     Ok(command)
 }
 
@@ -817,6 +826,15 @@ fn validate_log_filter(filter: &LogFilter) -> Result<(), Error> {
         if value.is_empty() || value.len() > MAX_REVISION_BYTES || value.contains('\0') {
             return Err(invalid("log filter is empty or exceeds the input bound"));
         }
+    }
+    if filter.paths.len() > MAX_LOG_PATHS {
+        return Err(invalid("log path selection exceeds the input bound"));
+    }
+    for path in &filter.paths {
+        if path.len() > MAX_REVISION_BYTES {
+            return Err(invalid("log path exceeds the input bound"));
+        }
+        crate::validation::validated_diff_path(path)?;
     }
     Ok(())
 }
@@ -848,6 +866,12 @@ fn git_rev_list_command(
         command.arg(format!("--until={until}"));
     }
     command.arg(REV_LIST_STDIN_OPTION).stdin(Stdio::from(input));
+    if !filter.paths.is_empty() {
+        command.arg("--");
+        for path in &filter.paths {
+            command.arg(format!(":(literal){path}"));
+        }
+    }
     Ok(command)
 }
 
@@ -1586,7 +1610,7 @@ fn phase_negatives(hidden: &[String], lower: &[String]) -> Vec<String> {
 }
 
 fn since_filter(filter: &LogFilter) -> LogFilter {
-    LogFilter { since: filter.since.clone(), ..LogFilter::default() }
+    LogFilter { since: filter.since.clone(), paths: filter.paths.clone(), ..LogFilter::default() }
 }
 
 fn dated_seen(state: &DatedWalk) -> Result<HashMap<Oid, i64>, Error> {

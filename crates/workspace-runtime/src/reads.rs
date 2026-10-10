@@ -1331,15 +1331,42 @@ fn dispatch_read(
                     .seed_filter
                     .as_ref()
                     .map_or(&[][..], |selection| selection.hidden_refs.as_slice());
-                Some(git_engine::render_graph_page(
-                    path,
-                    request.cursor.as_ref(),
-                    &page,
-                    oneline,
-                    hidden,
-                    &filter,
-                    git_engine::GraphPageLimits::default().parent_walk_options(environment),
-                )?)
+                if filter.paths.is_empty() || positive_refs.is_empty() {
+                    Some(git_engine::render_graph_page(
+                        path,
+                        request.cursor.as_ref(),
+                        &page,
+                        oneline,
+                        hidden,
+                        &filter,
+                        git_engine::GraphPageLimits::default().parent_walk_options(environment),
+                    )?)
+                } else {
+                    let row = match page.layout.first() {
+                        Some(layout) => layout.row,
+                        None if page.nodes.is_empty() => 0,
+                        None => {
+                            return Err(Error::Validation {
+                                reason: "log page has no layout".to_owned(),
+                            });
+                        }
+                    };
+                    let commits =
+                        page.nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
+                    Some(git_engine::render_stock_log(
+                        path,
+                        git_engine::StockLogOptions {
+                            graph: true,
+                            oneline,
+                            skip: row,
+                            commits: &commits,
+                        },
+                        &positive_refs,
+                        hidden,
+                        &filter,
+                        environment,
+                    )?)
+                }
             } else if oneline {
                 let hidden = request
                     .seed_filter

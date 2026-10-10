@@ -204,6 +204,18 @@ fn provider_not_found_is_not_reclassified_by_gv_insights_ci() {
 }
 
 #[test]
+fn ci_session_loss_is_not_reported_as_repository_loss() {
+    let cases = [Error::RemotePeerClosed, Error::RemoteSessionUnavailable];
+    assert_eq!(cases.len(), 2);
+    for error in cases {
+        let failure = gitvane_cli::commands::insights::ci_collect_failure(error.into())
+            .expect_err("session loss must retain its identity");
+        assert_eq!(failure.code(), "remote_session_unavailable");
+        assert_eq!(failure.class(), shared_errors::ErrorClass::Unavailable);
+    }
+}
+
+#[test]
 fn gv_insights_ci_renders_reprobed_repository_and_deleted_pr_outcomes() {
     let cases = [
         (CiInsightsUnavailableReason::RepositoryUnavailable, "repositoryUnavailable"),
@@ -238,6 +250,22 @@ async fn absent_repository_returns_typed_unavailable_result() {
     assert_invalid_remote_token().await;
     assert_invalid_remote_grant(&["insights", "ci"]).await;
     assert_invalid_remote_grant(&["insights", "prs"]).await;
+}
+
+#[tokio::test]
+async fn repository_vanishing_after_authorization_remains_typed_unavailable() {
+    let fixture = crate::common::repository();
+    let global = GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() };
+    let target = gitvane_cli::Target::open(&global).await.expect("authorized repository");
+    let moved = fixture.temp.path().join("moved-repository");
+    std::fs::rename(&fixture.path, &moved).expect("move after authorization");
+    let failure = target.read(ReadOperation::Status {}).await.expect_err("path vanished");
+    assert_eq!(failure.code(), "repository_path_unavailable");
+    let output = gitvane_cli::commands::insights::ci_collect_failure(failure)
+        .expect("persisted unavailable result");
+    assert_eq!(output.result["data"]["reason"], "repositoryUnavailable");
+    std::fs::rename(&moved, &fixture.path).expect("restore repository");
+    target.close().await.expect("close target");
 }
 
 #[tokio::test]
@@ -480,9 +508,10 @@ async fn remote_ci_command_dispatch_reads_session_before_provider_unavailable() 
     let interrupted =
         interrupted_remote_command(&["insights", "ci", "--number", "17"], InterruptedRead::First)
             .await;
-    assert_eq!(interrupted["status"], "success");
-    assert_eq!(interrupted["result"]["kind"], "unavailable");
-    assert_eq!(interrupted["result"]["data"]["reason"], "repositoryUnavailable");
+    assert_eq!(interrupted["status"], "failure");
+    assert_eq!(interrupted["code"], "remote_session_unavailable");
+    assert_eq!(interrupted["class"], "unavailable");
+    assert!(interrupted.get("result").is_none());
 }
 
 pub(super) async fn interrupted_remote_command(
@@ -532,6 +561,5 @@ pub(super) async fn interrupted_remote_command(
         .await
         .expect("gv must finish")
         .expect("gv task");
-    assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_SUCCESS)));
     serde_json::from_slice(&output.stdout).expect("gv reply")
 }

@@ -221,10 +221,10 @@ pub fn settle_activity(
 }
 
 pub fn activity_read_failure(failure: Failure) -> Result<Output, Failure> {
-    if repository_gone(&failure) {
-        unavailable_activity(ActivityUnavailableReason::Repository)
-    } else {
-        Err(failure)
+    match insight_failure(&failure) {
+        InsightFailure::Repository => unavailable_activity(ActivityUnavailableReason::Repository),
+        InsightFailure::RemoteSession => Err(Error::RemoteSessionUnavailable.into()),
+        InsightFailure::Other => Err(failure),
     }
 }
 
@@ -258,7 +258,7 @@ async fn local_prs(global: &GlobalArgs) -> Result<RepositoryPrInsightsState, Fai
     }
     let target = match Target::open(global).await {
         Ok(target) => target,
-        Err(error) if repository_gone(&error) => {
+        Err(error) if matches!(insight_failure(&error), InsightFailure::Repository) => {
             return Ok(RepositoryPrInsightsState::Unavailable {
                 reason: PrInsightsUnavailableReason::Repository,
             });
@@ -339,10 +339,12 @@ pub async fn run(number: Option<u64>, global: &GlobalArgs) -> Result<Output, Fai
 }
 
 pub fn ci_collect_failure(error: Failure) -> Result<Output, Failure> {
-    if repository_gone(&error) {
-        ci_output(&unavailable_ci(CiInsightsUnavailableReason::RepositoryUnavailable))
-    } else {
-        Err(error)
+    match insight_failure(&error) {
+        InsightFailure::Repository => {
+            ci_output(&unavailable_ci(CiInsightsUnavailableReason::RepositoryUnavailable))
+        }
+        InsightFailure::RemoteSession => Err(Error::RemoteSessionUnavailable.into()),
+        InsightFailure::Other => Err(error),
     }
 }
 
@@ -481,18 +483,31 @@ pub fn unavailable_for(command: &InsightsCommand, error: Failure) -> Result<Outp
 }
 
 fn unavailable_for_hotspots(error: Failure) -> Result<Output, Failure> {
-    if repository_gone(&error) { unavailable(error.message()) } else { Err(error) }
+    match insight_failure(&error) {
+        InsightFailure::Repository => unavailable(error.message()),
+        InsightFailure::RemoteSession => Err(Error::RemoteSessionUnavailable.into()),
+        InsightFailure::Other => Err(error),
+    }
 }
 
-fn repository_gone(error: &Failure) -> bool {
-    matches!(
-        error.code(),
-        "repository_not_found" | "repository_path_unavailable" | "transport_repository_not_found"
-    ) || remote_session_lost(error)
+enum InsightFailure {
+    Repository,
+    RemoteSession,
+    Other,
+}
+
+fn insight_failure(error: &Failure) -> InsightFailure {
+    match error.code() {
+        "repository_not_found"
+        | "repository_path_unavailable"
+        | "transport_repository_not_found" => InsightFailure::Repository,
+        "remote_session_unavailable" | "remote_peer_closed" => InsightFailure::RemoteSession,
+        _ => InsightFailure::Other,
+    }
 }
 
 fn remote_session_lost(error: &Failure) -> bool {
-    matches!(error.code(), "remote_session_unavailable" | "remote_peer_closed")
+    matches!(insight_failure(error), InsightFailure::RemoteSession)
 }
 
 pub fn present(hotspots: FileHotspots) -> Result<Output, Failure> {
@@ -605,7 +620,11 @@ pub fn present_coupling(
 }
 
 fn unavailable_for_coupling(error: Failure) -> Result<Output, Failure> {
-    if repository_gone(&error) { coupling_unavailable() } else { Err(error) }
+    match insight_failure(&error) {
+        InsightFailure::Repository => coupling_unavailable(),
+        InsightFailure::RemoteSession => Err(Error::RemoteSessionUnavailable.into()),
+        InsightFailure::Other => Err(error),
+    }
 }
 
 fn coupling_unavailable() -> Result<Output, Failure> {

@@ -56,6 +56,20 @@ fn hotspots_json_reports_unavailable_when_repository_path_is_missing() {
 }
 
 #[test]
+fn hotspots_session_loss_is_not_reported_as_repository_loss() {
+    let command = InsightsCommand::Hotspots { since: Some(0) };
+    let cases =
+        [shared_errors::Error::RemotePeerClosed, shared_errors::Error::RemoteSessionUnavailable];
+    assert_eq!(cases.len(), 2);
+    for error in cases {
+        let failure = insights::unavailable_for(&command, error.into())
+            .expect_err("session loss must retain its identity");
+        assert_eq!(failure.code(), "remote_session_unavailable");
+        assert_eq!(failure.class(), shared_errors::ErrorClass::Unavailable);
+    }
+}
+
+#[test]
 fn insights_on_a_non_repository_return_typed_unavailable() {
     let directory = tempfile::tempdir().expect("directory");
     let cases: &[(&[&str], &str, &str)] = &[
@@ -193,12 +207,15 @@ fn coupling_remote_repository_loss_is_typed_unavailable() {
 }
 
 #[tokio::test]
-async fn coupling_remote_session_loss_is_typed_unavailable() {
-    let lost = shared_errors::Error::RemoteSessionUnavailable;
-
-    let output = insights::present_coupling(Err(lost.into()), "src/a.ts")
-        .expect("session loss must be unavailable");
-    assert_eq!(output.result["status"], "unavailable");
+async fn coupling_remote_session_loss_retains_session_identity() {
+    let cases =
+        [shared_errors::Error::RemotePeerClosed, shared_errors::Error::RemoteSessionUnavailable];
+    assert_eq!(cases.len(), 2);
+    for error in cases {
+        let failure = insights::present_coupling(Err(error.into()), "src/a.ts")
+            .expect_err("session loss must retain its type");
+        assert_eq!(failure.code(), "remote_session_unavailable");
+    }
 
     let directory = tempfile::tempdir().expect("directory");
     let runtime = directory.path().join("missing-runtime");
@@ -214,9 +231,9 @@ async fn coupling_remote_session_loss_is_typed_unavailable() {
         &global,
     )
     .await
-    .expect("opening a missing remote session must be unavailable");
+    .expect_err("opening a missing remote session must retain its type");
 
-    assert_eq!(opened.result["status"], "unavailable");
+    assert_eq!(opened.code(), "remote_session_unavailable");
 }
 
 #[tokio::test]
@@ -240,8 +257,10 @@ async fn unreadable_daemon_token_is_an_error_and_missing_daemon_is_unavailable()
     std::fs::write(stopped_runtime.join("token"), [DAEMON_TOKEN_BYTE; DAEMON_TOKEN_BYTES])
         .expect("stopped daemon token");
     let missing = GlobalArgs { remote: Some(stopped_runtime), ..global };
-    let output = commands::run(command(), &missing).await.expect("missing daemon is unavailable");
-    assert_eq!(output.result["status"], "unavailable");
+    let failure = commands::run(command(), &missing)
+        .await
+        .expect_err("missing daemon must retain session identity");
+    assert_eq!(failure.code(), "remote_session_unavailable");
 }
 
 #[test]

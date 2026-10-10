@@ -106,8 +106,9 @@ async fn insights_activity_json_matches_the_indexed_repository_projection() {
     assert_eq!(history_failure.result["reason"], "repository");
 
     let failure = gitvane_cli::Failure::Local(shared_errors::Error::RemotePeerClosed);
-    let cache_failure = activity_read_failure(failure).expect("typed unavailable activity");
-    assert_eq!(cache_failure.result["reason"], "repository");
+    let session_failure =
+        activity_read_failure(failure).expect_err("session loss must remain typed");
+    assert_eq!(session_failure.code(), "remote_session_unavailable");
 
     let failure = gitvane_cli::Failure::Local(shared_errors::Error::Repo {
         operation: "cli_result_mismatch",
@@ -135,8 +136,9 @@ async fn insights_activity_json_matches_the_indexed_repository_projection() {
 
     let session_failure =
         gitvane_cli::Failure::Local(shared_errors::Error::RemoteSessionUnavailable);
-    let result = activity_read_failure(session_failure).expect("typed unavailable activity");
-    assert_eq!(result.result["reason"], "repository");
+    let result =
+        activity_read_failure(session_failure).expect_err("session loss must remain typed");
+    assert_eq!(result.code(), "remote_session_unavailable");
 
     let fixture = common::repository();
     let global = GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() };
@@ -194,29 +196,29 @@ async fn insights_activity_preserves_shutdown_failure_after_read_failure() {
         crate::ci_insights::InterruptedRead::First,
     )
     .await;
-    assert_eq!(reply["status"], "success");
-    assert_eq!(reply["result"]["reason"], "repository");
+    assert_eq!(reply["status"], "failure");
+    assert_eq!(reply["code"], "remote_session_unavailable");
     let progress = crate::ci_insights::interrupted_remote_command(
         &["insights", "activity"],
         crate::ci_insights::InterruptedRead::Progress,
     )
     .await;
-    assert_eq!(progress["status"], "success");
-    assert_eq!(progress["result"]["reason"], "repository");
+    assert_eq!(progress["status"], "failure");
+    assert_eq!(progress["code"], "remote_session_unavailable");
     let activity = crate::ci_insights::interrupted_remote_command(
         &["insights", "activity"],
         crate::ci_insights::InterruptedRead::Activity,
     )
     .await;
-    assert_eq!(activity["status"], "success");
-    assert_eq!(activity["result"]["reason"], "repository");
+    assert_eq!(activity["status"], "failure");
+    assert_eq!(activity["code"], "remote_session_unavailable");
     let activity =
         RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::Repository };
     let output = gitvane_cli::Output::new("insights.activity", &activity, String::new())
         .expect("activity output");
-    let unavailable = settle_activity(Ok(output), Err(shared_errors::Error::RemotePeerClosed))
-        .expect("remote session loss must be unavailable");
-    assert_eq!(unavailable.result["reason"], "repository");
+    let failure = settle_activity(Ok(output), Err(shared_errors::Error::RemotePeerClosed))
+        .expect_err("remote session loss must remain typed");
+    assert_eq!(failure.code(), "remote_session_unavailable");
     let output = gitvane_cli::Output::new("insights.activity", &activity, String::new())
         .expect("activity output");
     let failure = settle_activity(

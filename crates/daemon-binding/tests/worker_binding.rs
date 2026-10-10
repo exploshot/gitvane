@@ -594,10 +594,7 @@ impl Daemon {
     async fn disconnect_and_drain(mut self) -> TestResult {
         self.client.close().await?;
         timeout(WAIT, self.serving).await???;
-        assert!(matches!(
-            timeout(WAIT, self.output.next()).await?,
-            Err(Error::RemoteTransport { reason }) if reason == WORKER_OUTPUT_STREAM_CLOSED
-        ));
+        assert!(matches!(timeout(WAIT, self.output.next()).await?, Err(Error::RemotePeerClosed)));
         timeout(WAIT, self.binding.shutdown_and_drain()).await??;
         assert!(self.leases.snapshot()?.is_empty());
         Ok(())
@@ -1012,13 +1009,10 @@ async fn request_cancellation_at_pre_spawn_check_is_typed_and_starts_no_worker()
 async fn cancelled_launch_waiting_for_advisory_owner_never_starts_worker() -> TestResult {
     let started = Arc::new(AtomicBool::new(false));
     let observed = Arc::clone(&started);
-    let daemon = daemon_with_observers(
-        None,
-        Some(Arc::new(move || observed.store(true, Ordering::Release))),
-        None,
-        None,
-    )
-    .await?;
+    let daemon = daemon().await?;
+    daemon.leases.observe_worker_thread_start(Arc::new(move || {
+        observed.store(true, Ordering::Release);
+    }))?;
     let attempted = observe_owner_lock_attempt(&daemon.leases)?;
     let agent = daemon.agent(0)?;
     let worktree = daemon.repository.agents[0].to_str().ok_or("worktree path")?;
@@ -1041,12 +1035,14 @@ async fn cancelled_launch_waiting_for_advisory_owner_never_starts_worker() -> Te
         tokio::spawn(async move { binding.execute(launching, Cancellation::default()).await });
     timeout(WAIT, attempted.notified()).await?;
     assert_eq!(daemon.leases.snapshot()?.len(), 1);
+    assert_eq!(daemon.binding.pending_workers(&daemon.session())?, 1);
     task.abort();
     assert!(timeout(WAIT, task).await?.is_err_and(|error| error.is_cancelled()));
     drop(owner);
     timeout(WAIT, async {
         loop {
             if daemon.leases.snapshot()?.is_empty()
+                && daemon.binding.pending_workers(&daemon.session())? == 0
                 && daemon.binding.active_workers(&daemon.session())? == 0
             {
                 return Ok::<(), Box<dyn std::error::Error>>(());
@@ -1062,7 +1058,7 @@ async fn cancelled_launch_waiting_for_advisory_owner_never_starts_worker() -> Te
 
 #[tokio::test(flavor = "current_thread")]
 async fn session_close_cancels_pending_advisory_launch() -> TestResult {
-    let daemon = daemon().await?;
+    let mut daemon = daemon().await?;
     let attempted = observe_owner_lock_attempt(&daemon.leases)?;
     let agent = daemon.agent(0)?;
     let worktree = daemon.repository.agents[0].to_str().ok_or("worktree path")?;
@@ -1090,7 +1086,20 @@ async fn session_close_cancels_pending_advisory_launch() -> TestResult {
     assert!(matches!(timeout(WAIT, task).await??, Err(Error::JobCancelled { .. })));
     assert!(daemon.leases.snapshot()?.is_empty());
     assert!(!daemon.markers.path().join(CLOSED_PENDING_MARKER).exists());
-    daemon.disconnect_and_drain().await
+    let closed = timeout(WAIT, &mut daemon.serving).await??;
+    assert!(matches!(&closed, Err(Error::RemoteTransport { .. })), "{closed:?}");
+    let refused = daemon
+        .client
+        .request(
+            daemon.agent(0)?,
+            RepositoryOperation::LeaseControl(LeaseControlOperation::List {}),
+        )
+        .await;
+    assert!(matches!(&refused, Err(Error::RemotePeerClosed)), "{refused:?}");
+    assert!(matches!(daemon.client.shutdown().await, Err(Error::RemotePeerClosed)));
+    timeout(WAIT, daemon.binding.shutdown_and_drain()).await??;
+    assert!(daemon.leases.snapshot()?.is_empty());
+    Ok(())
 }
 
 #[tokio::test(flavor = "current_thread")]

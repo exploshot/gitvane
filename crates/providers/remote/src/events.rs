@@ -372,7 +372,7 @@ impl ClientInvalidations {
                     .lock()
                     .map_err(|_| transport("client invalidation state unavailable"))?;
                 if state.closed {
-                    return Err(transport("invalidation connection ended"));
+                    return Err(Error::RemotePeerClosed);
                 }
                 if let Some(grant) = state.pending.keys().next().cloned() {
                     let event = state
@@ -423,7 +423,7 @@ impl ClientInvalidationQueue {
             .lock()
             .map_err(|_| transport("client invalidation state unavailable"))?;
         if state.closed {
-            return Err(transport("invalidation connection ended"));
+            return Err(Error::RemotePeerClosed);
         }
         if state.pending.contains_key(&event.grant_id) || state.queue.len() == MAX_PENDING_EVENTS {
             event.kind = InvalidationKind::ResyncRequired;
@@ -550,8 +550,8 @@ impl ClientCloneProgress {
     pub async fn next(&mut self) -> Result<CloneProgressFrame> {
         tokio::select! {
             biased;
-            _ = self.disconnected.cancelled() => Err(transport(CLONE_PROGRESS_STREAM_CLOSED)),
-            frame = self.receiver.recv() => frame.ok_or_else(|| transport(CLONE_PROGRESS_STREAM_CLOSED)),
+            _ = self.disconnected.cancelled() => Err(Error::RemotePeerClosed),
+            frame = self.receiver.recv() => frame.ok_or(Error::RemotePeerClosed),
         }
     }
 }
@@ -651,7 +651,7 @@ pub struct ClientWorkerOutput {
 
 impl ClientWorkerOutput {
     pub async fn next(&mut self) -> Result<WorkerOutputFrame> {
-        self.receiver.recv().await.ok_or_else(|| transport(WORKER_OUTPUT_STREAM_CLOSED))
+        self.receiver.recv().await.ok_or(Error::RemotePeerClosed)
     }
 }
 

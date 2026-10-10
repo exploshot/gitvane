@@ -203,7 +203,7 @@ fn nested_advisory_timeout_is_busy_only_when_every_leaf_times_out() {
     let teardown = || {
         WorkerError::Operation(Error::MicroVmTeardown {
             session_id: shared_errors::MicroVmSessionId::try_from(
-                "session-teardown-failure-123".to_owned(),
+                "0123456789abcdef0123456789abcdef".to_owned(),
             )
             .unwrap(),
             residue: vec![shared_errors::TeardownResidue {

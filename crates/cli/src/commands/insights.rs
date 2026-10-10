@@ -155,10 +155,15 @@ pub fn present_coupling(
 
 fn unavailable_for_coupling(error: Failure) -> Result<Output, Failure> {
     match error {
-        Failure::Local(Error::RepositoryPathUnavailable { .. } | Error::RemoteTransport { .. })
-        | Failure::Remote { code: "repository_path_unavailable" | "remote_transport", .. } => {
-            coupling_unavailable()
-        }
+        Failure::Local(
+            Error::RepositoryPathUnavailable { .. }
+            | Error::RemoteTransport { .. }
+            | Error::RemotePeerClosed,
+        )
+        | Failure::Remote {
+            code: "repository_path_unavailable" | "remote_transport" | "remote_peer_closed",
+            ..
+        } => coupling_unavailable(),
         error => Err(error),
     }
 }

@@ -5,8 +5,7 @@ use std::time::Duration;
 
 use providers_remote::{
     AuthSecret, Cancellation, ClientWorkerOutput, ReadHandler, RemoteClient, RemoteServer,
-    TransportLimits, WORKER_OUTPUT_STREAM_CLOSED, WorkerFrameReceiver, WorkerFrameSink,
-    worker_frame_channel,
+    TransportLimits, WorkerFrameReceiver, WorkerFrameSink, worker_frame_channel,
 };
 use shared_errors::{Error, Result};
 use shared_types::remote_leases::RemoteLeaseId;
@@ -210,14 +209,13 @@ async fn launched(harness: &mut Harness) -> Fallible<RequestId> {
 async fn assert_fails_closed(harness: Harness, reason: &str) -> TestResult {
     let Harness { client, mut output, serving, .. } = harness;
     let ended = timeout(WAIT, output.next()).await?;
-    let closed = WORKER_OUTPUT_STREAM_CLOSED;
     assert!(
-        matches!(&ended, Err(Error::RemoteTransport { reason }) if *reason == closed),
+        matches!(&ended, Err(Error::RemotePeerClosed)),
         "worker output must end after the refusal, got {ended:?}"
     );
     let refused = timeout(WAIT, client.request(grant(GRANT)?, launch_operation()?)).await?;
     assert!(
-        matches!(refused, Err(Error::RemoteTransport { reason: "remote connection closed" })),
+        matches!(&refused, Err(Error::RemotePeerClosed)),
         "a refused session must not accept another launch: {refused:?}"
     );
     let result = timeout(WAIT, client.shutdown()).await?;
@@ -286,7 +284,7 @@ async fn replayed_terminal_fails_closed() -> TestResult {
     let Harness { client, serving, .. } = harness;
     let refused = timeout(WAIT, client.request(grant(GRANT)?, launch_operation()?)).await?;
     assert!(
-        matches!(refused, Err(Error::RemoteTransport { reason: "remote connection closed" })),
+        matches!(&refused, Err(Error::RemotePeerClosed)),
         "a refused session must not accept another launch: {refused:?}"
     );
     let result = timeout(WAIT, client.shutdown()).await?;

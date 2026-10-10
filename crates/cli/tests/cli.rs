@@ -174,7 +174,7 @@ fn coupling_remote_repository_loss_is_typed_unavailable() {
 
 #[tokio::test]
 async fn coupling_remote_session_loss_is_typed_unavailable() {
-    let lost = shared_errors::Error::RemoteTransport { reason: "remote connection closed" };
+    let lost = shared_errors::Error::RemotePeerClosed;
 
     let output = insights::present_coupling(Err(lost.into()), "src/a.ts")
         .expect("typed session loss must be unavailable");

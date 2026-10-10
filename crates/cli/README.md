@@ -72,7 +72,8 @@ disable it for that repository. Application keys use the `app.` prefix, such as
 Human `status` and `conflicts list` paths are relative to the invocation
 directory when `status.relativePaths` is true (the Git default). Setting it to
 false prints repository-root-relative paths. Their `--json` paths always stay
-repository-root-relative.
+repository-root-relative. `conflicts resolve` accepts the path printed by the
+human `conflicts list`, including a leading `./`.
 
 For operations and errors requested with `--json`, standard output contains one
 JSON document and a newline. Success has

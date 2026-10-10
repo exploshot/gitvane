@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use crate::common;
 
 use common::{AUTHOR, EMAIL, gv_in, json_in};
@@ -29,7 +28,7 @@ const TWO_HUNK_CONFLICT: &str = "<<<<<<< ours\nfirst ours\n=======\nfirst theirs
 const BINARY_CONFLICT: &[u8] = b"<<<<<<< ours\n\xff\n=======\n\xfe\n>>>>>>> theirs\n";
 
 struct ConflictFixture {
-    temp: tempfile::TempDir,
+    _temp: tempfile::TempDir,
     path: std::path::PathBuf,
     repo: git2::Repository,
 }
@@ -109,7 +108,7 @@ fn build_with_conflicts(files: &[(&str, &[u8], &[u8])]) -> ConflictFixture {
     drop(base_commit);
     drop(tree);
 
-    ConflictFixture { temp, path, repo }
+    ConflictFixture { _temp: temp, path, repo }
 }
 
 fn conflict_count(repo: &git2::Repository) -> usize {
@@ -389,6 +388,92 @@ fn conflicts_resolve_path_is_relative_to_the_invocation_directory() {
     common::assert_success(&reply, "conflicts.resolve", "resolveConflicts");
     assert_eq!(conflict_count(&fixture.repo), 0);
     assert_eq!(fs::read_to_string(fixture.path.join(SHARED_FILE)).unwrap(), OURS_CONTENT);
+}
+
+fn resolve_path_reported_by_list(
+    choice: &str,
+    expected_content: &str,
+    subdirectory: bool,
+    select_repo: bool,
+    relative_paths: bool,
+    dot_prefix: bool,
+) {
+    let fixture = build();
+    assert_eq!(conflict_count(&fixture.repo), 1);
+    fixture.repo.config().unwrap().set_bool("status.relativePaths", relative_paths).unwrap();
+    let directory = if subdirectory {
+        let directory = fixture.path.join("docs");
+        fs::create_dir_all(&directory).unwrap();
+        directory
+    } else {
+        fixture.path.clone()
+    };
+    let mut list = Command::new(env!("CARGO_BIN_EXE_gv"));
+    list.current_dir(&directory);
+    if select_repo {
+        list.arg("--repo").arg(&fixture.path);
+    }
+    let output = list.args(["conflicts", "list"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8(output.stdout).unwrap();
+    let listed_path = text.lines().nth(2).unwrap().rsplit_once("  ").unwrap().0;
+    let expected_path = if subdirectory && relative_paths { "../shared.txt" } else { SHARED_FILE };
+    assert_eq!(listed_path, expected_path);
+    let path = if dot_prefix { format!("./{listed_path}") } else { listed_path.to_owned() };
+
+    let mut resolve = Command::new(env!("CARGO_BIN_EXE_gv"));
+    resolve.current_dir(&directory);
+    if select_repo {
+        resolve.arg("--repo").arg(&fixture.path);
+    }
+    let output = resolve.args(["--json", "conflicts", "resolve", &path, choice]).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stdout));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    common::assert_success(&reply, "conflicts.resolve", "resolveConflicts");
+    assert_eq!(conflict_count(&fixture.repo), 0);
+    assert_eq!(fs::read_to_string(fixture.path.join(SHARED_FILE)).unwrap(), expected_content);
+}
+
+#[test]
+fn conflicts_resolve_ours_accepts_listed_paths_from_root_and_subdirectory() {
+    for (subdirectory, select_repo, relative_paths, dot_prefix) in [
+        (false, false, true, false),
+        (false, false, true, true),
+        (true, false, true, false),
+        (true, false, false, true),
+        (true, true, true, true),
+        (true, true, false, false),
+    ] {
+        resolve_path_reported_by_list(
+            "--ours",
+            OURS_CONTENT,
+            subdirectory,
+            select_repo,
+            relative_paths,
+            dot_prefix,
+        );
+    }
+}
+
+#[test]
+fn conflicts_resolve_theirs_accepts_listed_paths_from_root_and_subdirectory() {
+    for (subdirectory, select_repo, relative_paths, dot_prefix) in [
+        (false, false, true, false),
+        (false, false, true, true),
+        (true, false, true, false),
+        (true, false, false, true),
+        (true, true, true, true),
+        (true, true, false, false),
+    ] {
+        resolve_path_reported_by_list(
+            "--theirs",
+            THEIRS_CONTENT,
+            subdirectory,
+            select_repo,
+            relative_paths,
+            dot_prefix,
+        );
+    }
 }
 
 #[test]

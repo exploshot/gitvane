@@ -260,6 +260,15 @@ impl Target {
         }
     }
 
+    pub fn conflict_path_argument(&self, value: &str) -> Result<String, Failure> {
+        match (self, self.path_display()?) {
+            (Self::Local(local), PathDisplay::CurrentDirectory { directory, .. }) => {
+                local.path_argument_from(&directory, value)
+            }
+            _ => self.repository_path_argument(value),
+        }
+    }
+
     pub fn subproject_path_argument(&self, value: &str) -> Result<String, Failure> {
         match self {
             Self::Local(local) => local.subproject_path_argument(value),

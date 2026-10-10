@@ -58,6 +58,8 @@ const PROVIDER_READ_FAILURE: &str = "provider fixture rejected the read";
 const HOTSPOT_REVIEW_TIME: i64 = 1_700_000_100;
 const FIRST_REVIEW_FILE: &str = "docs/alpha.md";
 const SECOND_REVIEW_FILE: &str = "notes/beta.md";
+const DELETED_PIPELINE_ID: u64 = 9;
+const DELETED_PIPELINE_JOBS_PATH: &str = "/pipelines/9/jobs";
 
 fn commit_hotspot_review(repository: &git2::Repository) -> String {
     let mut index = repository.index().expect("review index");
@@ -244,6 +246,30 @@ impl HttpTransport for StatusOnlyHttp {
 
 #[tokio::test]
 async fn status_only_ci_history_produces_a_ready_insight() {
+    let transport = Arc::new(StatusOnlyHttp(AtomicUsize::new(0)));
+    let (adapter, repository, request) = gitlab_ci_fixture(transport.clone());
+    let attempts = head_attempts(&adapter, &repository, &request).await.expect("statuses");
+    assert_eq!(transport.0.load(Ordering::SeqCst), 2);
+    assert_eq!(attempts.len(), 1);
+    let report = workspace_runtime::ci_insights::analyze("repository", "feature", &attempts)
+        .expect("insight");
+    let CiInsights::Ready(report) = report else { panic!("status history must be ready") };
+    assert_eq!(report.observed_attempts, 1);
+    assert_eq!(report.checks.len(), 1);
+    assert_eq!(report.checks[0].name, "legacy-status");
+    let status_failure = head_attempts(&adapter, &repository, &request)
+        .await
+        .expect_err("status failure must stay typed");
+    assert!(matches!(status_failure, CiInsightReadFailure::Error(Error::Validation { .. })));
+    let pipeline_failure = head_attempts(&adapter, &repository, &request)
+        .await
+        .expect_err("pipeline failure must stay typed");
+    assert!(matches!(pipeline_failure, CiInsightReadFailure::Error(Error::Validation { .. })));
+}
+
+fn gitlab_ci_fixture(
+    transport: Arc<dyn HttpTransport>,
+) -> (Adapter, RepositoryIdentity, ChangeRequest) {
     let api = InstanceOrigin::parse("https://gitlab.com/api/v4").expect("API origin");
     let web = InstanceOrigin::parse("https://gitlab.com").expect("web origin");
     let kind = providers::contract::identity::ProviderKind::GitLab;
@@ -261,9 +287,8 @@ async fn status_only_ci_history_produces_a_ready_insight() {
         ApiToken::new("fixture-token").expect("token"),
     )
     .expect("credential");
-    let transport = Arc::new(StatusOnlyHttp(AtomicUsize::new(0)));
     let adapter = Adapter::GitLab(
-        GitlabAdapter::new(ApiClient::new(credential, transport.clone()).expect("client"))
+        GitlabAdapter::new(ApiClient::new(credential, transport).expect("client"))
             .expect("adapter"),
     );
     let timestamp = Timestamp::from_epoch_seconds(1).expect("timestamp");
@@ -292,23 +317,46 @@ async fn status_only_ci_history_produces_a_ready_insight() {
         updated_at: timestamp,
         native_stack: None,
     };
-    let attempts = head_attempts(&adapter, &repository, &request).await.expect("statuses");
+    (adapter, repository, request)
+}
+
+struct DeletedPipelineJobsHttp(AtomicUsize);
+
+impl HttpTransport for DeletedPipelineJobsHttp {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        let path = request.url().path().to_owned();
+        Box::pin(async move {
+            let (status, body) = if path.ends_with("/pipelines") {
+                (
+                    StatusCode::OK,
+                    json!([{"id": DELETED_PIPELINE_ID, "sha": HEAD_OID, "status": "success"}]),
+                )
+            } else {
+                assert!(path.ends_with(DELETED_PIPELINE_JOBS_PATH));
+                (StatusCode::NOT_FOUND, json!({"message": "pipeline deleted"}))
+            };
+            Ok(HttpResponse {
+                status,
+                headers: reqwest::header::HeaderMap::new(),
+                body: serde_json::to_vec(&body).expect("pipeline response"),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn deleted_gitlab_pipeline_jobs_leave_ci_history_incomplete() {
+    let transport = Arc::new(DeletedPipelineJobsHttp(AtomicUsize::new(0)));
+    let (adapter, repository, request) = gitlab_ci_fixture(transport.clone());
+    let result = head_attempts(&adapter, &repository, &request).await;
     assert_eq!(transport.0.load(Ordering::SeqCst), 2);
-    assert_eq!(attempts.len(), 1);
-    let report = workspace_runtime::ci_insights::analyze("repository", "feature", &attempts)
-        .expect("insight");
-    let CiInsights::Ready(report) = report else { panic!("status history must be ready") };
-    assert_eq!(report.observed_attempts, 1);
-    assert_eq!(report.checks.len(), 1);
-    assert_eq!(report.checks[0].name, "legacy-status");
-    let status_failure = head_attempts(&adapter, &repository, &request)
-        .await
-        .expect_err("status failure must stay typed");
-    assert!(matches!(status_failure, CiInsightReadFailure::Error(Error::Validation { .. })));
-    let pipeline_failure = head_attempts(&adapter, &repository, &request)
-        .await
-        .expect_err("pipeline failure must stay typed");
-    assert!(matches!(pipeline_failure, CiInsightReadFailure::Error(Error::Validation { .. })));
+    assert!(matches!(
+        result,
+        Err(CiInsightReadFailure::Unavailable(
+            shared_types::CiInsightsUnavailableReason::HistoryIncomplete
+        ))
+    ));
 }
 
 impl HttpTransport for NoHttp {

@@ -183,17 +183,15 @@ fn ci_insights_json_command_parses() {
 }
 
 #[test]
-fn provider_repository_not_found_is_typed_unavailable_in_gv_insights_ci() {
+fn provider_not_found_is_not_reclassified_by_gv_insights_ci() {
     let missing = Error::ProviderResponse {
         provider: "github".to_owned(),
         status_code: shared_errors::PROVIDER_NOT_FOUND_STATUS,
         detail: "fixture repository missing".to_owned(),
     };
-    let output = gitvane_cli::commands::insights::ci_collect_failure(missing.into())
-        .expect("typed unavailable output");
-    assert_eq!(output.command, "insights.ci");
-    assert_eq!(output.result["kind"], "unavailable");
-    assert_eq!(output.result["data"]["reason"], "repositoryUnavailable");
+    let error = gitvane_cli::commands::insights::ci_collect_failure(missing.into())
+        .expect_err("provider resource misses must retain their source");
+    assert_eq!(error.code(), shared_errors::PROVIDER_NOT_FOUND_CODE);
 
     let denied = Error::ProviderResponse {
         provider: "github".to_owned(),

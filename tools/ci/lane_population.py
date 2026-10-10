@@ -47,7 +47,7 @@ ADDITIONAL_TESTS = (
     ('daemon-binding', 'worker_binding', 32),
     ('gitvane-daemon', 'daemon_unit', 31),
     ('gitvane-daemon', 'owned_process', 19),
-    ('gitvane-core', 'review_analysis', 8),
+    ('gitvane-core', 'review_analysis', 9),
     ('review-analysis', 'ordering', 75),
 )
 TOOLS_CI_TEST_COUNT = 262
@@ -76,7 +76,7 @@ EXPECTED_NAME_DIGESTS = {
     'agents': '1eee2b81296d7de2fd6f100ec41980cd3ad0db80d50d03c0289646dac4d31c2c',
     'ngg': 'ccdfc05883def9b7253b584540adf98e30ad6485f97548b0c9518378fac99f45',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
-    'gitvane-core/review_analysis': 'a12bed2b075383316567ad795cd46405e16cc5fe35153c3e924caf291bc22588',
+    'gitvane-core/review_analysis': 'b368e1e74c16ff915f7b6775aa4e0030db77d26335e1bfafa3d8664b92e419eb',
     'review-analysis/ordering': '45e5e941765b495485759f0c9eed369b4c4be07d38bb67a87a33dd01a65d4ae4',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
     'gitvane-core/stack_import_binding': '74fbd6048733c71e398f8e9adc448a3b880f6ed85f6a8c93509f71603ef963f7',
@@ -93,7 +93,7 @@ EXPECTED_NAME_DIGESTS = {
     'shared-types': '9c028a541418ee30b4c16b8c4d2bd96b2c82da61579e328807f018f97410cad5',
     'workspace-runtime': '8139c556f3fafb87d4277958dd2d01106000e58b6885048af6f2684200a823de',
     'workspace-runtime+lease-test-support': 'abde805dfa05e1f54c1f30d34b8244c772de67b6eb2a0622fa26f6ff8a614feb',
-    'gitvane-cli': 'f15a65bafe416b37d493d1fb3df7c1dedc3ddde1d474f52f8ef69556396487be',
+    'gitvane-cli': '7a08cce20bc43c9daeb721463d33dd8804cd0d4709c7155d82ef676297e8ed30',
 }
 MACOS_NAME_DIGESTS = {'ngg': '0e957eaed31c59c027c220bcae0feda89e09031a340611a9bdd4c4252f11dce3'}
 FILTERED_TESTS = {

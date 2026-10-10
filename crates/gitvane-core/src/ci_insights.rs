@@ -110,21 +110,14 @@ pub async fn collect(
     repository: ProviderRepository,
     number: u64,
 ) -> Result<CiInsights, Error> {
-    match collect_read(service, cache, repository, number).await {
-        Err(Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. }) => {
-            Ok(unavailable(CiInsightsUnavailableReason::RepositoryUnavailable))
-        }
-        other => other,
-    }
-}
-
-async fn collect_read(
-    service: &ProviderService,
-    cache: &store::StoreHandle,
-    repository: ProviderRepository,
-    number: u64,
-) -> Result<CiInsights, Error> {
-    let (connection, identity) = resolve_provider_review_read_target(service, &repository).await?;
+    let (connection, identity) =
+        match resolve_provider_review_read_target(service, &repository).await {
+            Ok(target) => target,
+            Err(Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. }) => {
+                return Ok(unavailable(CiInsightsUnavailableReason::RepositoryUnavailable));
+            }
+            Err(error) => return Err(error),
+        };
     let request = connection.request(&identity, number).await?;
     if request.number != number || request.source.ref_name.is_empty() {
         return Err(Error::Validation { reason: INVALID_REQUEST.to_owned() });
@@ -250,13 +243,25 @@ async fn gitlab_attempts(
     let mut cursor = PageCursor::First;
     let mut complete = false;
     for _ in 0..MAX_CHECK_PAGES {
-        let page = if request.from_fork {
+        let first_page = matches!(&cursor, PageCursor::First);
+        let response = if request.from_fork {
             adapter
                 .merge_request_pipelines(repository, request.number, &request.head_oid, cursor)
                 .await
         } else {
             adapter.pipelines(repository, &request.head_oid, cursor).await
-        }?;
+        };
+        let page = match response {
+            Ok(page) => page,
+            Err(Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. })
+                if first_page && !request.from_fork =>
+            {
+                return Err(CiInsightReadFailure::Unavailable(
+                    CiInsightsUnavailableReason::RepositoryUnavailable,
+                ));
+            }
+            Err(error) => return Err(error.into()),
+        };
         let next = page.cursor();
         pipelines.extend(page.items);
         if pipelines.len() > MAX_PIPELINES {
@@ -286,8 +291,18 @@ async fn gitlab_attempts(
         let mut cursor = PageCursor::First;
         let mut complete = false;
         for _ in 0..MAX_CHECK_PAGES {
-            let page =
-                adapter.job_attempts(repository, pipeline_id, &request.head_oid, cursor).await?;
+            let page = match adapter
+                .job_attempts(repository, pipeline_id, &request.head_oid, cursor)
+                .await
+            {
+                Ok(page) => page,
+                Err(Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. }) => {
+                    return Err(CiInsightReadFailure::Unavailable(
+                        CiInsightsUnavailableReason::HistoryIncomplete,
+                    ));
+                }
+                Err(error) => return Err(error.into()),
+            };
             let next = page.cursor();
             if attempts.len() + page.items.len() > CI_INSIGHT_MAX_ATTEMPTS {
                 return Err(CiInsightReadFailure::Unavailable(

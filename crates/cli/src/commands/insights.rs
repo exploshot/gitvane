@@ -339,7 +339,7 @@ pub async fn run(number: Option<u64>, global: &GlobalArgs) -> Result<Output, Fai
 }
 
 pub fn ci_collect_failure(error: Failure) -> Result<Output, Failure> {
-    if repository_gone(&error) || error.code() == shared_errors::PROVIDER_NOT_FOUND_CODE {
+    if repository_gone(&error) {
         output(&unavailable_ci(CiInsightsUnavailableReason::RepositoryUnavailable))
     } else {
         Err(error)

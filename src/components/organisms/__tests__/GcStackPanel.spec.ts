@@ -735,7 +735,7 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-create-save]').trigger('click')
     await flushPromises()
 
-    expect(mockCommands.createStack).toHaveBeenCalledWith(repoPath, 'Delivery', 'main', 'feature/a')
+    expect(mockCommands.createStack).toHaveBeenCalledWith(repoPath, { displayName: 'Delivery', trunkBranch: 'main', initialBranch: 'feature/a' })
     expect(store.stateFor(repoPath).stacks).toEqual([created])
     expect(store.selectedStack(repoPath)?.id).toBe(created.id)
     expect(wrapper.find('[data-stack-create-form]').exists()).toBe(false)

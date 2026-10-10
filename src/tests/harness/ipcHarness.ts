@@ -292,6 +292,14 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   pullBranch: notFixtured('pullBranch'),
   getRepositoryStatus: notFixtured('getRepositoryStatus'),
   getRepositoryChangeToken: notFixtured('getRepositoryChangeToken'),
+  getRepositorySettings: vi.fn(async () => ({
+    status: 'ok' as const,
+    data: { structuralMergeEnabled: true },
+  })),
+  setRepositorySettings: vi.fn(async (_repoPath: string, structuralMergeEnabled: boolean) => ({
+    status: 'ok' as const,
+    data: { structuralMergeEnabled },
+  })),
   watchRepository: notFixtured('watchRepository'),
   unwatchRepository: notFixtured('unwatchRepository'),
   listSubmodules: notFixtured('listSubmodules'),

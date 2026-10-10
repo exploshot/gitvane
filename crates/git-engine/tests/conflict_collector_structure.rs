@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use syn::visit::Visit;
 
-const EXPECTED_UNION_CALLS: usize = 6;
+const EXPECTED_UNION_CALLS: usize = 7;
 const EXPECTED_FIRST_SIDE_CALLS: usize = 2;
 const MIN_SOURCE_FILES: usize = 20;
 

@@ -1551,7 +1551,7 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
             ),
         }
         if let Some(index) = positional_index(&tool.command, arg) {
-            positionals.insert(index, words);
+            positionals.insert(index, (arg.is_last_set(), words));
         } else if matches!(arg.get_action(), ArgAction::Append | ArgAction::Set) {
             let flag = option_name(arg).map_err(argument_error)?;
             for word in words {
@@ -1562,9 +1562,17 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
         }
     }
     if !positionals.is_empty() {
-        options.push("--".to_owned());
-        for words in positionals.into_values() {
+        let has_last_positional = tool.command.get_positionals().any(Arg::is_last_set);
+        let mut first = true;
+        for (is_last, words) in positionals.into_values() {
+            if words.is_empty() {
+                continue;
+            }
+            if is_last || (first && !has_last_positional) {
+                options.push("--".to_owned());
+            }
             options.extend(words);
+            first = false;
         }
     }
     if options.len() > MAX_ARGUMENTS {

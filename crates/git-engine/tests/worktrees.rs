@@ -86,6 +86,7 @@ const REMOVAL_RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
 const REMOVAL_STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
 const STAGED_CHECKOUT_DIRECTORY: &str = "checkout";
 const REMOVAL_PROVENANCE_FILE: &str = "provenance";
+const REMOVAL_REPOSITORY_IDENTITY_FILE: &str = "repository-identity";
 #[cfg(unix)]
 const STAGED_DELETE_QUARANTINE_PREFIX: &str = "gitvane-staged-prune-";
 #[cfg(unix)]
@@ -1099,6 +1100,11 @@ fn prune_does_not_list_sibling_repository_staging() {
         .keep();
     let token = stage.file_name().unwrap().to_str().unwrap();
     std::fs::write(stage.join(REMOVAL_PROVENANCE_FILE), token).unwrap();
+    std::fs::write(
+        stage.join(REMOVAL_REPOSITORY_IDENTITY_FILE),
+        second.repo.commondir().canonicalize().unwrap().as_os_str().as_encoded_bytes(),
+    )
+    .unwrap();
     let recovery = second.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
     std::fs::create_dir(&recovery).unwrap();
     let marker = recovery.join(token);
@@ -1120,6 +1126,94 @@ fn prune_does_not_list_sibling_repository_staging() {
     assert!(result.unrecovered_staged_paths.is_empty());
     assert!(stage.is_dir());
     assert!(marker.is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_does_not_list_sibling_repository_quarantine_or_cleanup() {
+    let root = tempfile::tempdir().unwrap();
+    let first = build_fixture_at(root.path().join("first"));
+    let second = build_fixture_at(root.path().join("second"));
+    let staging_root = root.path().join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir(&staging_root).unwrap();
+    let stage = tempfile::Builder::new()
+        .prefix(CHECKOUT_STAGING_PREFIX)
+        .tempdir_in(&staging_root)
+        .unwrap()
+        .keep();
+    let token = stage.file_name().unwrap().to_str().unwrap();
+    std::fs::write(stage.join(REMOVAL_PROVENANCE_FILE), token).unwrap();
+    let quarantine = tempfile::Builder::new()
+        .prefix(STAGED_DELETE_QUARANTINE_PREFIX)
+        .tempdir_in(&staging_root)
+        .unwrap()
+        .keep();
+    let cleanup = tempfile::Builder::new()
+        .prefix(git_engine::staged_directory_removal::QUARANTINE_CLEANUP_PREFIX)
+        .tempdir_in(&staging_root)
+        .unwrap()
+        .keep();
+    let staged_identity = std::fs::metadata(&stage).unwrap();
+    let quarantine_identity = std::fs::metadata(&quarantine).unwrap();
+    let cleanup_identity = std::fs::metadata(&cleanup).unwrap();
+    let recovery = second.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    std::fs::write(
+        recovery.join(token),
+        serde_json::to_vec(&serde_json::json!({
+            "repository_identity": second.repo.commondir().canonicalize().unwrap(),
+            "original_checkout": root.path().join("removed"),
+            "admin": second.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join("removed"),
+            "staging_directory": stage,
+            "token": token,
+            "quarantine": {
+                "path": quarantine,
+                "staging_device": staged_identity.dev(),
+                "staging_inode": staged_identity.ino(),
+                "quarantine_device": quarantine_identity.dev(),
+                "quarantine_inode": quarantine_identity.ino(),
+                "holder": {
+                    "path": cleanup,
+                    "identity": [cleanup_identity.dev(), cleanup_identity.ino()],
+                },
+            },
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let result = git_engine::prune_worktrees(repo_path(&first)).unwrap();
+
+    assert!(result.unrecovered_staged_paths.is_empty());
+    assert!(stage.is_dir());
+    assert!(quarantine.is_dir());
+    assert!(cleanup.is_dir());
+}
+
+#[test]
+fn prune_lists_owned_staging_with_provenance_before_recovery_marker() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = build_fixture_at(root.path().join("repository"));
+    let staging_root = root.path().join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir(&staging_root).unwrap();
+    let stage = tempfile::Builder::new()
+        .prefix(CHECKOUT_STAGING_PREFIX)
+        .tempdir_in(&staging_root)
+        .unwrap()
+        .keep();
+    let token = stage.file_name().unwrap().to_str().unwrap();
+    std::fs::write(stage.join(REMOVAL_PROVENANCE_FILE), token).unwrap();
+    std::fs::write(
+        stage.join(REMOVAL_REPOSITORY_IDENTITY_FILE),
+        fixture.repo.commondir().canonicalize().unwrap().as_os_str().as_encoded_bytes(),
+    )
+    .unwrap();
+
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+
+    assert_eq!(result.unrecovered_staged_paths, vec![stage.to_str().unwrap().to_owned()]);
+    assert!(stage.is_dir());
+    assert!(!fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY).exists());
 }
 
 #[cfg(unix)]

@@ -166,7 +166,7 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 69;
+const READ_REGISTRY_COMMANDS: usize = 70;
 const TYPED_READ_COMMANDS: usize = 39;
 const REMOTE_SAMPLE_VARIANT: &str = "MessageInsightsSample";
 const REMOTE_SAMPLE_COMMANDS: usize = 1;

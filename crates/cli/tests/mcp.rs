@@ -2800,6 +2800,7 @@ fn positional_array_limits_include_separator_and_other_options() {
         "oneline",
         "follow",
         "path",
+        "paths",
         "pickaxe_regex",
         "pickaxe_string",
     ];
@@ -3835,6 +3836,13 @@ fn structured_tool_arguments_dispatch_and_reject_wrong_types() {
         "params": {"name": "log", "arguments": {"limit": 1, "refs": ["HEAD"]}}
     }));
     assert_eq!(log["result"]["structuredContent"], expected_log);
+    let (_, expected_path_log) =
+        json_in(&fixture.path, ["log", "--limit", "1", "HEAD", "--", common::TRACKED]);
+    let path_log = server.send(&json!({
+        "jsonrpc": "2.0", "id": 74, "method": "tools/call",
+        "params": {"name": "log", "arguments": {"limit": 1, "refs": ["HEAD"], "paths": [common::TRACKED]}}
+    }));
+    assert_eq!(path_log["result"]["structuredContent"], expected_path_log);
     let invalid = server.send(&json!({
         "jsonrpc": "2.0", "id": 71, "method": "tools/call",
         "params": {"name": "fetch", "arguments": {"remote_name": 42}}

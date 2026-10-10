@@ -74,6 +74,7 @@ const REMOVAL_ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
 pub(crate) const REMOVAL_STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
 const REMOVAL_RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
 const REMOVAL_PROVENANCE_FILE: &str = "provenance";
+const REMOVAL_REPOSITORY_IDENTITY_FILE: &str = "repository-identity";
 const MACOS_FINDER_FILE: &str = ".DS_Store";
 const MAX_REMOVAL_PROVENANCE_BYTES: u64 = 32 * 1024;
 const REMOVAL_RECORD_VERSION: u8 = 1;
@@ -1428,7 +1429,7 @@ fn remove_worktree_internal(
         .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     let staged = staging.path().join(STAGED_CHECKOUT_DIRECTORY);
     admin_staging.close().map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    write_staging_provenance_token(staging.path())?;
+    write_staging_provenance_token(staging.path(), repo.commondir())?;
     let record = RemovalRecord {
         version: REMOVAL_RECORD_VERSION,
         checkout: checkout.to_path_buf(),
@@ -1672,11 +1673,23 @@ fn write_removal_record(
     Ok(path)
 }
 
-fn write_staging_provenance_token(staging: &Path) -> Result<(), Error> {
+fn write_staging_provenance_token(staging: &Path, common: &Path) -> Result<(), Error> {
     let token = staging
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, INVALID_REMOVAL_PROVENANCE))?;
+    let common = common
+        .canonicalize()
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    let mut identity = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(staging.join(REMOVAL_REPOSITORY_IDENTITY_FILE))
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    identity
+        .write_all(common.as_os_str().as_encoded_bytes())
+        .and_then(|()| identity.sync_all())
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -2430,7 +2443,10 @@ fn staging_contents_match(path: &Path, provenance_name: Option<&str>) -> Result<
         }
         if (name.as_os_str() != std::ffi::OsStr::new(MACOS_FINDER_FILE)
             && !provenance_name
-                .is_some_and(|provenance| name.as_os_str() == std::ffi::OsStr::new(provenance)))
+                .is_some_and(|provenance| name.as_os_str() == std::ffi::OsStr::new(provenance))
+            && !provenance_name.is_some_and(|_| {
+                name.as_os_str() == std::ffi::OsStr::new(REMOVAL_REPOSITORY_IDENTITY_FILE)
+            }))
             || !entry
                 .file_type()
                 .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
@@ -2443,6 +2459,7 @@ fn staging_contents_match(path: &Path, provenance_name: Option<&str>) -> Result<
 }
 
 fn remove_recorded_staging_directory(record: &RemovalRecord, marker: &Path) -> Result<bool, Error> {
+    remove_staging_repository_identity(&record.staging, marker)?;
     #[cfg(not(unix))]
     let _ = marker;
     #[cfg(unix)]
@@ -2485,6 +2502,18 @@ fn remove_recorded_staging_directory(record: &RemovalRecord, marker: &Path) -> R
         }
     }
     Ok(removed)
+}
+
+fn remove_staging_repository_identity(staging: &Path, marker: &Path) -> Result<(), Error> {
+    let path = staging.join(REMOVAL_REPOSITORY_IDENTITY_FILE);
+    let common = marker
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| invalid_worktree(PRUNE_OPERATION, INVALID_REMOVAL_PROVENANCE))?;
+    if !staging_repository_identity_matches(&path, common)? {
+        return Ok(());
+    }
+    std::fs::remove_file(path).map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))
 }
 
 fn recover_provenance_removal(
@@ -3033,33 +3062,116 @@ fn listed_staging_belongs_to_repository(
     path: &Path,
     name: &str,
 ) -> Result<bool, Error> {
-    if !name.starts_with(REMOVAL_STAGING_PREFIX) {
-        return Ok(true);
+    let entry_metadata = std::fs::symlink_metadata(path)
+        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+    if !entry_metadata.is_dir() {
+        return Ok(name.starts_with(REMOVAL_STAGING_PREFIX));
     }
-    let provenance = path.join(REMOVAL_PROVENANCE_FILE);
-    match std::fs::symlink_metadata(&provenance) {
+    let identity = path.join(REMOVAL_REPOSITORY_IDENTITY_FILE);
+    match std::fs::symlink_metadata(&identity) {
+        Ok(_) => return staging_repository_identity_matches(&identity, common),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) => {}
+        Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+    }
+    let recovery = common.join(REMOVAL_RECOVERY_DIRECTORY);
+    let entries = match std::fs::read_dir(recovery) {
+        Ok(entries) => Some(entries),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+    };
+    if let Some(entries) = entries {
+        for entry in entries {
+            let entry = entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+            let marker = entry.path();
+            match read_removal_record(&marker) {
+                RemovalRecordRead::Checkout(record)
+                    if removal_record_matches(common, &marker, &record) =>
+                {
+                    if record.staging == path
+                        || record.quarantine.as_ref().is_some_and(|quarantine| {
+                            quarantine.path == path
+                                || quarantine
+                                    .holder
+                                    .as_ref()
+                                    .is_some_and(|holder| holder.path == path)
+                        })
+                    {
+                        return Ok(true);
+                    }
+                }
+                RemovalRecordRead::Provenance(record)
+                    if provenance_paths_match(common, &marker, &record)? =>
+                {
+                    if record.staging_directory == path
+                        || record.quarantine.as_ref().is_some_and(|quarantine| {
+                            quarantine.path == path
+                                || quarantine
+                                    .holder
+                                    .as_ref()
+                                    .is_some_and(|holder| holder.path == path)
+                        })
+                    {
+                        return Ok(true);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if !name.starts_with(REMOVAL_STAGING_PREFIX) {
+        return Ok(false);
+    }
+    match std::fs::symlink_metadata(path.join(REMOVAL_PROVENANCE_FILE)) {
         Err(error)
             if matches!(
                 error.kind(),
                 std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
             ) =>
         {
-            return Ok(true);
+            Ok(true)
+        }
+        Ok(_) => Ok(false),
+        Err(error) => Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+    }
+}
+
+fn staging_repository_identity_matches(path: &Path, common: &Path) -> Result<bool, Error> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(false);
         }
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
-        Ok(_) => {}
+    };
+    let expected = common.as_os_str().as_encoded_bytes();
+    if !metadata.is_file() || metadata.len() != expected.len() as u64 {
+        return Ok(false);
     }
-    let marker = common.join(REMOVAL_RECOVERY_DIRECTORY).join(name);
-    Ok(match read_removal_record(&marker) {
-        RemovalRecordRead::Checkout(record) => {
-            record.staging == path
-                && record.admin.parent() == Some(common.join(WORKTREE_ADMIN_DIR).as_path())
-        }
-        RemovalRecordRead::Provenance(record) => {
-            record.repository_identity == common && record.staging_directory == path
-        }
-        RemovalRecordRead::Admin(_) | RemovalRecordRead::Invalid => false,
-    })
+    let file = std::fs::File::open(path)
+        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+    let opened =
+        file.metadata().map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+    if !opened.is_file() || opened.len() != metadata.len() {
+        return Ok(false);
+    }
+    #[cfg(unix)]
+    if (opened.dev(), opened.ino()) != (metadata.dev(), metadata.ino()) {
+        return Ok(false);
+    }
+    let mut bytes = Vec::new();
+    file.take(expected.len() as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+    Ok(bytes == expected)
 }
 
 pub fn get_worktree_states(

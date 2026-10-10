@@ -22,7 +22,7 @@ use store::sql_schema::{
     pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
     pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
     recent_repository, recent_repository_import, repository, repository_configuration_legacy_keys,
-    repository_provider_link, review_analysis, review_analysis_chunk,
+    repository_provider_link, repository_settings, review_analysis, review_analysis_chunk,
     review_analysis_configured_teammate, review_analysis_file_index,
     review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
     review_draft, review_mark, review_mark_head, saved_pr_inbox_filter, saved_pr_view,
@@ -1009,6 +1009,17 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String, String, i64)>(&mut connection)
         .expect("repository provider link projection");
     assert!(repository_provider_links.is_empty());
+    covered += 1;
+
+    let repository_setting_rows = repository_settings::table
+        .select((
+            repository_settings::repository_identity,
+            repository_settings::structural_merge_enabled,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, bool)>(&mut connection)
+        .expect("repository settings projection");
+    assert!(repository_setting_rows.is_empty());
     covered += 1;
 
     let pull_request_reviewers = pull_request_reviewer::table

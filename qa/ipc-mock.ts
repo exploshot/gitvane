@@ -119,6 +119,7 @@ import type {
   RunToolGrantPreview,
   RepositoryGrantList,
   RepositoryStatus,
+  RepositorySettings,
   RepositoryWatchSubscription,
   ResolveRemoteBranchReviewResolution,
   ReverseRepositoryLinkResolution,
@@ -238,6 +239,8 @@ const TOOLING_GRANT_FENCE = 1
 const TOOLING_GRANT_DURATION_MS = 60_000
 const TOOLING_ROLE_TOOLS: GitVaneTool[] = ['repository_status', 'commit_diff', 'commit_proposal']
 let toolingApprovalScope: ToolApprovalScope = 'global'
+const DEFAULT_STRUCTURAL_MERGE_ENABLED = true
+const repositoryStructuralMergeEnabled = new Map<string, boolean>()
 let toolingActivation: McpServerActivation | null = null
 const REVIEW_ANALYSIS_ORDER_RULE_DIGEST = REVIEW_ANALYSIS_ORDER_RULE_DIGEST_CHARACTER.repeat(
   SHA256_HEX_LENGTH,
@@ -700,6 +703,7 @@ export const control = {
     stashSequence = 0
     jobSequence = 0
     toolingApprovalScope = 'global'
+    repositoryStructuralMergeEnabled.clear()
     toolingActivation = null
     control.dialogPath = DEFAULT_PATH
   },
@@ -1203,6 +1207,21 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   get_repository_status: () => status,
   get_repository_change_token: (): string => HEAD_SHA,
+  get_repository_settings: (args): RepositorySettings => {
+    if (typeof args?.repoPath !== 'string') {
+      throw { code: 'validation', message: 'Missing repository path' } satisfies IpcError
+    }
+    return {
+      structuralMergeEnabled: repositoryStructuralMergeEnabled.get(args.repoPath) ?? DEFAULT_STRUCTURAL_MERGE_ENABLED,
+    }
+  },
+  set_repository_settings: (args): RepositorySettings => {
+    if (typeof args?.repoPath !== 'string' || typeof args.structuralMergeEnabled !== 'boolean') {
+      throw { code: 'validation', message: 'Missing structural merge setting' } satisfies IpcError
+    }
+    repositoryStructuralMergeEnabled.set(args.repoPath, args.structuralMergeEnabled)
+    return { structuralMergeEnabled: args.structuralMergeEnabled }
+  },
   watch_repository: (): RepositoryWatchSubscription => ({
     subscription: 0, repoPath: DEFAULT_PATH, generation: 0, watchedDirectories: 0,
   }),

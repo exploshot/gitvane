@@ -17,7 +17,7 @@ import viteConfig from '../../vite.config'
 const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
 const STORE_SCHEMA_PATH = 'crates/store/src/schema.rs'
-const QA_REGISTERED_COMMAND_COUNT = 377
+const QA_REGISTERED_COMMAND_COUNT = 379
 const QA_INSIGHT_COMMAND_COUNT = 9
 const QA_PLUGIN_NAME = 'ngg-qa-ipc'
 const QA_STACK_REPO = '/qa/gitvane'
@@ -111,6 +111,23 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
     await expect(internals.invoke('get_changelog', {
       repoPath: QA_STACK_REPO, fromRef: 'main', toRef: 'HEAD',
     })).rejects.toMatchObject({ code: 'ipc', message: QA_COMMAND_UNAVAILABLE })
+  })
+
+  it('keeps repository settings scoped to each QA repository', async () => {
+    control.reset()
+    expect(await internals.invoke('get_repository_settings', { repoPath: QA_STACK_REPO })).toEqual({
+      structuralMergeEnabled: true,
+    })
+    expect(await internals.invoke('set_repository_settings', {
+      repoPath: QA_STACK_REPO, structuralMergeEnabled: false,
+    })).toEqual({ structuralMergeEnabled: false })
+    expect(await internals.invoke('get_repository_settings', { repoPath: QA_STACK_REPO })).toEqual({
+      structuralMergeEnabled: false,
+    })
+    expect(await internals.invoke('get_repository_settings', { repoPath: STASH_REPO })).toEqual({
+      structuralMergeEnabled: true,
+    })
+    control.reset()
   })
 
   it('covers bus conversations and conflict agent drafts with empty QA state', async () => {

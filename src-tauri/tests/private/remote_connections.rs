@@ -23,6 +23,8 @@ const SHUTDOWN_RETRY_TEST_DEADLINE: Duration = Duration::from_millis(20);
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
 const FIXTURE_REPO_GRANT: &str = "fixture-grant-one";
 const OUT_OF_SCOPE_GRANT: &str = "fixture-grant-other";
+const OUT_OF_SCOPE_HOST: &str = "other.example.test";
+const FIXTURE_HOST: &str = "fixture.example.test";
 const INSIGHTS_WINDOW: &str = "insights";
 const INSIGHTS_INTENT: &[u8] = br#"{"schemaVersion":1,"host":"fixture.example.test","port":22,"repository":{"label":"Remote fixture","path":"/fixture/repository"}}"#;
 const FIXTURE_HOST_GRANT: &str = "fixture-host-grant-one";
@@ -122,6 +124,20 @@ async fn repository_pr_insights_command_admits_grant_before_unavailable_state() 
     .expect_err("active session must refuse ungranted endpoint");
     assert_eq!(denied.code, IpcErrorCode::RepositoryNotInSession);
 
+    let different_host = endpoint.replace(FIXTURE_HOST, OUT_OF_SCOPE_HOST);
+    assert_ne!(different_host, endpoint);
+    let denied = crate::repository_insights_commands::repository_pr_insights_command(
+        different_host,
+        window.clone(),
+        app.state::<super::service::RemoteConnectionService>().inner(),
+        app.state::<RemoteWindowRegistry>().inner(),
+        app.state::<Arc<store::SqlStore>>().inner(),
+        app.state::<Arc<store::StoreHandle>>().inner(),
+    )
+    .await
+    .expect_err("active session must refuse another host");
+    assert_eq!(denied.code, IpcErrorCode::RepositoryNotInSession);
+
     let admitted = crate::repository_insights_commands::repository_pr_insights_command(
         endpoint.clone(),
         window.clone(),
@@ -161,6 +177,93 @@ async fn repository_pr_insights_command_admits_grant_before_unavailable_state() 
         fixture.joined().await;
     }
 }
+
+#[tokio::test]
+async fn repository_pr_insights_reports_session_loss_after_peer_closes_during_read() {
+    let (directory, connections) = isolated_arc_registry();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let read_started = Arc::new(tokio::sync::Notify::new());
+    let handler = ReadFixture::default();
+    *handler.0.read_started.lock().unwrap() = Some(Arc::clone(&read_started));
+    let (connector, mut fixtures) = service_connector_with(
+        Arc::clone(&connections),
+        vec![handler],
+        entered,
+        Arc::clone(&release),
+        0,
+    )
+    .await;
+    assert_eq!(fixtures.len(), 1);
+    let ServiceFixture { root: _root, server } = fixtures.pop().expect("server fixture");
+    assert!(fixtures.is_empty());
+    let service = super::service::RemoteConnectionService::with_connector(
+        Handle::current(),
+        connections,
+        connector,
+    );
+    let registered = service
+        .insert(service.scope(INSIGHTS_WINDOW.to_owned(), service_window()))
+        .await
+        .expect("registered window");
+    let windows = RemoteWindowRegistry::default();
+    windows.insert(INSIGHTS_WINDOW.to_owned(), registered.clone()).expect("registry");
+    let intent = shared_types::remote_connect::decode_remote_connect_intent(INSIGHTS_INTENT)
+        .expect("intent");
+    release.notify_one();
+    let catalog = service.connect(&registered, intent).await.expect("connected session");
+    let endpoint = catalog.repositories()[0].endpoint().to_owned();
+    let reader = service.clone();
+    let read_window = registered.clone();
+    let read_endpoint = endpoint.clone();
+    let pending = tokio::spawn(async move {
+        reader
+            .request(
+                &read_window,
+                &read_endpoint,
+                RepositoryOperation::Read(ReadOperation::Branches {}),
+            )
+            .await
+    });
+    tokio::time::timeout(WAIT, read_started.notified()).await.expect("read started");
+    server.abort();
+    let read = tokio::time::timeout(WAIT, pending).await.expect("read settled").expect("read task");
+    assert!(matches!(read, Err(Error::RemotePeerClosed)));
+    let closed = server.await.expect_err("server aborted");
+    assert!(closed.is_cancelled());
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if matches!(
+                service.admit_repository(&registered, &endpoint),
+                Err(Error::RemoteSessionUnavailable)
+            ) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("session retired");
+    let sql = Arc::new(store::open_peer_sql_store(directory.path()).expect("SQL store"));
+    let instance = store::CacheInstance::cli().expect("cache instance");
+    let (cache, _) = store::open_cache_store(directory.path(), &instance).expect("cache store");
+    let route = super::routing::RemoteRoute::labelled(INSIGHTS_WINDOW, &service, &windows);
+    let state = crate::repository_insights_commands::repository_pr_insights_state(
+        &endpoint,
+        route,
+        &sql,
+        &Arc::new(cache),
+    )
+    .await
+    .expect("peer loss must be unavailable");
+    assert!(matches!(
+        state,
+        shared_types::RepositoryPrInsightsState::Unavailable {
+            reason: shared_types::PrInsightsUnavailableReason::RemoteSession,
+        }
+    ));
+    let _shutdown = tokio::time::timeout(WAIT, service.shutdown()).await.expect("shutdown settled");
+}
 pub(super) struct Handler {
     effects: AtomicUsize,
     sha: Mutex<String>,
@@ -169,6 +272,7 @@ pub(super) struct Handler {
     welcome: Mutex<Option<ServerWelcome>>,
     clone_started: Mutex<Option<Arc<tokio::sync::Notify>>>,
     clone_release: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    read_started: Mutex<Option<Arc<tokio::sync::Notify>>>,
 }
 impl Default for Handler {
     fn default() -> Self {
@@ -181,6 +285,7 @@ impl Default for Handler {
             welcome: Mutex::new(None),
             clone_started: Mutex::new(None),
             clone_release: Mutex::new(None),
+            read_started: Mutex::new(None),
         }
     }
 }
@@ -298,6 +403,11 @@ impl ReadHandler for ReadFixture {
     ) -> BackendResult<Self::Output> {
         if matches!(request.params, RepositoryOperation::Read(ReadOperation::Branches {})) {
             self.0.effects.fetch_add(1, Ordering::SeqCst);
+            let read_started = self.0.read_started.lock().unwrap().clone();
+            if let Some(started) = read_started {
+                started.notify_one();
+                std::future::pending::<()>().await;
+            }
             return Ok(RepositoryResult::Read(ReadResult::Branches(vec![BranchRef {
                 name: "main".into(),
                 full_name: "refs/heads/main".into(),
@@ -680,31 +790,18 @@ async fn only_catalog_endpoints_route_and_unknown_mutation_outcomes_remain_typed
     let uncommitted = registry
         .request(&owner, &endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
         .await;
-    let Err(error) = uncommitted else { panic!("uncommitted publication must refuse routing") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "remote session retired");
+    assert!(matches!(uncommitted, Err(Error::RemoteSessionUnavailable)));
     let catalog = publication.commit().unwrap();
     assert_eq!(catalog.repositories().len(), 1);
     assert_eq!(catalog.repositories()[0].label().as_str(), "Remote fixture");
     let operation = RepositoryOperation::Read(ReadOperation::Branches {});
-    let cases = [
-        ("/local/repository", "local endpoint cannot use remote routing"),
-        ("remote://unknown/repository", "remote endpoint not registered"),
-    ];
-    let expected_refusals = cases.len();
-    let mut refusals = Vec::new();
-    for (unknown, expected) in cases {
-        match registry.request(&owner, unknown, operation.clone()).await {
-            Err(Error::RemoteTransport { reason }) => {
-                assert_eq!(reason, expected, "{unknown}");
-                refusals.push(reason);
-            }
-            _ => panic!("{unknown} must be refused before routing"),
-        }
-    }
-    assert_eq!(refusals.len(), expected_refusals);
+    let local = registry.request(&owner, "/local/repository", operation.clone()).await;
+    assert!(matches!(
+        local,
+        Err(Error::RemoteTransport { reason: "local endpoint cannot use remote routing" })
+    ));
+    let unknown = registry.request(&owner, "remote://unknown/repository", operation.clone()).await;
+    assert!(matches!(unknown, Err(Error::RepositoryNotInSession { path: None })));
     assert_eq!(handler.0.effects.load(Ordering::SeqCst), 0);
     let result = registry.request(&owner, &endpoint, operation).await.unwrap();
     let RpcResponse::Success(success) = result else { panic!("expected populated branch result") };
@@ -732,10 +829,7 @@ async fn only_catalog_endpoints_route_and_unknown_mutation_outcomes_remain_typed
         .request(&owner, &endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
         .await;
     let Err(error) = after_shutdown else { panic!("closed registry must refuse routing") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "remote registry closed");
+    assert!(matches!(error, Error::RemoteSessionUnavailable));
     assert_eq!(handler.0.effects.load(Ordering::SeqCst), 2);
     {
         let events = emitted.lock().unwrap();
@@ -773,10 +867,7 @@ async fn dropping_uncommitted_publication_retires_routes_and_keeps_cleanup_owned
         .request(&owner, &endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
         .await;
     let Err(error) = dropped else { panic!("dropped publication must refuse routing") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "remote session retired");
+    assert!(matches!(error, Error::RemoteSessionUnavailable));
     tokio::time::timeout(WAIT, session.observe()).await.unwrap().unwrap();
     assert!(lock(&registry.state).unwrap().endpoints.is_empty());
     assert!(events.lock().unwrap().is_empty());
@@ -834,11 +925,7 @@ async fn closing_one_window_preserves_other_populated_route_and_bound_disconnect
             RepositoryOperation::Read(ReadOperation::Branches {}),
         )
         .await;
-    let Err(error) = cross_window else { panic!("cross-window routing must be refused") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "remote endpoint belongs to another window");
+    assert!(matches!(cross_window, Err(Error::RepositoryNotInSession { path: None })));
     assert_eq!(handler_a.0.effects.load(Ordering::SeqCst), 0);
     *handler_b.0.sha.lock().unwrap() = "b".repeat(40);
     handler_a.0.publish(WIDE_GENERATION, InvalidationKind::ResyncRequired);
@@ -874,11 +961,7 @@ async fn closing_one_window_preserves_other_populated_route_and_bound_disconnect
             RepositoryOperation::Read(ReadOperation::Branches {}),
         )
         .await;
-    let Err(error) = after_close else { panic!("closed window must refuse routing") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "remote registry closed");
+    assert!(matches!(after_close, Err(Error::RemoteSessionUnavailable)));
     let response = registry
         .request(
             &owner_b,
@@ -1050,11 +1133,7 @@ async fn panicked_emitter_retirement_removes_retained_endpoint_bindings() {
     let refused = registry
         .request(&owner, endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
         .await;
-    let Err(error) = refused else { panic!("a retired endpoint cannot route") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "remote endpoint not registered");
+    assert!(matches!(refused, Err(Error::RemoteSessionUnavailable)));
     assert!(matches!(registry.reap_finished().await, Err(ConnectError::SupervisorStopped)));
     assert!(lock(&registry.state).unwrap().sessions.is_empty());
     assert!(lock(&registry.state).unwrap().endpoints.is_empty());
@@ -1272,11 +1351,7 @@ async fn full_registry_refuses_without_partial_bindings_or_disturbing_populated_
     let never_registered = registry
         .request(&owner, rejected_endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
         .await;
-    let Err(error) = never_registered else { panic!("rejected endpoint cannot route") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "remote endpoint not registered");
+    assert!(matches!(never_registered, Err(Error::RepositoryNotInSession { path: None })));
     assert!(!rejected_socket.exists());
     assert_eq!(handler.0.effects.load(Ordering::SeqCst), 0);
     await_closed(root.path(), server).await;

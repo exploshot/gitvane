@@ -101,6 +101,8 @@ const RESULT_MISMATCH: &str = "remote result mismatch";
 const INVALID_READ_RESPONSE: &str = "indexed history response is invalid";
 const MUTATION_JOB: &str = "remote mutations do not accept a job identity";
 const WINDOW_UNREGISTERED: &str = "remote window not registered";
+const FIXTURE_HOST: &str = "fixture.example.test";
+const OUT_OF_SCOPE_HOST: &str = "other.example.test";
 const FOREIGN_ENDPOINT: &str = "remote endpoint belongs to another window";
 const REGISTRY_CLOSED: &str = "remote registry closed";
 const FOREIGN_JOB: &str = "remote job belongs to another window";
@@ -929,6 +931,22 @@ async fn unknown_foreign_and_unrouted_windows_are_refused_without_local_fallback
     }
     assert!(harness.observed(0).is_empty(), "{:?}", harness.observed(0));
 
+    let different_host = endpoint.replace(FIXTURE_HOST, OUT_OF_SCOPE_HOST);
+    assert_ne!(different_host, endpoint);
+    let denied = dispatched(harness.route(MAIN), &different_host, ReadOperation::Branches {})
+        .await
+        .expect_err("another host has no active grant");
+    assert_eq!(denied.code, IpcErrorCode::RepositoryNotInSession);
+    let denied = list_leases(harness.route(MAIN), &different_host)
+        .await
+        .expect_err("lease listing requires a grant");
+    assert_eq!(denied.code, IpcErrorCode::RepositoryNotInSession);
+    let denied = list_worker_profiles(harness.route(MAIN), &different_host)
+        .await
+        .expect_err("worker listing requires a grant");
+    assert_eq!(denied.code, IpcErrorCode::RepositoryNotInSession);
+    assert!(harness.observed(0).is_empty(), "{:?}", harness.observed(0));
+
     let local = tempfile::NamedTempFile::new().unwrap();
     let local = local.path().to_str().unwrap().to_owned();
     let error = dispatched(harness.route(MAIN), &local, ReadOperation::Branches {}).await;
@@ -1305,7 +1323,7 @@ async fn no_job_index_reads_are_fenced_after_the_response_arrives() {
         }
         recover(&harness.registry.state).closed = true;
         script.gate.notify_one();
-        assert_eq!(pending.await.unwrap_err(), transport_error(REGISTRY_CLOSED));
+        assert_eq!(pending.await.unwrap_err().code, IpcErrorCode::RemoteSessionUnavailable);
         recover(&harness.registry.state).closed = false;
 
         let pending = read(route, endpoint, progress());
@@ -1318,7 +1336,7 @@ async fn no_job_index_reads_are_fenced_after_the_response_arrives() {
         retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
             .unwrap();
         script.gate.notify_one();
-        assert_eq!(pending.await.unwrap_err(), transport_error(SESSION_RETIRED));
+        assert_eq!(pending.await.unwrap_err().code, IpcErrorCode::RemoteSessionUnavailable);
         session.request_stop();
     }
 
@@ -1346,7 +1364,7 @@ async fn read_job_returns_the_fence_error_after_the_host_response() {
         recover(&harness.registry.state).closed = true;
         script.gate.notify_one();
 
-        assert_eq!(pending.await.unwrap_err(), transport_error(REGISTRY_CLOSED));
+        assert_eq!(pending.await.unwrap_err().code, IpcErrorCode::RemoteSessionUnavailable);
         assert_eq!(
             poll_job(route, &job).unwrap().phase,
             cancelled_phase(JobCancellationReason::SchedulerShutdown)

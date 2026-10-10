@@ -294,7 +294,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 if sent_id != 0 {
                     fallback.id = RequestId::new(sent_id)?;
                 }
-                unavailable_response(&fallback, sent_id != 0, CONNECTION_CLOSED)
+                unavailable_response(&fallback, sent_id != 0, transport(CONNECTION_CLOSED))
             }
         }
     }
@@ -386,7 +386,14 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                         }
                         Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| transport("pong write timed out"))?.map_err(|_| transport("pong write failed"))?; }
                         Some(Ok(Message::Pong(payload))) => heartbeat.pong(&payload)?,
-                        Some(Ok(Message::Close(_))) | None => return Err(limited(loss_limit, RemoteLossLimit::PeerClosed, CONNECTION_CLOSED)),
+                        Some(Ok(Message::Close(_))) | None => return Err(peer_closed(loss_limit)),
+                        Some(Err(error)) => {
+                            let failure = connection::socket_failure(error, "failed WebSocket frame");
+                            if matches!(failure, Error::RemotePeerClosed) {
+                                return Err(peer_closed(loss_limit));
+                            }
+                            return Err(failure);
+                        }
                         _ => return Err(transport("unsupported or failed WebSocket frame")),
                     }
                 }
@@ -433,7 +440,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                         let now = Instant::now();
                         if now >= entry.deadline {
                             entry.cancellation.request();
-                            if let Some(reply) = entry.reply.take() { let _closed_receiver = reply.send(unavailable_response(&entry.request, true, "remote read timed out")); }
+                            if let Some(reply) = entry.reply.take() { let _closed_receiver = reply.send(unavailable_response(&entry.request, true, transport("remote read timed out"))); }
                         }
                         if entry.cancellation.requested() && !entry.cancel_sent {
                             let cancel = CancelNotification {
@@ -458,10 +465,15 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
     }.await;
     for (_, mut entry) in pending {
         if let Some(reply) = entry.reply.take() {
+            let error = if matches!(&result, Err(Error::RemotePeerClosed)) {
+                Error::RemotePeerClosed
+            } else {
+                transport(CONNECTION_CLOSED)
+            };
             let _closed_receiver = reply.send(unavailable_response(
                 &entry.request,
                 entry.attempted.load(Ordering::Acquire) != 0,
-                CONNECTION_CLOSED,
+                error,
             ));
         }
     }
@@ -475,6 +487,11 @@ fn limited(
 ) -> Error {
     let _already_classified = loss_limit.set(limit);
     transport(reason)
+}
+
+fn peer_closed(loss_limit: &OnceLock<RemoteLossLimit>) -> Error {
+    let _classified = loss_limit.set(RemoteLossLimit::PeerClosed);
+    Error::RemotePeerClosed
 }
 
 fn frame_reservation(limits: &TransportLimits) -> Result<u32> {
@@ -541,7 +558,7 @@ fn register_launch<P: RpcOperation, R: 'static>(
 fn unavailable_response<P: RpcOperation, R>(
     request: &RpcRequest<P>,
     attempted: bool,
-    reason: &'static str,
+    error: Error,
 ) -> Result<RpcResponse<R>> {
     let indeterminate = matches!(
         request.method,
@@ -554,7 +571,7 @@ fn unavailable_response<P: RpcOperation, R>(
     ) || launch(request).is_some()
         || lease_break(request);
     if !attempted || !indeterminate {
-        return Err(transport(reason));
+        return Err(error);
     }
     Ok(RpcResponse::Failure(RpcErrorResponse {
         jsonrpc: JsonRpcVersion::V2,

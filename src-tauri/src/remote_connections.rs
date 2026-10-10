@@ -205,21 +205,14 @@ impl Connections {
             }
             return Err(Error::RemoteSessionUnavailable);
         }
-        let RepositoryEndpoint::Remote { host, .. } = parse_repository_endpoint(endpoint)? else {
+        let RepositoryEndpoint::Remote { .. } = parse_repository_endpoint(endpoint)? else {
             return Err(transport("local endpoint cannot use remote routing"));
         };
-        for (registered, binding) in &self.endpoints {
-            let RepositoryEndpoint::Remote { host: registered_host, .. } =
-                parse_repository_endpoint(registered)?
-            else {
-                return Err(transport("local endpoint cannot use remote routing"));
-            };
-            if host == registered_host
-                && Arc::ptr_eq(&owner.identity, &binding.session.owner.identity)
+        if self.endpoints.values().any(|binding| {
+            Arc::ptr_eq(&owner.identity, &binding.session.owner.identity)
                 && binding.session.active.load(Ordering::Acquire)
-            {
-                return Err(Error::RepositoryNotInSession { path: None });
-            }
+        }) {
+            return Err(Error::RepositoryNotInSession { path: None });
         }
         Err(Error::RemoteSessionUnavailable)
     }
@@ -230,12 +223,12 @@ impl Connections {
         session: &Arc<Session>,
     ) -> shared_errors::Result<()> {
         if self.closed || owner.closed.load(Ordering::Acquire) {
-            return Err(transport(REGISTRY_CLOSED));
+            return Err(Error::RemoteSessionUnavailable);
         }
         if !Arc::ptr_eq(&owner.identity, &session.owner.identity)
             || !self.current(endpoint, session)
         {
-            return Err(transport(SESSION_RETIRED));
+            return Err(Error::RemoteSessionUnavailable);
         }
         Ok(())
     }
@@ -437,8 +430,13 @@ impl RemoteConnections {
         operation: RepositoryOperation,
     ) -> shared_errors::Result<(RpcResponse<RepositoryResult>, workers::RemoteWorkerOrigin)> {
         remote_only(endpoint)?;
-        let binding =
-            self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?.bound(owner, endpoint)?;
+        let binding = {
+            let state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
+            if fenced(&operation) {
+                state.admit_repository(owner, endpoint)?;
+            }
+            state.bound(owner, endpoint)?
+        };
         if launches(&operation) {
             owner.output_ready()?;
         }
@@ -472,6 +470,7 @@ impl RemoteConnections {
         }
         let (binding, stop, registration) = {
             let mut state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
+            state.admit_repository(owner, endpoint)?;
             let binding = state.bound(owner, endpoint)?;
             let local_known = crate::ipc::dispatch::local_job_known(&job)?;
             let session = Arc::downgrade(&binding.session);

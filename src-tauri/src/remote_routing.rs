@@ -149,6 +149,7 @@ pub(crate) async fn list_leases(
     repo_path: &str,
 ) -> Result<Vec<AgentWorktreeLease>, IpcError> {
     let route = route.ok_or_else(unsupported)?;
+    route.admit_repository(repo_path)?;
     let operation = RepositoryOperation::LeaseControl(LeaseControlOperation::List {});
     match route.request(repo_path, operation, None).await? {
         RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases }) => {
@@ -177,6 +178,7 @@ pub(crate) async fn list_worker_profiles(
     repo_path: &str,
 ) -> Result<Vec<RemoteWorkerProfile>, IpcError> {
     let route = route.ok_or_else(unsupported)?;
+    route.admit_repository(repo_path)?;
     let window = route.window()?;
     list_worker_profiles_impl(|operation| route.service.request(&window, repo_path, operation))
         .await

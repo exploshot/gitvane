@@ -568,10 +568,11 @@ async fn disconnect_and_server_task_abort_cancel_reads_and_close_sessions() -> T
         count(&state.sessions, 0).await?;
         let held_result = timeout(WAIT, held).await??;
         let Err(error) = held_result else { panic!("held request must fail after disconnect") };
-        let Error::RemoteTransport { reason } = error else {
-            panic!("expected RemoteTransport, got {error:?}")
-        };
-        assert_eq!(reason, "remote connection closed");
+        if abort {
+            assert!(matches!(error, Error::RemotePeerClosed));
+        } else {
+            assert!(matches!(error, Error::RemoteTransport { reason: CONNECTION_CLOSED }));
+        }
     }
     Ok(())
 }

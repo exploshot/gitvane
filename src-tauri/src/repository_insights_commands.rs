@@ -46,7 +46,7 @@ pub async fn repository_pr_insights_command<R: tauri::Runtime>(
 ) -> Result<RepositoryPrInsightsState, IpcError> {
     repository_pr_insights_state(
         &repo_path,
-        crate::remote_routing::RemoteRoute::new(&window, remote, windows),
+        crate::remote_connections::routing::RemoteRoute::new(&window, remote, windows),
         sql,
         cache,
     )
@@ -55,11 +55,11 @@ pub async fn repository_pr_insights_command<R: tauri::Runtime>(
 
 pub async fn repository_pr_insights_state(
     repo_path: &str,
-    route: crate::remote_routing::RemoteRoute<'_>,
+    route: crate::remote_connections::routing::RemoteRoute<'_>,
     sql: &Arc<store::SqlStore>,
     cache: &Arc<store::StoreHandle>,
 ) -> Result<RepositoryPrInsightsState, IpcError> {
-    if crate::remote_routing::is_remote(repo_path)? {
+    if crate::remote_connections::routing::is_remote(repo_path)? {
         let reason = match route.admit_repository(repo_path) {
             Ok(()) => PrInsightsUnavailableReason::SyncedData,
             Err(error)

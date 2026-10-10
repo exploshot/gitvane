@@ -118,16 +118,18 @@ describe('repository insights', () => {
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
   })
 
-  it('renders unavailable when the remote session closes during an activity read', async () => {
-    commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'error', error: {
-      code: 'remote_session_unavailable', message: 'Remote session closed',
-    } })
-    const wrapper = mountInsights()
-    await flushPromises()
-    expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(1)
-    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
-    expect(wrapper.find('[data-ui="insights.failure"]').exists()).toBe(false)
-  })
+  it.each(['remote_session_unavailable', 'remote_peer_closed'])(
+    'renders unavailable when the remote session closes during an activity read (%s)', async code => {
+      commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'error', error: {
+        code, message: 'Remote session closed',
+      } })
+      const wrapper = mountInsights()
+      await flushPromises()
+      expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(1)
+      expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
+      expect(wrapper.find('[data-ui="insights.failure"]').exists()).toBe(false)
+    },
+  )
 
   it('keeps a remote protocol mismatch as a failure', async () => {
     commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'error', error: {

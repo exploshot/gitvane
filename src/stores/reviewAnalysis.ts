@@ -272,12 +272,13 @@ function failureSource(kind: (typeof REVIEW_FAILURE_SOURCE)[keyof typeof REVIEW_
 }
 
 function syncFailure(record: ReviewAnalysisRecord): void {
-  const current = Object.values(record.failures).at(-1)
+  const failures = Object.values(record.failures)
+  const current = failures.at(-1)
   record.error = current?.message ?? null
   record.errorDetails = current?.details ?? null
   record.recovery = current?.recovery ?? null
   record.repositoryRefusal = current?.repositoryRefusal ?? null
-  record.repositoryUnavailable = current?.repositoryUnavailable ?? false
+  record.repositoryUnavailable = failures.some(failure => failure.repositoryUnavailable)
 }
 
 function clearFailure(record: ReviewAnalysisRecord, source: string): boolean {
@@ -1100,6 +1101,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.error = null
         record.errorDetails = null
         record.failures = {}
+        record.repositoryUnavailable = false
         record.recovery = null
         try {
           await Promise.all([this.focusStack(record.activeOrdinal), this.restorePreferences(manifest.scope, key, generation)])
@@ -1214,6 +1216,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.error = null
         record.errorDetails = null
         record.failures = {}
+        record.repositoryUnavailable = false
         record.recovery = null
         try {
           await Promise.all([this.focusStack(0), this.restorePreferences(manifest.scope, key, completedGeneration)])

@@ -1,7 +1,7 @@
 import { defineComponent, h, watch } from 'vue'
 import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
@@ -28,6 +28,8 @@ import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useProvidersStore } from '@/stores/providers'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
+import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
+import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { reviewAnalysis, reviewFile, reviewSection, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { DiffFile, DiffTarget, IpcError, ProviderAccountView, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
@@ -177,6 +179,8 @@ beforeEach(() => {
   })
   mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ok(pages[ordinal]))
 })
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('review analysis store', () => {
   it('reports precompute detail and percentage on the existing analysis task', () => {
@@ -1294,6 +1298,91 @@ function visibleDiffAnalysis(): ReviewAnalysis {
   }))
   return plan
 }
+
+function mountAnalysisSurfaces(pinia: ReturnType<typeof createPinia>) {
+  vi.stubGlobal('ResizeObserver', class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  })
+  const harness = defineComponent({
+    setup() {
+      const store = useReviewAnalysisStore()
+      return () => h('div', [
+        h(GcReviewAnalysisPanel, {
+          analysis: store.active.analysis,
+          density: store.active.density,
+          error: store.active.error,
+          recovery: store.active.recovery,
+          repositoryUnavailable: store.active.repositoryUnavailable,
+        }),
+        h(GcReviewConstellation, {
+          analysis: store.active.analysis,
+          density: store.active.density,
+          error: store.active.error,
+          recovery: store.active.recovery,
+          repositoryUnavailable: store.active.repositoryUnavailable,
+        }),
+      ])
+    },
+  })
+  return mount(harness, { global: { plugins: [pinia] } })
+}
+
+it.each(['load', 'analyze'] as const)('restores both analysis surfaces when %s reaches a reused repository', async action => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const plan = visibleDiffAnalysis()
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(plan)))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  const wrapper = mountAnalysisSurfaces(pinia)
+  mockCommands.getReviewFileDiff.mockRejectedValueOnce(new ReviewAnalysisApiError({
+    code: 'repository_not_in_session', message: 'Repository grant lost',
+  }))
+  await store.ensureFileDiff('a')
+  await flushPromises()
+  expect(store.active.repositoryUnavailable).toBe(true)
+  expect(wrapper.find('.review-analysis-empty').exists()).toBe(true)
+  expect(wrapper.find('.review-rail').exists()).toBe(false)
+
+  await store[action](review, headOid)
+  await flushPromises()
+  expect(store.active.repositoryUnavailable).toBe(false)
+  expect(wrapper.find('.review-analysis-empty').exists()).toBe(false)
+  expect(wrapper.find('.review-rail').exists()).toBe(true)
+  wrapper.unmount()
+})
+
+it('keeps both surfaces hidden while any file diff has a repository failure', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  const wrapper = mountAnalysisSurfaces(pinia)
+  mockCommands.getReviewFileDiff
+    .mockRejectedValueOnce(new ReviewAnalysisApiError({ code: 'repository_not_in_session', message: 'Repository grant lost' }))
+    .mockRejectedValueOnce(new ReviewAnalysisApiError({ code: 'transport', message: 'Second diff failed' }))
+    .mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
+  await store.ensureFileDiff('a')
+  await store.ensureFileDiff('b')
+  await flushPromises()
+  expect(store.active.errorDetails).toBe('Second diff failed')
+  expect(store.active.repositoryUnavailable).toBe(true)
+  expect(wrapper.find('.review-analysis-empty').exists()).toBe(true)
+  expect(wrapper.find('.review-rail').exists()).toBe(false)
+
+  await store.ensureFileDiff('b', true)
+  expect(store.active.repositoryUnavailable).toBe(true)
+  await store.ensureFileDiff('a', true)
+  await flushPromises()
+  expect(store.active.repositoryUnavailable).toBe(false)
+  expect(wrapper.find('.review-analysis-empty').exists()).toBe(false)
+  expect(wrapper.find('.review-rail').exists()).toBe(true)
+  wrapper.unmount()
+})
 
 it('renders a persisted stack before its neighboring page finishes loading', async () => {
   const plan = visibleDiffAnalysis()

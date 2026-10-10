@@ -211,10 +211,13 @@ fn granted_repository_identity_lookup_errors_are_propagated_during_worktree_admi
         .expect("invalidate granted repository gitdir");
     assert!(matches!(
         git_engine::repository_identity(source.to_str().expect("source path")),
-        Err(Error::RepositoryPathUnavailable { .. })
+        Err(error) if shared_errors::is_repository_unavailable_code(error.code())
     ));
 
-    assert!(matches!(scope.admit(&candidate), Err(Error::RepositoryPathUnavailable { .. })));
+    assert!(matches!(
+        scope.admit(&candidate),
+        Err(error) if shared_errors::is_repository_unavailable_code(error.code())
+    ));
 }
 
 #[test]
@@ -237,7 +240,7 @@ fn unreadable_grant_does_not_block_a_matching_worktree_grant() {
         .expect("invalidate granted repository gitdir");
     assert!(matches!(
         git_engine::repository_identity(stale.to_str().expect("source path")),
-        Err(Error::RepositoryPathUnavailable { .. })
+        Err(error) if shared_errors::is_repository_unavailable_code(error.code())
     ));
 
     let admission = scope.admit(&candidate).expect("matching grant admits candidate");

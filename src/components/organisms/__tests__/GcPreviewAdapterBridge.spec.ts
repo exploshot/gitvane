@@ -1,17 +1,18 @@
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { PREVIEW_ADAPTER_PROTOCOL_VERSION } from '@/constants/preview'
 
-const source = readFileSync(new URL('../../../../src-tauri/src/preview_adapter_bridge.js', import.meta.url), 'utf8')
+const source = readFileSync(resolve('src-tauri/src/preview_adapter_bridge.js'), 'utf8')
 const install = new Function('window', 'config', `${source}\nreturn installPreviewAdapterBridge(window, config)`)
-const vueSource = readFileSync(new URL('../../../../crates/workspace-runtime/src/vue_preview_adapter.js', import.meta.url), 'utf8')
+const vueSource = readFileSync(resolve('crates/workspace-runtime/src/vue_preview_adapter.js'), 'utf8')
 const installVue = new Function('window', 'config', `${vueSource}\ninstallVuePreviewAdapter(window, config)`)
 const BRIDGE_INSTANCE_LIMIT = 256
 const BRIDGE_MESSAGE_LIMIT = 8192
 const BRIDGE_DOCUMENT_EPOCH = 1
-const svelteSource = readFileSync(new URL('../../../../crates/agents/src/microvm/preview_svelte_adapter.js', import.meta.url), 'utf8')
+const svelteSource = readFileSync(resolve('crates/agents/src/microvm/preview_svelte_adapter.js'), 'utf8')
 const installSvelte = new Function('window', 'document', svelteSource)
-const pluginSource = readFileSync(new URL('../../../../crates/agents/src/microvm/preview_svelte_plugin.mjs', import.meta.url), 'utf8')
+const pluginSource = readFileSync(resolve('crates/agents/src/microvm/preview_svelte_plugin.mjs'), 'utf8')
 const createSveltePlugin = new Function(
   `${pluginSource.replace('export default function', 'function')}\nreturn gitvaneSveltePreview`,
 )() as () => { apply: string; transformIndexHtml: () => { tag: string; attrs: { src: string } }[] }

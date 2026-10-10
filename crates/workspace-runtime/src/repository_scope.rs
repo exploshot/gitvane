@@ -453,25 +453,6 @@ impl RepositoryScope {
         for (entry, granted_metadata) in entries {
             let Some(metadata) = granted_metadata else { continue };
             if metadata.common() != common_directory {
-                let unavailable = match entry.canonical.to_str() {
-                    Some(text) => match git_engine::repository_metadata(text) {
-                        Ok(_) => false,
-                        Err(error)
-                            if shared_errors::is_repository_unavailable_code(error.code()) =>
-                        {
-                            true
-                        }
-                        Err(error) => return Err(error),
-                    },
-                    None => true,
-                };
-                if unavailable {
-                    unreadable_grant.get_or_insert_with(|| {
-                        shared_errors::Error::RepositoryPathUnavailable {
-                            path: common_directory.to_path_buf(),
-                        }
-                    });
-                }
                 continue;
             }
             let admission = match self.admit(&entry.canonical) {

@@ -638,6 +638,7 @@ const MEASURED_IO_WRONG_BYTE: u8 = b'X';
 const MALFORMED_IO_TIMING: &[u8] = b"invalid timing";
 const MEASURED_IO_BYTES: usize = 1024 * 1024;
 const MEASURED_IO_MODE: u32 = 0o644;
+const MEASURED_HOST_TIMESTAMP_SETTLE: Duration = Duration::from_millis(2);
 const MEASURED_IO_PROGRAM: &str = "/bin/python3";
 const MEASURED_WRITE_START_NS: u64 = 1;
 const MEASURED_WRITE_END_NS: u64 = 2;
@@ -2035,6 +2036,7 @@ impl Write for FakeDoorbellStream {
             file.write_all(&vec![content; MEASURED_IO_BYTES])?;
             file.sync_all()?;
             file.set_permissions(fs::Permissions::from_mode(MEASURED_IO_MODE))?;
+            std::thread::sleep(MEASURED_HOST_TIMESTAMP_SETTLE);
             let timing = serde_json::json!({
                 "write_start_ns": MEASURED_WRITE_START_NS,
                 "write_end_ns": MEASURED_WRITE_END_NS,

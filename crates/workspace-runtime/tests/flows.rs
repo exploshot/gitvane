@@ -231,6 +231,7 @@ async fn ungranted_repository_before_flow_start_remains_authorization_error() {
     let (_directory, store, runner, package) = scoped_flow_fixture(false, false);
     assert!(runner.scope.remove_repository_grant(&runner.identity).expect("revoke grant"));
     let service = FlowService::new(Arc::clone(&store), runner);
+    ensure_builtin(&store).await.expect("built-in flow");
     let error = service
         .start(built_in_definition().id, 1, package)
         .await
@@ -313,7 +314,7 @@ async fn vanished_repository_before_resume_persists_unavailable() {
     let service = FlowService::new(Arc::clone(&store), runner);
     ensure_builtin(&store).await.expect("built-in flow");
     let execution = flow_execution::start(
-        "resume-missing-repository".to_owned(),
+        shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex(),
         1,
         built_in_definition(),
         package,
@@ -341,7 +342,7 @@ async fn revoked_grant_before_resume_preserves_interrupted_execution() {
     let service = FlowService::new(Arc::clone(&store), runner.clone());
     ensure_builtin(&store).await.expect("built-in flow");
     let execution = flow_execution::start(
-        "resume-ungranted-repository".to_owned(),
+        shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex(),
         1,
         built_in_definition(),
         package,

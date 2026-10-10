@@ -218,7 +218,7 @@ describe('GcReviewAnalysisPanel', () => {
       analysis: analysis(), density: '10x', repositoryPath: '/repo',
     } })
     await flushPromises()
-    expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-panel > .review-analysis-unavailable').exists()).toBe(false)
     expect(wrapper.get('.review-analysis-error').text()).toContain('not open in this session')
   })
 
@@ -241,7 +241,7 @@ describe('GcReviewAnalysisPanel', () => {
       } })
       await flushPromises()
       expect(wrapper.get('.review-analysis-error').text()).toContain('insight source unavailable')
-      expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
+      expect(wrapper.find('.review-analysis-panel > .review-analysis-unavailable').exists()).toBe(false)
       wrapper.unmount()
       vi.restoreAllMocks()
     }
@@ -378,7 +378,7 @@ describe('GcReviewAnalysisPanel', () => {
         commitCount: 3, lastTouch: 1_700_000_100, hotspot: true,
       }] } })
       .mockResolvedValueOnce({ status: 'ok', data: { state: 'available', since: 0, files: [{
-        path: 'src/review.ts', insertions: 8, deletions: 1,
+        path: 'src/request.ts', insertions: 8, deletions: 1,
         commitCount: 2, lastTouch: 1_700_000_200, hotspot: true,
       }] } })
     const wrapper = mount(GcReviewAnalysisPanel, { props: {

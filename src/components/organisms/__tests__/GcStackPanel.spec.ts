@@ -1440,7 +1440,9 @@ describe('GcStackPanel', () => {
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
     expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
 
-    mockCommands.listStacksForRepository.mockResolvedValueOnce(ipcFailure())
+    mockCommands.listStacksForRepository.mockResolvedValueOnce({
+      status: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' },
+    })
     await store.reload(repoPath)
     await flushPromises()
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')

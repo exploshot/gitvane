@@ -3333,6 +3333,7 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
             Err(
                 error @ (Error::Repo { .. }
                 | Error::RepositoryNotFound { .. }
+                | Error::RepositoryPathUnavailable { .. }
                 | Error::Validation { .. }
                 | Error::Git { .. }),
             ) => {

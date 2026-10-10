@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PREVIEW_ADAPTER_PROTOCOL_VERSION } from '@/constants/preview'
 
-const source = readFileSync(new URL('../../../../crates/workspace-runtime/src/vue_preview_adapter.js', import.meta.url), 'utf8')
+const source = readFileSync(resolve('crates/workspace-runtime/src/vue_preview_adapter.js'), 'utf8')
 const install = new Function('window', 'config', `${source}\ninstallVuePreviewAdapter(window, config)`)
 const ORIGIN = 'http://127.0.0.1:45678'
 const ADAPTER_INSTANCE_LIMIT = 256

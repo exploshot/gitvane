@@ -32,7 +32,7 @@ fn enroll(scope: &RepositoryScope, path: &Path) -> String {
 }
 
 #[test]
-fn registered_repository_metadata_errors_mark_unopenable_paths_unavailable() {
+fn registered_repository_metadata_errors_preserve_scope_boundary() {
     let selected = Path::new("registered-repository");
     let unavailable_kinds = [
         std::io::ErrorKind::NotFound,
@@ -49,10 +49,17 @@ fn registered_repository_metadata_errors_mark_unopenable_paths_unavailable() {
                 std::io::Error::from(kind),
                 registered,
             );
-            assert!(matches!(
-                unavailable,
-                Error::RepositoryPathUnavailable { path } if path.as_path() == selected
-            ));
+            if registered {
+                assert!(matches!(
+                    unavailable,
+                    Error::RepositoryPathUnavailable { path } if path.as_path() == selected
+                ));
+            } else {
+                assert!(matches!(
+                    unavailable,
+                    Error::RepositoryNotInSession { path: Some(path) } if path.as_path() == selected
+                ));
+            }
         }
     }
     assert!(checked > 0);
@@ -74,17 +81,17 @@ fn registered_repository_metadata_errors_mark_unopenable_paths_unavailable() {
 }
 
 #[test]
-fn admission_reports_an_unregistered_missing_path_as_unavailable() {
+fn admission_refuses_an_unregistered_missing_path() {
     let root = tempfile::tempdir().expect("temporary root");
     let missing = root.path().join("missing");
     let scope = RepositoryScope::default();
     assert!(
-        matches!(scope.admit(&missing), Err(Error::RepositoryPathUnavailable { path }) if path == missing)
+        matches!(scope.admit(&missing), Err(Error::RepositoryNotInSession { path: Some(path) }) if path == missing)
     );
 }
 
 #[test]
-fn admission_distinguishes_an_existing_non_repository_from_an_ungranted_repository() {
+fn admission_refuses_an_existing_non_repository_and_an_ungranted_repository() {
     let root = tempfile::tempdir().expect("temporary root");
     let plain = root.path().join("plain");
     std::fs::create_dir(&plain).expect("plain directory");
@@ -94,7 +101,7 @@ fn admission_distinguishes_an_existing_non_repository_from_an_ungranted_reposito
 
     assert!(matches!(
         scope.admit(&plain),
-        Err(Error::RepositoryNotFound { path }) if path == plain
+        Err(Error::RepositoryNotInSession { path: Some(path) }) if path == plain
     ));
     assert!(matches!(
         scope.admit(&repository),

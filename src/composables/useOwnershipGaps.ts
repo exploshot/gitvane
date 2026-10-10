@@ -110,10 +110,11 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
     if (path === null || path === undefined || tabUnavailable || (loadState !== undefined && loadState !== 'ready')) return
     const recoveringPath = pathUnavailable === 'unavailable' && !tabUnavailable
     if (unavailable && !recoveringPath) return
+    const readPath = path
     const since = Math.floor(Date.now() / REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
     async function read(): Promise<void> {
       try {
-        const response = await getOwnershipGaps(path, since)
+        const response = await getOwnershipGaps(readPath, since)
         if (currentRequest !== request) return
         if (recoveringPath && response.state !== 'repositoryUnavailable' && response.state !== 'readError') {
           pathAvailability.value = 'available'

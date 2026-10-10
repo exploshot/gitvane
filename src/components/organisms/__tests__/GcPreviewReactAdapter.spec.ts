@@ -1,14 +1,15 @@
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { PREVIEW_ADAPTER_PROTOCOL_VERSION } from '@/constants/preview'
 
-const bridgeSource = readFileSync(new URL('../../../../src-tauri/src/preview_adapter_bridge.js', import.meta.url), 'utf8')
-const reactSource = readFileSync(new URL('../../../../crates/workspace-runtime/src/preview_react_adapter.js', import.meta.url), 'utf8')
+const bridgeSource = readFileSync(resolve('src-tauri/src/preview_adapter_bridge.js'), 'utf8')
+const reactSource = readFileSync(resolve('crates/workspace-runtime/src/preview_react_adapter.js'), 'utf8')
 const install = new Function('window', 'config', `${bridgeSource}\n${reactSource}\ninstallPreviewAdapterBridge(window, config);installReactPreviewAdapter(window, config)`)
-const VITE_COUNTER = new URL('./fixtures/preview/react-vite/src/Counter.jsx', import.meta.url)
-const VITE_19_COUNTER = new URL('./fixtures/preview/react-vite-19/src/Counter.jsx', import.meta.url)
-const NEXT_COUNTER = new URL('./fixtures/preview/react-next/src/Counter.jsx', import.meta.url)
-const NEXT_18_COUNTER = new URL('./fixtures/preview/react-next-18/src/Counter.jsx', import.meta.url)
+const VITE_COUNTER = resolve('src/components/organisms/__tests__/fixtures/preview/react-vite/src/Counter.jsx')
+const VITE_19_COUNTER = resolve('src/components/organisms/__tests__/fixtures/preview/react-vite-19/src/Counter.jsx')
+const NEXT_COUNTER = resolve('src/components/organisms/__tests__/fixtures/preview/react-next/src/Counter.jsx')
+const NEXT_18_COUNTER = resolve('src/components/organisms/__tests__/fixtures/preview/react-next-18/src/Counter.jsx')
 const MAX_REACT_FIBERS = 10_000
 const MAX_REACT_SOURCE_PATHS = 256
 const REPEATED_COMMITS = 3

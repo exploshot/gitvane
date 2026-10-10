@@ -101,13 +101,20 @@ describe('GcPreviewPanel', () => {
     const proposal = { ...proposalExecution, capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' }
     preview.records.review = reactive({ status: { kind: 'configured', session: null }, source: 'detected',
       identity: { repositoryIdentity: 'directory:1:2' }, draftText: JSON.stringify(proposal, null, 2),
+      draftRevision: 0, savedDraftRevision: 0,
       settings: { localAuthorization: null, proposal },
       staleRevision: null })
     preview.editDraft.mockImplementation((_id: string, text: string) => {
-      (preview.records.review as { draftText: string }).draftText = text
+      const state = preview.records.review as { draftText: string; draftRevision: number }
+      state.draftText = text
+      state.draftRevision += 1
     })
     preview.saveDetectedDraft.mockImplementation(() => {
-      (preview.records.review as { settings: { proposal: typeof proposal } }).settings.proposal = { ...proposal, projectRoot: 'web' }
+      const state = preview.records.review as { draftText: string; draftRevision: number; savedDraftRevision: number;
+        settings: { proposal: typeof proposal } }
+      state.settings.proposal = { ...proposal, projectRoot: 'web' }
+      state.draftText = JSON.stringify(state.settings.proposal, null, 2)
+      state.savedDraftRevision = state.draftRevision
     })
     const wrapper = mount(GcPreviewPanel, { props })
     expect(wrapper.text()).toContain(PREVIEW_COPY.sourceDetected)
@@ -117,6 +124,7 @@ describe('GcPreviewPanel', () => {
     await wrapper.get('[data-ui="preview.save-draft"]').trigger('click')
     expect(preview.saveDetectedDraft).toHaveBeenCalledWith(props.tabId)
     expect(preview.approve).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="preview.approve"]').attributes('disabled')).toBeUndefined()
     await wrapper.get('[data-ui="preview.approve"]').trigger('click')
     expect(preview.approve).toHaveBeenCalledWith(props.tabId)
   })

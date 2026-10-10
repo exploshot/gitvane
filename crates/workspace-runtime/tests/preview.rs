@@ -1394,8 +1394,8 @@ fn wdio_preview_fixture_exposes_only_a_valid_loopback_session() {
             .is_err()
     );
     assert_eq!(
-        service.session(identity.clone()).expect("unavailable session"),
-        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session)
+        service.session(identity.clone()).expect("absent session"),
+        PreviewSessionOutcome::Absent
     );
     service
         .configure_wdio_fixture(identity.clone(), 1, WDIO_FIXTURE_ENDPOINT.to_owned())
@@ -2757,7 +2757,9 @@ impl PreviewGuestLauncher for FakeLauncher {
             });
         }
         if !self.teardown_after_record.load(Ordering::SeqCst) {
-            return agents::microvm::preview::recover_preview_vm(ownership);
+            assert!(!ownership.share_path.exists());
+            assert!(!ownership.scratch_path.exists());
+            return Ok(());
         }
         self.recovered_with_snapshot
             .lock()
@@ -3325,7 +3327,12 @@ async fn peer_preview_endpoint_tracks_live_owner_and_clears_after_stop() {
     };
     assert_eq!(running.phase, PreviewPhase::Running);
     assert_eq!(running.endpoint.as_deref(), Some(PREVIEW_TEST_ENDPOINT));
-    fixture.service.stop(fixture.identity.clone(), generation).expect("stop");
+    let PreviewSessionOutcome::Session(owner_stopped) =
+        fixture.service.stop(fixture.identity.clone(), generation).expect("stop")
+    else {
+        panic!("owner stop unavailable");
+    };
+    assert_eq!(owner_stopped.phase, PreviewPhase::Stopped);
     let PreviewSessionOutcome::Session(stopped) =
         peer.session(fixture.identity).expect("stopped session")
     else {
@@ -3691,6 +3698,8 @@ fn failed_vm_recovery_keeps_ownership_without_blocking_healthy_session() {
             phase: PreviewPhase::Stopped,
             stop_reason: Some(PreviewStopReason::Restarted),
             cleanup_error: false,
+            guest_running: Some(false),
+            snapshot_residue: Some(false),
             ..healthy_session
         })
     );
@@ -3971,7 +3980,7 @@ async fn confirmed_guest_stop_retries_vm_artifact_cleanup_without_process_identi
     };
     assert_eq!(failed.phase, PreviewPhase::Failed);
     assert!(failed.cleanup_error);
-    let store = open_app_sql_store(fixture._data.path()).expect("store");
+    let store = store::open_peer_sql_store(fixture._data.path()).expect("store");
     let pending = store.list_preview_recovery_vms().expect("pending VM");
     assert_eq!(pending.len(), 1);
     assert!(matches!(&pending[0].liveness, GuestLiveness::ConfirmedStopped(_)));
@@ -4002,7 +4011,7 @@ async fn launch_teardown_retry_stops_recorded_vm_before_removing_snapshot() {
         .expect("snapshot")
         .to_path_buf();
     let share = snapshot.join(format!("gitvane-preview-{VM_SESSION_ID}"));
-    let store = open_app_sql_store(fixture._data.path()).expect("store");
+    let store = store::open_peer_sql_store(fixture._data.path()).expect("store");
     let failed = store
         .get_preview_session(fixture.identity.clone())
         .expect("stored session")
@@ -4051,7 +4060,7 @@ async fn launch_teardown_retry_keeps_failed_session_when_vm_stop_fails() {
         .parent()
         .expect("snapshot")
         .to_path_buf();
-    let store = open_app_sql_store(fixture._data.path()).expect("store");
+    let store = store::open_peer_sql_store(fixture._data.path()).expect("store");
     let generation = store
         .get_preview_session(fixture.identity.clone())
         .expect("stored session")

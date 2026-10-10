@@ -108,6 +108,7 @@ describe('GcRepositoryStatusPanel', () => {
   it('keeps transient ownership indexing out of inline repository notes', async () => {
     vi.useFakeTimers()
     vi.mocked(getOwnershipGaps).mockResolvedValueOnce({ state: 'indexBuilding' })
+      .mockResolvedValueOnce({ state: 'indexBuilding' })
     const { store, wrapper } = mountPanel()
     store.$patch({ repoPath: REPO_PATH, status: emptyStatus, loadState: 'ready' })
     await nextTick()

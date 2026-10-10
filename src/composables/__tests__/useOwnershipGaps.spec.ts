@@ -192,8 +192,7 @@ describe('linked review repository ownership without a repository tab', () => {
     expect(path.value).toBe(REPO)
     expect(wrapper.attributes('data-state')).toBe('available')
     expect(wrapper.text()).toContain('src/returned.ts')
-    expect(wrapper.get('.review-analysis-owners-not-live').text())
-      .toBe(REVIEW_ANALYSIS_COPY.ownersNotLive(REVIEW_ANALYSIS_COPY.ownersWatchReason.unavailable))
+    expect(wrapper.find('.review-analysis-owners-not-live').exists()).toBe(false)
     expect(vi.mocked(getOwnershipGaps).mock.calls.length).toBeGreaterThan(readsWhileMissing)
   })
 

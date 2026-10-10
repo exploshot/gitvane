@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "baselineCommit": "9462a40a6a1b1e7a276b17ee500ca4daf9770808",
+  "baselineCommit": "ec6aa512cae5b2d115014cce48104c05467c81b5",
   "commandCount": 339,
   "commands": [
     "send_bus_message",

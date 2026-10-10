@@ -117,7 +117,8 @@ impl PreviewForwarder {
         };
         listener.set_nonblocking(true).map_err(|_| failure())?;
         let stopping = Arc::new(AtomicBool::new(false));
-        let connections = Arc::new(Mutex::new(BTreeMap::new()));
+        let connections: Arc<Mutex<BTreeMap<usize, ConnectionSlot>>> =
+            Arc::new(Mutex::new(BTreeMap::new()));
         let thread_stop = Arc::clone(&stopping);
         let thread_connections = Arc::clone(&connections);
         let thread_capability = Arc::clone(&capability);

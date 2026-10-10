@@ -405,7 +405,7 @@ fn stack_update_preserves_a_concurrently_renamed_title_in_cli_views() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["displayName"], DISPLAY_NAME);
     let stack: Stack = serde_json::from_value(rows[0].clone()).expect("named stack decoded");
-    assert!(gitvane_cli::views::stack::list(&[stack.clone()]).contains(DISPLAY_NAME));
+    assert!(gitvane_cli::views::stack::list(std::slice::from_ref(&stack)).contains(DISPLAY_NAME));
     assert!(gitvane_cli::views::stack::show(&stack).contains(DISPLAY_NAME));
 }
 

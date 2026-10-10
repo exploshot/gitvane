@@ -628,7 +628,10 @@ impl AgentRunRepository {
     ) -> Result<Vec<(AgentRunId, RunAttempt, u64)>> {
         let mut query = agent_run_process_identity::table
             .inner_join(agent_runs::table)
-            .filter(agent_runs::required_isolation.eq(encode(&IsolationClass::DirectProcess)?))
+            .filter(agent_runs::required_isolation.eq_any([
+                encode(&IsolationClass::DirectProcess)?,
+                encode(&IsolationClass::OsSandbox)?,
+            ]))
             .filter(agent_runs::state.eq_any([
                 encode(&RunState::Completed)?,
                 encode(&RunState::Failed)?,
@@ -1012,7 +1015,10 @@ impl AgentRunRepository {
                         || current.run.worktree_path != next.run.worktree_path
                         || current.worktree_admin_identity != next.worktree_admin_identity)
                 || next.run.required_isolation == IsolationClass::MicroVm
-                    && next.run.actual_isolation == Some(IsolationClass::DirectProcess)
+                    && matches!(
+                        next.run.actual_isolation,
+                        Some(IsolationClass::DirectProcess | IsolationClass::OsSandbox)
+                    )
                 || step.finished_at_ms.is_some_and(|finished| finished < step.started_at_ms)
                 || (current.run.worktree_id.is_none() && next.run.worktree_id.is_some())
                     && (!matches!(

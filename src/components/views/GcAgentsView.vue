@@ -144,6 +144,10 @@ const matchingRuns = computed(() => {
 const runningCount = computed(() => agentRuns.groupedRuns.running.length)
 const queuedCount = computed(() => agentRuns.groupedRuns.queued.length)
 const attentionCount = computed(() => agentRuns.groupedRuns.waiting.length + agentRuns.groupedRuns.blocked.length + agentRuns.groupedRuns.failed.length)
+function isolationLabel(isolation: AgentRun['actualIsolation']): string {
+  return isolation === 'osSandbox' ? AGENT_WORKBENCH_COPY.osSandboxIsolation
+    : isolation ?? AGENT_WORKBENCH_COPY.unknown
+}
 const currentStep = computed(() => detail.value?.steps.at(-1) ?? null)
 const latestUpdateText = computed(() => {
   const step = currentStep.value
@@ -171,7 +175,7 @@ watch(() => [surface.value, repository.repoPath, runList.value.map(run => run.ru
 const metricIsolation = computed(() => {
   const counts = new Map<string, number>()
   for (const run of runList.value) {
-    const label = run.actualIsolation ?? AGENT_WORKBENCH_COPY.unknown
+    const label = isolationLabel(run.actualIsolation)
     counts.set(label, (counts.get(label) ?? 0) + 1)
   }
   return [...counts].map(([label, count]) => ({ label, count }))
@@ -190,11 +194,25 @@ let firstRepository = true
 const instructions = ref('')
 const authorTitle = ref('')
 const authorPending = ref(false)
+const osSandboxOptIn = ref(false)
 const publishPending = ref<AgentRunId | null>(null)
 const authorMessage = ref<string | null>(null)
 const authorError = ref<string | null>(null)
 
+async function loadOsSandboxOptIn(path: string): Promise<void> {
+  try {
+    const result = await commands.getRepositorySettings(path)
+    if (repository.repoPath === path && result.status === 'ok') {
+      osSandboxOptIn.value = result.data.osSandboxAgentsEnabled
+    }
+  } catch {
+    if (repository.repoPath === path) osSandboxOptIn.value = false
+  }
+}
+
 watch(() => repository.repoPath, path => {
+  osSandboxOptIn.value = false
+  if (path !== null) void loadOsSandboxOptIn(path)
   if (!firstRepository && path !== null) selectRun(null)
   firstRepository = false
   worktreeOpenError.value = null
@@ -967,7 +985,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                           {{ AGENT_WORKBENCH_COPY.isolation }}
                         </dt>
                         <dd>
-                          {{ detail.run.actualIsolation ?? AGENT_WORKBENCH_COPY.unknown }}
+                          {{ isolationLabel(detail.run.actualIsolation) }}
                         </dd>
                       </div>
                       <div>
@@ -1384,6 +1402,9 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
           {{ AGENT_RUN_COPY.authorUnavailable }}
         </p>
         <template v-else>
+          <p v-if="osSandboxOptIn" data-ui="agent-author.os-sandbox-warning">
+            {{ AGENT_RUN_COPY.osSandboxFallbackWarning }}
+          </p>
           <label>
             {{ AGENT_RUN_COPY.publishTitle }}
             <input

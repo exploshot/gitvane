@@ -228,6 +228,7 @@ async pullBranch(repoPath: string, request: PullRequest, job: JobId) : Promise<R
 async getRepositoryStatus(repoPath: string) : Promise<Result<RepositoryStatus, IpcError>> {
 async getRepositorySettings(repoPath: string) : Promise<Result<RepositorySettings, IpcError>> {
 async setRepositorySettings(repoPath: string, structuralMergeEnabled: boolean) : Promise<Result<RepositorySettings, IpcError>> {
+async setOsSandboxAgentsEnabled(repoPath: string, enabled: boolean) : Promise<Result<RepositorySettings, IpcError>> {
 async getRepositoryChangeToken(repoPath: string) : Promise<Result<string, IpcError>> {
 async watchRepository(repoPath: string, generation: number, tabId: string) : Promise<Result<RepositoryWatchSubscription, IpcError>> {
 async unwatchRepository(subscription: number, tabId: string) : Promise<Result<null, IpcError>> {

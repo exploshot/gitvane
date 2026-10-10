@@ -761,6 +761,41 @@ struct AdmissionProbeRunner {
     expected_tools: Vec<GitVaneTool>,
 }
 
+struct OsSandboxOptInRunner;
+
+impl AgentRunner for OsSandboxOptInRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::OsSandbox
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        Box::pin(async move {
+            assert_eq!(context.required_isolation, IsolationClass::OsSandbox);
+            assert!(context.guest_mcp.is_none());
+            Err(Error::AgentRun {
+                reason: AgentRunError::RunnerLost { run_id: context.run_id.to_hex() },
+            })
+        })
+    }
+
+    fn inspect(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        Box::pin(async { Ok(RunnerLiveness::Unknown) })
+    }
+
+    fn stop(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        Box::pin(async { Err(Error::AgentRun { reason: AgentRunError::Persistence }) })
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+        _fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
 type LaneDispatch = (bool, Option<AccountId>, Option<AccountId>);
 
 struct RecordingLaneRunner {
@@ -1276,6 +1311,31 @@ async fn microvm_fixture() -> Fixture {
 
 async fn live_fixture() -> Fixture {
     fixture_with_launch(process_config(PROCESS_ARGUMENT)).await
+}
+
+#[tokio::test]
+async fn os_sandbox_run_requires_repository_opt_in_and_records_weaker_isolation() {
+    let fixture = live_fixture().await;
+    let services = fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner));
+    let mut run_request = request(&fixture.path);
+    run_request.required_isolation = IsolationClass::MicroVm;
+    let denied = services.submit(run_request.clone()).await;
+    assert!(matches!(
+        denied,
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+    ));
+    let metadata = git_engine::repository_metadata(fixture.path.to_str().expect("repository path"))
+        .expect("repository metadata");
+    workspace_runtime::repository_settings::set_os_sandbox_agents(
+        fixture.store.as_ref(),
+        metadata.common(),
+        true,
+    )
+    .expect("enable OS sandbox");
+    let _submitted = services.submit(run_request.clone()).await;
+    let stored = fixture.store.get_agent_run(run_request.run_id).await.expect("run admitted");
+    assert_eq!(stored.run.required_isolation, IsolationClass::OsSandbox);
+    assert_ne!(stored.run.actual_isolation, Some(IsolationClass::DirectProcess));
 }
 
 async fn direct_runner_fixture(argument: &str) -> (Fixture, Arc<DirectProcessRunner>) {

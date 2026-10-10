@@ -503,6 +503,40 @@ fn settings_show_and_set_application_and_repository_scopes() {
 }
 
 #[test]
+fn os_sandbox_setting_is_repository_scoped_and_labelled_weaker() {
+    let first = common::repository();
+    let second = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let first_path = first.path.to_str().expect("first repository");
+    let second_path = second.path.to_str().expect("second repository");
+    let before = json(data.path(), &["--repo", first_path, "--json", "repo", "settings", "show"]);
+    assert_eq!(before["result"]["repository"]["osSandboxAgentsEnabled"], false);
+    let enabled = json(
+        data.path(),
+        &[
+            "--repo",
+            first_path,
+            "--json",
+            "repo",
+            "settings",
+            "set",
+            "repository.osSandboxAgentsEnabled",
+            "true",
+        ],
+    );
+    assert_eq!(enabled["status"], "success", "{enabled}");
+    assert_eq!(enabled["result"]["repository"]["osSandboxAgentsEnabled"], true);
+    let other = json(data.path(), &["--repo", second_path, "--json", "repo", "settings", "show"]);
+    assert_eq!(other["result"]["repository"]["osSandboxAgentsEnabled"], false);
+    let text = gv(data.path(), &["--repo", first_path, "repo", "settings", "show"]);
+    assert!(text.status.success());
+    assert!(
+        String::from_utf8_lossy(&text.stdout)
+            .contains("OS sandbox agents (weaker isolation) enabled")
+    );
+}
+
+#[test]
 fn settings_set_preserves_review_dependency_and_store_validation() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");

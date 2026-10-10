@@ -4,10 +4,11 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct RepositorySettings {
     pub structural_merge_enabled: bool,
+    pub os_sandbox_agents_enabled: bool,
 }
 
 impl Default for RepositorySettings {
     fn default() -> Self {
-        Self { structural_merge_enabled: true }
+        Self { structural_merge_enabled: true, os_sandbox_agents_enabled: false }
     }
 }

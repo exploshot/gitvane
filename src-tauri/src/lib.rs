@@ -355,6 +355,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             ipc::get_repository_status,
             ipc::get_repository_settings,
             ipc::set_repository_settings,
+            ipc::set_os_sandbox_agents_enabled,
             ipc::get_repository_change_token,
             ipc::watch_repository,
             ipc::unwatch_repository,

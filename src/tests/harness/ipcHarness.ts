@@ -294,11 +294,15 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   getRepositoryChangeToken: notFixtured('getRepositoryChangeToken'),
   getRepositorySettings: vi.fn(async () => ({
     status: 'ok' as const,
-    data: { structuralMergeEnabled: true },
+    data: { structuralMergeEnabled: true, osSandboxAgentsEnabled: false },
   })),
   setRepositorySettings: vi.fn(async (_repoPath: string, structuralMergeEnabled: boolean) => ({
     status: 'ok' as const,
-    data: { structuralMergeEnabled },
+    data: { structuralMergeEnabled, osSandboxAgentsEnabled: false },
+  })),
+  setOsSandboxAgentsEnabled: vi.fn(async (_repoPath: string, enabled: boolean) => ({
+    status: 'ok' as const,
+    data: { structuralMergeEnabled: true, osSandboxAgentsEnabled: enabled },
   })),
   watchRepository: notFixtured('watchRepository'),
   unwatchRepository: notFixtured('unwatchRepository'),

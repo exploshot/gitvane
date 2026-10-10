@@ -204,6 +204,7 @@ impl From<RunGroupId> for String {
 pub enum IsolationClass {
     DirectProcess,
     MicroVm,
+    OsSandbox,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -743,6 +744,7 @@ impl AgentRun {
             || matches!(
                 (self.required_isolation, self.actual_isolation),
                 (IsolationClass::MicroVm, Some(IsolationClass::DirectProcess))
+                    | (IsolationClass::MicroVm, Some(IsolationClass::OsSandbox))
             )
             || self
                 .worktree_path

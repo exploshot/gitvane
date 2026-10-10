@@ -3,9 +3,10 @@ mod ipc_registration {
 }
 
 const MINIMUM_COMMAND_POPULATION: usize = 300;
-const REPOSITORY_SETTINGS_SIGNATURES: [&str; 2] = [
+const REPOSITORY_SETTINGS_SIGNATURES: [&str; 3] = [
     "async getRepositorySettings(repoPath: string) : Promise<Result<RepositorySettings, IpcError>> {",
     "async setRepositorySettings(repoPath: string, structuralMergeEnabled: boolean) : Promise<Result<RepositorySettings, IpcError>> {",
+    "async setOsSandboxAgentsEnabled(repoPath: string, enabled: boolean) : Promise<Result<RepositorySettings, IpcError>> {",
 ];
 const EXPECTED_SET_PREVIEW_VIEWPORT_SIGNATURE_COUNT: usize = 1;
 const SET_PREVIEW_VIEWPORT_SIGNATURE: &str = "async setPreviewViewport(sessionId: string, bounds: PreviewBounds | null, owner: number) : Promise<Result<null, IpcError>> {";

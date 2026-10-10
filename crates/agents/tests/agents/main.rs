@@ -17,6 +17,8 @@ mod measurement;
 mod measurement_harness;
 #[path = "../model_lanes.rs"]
 mod model_lanes;
+#[path = "../os_sandbox.rs"]
+mod os_sandbox;
 #[path = "overlay.rs"]
 mod overlay;
 #[path = "../preview_svelte.rs"]

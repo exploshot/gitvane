@@ -21,11 +21,19 @@ pub fn set(
     common_directory: &Path,
     structural_merge_enabled: bool,
 ) -> Result<RepositorySettings> {
-    store::put_repository_settings(
-        store,
-        identity(common_directory)?,
-        RepositorySettings { structural_merge_enabled },
-    )
+    let mut settings = read(store, common_directory)?;
+    settings.structural_merge_enabled = structural_merge_enabled;
+    store::put_repository_settings(store, identity(common_directory)?, settings)
+}
+
+pub fn set_os_sandbox_agents(
+    store: &store::SqlStore,
+    common_directory: &Path,
+    enabled: bool,
+) -> Result<RepositorySettings> {
+    let mut settings = read(store, common_directory)?;
+    settings.os_sandbox_agents_enabled = enabled;
+    store::put_repository_settings(store, identity(common_directory)?, settings)
 }
 
 pub fn policy(store: &store::SqlStore, common_directory: &Path) -> Result<StructuralPolicy> {

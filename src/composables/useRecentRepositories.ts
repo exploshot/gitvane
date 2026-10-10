@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
 import { readStoredJson } from '@/utils/storedJson'
+import { invalidateProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { canonicalRepositoryPath, repositoryDisplay } from '@/composables/useRepositoryPath'
 import { currentRecentRepositoriesKey, currentRecentRepositoriesProfile, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORY_PENDING_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES } from '@/constants/shell'
 import { commands } from '@/api/ipcCommands'
@@ -169,6 +170,7 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
   function removeRepository(path: string): RecentRepository | null {
     const removed = repositories.value.find((entry) => entry.path === path) ?? null
     if (removed === null) return null
+    invalidateProviderMapping(path)
     const mutation: Mutation = { kind: 'remove', path }
     repositories.value = applyMutation(repositories.value, mutation)
     queueMutation(mutation)

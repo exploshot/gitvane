@@ -75,6 +75,9 @@ const LOG_SINCE_HELP: &str = "Select commits newer than this Git date";
 const LOG_UNTIL_HELP: &str = "Select commits older than this Git date";
 const LOG_ONELINE_HELP: &str = "Show abbreviated commit ids and subjects";
 const LOG_FOLLOW_HELP: &str = "Show commits affecting a file across renames";
+const LOG_PATH_HELP: &str = "Follow a file, or filter -S and -G search to this path";
+const LOG_PICKAXE_STRING_HELP: &str = "Select commits that change the number of STRING occurrences";
+const LOG_PICKAXE_REGEX_HELP: &str = "Select commits with added or removed lines matching REGEX";
 const BLAME_ABOUT: &str = "Show the commit responsible for each file line";
 const BLAME_PATH_HELP: &str = "File path relative to the repository root";
 const BLAME_REV_HELP: &str = "Revision to blame instead of the current commit";
@@ -230,6 +233,12 @@ pub enum Command {
     },
     #[command(about = LOG_ABOUT)]
     Log {
+        #[arg(short = 'S', value_name = "STRING", help = LOG_PICKAXE_STRING_HELP, conflicts_with = "pickaxe_regex", value_parser = crate::parse_text)]
+        pickaxe_string: Option<String>,
+        #[arg(short = 'G', value_name = "REGEX", help = LOG_PICKAXE_REGEX_HELP, conflicts_with = "pickaxe_string", value_parser = crate::parse_text)]
+        pickaxe_regex: Option<String>,
+        #[arg(long, value_name = "PATH", help = LOG_PATH_HELP, conflicts_with = "follow", value_parser = crate::parse_text)]
+        path: Option<String>,
         #[arg(
             long,
             value_name = "N",
@@ -254,7 +263,7 @@ pub enum Command {
         until: Option<String>,
         #[arg(long, help = LOG_ONELINE_HELP)]
         oneline: bool,
-        #[arg(long, alias = "path", value_name = "PATH", help = LOG_FOLLOW_HELP, value_parser = crate::parse_text)]
+        #[arg(long, value_name = "PATH", help = LOG_FOLLOW_HELP, value_parser = crate::parse_text)]
         follow: Option<String>,
         #[arg(value_name = "REF", help = LOG_REF_HELP)]
         refs: Vec<String>,
@@ -464,6 +473,9 @@ pub async fn stream_log(
         oneline,
         follow: None,
         refs,
+        pickaxe_string: None,
+        pickaxe_regex: None,
+        path: None,
     } = command
     else {
         return Err(shared_errors::Error::Validation {
@@ -500,6 +512,9 @@ pub async fn stream_log_json(
         oneline,
         follow: None,
         refs,
+        pickaxe_string: None,
+        pickaxe_regex: None,
+        path: None,
     } = command
     else {
         return Err(shared_errors::Error::Validation {
@@ -702,8 +717,49 @@ async fn dispatch(
         Command::Worktree { command } => worktree::run(command, target, placement).await,
         Command::Submodule { command } => submodule::run(command, target, mcp).await,
         Command::Subtree { command } => subtree::run(command, target, mcp).await,
-        Command::Log { limit, cursor, graph, author, since, until, oneline, follow, refs } => {
-            if let Some(path) = follow {
+        Command::Log {
+            limit,
+            cursor,
+            graph,
+            author,
+            since,
+            until,
+            oneline,
+            follow,
+            refs,
+            pickaxe_string,
+            pickaxe_regex,
+            path,
+        } => {
+            if let Some(pattern) = pickaxe_string.or(pickaxe_regex.clone()) {
+                if limit.is_some()
+                    || cursor.is_some()
+                    || graph
+                    || author.is_some()
+                    || since.is_some()
+                    || until.is_some()
+                    || follow.is_some()
+                    || !refs.is_empty()
+                {
+                    return Err(shared_errors::Error::Validation {
+                        reason: "pickaxe search cannot be combined with log filters or pagination"
+                            .to_owned(),
+                    }
+                    .into());
+                }
+                let mode = if pickaxe_regex.is_some() {
+                    shared_types::HistorySearchMode::ChangedLines
+                } else {
+                    shared_types::HistorySearchMode::Occurrences
+                };
+                return log::search(
+                    target,
+                    shared_types::HistorySearchRequest { mode, pattern, path },
+                    oneline,
+                )
+                .await;
+            }
+            if let Some(path) = follow.or(path) {
                 if limit.is_some()
                     || cursor.is_some()
                     || graph

@@ -3463,6 +3463,7 @@ name = "ngg"
 version = "0.1.0"
 dependencies = [
  "agents",
+ "block2 0.6.2",
  "dependency-insights",
  "diesel",
  "getrandom 0.3.4",
@@ -3473,6 +3474,9 @@ dependencies = [
  "gtk",
  "libc",
  "notify",
+ "objc2 0.6.4",
+ "objc2-foundation 0.3.2",
+ "objc2-web-kit 0.3.2",
  "proc-macro2",
  "providers",
  "providers-remote",
@@ -3501,6 +3505,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
+ "webkit2gtk",
  "workspace-runtime",
 ]
 

@@ -1,5 +1,4 @@
 use super::*;
-use crate::path_probe::canonicalize_repository_path;
 
 const SEQUENCER_TEST_ROOT: &str = ".git/ngg-rebase-sequencers/replacement";
 const SEQUENCER_TEST_MARKER: &str = ".git/.ngg-rebase-sequencer";
@@ -23,8 +22,12 @@ fn a_live_pin_prevents_deleted_directory_inode_reuse_and_fresh_grants_still_work
     scope.insert(original.clone(), entry(&path)).unwrap();
     std::fs::remove_dir(&path).unwrap();
     assert!(matches!(
-        canonicalize_repository_path(&path),
-        Err(shared_errors::Error::RepositoryPathUnavailable { .. })
+        classify_registered_repository_metadata_error(
+            &path,
+            std::fs::metadata(&path).unwrap_err(),
+            true
+        ),
+        shared_errors::Error::RepositoryPathUnavailable { .. }
     ));
     std::fs::create_dir(&path).unwrap();
     let replacement = repository_identity_from_directory(&path).unwrap();

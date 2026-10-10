@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, watchEffect } from 'vue'
 
 import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
+import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { IpcApiError } from '@/api/ipcResult'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -123,6 +125,16 @@ describe('review draft head reconciliation', () => {
 })
 
 describe('useReviewDraftsStore register', () => {
+  it('keeps repository guidance when repository resolution rejects with a typed grant error', async () => {
+    commands.resolveReviewTabRepository.mockRejectedValueOnce(new IpcApiError({
+      code: 'repository_not_in_session', message: 'Grant lost',
+    }))
+    const store = useReviewDraftsStore()
+    await store.register(TAB_ID, context())
+    expect(store.records[TAB_ID].syncState).toBe('unavailable')
+    expect(store.records[TAB_ID].error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+  })
+
   it('gates persistence closed when no local repository id resolves (NGG-232, current production behavior)', async () => {
     commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { message: 'not found' } })
     const store = useReviewDraftsStore()

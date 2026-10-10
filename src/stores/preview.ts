@@ -3,6 +3,7 @@ import { reactive, ref } from 'vue'
 import { getPreviewConfiguration, getPreviewSession, resolvePreviewIdentity, startPreview, stopPreview } from '@/api/preview'
 import { IpcApiError } from '@/api/ipcResult'
 import { PREVIEW_COPY } from '@/constants/preview'
+import { REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE } from '@/constants/reviewRepository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { IpcError, PreviewIdentity, PreviewSession, PreviewSettings, PreviewUnavailable } from '@/types/generated/bindings'
 
@@ -10,8 +11,12 @@ const DEFINITIVE_START_REFUSALS = new Set<PreviewUnavailable>([
   'repository', 'pullRequest', 'configuration', 'authorization',
 ])
 const MISSING_REPOSITORY_CODES = new Set<IpcError['code']>([
-  'repository_not_found', 'repository_path_unavailable', 'repository_not_in_session',
+  'repository_not_found', REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_NOT_IN_SESSION,
 ])
+
+function repositoryFailure(reason: unknown): boolean {
+  return reason instanceof IpcApiError && MISSING_REPOSITORY_CODES.has(reason.ipcError.code)
+}
 
 export interface PreviewState {
   key: string
@@ -94,8 +99,11 @@ export const usePreviewStore = defineStore('preview', () => {
       }
       state.settings = configuration.value
       await refresh(tabId)
-    } catch {
-      if (current(tabId, state)) state.error = PREVIEW_COPY.error
+    } catch (reason: unknown) {
+      if (current(tabId, state)) {
+        if (repositoryFailure(reason)) state.unavailable = 'repository'
+        else state.error = PREVIEW_COPY.error
+      }
     } finally {
       if (current(tabId, state)) {
         state.loading = false
@@ -149,17 +157,21 @@ export const usePreviewStore = defineStore('preview', () => {
           }
         }
       } else {
-        if (state.unavailable === null || state.unavailableFromSessionLookup) {
+        if (state.unavailable !== 'repository' && (state.unavailable === null || state.unavailableFromSessionLookup)) {
           state.unavailable = outcome.value
           state.unavailableFromSessionLookup = true
         }
       }
-    } catch {
+    } catch (reason: unknown) {
       if (current(tabId, state) && !state.starting && state.session === observed
-        && state.sessionLookupGeneration === lookupGeneration
-        && (state.unavailable === null || state.unavailableFromSessionLookup)) {
-        state.unavailable = 'session'
-        state.unavailableFromSessionLookup = true
+        && state.sessionLookupGeneration === lookupGeneration) {
+        if (repositoryFailure(reason)) {
+          state.unavailable = 'repository'
+          state.unavailableFromSessionLookup = true
+        } else if (state.unavailable === null || state.unavailableFromSessionLookup && state.unavailable !== 'repository') {
+          state.unavailable = 'session'
+          state.unavailableFromSessionLookup = true
+        }
       }
     } finally {
       state.sessionLookups -= 1
@@ -285,12 +297,13 @@ export const usePreviewStore = defineStore('preview', () => {
         }
         return false
       }
-      state.unavailable = outcome.kind === 'unavailable' ? outcome.value : 'session'
+      if (state.unavailable !== 'repository') state.unavailable = outcome.kind === 'unavailable' ? outcome.value : 'session'
       state.unavailableFromSessionLookup = false
       return false
-    } catch {
+    } catch (reason: unknown) {
       if (current(tabId, state) && state.session?.generation === generation) {
-        state.unavailable = 'session'
+        if (repositoryFailure(reason)) state.unavailable = 'repository'
+        else if (state.unavailable !== 'repository') state.unavailable = 'session'
         state.unavailableFromSessionLookup = false
       }
       return false

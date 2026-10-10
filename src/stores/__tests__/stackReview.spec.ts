@@ -5,6 +5,7 @@ import GcStackReviewNavigation from '@/components/molecules/GcStackReviewNavigat
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
+import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useStackReviewStore } from '@/stores/stackReview'
@@ -55,6 +56,30 @@ beforeEach(() => {
   commands.getStackNavigationView.mockImplementation((_path, _stack, branch: string) => Promise.resolve({ status: 'ok', data: navigation(branch) }))
 })
 describe('stack review navigation', () => {
+  it('classifies repository loss while discovering stacks and loading navigation', async () => {
+    const id = await open()
+    const store = useStackReviewStore()
+    commands.listStacksForRepository.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'repository_not_in_session', message: 'Grant lost',
+    } })
+    await store.discover(id)
+    expect(store.records[id].repositoryUnavailable).toBe(true)
+    expect(store.records[id].error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+    await store.discover(id)
+    commands.getStackNavigationView.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'repository_path_unavailable', message: 'Repository disappeared',
+    } })
+    await store.associate(id, stack().id)
+    expect(store.records[id].repositoryUnavailable).toBe(true)
+    expect(store.records[id].error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+    commands.getStackNavigationView.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Later transport failure',
+    } })
+    await store.associate(id, stack().id)
+    expect(store.records[id].repositoryUnavailable).toBe(true)
+    expect(store.records[id].error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+  })
+
   it('switches the mounted review diff through a parent or child button', async () => {
     const id = await open(), store = useStackReviewStore()
     await store.discover(id)

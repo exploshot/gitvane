@@ -50,6 +50,29 @@ beforeEach(() => {
 })
 
 describe('preview store', () => {
+  it('classifies repository loss during identity, configuration, and session loading', async () => {
+    const methods = ['resolvePreviewIdentity', 'getPreviewConfiguration', 'getPreviewSession'] as const
+    for (const method of methods) {
+      const store = usePreviewStore()
+      const tab = `${TAB}:${method}`
+      api[method].mockRejectedValueOnce(new IpcApiError({ code: 'repository_not_in_session', message: 'Grant lost' }))
+      await store.open(tab, REPOSITORY, PULL_REQUEST, REVISION)
+      expect(store.records[tab]?.unavailable).toBe('repository')
+      expect(store.records[tab]?.error).toBeNull()
+    }
+  })
+
+  it('preserves repository guidance across a later unrelated session failure', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    api.getPreviewSession.mockRejectedValueOnce(new IpcApiError({ code: 'repository_not_in_session', message: 'Grant lost' }))
+    await store.refresh(TAB)
+    api.getPreviewSession.mockRejectedValueOnce(new Error('Transport failed'))
+    await store.refresh(TAB)
+    expect(store.records[TAB]?.unavailable).toBe('repository')
+    expect(store.records[TAB]?.error).toBeNull()
+  })
+
   it('treats an absent session as known idle while retaining storage failures as unavailable', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)

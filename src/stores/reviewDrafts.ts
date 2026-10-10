@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
 import { errorMessage } from '@/utils/ipcError'
 import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVE_DELAY_MS } from '@/constants/reviewDrafts'
@@ -8,6 +8,7 @@ import { parseProviderPatch } from '@/composables/useProviderPatch'
 import { reportReviewRepositoryGrantRecoveries } from '@/composables/reportReviewRepositoryGrantRecoveries'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { commands } from '@/api/ipcCommands'
+import { IpcApiError } from '@/api/ipcResult'
 import type {
   DiffSide,
   DraftCommentDto,
@@ -92,12 +93,17 @@ async function resolveLocalRepositoryId(context: WorkspaceReview): Promise<{ id:
     if (resolution.status === 'error') {
       return { id: null, error: resolution.error.code === REVIEW_REPOSITORY_NOT_FOUND
         || resolution.error.code === REVIEW_REPOSITORY_NOT_IN_SESSION
+        || resolution.error.code === REVIEW_REPOSITORY_PATH_UNAVAILABLE
         ? REVIEW_REPOSITORY_UNAVAILABLE : resolution.error.message, repoPath: null }
     }
     reportReviewRepositoryGrantRecoveries(resolution.data.grantRecoveryCount)
     return { id: resolution.data.localRepositoryId, error: null, repoPath: resolution.data.repoPath }
   } catch (err) {
-    return { id: null, error: errorMessage(err, REVIEW_DRAFT_COPY.saveFailed), repoPath: null }
+    const code = err instanceof IpcApiError ? err.ipcError.code : null
+    const repositoryUnavailable = code === REVIEW_REPOSITORY_NOT_FOUND || code === REVIEW_REPOSITORY_NOT_IN_SESSION
+      || code === REVIEW_REPOSITORY_PATH_UNAVAILABLE
+    return { id: null, error: repositoryUnavailable ? REVIEW_REPOSITORY_UNAVAILABLE
+      : errorMessage(err, REVIEW_DRAFT_COPY.saveFailed), repoPath: null }
   }
 }
 

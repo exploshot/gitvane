@@ -2,6 +2,7 @@ import { pluralNoun } from '@/utils/pluralize'
 
 export const REVIEW_REPOSITORY_NOT_FOUND = 'not_found'
 export const REVIEW_REPOSITORY_NOT_IN_SESSION = 'repository_not_in_session'
+export const REVIEW_REPOSITORY_PATH_UNAVAILABLE = 'repository_path_unavailable'
 
 export const REVIEW_REPOSITORY_UNAVAILABLE = 'Link a local repository to save drafts and build a review plan.'
 

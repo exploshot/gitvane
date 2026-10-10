@@ -4,7 +4,11 @@ use gitvane_cli::commands::integrate::session_listing_with;
 use serde_json::{Value, json};
 use shared_errors::Error;
 use shared_types::BranchIntegrationSession;
-use std::path::PathBuf;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 const MAIN: &str = "refs/heads/main";
 const FEATURE: &str = "refs/heads/feature";
@@ -19,6 +23,10 @@ const UNAVAILABLE_BRANCH: &str = "refs/heads/unavailable-integration";
 const INTEGRATION_MARKER: &str = "gitvane-branch-integration.json";
 const INTEGRATION_MARKER_VERSION: u32 = 1;
 const EXPECTED_SESSION_COUNT: usize = 2;
+const STRUCTURAL_FILE: &str = "sample.rs";
+const STRUCTURAL_CORPUS: &str =
+    "../git-engine/tests/fixtures/stack_restack_source/rs_adjacent_functions";
+const STRUCTURAL_ROOT: &str = "refs/heads/structural-root";
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -42,6 +50,39 @@ impl Fixture {
         repository.set_head(MAIN).expect("main checkout");
         checkout(&repository);
         Self { _directory: directory, path, repository, base, source }
+    }
+
+    fn structural() -> Self {
+        let directory = tempfile::tempdir().expect("fixture directory");
+        let path = directory.path().join("repository");
+        let repository = Repository::init(&path).expect("repository");
+        let mut config = repository.config().expect("config");
+        config.set_str("user.name", "Integration fixture").expect("name");
+        config.set_str("user.email", "integration@example.invalid").expect("email");
+        drop(config);
+        let corpus = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(STRUCTURAL_CORPUS);
+        let content = |name: &str| {
+            fs::read_to_string(corpus.join(format!("{name}.rs"))).expect("structural corpus")
+        };
+        let root = commit(
+            &repository,
+            STRUCTURAL_ROOT,
+            &[],
+            &[(STRUCTURAL_FILE, &content("base"))],
+            "root",
+        );
+        let target =
+            commit(&repository, MAIN, &[root], &[(STRUCTURAL_FILE, &content("ours"))], "target");
+        let source = commit(
+            &repository,
+            FEATURE,
+            &[root],
+            &[(STRUCTURAL_FILE, &content("theirs"))],
+            "source",
+        );
+        repository.set_head(MAIN).expect("main checkout");
+        checkout(&repository);
+        Self { _directory: directory, path, repository, base: target, source }
     }
 
     fn conflict(&self) -> Oid {
@@ -91,6 +132,82 @@ impl Fixture {
 
     fn session_json(&self) -> String {
         serde_json::to_string(&self.sessions()).expect("session JSON")
+    }
+}
+
+fn json_with_data(repository: &Path, data: &Path, arguments: &[&str]) -> (i32, Value) {
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data)
+        .arg("--repo")
+        .arg(repository)
+        .arg("--json")
+        .args(arguments)
+        .output()
+        .expect("gv output");
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    (
+        output.status.code().expect("exit code"),
+        serde_json::from_slice(&output.stdout).expect("JSON reply"),
+    )
+}
+
+#[test]
+fn branch_integration_uses_saved_structural_merge_setting() {
+    let corpus = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(STRUCTURAL_CORPUS);
+    let expected = fs::read(corpus.join("expected.rs")).expect("expected merge");
+    for operation in ["merge", "rebase"] {
+        for (enabled, value) in [(true, "true"), (false, "false")] {
+            let fixture = Fixture::structural();
+            let data = tempfile::tempdir().expect("app data");
+            let (setting_exit, setting) = json_with_data(
+                &fixture.path,
+                data.path(),
+                &["repo", "settings", "set", "repository.structuralMergeEnabled", value],
+            );
+            assert_eq!(setting_exit, 0, "{setting}");
+            assert_eq!(setting["result"]["repository"]["structuralMergeEnabled"], enabled);
+            let source = fixture.source.to_string();
+            let target = fixture.base.to_string();
+            let (exit, outcome) = json_with_data(
+                &fixture.path,
+                data.path(),
+                &[
+                    "branch",
+                    "integrate",
+                    "run",
+                    FEATURE,
+                    MAIN,
+                    operation,
+                    "--expected-source-oid",
+                    &source,
+                    "--expected-target-oid",
+                    &target,
+                    "--confirm",
+                ],
+            );
+            if enabled {
+                assert_eq!(exit, 0, "{outcome}");
+                assert_eq!(outcome["result"]["kind"], "applied");
+                let integrated = if operation == "merge" { MAIN } else { FEATURE };
+                let oid = fixture.repository.refname_to_id(integrated).expect("integrated branch");
+                let commit = fixture.repository.find_commit(oid).expect("merge commit");
+                let tree = commit.tree().expect("merge tree");
+                let entry = tree.get_name(STRUCTURAL_FILE).expect("merged path");
+                let blob = fixture.repository.find_blob(entry.id()).expect("merged blob");
+                assert_eq!(blob.content(), expected);
+            } else {
+                assert_eq!(exit, 5, "{outcome}");
+                assert_eq!(outcome["result"]["kind"], "conflicted");
+                assert_eq!(
+                    fixture.repository.refname_to_id(MAIN).expect("target tip"),
+                    fixture.base
+                );
+                assert_eq!(
+                    fixture.repository.refname_to_id(FEATURE).expect("source tip"),
+                    fixture.source
+                );
+            }
+        }
     }
 }
 

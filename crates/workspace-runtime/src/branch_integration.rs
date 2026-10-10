@@ -59,6 +59,7 @@ pub fn integrate_branches_impl(
         repo_path,
         request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        crate::repository_settings::policy_at(repo_path)?,
     )
 }
 
@@ -101,7 +102,12 @@ pub fn continue_branch_integration_merge_impl(
     worktree_path: &str,
     request: &BranchIntegrationRequest,
 ) -> Result<BranchIntegrationOutcome, Error> {
-    git_engine::continue_branch_integration_merge(repo_path, worktree_path, request)
+    git_engine::continue_branch_integration_merge(
+        repo_path,
+        worktree_path,
+        request,
+        crate::repository_settings::policy_at(repo_path)?,
+    )
 }
 
 pub fn abort_branch_integration_merge_impl(
@@ -124,6 +130,7 @@ pub fn continue_branch_integration_rebase_impl(
         request,
         pause,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        crate::repository_settings::policy_at(repo_path)?,
     )
 }
 

@@ -974,6 +974,7 @@ fn native_watcher_recovers_the_ref_namespace_minted_by_the_first_fast_forward_pu
         &RefusingCredentials,
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(outcome.status, shared_types::PullStatus::FastForwarded);

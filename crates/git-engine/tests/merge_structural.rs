@@ -5,7 +5,6 @@ use std::path::Path;
 
 const PATH: &str = "sample.rs";
 const BRANCH: &str = "theirs";
-const ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
 const CORPUS: &str = "tests/fixtures/stack_restack_source";
 const OVERSIZED_PADDING_BYTES: usize = 2 * 1024 * 1024;
 const OVERSIZED_MERGE_HEAD_BYTES: usize = 65 * 1024;
@@ -52,19 +51,18 @@ fn commit_file_at(repo: &Repository, path: &str, content: &str) {
     repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &parent_refs).unwrap();
 }
 
-fn scenario(case: &str, enabled: bool) -> (tempfile::TempDir, Repository) {
+fn scenario(case: &str) -> (tempfile::TempDir, Repository) {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(CORPUS).join(case);
     let content = |side| std::fs::read_to_string(directory.join(format!("{side}.rs"))).unwrap();
-    scenario_contents(&content("base"), &content("ours"), &content("theirs"), enabled)
+    scenario_contents(&content("base"), &content("ours"), &content("theirs"))
 }
 
 fn scenario_contents(
     base_content: &str,
     our_content: &str,
     their_content: &str,
-    enabled: bool,
 ) -> (tempfile::TempDir, Repository) {
-    scenario_contents_at(PATH, base_content, our_content, their_content, enabled)
+    scenario_contents_at(PATH, base_content, our_content, their_content)
 }
 
 fn scenario_contents_at(
@@ -72,7 +70,6 @@ fn scenario_contents_at(
     base_content: &str,
     our_content: &str,
     their_content: &str,
-    enabled: bool,
 ) -> (tempfile::TempDir, Repository) {
     let temp = tempfile::tempdir().unwrap();
     let repo = Repository::init(temp.path()).unwrap();
@@ -86,7 +83,6 @@ fn scenario_contents_at(
     commit_file_at(&repo, path, their_content);
     repo.set_head(&original_head).unwrap();
     repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
-    repo.config().unwrap().set_bool(ENABLEMENT_KEY, enabled).unwrap();
     drop(base);
     (temp, repo)
 }
@@ -124,6 +120,7 @@ fn failed_merge_hook_preserves_stderr_after_oversized_stdout() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect_err("hook refuses merge commit");
     match error {
@@ -142,13 +139,14 @@ fn structural_checkout_uses_exact_paths_with_special_prefixes() {
     let expected = std::fs::read(fixture.join("expected.rs")).unwrap();
     for path in ["!sample.rs", "#sample.rs"] {
         let (directory, repo) =
-            scenario_contents_at(path, &source("base"), &source("ours"), &source("theirs"), true);
+            scenario_contents_at(path, &source("base"), &source("ours"), &source("theirs"));
         let outcome = start_merge(
             directory.path().to_str().unwrap(),
             BRANCH,
             false,
             None,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .unwrap();
         assert!(matches!(outcome.status, MergeStatus::Paused), "{path}");
@@ -160,13 +158,14 @@ fn structural_checkout_uses_exact_paths_with_special_prefixes() {
 
 #[test]
 fn oversized_merge_head_metadata_is_rejected() {
-    let (directory, repo) = scenario("rs_adjacent_functions", true);
+    let (directory, repo) = scenario("rs_adjacent_functions");
     let outcome = start_merge(
         directory.path().to_str().unwrap(),
         BRANCH,
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(!outcome.structurally_resolved_paths.is_empty());
@@ -186,7 +185,7 @@ fn oversized_merge_head_metadata_is_rejected() {
 
 #[test]
 fn merge_status_prefers_local_source_when_remote_tracking_ref_shares_its_tip() {
-    let (directory, repo) = scenario("rs_adjacent_functions", true);
+    let (directory, repo) = scenario("rs_adjacent_functions");
     let source = repo.find_branch(BRANCH, git2::BranchType::Local).unwrap();
     let source_oid = source.get().target().unwrap();
     repo.reference("refs/remotes/origin/theirs", source_oid, false, "fixture remote tracking ref")
@@ -198,6 +197,7 @@ fn merge_status_prefers_local_source_when_remote_tracking_ref_shares_its_tip() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
 
@@ -210,13 +210,14 @@ fn merge_status_prefers_local_source_when_remote_tracking_ref_shares_its_tip() {
 
 #[test]
 fn independent_functions_resolve_only_when_enabled() {
-    let (enabled_dir, enabled) = scenario("rs_adjacent_functions", true);
+    let (enabled_dir, enabled) = scenario("rs_adjacent_functions");
     let outcome = start_merge(
         enabled_dir.path().to_str().unwrap(),
         BRANCH,
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(matches!(outcome.status, MergeStatus::Paused));
@@ -230,18 +231,19 @@ fn independent_functions_resolve_only_when_enabled() {
     );
     assert_eq!(enabled.state(), RepositoryState::Merge);
 
-    let (disabled_dir, disabled) = scenario("rs_adjacent_functions", false);
+    let (disabled_dir, disabled) = scenario("rs_adjacent_functions");
     let outcome = start_merge(
         disabled_dir.path().to_str().unwrap(),
         BRANCH,
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Disabled,
     )
     .unwrap();
     assert!(matches!(outcome.status, MergeStatus::Conflicted));
     assert!(refreshed_index(&disabled).has_conflicts());
-    let (stock_dir, stock) = scenario("rs_adjacent_functions", false);
+    let (stock_dir, stock) = scenario("rs_adjacent_functions");
     let result = std::process::Command::new("git")
         .arg("-C")
         .arg(stock_dir.path())
@@ -270,12 +272,29 @@ fn independent_functions_resolve_only_when_enabled() {
 }
 
 #[test]
+fn enabled_structural_policy_resolves_independent_functions() {
+    let (directory, repo) = scenario("rs_adjacent_functions");
+
+    let outcome = start_merge(
+        directory.path().to_str().unwrap(),
+        BRANCH,
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap();
+
+    assert!(matches!(outcome.status, MergeStatus::Paused));
+    assert!(!refreshed_index(&repo).has_conflicts());
+}
+
+#[test]
 fn same_entity_edit_remains_conflicted() {
     let (directory, repo) = scenario_contents(
         "const VALUE: i32 = 1;\n",
         "const VALUE: i32 = 2;\n",
         "const VALUE: i32 = 3;\n",
-        true,
     );
     let outcome = start_merge(
         directory.path().to_str().unwrap(),
@@ -283,6 +302,7 @@ fn same_entity_edit_remains_conflicted() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(matches!(outcome.status, MergeStatus::Conflicted));
@@ -302,14 +322,14 @@ fn oversized_file_remains_conflicted() {
             padding
         )
     };
-    let (directory, repo) =
-        scenario_contents(&source("base"), &source("ours"), &source("theirs"), true);
+    let (directory, repo) = scenario_contents(&source("base"), &source("ours"), &source("theirs"));
     let outcome = start_merge(
         directory.path().to_str().unwrap(),
         BRANCH,
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(matches!(outcome.status, MergeStatus::Conflicted));
@@ -318,7 +338,7 @@ fn oversized_file_remains_conflicted() {
 
 #[test]
 fn unparsable_file_remains_conflicted() {
-    let (directory, repo) = scenario("rs_adjacent_functions", true);
+    let (directory, repo) = scenario("rs_adjacent_functions");
     let workdir = repo.workdir().unwrap();
     std::fs::write(workdir.join(PATH), "fn broken( {\n").unwrap();
     let mut index = repo.index().unwrap();
@@ -334,6 +354,7 @@ fn unparsable_file_remains_conflicted() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(matches!(outcome.status, MergeStatus::Conflicted));

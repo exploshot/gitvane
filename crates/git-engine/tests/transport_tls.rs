@@ -326,6 +326,7 @@ fn trusted_tls_transport_regressions() {
         &Missing,
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert!(matches!(error, Error::MissingCredential { .. }));

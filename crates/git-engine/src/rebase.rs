@@ -23,10 +23,12 @@ use shared_types::{
 };
 
 use crate::{
+    StructuralPolicy,
     conflicts::{ConflictPathsError, conflicted_index_paths},
     git_environment::{GitEnvironmentPolicy, select_repository_location},
     native_rebase::native_rebase_state,
     repository::open_repository,
+    structural_replay,
     validation::validated_oid,
 };
 
@@ -592,8 +594,9 @@ pub fn execute_rebase_plan(
     repo_path: &str,
     plan: RebasePlan,
     environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
-    execute_plan(repo_path, plan, None, false, REBASE_REFLOG, environment)
+    execute_plan(repo_path, plan, None, false, REBASE_REFLOG, environment, policy)
 }
 
 pub(crate) fn execute_pull_fast_forward(
@@ -602,13 +605,14 @@ pub(crate) fn execute_pull_fast_forward(
     previous: Oid,
     target: Oid,
     environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
     let plan = RebasePlan {
         upstream_oid: target.to_string(),
         head_oid: previous.to_string(),
         steps: Vec::new(),
     };
-    execute_plan(repo_path, plan, Some(branch), true, REBASE_REFLOG, environment)
+    execute_plan(repo_path, plan, Some(branch), true, REBASE_REFLOG, environment, policy)
 }
 
 fn validate_publication_plan(source: &Repository, plan: &RebasePlan) -> Result<Oid, Error> {
@@ -631,6 +635,7 @@ fn execute_plan(
     publication_only: bool,
     reflog_message: &str,
     environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
     let source = open_repository(repo_path)?;
     let registration_lock = lock_session(&source)?;
@@ -641,6 +646,7 @@ fn execute_plan(
         publication_only,
         reflog_message,
         environment,
+        policy,
     );
     release_session(result, registration_lock)
 }
@@ -652,6 +658,7 @@ fn execute_plan_registered(
     publication_only: bool,
     reflog_message: &str,
     environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
     reclaim_recovery_journal(source)?;
     ensure_no_active_rebase_in(source)?;
@@ -709,7 +716,7 @@ fn execute_plan_registered(
     let path = sequencer.retain_for_pause(source)?;
     let repository = open_sequencer_repository(&path, REBASE_EXECUTE_STEP)?;
     let operation_lock = lock_session(&repository)?;
-    let result = run_session(source, &repository, &path, &mut session, environment);
+    let result = run_session(source, &repository, &path, &mut session, environment, policy);
     let safe_refusal = matches!(result, Err(SessionFailure::SafeRefusal(_)));
     let result = release_session(result.map_err(SessionFailure::into_error), operation_lock);
     drop(repository);
@@ -728,8 +735,9 @@ pub(crate) fn execute_rebase_with_reflog(
     plan: RebasePlan,
     reflog_message: &str,
     environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
-    match execute_plan(repo_path, plan, Some(branch), false, reflog_message, environment) {
+    match execute_plan(repo_path, plan, Some(branch), false, reflog_message, environment, policy) {
         Ok(execution) => Ok(execution),
         Err(Error::RebaseConflict { sequencer_path, .. }) => {
             let source = open_repository(repo_path)?;
@@ -749,10 +757,11 @@ pub fn continue_rebase_plan(
     repo_path: &str,
     pause: RebasePause,
     environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
     let source = open_repository(repo_path)?;
     let registration_lock = lock_session(&source)?;
-    let result = continue_registered(&source, pause, environment);
+    let result = continue_registered(&source, pause, environment, policy);
     release_session(result, registration_lock)
 }
 
@@ -760,6 +769,7 @@ fn continue_registered(
     source: &Repository,
     pause: RebasePause,
     environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
     let path = validate_sequencer_path(source, &pause.sequencer_path)?;
     let repository = open_sequencer_repository(&path, REBASE_EXECUTE_STEP)?;
@@ -791,8 +801,11 @@ fn continue_registered(
             write_rebase_session(&repository, &session)?;
         }
         SessionPhase::Conflict => {
-            let index =
+            let mut index =
                 repository.index().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
+            if index.has_conflicts() && policy.is_enabled() {
+                structural_replay::resolve_merge_conflicts(&repository, &mut index)?;
+            }
             if index.has_conflicts() {
                 return Err(Error::RebaseConflict {
                     commit_oid: session.edit_commit_oid.clone(),
@@ -832,7 +845,7 @@ fn continue_registered(
         }
         SessionPhase::Replay | SessionPhase::Complete { .. } => {}
     }
-    let result = run_session(source, &repository, &path, &mut session, environment);
+    let result = run_session(source, &repository, &path, &mut session, environment, policy);
     let result = release_session(result.map_err(SessionFailure::into_error), operation_lock);
     drop(repository);
     finish_session(result, &path, source)
@@ -844,6 +857,7 @@ fn run_session(
     path: &Path,
     session: &mut RebaseSession,
     environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<RebaseExecution, SessionFailure> {
     let result = match &session.phase {
         SessionPhase::Complete { head_oid } => ReplayResult::Completed(RebaseExecution {
@@ -858,7 +872,7 @@ fn run_session(
                 pause: None,
             })
         }
-        _ => match replay_plan(source, repository, session) {
+        _ => match replay_plan(source, repository, session, policy) {
             Ok(result) => result,
             Err(ReplayFailure::Conflict { commit_oid, paths }) => {
                 return Err(SessionFailure::Retained(Error::RebaseConflict {
@@ -2173,6 +2187,7 @@ fn replay_plan(
     source: &Repository,
     repository: &Repository,
     session: &mut RebaseSession,
+    policy: StructuralPolicy,
 ) -> Result<ReplayResult, ReplayFailure> {
     while session.next_step_index < session.plan.steps.len() {
         let step = session.plan.steps[session.next_step_index].clone();
@@ -2191,8 +2206,15 @@ fn replay_plan(
         repository
             .cherrypick(&source_commit, None)
             .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
-        let index =
+        let mut index =
             repository.index().map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
+        if index.has_conflicts() && policy.is_enabled() {
+            if let Err(error) = structural_replay::resolve_merge_conflicts(repository, &mut index) {
+                session.phase = SessionPhase::Conflict;
+                write_rebase_session(repository, session)?;
+                return Err(error.into());
+            }
+        }
         if index.has_conflicts() {
             session.phase = SessionPhase::Conflict;
             session.edit_commit_oid = oid.to_string();

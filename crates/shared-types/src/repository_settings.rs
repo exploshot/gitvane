@@ -1,0 +1,13 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositorySettings {
+    pub structural_merge_enabled: bool,
+}
+
+impl Default for RepositorySettings {
+    fn default() -> Self {
+        Self { structural_merge_enabled: true }
+    }
+}

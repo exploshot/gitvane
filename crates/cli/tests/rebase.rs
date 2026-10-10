@@ -468,6 +468,7 @@ fn rebase_recoveries_lists_and_aborts_a_retained_edit_pause() {
         path,
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(execution.pause.is_some());
@@ -500,6 +501,7 @@ fn retained_older_pause_refuses_native_rebase_and_remains_abortable() {
         path,
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let pause = execution.pause.unwrap();
@@ -508,6 +510,7 @@ fn retained_older_pause_refuses_native_rebase_and_remains_abortable() {
         &fixture.upstream1.to_string(),
         &fixture.topic2.to_string(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     );
     assert!(matches!(native, Err(shared_errors::Error::RebaseInProgress)), "{native:?}");
     let (run_exit, run_reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
@@ -531,6 +534,7 @@ fn unavailable_older_registration_does_not_block_native_abort() {
         &fixture.upstream1.to_string(),
         &fixture.topic2.to_string(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     );
     assert!(matches!(result, Err(shared_errors::Error::RebaseConflict { .. })), "{result:?}");
     let registrations = fixture.repo.path().join("ngg-rebase-recoveries");
@@ -561,6 +565,7 @@ fn signing_failure_restores_native_rebase_checkout() {
         &fixture.upstream1.to_string(),
         &fixture.topic2.to_string(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     );
 
     assert!(matches!(result, Err(shared_errors::Error::Rebase { .. })), "{result:?}");
@@ -806,6 +811,7 @@ fn rebase_skip_refuses_an_older_retained_pause_without_changing_it() {
         path,
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap()
     .pause

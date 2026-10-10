@@ -39,6 +39,7 @@ pub mod pull_request_sync;
 mod recent_repositories;
 mod records;
 mod repositories;
+mod repository_settings;
 pub mod review_marks;
 pub mod schema;
 mod sqlite_catalog;
@@ -177,6 +178,7 @@ pub use repositories::review_analysis::take_review_analysis_page_decode_count;
 pub use repositories::review_analysis::{
     ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
 };
+pub use repository_settings::{get_repository_settings, put_repository_settings};
 pub use stack::{
     APPLY_STACK_IMPORT_OPERATION, DELETE_STACK_OPERATION, IMPORT_STACK_OPERATION,
     REPLACE_STACK_IF_UNCHANGED_OPERATION, StackImportApplication, StackImportWrite,

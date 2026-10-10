@@ -17,13 +17,14 @@ use shared_types::{
 };
 
 use crate::{
-    list_worktrees,
+    StructuralPolicy, list_worktrees,
     rebase::{
         abort_rebase, build_rebase_plan, cleanup_rebase_session, continue_rebase_plan,
         execute_rebase_with_reflog, list_rebase_recoveries,
     },
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository, with_admitted_worktree},
+    structural_replay,
     validation::validated_oid,
 };
 
@@ -898,6 +899,7 @@ pub fn continue_branch_integration_rebase(
     request: &BranchIntegrationRequest,
     pause: RebasePause,
     environment: crate::GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<BranchIntegrationOutcome, Error> {
     if request.operation != BranchIntegrationOperation::Rebase {
         return Err(refusal(BranchIntegrationRejection::InvalidPair));
@@ -908,38 +910,41 @@ pub fn continue_branch_integration_rebase(
     let target = validated_oid(&request.expected_target_oid)?;
     let name =
         require_registered_integration_rebase(repo_path, source_worktree_path, request, &pause)?;
-    let execution = match continue_rebase_plan(source_worktree_path, pause.clone(), environment) {
-        Ok(execution) => execution,
-        Err(Error::RebaseConflict { sequencer_path, paths, .. }) => {
-            let recoveries = list_rebase_recoveries(source_worktree_path)?;
-            for entry in recoveries.entries {
-                if let RebaseRecoveryEntry::Available(recovery) = entry
-                    && let Some(pause) = recovery.execution.pause
-                    && same_path(Path::new(&pause.sequencer_path), &sequencer_path)?
-                {
-                    return Ok(BranchIntegrationOutcome::Conflicted {
-                        operation: BranchIntegrationOperation::Rebase,
-                        worktree_path: pause.sequencer_path.clone(),
-                        source_worktree_path: Some(source_worktree_path.to_owned()),
-                        paths,
-                        pause: Some(pause),
-                    });
+    let execution =
+        match continue_rebase_plan(source_worktree_path, pause.clone(), environment, policy) {
+            Ok(execution) => execution,
+            Err(Error::RebaseConflict { sequencer_path, paths, .. }) => {
+                let recoveries = list_rebase_recoveries(source_worktree_path)?;
+                for entry in recoveries.entries {
+                    if let RebaseRecoveryEntry::Available(recovery) = entry
+                        && let Some(pause) = recovery.execution.pause
+                        && same_path(Path::new(&pause.sequencer_path), &sequencer_path)?
+                    {
+                        return Ok(BranchIntegrationOutcome::Conflicted {
+                            operation: BranchIntegrationOperation::Rebase,
+                            worktree_path: pause.sequencer_path.clone(),
+                            source_worktree_path: Some(source_worktree_path.to_owned()),
+                            paths,
+                            pause: Some(pause),
+                        });
+                    }
                 }
+                return Err(Error::Validation {
+                    reason: REBASE_CONFLICT_NOT_REGISTERED.to_owned(),
+                });
             }
-            return Err(Error::Validation { reason: REBASE_CONFLICT_NOT_REGISTERED.to_owned() });
-        }
-        Err(error) => {
-            abort_rebase(source_worktree_path, pause.clone())?;
-            cleanup_rebase_session(source_worktree_path, pause)?;
-            let source_repo = open_repository(source_worktree_path)?;
-            remove_session(&source_repo)?;
-            if let Some(name) = name.as_deref() {
-                let repo = open_repository(repo_path)?;
-                prune_temporary(&repo, name)?;
+            Err(error) => {
+                abort_rebase(source_worktree_path, pause.clone())?;
+                cleanup_rebase_session(source_worktree_path, pause)?;
+                let source_repo = open_repository(source_worktree_path)?;
+                remove_session(&source_repo)?;
+                if let Some(name) = name.as_deref() {
+                    let repo = open_repository(repo_path)?;
+                    prune_temporary(&repo, name)?;
+                }
+                return Err(error);
             }
-            return Err(error);
-        }
-    };
+        };
     if let Some(pause) = execution.pause {
         let sequencer = open_repository(&pause.sequencer_path)?;
         let paths = conflict_paths(&sequencer.index().map_err(|error| git_err(OPERATION, error))?)?;
@@ -1006,6 +1011,7 @@ fn merge(
     source: Oid,
     target: Oid,
     moved: u32,
+    policy: StructuralPolicy,
 ) -> Result<BranchIntegrationOutcome, Error> {
     if source == target {
         return Err(refusal(BranchIntegrationRejection::Empty));
@@ -1018,8 +1024,10 @@ fn merge(
     if index.len() > MAX_MERGE_INDEX_ENTRIES {
         return Err(Error::Validation { reason: MERGE_INDEX_EXCEEDS_BOUND.to_owned() });
     }
+    if index.has_conflicts() && policy.is_enabled() {
+        structural_replay::resolve_merge_conflicts_in_memory(repo, &mut index)?;
+    }
     if index.has_conflicts() {
-        let paths = conflict_paths(&index)?;
         let target_path =
             checked_out_path(&list_worktrees(repo_path)?, &request.target_ref)?.map(str::to_owned);
         let (worktree, path, name) = if let Some(path) = target_path {
@@ -1037,7 +1045,7 @@ fn merge(
             (worktree, path, Some(name))
         };
         let mut marked = false;
-        let merged = (|| -> Result<String, Error> {
+        let merged = (|| -> Result<(String, Vec<String>), Error> {
             let path = path
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: NON_UTF8_WORKTREE_PATH.to_owned() })?;
@@ -1051,10 +1059,14 @@ fn merge(
             worktree
                 .merge(&[&annotated], Some(&mut MergeOptions::new()), Some(&mut checkout))
                 .map_err(|error| git_err(OPERATION, error))?;
-            Ok(path.to_owned())
+            let mut worktree_index = worktree.index().map_err(|error| git_err(OPERATION, error))?;
+            if worktree_index.has_conflicts() && policy.is_enabled() {
+                structural_replay::resolve_merge_conflicts(&worktree, &mut worktree_index)?;
+            }
+            Ok((path.to_owned(), conflict_paths(&worktree_index)?))
         })();
-        let path = match merged {
-            Ok(path) => path,
+        let (path, paths) = match merged {
+            Ok(merged) => merged,
             Err(error) => {
                 if marked {
                     remove_session(&worktree)?;
@@ -1066,6 +1078,10 @@ fn merge(
                 return Err(error);
             }
         };
+        if paths.is_empty() {
+            drop(worktree);
+            return continue_branch_integration_merge(repo_path, &path, request, policy);
+        }
         return Ok(BranchIntegrationOutcome::Conflicted {
             operation: request.operation,
             worktree_path: path,
@@ -1094,6 +1110,7 @@ fn rebase(
     target: Oid,
     moved: u32,
     environment: crate::GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<BranchIntegrationOutcome, Error> {
     if moved == 0 {
         return Err(refusal(BranchIntegrationRejection::Empty));
@@ -1129,6 +1146,7 @@ fn rebase(
             plan,
             REFLOG_MESSAGE,
             environment,
+            policy,
         )?;
         if let Some(pause) = execution.pause {
             let sequencer = crate::rebase::open_sequencer_repository(
@@ -1165,6 +1183,7 @@ pub fn integrate_branches(
     repo_path: &str,
     request: &BranchIntegrationRequest,
     environment: crate::GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<BranchIntegrationOutcome, Error> {
     let repo = open_repository(repo_path)?;
     current_path(&repo)?;
@@ -1174,7 +1193,7 @@ pub fn integrate_branches(
             fast_forward(&repo, repo_path, request, source, target, candidate.source_commit_count)
         }
         BranchIntegrationOperation::Merge => {
-            merge(&repo, repo_path, request, source, target, candidate.source_commit_count)
+            merge(&repo, repo_path, request, source, target, candidate.source_commit_count, policy)
         }
         BranchIntegrationOperation::Rebase => rebase(
             &repo,
@@ -1184,6 +1203,7 @@ pub fn integrate_branches(
             target,
             candidate.source_commit_count,
             environment,
+            policy,
         ),
     }
 }
@@ -1371,10 +1391,14 @@ pub fn continue_branch_integration_merge(
     repo_path: &str,
     worktree_path: &str,
     request: &BranchIntegrationRequest,
+    policy: StructuralPolicy,
 ) -> Result<BranchIntegrationOutcome, Error> {
     let (worktree, source, target, temporary) =
         require_merge_session(repo_path, worktree_path, request)?;
     let mut index = worktree.index().map_err(|error| git_err(OPERATION, error))?;
+    if index.has_conflicts() && policy.is_enabled() {
+        structural_replay::resolve_merge_conflicts(&worktree, &mut index)?;
+    }
     if index.has_conflicts() {
         return Err(Error::Validation { reason: UNRESOLVED_MERGE_CONFLICTS.to_owned() });
     }

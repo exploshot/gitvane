@@ -10,10 +10,12 @@ use shared_errors::Error;
 use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 
 use crate::{
+    StructuralPolicy,
     conflicts::{ConflictPathsError, conflicted_index_paths},
     git_environment::{GitEnvironmentPolicy, select_repository_location},
     rebase::{ensure_no_active_rebase_in, list_rebase_recoveries},
     repository::open_repository,
+    structural_replay,
     validation::validated_oid,
 };
 
@@ -53,6 +55,7 @@ pub fn run_native_rebase(
     upstream_oid: &str,
     expected_head_oid: &str,
     environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
     run_native_rebase_with_autostash(
         repo_path,
@@ -61,6 +64,7 @@ pub fn run_native_rebase(
         expected_head_oid,
         false,
         environment,
+        policy,
     )
 }
 
@@ -70,6 +74,7 @@ pub fn run_native_rebase_onto(
     newbase_oid: &str,
     expected_head_oid: &str,
     environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
     run_native_rebase_with_autostash(
         repo_path,
@@ -78,6 +83,7 @@ pub fn run_native_rebase_onto(
         expected_head_oid,
         false,
         environment,
+        policy,
     )
 }
 
@@ -86,6 +92,7 @@ pub(crate) fn run_native_rebase_autostash(
     upstream_oid: &str,
     expected_head_oid: &str,
     environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
     run_native_rebase_with_autostash(
         repo_path,
@@ -94,6 +101,7 @@ pub(crate) fn run_native_rebase_autostash(
         expected_head_oid,
         true,
         environment,
+        policy,
     )
 }
 
@@ -104,6 +112,7 @@ fn run_native_rebase_with_autostash(
     expected_head_oid: &str,
     autostash: bool,
     environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
     let upstream = validated_oid(upstream_oid)?;
     let newbase = newbase_oid.map(validated_oid).transpose()?;
@@ -137,7 +146,7 @@ fn run_native_rebase_with_autostash(
         Some(newbase) => vec![ONTO_FLAG, newbase.as_str(), upstream_oid],
         None => vec![upstream_oid],
     };
-    match run(&repo, repo_path, &arguments, autostash, environment) {
+    match run_with_policy(&repo, repo_path, &arguments, autostash, environment, policy) {
         Err(conflict @ Error::RebaseConflict { .. }) => return Err(conflict),
         Err(error) => {
             if native_rebase_state(&repo) {
@@ -246,20 +255,22 @@ fn restore_staged_entries(repo: &Repository, staged: StagedChanges) -> Result<()
 pub fn continue_native_rebase(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
-    run(&repo, repo_path, &[CONTINUE_FLAG], false, environment)?;
+    run_with_policy(&repo, repo_path, &[CONTINUE_FLAG], false, environment, policy)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
 pub fn skip_native_rebase(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
-    run(&repo, repo_path, &[SKIP_FLAG], false, environment)?;
+    run_with_policy(&repo, repo_path, &[SKIP_FLAG], false, environment, policy)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
@@ -350,6 +361,46 @@ fn run(
     let detail: String =
         String::from_utf8_lossy(&stderr).trim().chars().take(MAX_ERROR_CHARS).collect();
     Err(rebase_error(if detail.is_empty() { EMPTY_DIAGNOSTIC.to_string() } else { detail }))
+}
+
+fn run_with_policy(
+    repo: &Repository,
+    repo_path: &str,
+    arguments: &[&str],
+    autostash: bool,
+    environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
+) -> Result<(), Error> {
+    let continuation = [CONTINUE_FLAG];
+    let mut continuing = false;
+    loop {
+        let requested = if continuing { &continuation[..] } else { arguments };
+        match run(repo, repo_path, requested, autostash && !continuing, environment) {
+            Err(Error::RebaseConflict { commit_oid, sequencer_path, .. })
+                if policy.is_enabled() =>
+            {
+                let mut index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
+                structural_replay::resolve_merge_conflicts(repo, &mut index)?;
+                if index.has_conflicts() {
+                    return Err(Error::RebaseConflict {
+                        commit_oid,
+                        sequencer_path,
+                        paths: conflicted_index_paths(&index, OPERATION)
+                            .map_err(|error| match error {
+                                ConflictPathsError::Git { detail, .. } => rebase_error(detail),
+                                ConflictPathsError::NonUtf8(error) => {
+                                    rebase_error(error.to_string())
+                                }
+                            })?
+                            .into_iter()
+                            .collect(),
+                    });
+                }
+                continuing = true;
+            }
+            result => return result,
+        }
+    }
 }
 
 fn git_command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {

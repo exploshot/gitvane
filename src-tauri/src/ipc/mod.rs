@@ -25,12 +25,13 @@ use shared_types::{
     JobCancelRequest, JobId, JobProgress, MergeConflict, OperationConsequence, PatchApplyOutcome,
     PatchApplyRequest, PullOutcome, PullRequest, PushOutcome, PushRefspecRequest, PushRequest,
     RebaseAvailability, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
-    RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint, RepositoryStatus, ResetRequest,
-    RevertRequest, StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
-    StashSaveRequest, StoreIdentity, SubmoduleInspection, SubmoduleListing, SubtreeAddRequest,
-    SubtreeEntry, SubtreeListing, SubtreePullRequest, TagCreateOutcome, TagCreateRequest,
-    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession, Worktree,
-    WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
+    RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint, RepositorySettings, RepositoryStatus,
+    ResetRequest, RevertRequest, StashApplyRequest, StashDropRequest, StashEntry, StashListing,
+    StashPopRequest, StashSaveRequest, StoreIdentity, SubmoduleInspection, SubmoduleListing,
+    SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest, TagCreateOutcome,
+    TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession,
+    Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState,
+    WorktreeStateRead,
 };
 use shared_types::{MessageInsights, MessageUnavailableReason};
 use tauri::State;
@@ -266,6 +267,32 @@ pub async fn get_repository_status(
     .await?
     .into_status()
     .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_repository_settings(repo_path: String) -> Result<RepositorySettings, IpcError> {
+    let store = store::open_peer_sql_store(&workspace_runtime::data_dir::app_data_dir()?)
+        .map_err(IpcError::from)?;
+    dispatch::run_repository_identity_operation(repo_path, GitOperationKind::Read, move |common| {
+        workspace_runtime::repository_settings::read(&store, &common)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_repository_settings(
+    repo_path: String,
+    structural_merge_enabled: bool,
+) -> Result<RepositorySettings, IpcError> {
+    let store = store::open_peer_sql_store(&workspace_runtime::data_dir::app_data_dir()?)
+        .map_err(IpcError::from)?;
+    dispatch::run_custom_repository_identity_mutation(repo_path, move |_, common, checkpoint| {
+        checkpoint()?;
+        workspace_runtime::repository_settings::set(&store, &common, structural_merge_enabled)
+    })
+    .await
 }
 
 #[tauri::command]

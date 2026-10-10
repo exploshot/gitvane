@@ -27,6 +27,7 @@ pub const BUS_RETENTION_CURSOR_TABLE: &str = "bus_retention_cursor";
 pub const MICROVM_SESSIONS_TABLE: &str = "microvm_sessions";
 pub const MICROVM_RESIDUE_TABLE: &str = "microvm_residue";
 pub const REPOSITORY_TABLE: &str = "repository";
+pub const REPOSITORY_SETTINGS_TABLE: &str = "repository_settings";
 pub const RECENT_REPOSITORY_TABLE: &str = "recent_repository";
 pub const RECENT_REPOSITORY_IMPORT_TABLE: &str = "recent_repository_import";
 pub const WORKTREE_TABLE: &str = "worktree";
@@ -106,7 +107,7 @@ pub const PREVIEW_SETTINGS_TABLE: &str = "preview_settings";
 pub const PREVIEW_SESSIONS_TABLE: &str = "preview_sessions";
 pub const PREVIEW_MAPPING_TABLE: &str = "preview_mapping";
 pub const PREVIEW_VM_OWNERSHIP_TABLE: &str = "preview_vm_ownership";
-pub const SQL_TABLE_NAMES: [&str; 105] = [
+pub const SQL_TABLE_NAMES: [&str; 106] = [
     FLOW_EXECUTIONS_TABLE,
     FLOW_EXECUTION_AGENT_RUNS_TABLE,
     PREVIEW_SETTINGS_TABLE,
@@ -162,6 +163,7 @@ pub const SQL_TABLE_NAMES: [&str; 105] = [
     DURABLE_TRACKER_BINDINGS_TABLE,
     DURABLE_IMPORT_COMPLETION_TABLE,
     REPOSITORY_TABLE,
+    REPOSITORY_SETTINGS_TABLE,
     WORKTREE_TABLE,
     PROVIDER_ACCOUNT_TABLE,
     PROVIDER_REPOSITORY_TABLE,

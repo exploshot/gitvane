@@ -246,7 +246,6 @@ fn merge_cleanup_refuses_another_worktree_operation_before_removal() {
 const OURS_CONTENT: &str = "ours\n";
 const THEIRS_CONTENT: &str = "theirs\n";
 const STRUCTURAL_PATH: &str = "sample.rs";
-const STRUCTURAL_ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
 #[cfg(unix)]
 const SCRIPT_SHIM: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/../git-engine/tests/fixtures/body-shim.sh");
@@ -334,7 +333,7 @@ fn commit_structural_file(repo: &Repository, content: &str) {
 }
 
 #[test]
-fn gv_merge_reports_structural_paths_and_leaves_other_conflicts() {
+fn gv_merge_defaults_to_structural_resolution_and_leaves_other_conflicts() {
     let fixture = common::repository();
     commit_structural_file(&fixture.repo, &structural_source("base"));
     let original_head = fixture.repo.head().unwrap().name().unwrap().to_owned();
@@ -348,7 +347,6 @@ fn gv_merge_reports_structural_paths_and_leaves_other_conflicts() {
     commit_file(&fixture.repo, &fixture.path, THEIRS_CONTENT, THEIRS);
     fixture.repo.set_head(&original_head).unwrap();
     fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
-    fixture.repo.config().unwrap().set_bool(STRUCTURAL_ENABLEMENT_KEY, true).unwrap();
     let (exit, reply) = json_in(&fixture.path, ["merge", "start", THEIRS]);
     assert_eq!(exit, 5, "{reply}");
     assert_eq!(reply["status"], "failure");

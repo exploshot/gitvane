@@ -470,6 +470,7 @@ pub(super) struct PauseResolution<'a> {
     pub(super) lines: &'a [RestackLine],
     pub(super) line: &'a RestackLine,
     pub(super) reason: StackPauseReason,
+    pub(super) policy: crate::StructuralPolicy,
 }
 
 pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
@@ -478,7 +479,7 @@ pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
     resolution: PauseResolution<'_>,
     journal: &mut J,
 ) -> Result<Resolution, Error> {
-    let PauseResolution { worktree_root, operation_id, lines, line, reason } = resolution;
+    let PauseResolution { worktree_root, operation_id, lines, line, reason, policy } = resolution;
     let site = PauseSite::new(worktree_root, operation_id, &line.branch_name);
     let not_paused =
         || rejected(StackRejection::RestackNodeNotPaused { branch_name: line.branch_name.clone() });
@@ -547,7 +548,7 @@ pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
         .ok_or_else(|| Error::Validation { reason: PICK_OUTSIDE_LINE.to_string() })?;
     let start = position + NEXT_COMMIT;
     match replay_commits(
-        ReplayContext { repository, anchors, lines, line },
+        ReplayContext { repository, anchors, lines, line, policy },
         &commits,
         start,
         resolved,

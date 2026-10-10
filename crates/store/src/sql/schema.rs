@@ -884,6 +884,13 @@ diesel::table! {
 }
 
 diesel::table! {
+    repository_settings (repository_identity) {
+        repository_identity -> Text,
+        structural_merge_enabled -> Bool,
+    }
+}
+
+diesel::table! {
     review_draft (id) {
         id -> Text,
         pull_request_id -> Text,
@@ -1337,6 +1344,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     pull_request_sync_state,
     repository,
     repository_provider_link,
+    repository_settings,
     review_draft,
     local_pull_request_projection,
     local_agent_review_reports,

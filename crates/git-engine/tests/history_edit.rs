@@ -191,6 +191,7 @@ fn reword_replaces_the_message_and_rewrites_descendants() {
             message: REWORDED.to_string(),
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(execution.pause.is_none());
@@ -225,6 +226,7 @@ fn drop_removes_exactly_one_commit_and_preserves_the_rest() {
         fixture.path(),
         &HistoryEdit::Drop { commit_oid: fixture.oid_of(LINEAR_MESSAGES[2]).to_string() },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
 
@@ -253,6 +255,7 @@ fn move_older_swaps_the_commit_with_its_preceding_neighbour() {
             direction: CommitMoveDirection::Older,
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
 
@@ -283,6 +286,7 @@ fn move_newer_swaps_the_commit_with_its_following_neighbour() {
             direction: CommitMoveDirection::Newer,
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
 
@@ -313,6 +317,7 @@ fn move_older_refuses_the_oldest_commit_and_its_immediate_successor() {
             direction: CommitMoveDirection::Older,
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert!(refusal_detail(root).contains(OLDEST_REFUSAL));
@@ -324,6 +329,7 @@ fn move_older_refuses_the_oldest_commit_and_its_immediate_successor() {
             direction: CommitMoveDirection::Older,
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert!(refusal_detail(successor).contains(ROOT_REFUSAL));
@@ -343,6 +349,7 @@ fn move_newer_refuses_the_newest_commit() {
             direction: CommitMoveDirection::Newer,
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
 
@@ -368,6 +375,7 @@ fn move_refuses_when_the_neighbour_is_a_merge_commit() {
             direction: CommitMoveDirection::Older,
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
 
@@ -389,6 +397,7 @@ fn a_commit_outside_the_rewritable_range_is_refused() {
         fixture.path(),
         &HistoryEdit::Drop { commit_oid: unreachable.to_string() },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
 

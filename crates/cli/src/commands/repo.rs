@@ -5,9 +5,11 @@ use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
 use serde::Serialize;
-use serde_json::Value;
 use shared_errors::Error;
-use shared_types::{AppSettings, CommitIdentity, RepositoryEndpoint, RepositoryUnavailableReason};
+use shared_types::{
+    AppSettings, CommitIdentity, RepositoryEndpoint, RepositorySettings,
+    RepositoryUnavailableReason,
+};
 use std::path::PathBuf;
 use std::time::Duration;
 use workspace_runtime::operational_repository;
@@ -27,6 +29,23 @@ const GRANT_LIST_COMMAND: &str = "repo.grant.list";
 const GRANT_REVOKE_COMMAND: &str = "repo.grant.revoke";
 const SETTINGS_SHOW_COMMAND: &str = "repo.settings.show";
 const SETTINGS_SET_COMMAND: &str = "repo.settings.set";
+const SETTINGS_REMOTE_UNSUPPORTED: &str = "repository settings are unavailable for remote targets";
+const SETTINGS_UNKNOWN_KEY: &str = "unknown settings key";
+const SETTINGS_BAD_VALUE: &str = "invalid settings value";
+const SETTINGS_SHOW_ABOUT: &str = "Show application and repository settings";
+const SETTINGS_SET_ABOUT: &str = "Set one application or repository setting";
+const SETTINGS_KEY_HELP: &str = "Typed setting key with app. or repository. scope";
+const SETTINGS_VALUE_HELP: &str = "Value for the selected key";
+const SETTINGS_APP_LABEL: &str = "application";
+const SETTINGS_REPOSITORY_LABEL: &str = "repository";
+const SETTINGS_REVIEW_ORDER_LABEL: &str = "review order";
+const SETTINGS_DEPENDENCY_SCAN_LABEL: &str = "dependency scan";
+const SETTINGS_BRANCH_INTEGRATION_LABEL: &str = "branch integration";
+const SETTINGS_STRUCTURAL_MERGE_LABEL: &str = "structural merge";
+const SETTINGS_ONLINE: &str = "online";
+const SETTINGS_OFFLINE: &str = "offline";
+const SETTINGS_ENABLED: &str = "enabled";
+const SETTINGS_DISABLED: &str = "disabled";
 const PATH_CANONICALIZE_COMMAND: &str = "repo.path.canonicalize";
 const PATH_PROBE_COMMAND: &str = "repo.path.probe";
 const OPEN_ABOUT: &str = "Open and grant a local repository";
@@ -35,11 +54,10 @@ const STORE_ABOUT: &str = "Show the application store identity";
 const STATE_ABOUT: &str = "Read one or more worktree states";
 const WATCH_ABOUT: &str = "Wait for a repository change";
 const GRANT_ABOUT: &str = "Inspect and revoke repository grants";
-const SETTINGS_ABOUT: &str = "Inspect and save application settings";
+const SETTINGS_ABOUT: &str = "Inspect application and repository settings";
 const PATH_ABOUT: &str = "Inspect paths without opening a repository";
 const PATH_CANONICALIZE_ABOUT: &str = "Resolve a path to its canonical form";
 const PATH_PROBE_ABOUT: &str = "Check whether a path exists";
-const SETTINGS_INVALID: &str = "settings must be a complete AppSettings JSON object";
 const GRANT_REVOKED: &str = "grant record removed; GUI scopes that are already active remain authorized until the GUI process re-admits the repository\n";
 const GRANT_ABSENT: &str = "grant absent in store; GUI scopes that are already active remain authorized until the GUI process re-admits the repository\n";
 const AVAILABLE: &str = "available";
@@ -56,6 +74,10 @@ const WATCH_PERMISSION: &str = "unavailable (permission denied)";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const REMOTE_GLOBAL_UNSUPPORTED: &str = "repository controls are unavailable for remote targets";
 const DEFAULT_WATCH_TIMEOUT_SECONDS: u64 = 30;
+
+pub fn remote_settings_refusal() -> Failure {
+    Error::Validation { reason: SETTINGS_REMOTE_UNSUPPORTED.to_owned() }.into()
+}
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum RepoCommand {
@@ -122,13 +144,130 @@ pub enum PathCommand {
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum SettingsCommand {
-    #[command(about = "Show repository settings")]
+    #[command(about = SETTINGS_SHOW_ABOUT)]
     Show,
-    #[command(about = "Save repository settings")]
+    #[command(about = SETTINGS_SET_ABOUT)]
     Set {
-        #[arg(value_name = "SETTINGS_JSON", value_parser = crate::parse_text, help = "JSON repository settings to save")]
-        settings: String,
+        #[arg(value_name = "KEY", value_parser = crate::parse_text, help = SETTINGS_KEY_HELP)]
+        key: String,
+        #[arg(value_name = "VALUE", value_parser = crate::parse_text, help = SETTINGS_VALUE_HELP)]
+        value: String,
     },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsScopes {
+    app: AppSettings,
+    repository: RepositorySettings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsKey {
+    StructuralMergeEnabled,
+    RestoreSessionOnLaunch,
+    AppearanceDensity,
+    AppearanceTheme,
+    AppearanceAccent,
+    AppearanceFontSizePx,
+    AppearanceContentWidth,
+    ReviewOrder,
+    DependencyOfflineOnly,
+    DependencyEnabledEcosystems,
+    DependencyOnlineScanEnabled,
+    DependencySyncCadenceHours,
+    DependencyCorpusBudgetBytes,
+    BranchIntegrationDefaultOperation,
+    BranchIntegrationShowChoiceMenu,
+}
+
+impl SettingsKey {
+    fn parse(key: &str) -> Result<Self, Error> {
+        match key {
+            "repository.structuralMergeEnabled" => Ok(Self::StructuralMergeEnabled),
+            "app.general.restoreSessionOnLaunch" => Ok(Self::RestoreSessionOnLaunch),
+            "app.appearance.density" => Ok(Self::AppearanceDensity),
+            "app.appearance.theme" => Ok(Self::AppearanceTheme),
+            "app.appearance.accent" => Ok(Self::AppearanceAccent),
+            "app.appearance.fontSizePx" => Ok(Self::AppearanceFontSizePx),
+            "app.appearance.contentWidth" => Ok(Self::AppearanceContentWidth),
+            "app.reviewOrder" => Ok(Self::ReviewOrder),
+            "app.dependencyInsights.offlineOnly" => Ok(Self::DependencyOfflineOnly),
+            "app.dependencyInsights.enabledEcosystems" => Ok(Self::DependencyEnabledEcosystems),
+            "app.dependencyInsights.onlineScanEnabled" => Ok(Self::DependencyOnlineScanEnabled),
+            "app.dependencyInsights.syncCadenceHours" => Ok(Self::DependencySyncCadenceHours),
+            "app.dependencyInsights.corpusBudgetBytes" => Ok(Self::DependencyCorpusBudgetBytes),
+            "app.branchIntegration.defaultOperation" => Ok(Self::BranchIntegrationDefaultOperation),
+            "app.branchIntegration.showChoiceMenu" => Ok(Self::BranchIntegrationShowChoiceMenu),
+            _ => Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }),
+        }
+    }
+
+    fn apply(self, settings: &mut SettingsScopes, value: &str) -> Result<(), Error> {
+        let invalid = || Error::Validation { reason: SETTINGS_BAD_VALUE.to_owned() };
+        let string = || serde_json::Value::String(value.to_owned());
+        match self {
+            Self::StructuralMergeEnabled => {
+                settings.repository.structural_merge_enabled =
+                    value.parse().map_err(|_| invalid())?
+            }
+            Self::RestoreSessionOnLaunch => {
+                settings.app.general.restore_session_on_launch =
+                    value.parse().map_err(|_| invalid())?
+            }
+            Self::AppearanceDensity => {
+                settings.app.appearance.density =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::AppearanceTheme => {
+                settings.app.appearance.theme =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::AppearanceAccent => {
+                settings.app.appearance.accent =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::AppearanceFontSizePx => {
+                settings.app.appearance.font_size_px = value.parse().map_err(|_| invalid())?
+            }
+            Self::AppearanceContentWidth => {
+                settings.app.appearance.content_width =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::ReviewOrder => {
+                settings.app.review_order = serde_json::from_str(value).map_err(|_| invalid())?
+            }
+            Self::DependencyOfflineOnly => {
+                settings.app.dependency_insights.offline_only =
+                    value.parse().map_err(|_| invalid())?
+            }
+            Self::DependencyEnabledEcosystems => {
+                settings.app.dependency_insights.enabled_ecosystems =
+                    serde_json::from_str(value).map_err(|_| invalid())?
+            }
+            Self::DependencyOnlineScanEnabled => {
+                settings.app.dependency_insights.online_scan_enabled =
+                    value.parse().map_err(|_| invalid())?
+            }
+            Self::DependencySyncCadenceHours => {
+                settings.app.dependency_insights.sync_cadence_hours =
+                    value.parse().map_err(|_| invalid())?
+            }
+            Self::DependencyCorpusBudgetBytes => {
+                settings.app.dependency_insights.corpus_budget_bytes =
+                    value.parse().map_err(|_| invalid())?
+            }
+            Self::BranchIntegrationDefaultOperation => {
+                settings.app.branch_integration.default_operation =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::BranchIntegrationShowChoiceMenu => {
+                settings.app.branch_integration.show_choice_menu =
+                    value.parse().map_err(|_| invalid())?
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Serialize)]
@@ -181,7 +320,6 @@ pub fn global(command: &RepoCommand) -> bool {
             | RepoCommand::Path { .. }
             | RepoCommand::Store
             | RepoCommand::Grant { .. }
-            | RepoCommand::Settings { .. }
     )
 }
 
@@ -261,57 +399,67 @@ pub fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Output, F
                 }
             }
         }
-        RepoCommand::Settings { command } => match command {
-            SettingsCommand::Show => {
-                let settings = operational_settings::app_settings(&store)?;
-                Output::new(SETTINGS_SHOW_COMMAND, &settings, settings_text(&settings))
-            }
-            SettingsCommand::Set { settings } => {
-                let value: Value = serde_json::from_str(&settings)
-                    .map_err(|_| Error::Validation { reason: SETTINGS_INVALID.to_owned() })?;
-                let expected = serde_json::to_value(AppSettings::default())
-                    .map_err(|_| Error::Validation { reason: SETTINGS_INVALID.to_owned() })?;
-                if !settings_fields_exact(&value, &expected) {
-                    return Err(Error::Validation { reason: SETTINGS_INVALID.to_owned() }.into());
-                }
-                let parsed: AppSettings = serde_json::from_value(value)
-                    .map_err(|_| Error::Validation { reason: SETTINGS_INVALID.to_owned() })?;
-                operational_settings::save_app_settings(&store, &parsed)?;
-                Output::new(SETTINGS_SET_COMMAND, &parsed, settings_text(&parsed))
-            }
-        },
         _ => Err(result_mismatch("repo")),
     }
 }
 
-fn settings_fields_exact(value: &Value, expected: &Value) -> bool {
-    match expected {
-        Value::Object(fields) => match value {
-            Value::Object(given) => {
-                given.len() == fields.len()
-                    && fields.iter().all(|(key, expected_value)| {
-                        given
-                            .get(key)
-                            .is_some_and(|value| settings_fields_exact(value, expected_value))
-                    })
-            }
-            _ => false,
-        },
-        _ => true,
-    }
-}
-
-fn settings_text(settings: &AppSettings) -> String {
+fn settings_text(settings: &SettingsScopes) -> String {
     format!(
-        "review order v{}; dependency scan {}; branch integration {:?}\n",
-        settings.review_order.version,
-        if settings.dependency_insights.online_scan_enabled { "online" } else { "offline" },
-        settings.branch_integration.default_operation,
+        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}\n",
+        settings.app.review_order.version,
+        if settings.app.dependency_insights.online_scan_enabled {
+            SETTINGS_ONLINE
+        } else {
+            SETTINGS_OFFLINE
+        },
+        settings.app.branch_integration.default_operation,
+        if settings.repository.structural_merge_enabled {
+            SETTINGS_ENABLED
+        } else {
+            SETTINGS_DISABLED
+        },
     )
 }
 
 pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failure> {
     match command {
+        RepoCommand::Settings { command } => {
+            let Target::Local(local) = target else {
+                return Err(remote_settings_refusal());
+            };
+            let metadata =
+                git_engine::repository_metadata(local.path().to_str().ok_or_else(|| {
+                    Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
+                })?)?;
+            let directory = data_dir::app_data_dir()?;
+            let store = store::open_peer_sql_store(&directory)?;
+            let mut settings = SettingsScopes {
+                app: operational_settings::app_settings(&store)?,
+                repository: workspace_runtime::repository_settings::read(
+                    &store,
+                    metadata.common(),
+                )?,
+            };
+            let command_name = match command {
+                SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
+                SettingsCommand::Set { key, value } => {
+                    let key = SettingsKey::parse(&key)?;
+                    key.apply(&mut settings, &value)?;
+                    match key {
+                        SettingsKey::StructuralMergeEnabled => {
+                            settings.repository = workspace_runtime::repository_settings::set(
+                                &store,
+                                metadata.common(),
+                                settings.repository.structural_merge_enabled,
+                            )?;
+                        }
+                        _ => operational_settings::save_app_settings(&store, &settings.app)?,
+                    }
+                    SETTINGS_SET_COMMAND
+                }
+            };
+            Output::new(command_name, &settings, settings_text(&settings))
+        }
         RepoCommand::Identity => {
             let (repository, repository_path) = match target {
                 Target::Local(local) => (

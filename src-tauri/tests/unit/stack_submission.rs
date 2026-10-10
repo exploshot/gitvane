@@ -2005,6 +2005,7 @@ fn continue_restack_refuses_a_submit_operation() {
         worktree_root: &worktree_root,
         now_unix_ms: now_unix_ms().unwrap(),
         synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
+        structural_policy: git_engine::StructuralPolicy::Enabled,
     };
     let error = git_engine::continue_restack(
         context,

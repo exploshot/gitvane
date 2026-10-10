@@ -1285,6 +1285,7 @@ fn ssh_pull_cancellation_stops_an_active_transfer() {
         &NoCredential,
         &|| invoked.exists(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(outcome.status, PullStatus::Cancelled);

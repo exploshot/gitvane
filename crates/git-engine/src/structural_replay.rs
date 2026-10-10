@@ -1,4 +1,4 @@
-use git2::{ErrorCode, Index, IndexEntry, Oid, Repository, build::CheckoutBuilder};
+use git2::{Index, IndexEntry, Oid, Repository, build::CheckoutBuilder};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 
@@ -8,7 +8,6 @@ use crate::structural_identity::{EntityKey, RegionIndex, index_triplet};
 use crate::structural_parse::{StructuralParseOutcome, parse_structural_triplet_with_cancel};
 
 const OPERATION: &str = "stack_restack_structural";
-const ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
 const INDEX_STAGE_MASK: u16 = 0x3000;
 const NON_UTF8_PATH: &str = "structural conflict path is not valid UTF-8";
 const STRUCTURAL_FILE_TOO_LARGE: &str = "structural result exceeds index entry size";
@@ -125,15 +124,6 @@ fn resolve_merge_conflicts_with_checkout(
         index.write().map_err(|error| git_err(OPERATION, error))?;
     }
     Ok(paths)
-}
-
-pub(crate) fn enabled(repository: &Repository) -> Result<bool> {
-    let config = repository.config().map_err(|error| git_err(OPERATION, error))?;
-    match config.get_bool(ENABLEMENT_KEY) {
-        Ok(enabled) => Ok(enabled),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
-        Err(error) => Err(git_err(OPERATION, error)),
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

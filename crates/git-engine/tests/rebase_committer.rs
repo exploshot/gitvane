@@ -107,6 +107,7 @@ fn replay_committer_matches_git_rebase_with_local_user_config() {
         gitvane.path_str(),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("GitVane rebase");
     let output = Command::new("git")
@@ -184,6 +185,7 @@ fn replay_committer_honors_environment_overrides() {
             path.to_str().expect("child path must be UTF-8"),
             plan,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .expect("child GitVane rebase");
         return;

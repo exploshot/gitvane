@@ -682,6 +682,7 @@ pub fn preview_stack_subtree_restack_impl(
         &validated,
         git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
         root_branch.as_deref(),
+        workspace_runtime::repository_settings::policy_at(&target)?,
     )
 }
 
@@ -729,6 +730,10 @@ pub fn apply_stack_restack_impl(
         worktree_root: &workspace.worktree_root,
         now_unix_ms: timestamp,
         synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
+        structural_policy: workspace_runtime::repository_settings::policy(
+            &store,
+            Path::new(&workspace.repository_identity),
+        )?,
     };
     let complete = |operation_id: &StackOperationId, updated_at_unix_ms: i64| {
         complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
@@ -794,6 +799,10 @@ pub fn continue_stack_restack_impl(
         worktree_root: &workspace.worktree_root,
         now_unix_ms: now_unix_ms()?,
         synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
+        structural_policy: workspace_runtime::repository_settings::policy(
+            &store,
+            Path::new(&workspace.repository_identity),
+        )?,
     };
     let complete = |operation_id: &StackOperationId, updated_at_unix_ms: i64| {
         complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
@@ -846,6 +855,10 @@ pub fn skip_stack_restack_node_impl(
         worktree_root: &workspace.worktree_root,
         now_unix_ms: now_unix_ms()?,
         synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
+        structural_policy: workspace_runtime::repository_settings::policy(
+            &store,
+            Path::new(&workspace.repository_identity),
+        )?,
     };
     let complete = |operation_id: &StackOperationId, updated_at_unix_ms: i64| {
         complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
@@ -898,6 +911,10 @@ pub fn abort_stack_restack_impl(
         worktree_root: &workspace.worktree_root,
         now_unix_ms: now_unix_ms()?,
         synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
+        structural_policy: workspace_runtime::repository_settings::policy(
+            &store,
+            Path::new(&workspace.repository_identity),
+        )?,
     };
     let complete = |operation_id: &StackOperationId, updated_at_unix_ms: i64| {
         complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)

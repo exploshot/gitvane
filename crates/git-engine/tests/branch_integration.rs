@@ -37,6 +37,9 @@ const SESSION_TOO_LARGE: &str = "branch integration session exceeds its bound";
 const FIFO_PERMISSIONS: libc::mode_t = 0o600;
 const MAX_MERGE_HEAD_BYTES: usize = 64 * 1024;
 const OVERSIZED_MERGE_HEAD_BYTES: usize = MAX_MERGE_HEAD_BYTES + 1;
+const STRUCTURAL_CORPUS: &str = "tests/fixtures/stack_restack_source/rs_adjacent_functions";
+const STRUCTURAL_FILE: &str = "sample.rs";
+const STRUCTURAL_ROOT: &str = "refs/heads/structural-root";
 
 #[cfg(unix)]
 #[test]
@@ -184,6 +187,7 @@ fn fast_forward_moves_target_and_records_reflog_undo() {
         fixture.path(),
         &fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("fast-forward");
     let BranchIntegrationOutcome::Applied {
@@ -211,6 +215,7 @@ fn merge_creates_two_parent_commit_on_diverged_target() {
         fixture.path(),
         &fixture.request(MAIN, main, BranchIntegrationOperation::Merge),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("merge");
     let BranchIntegrationOutcome::Applied { result_oid, moved_commits, .. } = outcome else {
@@ -236,6 +241,7 @@ fn rebase_replays_source_onto_target_without_touching_target() {
         fixture.path(),
         &fixture.request(MAIN, main, BranchIntegrationOperation::Rebase),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("rebase");
     let BranchIntegrationOutcome::Applied {
@@ -285,6 +291,7 @@ fn merge_conflict_keeps_index_for_the_existing_conflict_surface() {
         fixture.path(),
         &fixture.request(MAIN, main, BranchIntegrationOperation::Merge),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("conflict outcome");
     let BranchIntegrationOutcome::Conflicted { worktree_path, paths, .. } = outcome else {
@@ -297,8 +304,12 @@ fn merge_conflict_keeps_index_for_the_existing_conflict_surface() {
     assert!(!conflicts.is_empty());
     assert_eq!(conflicts.len(), paths.len());
     let request = fixture.request(MAIN, main, BranchIntegrationOperation::Merge);
-    let unresolved =
-        git_engine::continue_branch_integration_merge(fixture.path(), fixture.path(), &request);
+    let unresolved = git_engine::continue_branch_integration_merge(
+        fixture.path(),
+        fixture.path(),
+        &request,
+        git_engine::StructuralPolicy::Enabled,
+    );
     assert!(matches!(unresolved, Err(Error::Validation { .. })));
     git_engine::resolve_branch_integration_conflicts(
         fixture.path(),
@@ -309,15 +320,134 @@ fn merge_conflict_keeps_index_for_the_existing_conflict_surface() {
         &[ConflictResolution { path: FILE.to_owned(), choice: ConflictResolutionChoice::Theirs }],
     )
     .expect("resolve merge conflict");
-    let applied =
-        git_engine::continue_branch_integration_merge(fixture.path(), fixture.path(), &request)
-            .expect("continue merge");
+    let applied = git_engine::continue_branch_integration_merge(
+        fixture.path(),
+        fixture.path(),
+        &request,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("continue merge");
     assert!(matches!(applied, BranchIntegrationOutcome::Applied { .. }));
     assert_eq!(fixture.repository.state(), git2::RepositoryState::Clean);
     let commit =
         fixture.repository.find_commit(tip(&fixture.repository, MAIN)).expect("merged commit");
     assert_eq!(commit.parent_count(), 2);
     assert_eq!(commit.summary(), Ok(Some("Merge branch 'feature' into main")));
+}
+
+#[test]
+fn branch_integration_respects_structural_policy() {
+    let corpus = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(STRUCTURAL_CORPUS);
+    let expected = fs::read(corpus.join("expected.rs")).expect("expected merge");
+    for operation in [BranchIntegrationOperation::Merge, BranchIntegrationOperation::Rebase] {
+        for policy in
+            [git_engine::StructuralPolicy::Enabled, git_engine::StructuralPolicy::Disabled]
+        {
+            let (directory, repository, main, feature) = structural_fixture();
+            let path = directory.path().join("repository");
+            let request = BranchIntegrationRequest {
+                source_ref: FEATURE.to_owned(),
+                target_ref: MAIN.to_owned(),
+                expected_source_oid: feature.to_string(),
+                expected_target_oid: main.to_string(),
+                operation,
+            };
+            let outcome = git_engine::integrate_branches(
+                path.to_str().expect("repository path"),
+                &request,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                policy,
+            )
+            .expect("integration outcome");
+            match policy {
+                git_engine::StructuralPolicy::Enabled => {
+                    let BranchIntegrationOutcome::Applied { result_oid, .. } = outcome else {
+                        panic!("expected structural integration")
+                    };
+                    let commit = repository
+                        .find_commit(Oid::from_str(&result_oid).expect("result oid"))
+                        .expect("merge commit");
+                    let tree = commit.tree().expect("merge tree");
+                    let entry = tree.get_name(STRUCTURAL_FILE).expect("structural file");
+                    let blob = repository.find_blob(entry.id()).expect("structural blob");
+                    assert_eq!(blob.content(), expected);
+                    let integrated = match operation {
+                        BranchIntegrationOperation::Merge => MAIN,
+                        BranchIntegrationOperation::Rebase => FEATURE,
+                        BranchIntegrationOperation::FastForward => panic!("unexpected operation"),
+                    };
+                    assert_eq!(tip(&repository, integrated).to_string(), result_oid);
+                }
+                git_engine::StructuralPolicy::Disabled => {
+                    assert!(matches!(
+                        outcome,
+                        BranchIntegrationOutcome::Conflicted { paths, .. }
+                            if paths == vec![STRUCTURAL_FILE.to_owned()]
+                    ));
+                    assert_eq!(tip(&repository, MAIN), main);
+                    assert_eq!(tip(&repository, FEATURE), feature);
+                }
+            }
+        }
+    }
+}
+
+fn structural_fixture() -> (TempDir, Repository, Oid, Oid) {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let path = directory.path().join("repository");
+    let repository = Repository::init(&path).expect("repository");
+    let mut config = repository.config().expect("config");
+    config.set_str("user.name", "Integration fixture").expect("name");
+    config.set_str("user.email", "integration@example.test").expect("email");
+    drop(config);
+    let corpus = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(STRUCTURAL_CORPUS);
+    let content = |name: &str| {
+        fs::read_to_string(corpus.join(format!("{name}.rs"))).expect("structural corpus")
+    };
+    let root =
+        commit(&repository, STRUCTURAL_ROOT, &[], &[(STRUCTURAL_FILE, &content("base"))], "root");
+    let main = commit(&repository, MAIN, &[root], &[(STRUCTURAL_FILE, &content("ours"))], "main");
+    let feature =
+        commit(&repository, FEATURE, &[root], &[(STRUCTURAL_FILE, &content("theirs"))], "feature");
+    repository.set_head(MAIN).expect("main checkout");
+    checkout(&repository);
+    (directory, repository, main, feature)
+}
+
+#[test]
+fn native_rebase_respects_structural_policy() {
+    let corpus = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(STRUCTURAL_CORPUS);
+    let expected = fs::read(corpus.join("expected.rs")).expect("expected merge");
+    for policy in [git_engine::StructuralPolicy::Enabled, git_engine::StructuralPolicy::Disabled] {
+        let (directory, repository, main, feature) = structural_fixture();
+        repository.set_head(FEATURE).expect("feature checkout");
+        checkout(&repository);
+        let outcome = git_engine::run_native_rebase(
+            directory.path().join("repository").to_str().expect("repository path"),
+            &main.to_string(),
+            &feature.to_string(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            policy,
+        );
+        match policy {
+            git_engine::StructuralPolicy::Enabled => {
+                let execution = outcome.expect("structural native rebase");
+                let commit = repository
+                    .find_commit(Oid::from_str(&execution.sequencer_head_oid).expect("result oid"))
+                    .expect("rebased commit");
+                let tree = commit.tree().expect("rebased tree");
+                let entry = tree.get_name(STRUCTURAL_FILE).expect("structural file");
+                let blob = repository.find_blob(entry.id()).expect("structural blob");
+                assert_eq!(blob.content(), expected);
+            }
+            git_engine::StructuralPolicy::Disabled => {
+                assert!(
+                    matches!(outcome, Err(Error::RebaseConflict { paths, .. }) if paths == vec![STRUCTURAL_FILE.to_owned()])
+                );
+                assert_eq!(tip(&repository, FEATURE), feature);
+            }
+        }
+    }
 }
 
 #[test]
@@ -336,14 +466,19 @@ fn merge_continue_rejects_oversized_merge_head() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("conflict outcome");
     assert!(matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }));
     fs::write(fixture.repository.path().join("MERGE_HEAD"), vec![b'x'; OVERSIZED_MERGE_HEAD_BYTES])
         .expect("oversized merge head");
 
-    let result =
-        git_engine::continue_branch_integration_merge(fixture.path(), fixture.path(), &request);
+    let result = git_engine::continue_branch_integration_merge(
+        fixture.path(),
+        fixture.path(),
+        &request,
+        git_engine::StructuralPolicy::Enabled,
+    );
 
     assert!(matches!(
         result,
@@ -368,6 +503,7 @@ fn active_merge_abort_restores_target_checkout() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("conflict");
     assert!(matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }));
@@ -398,6 +534,7 @@ fn damaged_unavailable_worktree_marker_does_not_hide_healthy_merge_session() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("conflict");
     assert!(matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }));
@@ -444,6 +581,7 @@ fn active_merge_abort_preserves_unrelated_checkout_edits() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("conflict");
     assert!(matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }));
@@ -473,6 +611,7 @@ fn temporary_merge_continue_prunes_worktree() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("conflict");
     let BranchIntegrationOutcome::Conflicted { worktree_path, paths, .. } = outcome else {
@@ -497,9 +636,13 @@ fn temporary_merge_continue_prunes_worktree() {
         &[ConflictResolution { path: FILE.to_owned(), choice: ConflictResolutionChoice::Theirs }],
     )
     .expect("resolve temporary merge");
-    let result =
-        git_engine::continue_branch_integration_merge(fixture.path(), &worktree_path, &request)
-            .expect("continue temporary merge");
+    let result = git_engine::continue_branch_integration_merge(
+        fixture.path(),
+        &worktree_path,
+        &request,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("continue temporary merge");
     assert!(matches!(result, BranchIntegrationOutcome::Applied { .. }));
     assert!(!Path::new(&worktree_path).exists());
     assert_ne!(tip(&fixture.repository, ALTERNATE), alternate);
@@ -520,6 +663,7 @@ fn temporary_merge_abort_prunes_worktree_without_moving_target() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("conflict");
     let BranchIntegrationOutcome::Conflicted { worktree_path, .. } = outcome else {
@@ -546,6 +690,7 @@ fn rebase_conflict_uses_registered_sequencer_for_resolution() {
         fixture.path(),
         &fixture.request(MAIN, main, BranchIntegrationOperation::Rebase),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("rebase conflict outcome");
     let BranchIntegrationOutcome::Conflicted {
@@ -625,6 +770,7 @@ fn rebase_conflict_uses_registered_sequencer_for_resolution() {
         &request,
         pause,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("continue integration rebase");
     assert!(matches!(outcome, BranchIntegrationOutcome::Applied { .. }));
@@ -648,6 +794,7 @@ fn rebase_resolution_rejects_session_replacement_after_conflict_read() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("conflict");
     let BranchIntegrationOutcome::Conflicted {
@@ -721,6 +868,7 @@ fn temporary_rebase_abort_prunes_source_worktree() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("conflict");
     let BranchIntegrationOutcome::Conflicted {
@@ -770,6 +918,7 @@ fn interrupted_rebase_continue_cleans_session_refs_before_pruning() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("conflict");
     let BranchIntegrationOutcome::Conflicted {
@@ -813,6 +962,7 @@ fn interrupted_rebase_continue_cleans_session_refs_before_pruning() {
         &request,
         pause,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect_err("interrupted pick must fail");
     assert!(!Path::new(&source_path).exists());
@@ -843,6 +993,7 @@ fn active_source_rebase_conflict_can_continue_without_pruning_checkout() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("conflict");
     let BranchIntegrationOutcome::Conflicted {
@@ -870,6 +1021,7 @@ fn active_source_rebase_conflict_can_continue_without_pruning_checkout() {
         &request,
         pause,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("continue active source rebase");
     assert!(matches!(applied, BranchIntegrationOutcome::Applied { .. }));
@@ -894,6 +1046,7 @@ fn active_source_rebase_conflict_can_abort_without_pruning_checkout() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("conflict");
     let BranchIntegrationOutcome::Conflicted {
@@ -919,6 +1072,7 @@ fn dirty_target_and_other_worktree_checkout_are_typed_refusals() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect_err("dirty target must refuse");
     assert!(matches!(
@@ -945,6 +1099,7 @@ fn dirty_target_and_other_worktree_checkout_are_typed_refusals() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect_err("other checkout must refuse");
     assert!(matches!(
@@ -962,6 +1117,7 @@ fn non_fast_forward_refuses_without_moving_target() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect_err("non-fast-forward must refuse");
     assert!(matches!(
@@ -1000,6 +1156,7 @@ fn merge_commit_replay_is_disabled_in_preview_and_typed_at_execution() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect_err("merge commit rebase must refuse");
     assert!(matches!(
@@ -1099,6 +1256,7 @@ fn locked_target_refuses_and_restores_the_checkout() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect_err("locked target must refuse");
     assert!(matches!(
@@ -1128,6 +1286,7 @@ fn rebase_ignores_dirty_target_worktree() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("rebase");
     assert!(matches!(outcome, BranchIntegrationOutcome::Applied { .. }));
@@ -1158,6 +1317,7 @@ fn rebase_ignores_target_checked_out_in_another_worktree() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("rebase");
     assert!(matches!(outcome, BranchIntegrationOutcome::Applied { .. }));
@@ -1172,6 +1332,7 @@ fn undo_requires_latest_integration_reflog_entry() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("fast forward");
     let undone = git_engine::undo_branch_integration(
@@ -1203,6 +1364,7 @@ fn undo_preview_refuses_dirty_checked_out_branch() {
         fixture.path(),
         &fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("fast forward");
     fs::write(fixture.path.join(FILE), "dirty\n").expect("dirty target");
@@ -1236,6 +1398,7 @@ fn undo_preview_refuses_branch_checked_out_in_another_worktree() {
         fixture.path(),
         &fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("fast forward");
     fixture.repository.set_head(FEATURE).expect("switch root branch");
@@ -1399,6 +1562,7 @@ fn symlinked_repository_path_matches_current_worktree() {
         alias,
         &fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("integration through alias");
     assert_eq!(tip(&fixture.repository, MAIN), fixture.feature);
@@ -1439,6 +1603,7 @@ fn unrelated_dirty_files_do_not_block_fast_forward_or_merge_preview() {
         fixture.path(),
         &fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("fast forward past unrelated untracked file");
     assert!(matches!(outcome, BranchIntegrationOutcome::Applied { .. }));
@@ -1455,6 +1620,7 @@ fn unrelated_modified_file_does_not_block_a_clean_merge() {
         fixture.path(),
         &fixture.request(MAIN, main, BranchIntegrationOperation::Merge),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("merge past an unrelated modified file");
     assert!(matches!(outcome, BranchIntegrationOutcome::Applied { .. }));
@@ -1482,6 +1648,7 @@ fn overlapping_modified_file_is_refused_with_a_repository_relative_path() {
         fixture.path(),
         &fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect_err("overlapping dirty file must refuse");
     let (paths, omitted) = dirty_target_paths(error);
@@ -1548,6 +1715,7 @@ fn staged_conflict_paths_report_the_bounded_path_set_and_omitted_count() {
         fixture.path(),
         &fixture.request(MAIN, target, BranchIntegrationOperation::Merge),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect_err("staged files must refuse a conflicting merge");
     let (paths, omitted) = dirty_target_paths(error);
@@ -1579,6 +1747,7 @@ fn overlapping_untracked_file_is_refused() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect_err("untracked overlap must refuse");
     assert_eq!(dirty_target_paths(error), (vec![ADDED.to_owned()], 0));
@@ -1616,6 +1785,7 @@ fn untracked_directory_containing_an_incoming_file_is_refused() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect_err("nested overlap must refuse");
     assert_eq!(dirty_target_paths(error), (vec![NESTED_FILE.to_owned()], 0));
@@ -1641,6 +1811,7 @@ fn staged_unrelated_file_blocks_a_conflicting_merge_but_unstaged_does_not() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect_err("staged unrelated file must refuse a conflicting merge");
     assert_eq!(dirty_target_paths(error), (vec![SCRATCH.to_owned()], 0));
@@ -1651,6 +1822,7 @@ fn staged_unrelated_file_blocks_a_conflicting_merge_but_unstaged_does_not() {
         fixture.path(),
         &request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("unstaged unrelated file allows the conflict surface");
     assert!(matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }));

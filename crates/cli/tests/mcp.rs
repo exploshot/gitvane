@@ -510,6 +510,7 @@ fn integrated_repository() -> (common::Fixture, git2::Oid) {
             operation: BranchIntegrationOperation::FastForward,
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("fast-forward integration");
     (fixture, source)

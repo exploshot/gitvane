@@ -35,6 +35,7 @@ pub fn apply_history_edit(
     repo_path: &str,
     edit: &HistoryEdit,
     environment: crate::GitEnvironmentPolicy,
+    policy: crate::StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
     let repository = open_repository(repo_path)?;
     let target = validated_oid(edit_commit_oid(edit))?;
@@ -43,7 +44,7 @@ pub fn apply_history_edit(
     require_rewritable(&repository, head, target)?;
     let base = rewrite_base(&repository, edit, target)?;
     let plan = build_rebase_plan(repo_path, &base.to_string(), &head.to_string())?;
-    execute_rebase_plan(repo_path, edited_plan(plan, edit, target)?, environment)
+    execute_rebase_plan(repo_path, edited_plan(plan, edit, target)?, environment, policy)
 }
 
 pub fn preview_drop_commit(

@@ -462,6 +462,7 @@ pub(super) struct ReplayContext<'ctx, 'anchor> {
     pub anchors: &'ctx mut Anchors<'anchor>,
     pub lines: &'ctx [RestackLine],
     pub line: &'ctx RestackLine,
+    pub policy: crate::StructuralPolicy,
 }
 
 pub(super) fn replay_commits(
@@ -471,11 +472,11 @@ pub(super) fn replay_commits(
     onto: Oid,
     secondary_tip: Option<Oid>,
 ) -> Result<Replay, Error> {
-    let ReplayContext { repository, anchors, lines, line } = context;
+    let ReplayContext { repository, anchors, lines, line, policy } = context;
     let mut base = onto;
     let mut tier_two: Option<Option<Transport<'_>>> = None;
     let mut tier = StackResolutionTier::CherryPick;
-    let structural_enabled = structural::enabled(repository)?;
+    let structural_enabled = policy.is_enabled();
     for (position, picked) in commits.iter().enumerate().skip(start) {
         let picked_commit =
             repository.find_commit(*picked).map_err(|err| git_err(OPERATION, err))?;
@@ -947,6 +948,7 @@ pub(super) fn drive<'a>(
     lines: &'a [RestackLine],
     cancellation: &dyn StackRestackCancellation,
     selected: &BTreeSet<String>,
+    policy: crate::StructuralPolicy,
 ) -> Result<Driven<'a>, Error> {
     let mut outcomes: Vec<LineOutcome<'a>> = Vec::with_capacity(lines.len());
     let mut stops = Stops::default();
@@ -974,6 +976,7 @@ pub(super) fn drive<'a>(
                     parent_tip,
                     secondary_tip,
                     carry,
+                    policy,
                 )?;
                 let cause = matches!(outcome, Outcome::Blocked).then_some(owner).flatten();
                 (outcome, cause)
@@ -1014,6 +1017,7 @@ pub(super) fn drive_seeded<'a>(
     trunk_tip: Oid,
     lines: &'a [RestackLine],
     mut seeds: BTreeMap<String, Seed>,
+    policy: crate::StructuralPolicy,
 ) -> Result<Driven<'a>, Error> {
     let mut outcomes: Vec<LineOutcome<'a>> = Vec::with_capacity(lines.len());
     let mut stops = Stops::default();
@@ -1033,6 +1037,7 @@ pub(super) fn drive_seeded<'a>(
                             parent_tip,
                             secondary_tip,
                             carry,
+                            policy,
                         )?;
                         let cause = matches!(outcome, Outcome::Blocked).then_some(owner).flatten();
                         (outcome, cause)
@@ -1118,6 +1123,7 @@ fn replay_line(
     parent_tip: Oid,
     secondary_tip: Option<Oid>,
     carry: Option<Carry>,
+    policy: crate::StructuralPolicy,
 ) -> Result<Outcome, Error> {
     if unchanged(line, parent_tip, secondary_tip) {
         return Ok(Outcome::Unchanged(line.original_tip));
@@ -1134,7 +1140,7 @@ fn replay_line(
     }
     Ok(
         match replay_commits(
-            ReplayContext { repository, anchors, lines, line },
+            ReplayContext { repository, anchors, lines, line, policy },
             &commits,
             FIRST_POSITION,
             parent_tip,

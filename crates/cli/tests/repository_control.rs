@@ -1,6 +1,6 @@
 use crate::common;
 use serde_json::Value;
-use shared_types::{AppSettings, BranchIntegrationDefault, RepositoryUnavailableReason};
+use shared_types::{AppSettings, RepositoryUnavailableReason};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -452,30 +452,104 @@ fn job_issue_and_cross_process_controls_report_registry_owner() {
 }
 
 #[test]
-fn settings_save_and_reload_review_dependency_and_branch_values() {
+fn settings_show_and_set_application_and_repository_scopes() {
+    let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
-    let mut settings = AppSettings::default();
-    settings.review_order.global.maximum_symbol_fanout += 1;
-    settings.dependency_insights.offline_only = false;
-    settings.dependency_insights.online_scan_enabled = true;
-    settings.branch_integration.default_operation = BranchIntegrationDefault::Rebase;
-    let encoded = serde_json::to_string(&settings).expect("settings JSON");
-    let saved = json(data.path(), &["--json", "repo", "settings", "set", &encoded]);
-    assert_eq!(saved["status"], "success", "{saved}");
-    let loaded = json(data.path(), &["--json", "repo", "settings", "show"]);
-    assert_eq!(loaded["result"], serde_json::to_value(&settings).expect("settings value"));
-    let human = gv(data.path(), &["repo", "settings", "show"]);
-    assert!(human.status.success());
-    assert!(String::from_utf8_lossy(&human.stdout).contains("branch integration Rebase"));
+    let path = fixture.path.to_str().expect("repository path");
+    let args = ["--repo", path, "--json", "repo", "settings", "show"];
+    let initial = json(data.path(), &args);
+    assert_eq!(initial["status"], "success", "{initial}");
+    assert_eq!(initial["result"]["repository"]["structuralMergeEnabled"], true);
+    assert!(initial["result"]["app"]["appearance"].is_object());
 
-    let mut invalid = settings.clone();
-    invalid.review_order.version += 1;
-    let invalid = serde_json::to_string(&invalid).expect("invalid settings JSON");
-    let failed = json(data.path(), &["--json", "repo", "settings", "set", &invalid]);
-    assert_eq!(failed["status"], "failure");
-    let after = json(data.path(), &["--json", "repo", "settings", "show"]);
-    assert_eq!(after["result"], loaded["result"]);
+    let disabled = json(
+        data.path(),
+        &[
+            "--repo",
+            path,
+            "--json",
+            "repo",
+            "settings",
+            "set",
+            "repository.structuralMergeEnabled",
+            "false",
+        ],
+    );
+    assert_eq!(disabled["status"], "success", "{disabled}");
+    assert_eq!(disabled["result"]["repository"]["structuralMergeEnabled"], false);
+    let app = json(
+        data.path(),
+        &[
+            "--repo",
+            path,
+            "--json",
+            "repo",
+            "settings",
+            "set",
+            "app.branchIntegration.defaultOperation",
+            "rebase",
+        ],
+    );
+    assert_eq!(app["status"], "success", "{app}");
+    assert_eq!(app["result"]["app"]["branchIntegration"]["defaultOperation"], "rebase");
+    assert_eq!(app["result"]["repository"]["structuralMergeEnabled"], false);
+    let loaded = json(data.path(), &args);
+    assert_eq!(loaded["result"], app["result"]);
+    let text = gv(data.path(), &["--repo", path, "repo", "settings", "show"]);
+    assert!(text.status.success());
+    assert!(
+        String::from_utf8_lossy(&text.stdout).contains("repository: structural merge disabled")
+    );
+}
 
+#[test]
+fn settings_set_preserves_review_dependency_and_store_validation() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("repository path");
+    let mut review_order = AppSettings::default().review_order;
+    review_order.global.maximum_symbol_fanout += 1;
+    let encoded = serde_json::to_string(&review_order).expect("review order JSON");
+    let saved_review = json(
+        data.path(),
+        &["--repo", path, "--json", "repo", "settings", "set", "app.reviewOrder", &encoded],
+    );
+    assert_eq!(saved_review["status"], "success", "{saved_review}");
+    assert_eq!(
+        saved_review["result"]["app"]["reviewOrder"],
+        serde_json::to_value(&review_order).expect("review order value")
+    );
+    let saved_dependency = json(
+        data.path(),
+        &[
+            "--repo",
+            path,
+            "--json",
+            "repo",
+            "settings",
+            "set",
+            "app.dependencyInsights.offlineOnly",
+            "false",
+        ],
+    );
+    assert_eq!(saved_dependency["status"], "success", "{saved_dependency}");
+    assert_eq!(saved_dependency["result"]["app"]["dependencyInsights"]["offlineOnly"], false);
+    assert_eq!(
+        saved_dependency["result"]["app"]["reviewOrder"],
+        saved_review["result"]["app"]["reviewOrder"]
+    );
+
+    review_order.version += 1;
+    let invalid = serde_json::to_string(&review_order).expect("invalid review order JSON");
+    let refused = json(
+        data.path(),
+        &["--repo", path, "--json", "repo", "settings", "set", "app.reviewOrder", &invalid],
+    );
+    assert_eq!(refused["status"], "failure", "{refused}");
+    assert_eq!(refused["code"], "review_order_rules", "{refused}");
+    assert_eq!(refused["class"], "refused", "{refused}");
+    let loaded = json(data.path(), &["--repo", path, "--json", "repo", "settings", "show"]);
+    assert_eq!(loaded["result"], saved_dependency["result"]);
     let store = json(data.path(), &["--json", "repo", "store"]);
     assert_eq!(store["status"], "success", "{store}");
     assert!(store["result"]["schemaVersion"].as_u64().is_some());
@@ -483,73 +557,34 @@ fn settings_save_and_reload_review_dependency_and_branch_values() {
 }
 
 #[test]
-fn settings_set_rejects_partial_top_level_and_nested_objects_without_resetting_saved_values() {
+fn settings_set_rejects_unknown_keys_and_invalid_values() {
+    let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
-    let mut settings = AppSettings::default();
-    settings.review_order.global.maximum_symbol_fanout += 1;
-    settings.dependency_insights.online_scan_enabled = true;
-    settings.dependency_insights.offline_only = false;
-    settings.branch_integration.default_operation = BranchIntegrationDefault::Rebase;
-    let complete = serde_json::to_string(&settings).expect("complete settings");
-    let saved = json(data.path(), &["--json", "repo", "settings", "set", &complete]);
-    assert_eq!(saved["status"], "success", "{saved}");
-    let patches = [
-        serde_json::json!({"branchIntegration": {"defaultOperation": "merge"}}),
-        serde_json::json!({
-            "general": settings.general,
-            "appearance": settings.appearance,
-            "reviewOrder": settings.review_order,
-            "dependencyInsights": settings.dependency_insights,
-            "branchIntegration": {"defaultOperation": "merge"},
-        }),
-    ];
-    for patch in patches {
-        let encoded = serde_json::to_string(&patch).expect("partial settings");
-        let rejected = json(data.path(), &["--json", "repo", "settings", "set", &encoded]);
-        assert_eq!(rejected["status"], "failure", "{rejected}");
-        assert_eq!(rejected["code"], "validation");
-        let loaded = json(data.path(), &["--json", "repo", "settings", "show"]);
-        assert_eq!(loaded["result"], saved["result"]);
+    let path = fixture.path.to_str().expect("repository path");
+    let args = ["--repo", path, "--json", "repo", "settings", "show"];
+    let before = json(data.path(), &args);
+    for (key, value) in [
+        ("repository.unknown", "true"),
+        ("repository.structuralMergeEnabled", "maybe"),
+        ("app.appearance.fontSizePx", "100"),
+    ] {
+        let refused =
+            json(data.path(), &["--repo", path, "--json", "repo", "settings", "set", key, value]);
+        assert_eq!(refused["status"], "failure", "{refused}");
+        assert_eq!(refused["code"], "validation", "{refused}");
+        assert_eq!(refused["class"], "invalid_input", "{refused}");
     }
-}
-
-#[test]
-fn settings_set_rejects_unknown_top_level_and_nested_fields_without_saving() {
-    let data = tempfile::tempdir().expect("data");
-    let mut settings = AppSettings::default();
-    settings.general.restore_session_on_launch = true;
-    let complete = serde_json::to_string(&settings).expect("complete settings");
-    let saved = json(data.path(), &["--json", "repo", "settings", "set", &complete]);
-    assert_eq!(saved["status"], "success", "{saved}");
-
-    let mut top_level = serde_json::to_value(&settings).expect("settings value");
-    top_level.as_object_mut().expect("settings object").insert("generel".to_owned(), Value::Null);
-    let mut nested = serde_json::to_value(&settings).expect("settings value");
-    nested["general"]
-        .as_object_mut()
-        .expect("general object")
-        .insert("restoreSessionOnLauch".to_owned(), Value::Bool(false));
-    for invalid in [top_level, nested] {
-        let encoded = serde_json::to_string(&invalid).expect("invalid settings JSON");
-        let rejected = json(data.path(), &["--json", "repo", "settings", "set", &encoded]);
-        assert_eq!(rejected["status"], "failure", "{rejected}");
-        assert_eq!(rejected["code"], "validation", "{rejected}");
-        assert_eq!(rejected["class"], "invalid_input", "{rejected}");
-        let loaded = json(data.path(), &["--json", "repo", "settings", "show"]);
-        assert_eq!(loaded["result"], saved["result"]);
-    }
+    let after = json(data.path(), &args);
+    assert_eq!(after["result"], before["result"]);
 }
 
 #[test]
 fn remote_settings_set_refuses_without_changing_the_gui_store() {
+    let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
     let runtime = tempfile::tempdir().expect("runtime");
-    let before = json(data.path(), &["--json", "repo", "settings", "show"]);
-    assert_eq!(before["status"], "success", "{before}");
-    let mut settings = AppSettings::default();
-    settings.review_order.global.maximum_symbol_fanout += 1;
-    let encoded = serde_json::to_string(&settings).expect("settings JSON");
-
+    let path = fixture.path.to_str().expect("repository path");
+    let before = json(data.path(), &["--repo", path, "--json", "repo", "settings", "show"]);
     let refused = json(
         data.path(),
         &[
@@ -561,12 +596,12 @@ fn remote_settings_set_refuses_without_changing_the_gui_store() {
             "repo",
             "settings",
             "set",
-            &encoded,
+            "repository.structuralMergeEnabled",
+            "false",
         ],
     );
     assert_eq!(refused["status"], "failure", "{refused}");
     assert_eq!(refused["code"], "validation");
-    assert_eq!(refused["class"], "invalid_input");
-    let after = json(data.path(), &["--json", "repo", "settings", "show"]);
+    let after = json(data.path(), &["--repo", path, "--json", "repo", "settings", "show"]);
     assert_eq!(after["result"], before["result"]);
 }

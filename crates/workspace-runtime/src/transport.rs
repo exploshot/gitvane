@@ -256,9 +256,17 @@ fn dispatch_transport(
                     credentials,
                     &cancelled,
                     environment,
+                    crate::repository_settings::policy_at(path)?,
                 )
             } else {
-                git_engine::pull_branch(path, &request, credentials, &cancelled, environment)
+                git_engine::pull_branch(
+                    path,
+                    &request,
+                    credentials,
+                    &cancelled,
+                    environment,
+                    crate::repository_settings::policy_at(path)?,
+                )
             };
             if let Some(error) = failure.into_inner() {
                 return Err(error);

@@ -985,7 +985,7 @@ pub async fn open_preview_webview(
                         if matches!(webview.url(), Ok(current) if current == *payload.url()) {
                             let sources = preview_source_paths_script(state.document_source_paths(), true);
                             match sources {
-                                Ok(Some(script)) if webview.eval(script).is_ok()
+                                Ok(Some(script)) if webview.eval(script.as_str()).is_ok()
                                     && webview.eval(preview_adapter_epoch_script(state.document_epoch())).is_ok() => {}
                                 Ok(_) | Err(_) => state.invalidate(),
                             }

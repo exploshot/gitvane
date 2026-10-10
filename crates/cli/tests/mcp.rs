@@ -204,6 +204,7 @@ fn mcp_preview_start_enters_owner_validation_for_an_admitted_source() {
             review_decision: None,
             provider_updated_at: None,
             facts: Default::default(),
+            display: Default::default(),
         })
         .await
         .expect("pull request");

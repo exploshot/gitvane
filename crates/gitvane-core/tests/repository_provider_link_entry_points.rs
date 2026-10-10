@@ -179,7 +179,7 @@ async fn ownership_provider_kind_refuses_cached_gitlab_with_unconnected_github_r
         sanitized_url: GITLAB_REMOTE_URL.to_owned(),
     };
     assert_eq!(
-        resolve_ownership_provider_kind(&store, &[gitlab.clone()])
+        resolve_ownership_provider_kind(&store, std::slice::from_ref(&gitlab))
             .await
             .expect("cached GitLab kind resolved"),
         Some(ProviderKind::GitLab)

@@ -358,7 +358,7 @@ async fn revoked_grant_before_resume_preserves_interrupted_execution() {
         .expect_err("ungranted repository");
     assert!(matches!(error, Error::RepositoryNotInSession { .. }));
     assert_eq!(
-        store.get_flow_execution(interrupted.id).await.expect("persisted execution"),
+        store.get_flow_execution(interrupted.id.clone()).await.expect("persisted execution"),
         interrupted
     );
 }
@@ -563,7 +563,7 @@ async fn saved_execution_with_stub_runner_requires_current_checkpoint_revision()
     assert_eq!(started.state, FlowExecutionState::WaitingReview);
     assert_eq!(runner.integrations.lock().expect("integration lock").to_owned(), 0);
     let stale = service.approve(started.id.clone(), started.revision + 1).await;
-    assert_eq!(stale, Err(Error::Flow { reason: FlowRejection::ExecutionChanged }));
+    assert!(matches!(stale, Err(Error::Flow { reason: FlowRejection::ExecutionChanged })));
     let review =
         service.approve(started.id.clone(), started.revision).await.expect("approve review");
     assert_eq!(review.state, FlowExecutionState::WaitingDelivery);
@@ -739,10 +739,10 @@ async fn running_execution_with_unowned_driver_cannot_be_stopped() {
     let _driver =
         store.try_lock_flow_execution_driver(&id).expect("lock driver").expect("free driver");
     let service = FlowService::new(Arc::clone(&store), Arc::new(UnavailableFlowRunner));
-    assert_eq!(
+    assert!(matches!(
         service.stop(id.clone(), 0).await,
         Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
-    );
+    ));
     assert_eq!(
         store.get_flow_execution(id).await.expect("running execution").state,
         FlowExecutionState::Running
@@ -867,13 +867,13 @@ async fn stop_waits_for_live_driver_cancellation_before_storing_stopped() {
         .await
         .expect("runner observed cancellation");
     runner.release.notify_one();
-    assert_eq!(
+    assert!(matches!(
         tokio::time::timeout(DRIVER_TEST_DEADLINE, started)
             .await
             .expect("driver finished")
             .expect("driver task"),
         Err(Error::Flow { reason: FlowRejection::ExecutionChanged })
-    );
+    ));
     assert_eq!(runner.side_effects.load(Ordering::SeqCst), 0);
     assert_eq!(runner.cleanups.load(Ordering::SeqCst), 1);
     assert_eq!(stopped.state, FlowExecutionState::Stopped);
@@ -1024,13 +1024,13 @@ async fn stop_acknowledges_blocked_live_work_in_each_phase() {
             .await
             .expect("stub observed cancellation");
         runner.release.notify_one();
-        assert_eq!(
+        assert!(matches!(
             tokio::time::timeout(DRIVER_TEST_DEADLINE, driver)
                 .await
                 .expect("driver deadline")
                 .expect("driver join"),
             Err(Error::Flow { reason: FlowRejection::ExecutionChanged })
-        );
+        ));
         assert_eq!(runner.effects.load(Ordering::SeqCst), 0);
         assert_eq!(runner.cleanups.load(Ordering::SeqCst), 1);
         assert_eq!(stopped.state, FlowExecutionState::Stopped);
@@ -1224,17 +1224,17 @@ fn execution_rejects_traversal_and_oversized_supplied_plan() {
     assert!(!definition.nodes.is_empty());
     let mut input = package();
     input.repository_path = "/tmp/../outside".to_owned();
-    assert_eq!(
+    assert!(matches!(
         flow_execution::start("invalid-path".to_owned(), 1, definition.clone(), input, 10),
         Err(Error::Flow { reason: FlowRejection::Package })
-    );
+    ));
     let mut input = package();
     input.plan = Some(vec!["task".to_owned(); MAX_FLOW_AGENTS as usize + 1]);
     assert!(input.plan.as_ref().is_some_and(|plan| plan.len() > MAX_FLOW_AGENTS as usize));
-    assert_eq!(
+    assert!(matches!(
         flow_execution::start("invalid-plan".to_owned(), 1, definition, input, 10),
         Err(Error::Flow { reason: FlowRejection::Package })
-    );
+    ));
 }
 
 #[test]

@@ -1707,6 +1707,7 @@ async fn preview_export_preserves_existing_file_and_cli_approval_refuses_stale_p
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+        display: Default::default(),
     })
     .await
     .expect("pull request");

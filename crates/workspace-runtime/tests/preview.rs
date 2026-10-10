@@ -327,9 +327,7 @@ fn react_source_manifest_remains_unavailable_after_navigation_until_revalidated(
 fn react_fixture_mapping_rejects_cross_revision_and_traversal_messages() {
     let root = tempfile::tempdir().expect("react snapshot");
     std::fs::create_dir(root.path().join("src")).expect("source directory");
-    let fixture = include_str!(
-        "../../../src/components/organisms/__tests__/fixtures/preview/react-vite/src/Counter.jsx"
-    );
+    let fixture = include_str!("fixtures/preview/react-vite/src/Counter.jsx");
     assert!(!fixture.is_empty());
     std::fs::write(root.path().join("src/Counter.jsx"), fixture).expect("source file");
     std::fs::write(root.path().join("src/Hidden.jsx"), fixture).expect("other source file");

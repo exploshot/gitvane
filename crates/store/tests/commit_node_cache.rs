@@ -117,7 +117,8 @@ fn node_retention_enforces_shared_repository_and_global_budgets() {
             let mut node = node(number);
             node.body = Some("x".repeat(store::REPOSITORY_CACHE_BUDGET_BYTES / 3));
             attempted_bytes += node.body.as_ref().unwrap().len();
-            store::put_cached_commit_nodes(&database, &repository, &[node.clone()]).unwrap();
+            store::put_cached_commit_nodes(&database, &repository, std::slice::from_ref(&node))
+                .unwrap();
             assert_eq!(
                 store::get_cached_commit_nodes(&database, &repository, &[node.sha.clone()])
                     .unwrap()

@@ -339,6 +339,10 @@ struct SuspendedGuest {
 }
 
 impl MicroVmBackendHandle for SuspendedGuest {
+    fn probe_liveness(&self) -> AgentRunFuture<bool> {
+        self.inner.probe_liveness()
+    }
+
     fn session_id(&self) -> MicroVmSessionId {
         self.inner.session_id()
     }
@@ -966,13 +970,13 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks() {
             .expect("stop join")
             .expect("stop live phase");
         assert_eq!(stopped.state, FlowExecutionState::Stopped);
-        assert_eq!(
+        assert!(matches!(
             tokio::time::timeout(FLOW_DEADLINE, driver)
                 .await
                 .expect("driver deadline")
                 .expect("driver join"),
             Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged })
-        );
+        ));
         if phase != FlowNodeType::DeliveryIntegrate {
             assert!(suspended.stops.load(Ordering::SeqCst) > 0);
         }

@@ -773,7 +773,8 @@ async fn desktop_route_analyzes_poisoned_remote_sample_locally() {
     });
     let mut local_commit = commit();
     local_commit.summary = "feat(editor): keep draft".to_owned();
-    let mut expected = analyze(&[local_commit.clone()], &local_status, Some("plain subject"));
+    let mut expected =
+        analyze(std::slice::from_ref(&local_commit), &local_status, Some("plain subject"));
     expected.history_complete = true;
     assert_eq!(serde_json::to_value(&report).unwrap(), serde_json::to_value(expected).unwrap());
     assert_eq!(report.suggested_scope.as_deref(), Some("editor"));

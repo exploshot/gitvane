@@ -22,6 +22,7 @@ fn record(number: i32, state: PullRequestState, facts: PullRequestFacts) -> Pull
         review_decision: None,
         provider_updated_at: None,
         facts,
+        display: Default::default(),
     }
 }
 

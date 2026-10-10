@@ -390,7 +390,7 @@ fn create_change_request_step_round_trips_after_migration_without_losing_existin
         &mut connection,
         &journal.id,
         STACK_REPOSITORY_IDENTITY,
-        &[created.clone()],
+        std::slice::from_ref(&created),
         1,
     )
     .expect("change request step stored");

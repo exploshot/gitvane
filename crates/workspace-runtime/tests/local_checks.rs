@@ -1838,13 +1838,13 @@ async fn flow_check_cancellation_waits_for_guest_teardown_and_removes_worktree()
     assert_eq!(fixture.worktree_count(), 1);
     assert!(!run.is_finished());
     gate.notify_one();
-    assert_eq!(
+    assert!(matches!(
         tokio::time::timeout(Duration::from_secs(WAIT_SECS), run)
             .await
             .expect("check deadline")
             .expect("check task"),
         Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged })
-    );
+    ));
     assert_eq!(fixture.worktree_count(), 0);
     fixture.assert_active_checkout_untouched();
 }

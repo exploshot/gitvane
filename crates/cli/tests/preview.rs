@@ -837,6 +837,7 @@ fn linked_pull_request(
             review_decision: None,
             provider_updated_at: None,
             facts: Default::default(),
+            display: Default::default(),
         })
         .await
         .expect("pull request");

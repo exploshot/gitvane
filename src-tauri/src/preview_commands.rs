@@ -1003,7 +1003,7 @@ pub async fn open_preview_webview(
         .is_err()
     {
         close_registered(
-            &mut webviews.inner.lock().map_err(|_| failed())?,
+            &mut *webviews.inner.lock().map_err(|_| failed())?,
             &key,
             Some(&label),
             &service,
@@ -1019,7 +1019,7 @@ pub async fn open_preview_webview(
         Ok(state) => state,
         Err(error) => {
             close_registered(
-                &mut webviews.inner.lock().map_err(|_| failed())?,
+                &mut *webviews.inner.lock().map_err(|_| failed())?,
                 &key,
                 Some(&label),
                 &service,

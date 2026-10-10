@@ -1,5 +1,6 @@
 use crate::common;
-use shared_types::RepositoryUnavailableReason;
+use serde_json::Value;
+use shared_types::{AppSettings, RepositoryUnavailableReason};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -499,6 +500,60 @@ fn settings_show_and_set_application_and_repository_scopes() {
     assert!(
         String::from_utf8_lossy(&text.stdout).contains("repository: structural merge disabled")
     );
+}
+
+#[test]
+fn settings_set_preserves_review_dependency_and_store_validation() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("repository path");
+    let mut review_order = AppSettings::default().review_order;
+    review_order.global.maximum_symbol_fanout += 1;
+    let encoded = serde_json::to_string(&review_order).expect("review order JSON");
+    let saved_review = json(
+        data.path(),
+        &["--repo", path, "--json", "repo", "settings", "set", "app.reviewOrder", &encoded],
+    );
+    assert_eq!(saved_review["status"], "success", "{saved_review}");
+    assert_eq!(
+        saved_review["result"]["app"]["reviewOrder"],
+        serde_json::to_value(&review_order).expect("review order value")
+    );
+    let saved_dependency = json(
+        data.path(),
+        &[
+            "--repo",
+            path,
+            "--json",
+            "repo",
+            "settings",
+            "set",
+            "app.dependencyInsights.offlineOnly",
+            "false",
+        ],
+    );
+    assert_eq!(saved_dependency["status"], "success", "{saved_dependency}");
+    assert_eq!(saved_dependency["result"]["app"]["dependencyInsights"]["offlineOnly"], false);
+    assert_eq!(
+        saved_dependency["result"]["app"]["reviewOrder"],
+        saved_review["result"]["app"]["reviewOrder"]
+    );
+
+    review_order.version += 1;
+    let invalid = serde_json::to_string(&review_order).expect("invalid review order JSON");
+    let refused = json(
+        data.path(),
+        &["--repo", path, "--json", "repo", "settings", "set", "app.reviewOrder", &invalid],
+    );
+    assert_eq!(refused["status"], "failure", "{refused}");
+    assert_eq!(refused["code"], "review_order_rules", "{refused}");
+    assert_eq!(refused["class"], "refused", "{refused}");
+    let loaded = json(data.path(), &["--repo", path, "--json", "repo", "settings", "show"]);
+    assert_eq!(loaded["result"], saved_dependency["result"]);
+    let store = json(data.path(), &["--json", "repo", "store"]);
+    assert_eq!(store["status"], "success", "{store}");
+    assert!(store["result"]["schemaVersion"].as_u64().is_some());
+    assert_eq!(store["result"]["appSettingsRows"], 1);
 }
 
 #[test]

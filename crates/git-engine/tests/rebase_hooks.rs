@@ -87,6 +87,7 @@ fn caller_hooks_path_rejects_oversized_config_output() {
         fixture.path(),
         plan,
         git_engine::GitEnvironmentPolicy::HonourCaller,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
 
@@ -132,6 +133,7 @@ fn pre_rebase_receives_upstream_and_can_refuse_without_mutating_source() {
         fixture.path(),
         fixture.plan(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     );
     assert!(matches!(result, Err(Error::Rebase { .. })));
     assert_eq!(fixture.repository.head().unwrap().target(), Some(head));
@@ -157,6 +159,7 @@ fn native_rebase_succeeds_when_stderr_exceeds_the_stream_limit() {
         &fixture.upstream.to_string(),
         &expected_head,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     );
     assert!(result.is_ok());
     assert_ne!(
@@ -181,6 +184,7 @@ fn post_rewrite_receives_rebase_mapping_and_its_exit_does_not_fail_rebase() {
         fixture.path(),
         fixture.plan(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(execution.pause.is_none());
@@ -211,6 +215,7 @@ fn relative_hooks_path_runs_hooks_and_squash_maps_both_commits_to_final_oid() {
         fixture.path(),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(execution.pause.is_none());
@@ -235,6 +240,7 @@ fn version_two_edit_session_recovers_prior_rewrite_mappings() {
         fixture.path(),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let pause = paused.pause.unwrap();
@@ -249,6 +255,7 @@ fn version_two_edit_session_recovers_prior_rewrite_mappings() {
         fixture.path(),
         pause,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(completed.pause.is_none());
@@ -275,6 +282,7 @@ fn edit_pause_user_amend_maps_original_to_final_edit_commit() {
         fixture.path(),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap()
     .pause
@@ -289,6 +297,7 @@ fn edit_pause_user_amend_maps_original_to_final_edit_commit() {
         fixture.path(),
         pause,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let final_commit = fixture
@@ -353,6 +362,7 @@ fn oversized_rewrite_journal_is_rejected_before_replay() {
         fixture.path(),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     );
     assert!(
         matches!(result, Err(Error::Rebase { detail, .. }) if detail.contains("storage budget"))

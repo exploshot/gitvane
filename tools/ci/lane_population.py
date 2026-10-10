@@ -25,7 +25,7 @@ DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 77),
-    'git-engine': ('git_engine_integration', 2166),
+    'git-engine': ('git_engine_integration', 2168),
     'agents': ('agents_integration', 316),
     'gitvane-core': ('issue_tracker_origin', 29),
     'store': ('store_integration', 963),
@@ -34,7 +34,7 @@ CONSOLIDATED_TESTS = {
     'shared-errors': ('shared_errors_integration', 29),
     'shared-types': ('shared_types_integration', 422),
     'workspace-runtime': ('workspace_runtime_integration', 1057),
-    'gitvane-cli': ('gitvane_cli_integration', 1220),
+    'gitvane-cli': ('gitvane_cli_integration', 1222),
 }
 MACOS_CONSOLIDATED_TESTS = {'ngg': 605}
 ADDITIONAL_TESTS = (
@@ -73,7 +73,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1076)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
-    'git-engine': '2fb0a7583846f3f921c1bcf56e6b2021210b3654dd38e61b5860459d0c360a45',
+    'git-engine': 'cbab3decbaf76af5b1261e301528d7cc2ef126f8a5c54653bf28d54ddd8e8d62',
     'agents': 'fe0f5e37931146481b735b24d3dc9f3a6d950edfa47baec1f4645bb14a82d1a8',
     'ngg': '291b153685423e85a7e1b9023562d3a8eb17a9daf54ebf40f71663fd0595300a',
     'gitvane-core': '58f35c144b2f16db5c42158042cc42f4c474674db17327a4688e95a42ed6e5e1',
@@ -94,12 +94,12 @@ EXPECTED_NAME_DIGESTS = {
     'shared-types': '63d54b57f1d3fd5aca5c5c435ab4d3071075e77508b2995dff554b14470c821a',
     'workspace-runtime': '29a27cbcb6ef462d3601220383c3d0cb7e05eb9837f88c40b912ae38dd75e0ae',
     'workspace-runtime+lease-test-support': '07d4f0e6063a2bfbb69172ad64f5858324491684ffa3442d24388f93649aee04',
-    'gitvane-cli': '292c423a4c34a08e66ff475da6cb8018fd57fc6e6b521337433349154089260a',
+    'gitvane-cli': '4fb914474124e6fd6d101736242b65d7b18dfa8b606cd2cd87a913c39a31db9c',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
 }
 MACOS_NAME_DIGESTS = {'ngg': 'b99c9d7b927eb5ecd59781a01b6c111841168818d39a589b8b7630788b7f8e2a'}
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2165),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2167),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 962),
 }
 REQUIRED_TEST_NAMES = {

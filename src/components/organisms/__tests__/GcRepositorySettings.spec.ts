@@ -65,6 +65,43 @@ describe('GcRepositorySettings integrations', () => {
     expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeDisabled)
   })
 
+  it('retries a failed structural merge settings read', async () => {
+    commands.getRepositorySettings.mockRejectedValueOnce(new Error('unavailable'))
+    const repository = useRepositoryStore()
+    repository.repoPath = '/repo/main'
+    const wrapper = mountSettings()
+    await flushPromises()
+    const toggle = wrapper.find('[data-ui="repo.settings.structural-merge"]')
+
+    expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeFailed)
+    expect(toggle.attributes('disabled')).toBeUndefined()
+    await toggle.trigger('click')
+    await flushPromises()
+
+    expect(commands.getRepositorySettings).toHaveBeenCalledTimes(2)
+    expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeEnabled)
+  })
+
+  it('reloads the saved value after a failed structural merge settings write', async () => {
+    commands.setRepositorySettings.mockRejectedValueOnce(new Error('unavailable'))
+    const repository = useRepositoryStore()
+    repository.repoPath = '/repo/main'
+    const wrapper = mountSettings()
+    await flushPromises()
+    const toggle = wrapper.find('[data-ui="repo.settings.structural-merge"]')
+
+    await toggle.trigger('click')
+    await flushPromises()
+    expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeFailed)
+    expect(toggle.attributes('disabled')).toBeUndefined()
+    await toggle.trigger('click')
+    await flushPromises()
+
+    expect(commands.setRepositorySettings).toHaveBeenCalledTimes(1)
+    expect(commands.getRepositorySettings).toHaveBeenCalledTimes(2)
+    expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeEnabled)
+  })
+
   it('keeps unloaded repository metadata out of the detached and no-remotes states', async () => {
     const repository = useRepositoryStore()
     repository.repoPath = '/repo/main'

@@ -292,6 +292,7 @@ fn execute_rebase_plan_persists_squash_fixup_and_reword_results() {
         fixture_path(&fixture),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("durable rebase execution must succeed");
     assert_eq!(execution.applied_step_count, EXPECTED_EXECUTED_STEP_COUNT);
@@ -327,6 +328,7 @@ fn execute_rebase_plan_pauses_for_edit_then_continues_from_its_durable_session()
         fixture_path(&fixture),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("edit action must pause the rebase");
     assert_eq!(paused.applied_step_count, 1, "only the edit step may be applied before pause");
@@ -353,6 +355,7 @@ fn execute_rebase_plan_pauses_for_edit_then_continues_from_its_durable_session()
         fixture_path(&fixture),
         pause.clone(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("continuation must replay the remaining steps");
     assert!(completed.pause.is_none(), "completed continuation must not retain a pause");
@@ -394,6 +397,7 @@ fn execute_rebase_plan_retains_a_conflict_sequencer_until_explicit_cleanup() {
         fixture_path(&fixture),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect_err("reordered conflicting commit must report conflict state");
     match error {

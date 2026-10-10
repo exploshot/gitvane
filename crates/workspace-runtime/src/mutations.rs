@@ -830,10 +830,13 @@ fn dispatch_mutation(
         MutationOperation::ApplyPatch { request } => {
             git_engine::apply_patch(path, request).map(MutationResult::ApplyPatch)
         }
-        MutationOperation::ExecuteRebase { plan } => {
-            git_engine::execute_rebase_plan(path, plan, environment)
-                .map(MutationResult::ExecuteRebase)
-        }
+        MutationOperation::ExecuteRebase { plan } => git_engine::execute_rebase_plan(
+            path,
+            plan,
+            environment,
+            crate::repository_settings::policy_at(path)?,
+        )
+        .map(MutationResult::ExecuteRebase),
         MutationOperation::RunNativeRebase { upstream_oid, newbase_oid, expected_head_oid } => {
             let result = match newbase_oid {
                 Some(newbase_oid) => git_engine::run_native_rebase_onto(
@@ -842,31 +845,41 @@ fn dispatch_mutation(
                     &newbase_oid,
                     &expected_head_oid,
                     environment,
+                    crate::repository_settings::policy_at(path)?,
                 ),
                 None => git_engine::run_native_rebase(
                     path,
                     &upstream_oid,
                     &expected_head_oid,
                     environment,
+                    crate::repository_settings::policy_at(path)?,
                 ),
             };
             result.map(MutationResult::RunNativeRebase)
         }
-        MutationOperation::ContinueNativeRebase {} => {
-            git_engine::continue_native_rebase(path, environment)
-                .map(MutationResult::ContinueNativeRebase)
-        }
-        MutationOperation::SkipNativeRebase {} => {
-            git_engine::skip_native_rebase(path, environment).map(MutationResult::SkipNativeRebase)
-        }
+        MutationOperation::ContinueNativeRebase {} => git_engine::continue_native_rebase(
+            path,
+            environment,
+            crate::repository_settings::policy_at(path)?,
+        )
+        .map(MutationResult::ContinueNativeRebase),
+        MutationOperation::SkipNativeRebase {} => git_engine::skip_native_rebase(
+            path,
+            environment,
+            crate::repository_settings::policy_at(path)?,
+        )
+        .map(MutationResult::SkipNativeRebase),
         MutationOperation::AbortNativeRebase {} => {
             git_engine::abort_native_rebase(path, environment)
                 .map(MutationResult::AbortNativeRebase)
         }
-        MutationOperation::ContinueRebase { pause } => {
-            git_engine::continue_rebase_plan(path, pause, environment)
-                .map(MutationResult::ContinueRebase)
-        }
+        MutationOperation::ContinueRebase { pause } => git_engine::continue_rebase_plan(
+            path,
+            pause,
+            environment,
+            crate::repository_settings::policy_at(path)?,
+        )
+        .map(MutationResult::ContinueRebase),
         MutationOperation::ResolveConflicts { resolutions } => {
             git_engine::resolve_merge_conflicts(path, &resolutions)
                 .map(MutationResult::ResolveConflicts)
@@ -1099,10 +1112,13 @@ fn dispatch_mutation(
         MutationOperation::AbortRevert {} => {
             git_engine::abort_revert(path, environment).map(MutationResult::AbortRevert)
         }
-        MutationOperation::HistoryEdit { edit } => {
-            git_engine::apply_history_edit(path, &edit, environment)
-                .map(MutationResult::HistoryEdit)
-        }
+        MutationOperation::HistoryEdit { edit } => git_engine::apply_history_edit(
+            path,
+            &edit,
+            environment,
+            crate::repository_settings::policy_at(path)?,
+        )
+        .map(MutationResult::HistoryEdit),
         MutationOperation::PurgeHistory { request } => {
             git_engine::history_purge::purge_history_with_publication(
                 Path::new(path),

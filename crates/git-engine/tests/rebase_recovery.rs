@@ -85,6 +85,7 @@ impl Fixture {
             self.path(),
             plan,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .unwrap()
         .pause
@@ -203,7 +204,8 @@ fn new_rebase_is_refused_while_a_recovery_is_active() {
         git_engine::execute_rebase_plan(
             fixture.path(),
             original_plan.clone(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         ),
         Err(shared_errors::Error::RebaseInProgress)
     ));
@@ -248,6 +250,7 @@ fn concurrent_rebase_starts_register_one_session() {
                     &path,
                     plan,
                     git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    git_engine::StructuralPolicy::Enabled,
                 )
             })
         })
@@ -292,7 +295,8 @@ fn contended_source_lock_refuses_registration() {
         git_engine::execute_rebase_plan(
             fixture.path(),
             plan.clone(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         ),
         Err(shared_errors::Error::RebaseInProgress)
     ));
@@ -303,6 +307,7 @@ fn contended_source_lock_refuses_registration() {
         fixture.path(),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap()
     .pause
@@ -332,6 +337,7 @@ fn interrupted_pending_registration_does_not_block_start() {
         fixture.path(),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let pause = execution.pause.unwrap();
@@ -356,6 +362,7 @@ fn pending_registrations_do_not_exhaust_the_recovery_limit() {
         fixture.path(),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let pause = execution.pause.unwrap();
@@ -382,7 +389,8 @@ fn excess_pending_registrations_are_bounded_and_reclaimed_by_start() {
         git_engine::execute_rebase_plan(
             fixture.path(),
             plan.clone(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .is_err()
     );
@@ -391,6 +399,7 @@ fn excess_pending_registrations_are_bounded_and_reclaimed_by_start() {
         fixture.path(),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap()
     .pause
@@ -581,7 +590,8 @@ fn unregistered_durable_session_is_discovered_and_registered() {
         git_engine::execute_rebase_plan(
             fixture.path(),
             fixture.plan.clone(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         ),
         Err(shared_errors::Error::RebaseInProgress)
     ));
@@ -747,7 +757,8 @@ fn registered_sequencer_with_damaged_marker_blocks_until_cleanup() {
             git_engine::continue_rebase_plan(
                 fixture.path(),
                 pause.clone(),
-                git_engine::GitEnvironmentPolicy::ScrubInherited
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                git_engine::StructuralPolicy::Enabled,
             )
             .is_err()
         );
@@ -867,7 +878,8 @@ fn damaged_session_can_be_cleaned_up_with_or_without_registration() {
             git_engine::continue_rebase_plan(
                 fixture.path(),
                 pause.clone(),
-                git_engine::GitEnvironmentPolicy::ScrubInherited
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                git_engine::StructuralPolicy::Enabled,
             )
             .is_err()
         );
@@ -905,7 +917,8 @@ fn completed_session_cannot_be_continued_back_into_the_journal() {
         git_engine::continue_rebase_plan(
             fixture.path(),
             pause.clone(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .is_err()
     );
@@ -931,6 +944,7 @@ fn discovers_paused_rebase_after_reopening_and_continues_it() {
         fixture.path(),
         recovery.execution.pause.clone().unwrap(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(result.pause.is_none());
@@ -958,7 +972,8 @@ fn abort_preserves_source_and_sequencer_edits_and_prevents_continuation() {
         git_engine::continue_rebase_plan(
             fixture.path(),
             pause,
-            git_engine::GitEnvironmentPolicy::ScrubInherited
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .is_err()
     );
@@ -1002,7 +1017,8 @@ fn interrupted_pick_is_inspectable_and_abortable_without_automatic_replay() {
         git_engine::continue_rebase_plan(
             fixture.path(),
             pause.clone(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .is_err()
     );
@@ -1021,7 +1037,8 @@ fn prepublication_index_lock_retains_an_abortable_replay() {
         git_engine::continue_rebase_plan(
             fixture.path(),
             pause,
-            git_engine::GitEnvironmentPolicy::ScrubInherited
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .is_err()
     );
@@ -1119,7 +1136,8 @@ fn symlink_journal_is_refused_without_following_or_deleting_external_files() {
         git_engine::execute_rebase_plan(
             fixture.path(),
             fixture.plan.clone(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .is_err()
     );
@@ -1140,6 +1158,7 @@ fn oversized_reword_is_refused_before_source_or_recovery_journal_changes() {
         fixture.path(),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert!(matches!(error, shared_errors::Error::Rebase { .. }));
@@ -1161,6 +1180,7 @@ fn encoded_reword_size_is_checked_after_json_escaping() {
         fixture.path(),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert!(error.to_string().contains("recovery storage budget"));
@@ -1191,6 +1211,7 @@ fn durable_recovery_subprocess() {
             &path,
             plan,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .unwrap()
         .pause
@@ -1214,6 +1235,7 @@ fn durable_recovery_subprocess() {
                 &path,
                 pause,
                 git_engine::GitEnvironmentPolicy::ScrubInherited,
+                git_engine::StructuralPolicy::Enabled,
             )
             .unwrap();
             assert!(execution.pause.is_none());
@@ -1308,7 +1330,8 @@ fn legacy_temporary_recovery_reports_migration_without_modifying_evidence() {
         git_engine::continue_rebase_plan(
             fixture.path(),
             legacy_pause.clone(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .is_err()
     );
@@ -1340,6 +1363,7 @@ fn durable_sequencer_metadata_stays_out_of_add_all_and_amended_commit() {
         fixture.path(),
         pause,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(result.pause.is_none());
@@ -1359,7 +1383,8 @@ fn durable_sequencer_root_cannot_redirect_into_an_external_directory() {
         git_engine::execute_rebase_plan(
             fixture.path(),
             fixture.plan.clone(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .is_err()
     );
@@ -1414,6 +1439,7 @@ fn native_rebase_run_is_refused_while_a_legacy_recovery_is_temporarily_unavailab
         &fixture.plan.upstream_oid,
         &fixture.plan.head_oid,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     );
     assert!(matches!(result, Err(shared_errors::Error::RebaseInProgress)), "{result:?}");
     assert_eq!(fixture.snapshot(), before);
@@ -1556,6 +1582,7 @@ fn repaired_registration_reappears_on_retry_while_other_session_can_continue() {
         fixture.path(),
         pause,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(continued.pause.is_none());

@@ -578,6 +578,7 @@ fn native_rebase_run_refuses_a_paused_rebase_without_losing_staged_resolution() 
         &upstream.to_string(),
         &head.to_string(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     );
 
     assert!(matches!(result, Err(Error::RebaseInProgress)), "{result:?}");
@@ -1116,6 +1117,7 @@ fn fast_forward_respects_concurrent_head_lock_and_can_retry_publication() {
         path(&fixture),
         pause,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(completed.sequencer_head_oid, target.to_string());
@@ -1196,6 +1198,7 @@ fn fast_forward_ref_publication_failure_retains_a_discoverable_retry() {
         path(&fixture),
         pause,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(completed.sequencer_head_oid, target.to_string());

@@ -706,6 +706,7 @@ fn native_rebase_uses_repository_committer_and_current_date() {
         &upstream.to_string(),
         &topic.to_string(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("native rebase");
     let replayed = repository.head().expect("head").target().expect("replayed oid");

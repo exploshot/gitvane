@@ -274,6 +274,7 @@ fn conflicted_rebase(path: &Path) -> std::path::PathBuf {
         path.to_str().unwrap(),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err()
     {

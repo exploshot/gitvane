@@ -77,14 +77,21 @@ async function loadStructuralMergeSetting(path: string | null): Promise<void> {
 }
 async function toggleStructuralMergeSetting(): Promise<void> {
   const path = repoPath.value
-  if (path === null || structuralMergeEnabled.value === null || structuralMergePending.value) return
+  if (path === null || structuralMergePending.value) return
+  if (structuralMergeError.value) {
+    await loadStructuralMergeSetting(path)
+    return
+  }
+  if (structuralMergeEnabled.value === null) return
   structuralMergePending.value = true
   try {
     const setting = unwrapIpc(await commands.setRepositorySettings(path, !structuralMergeEnabled.value))
-    if (repoPath.value === path) structuralMergeEnabled.value = setting.structuralMergeEnabled
+    if (repoPath.value === path) {
+      structuralMergeEnabled.value = setting.structuralMergeEnabled
+      structuralMergeError.value = false
+    }
   } catch {
     if (repoPath.value === path) {
-      structuralMergeEnabled.value = null
       structuralMergeError.value = true
     }
   } finally {
@@ -134,7 +141,7 @@ watch(tab, selected => {
         <dt>{{ copy.path }}</dt><dd>{{ displayRepositoryPath }}</dd>
         <dt>{{ copy.branch }}</dt><dd>{{ loadState === 'error' || branchLoadError ? copy.repositoryUnavailable : !branchesLoaded ? '' : currentBranch?.name ?? copy.detached }}</dd>
         <dt>{{ copy.remotes }}</dt><dd>{{ loadState === 'error' || branchLoadError || remoteEntriesError ? copy.repositoryUnavailable : !remoteEntriesLoaded ? '' : remoteEntries.length ? remoteEntries.map(remote => remote.name).join(', ') : copy.noRemotes }}</dd>
-        <dt>{{ copy.structuralMerge }}</dt><dd><button type="button" data-ui="repo.settings.structural-merge" :aria-pressed="structuralMergeEnabled === true" :disabled="structuralMergeEnabled === null || structuralMergePending" @click="toggleStructuralMergeSetting">{{ structuralMergeEnabled === null ? structuralMergeError ? copy.structuralMergeFailed : copy.structuralMergeLoading : structuralMergeEnabled ? copy.structuralMergeEnabled : copy.structuralMergeDisabled }}</button></dd>
+        <dt>{{ copy.structuralMerge }}</dt><dd><button type="button" data-ui="repo.settings.structural-merge" :aria-pressed="structuralMergeEnabled === true" :disabled="structuralMergePending || structuralMergeEnabled === null && !structuralMergeError" @click="toggleStructuralMergeSetting">{{ structuralMergeError ? copy.structuralMergeFailed : structuralMergeEnabled === null ? copy.structuralMergeLoading : structuralMergeEnabled ? copy.structuralMergeEnabled : copy.structuralMergeDisabled }}</button></dd>
       </dl>
       <template v-else-if="tab === 'integrations'">
         <p v-if="loadState === 'error' || branchLoadError || remoteEntriesError" role="status">{{ copy.repositoryUnavailable }}</p>

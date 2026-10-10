@@ -814,7 +814,7 @@ pub async fn set_preview_viewport(
         entry.owner.claim(owner);
     }
     if let Some(bounds) = bounds {
-        state.pending.insert(key, (owner, bounds));
+        state.pending.insert(key, (owner, Some(bounds)));
     } else if let Some((current, _)) = state.pending.get_mut(&key) {
         *current = owner;
     }
@@ -863,7 +863,7 @@ pub async fn open_preview_webview(
     if !preview_navigation_allowed(&endpoint, &bootstrap) {
         return Err(refused());
     }
-    let bounds = state.pending.get(&key).map(|(_, bounds)| *bounds).ok_or_else(refused)?;
+    let bounds = state.pending.get(&key).and_then(|(_, bounds)| *bounds).ok_or_else(refused)?;
     let (adapter_state, source_prefix, revision_files, source_paths, react_adapter) = match service
         .live_adapter_source(&key.identity, key.generation)
     {

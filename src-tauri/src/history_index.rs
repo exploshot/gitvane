@@ -1,5 +1,6 @@
 use crate::ipc::dispatch::HistoryAdmission;
 use shared_errors::{Error, Result};
+use shared_types::repository_insights::{ActivityQuery, RepositoryActivity};
 use shared_types::{CommitRange, GraphSeedFilter, HistoryIndexStatus};
 use std::sync::Arc;
 use tauri::Emitter;
@@ -37,6 +38,14 @@ impl HistoryIndexService {
         snapshot: &str,
     ) -> Result<HistoryIndexStatus> {
         self.0.progress(&admission.runtime_admission()?, snapshot)
+    }
+    pub(crate) fn activity(
+        &self,
+        admission: &HistoryAdmission,
+        snapshot: &str,
+        query: &ActivityQuery,
+    ) -> Result<RepositoryActivity> {
+        self.0.activity(&admission.runtime_admission()?, snapshot, query)
     }
     pub(crate) fn range(
         &self,

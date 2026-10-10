@@ -68,7 +68,6 @@ const CHANGELOG_ABOUT: &str = "Group conventional commits between two revisions"
 const CHANGELOG_RANGE_HELP: &str = "Revision range FROM..TO";
 const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
 const HISTORY_ABOUT: &str = "Purge paths and secrets from repository history";
-const INSIGHTS_ABOUT: &str = "Inspect repository history and conventions";
 const GRAPH_LIMIT_HELP: &str = "Maximum number of commits in this graph page";
 const GRAPH_CURSOR_HELP: &str = "Continue a previous graph page (SNAPSHOT:POSITION)";
 const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page; enables cursor paging";
@@ -152,11 +151,6 @@ pub enum Command {
     Flow {
         #[command(subcommand)]
         command: flow::FlowCommand,
-    },
-    #[command(about = INSIGHTS_ABOUT)]
-    Insights {
-        #[command(subcommand)]
-        command: insights::InsightsCommand,
     },
     #[command(about = ACCOUNT_ABOUT)]
     Account {

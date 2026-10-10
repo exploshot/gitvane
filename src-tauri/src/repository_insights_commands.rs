@@ -159,8 +159,6 @@ pub(crate) fn insight_unavailability(error: &IpcError) -> Option<InsightUnavaila
         _ => None,
     }
 }
-const INVALID_SELECTION: &str = "coupling selection exceeds its path limits";
-
 pub fn unavailable_activity_read(
     result: Result<RepositoryActivity, IpcError>,
 ) -> Result<RepositoryActivity, IpcError> {

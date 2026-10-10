@@ -13,7 +13,7 @@ use shared_types::{
 use tauri::State;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 
-use crate::error::{IpcError, IpcErrorCode};
+use crate::error::IpcError;
 use crate::ipc::dispatch::{
     GitOperationKind, admitted_worktree_for_common_directory, repository_scope,
     run_repository_identity_operation, run_repository_read, run_repository_stack_mutation,

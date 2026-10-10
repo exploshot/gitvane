@@ -896,7 +896,7 @@ fn hotspots_json_reports_git_failure_when_history_status_fails() {
     std::fs::write(reference, format!("{BROKEN_REF_OID}\n")).expect("broken history ref");
     assert!(git_engine::get_commit_graph(fixture.path.to_str().expect("repository path")).is_err());
     let (exit, reply) = common::json_in(&fixture.path, ["insights", "hotspots", "--since", "0"]);
-    assert_eq!(exit, gitvane_cli::reply::EXIT_INTERNAL, "{reply}");
+    assert_eq!(exit, i32::from(gitvane_cli::reply::EXIT_INTERNAL), "{reply}");
     common::assert_failure(&reply, "git", "internal");
 }
 

@@ -63,7 +63,7 @@ const REQUEST: &str = "{}";
 const PROFILE: &str = "{}";
 const ACCOUNT_IDS: &str = "[]";
 const RETENTION_SETTINGS: &str = "{}";
-const AGENT_COMMAND_COUNT: usize = 24;
+const AGENT_COMMAND_COUNT: usize = 27;
 const UPDATED_MAX_TERMINAL_RUNS: u32 = 17;
 const RETENTION_SAMPLE_COUNT: u32 = store::AGENT_RETENTION_BATCH_MAX
     * workspace_runtime::agent_history::AGENT_HISTORY_SWEEP_BATCHES_PER_TICK
@@ -955,6 +955,9 @@ fn owner_field_continuation_reports_changed_values_before_using_an_old_offset() 
 #[test]
 fn agent_run_and_model_command_tree_parses_all_ipc_paths() {
     let paths: [&[&str]; AGENT_COMMAND_COUNT] = [
+        &["agent", "env", "status"],
+        &["agent", "env", "rebuild"],
+        &["agent", "env", "prune"],
         &["agent", "run", "start", "--request", REQUEST],
         &["agent", "run", "show", RUN_ID],
         &["agent", "run", "detail", RUN_ID],

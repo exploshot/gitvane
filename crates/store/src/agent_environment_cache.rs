@@ -1,0 +1,354 @@
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use shared_errors::{Error, Result};
+use tempfile::NamedTempFile;
+
+use crate::error::store_err;
+
+pub const AGENT_ENVIRONMENT_CACHE_BUDGET_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+const CACHE_DIRECTORY: &str = "agent-environment-cache";
+const LOCK_NAME: &str = ".lock";
+const IMAGE_SUFFIX: &str = ".img";
+const RECORD_SUFFIX: &str = ".json";
+const CACHE_SUBJECT: &str = "agent_environment_cache";
+const KEY_HEX_BYTES: usize = 64;
+const DIGEST_HEX_BYTES: usize = 64;
+const DIRECTORY_MODE: u32 = 0o700;
+const FILE_MODE: u32 = 0o600;
+const MODE_BITS: u32 = 0o777;
+const MAX_RECORD_BYTES: u64 = 1024;
+const MAX_RECORD_READ_BYTES: u64 = MAX_RECORD_BYTES + 1;
+const COPY_BUFFER_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AgentEnvironmentCacheStatus {
+    pub entries: usize,
+    pub bytes: u64,
+    pub budget_bytes: u64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SnapshotRecord {
+    bytes: u64,
+    sha256: String,
+}
+
+pub struct AgentEnvironmentCache {
+    directory: PathBuf,
+    budget_bytes: u64,
+}
+
+fn failure(operation: &'static str, detail: impl std::fmt::Display) -> Error {
+    store_err(operation, CACHE_SUBJECT)(detail)
+}
+
+fn valid_key(key: &str) -> bool {
+    key.len() == KEY_HEX_BYTES
+        && key.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
+fn image_name(key: &str) -> String {
+    format!("{key}{IMAGE_SUFFIX}")
+}
+
+fn record_name(key: &str) -> String {
+    format!("{key}{RECORD_SUFFIX}")
+}
+
+fn private_file(path: &Path) -> Result<File> {
+    let file = File::from(
+        open(path, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|error| failure("open", error))?,
+    );
+    let metadata = file.metadata().map_err(|error| failure("metadata", error))?;
+    if !metadata.is_file()
+        || metadata.nlink() != 1
+        || metadata.uid() != rustix::process::geteuid().as_raw()
+    {
+        return Err(failure("identity", "snapshot file is not private"));
+    }
+    Ok(file)
+}
+
+impl AgentEnvironmentCache {
+    pub fn open(app_data_dir: &Path) -> Result<Self> {
+        Self::with_budget(app_data_dir, AGENT_ENVIRONMENT_CACHE_BUDGET_BYTES)
+    }
+
+    pub fn with_budget(app_data_dir: &Path, budget_bytes: u64) -> Result<Self> {
+        if budget_bytes == 0 {
+            return Err(failure("budget", "snapshot budget must be positive"));
+        }
+        let directory = app_data_dir.join(CACHE_DIRECTORY);
+        fs::create_dir_all(app_data_dir).map_err(|error| failure("app_data_directory", error))?;
+        match fs::create_dir(&directory) {
+            Ok(()) => fs::set_permissions(&directory, fs::Permissions::from_mode(DIRECTORY_MODE))
+                .map_err(|error| failure("permissions", error))?,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(failure("create_directory", error)),
+        }
+        let metadata =
+            fs::symlink_metadata(&directory).map_err(|error| failure("directory", error))?;
+        if !metadata.is_dir()
+            || metadata.file_type().is_symlink()
+            || metadata.uid() != rustix::process::geteuid().as_raw()
+            || metadata.permissions().mode() & MODE_BITS != DIRECTORY_MODE
+        {
+            return Err(failure("directory", "snapshot directory is not private"));
+        }
+        Ok(Self { directory, budget_bytes })
+    }
+
+    fn lock(&self) -> Result<File> {
+        let lock = File::from(
+            open(
+                self.directory.join(LOCK_NAME),
+                OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::from_raw_mode(FILE_MODE),
+            )
+            .map_err(|error| failure("open_lock", error))?,
+        );
+        let metadata = lock.metadata().map_err(|error| failure("lock_metadata", error))?;
+        if !metadata.is_file()
+            || metadata.nlink() != 1
+            || metadata.uid() != rustix::process::geteuid().as_raw()
+        {
+            return Err(failure("lock_identity", "snapshot lock is not private"));
+        }
+        flock(&lock, FlockOperation::LockExclusive).map_err(|error| failure("lock", error))?;
+        Ok(lock)
+    }
+
+    fn read_record(&self, key: &str) -> Result<Option<SnapshotRecord>> {
+        let path = self.directory.join(record_name(key));
+        match fs::symlink_metadata(&path) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(failure("record_metadata", error)),
+        }
+        let file = private_file(&path)?;
+        let mut bytes = Vec::new();
+        file.take(MAX_RECORD_READ_BYTES)
+            .read_to_end(&mut bytes)
+            .map_err(|error| failure("read_record", error))?;
+        if bytes.len() as u64 > MAX_RECORD_BYTES {
+            return Err(failure("decode_record", "snapshot record exceeds the size limit"));
+        }
+        let record: SnapshotRecord =
+            serde_json::from_slice(&bytes).map_err(|error| failure("decode_record", error))?;
+        if record.bytes > self.budget_bytes
+            || record.sha256.len() != DIGEST_HEX_BYTES
+            || !record
+                .sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        {
+            return Err(failure("decode_record", "invalid snapshot record"));
+        }
+        Ok(Some(record))
+    }
+
+    fn entries(&self) -> Result<Vec<(String, u64, SystemTime)>> {
+        let mut entries = Vec::new();
+        for item in fs::read_dir(&self.directory).map_err(|error| failure("list", error))? {
+            let item = item.map_err(|error| failure("list_entry", error))?;
+            let name = item.file_name();
+            let name =
+                name.to_str().ok_or_else(|| failure("entry_name", "non UTF-8 cache entry"))?;
+            let Some(key) = name.strip_suffix(IMAGE_SUFFIX) else {
+                continue;
+            };
+            if !valid_key(key) {
+                return Err(failure("entry_name", "invalid snapshot cache entry"));
+            }
+            let file = private_file(&item.path())?;
+            let metadata = file.metadata().map_err(|error| failure("entry_metadata", error))?;
+            let modified = metadata.modified().map_err(|error| failure("entry_modified", error))?;
+            entries.push((key.to_owned(), metadata.len(), modified));
+        }
+        Ok(entries)
+    }
+
+    pub fn status(&self) -> Result<AgentEnvironmentCacheStatus> {
+        let _lock = self.lock()?;
+        let entries = self.entries()?;
+        let bytes = entries.iter().try_fold(0_u64, |total, (_, size, _)| {
+            total.checked_add(*size).ok_or_else(|| failure("status", "snapshot total overflows"))
+        })?;
+        Ok(AgentEnvironmentCacheStatus {
+            entries: entries.len(),
+            bytes,
+            budget_bytes: self.budget_bytes,
+        })
+    }
+
+    pub fn contains(&self, key: &str) -> Result<bool> {
+        if !valid_key(key) {
+            return Err(failure("key", "invalid snapshot key"));
+        }
+        let _lock = self.lock()?;
+        let Some(record) = self.read_record(key)? else {
+            return Ok(false);
+        };
+        let image = self.directory.join(image_name(key));
+        let mut file = private_file(&image)?;
+        let metadata = file.metadata().map_err(|error| failure("metadata", error))?;
+        if metadata.len() != record.bytes {
+            return Ok(false);
+        }
+        let mut hasher = Sha256::new();
+        let mut buffer = [0_u8; COPY_BUFFER_BYTES];
+        loop {
+            let count = file.read(&mut buffer).map_err(|error| failure("read", error))?;
+            if count == 0 {
+                break;
+            }
+            hasher.update(&buffer[..count]);
+        }
+        Ok(format!("{:x}", hasher.finalize()) == record.sha256)
+    }
+
+    pub fn restore_into(&self, key: &str, destination: &mut File) -> Result<bool> {
+        if !valid_key(key) {
+            return Err(failure("key", "invalid snapshot key"));
+        }
+        let _lock = self.lock()?;
+        let Some(record) = self.read_record(key)? else {
+            return Ok(false);
+        };
+        let path = self.directory.join(image_name(key));
+        let mut image = private_file(&path)?;
+        if image.metadata().map_err(|error| failure("metadata", error))?.len() != record.bytes {
+            return Err(failure("restore", "snapshot length changed"));
+        }
+        if destination.metadata().map_err(|error| failure("destination", error))?.len()
+            != record.bytes
+        {
+            return Err(failure("restore", "snapshot destination has a different size"));
+        }
+        let mut hasher = Sha256::new();
+        let mut buffer = [0_u8; COPY_BUFFER_BYTES];
+        destination.seek(SeekFrom::Start(0)).map_err(|error| failure("seek", error))?;
+        loop {
+            let count = image.read(&mut buffer).map_err(|error| failure("read", error))?;
+            if count == 0 {
+                break;
+            }
+            hasher.update(&buffer[..count]);
+            destination.write_all(&buffer[..count]).map_err(|error| failure("write", error))?;
+        }
+        if format!("{:x}", hasher.finalize()) != record.sha256 {
+            return Err(failure("restore", "snapshot digest changed"));
+        }
+        destination.sync_all().map_err(|error| failure("sync", error))?;
+        image.set_modified(SystemTime::now()).map_err(|error| failure("touch", error))?;
+        Ok(true)
+    }
+
+    pub fn publish(&self, key: &str, source: &Path) -> Result<()> {
+        if !valid_key(key) {
+            return Err(failure("key", "invalid snapshot key"));
+        }
+        let _lock = self.lock()?;
+        let mut source = private_file(source)?;
+        let bytes = source.metadata().map_err(|error| failure("metadata", error))?.len();
+        if bytes > self.budget_bytes {
+            return Err(failure("budget", "snapshot exceeds cache budget"));
+        }
+        let mut image =
+            NamedTempFile::new_in(&self.directory).map_err(|error| failure("temp_image", error))?;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0_u8; COPY_BUFFER_BYTES];
+        let mut copied = 0_u64;
+        loop {
+            let count = source.read(&mut buffer).map_err(|error| failure("read", error))?;
+            if count == 0 {
+                break;
+            }
+            copied = copied
+                .checked_add(count as u64)
+                .ok_or_else(|| failure("copy", "snapshot length overflows"))?;
+            hasher.update(&buffer[..count]);
+            image.write_all(&buffer[..count]).map_err(|error| failure("write", error))?;
+        }
+        if copied != bytes {
+            return Err(failure("copy", "snapshot changed during publication"));
+        }
+        image.as_file().sync_all().map_err(|error| failure("sync", error))?;
+        let record = SnapshotRecord { bytes, sha256: format!("{:x}", hasher.finalize()) };
+        let mut metadata = NamedTempFile::new_in(&self.directory)
+            .map_err(|error| failure("temp_record", error))?;
+        serde_json::to_writer(&mut metadata, &record)
+            .map_err(|error| failure("encode_record", error))?;
+        metadata.as_file().sync_all().map_err(|error| failure("sync", error))?;
+        image
+            .persist(self.directory.join(image_name(key)))
+            .map_err(|error| failure("publish_image", error))?;
+        metadata
+            .persist(self.directory.join(record_name(key)))
+            .map_err(|error| failure("publish_record", error))?;
+        self.evict_to_budget(Some(key))
+    }
+
+    fn evict_to_budget(&self, keep: Option<&str>) -> Result<()> {
+        let mut entries = self.entries()?;
+        let mut bytes = entries.iter().try_fold(0_u64, |total, (_, size, _)| {
+            total.checked_add(*size).ok_or_else(|| failure("budget", "snapshot total overflows"))
+        })?;
+        entries.sort_by_key(|(_, _, modified)| *modified);
+        for (key, size, _) in entries {
+            if bytes <= self.budget_bytes {
+                break;
+            }
+            if Some(key.as_str()) == keep {
+                continue;
+            }
+            self.remove_entry(&key)?;
+            bytes = bytes
+                .checked_sub(size)
+                .ok_or_else(|| failure("budget", "snapshot total underflows"))?;
+        }
+        if bytes > self.budget_bytes {
+            return Err(failure("budget", "snapshot cache cannot satisfy budget"));
+        }
+        Ok(())
+    }
+
+    fn remove_entry(&self, key: &str) -> Result<()> {
+        for name in [image_name(key), record_name(key)] {
+            let path = self.directory.join(name);
+            match fs::remove_file(path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(failure("remove", error)),
+            }
+        }
+        Ok(())
+    }
+
+    pub fn rebuild(&self, key: &str) -> Result<()> {
+        if !valid_key(key) {
+            return Err(failure("key", "invalid snapshot key"));
+        }
+        let _lock = self.lock()?;
+        self.remove_entry(key)
+    }
+
+    pub fn prune(&self) -> Result<usize> {
+        let _lock = self.lock()?;
+        let entries = self.entries()?;
+        let count = entries.len();
+        for (key, _, _) in entries {
+            self.remove_entry(&key)?;
+        }
+        Ok(count)
+    }
+}

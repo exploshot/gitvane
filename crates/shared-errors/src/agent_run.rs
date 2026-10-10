@@ -1,5 +1,11 @@
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AgentRunError {
+    #[error("agent environment configuration is invalid")]
+    EnvironmentConfigurationInvalid,
+    #[error("agent environment configuration version is unsupported")]
+    EnvironmentConfigurationVersion,
+    #[error("agent environment repository is unavailable")]
+    EnvironmentRepositoryUnavailable,
     #[error("agent run request is invalid")]
     InvalidRequest,
     #[error("agent run {run_id} was not found")]

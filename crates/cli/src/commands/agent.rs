@@ -66,6 +66,13 @@ const MODEL_ABOUT: &str = "Inspect and configure model accounts";
 const BUS_ABOUT: &str = "Read and send agent bus messages";
 const TOOL_ABOUT: &str = "Inspect and configure agent tools";
 const CONFLICT_ABOUT: &str = "Inspect and resolve agent conflict proposals";
+const ENV_ABOUT: &str = "Inspect and manage agent environment snapshots";
+const ENV_STATUS_ABOUT: &str = "Show the current environment snapshot and cache budget";
+const ENV_REBUILD_ABOUT: &str = "Invalidate the current environment snapshot for the next run";
+const ENV_PRUNE_ABOUT: &str = "Remove cached agent environment snapshots";
+const ENV_STATUS_COMMAND: &str = "agent.env.status";
+const ENV_REBUILD_COMMAND: &str = "agent.env.rebuild";
+const ENV_PRUNE_COMMAND: &str = "agent.env.prune";
 const START_ABOUT: &str = "Start an agent run from a JSON request";
 const SHOW_ABOUT: &str = "Show one agent run";
 const OUTPUT_ABOUT: &str = "Read and acknowledge validated run output";
@@ -125,6 +132,11 @@ const POOL_UNAVAILABLE: &str = "unavailable";
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
 pub enum AgentCommand {
+    #[command(about = ENV_ABOUT)]
+    Env {
+        #[command(subcommand)]
+        command: AgentEnvCommand,
+    },
     #[command(about = STATS_ABOUT)]
     Stats,
     #[command(about = LEASE_ABOUT)]
@@ -157,6 +169,93 @@ pub enum AgentCommand {
         #[command(subcommand)]
         command: agent_conflict::ConflictCommand,
     },
+}
+
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
+pub enum AgentEnvCommand {
+    #[command(about = ENV_STATUS_ABOUT)]
+    Status,
+    #[command(about = ENV_REBUILD_ABOUT)]
+    Rebuild,
+    #[command(about = ENV_PRUNE_ABOUT)]
+    Prune,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentEnvStatus {
+    configured: bool,
+    snapshot_key: Option<String>,
+    cached: bool,
+    cache: store::AgentEnvironmentCacheStatus,
+}
+
+async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Failure> {
+    let local = target.local()?;
+    let cache = store::AgentEnvironmentCache::open(&data_dir::app_data_dir()?)?;
+    match command {
+        AgentEnvCommand::Prune => {
+            let removed = cache.prune()?;
+            return Output::new(
+                ENV_PRUNE_COMMAND,
+                &removed,
+                format!("removed {removed} snapshots"),
+            );
+        }
+        AgentEnvCommand::Status | AgentEnvCommand::Rebuild => {}
+    }
+    let repository = local.path();
+    let repository_path = repository.to_str().ok_or_else(|| Error::AgentRun {
+        reason: AgentRunError::EnvironmentRepositoryUnavailable,
+    })?;
+    let status = git_engine::get_repository_status(repository_path)?;
+    let revision = status.head_sha.ok_or_else(|| Error::AgentRun {
+        reason: AgentRunError::EnvironmentRepositoryUnavailable,
+    })?;
+    let repository_id =
+        workspace_runtime::repository_scope::repository_identity_from_directory(repository)?;
+    let plan = workspace_runtime::agent_environment::agent_environment_at_revision(
+        repository_path,
+        &revision,
+        repository_id.as_str(),
+    )?;
+    match command {
+        AgentEnvCommand::Status => {
+            let cached = match plan.as_ref() {
+                Some(plan) => cache.contains(&plan.snapshot_key)?,
+                None => false,
+            };
+            let result = AgentEnvStatus {
+                configured: plan.is_some(),
+                snapshot_key: plan.map(|plan| plan.snapshot_key),
+                cached,
+                cache: cache.status()?,
+            };
+            Output::new(
+                ENV_STATUS_COMMAND,
+                &result,
+                format!(
+                    "configured={} cached={} entries={} bytes={}",
+                    result.configured, result.cached, result.cache.entries, result.cache.bytes
+                ),
+            )
+        }
+        AgentEnvCommand::Rebuild => {
+            let plan = plan.ok_or(Error::AgentRun {
+                reason: AgentRunError::EnvironmentConfigurationInvalid,
+            })?;
+            cache.rebuild(&plan.snapshot_key)?;
+            Output::new(
+                ENV_REBUILD_COMMAND,
+                &plan.snapshot_key,
+                format!("snapshot {} invalidated", plan.snapshot_key),
+            )
+        }
+        AgentEnvCommand::Prune => {
+            let removed = cache.prune()?;
+            Output::new(ENV_PRUNE_COMMAND, &removed, format!("removed {removed} snapshots"))
+        }
+    }
 }
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
@@ -329,6 +428,7 @@ pub enum RetentionCommand {
 
 pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failure> {
     let command = match command {
+        AgentCommand::Env { command } => return run_env(command, target).await,
         AgentCommand::Run { command } => command,
         AgentCommand::Stats => RunCommand::Stats,
         AgentCommand::Lease { command } => return run_lease(command, target).await,

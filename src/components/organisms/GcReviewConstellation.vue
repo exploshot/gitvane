@@ -109,6 +109,7 @@ const props = withDefaults(defineProps<{
   analyzing?: boolean
   error?: string | null
   recovery?: ReviewAnalysisRecovery | null
+  repositoryUnavailable?: boolean
   canRecover?: boolean
   recovering?: boolean
   fileDiffs?: Readonly<Record<string, ReviewFileDiffState>>
@@ -127,6 +128,7 @@ const props = withDefaults(defineProps<{
   progress: null,
   error: null,
   recovery: null,
+  repositoryUnavailable: false,
   canRecover: false,
   recovering: false,
   fileDiffs: () => ({}),
@@ -234,11 +236,11 @@ const actionLabel = computed(() => {
   return props.analysis === null ? REVIEW_ANALYSIS_COPY.analyze : REVIEW_ANALYSIS_COPY.reanalyze
 })
 const actionDisabled = computed(() => busy.value || props.recovering)
-const emptyLine = computed(() => props.recovery === 'linkLocalRepository' ? REVIEW_ANALYSIS_COPY.noPlanTitle
+const emptyLine = computed(() => props.repositoryUnavailable ? REVIEW_ANALYSIS_COPY.noPlanTitle
   : props.analysis === null
   ? (props.error === null ? REVIEW_ANALYSIS_COPY.noPlanTitle : REVIEW_ANALYSIS_COPY.unavailableTitle)
   : copy.noSteps)
-const emptyDetail = computed(() => props.recovery === 'linkLocalRepository' ? props.error ?? undefined
+const emptyDetail = computed(() => props.repositoryUnavailable ? props.error ?? undefined
   : props.analysis === null
   ? (props.error === null ? REVIEW_ANALYSIS_COPY.noPlanBody : REVIEW_ANALYSIS_COPY.unavailableBody)
   : undefined)
@@ -870,7 +872,7 @@ defineExpose({
     :aria-label="copy.canvas"
   >
     <aside
-      v-if="recovery !== 'linkLocalRepository'"
+      v-if="!repositoryUnavailable"
       class="review-rail"
       role="group"
       :aria-label="copy.toolbar"
@@ -904,7 +906,7 @@ defineExpose({
       class="review-canvas"
       :aria-busy="progress !== null && progress.phase !== 'complete'"
     >
-      <div v-if="recovery === 'linkLocalRepository'" class="review-constellation-empty">
+      <div v-if="repositoryUnavailable" class="review-constellation-empty">
         <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" :detail="emptyDetail" />
         <GcButton variant="ghost" @click="emit('linkRepository')">{{ actionLabel }}</GcButton>
       </div>

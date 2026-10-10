@@ -58,6 +58,7 @@ const props = withDefaults(defineProps<{
   error?: string | null
   showFailureDetail?: boolean
   recovery?: ReviewAnalysisRecovery | null
+  repositoryUnavailable?: boolean
   loading?: boolean
   analyzing?: boolean
 }>(), {
@@ -68,6 +69,7 @@ const props = withDefaults(defineProps<{
   error: null,
   showFailureDetail: true,
   recovery: null,
+  repositoryUnavailable: false,
   loading: false,
   analyzing: false,
   manifest: null,
@@ -151,7 +153,8 @@ const expandedNodeKeysByStackId = computed(() => props.expandedNodeKeysByStackId
 const confidence = computed(() => props.analysis?.confidence === null || props.analysis?.confidence === undefined
   ? null
   : `${Math.round(props.analysis.confidence * 100)}%`)
-const needsRepository = computed(() => props.recovery === 'linkLocalRepository')
+const needsRepository = computed(() => props.repositoryUnavailable)
+const canLinkRepository = computed(() => props.recovery === 'linkLocalRepository')
 const panelTitle = computed(() => needsRepository.value ? copy.noPlanTitle
   : props.analysis?.intent ?? (props.error === null ? copy.noPlanTitle : copy.unavailableTitle))
 const emptyDetail = computed(() => {
@@ -341,11 +344,12 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
     </header>
     <div class="review-analysis-actions">
       <GcButton
-        v-if="!needsRepository && (error === null || recovery !== null)"
+        v-if="!needsRepository && !canLinkRepository && (error === null || recovery !== null)"
         :variant="error === null ? 'ghost' : 'primary'"
         :disabled="busy"
         @click="emit('analyze')"
       >{{ actionLabel }}</GcButton>
+      <GcButton v-if="!needsRepository && canLinkRepository && analysis !== null" variant="primary" @click="emit('linkRepository')">{{ copy.linkLocalRepository }}</GcButton>
       <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null || needsRepository ? '' : announcement }}</p>
     </div>
     <div v-if="(analysis === null || needsRepository) && !busy" class="review-analysis-empty">
@@ -354,7 +358,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
         :line="needsRepository || error === null ? copy.noPlanTitle : copy.unavailableTitle"
         :detail="emptyDetail"
       />
-      <GcButton v-if="needsRepository" variant="primary" @click="emit('linkRepository')">{{ copy.linkLocalRepository }}</GcButton>
+      <GcButton v-if="canLinkRepository" variant="primary" @click="emit('linkRepository')">{{ copy.linkLocalRepository }}</GcButton>
     </div>
     <template v-if="analysis !== null && !needsRepository">
       <p v-if="hotspotResult?.state === 'unavailable'" class="review-analysis-unavailable" role="status">{{ copy.hotspotsUnavailable }}</p>

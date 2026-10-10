@@ -118,6 +118,7 @@ class ReviewAnalysisLocalError extends Error {
 interface ReviewAnalysisFailureState extends ReviewAnalysisFailure {
   details: string
   repositoryRefusal: IpcReviewRepositoryRefusal | null
+  repositoryUnavailable: boolean
 }
 
 export interface ReviewFileDiffState {
@@ -153,6 +154,7 @@ export interface ReviewAnalysisRecord {
   phase: ReviewRepositoryPhase | null
   progress: ReviewRepositoryProgress | null
   repositoryRefusal: IpcReviewRepositoryRefusal | null
+  repositoryUnavailable: boolean
   error: string | null
   errorDetails: string | null
   failures: Record<string, ReviewAnalysisFailureState>
@@ -206,10 +208,14 @@ function repositoryRefusal(reason: unknown): IpcReviewRepositoryRefusal | null {
 
 type ReviewAnalysisOperation = 'analysis' | 'read'
 
+function repositoryUnavailable(reason: unknown, operation: ReviewAnalysisOperation): boolean {
+  return reason instanceof ReviewAnalysisApiError && (reason.ipcError.code === REVIEW_REPOSITORY_NOT_IN_SESSION
+    || operation === 'analysis' && reason.ipcError.code === REVIEW_REPOSITORY_NOT_FOUND)
+}
+
 export function reviewAnalysisMessage(reason: unknown, operation: ReviewAnalysisOperation = 'read'): ReviewAnalysisFailure {
   if (reason instanceof ReviewAnalysisLocalError) return { message: reason.message, recovery: null }
-  if (reason instanceof ReviewAnalysisApiError && (reason.ipcError.code === REVIEW_REPOSITORY_NOT_IN_SESSION
-    || operation === 'analysis' && reason.ipcError.code === REVIEW_REPOSITORY_NOT_FOUND)) {
+  if (repositoryUnavailable(reason, operation)) {
     return { message: REVIEW_REPOSITORY_UNAVAILABLE, recovery: 'linkLocalRepository' }
   }
   const preparationRefusal = repositoryRefusal(reason)
@@ -271,6 +277,7 @@ function syncFailure(record: ReviewAnalysisRecord): void {
   record.errorDetails = current?.details ?? null
   record.recovery = current?.recovery ?? null
   record.repositoryRefusal = current?.repositoryRefusal ?? null
+  record.repositoryUnavailable = current?.repositoryUnavailable ?? false
 }
 
 function clearFailure(record: ReviewAnalysisRecord, source: string): boolean {
@@ -287,6 +294,7 @@ function fail(record: ReviewAnalysisRecord, reason: unknown, source: string, ope
     ...failure,
     details: errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed),
     repositoryRefusal: repositoryRefusal(reason),
+    repositoryUnavailable: repositoryUnavailable(reason, operation),
   }
   syncFailure(record)
 }
@@ -353,6 +361,7 @@ function emptyRecord(): ReviewAnalysisRecord {
     phase: null,
     progress: null,
     repositoryRefusal: null,
+    repositoryUnavailable: false,
     error: null,
     errorDetails: null,
     failures: {},

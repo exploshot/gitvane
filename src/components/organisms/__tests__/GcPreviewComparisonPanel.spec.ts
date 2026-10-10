@@ -28,9 +28,11 @@ vi.mock('@/components/organisms/GcPreviewPanel.vue', async () => {
     setup(props, { expose }) {
       expose({ openRoute: (path: string) => props.sideLabel === PREVIEW_COPY.before
         ? routes.before(path) : routes.after(path) })
-      return () => h('div', { 'data-side': props.sideLabel },
-        (store.records[props.tabId as string] as { unavailable?: string } | undefined)?.unavailable === 'repository'
-          ? PREVIEW_COPY.unavailableReason('repository') : props.revision as string)
+      return () => h('div', { 'data-side': props.sideLabel }, [
+        h('span', (store.records[props.tabId as string] as { unavailable?: string } | undefined)?.unavailable === 'repository'
+          ? PREVIEW_COPY.unavailableReason('repository') : props.revision as string),
+        h('button', { onClick: () => store.open(props.tabId as string) }, PREVIEW_COPY.retry),
+      ])
     },
   }) }
 })
@@ -61,6 +63,53 @@ beforeEach(() => {
 })
 
 describe('GcPreviewComparisonPanel', () => {
+  it.each([
+    ['sideBySide', null],
+    ['before', 'preview.show-before'],
+    ['after', 'preview.show-after'],
+  ] as const)('keeps each failed side reachable and retries that side from %s view', async (_view, selector) => {
+    store.records[baseId] = { unavailable: null }
+    store.records[headId] = { unavailable: null }
+    store.open.mockImplementation(async (id: string) => {
+      const record = store.records[id] as { unavailable: string | null }
+      record.unavailable = null
+    })
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    if (selector !== null) await wrapper.get(`[data-ui="${selector}"]`).trigger('click')
+
+    const base = store.records[baseId] as { unavailable: string | null }
+    const head = store.records[headId] as { unavailable: string | null }
+    base.unavailable = 'repository'
+    head.unavailable = 'repository'
+    await flushPromises()
+
+    for (const action of ['preview.show-both', 'preview.show-before', 'preview.show-after']) {
+      expect(wrapper.get(`[data-ui="${action}"]`).isVisible()).toBe(true)
+    }
+    const first = selector === 'preview.show-after' ? 'after' : 'before'
+    const second = first === 'before' ? 'after' : 'before'
+    const firstId = first === 'before' ? baseId : headId
+    const secondId = second === 'before' ? baseId : headId
+    const firstSide = wrapper.get(`[data-ui="preview.${first}"]`)
+    expect(firstSide.isVisible()).toBe(true)
+    expect(firstSide.text()).toContain(PREVIEW_COPY.unavailableReason('repository'))
+    await firstSide.get('button').trigger('click')
+    await flushPromises()
+    expect(store.open).toHaveBeenCalledWith(firstId)
+    expect(store.open).not.toHaveBeenCalledWith(secondId)
+    expect(firstSide.text()).not.toContain(PREVIEW_COPY.unavailableReason('repository'))
+
+    await wrapper.get(`[data-ui="preview.show-${second}"]`).trigger('click')
+    const secondSide = wrapper.get(`[data-ui="preview.${second}"]`)
+    expect(secondSide.isVisible()).toBe(true)
+    expect(secondSide.text()).toContain(PREVIEW_COPY.unavailableReason('repository'))
+    await secondSide.get('button').trigger('click')
+    await flushPromises()
+    expect(store.open).toHaveBeenCalledWith(secondId)
+    expect(secondSide.text()).not.toContain(PREVIEW_COPY.unavailableReason('repository'))
+    expect(wrapper.find('.comparison-route').exists()).toBe(true)
+  })
+
   it.each(['base', 'head'] as const)('hides comparison guidance and an earlier error when %s becomes unavailable, then recovers', async side => {
     const settings = { proposal: { requirements: [{ name: 'database', seedData: true }] }, localAuthorization: null }
     store.records[baseId] = { identity: { revision: BASE }, settings: null, unavailable: null, session: null }

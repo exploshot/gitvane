@@ -693,7 +693,7 @@ describe('GcReviewConstellation', () => {
 
   it('treats a missing local clone as an empty state with a link action', async () => {
     const wrapper = mount(GcReviewConstellation, { props: {
-      analysis: null, density: '1x', error: 'Local clone required', recovery: 'linkLocalRepository',
+      analysis: null, density: '1x', error: 'Local clone required', recovery: 'linkLocalRepository', repositoryUnavailable: true,
     } })
     expect(wrapper.find('.review-constellation-error').exists()).toBe(false)
     expect(wrapper.get('.review-constellation-empty').text()).toContain('Local clone required')
@@ -710,12 +710,21 @@ describe('GcReviewConstellation', () => {
     const wrapper = mount(GcReviewConstellation, { props: { analysis: analysis(), density: '1x',
       error: null, recovery: null } })
     expect(wrapper.find('.review-rail-stacks').exists()).toBe(true)
-    await wrapper.setProps({ error: 'Local clone required', recovery: 'linkLocalRepository' })
+    await wrapper.setProps({ error: 'Local clone required', recovery: 'linkLocalRepository', repositoryUnavailable: true })
     expect(wrapper.find('.review-rail-stacks').exists()).toBe(false)
     expect(wrapper.find('.review-canvas-stage').exists()).toBe(false)
     expect(wrapper.get('.review-constellation-empty').text()).toContain('Local clone required')
-    await wrapper.setProps({ error: null, recovery: null })
+    await wrapper.setProps({ error: null, recovery: null, repositoryUnavailable: false })
     expect(wrapper.find('.review-rail-stacks').exists()).toBe(true)
+  })
+
+  it.each(['over-budget preparation', 'inventory refusal'])('keeps retained review cards visible for %s', error => {
+    const wrapper = mount(GcReviewConstellation, { props: {
+      analysis: analysis(), density: '1x', error, recovery: 'linkLocalRepository', repositoryUnavailable: false,
+    } })
+    expect(wrapper.find('.review-rail-stacks').exists()).toBe(true)
+    expect(wrapper.find('.review-canvas-stage').exists()).toBe(true)
+    expect(wrapper.find('.review-constellation-empty').exists()).toBe(false)
   })
 
   it('offers sync-and-retry instead of retry once the store flags the plan as recoverable', async () => {

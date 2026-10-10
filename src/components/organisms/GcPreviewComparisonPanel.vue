@@ -241,9 +241,9 @@ defineExpose({
     </header>
     <div class="comparison-controls">
       <template v-if="!identicalRevisions">
-        <GcButton v-if="!repositoryUnavailable" :aria-pressed="view === 'sideBySide'" data-ui="preview.show-both" @click="view = 'sideBySide'">{{ copy.sideBySide }}</GcButton>
-        <GcButton v-if="!repositoryUnavailable" :aria-pressed="view === 'before'" data-ui="preview.show-before" @click="view = 'before'">{{ copy.beforeOnly }}</GcButton>
-        <GcButton v-if="!repositoryUnavailable" :aria-pressed="view === 'after'" data-ui="preview.show-after" @click="view = 'after'">{{ copy.afterOnly }}</GcButton>
+        <GcButton :aria-pressed="view === 'sideBySide'" data-ui="preview.show-both" @click="view = 'sideBySide'">{{ copy.sideBySide }}</GcButton>
+        <GcButton :aria-pressed="view === 'before'" data-ui="preview.show-before" @click="view = 'before'">{{ copy.beforeOnly }}</GcButton>
+        <GcButton :aria-pressed="view === 'after'" data-ui="preview.show-after" @click="view = 'after'">{{ copy.afterOnly }}</GcButton>
         <GcButton v-if="active(baseState)" @click="store.stop(baseId)">{{ copy.stopBefore }}</GcButton>
         <GcButton v-if="active(headState)" @click="store.stop(headId)">{{ copy.stopAfter }}</GcButton>
       </template>

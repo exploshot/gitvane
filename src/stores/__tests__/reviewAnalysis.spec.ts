@@ -1259,10 +1259,19 @@ it('over-budget preparation stays failed and has distinct recovery copy', async 
   expect(store.active.analyzing).toBe(false)
   expect(store.active.error).toContain(REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY)
   expect(store.active.recovery).toBe('linkLocalRepository')
+  expect(store.active.repositoryUnavailable).toBe(false)
   const offline = reviewAnalysisMessage(new ReviewAnalysisApiError({
     ...error, refusal: { kind: 'reviewRepository', reason: { kind: 'offline' } },
   }))
   expect(offline.message).not.toContain(REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY)
+})
+
+it('keeps inventory refusal distinct from repository unavailability', async () => {
+  mockCommands.analyzePullRequest.mockRejectedValue(captureRefusal('inventoryProviderTruncated'))
+  const store = useReviewAnalysisStore()
+  await store.analyze(review, headOid)
+  expect(store.active.recovery).toBe('linkLocalRepository')
+  expect(store.active.repositoryUnavailable).toBe(false)
 })
 
 it('treats a known clone without a restored grant as a linking precondition', async () => {
@@ -1274,6 +1283,7 @@ it('treats a known clone without a restored grant as a linking precondition', as
   expect(mockCommands.fixtureAnalysis).toHaveBeenCalledTimes(1)
   expect(store.active.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
   expect(store.active.recovery).toBe('linkLocalRepository')
+  expect(store.active.repositoryUnavailable).toBe(true)
 })
 
 function visibleDiffAnalysis(): ReviewAnalysis {

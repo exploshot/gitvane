@@ -525,7 +525,7 @@ describe('GcReviewAnalysisPanel', () => {
 
   it('offers repository linking for a non-retryable refusal and hides generic retry', async () => {
     const linked = mount(GcReviewAnalysisPanel, { props: {
-      analysis: null, density: '1x', error: 'Link a local repository.', recovery: 'linkLocalRepository',
+      analysis: null, density: '1x', error: 'Link a local repository.', recovery: 'linkLocalRepository', repositoryUnavailable: true,
     } })
     expect(linked.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
     expect(linked.find('[role="alert"]').exists()).toBe(false)
@@ -542,12 +542,25 @@ describe('GcReviewAnalysisPanel', () => {
       analysis: twoStackAnalysis(), density: '1x', error: null, recovery: null,
     } })
     expect(wrapper.text()).toContain('The runtime path establishes the expected behavior.')
-    await wrapper.setProps({ error: 'Link a local repository.', recovery: 'linkLocalRepository' })
+    await wrapper.setProps({ error: 'Link a local repository.', recovery: 'linkLocalRepository', repositoryUnavailable: true })
     expect(wrapper.find('.review-analysis-intent').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('The runtime path establishes the expected behavior.')
     expect(wrapper.get('.review-analysis-empty').text()).toContain('Link a local repository.')
-    await wrapper.setProps({ error: null, recovery: null })
+    await wrapper.setProps({ error: null, recovery: null, repositoryUnavailable: false })
     expect(wrapper.text()).toContain('The runtime path establishes the expected behavior.')
+  })
+
+  it.each(['over-budget preparation', 'inventory refusal'])('keeps retained analysis visible for %s', async error => {
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: twoStackAnalysis(), density: '1x', error, recovery: 'linkLocalRepository', repositoryUnavailable: false,
+    } })
+    expect(wrapper.get('.review-analysis-intent').text()).toContain('Start with the request path')
+    expect(wrapper.find('.review-analysis-empty').exists()).toBe(false)
+    const link = wrapper.findAll('.review-analysis-actions button')
+      .find(button => button.text() === REVIEW_ANALYSIS_COPY.linkLocalRepository)
+    expect(link).toBeDefined()
+    await link?.trigger('click')
+    expect(wrapper.emitted('linkRepository')).toHaveLength(1)
   })
 
   it('offers re-analysis beside a loaded plan', () => {

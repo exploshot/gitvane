@@ -1485,6 +1485,42 @@ fn update_pushed_tracking_refs(
     Ok(())
 }
 
+fn remove_deleted_tracking_refs(
+    repo: &Repository,
+    remote_name: &str,
+    destination_ref: &str,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let refspecs = if environment == crate::GitEnvironmentPolicy::HonourCaller {
+        caller_fetch_values(
+            repo,
+            &format!("remote.{remote_name}{FETCH_CONFIG_SUFFIX}"),
+            environment,
+        )?
+    } else {
+        let remote = find_remote(repo, remote_name)?;
+        remote
+            .refspecs()
+            .filter(|spec| spec.direction() == Direction::Fetch)
+            .map(|spec| spec.str().map(str::to_owned).map_err(|error| git_err(OP_PUSH, error)))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    if excluded_by_refspecs(&refspecs, destination_ref) {
+        return Ok(());
+    }
+    for refspec in refspecs {
+        let Some(tracking_ref) = pushed_tracking_ref(&refspec, destination_ref) else {
+            continue;
+        };
+        match repo.find_reference(&tracking_ref) {
+            Ok(mut reference) => reference.delete().map_err(|error| git_err(OP_PUSH, error))?,
+            Err(error) if error.code() == ErrorCode::NotFound => {}
+            Err(error) => return Err(git_err(OP_PUSH, error)),
+        }
+    }
+    Ok(())
+}
+
 fn pushed_tracking_ref(refspec: &str, destination_ref: &str) -> Option<String> {
     let body = match refspec.strip_prefix(REFSPEC_FORCE_PREFIX) {
         Some(body) => body,
@@ -1648,12 +1684,9 @@ pub fn delete_remote_branch_with_checkpoint(
             source,
         );
     }
-    let mut remote = if environment == crate::GitEnvironmentPolicy::HonourCaller {
-        repo.remote_anonymous(&effective_url)
-            .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?
-    } else {
-        find_remote(&repo, &remote_name)?
-    };
+    let mut remote = repo
+        .remote_anonymous(&effective_url)
+        .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
     let session = RemoteSession::open(push_url(&remote)?, source)?;
     let advertised_oid = advertised_branch_oid(&mut remote, &branch_ref, &session)?;
     source.authenticated();
@@ -1731,6 +1764,10 @@ pub fn delete_remote_branch_with_checkpoint(
     if !rejected.is_empty() {
         return Err(Error::PushRejected { remote_name, rejections: rejected });
     }
+    let mut warnings: Vec<_> = warning.into_iter().collect();
+    if remove_deleted_tracking_refs(&repo, &remote_name, &branch_ref, environment).is_err() {
+        warnings.push(shared_types::PushWarning::TrackingRefStale);
+    }
     Ok(DeleteRemoteBranchOutcome {
         remote_name,
         branch_name,
@@ -1738,7 +1775,7 @@ pub fn delete_remote_branch_with_checkpoint(
             .get()
             .ok_or(Error::GitRefNotFound { operation: OP_PUSH, git_ref: branch_ref })?
             .to_string(),
-        warnings: warning.into_iter().collect(),
+        warnings,
     })
 }
 

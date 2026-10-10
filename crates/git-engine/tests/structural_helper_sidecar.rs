@@ -56,6 +56,7 @@ fn sidecar_resolution_follows_the_executable_release() {
     let executable = directory.path().join("gv");
     symlink(".gv-releases/current/gv", &executable).expect("link executable");
 
+    let running_executable = executable.canonicalize().expect("resolve running executable");
     let old_helper = resolve_helper_path_for_executable(&executable).expect("old helper");
     assert_eq!(old_helper, releases.join("old").join(HELPER_NAME));
     let replacement = releases.join("next");
@@ -63,6 +64,10 @@ fn sidecar_resolution_follows_the_executable_release() {
     fs::rename(replacement, current).expect("switch release");
     let new_helper = resolve_helper_path_for_executable(&executable).expect("new helper");
     assert_eq!(new_helper, releases.join("new").join(HELPER_NAME));
+    assert_eq!(
+        resolve_helper_path_for_executable(&running_executable).expect("running release helper"),
+        old_helper
+    );
     assert_eq!(fs::read_to_string(old_helper).expect("old helper remains"), "old");
 }
 

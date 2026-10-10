@@ -62,10 +62,15 @@ pub enum IpcErrorCode {
     AgentBusGuiOwnerBusy,
     #[serde(rename = "microvm_refused")]
     MicroVmRefused,
+    #[serde(rename = "microvm_guest_image_not_published")]
+    MicroVmGuestImageNotPublished,
     #[serde(rename = "microvm_failed")]
     MicroVmFailed,
     #[serde(rename = "microvm_teardown")]
     MicroVmTeardown,
+    AgentEnvironmentConfigurationInvalid,
+    AgentEnvironmentConfigurationVersion,
+    AgentEnvironmentRepositoryUnavailable,
     AgentRunInvalidRequest,
     AgentRunNotFound,
     AgentRunInvalidTransition,
@@ -304,6 +309,10 @@ define_ipc_error_codes! {
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Checkpoint } => FlowCheckpoint,
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged } => FlowExecutionChanged,
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::ExecutionUnavailable } => FlowExecutionUnavailable,
+    shared_errors::Error::MicroVmRefused {
+        reason: shared_errors::MicroVmRefusal::GuestImageNotPublished,
+        ..
+    } => MicroVmGuestImageNotPublished,
     shared_errors::Error::MicroVmRefused { .. } => MicroVmRefused,
     shared_errors::Error::MicroVmFailed { .. } => MicroVmFailed,
     shared_errors::Error::MicroVmTeardown { .. } => MicroVmTeardown,
@@ -327,6 +336,9 @@ define_ipc_error_codes! {
     shared_errors::Error::AgentBus { reason: shared_errors::AgentBusRejection::StorageUnavailable } => AgentBusStorageUnavailable,
     shared_errors::Error::AgentBus { reason: shared_errors::AgentBusRejection::NetworkMountRefused } => AgentBusNetworkMountRefused,
     shared_errors::Error::AgentBus { reason: shared_errors::AgentBusRejection::GuiOwnerBusy } => AgentBusGuiOwnerBusy,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentConfigurationInvalid } => AgentEnvironmentConfigurationInvalid,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentConfigurationVersion } => AgentEnvironmentConfigurationVersion,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentRepositoryUnavailable } => AgentEnvironmentRepositoryUnavailable,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest } => AgentRunInvalidRequest,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::NotFound { .. } } => AgentRunNotFound,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidTransition { .. } } => AgentRunInvalidTransition,
@@ -589,7 +601,9 @@ impl IpcError {
     pub fn is_repository_unavailable(&self) -> bool {
         matches!(
             self.code,
-            IpcErrorCode::RepositoryNotFound | IpcErrorCode::RepositoryPathUnavailable
+            IpcErrorCode::RepositoryNotFound
+                | IpcErrorCode::RepositoryPathUnavailable
+                | IpcErrorCode::AgentEnvironmentRepositoryUnavailable
         )
     }
 

@@ -94,10 +94,9 @@ const UNTRUSTED_MODE_BITS: u32 = 0o077;
 const SINGLE_LINK: u64 = 1;
 const SHA256_BYTES: usize = 32;
 const SHA256_HEX_BYTES: usize = SHA256_BYTES * 2;
-const TRUSTED_AARCH64_MANIFEST_SHA256: Option<&str> =
-    option_env!("GITVANE_TRUSTED_GUEST_MANIFEST_SHA256_AARCH64");
-const TRUSTED_X86_64_MANIFEST_SHA256: Option<&str> =
-    option_env!("GITVANE_TRUSTED_GUEST_MANIFEST_SHA256_X86_64");
+const GUEST_IMAGE_PINS: &str = include_str!("guest_image_pins.txt");
+const AARCH64_GUEST_ARCHITECTURE: &str = "aarch64-linux";
+const X86_64_GUEST_ARCHITECTURE: &str = "x86_64-linux";
 const EGRESS_REVISION: u64 = 1;
 const DEFAULT_VCPUS: u8 = 2;
 const DEFAULT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
@@ -320,6 +319,9 @@ impl MicroVmBundle {
         app_data_dir: &Path,
         limits: ResourceLimits,
     ) -> Result<Self> {
+        if GUEST_IMAGE_PINS.is_empty() {
+            return Err(artifact_error(MicroVmRefusal::GuestImageNotPublished));
+        }
         #[cfg(target_os = "macos")]
         {
             Self::locate_with_verifier(
@@ -412,12 +414,10 @@ impl MicroVmBundle {
         let base_digest = manifest.rootfs_digest();
         let raw_digest = manifest.rootfs_uncompressed_digest();
         let manifest_digest = format!("{:x}", Sha256::digest(&bytes));
-        let trusted_manifest_digest = trusted_manifest_digest.or(match architecture {
-            GuestArchitecture::Aarch64 => TRUSTED_AARCH64_MANIFEST_SHA256,
-            GuestArchitecture::X86_64 => TRUSTED_X86_64_MANIFEST_SHA256,
-        });
-        let trusted_manifest_digest = trusted_manifest_digest
-            .ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+        let trusted_manifest_digest = match trusted_manifest_digest {
+            Some(digest) => digest,
+            None => pinned_guest_manifest(architecture)?,
+        };
         if trusted_manifest_digest.len() != SHA256_HEX_BYTES
             || !trusted_manifest_digest
                 .bytes()
@@ -855,6 +855,31 @@ fn artifact_open_error(error: rustix::io::Errno) -> Error {
     } else {
         artifact_error(MicroVmRefusal::InvalidGuestDigest)
     }
+}
+
+fn pinned_guest_manifest(architecture: GuestArchitecture) -> Result<&'static str> {
+    let wanted = match architecture {
+        GuestArchitecture::Aarch64 => AARCH64_GUEST_ARCHITECTURE,
+        GuestArchitecture::X86_64 => X86_64_GUEST_ARCHITECTURE,
+    };
+    let mut selected = None;
+    for line in GUEST_IMAGE_PINS.lines() {
+        let (name, digest) = line
+            .split_once('=')
+            .ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+        if !matches!(name, AARCH64_GUEST_ARCHITECTURE | X86_64_GUEST_ARCHITECTURE)
+            || digest.len() != SHA256_HEX_BYTES
+            || !digest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        {
+            return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+        }
+        if name == wanted {
+            if selected.replace(digest).is_some() {
+                return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+            }
+        }
+    }
+    selected.ok_or_else(|| artifact_error(MicroVmRefusal::GuestImageNotPublished))
 }
 
 fn artifact_error(reason: MicroVmRefusal) -> Error {

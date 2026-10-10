@@ -16,8 +16,9 @@ fn repository_unavailability_uses_typed_error_codes() {
     let errors = [
         Error::RepositoryPathUnavailable { path: HELPER_MISSING.into() },
         Error::RepositoryNotFound { path: HELPER_MISSING.into() },
+        Error::AgentRun { reason: AgentRunError::EnvironmentRepositoryUnavailable },
     ];
-    assert_eq!(errors.len(), 2);
+    assert_eq!(errors.len(), 3);
     for error in errors {
         assert!(shared_errors::is_repository_unavailable_code(error.code()));
     }

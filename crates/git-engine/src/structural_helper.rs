@@ -251,7 +251,10 @@ pub fn cleanup_helper(
 }
 
 pub fn configure_helper_executable(executable: PathBuf) -> Result<()> {
-    HELPER_EXECUTABLE.set(executable).map_err(|path| Error::StructuralHelperUnavailable {
+    let resolved = std::fs::canonicalize(&executable).map_err(|_| {
+        Error::StructuralHelperUnavailable { path: executable, reason: HELPER_EXECUTABLE_UNKNOWN }
+    })?;
+    HELPER_EXECUTABLE.set(resolved).map_err(|path| Error::StructuralHelperUnavailable {
         path,
         reason: HELPER_ALREADY_CONFIGURED,
     })

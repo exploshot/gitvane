@@ -62,6 +62,11 @@ class InstallCliTests(unittest.TestCase):
                     self.assertEqual((release / 'gv').read_text(), f'{version}:gv')
                     self.assertEqual((release / 'gitvane-structural-helper').read_text(),
                                      f'{version}:gitvane-structural-helper')
+            running_binary = retained[0] / 'gv'
+            self.assertEqual(running_binary.resolve().parent, retained[0])
+            self.assertEqual((running_binary.resolve().parent / 'gitvane-structural-helper').read_text(),
+                             'first:gitvane-structural-helper')
+            self.assertEqual((destination / 'gv').resolve().parent, retained[-1])
 
 
 if __name__ == '__main__':

@@ -1810,7 +1810,30 @@ fn delete_remote_branch_deletes_advertised_branch_and_reports_oid() {
         fixture.remote.refname_to_id(MAIN_REF).expect_err("branch must be absent").code(),
         git2::ErrorCode::NotFound
     );
+    assert!(fixture.local.find_reference(TRACKING_REF).is_err());
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn delete_remote_branch_reports_stale_tracking_ref_after_remote_accepts_deletion() {
+    let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
+    let request = delete_request(&fixture);
+    let tracking_before = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    let lock = fixture.local.path().join("refs/remotes/origin/main.lock");
+    std::fs::write(&lock, "tracking deletion blocked").unwrap();
+
+    let outcome = delete_remote_branch(
+        repo_path(&fixture),
+        &request,
+        &CountingCredentialSource::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert!(fixture.remote.find_reference(MAIN_REF).is_err());
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), tracking_before);
+    assert!(outcome.warnings.contains(&PushWarning::TrackingRefStale));
+    std::fs::remove_file(lock).unwrap();
 }
 
 #[test]

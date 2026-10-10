@@ -9,9 +9,13 @@ pub const PROVIDER_NOT_FOUND_CODE: &str = "provider_not_found";
 pub const PROVIDER_NOT_FOUND_STATUS: u16 = 404;
 const REPOSITORY_NOT_FOUND_CODE: &str = "repository_not_found";
 const REPOSITORY_PATH_UNAVAILABLE_CODE: &str = "repository_path_unavailable";
+const AGENT_ENVIRONMENT_REPOSITORY_UNAVAILABLE_CODE: &str =
+    "agent_environment_repository_unavailable";
 
 pub fn is_repository_unavailable_code(code: &str) -> bool {
-    code == REPOSITORY_NOT_FOUND_CODE || code == REPOSITORY_PATH_UNAVAILABLE_CODE
+    code == REPOSITORY_NOT_FOUND_CODE
+        || code == REPOSITORY_PATH_UNAVAILABLE_CODE
+        || code == AGENT_ENVIRONMENT_REPOSITORY_UNAVAILABLE_CODE
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -162,6 +166,7 @@ macro_rules! define_error_codes {
 
 define_error_codes! {
     Error::FileInspectionRefused { .. } => "file_inspection_refused", Refused,
+    Error::MicroVmRefused { reason: crate::MicroVmRefusal::GuestImageNotPublished, .. } => "microvm_guest_image_not_published", Unavailable,
     Error::MicroVmRefused { .. } => "microvm_refused", Refused,
     Error::MicroVmFailed { .. } => "microvm_failed", Internal,
     Error::MicroVmTeardown { .. } => "microvm_teardown", Internal,

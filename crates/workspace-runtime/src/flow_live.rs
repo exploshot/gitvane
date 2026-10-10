@@ -44,6 +44,11 @@ const DEFAULT_PROVIDER: &str = "auto";
 const RUN_POLL: Duration = Duration::from_millis(500);
 const RUN_WAIT: Duration = Duration::from_secs(3600);
 
+pub fn author_requires_cleanup(state: RunState, disposition: WorktreeDisposition) -> bool {
+    !matches!(state, RunState::Failed | RunState::Cancelled | RunState::RecoveryBlocked)
+        && (state != RunState::Completed || disposition != WorktreeDisposition::Removed)
+}
+
 fn unavailable() -> Error {
     Error::Flow { reason: FlowRejection::ExecutionUnavailable }
 }
@@ -249,14 +254,7 @@ impl LiveFlowRunner {
     async fn cancel_authors(&self, run_ids: &[AgentRunId]) {
         for run_id in run_ids {
             match self.runs.get(*run_id).await {
-                Ok(run)
-                    if matches!(
-                        run.state,
-                        RunState::Completed
-                            | RunState::Failed
-                            | RunState::Cancelled
-                            | RunState::RecoveryBlocked
-                    ) => {}
+                Ok(run) if !author_requires_cleanup(run.state, run.disposition) => {}
                 Ok(_) => {
                     if let Err(error) = self.cancel_author(*run_id).await {
                         eprintln!("flow author cancellation failed: {error}");

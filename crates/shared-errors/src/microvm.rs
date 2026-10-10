@@ -77,6 +77,7 @@ impl fmt::Display for MicroVmStage {
 #[serde(rename_all = "camelCase")]
 pub enum MicroVmRefusal {
     InvalidSessionId,
+    GuestImageNotPublished,
     InvalidGuestDigest,
     GuestLayerUnavailable,
     WrongArchitecture,
@@ -146,6 +147,7 @@ impl fmt::Display for MicroVmRefusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidSessionId => formatter.write_str("invalid session ID"),
+            Self::GuestImageNotPublished => formatter.write_str("guest image not published"),
             Self::InvalidGuestDigest => formatter.write_str("invalid guest digest"),
             Self::GuestLayerUnavailable => formatter.write_str("guest layer unavailable"),
             Self::WrongArchitecture => formatter.write_str("wrong architecture"),

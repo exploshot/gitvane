@@ -1,8 +1,31 @@
 use std::collections::HashSet;
 
 use serde_json::json;
-use shared_errors::{AgentToolingRejection, ERROR_CODES, Error};
-use shared_types::ipc_refusal::{IpcAgentToolingRefusal, IpcRefusal, refusal};
+use shared_errors::{AgentRunError, AgentToolingRejection, ERROR_CODES, Error};
+use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcAgentToolingRefusal, IpcRefusal, refusal};
+
+#[test]
+fn environment_refusals_keep_their_typed_codes() {
+    let cases = [
+        (
+            AgentRunError::EnvironmentConfigurationInvalid,
+            IpcAgentRunRefusal::EnvironmentConfigurationInvalid,
+        ),
+        (
+            AgentRunError::EnvironmentConfigurationVersion,
+            IpcAgentRunRefusal::EnvironmentConfigurationVersion,
+        ),
+        (
+            AgentRunError::EnvironmentRepositoryUnavailable,
+            IpcAgentRunRefusal::EnvironmentRepositoryUnavailable,
+        ),
+    ];
+    for (reason, expected) in cases {
+        let error = Error::AgentRun { reason };
+        assert_eq!(refusal(&error), Some(IpcRefusal::AgentRun { reason: expected }));
+        assert_eq!(error.code(), expected.code());
+    }
+}
 
 const TOOLING_CODE_PREFIX: &str = "agent_tooling_";
 const TOOLING_KIND: &str = "agentTooling";

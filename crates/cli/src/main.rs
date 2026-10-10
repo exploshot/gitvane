@@ -10,9 +10,16 @@ use std::{io::IsTerminal, process::ExitCode};
 
 const JSON_FLAG: &str = "--json";
 const WARNING_PREFIX: &str = "warning: ";
+const CLI_EXECUTABLE_NAME: &str = "gv";
+const EXECUTABLE_UNAVAILABLE: &str = "running executable is unavailable";
 
 #[tokio::main]
 async fn main() -> Result<ExitCode, Error> {
+    let executable = std::env::current_exe().map_err(|_| Error::StructuralHelperUnavailable {
+        path: std::path::PathBuf::from(CLI_EXECUTABLE_NAME),
+        reason: EXECUTABLE_UNAVAILABLE,
+    })?;
+    git_engine::structural_helper::configure_helper_executable(executable)?;
     match run().await {
         Err(Error::CliOutputClosed) => Ok(ExitCode::from(CLOSED_OUTPUT_EXIT_CODE)),
         result => result,

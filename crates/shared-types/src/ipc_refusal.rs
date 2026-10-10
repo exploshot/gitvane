@@ -218,6 +218,9 @@ impl From<&shared_errors::AgentBusRejection> for IpcAgentBusRefusal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcAgentRunRefusal {
+    EnvironmentConfigurationInvalid,
+    EnvironmentConfigurationVersion,
+    EnvironmentRepositoryUnavailable,
     InvalidRequest,
     NotFound,
     InvalidTransition,
@@ -250,6 +253,9 @@ pub enum IpcAgentRunRefusal {
 impl IpcAgentRunRefusal {
     pub fn code(self) -> &'static str {
         match self {
+            Self::EnvironmentConfigurationInvalid => "agent_environment_configuration_invalid",
+            Self::EnvironmentConfigurationVersion => "agent_environment_configuration_version",
+            Self::EnvironmentRepositoryUnavailable => "agent_environment_repository_unavailable",
             Self::InvalidRequest => "agent_run_invalid_request",
             Self::NotFound => "agent_run_not_found",
             Self::InvalidTransition => "agent_run_invalid_transition",
@@ -284,6 +290,15 @@ impl IpcAgentRunRefusal {
 impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
     fn from(reason: &shared_errors::AgentRunError) -> Self {
         match reason {
+            shared_errors::AgentRunError::EnvironmentConfigurationInvalid => {
+                Self::EnvironmentConfigurationInvalid
+            }
+            shared_errors::AgentRunError::EnvironmentConfigurationVersion => {
+                Self::EnvironmentConfigurationVersion
+            }
+            shared_errors::AgentRunError::EnvironmentRepositoryUnavailable => {
+                Self::EnvironmentRepositoryUnavailable
+            }
             shared_errors::AgentRunError::InvalidRequest => Self::InvalidRequest,
             shared_errors::AgentRunError::NotFound { .. } => Self::NotFound,
             shared_errors::AgentRunError::InvalidTransition { .. } => Self::InvalidTransition,

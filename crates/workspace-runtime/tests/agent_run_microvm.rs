@@ -68,6 +68,26 @@ const STALLED_READ_DELAY: Duration = Duration::from_millis(10);
 #[cfg(target_os = "linux")]
 const ACK_DEADLINE: Duration = Duration::from_millis(30);
 
+#[test]
+fn unpublished_guest_image_is_typed_unavailable() {
+    let root = tempfile::tempdir().expect("root");
+    let result = MicroVmBundle::locate_with_limits(
+        root.path(),
+        root.path(),
+        configured_resource_limits().expect("limits"),
+    );
+    assert!(matches!(
+        &result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::GuestImageNotPublished,
+        })
+    ));
+    let error = result.err().expect("unpublished image");
+    assert_eq!(error.code(), "microvm_guest_image_not_published");
+    assert_eq!(error.class(), shared_errors::ErrorClass::Unavailable);
+}
+
 #[cfg(target_os = "linux")]
 struct ProbeDriver {
     session: MicroVmSessionId,

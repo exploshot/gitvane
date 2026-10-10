@@ -1,8 +1,8 @@
 use ngg::error::{IpcError, IpcErrorCode};
 use serde_json::json;
 use shared_errors::{
-    BranchIntegrationRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage,
-    StashMutationRefusal,
+    AgentRunError, BranchIntegrationRejection, Error, MicroVmRefusal, MicroVmSessionId,
+    MicroVmStage, StashMutationRefusal,
 };
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
@@ -51,6 +51,41 @@ fn microvm_errors_have_distinct_ipc_codes_and_redacted_messages() {
     let wire = serde_json::to_string(&teardown).unwrap();
     assert!(wire.contains("microvm_teardown"));
     assert!(!wire.contains("/private/secret"));
+}
+
+#[test]
+fn unpublished_guest_image_has_unavailable_ipc_code() {
+    let ipc = IpcError::from(Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::GuestImageNotPublished,
+    });
+    assert_eq!(ipc.code, IpcErrorCode::MicroVmGuestImageNotPublished);
+    assert_eq!(serde_json::to_value(&ipc).unwrap()["code"], "microvm_guest_image_not_published");
+    assert!(ipc.message.contains("guest image not published"));
+}
+
+#[test]
+fn environment_refusals_have_distinct_ipc_codes() {
+    let cases = [
+        (
+            AgentRunError::EnvironmentConfigurationInvalid,
+            IpcErrorCode::AgentEnvironmentConfigurationInvalid,
+            "environmentConfigurationInvalid",
+        ),
+        (
+            AgentRunError::EnvironmentConfigurationVersion,
+            IpcErrorCode::AgentEnvironmentConfigurationVersion,
+            "environmentConfigurationVersion",
+        ),
+        (
+            AgentRunError::EnvironmentRepositoryUnavailable,
+            IpcErrorCode::AgentEnvironmentRepositoryUnavailable,
+            "environmentRepositoryUnavailable",
+        ),
+    ];
+    for (reason, code, wire_reason) in cases {
+        assert_mapping(Error::AgentRun { reason }, code, "agentRun", wire_reason);
+    }
 }
 
 #[test]

@@ -74,6 +74,7 @@ fn assert_invalid_app_data_directory(command: &[&str]) {
 struct RemoteInsightsHost {
     reads: Arc<AtomicUsize>,
     interrupt: Option<(Arc<Notify>, InterruptedRead)>,
+    repository_missing: bool,
 }
 
 impl ReadHandler for RemoteInsightsHost {
@@ -148,6 +149,11 @@ impl ReadHandler for RemoteInsightsHost {
         match request.params {
             RepositoryOperation::Read(ReadOperation::Remotes {}) => {
                 self.reads.fetch_add(1, Ordering::SeqCst);
+                if self.repository_missing {
+                    return Err(Error::RepositoryPathUnavailable {
+                        path: std::path::PathBuf::from(REMOTE_PATH),
+                    });
+                }
                 Ok(RepositoryResult::Read(ReadResult::Remotes(vec![RemoteEntry {
                     name: "origin".to_owned(),
                     sanitized_url: REMOTE_URL.to_owned(),
@@ -318,7 +324,23 @@ async fn pr_insights_closed_remote_session_is_typed_unavailable() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn pr_insights_remote_session_loss_during_repository_read_is_unavailable() {
+    let reply = interrupted_remote_command(&["insights", "prs"], InterruptedRead::First).await;
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["result"]["reason"], "remoteSession");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn pr_insights_active_grant_reports_unsynced_data() {
+    assert_pr_insights_remote_repository(false, "syncedData").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pr_insights_active_grant_with_missing_repository_is_unavailable() {
+    assert_pr_insights_remote_repository(true, "repository").await;
+}
+
+async fn assert_pr_insights_remote_repository(repository_missing: bool, expected_reason: &str) {
     let directory = tempfile::tempdir().expect("directory");
     let runtime = directory.path().join("runtime");
     std::fs::create_dir(&runtime).expect("runtime directory");
@@ -328,7 +350,7 @@ async fn pr_insights_active_grant_reports_unsynced_data() {
     let listener = UnixListener::bind(runtime.join("gitvane.sock")).expect("runtime socket");
     let reads = Arc::new(AtomicUsize::new(0));
     let server = RemoteServer::new(
-        RemoteInsightsHost { reads: Arc::clone(&reads), interrupt: None },
+        RemoteInsightsHost { reads: Arc::clone(&reads), interrupt: None, repository_missing },
         AuthSecret::from_bytes(REMOTE_TOKEN),
         RemoteIncarnationId::try_from("ci-insights-instance".to_owned()).expect("incarnation"),
         ProtocolText::try_from("fixture-version".to_owned()).expect("version"),
@@ -352,8 +374,21 @@ async fn pr_insights_active_grant_reports_unsynced_data() {
     serving.await.expect("server task");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).expect("gv reply");
-    assert_eq!(reply["result"]["reason"], "syncedData");
-    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    assert_eq!(reply["result"]["reason"], expected_reason);
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn pr_insights_missing_local_repository_is_unavailable() {
+    let fixture = crate::common::repository();
+    let moved = fixture.temp.path().join("moved-repository");
+    std::fs::rename(&fixture.path, &moved).expect("move repository after selection");
+    let global = GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() };
+    let output = gitvane_cli::commands::insights::prs(&global)
+        .await
+        .expect("missing local repository is unavailable");
+    assert_eq!(output.result["reason"], "repository");
+    assert_eq!(output.exit_code(), 0);
 }
 
 #[tokio::test]
@@ -394,7 +429,11 @@ async fn assert_invalid_remote_grant(command: &[&str]) {
     std::fs::write(runtime.join("token"), REMOTE_TOKEN).expect("runtime token");
     let listener = UnixListener::bind(runtime.join("gitvane.sock")).expect("runtime socket");
     let server = RemoteServer::new(
-        RemoteInsightsHost { reads: Arc::new(AtomicUsize::new(0)), interrupt: None },
+        RemoteInsightsHost {
+            reads: Arc::new(AtomicUsize::new(0)),
+            interrupt: None,
+            repository_missing: false,
+        },
         AuthSecret::from_bytes(REMOTE_TOKEN),
         RemoteIncarnationId::try_from("ci-insights-instance".to_owned()).expect("incarnation"),
         ProtocolText::try_from("fixture-version".to_owned()).expect("version"),
@@ -510,7 +549,11 @@ async fn remote_ci_command_dispatch_reads_session_before_provider_unavailable() 
     let listener = UnixListener::bind(runtime.join("gitvane.sock")).expect("runtime socket");
     let reads = Arc::new(AtomicUsize::new(0));
     let server = RemoteServer::new(
-        RemoteInsightsHost { reads: Arc::clone(&reads), interrupt: None },
+        RemoteInsightsHost {
+            reads: Arc::clone(&reads),
+            interrupt: None,
+            repository_missing: false,
+        },
         AuthSecret::from_bytes(REMOTE_TOKEN),
         RemoteIncarnationId::try_from("ci-insights-instance".to_owned()).expect("incarnation"),
         ProtocolText::try_from("fixture-version".to_owned()).expect("version"),
@@ -564,6 +607,7 @@ pub(super) async fn interrupted_remote_command(
         RemoteInsightsHost {
             reads: Arc::new(AtomicUsize::new(0)),
             interrupt: Some((Arc::clone(&interrupt), stage)),
+            repository_missing: false,
         },
         AuthSecret::from_bytes(REMOTE_TOKEN),
         RemoteIncarnationId::try_from("ci-insights-instance".to_owned()).expect("incarnation"),

@@ -17,6 +17,8 @@ use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 
+const PR_INSIGHTS_RESULT_MISMATCH: &str = "remote result mismatch";
+
 #[tauri::command]
 #[specta::specta]
 pub async fn get_repository_pr_insights(
@@ -62,11 +64,26 @@ pub async fn repository_pr_insights_state(
     cache: &Arc<store::StoreHandle>,
 ) -> Result<RepositoryPrInsightsState, IpcError> {
     if crate::remote_connections::routing::is_remote(repo_path)? {
-        let reason = match route.admit_repository(repo_path) {
-            Ok(()) => PrInsightsUnavailableReason::SyncedData,
-            Err(error) => return admission_failure(error),
+        return match run_repository_read(
+            Some(route),
+            repo_path.to_owned(),
+            ReadOperation::Remotes {},
+            ReadServices::default(),
+            None,
+        )
+        .await
+        {
+            Ok(workspace_runtime::reads::ReadResult::Remotes(_)) => {
+                Ok(RepositoryPrInsightsState::Unavailable {
+                    reason: PrInsightsUnavailableReason::SyncedData,
+                })
+            }
+            Ok(_) => Err(shared_errors::Error::Validation {
+                reason: PR_INSIGHTS_RESULT_MISMATCH.to_owned(),
+            }
+            .into()),
+            Err(error) => admission_failure(error),
         };
-        return Ok(RepositoryPrInsightsState::Unavailable { reason });
     }
     let sql = Arc::clone(sql);
     let cache = Arc::clone(cache);

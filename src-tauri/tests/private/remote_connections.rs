@@ -26,6 +26,7 @@ const OUT_OF_SCOPE_GRANT: &str = "fixture-grant-other";
 const OUT_OF_SCOPE_HOST: &str = "other.example.test";
 const FIXTURE_HOST: &str = "fixture.example.test";
 const INSIGHTS_WINDOW: &str = "insights";
+const INSIGHTS_REPOSITORY_PATH: &str = "/fixture/repository";
 const INSIGHTS_INTENT: &[u8] = br#"{"schemaVersion":1,"host":"fixture.example.test","port":22,"repository":{"label":"Remote fixture","path":"/fixture/repository"}}"#;
 const FIXTURE_HOST_GRANT: &str = "fixture-host-grant-one";
 const FIXTURE_CLONE_JOB_ID: &str = "fixture-clone-job-000001";
@@ -75,9 +76,10 @@ async fn repository_pr_insights_command_admits_grant_before_unavailable_state() 
     let (directory, connections) = isolated_arc_registry();
     let entered = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
-    let (connector, fixtures) = service_connector(
+    let handler = ReadFixture::default();
+    let (connector, fixtures) = service_connector_with(
         Arc::clone(&connections),
-        1,
+        vec![handler.clone()],
         Arc::clone(&entered),
         Arc::clone(&release),
         0,
@@ -154,6 +156,59 @@ async fn repository_pr_insights_command_admits_grant_before_unavailable_state() 
             reason: shared_types::PrInsightsUnavailableReason::SyncedData,
         }
     ));
+
+    handler.0.repository_missing.store(true, Ordering::SeqCst);
+    let missing = crate::repository_insights_commands::repository_pr_insights_command(
+        endpoint.clone(),
+        window.clone(),
+        app.state::<super::service::RemoteConnectionService>().inner(),
+        app.state::<RemoteWindowRegistry>().inner(),
+        app.state::<Arc<store::SqlStore>>().inner(),
+        app.state::<Arc<store::StoreHandle>>().inner(),
+    )
+    .await
+    .expect("missing remote repository must be unavailable");
+    assert!(matches!(
+        missing,
+        shared_types::RepositoryPrInsightsState::Unavailable {
+            reason: shared_types::PrInsightsUnavailableReason::Repository,
+        }
+    ));
+
+    let local_path = directory.path().join("local-repository");
+    git2::Repository::init(&local_path).expect("local repository");
+    let local_path = local_path.canonicalize().expect("canonical local repository");
+    let local_identity = crate::ipc::dispatch::repository_identity_from_directory(&local_path)
+        .expect("local identity");
+    let local_identity_text = local_identity.as_str().to_owned();
+    crate::ipc::dispatch::grant_repository_to_scope(
+        local_identity,
+        &local_path,
+        workspace_runtime::repository_scope::GrantSource::UserDialog,
+    )
+    .expect("local repository granted");
+    let moved_local = directory.path().join("moved-local-repository");
+    std::fs::rename(&local_path, &moved_local).expect("local repository moved");
+    let local = crate::repository_insights_commands::repository_pr_insights_state(
+        local_path.to_str().expect("local path"),
+        super::routing::RemoteRoute::labelled(
+            INSIGHTS_WINDOW,
+            &service,
+            app.state::<RemoteWindowRegistry>().inner(),
+        ),
+        app.state::<Arc<store::SqlStore>>().inner(),
+        app.state::<Arc<store::StoreHandle>>().inner(),
+    )
+    .await
+    .expect("missing local repository must be unavailable");
+    assert!(matches!(
+        local,
+        shared_types::RepositoryPrInsightsState::Unavailable {
+            reason: shared_types::PrInsightsUnavailableReason::Repository,
+        }
+    ));
+    crate::ipc::dispatch::remove_repository_grant(&local_identity_text)
+        .expect("local grant removed");
 
     service.close_window(&registered).await.expect("closed session");
     let unavailable = crate::repository_insights_commands::repository_pr_insights_command(
@@ -266,6 +321,7 @@ async fn repository_pr_insights_reports_session_loss_after_peer_closes_during_re
 }
 pub(super) struct Handler {
     effects: AtomicUsize,
+    repository_missing: AtomicBool,
     sha: Mutex<String>,
     receiver: Mutex<Option<InvalidationReceiver>>,
     sink: InvalidationSink,
@@ -279,6 +335,7 @@ impl Default for Handler {
         let (sink, receiver) = invalidation_channel();
         Self {
             effects: AtomicUsize::new(0),
+            repository_missing: AtomicBool::new(false),
             sha: Mutex::new("a".repeat(40)),
             receiver: Mutex::new(Some(receiver)),
             sink,
@@ -401,6 +458,18 @@ impl ReadHandler for ReadFixture {
         request: RpcRequest<Self::Operation>,
         cancellation: Cancellation,
     ) -> BackendResult<Self::Output> {
+        if matches!(
+            request.params,
+            RepositoryOperation::ReadInLane { operation: ReadOperation::Remotes {}, .. }
+        ) {
+            self.0.effects.fetch_add(1, Ordering::SeqCst);
+            if self.0.repository_missing.load(Ordering::SeqCst) {
+                return Err(Error::RepositoryPathUnavailable {
+                    path: Path::new(INSIGHTS_REPOSITORY_PATH).to_path_buf(),
+                });
+            }
+            return Ok(RepositoryResult::Read(ReadResult::Remotes(Vec::new())));
+        }
         if matches!(request.params, RepositoryOperation::Read(ReadOperation::Branches {})) {
             self.0.effects.fetch_add(1, Ordering::SeqCst);
             let read_started = self.0.read_started.lock().unwrap().clone();

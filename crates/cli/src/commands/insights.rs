@@ -291,15 +291,22 @@ pub async fn prs(global: &GlobalArgs) -> Result<Output, Failure> {
             return Err(Error::RepositoryNotInSession { path: None }.into());
         }
         match Target::open(global).await {
-            Ok(target) => match target.close().await {
-                Ok(()) => RepositoryPrInsightsState::Unavailable {
-                    reason: PrInsightsUnavailableReason::SyncedData,
-                },
-                Err(error) => match InsightUnavailability::from_error(&error) {
-                    Some(reason) => pr_unavailable(reason),
-                    None => return Err(error.into()),
-                },
-            },
+            Ok(target) => {
+                let read = match target.read(ReadOperation::Remotes {}).await {
+                    Ok(ReadResult::Remotes(_)) => Ok(RepositoryPrInsightsState::Unavailable {
+                        reason: PrInsightsUnavailableReason::SyncedData,
+                    }),
+                    Ok(_) => Err(result_mismatch(PRS_COMMAND)),
+                    Err(error) => Err(error),
+                };
+                match Failure::settle(read, target.close().await) {
+                    Ok(state) => state,
+                    Err(error) => match insight_failure(&error) {
+                        Some(reason) => pr_unavailable(reason),
+                        None => return Err(error),
+                    },
+                }
+            }
             Err(error) => match insight_failure(&error) {
                 Some(reason) => pr_unavailable(reason),
                 None => return Err(error),

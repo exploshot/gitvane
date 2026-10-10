@@ -1280,8 +1280,8 @@ fn push_named_branch_with_checkpoint(
             checkpoint,
             source,
         )?;
-        if !is_tag {
-            if update_pushed_tracking_refs(
+        if !is_tag
+            && update_pushed_tracking_refs(
                 &repo,
                 &remote_name,
                 &destination_ref,
@@ -1289,9 +1289,8 @@ fn push_named_branch_with_checkpoint(
                 environment,
             )
             .is_err()
-            {
-                outcome.warnings.push(shared_types::PushWarning::TrackingRefStale);
-            }
+        {
+            outcome.warnings.push(shared_types::PushWarning::TrackingRefStale);
         }
         return Ok(outcome);
     }

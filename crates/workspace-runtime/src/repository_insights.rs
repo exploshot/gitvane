@@ -128,11 +128,10 @@ pub fn coupling_sample_at_head(
 fn repository_unavailable(
     error: shared_errors::Error,
 ) -> Result<CouplingSample, shared_errors::Error> {
-    match error {
-        shared_errors::Error::RepositoryPathUnavailable { .. } => {
-            Ok(CouplingSample::Unavailable { reason: CouplingUnavailableReason::Repository })
-        }
-        error => Err(error),
+    if shared_errors::is_repository_unavailable_code(error.code()) {
+        Ok(CouplingSample::Unavailable { reason: CouplingUnavailableReason::Repository })
+    } else {
+        Err(error)
     }
 }
 

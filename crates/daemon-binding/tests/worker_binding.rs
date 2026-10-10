@@ -1285,6 +1285,45 @@ async fn removed_advisory_directory_during_contention_is_repository_unavailable(
     Ok(())
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn vanished_worktree_before_worker_start_is_repository_unavailable() -> TestResult {
+    let entered = Arc::new(Notify::new());
+    let signal = Arc::clone(&entered);
+    let (release, released) = std::sync::mpsc::channel();
+    let released = Arc::new(Mutex::new(released));
+    let daemon = daemon_with_observers(
+        None,
+        Some(Arc::new(move || {
+            signal.notify_one();
+            released.lock().expect("release lock").recv().expect("release startup");
+        })),
+        None,
+        None,
+    )
+    .await?;
+    let agent = daemon.agent(0)?;
+    let worktree = daemon.repository.agents[0].clone();
+    let launching = request(
+        daemon.client.welcome(),
+        agent,
+        1,
+        launch(SLEEPER, "task-vanished-worktree", "input")?,
+    )?;
+    let binding = daemon.binding.clone();
+    let task =
+        tokio::spawn(async move { binding.execute(launching, Cancellation::default()).await });
+    timeout(WAIT, entered.notified()).await?;
+    std::fs::remove_dir_all(&worktree)?;
+    release.send(())?;
+    let refused = failure(timeout(WAIT, task).await???)?;
+    let typed = refused.typed.as_ref().ok_or("missing typed failure")?;
+    assert!(shared_errors::is_repository_unavailable_code(typed.code()?));
+    assert_eq!(typed.class()?, ErrorClass::NotFound);
+    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 0);
+    assert!(daemon.leases.snapshot()?.is_empty());
+    Ok(())
+}
+
 #[tokio::test]
 async fn launch_refuses_fifo_advisory_with_a_typed_error() -> TestResult {
     let mut daemon = daemon().await?;

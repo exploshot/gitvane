@@ -212,13 +212,11 @@ pub fn repository_link_discovery_error(
 }
 
 fn is_unavailable_repository_error(error: &IpcError) -> bool {
-    matches!(
-        error.code,
-        IpcErrorCode::RepositoryNotFound
-            | IpcErrorCode::RepositoryNotInSession
-            | IpcErrorCode::RepositoryPathUnavailable
-            | IpcErrorCode::RepositoryEndpointUnsupported
-    )
+    error.is_repository_unavailable()
+        || matches!(
+            error.code,
+            IpcErrorCode::RepositoryNotInSession | IpcErrorCode::RepositoryEndpointUnsupported
+        )
 }
 
 fn unavailable_link() -> ForwardRepositoryLinkOutcome {
@@ -254,9 +252,11 @@ pub async fn resolve_local_repository_id_impl(
     )
     .await
     .map_err(|error| match error {
-        Error::RepositoryPathUnavailable { .. } => IpcError::repository_path_unavailable(
-            gitvane_core::repository_provider_links::LOCAL_REPOSITORY_NOT_ADMITTED,
-        ),
+        error if shared_errors::is_repository_unavailable_code(error.code()) => {
+            IpcError::repository_path_unavailable(
+                gitvane_core::repository_provider_links::LOCAL_REPOSITORY_NOT_ADMITTED,
+            )
+        }
         other => IpcError::from(other),
     })? {
         gitvane_core::repository_provider_links::LocalRepositoryIdResolution::Resolved {

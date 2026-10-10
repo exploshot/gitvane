@@ -451,7 +451,7 @@ impl LaunchAbort {
         let (process, output) =
             start(&before_spawn, worker_start).map_err(|error| match error {
                 WorkerError::Cancelled => stop.cancelled(),
-                other => worker_error(other),
+                other => worker_start_error(other, bound),
             })?;
         let process = Arc::new(process);
         {
@@ -1754,7 +1754,7 @@ impl DaemonReadBinding {
         if let Err(error) = readiness.wait_started(CONTAINED_LAUNCH_ACK_WAIT) {
             abort.cancel()?;
             launch_checkpoint(&bound, &abort, &stop)?;
-            return Err(worker_error(error));
+            return Err(worker_start_error(error, &bound));
         }
         if let Err(error) = launch_checkpoint(&bound, &abort, &stop) {
             abort.cancel()?;
@@ -2237,6 +2237,20 @@ fn worker_error(error: WorkerError) -> Error {
             operation: WORKER_LAUNCH_OPERATION,
             detail: other.to_string(),
         },
+    }
+}
+
+fn worker_start_error(error: WorkerError, bound: &BoundRepository) -> Error {
+    let admission = bound.admission();
+    let path = admission.local();
+    if matches!(&error, WorkerError::Lease(LeaseError::AuthorityRefused | LeaseError::Fenced))
+        && std::fs::symlink_metadata(path).is_err_and(|cause| {
+            matches!(cause.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
+        })
+    {
+        Error::RepositoryPathUnavailable { path: path.to_path_buf() }
+    } else {
+        worker_error(error)
     }
 }
 

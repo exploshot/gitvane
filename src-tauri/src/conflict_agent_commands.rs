@@ -27,13 +27,15 @@ fn unavailable() -> Error {
 }
 
 fn map_unavailable(error: IpcError) -> IpcError {
-    match error.code {
-        IpcErrorCode::Repo
-        | IpcErrorCode::RepositoryNotFound
-        | IpcErrorCode::RepositoryPathUnavailable
-        | IpcErrorCode::RepositoryNotInSession
-        | IpcErrorCode::Worktree => IpcError::from(unavailable()),
-        _ => error,
+    if error.is_repository_unavailable()
+        || matches!(
+            error.code,
+            IpcErrorCode::Repo | IpcErrorCode::RepositoryNotInSession | IpcErrorCode::Worktree
+        )
+    {
+        IpcError::from(unavailable())
+    } else {
+        error
     }
 }
 

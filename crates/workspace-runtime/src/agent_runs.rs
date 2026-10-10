@@ -3354,10 +3354,15 @@ impl RunServices {
                 } else {
                     match self.owner_live(&record) {
                         Ok(live) => live,
-                        Err(Error::RepositoryNotInSession { .. })
-                        | Err(Error::RepositoryPathUnavailable { .. })
-                        | Err(Error::RepositoryNotFound { .. })
-                        | Err(Error::Repo { .. }) => false,
+                        Err(error)
+                            if shared_errors::is_repository_unavailable_code(error.code())
+                                || matches!(
+                                    &error,
+                                    Error::RepositoryNotInSession { .. } | Error::Repo { .. }
+                                ) =>
+                        {
+                            false
+                        }
                         Err(error) => return Err(error),
                     }
                 };

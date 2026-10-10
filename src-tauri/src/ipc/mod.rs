@@ -2136,12 +2136,14 @@ pub async fn recover_stack_operations(
         let admission =
             match dispatch::repository_scope().admit(std::path::Path::new(&grant.canonical_path)) {
                 Ok(admission) => admission,
-                Err(
-                    shared_errors::Error::RepositoryNotInSession { .. }
-                    | shared_errors::Error::Repo { .. }
-                    | shared_errors::Error::RepositoryNotFound { .. }
-                    | shared_errors::Error::RepositoryPathUnavailable { .. },
-                ) => {
+                Err(error)
+                    if shared_errors::is_repository_unavailable_code(error.code())
+                        || matches!(
+                            &error,
+                            shared_errors::Error::RepositoryNotInSession { .. }
+                                | shared_errors::Error::Repo { .. }
+                        ) =>
+                {
                     seed.repositories_unavailable += 1;
                     let reason = git_engine::repository_unavailable_reason(std::path::Path::new(
                         &grant.canonical_path,
@@ -2181,12 +2183,8 @@ pub async fn recover_stack_operations(
         {
             Ok(count) => count,
             Err(error)
-                if matches!(
-                    error.code,
-                    crate::error::IpcErrorCode::RepositoryPathUnavailable
-                        | crate::error::IpcErrorCode::RepositoryNotFound
-                        | crate::error::IpcErrorCode::Repo
-                ) =>
+                if error.is_repository_unavailable()
+                    || error.code == crate::error::IpcErrorCode::Repo =>
             {
                 eprintln!(
                     "{STACK_RECOVERY_GRANT_SKIPPED_PREFIX}: {repository_identity}: {}",

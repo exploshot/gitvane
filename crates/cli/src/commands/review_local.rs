@@ -268,7 +268,7 @@ fn admitted_review_repository(
 ) -> Result<Option<RepositoryAdmission>, Failure> {
     if let Err(error) = check_repository(local, requested) {
         return match error {
-            Error::RepositoryPathUnavailable { .. } => Ok(None),
+            error if shared_errors::is_repository_unavailable_code(error.code()) => Ok(None),
             other => Err(other.into()),
         };
     }
@@ -344,7 +344,9 @@ pub async fn start_admitted_local_agent_review(
 ) -> Result<LocalAgentReviewOutcome, Failure> {
     if let Err(error) = check_repository(local, &request.repository_path) {
         return match error {
-            Error::RepositoryPathUnavailable { .. } => unavailable_review_admission(error),
+            error if shared_errors::is_repository_unavailable_code(error.code()) => {
+                unavailable_review_admission(error)
+            }
             other => Err(other.into()),
         };
     }
@@ -561,7 +563,9 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
             let request: StartLocalAgentReviewRequest = parse(&request)?;
             let result = if let Err(error) = check_repository(local, &request.repository_path) {
                 match error {
-                    Error::RepositoryPathUnavailable { .. } => unavailable_review_admission(error)?,
+                    error if shared_errors::is_repository_unavailable_code(error.code()) => {
+                        unavailable_review_admission(error)?
+                    }
                     other => return Err(other.into()),
                 }
             } else {

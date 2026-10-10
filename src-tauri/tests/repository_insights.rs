@@ -18,16 +18,21 @@ fn denied_coupling_read_remains_an_ipc_error() {
 #[test]
 fn remote_repository_loss_is_typed_unavailable() {
     let selected = vec!["src/a.ts".to_owned()];
-    let lost = Err(IpcError::repository_path_unavailable("remote repository is missing"));
-
-    let report = validate_coupling_read(lost, &selected).expect("unavailable report");
-
-    assert!(matches!(
-        report,
-        shared_types::repository_insights::CouplingReport::Unavailable {
-            reason: shared_types::repository_insights::CouplingUnavailableReason::Repository
-        }
-    ));
+    let errors = [
+        shared_errors::Error::RepositoryPathUnavailable { path: "missing".into() },
+        shared_errors::Error::RepositoryNotFound { path: "missing".into() },
+    ];
+    assert_eq!(errors.len(), 2);
+    for error in errors {
+        let report = validate_coupling_read(Err(IpcError::from(error)), &selected)
+            .expect("unavailable report");
+        assert!(matches!(
+            report,
+            shared_types::repository_insights::CouplingReport::Unavailable {
+                reason: shared_types::repository_insights::CouplingUnavailableReason::Repository
+            }
+        ));
+    }
 }
 
 #[test]

@@ -1295,6 +1295,28 @@ struct FakeGuest {
     staged_npm: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
 }
 
+struct UnavailableStartupGuest {
+    not_found: bool,
+}
+
+impl LocalCheckGuest for UnavailableStartupGuest {
+    fn program_path(&self, program: &str) -> Option<PathBuf> {
+        (program == "sh").then(|| PathBuf::from(GUEST_PROGRAM))
+    }
+
+    fn backend(
+        &self,
+        _worktree_directory: Arc<File>,
+    ) -> Result<Arc<dyn ContainedWorkerBackend>, Error> {
+        let path = PathBuf::from(GUEST_WORKTREE_PREFIX);
+        if self.not_found {
+            Err(Error::RepositoryNotFound { path })
+        } else {
+            Err(Error::RepositoryPathUnavailable { path })
+        }
+    }
+}
+
 impl FakeGuest {
     fn new(program: Option<&str>, mode: Mode) -> Self {
         Self {
@@ -1780,6 +1802,45 @@ async fn boot_failure_with_confirmed_teardown_removes_check_worktree() {
     assert_eq!(run.checks.len(), 1);
     assert!(matches!(run.checks[0].status, LocalCheckStatus::LaunchFailed { .. }));
     assert_eq!(fixture.worktree_count(), 0);
+}
+
+#[tokio::test]
+async fn repository_loss_during_worker_startup_is_unavailable() {
+    let fixture = Fixture::new();
+    for not_found in [false, true] {
+        let guest = UnavailableStartupGuest { not_found };
+        let run = run_suite(
+            fixture.path().to_str().expect("path"),
+            PR_ID,
+            &fixture.head_oid,
+            vec![fixture.definition("startup", "sh", NORMAL_TIMEOUT_SECS)],
+            Some(&guest),
+        )
+        .await
+        .expect("run");
+        assert_eq!(run.checks.len(), 1);
+        assert_eq!(
+            run.checks[0].status,
+            LocalCheckStatus::Unavailable { reason: "check worktree is unavailable".to_owned() }
+        );
+        assert_eq!(fixture.worktree_count(), 0);
+    }
+}
+
+#[test]
+fn repository_loss_during_worker_wait_is_unavailable() {
+    let errors = [
+        Error::RepositoryPathUnavailable { path: PathBuf::from(GUEST_WORKTREE_PREFIX) },
+        Error::RepositoryNotFound { path: PathBuf::from(GUEST_WORKTREE_PREFIX) },
+    ];
+    assert_eq!(errors.len(), 2);
+    for error in errors {
+        let status = classify_wait(Err(WorkerProcessWaitError {
+            outcome: None,
+            error: WorkerError::Operation(error),
+        }));
+        assert!(matches!(status, LocalCheckStatus::Unavailable { .. }));
+    }
 }
 
 #[tokio::test]

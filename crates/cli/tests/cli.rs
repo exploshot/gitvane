@@ -158,18 +158,27 @@ fn coupling_denied_read_fails() {
 
 #[test]
 fn coupling_remote_repository_loss_is_typed_unavailable() {
-    let vanished = gitvane_cli::reply::Failure::Remote {
-        code: "repository_path_unavailable",
-        class: shared_errors::ErrorClass::NotFound,
-        message: "repository path is no longer available".to_owned(),
-    };
-
-    let output = insights::present_coupling(Err(vanished), "src/a.ts")
-        .expect("typed repository loss must be unavailable");
-
-    assert_eq!(output.result["status"], "unavailable");
-    assert_eq!(output.result["reason"], "repository");
-    assert_eq!(output.exit_code(), 0);
+    let errors = [
+        shared_errors::Error::RepositoryPathUnavailable { path: "missing".into() },
+        shared_errors::Error::RepositoryNotFound { path: "missing".into() },
+    ];
+    assert_eq!(errors.len(), 2);
+    for error in errors {
+        let code = error.code();
+        let local = gitvane_cli::reply::Failure::Local(error);
+        let remote = gitvane_cli::reply::Failure::Remote {
+            code,
+            class: shared_errors::ErrorClass::NotFound,
+            message: "unrelated diagnostic".to_owned(),
+        };
+        for failure in [local, remote] {
+            let output = insights::present_coupling(Err(failure), "src/a.ts")
+                .expect("typed repository loss must be unavailable");
+            assert_eq!(output.result["status"], "unavailable");
+            assert_eq!(output.result["reason"], "repository");
+            assert_eq!(output.exit_code(), 0);
+        }
+    }
 }
 
 #[tokio::test]

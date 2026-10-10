@@ -1051,11 +1051,12 @@ fn finish_local_check(
     cleanup: Result<(), Error>,
 ) -> Result<LocalCheckResult, Error> {
     match cleanup {
-        Err(
-            Error::RepositoryPathUnavailable { .. }
-            | Error::RepositoryNotInSession { .. }
-            | Error::Repo { .. },
-        ) => Ok(unavailable(name, CHECK_WORKTREE_UNAVAILABLE)),
+        Err(error)
+            if shared_errors::is_repository_unavailable_code(error.code())
+                || matches!(&error, Error::RepositoryNotInSession { .. } | Error::Repo { .. }) =>
+        {
+            Ok(unavailable(name, CHECK_WORKTREE_UNAVAILABLE))
+        }
         other => finish_check(result, other),
     }
 }
@@ -1686,10 +1687,15 @@ async fn execute_in_worktree(
                 .map_err(worker_error)?,
         );
         let authority = Arc::new(CheckAuthority {
-            path: worktree.path().canonicalize().map_err(|error| Error::Repo {
-                operation: TASK,
-                path: Some(worktree.path().to_path_buf()),
-                detail: error.to_string(),
+            path: worktree.path().canonicalize().map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
+                    Error::RepositoryPathUnavailable { path: worktree.path().to_path_buf() }
+                }
+                _ => Error::Repo {
+                    operation: TASK,
+                    path: Some(worktree.path().to_path_buf()),
+                    detail: error.to_string(),
+                },
             })?,
             common: worktree.common_repository_path().to_path_buf(),
             identity: identity.clone(),
@@ -1732,6 +1738,11 @@ async fn execute_in_worktree(
     let (service, (process, mut output)) = match prepared {
         Ok(process) => process,
         Err(error) => {
+            if shared_errors::is_repository_unavailable_code(error.code())
+                || !identity.matches(worktree.path())
+            {
+                return (Ok(unavailable(&definition.name, CHECK_WORKTREE_UNAVAILABLE)), true);
+            }
             return (
                 Ok(launch_failed(definition.name.clone(), &bounded_reason(&error.to_string()))),
                 true,
@@ -1791,6 +1802,9 @@ pub fn classify_wait(
 ) -> LocalCheckStatus {
     let outcome = match waited {
         Ok(outcome) => outcome,
+        Err(error) if error.error.repository_unavailable().is_some() => {
+            return LocalCheckStatus::Unavailable { reason: CHECK_WORKTREE_UNAVAILABLE.to_owned() };
+        }
         Err(error) if advisory_release_failure(&error.error) => match error.outcome {
             Some(outcome) => outcome,
             None => {

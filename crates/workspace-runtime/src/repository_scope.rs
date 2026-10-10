@@ -519,13 +519,14 @@ impl RepositoryScope {
                     GrantSource::RestoredGrant,
                 ) {
                     Ok(()) => Ok(RestoredGrant::Granted),
-                    Err(
-                        shared_errors::Error::Repo { .. }
-                        | shared_errors::Error::RepositoryNotFound { .. }
-                        | shared_errors::Error::RepositoryPathUnavailable { .. },
-                    ) => Ok(RestoredGrant::Unavailable(git_engine::repository_unavailable_reason(
-                        canonical,
-                    ))),
+                    Err(error)
+                        if shared_errors::is_repository_unavailable_code(error.code())
+                            || matches!(&error, shared_errors::Error::Repo { .. }) =>
+                    {
+                        Ok(RestoredGrant::Unavailable(git_engine::repository_unavailable_reason(
+                            canonical,
+                        )))
+                    }
                     Err(error) => Err(error),
                 }
             }

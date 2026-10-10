@@ -519,6 +519,13 @@ impl PartialEq for IpcError {
 impl Eq for IpcError {}
 
 impl IpcError {
+    pub fn is_repository_unavailable(&self) -> bool {
+        matches!(
+            self.code,
+            IpcErrorCode::RepositoryNotFound | IpcErrorCode::RepositoryPathUnavailable
+        )
+    }
+
     pub fn not_found(message: impl Into<String>) -> Self {
         Self {
             code: IpcErrorCode::NotFound,

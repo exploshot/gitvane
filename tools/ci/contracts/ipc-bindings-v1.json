@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "ab80321efb07831cd30df3f5b9d15ddaa4c2b91f",
-  "commandCount": 354,
+  "baselineCommit": "b659962f30048d419dc1c13a07ea96d09422bd37",
+  "commandCount": 355,
   "commands": [
     "list_flows",
     "get_flow",
@@ -185,6 +185,7 @@
     "get_job_progress",
     "cancel_job",
     "list_branches",
+    "get_changelog",
     "checkout_branch",
     "checkout_commit",
     "get_commit_identity",
@@ -358,6 +359,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 251480,
-  "sha256": "8e334adf18324c5021191a64e42cca6df5bdaa3f4f2307f9e78eec2c1f103892"
+  "byteLength": 252189,
+  "sha256": "37e01fa4ea4e5cb994428816cc54ec62581b14d7284d9ffe84869f79f2850887"
 }

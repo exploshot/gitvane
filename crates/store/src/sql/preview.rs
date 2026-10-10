@@ -194,6 +194,7 @@ pub struct PreviewRecoveryVm {
 
 pub struct DurablePreviewSession {
     pub session: PreviewSession,
+    pub repository_path: Option<String>,
     pub session_id: Option<String>,
     pub owner_process_identity: Option<String>,
     pub stop_requested: bool,
@@ -225,6 +226,8 @@ struct SessionRow {
     stop_requested: i32,
     #[diesel(sql_type = Nullable<Text>)]
     endpoint: Option<String>,
+    #[diesel(sql_type = Nullable<Text>)]
+    repository_path: Option<String>,
 }
 
 #[derive(QueryableByName)]
@@ -368,7 +371,7 @@ fn load_durable_session(
 ) -> Result<Option<DurablePreviewSession>> {
     valid_identity(identity)?;
     let row: Option<SessionRow> = diesel::sql_query(
-        "SELECT generation, phase, connection, failure, stop_reason, cleanup_error, owner_process_identity, session_id, logs, dropped_log_bytes, stop_requested, endpoint FROM preview_sessions WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ?",
+        "SELECT generation, phase, connection, failure, stop_reason, cleanup_error, owner_process_identity, session_id, logs, dropped_log_bytes, stop_requested, endpoint, repository_path FROM preview_sessions WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ?",
     )
     .bind::<Text, _>(&identity.repository_identity)
     .bind::<Text, _>(&identity.provider_repository_id)
@@ -410,6 +413,7 @@ fn load_durable_session(
         }
         Ok(DurablePreviewSession {
             session,
+            repository_path: row.repository_path,
             session_id: row.session_id,
             owner_process_identity: row.owner_process_identity,
             stop_requested: row.stop_requested == BOOLEAN_TRUE,
@@ -684,6 +688,34 @@ impl SqlStore {
             .execute(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
             Ok(changed == EXPECTED_ROWS)
+        })
+    }
+
+    pub fn set_preview_session_repository_path(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+        repository_path: String,
+    ) -> Result<()> {
+        if !std::path::Path::new(&repository_path).is_absolute() {
+            return Err(invalid_input());
+        }
+        self.call_blocking(move |connection| {
+            let changed = diesel::sql_query(
+                "UPDATE preview_sessions SET repository_path = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
+            )
+            .bind::<Text, _>(repository_path)
+            .bind::<Text, _>(&identity.repository_identity)
+            .bind::<Text, _>(&identity.provider_repository_id)
+            .bind::<Text, _>(&identity.pull_request_id)
+            .bind::<Text, _>(&identity.revision)
+            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+            .execute(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+            if changed != EXPECTED_ROWS {
+                return Err(invalid_input());
+            }
+            Ok(())
         })
     }
 

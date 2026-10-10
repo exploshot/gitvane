@@ -14,6 +14,7 @@ use shared_types::agent_runtime::{
 };
 use shared_types::microvm::SessionDescription;
 use shared_types::model_pool_history::ModelPoolObservability;
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,6 +31,16 @@ const AGENT_RUN_SUBSCRIPTION_LIFETIME: Duration = Duration::from_secs(30);
 const AGENT_RUN_CHANNEL_UNAVAILABLE: &str = "agent run channel is unavailable";
 const AGENT_RUN_EVENT_UNAVAILABLE: &str = "agent run event is unavailable";
 const AGENT_HISTORY_RETENTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
+
+async fn require_granted_run(
+    store: &store::SqlStore,
+    run_id: AgentRunId,
+) -> std::result::Result<(), IpcError> {
+    let record = store.get_agent_run(run_id).await.map_err(IpcError::from)?;
+    dispatch::repository_scope()
+        .require_granted_common_directory(Path::new(&record.run.repository_id))
+        .map_err(IpcError::from)
+}
 
 pub struct AgentHistoryRetentionTask {
     handle: tauri::async_runtime::JoinHandle<()>,
@@ -128,6 +139,7 @@ pub async fn get_agent_run_detail(
     _app: AppHandle,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> std::result::Result<AgentRunDetail, IpcError> {
+    require_granted_run(store.inner(), run_id).await?;
     let root = workspace_runtime::app_data::app_data_dir().map_err(|_| {
         IpcError::from(Error::AgentHistory {
             reason: shared_errors::AgentHistoryRejection::StorageUnavailable,
@@ -145,6 +157,7 @@ pub async fn get_model_pool_observability(
     run_id: AgentRunId,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> std::result::Result<ModelPoolObservability, IpcError> {
+    require_granted_run(store.inner(), run_id).await?;
     gitvane_core::model_providers::pool_observability(Arc::clone(store.inner()), run_id)
         .await
         .map_err(IpcError::from)
@@ -187,6 +200,8 @@ pub async fn read_agent_artifact_chunk(
     _app: AppHandle,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> std::result::Result<AgentArtifactChunk, IpcError> {
+    let run_id = store.agent_artifact_run_id(artifact_id.clone()).await.map_err(IpcError::from)?;
+    require_granted_run(store.inner(), run_id).await?;
     let root = workspace_runtime::app_data::app_data_dir().map_err(|_| {
         IpcError::from(Error::AgentHistory {
             reason: shared_errors::AgentHistoryRejection::StorageUnavailable,

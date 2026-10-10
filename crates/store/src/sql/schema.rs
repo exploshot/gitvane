@@ -35,6 +35,7 @@ diesel::table! {
         dropped_log_bytes -> BigInt,
         stop_requested -> Integer,
         endpoint -> Nullable<Text>,
+        repository_path -> Nullable<Text>,
     }
 }
 

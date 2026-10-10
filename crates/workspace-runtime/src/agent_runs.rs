@@ -2742,6 +2742,7 @@ impl RunServices {
         run_id: AgentRunId,
     ) -> Result<(RepositoryAdmission, AgentRunRecord)> {
         let record = self.store.get_agent_run(run_id).await?;
+        self.scope.require_granted_common_directory(Path::new(&record.run.repository_id))?;
         let path = self
             .scope
             .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
@@ -2908,6 +2909,7 @@ impl RunServices {
 
     pub async fn get_author_artifact(&self, run_id: AgentRunId) -> Result<AuthorArtifact> {
         let record = self.store.get_agent_run(run_id).await?;
+        self.scope.require_granted_common_directory(Path::new(&record.run.repository_id))?;
         if self.admit_record(&record).is_err() {
             return Ok(AuthorArtifact::Unavailable {
                 reason: AuthorArtifactUnavailableReason::RepositoryUnavailable,
@@ -3221,6 +3223,7 @@ impl RunServices {
 
     pub async fn resume(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
         let record = self.store.get_agent_run(run_id).await?;
+        self.scope.require_granted_common_directory(Path::new(&record.run.repository_id))?;
         if record.input.is_none() {
             return Err(run_error(AgentRunError::InputUnavailable { run_id: run_id.to_hex() }));
         }
@@ -3924,6 +3927,7 @@ impl RunServices {
     }
 
     fn admit_record(&self, record: &AgentRunRecord) -> Result<()> {
+        self.scope.require_granted_common_directory(Path::new(&record.run.repository_id))?;
         let path = self
             .scope
             .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
@@ -4043,6 +4047,7 @@ impl RunServices {
     ) -> Result<AgentRun> {
         let _dispatch = self.dispatch_lock.lock().await;
         let record = self.store.get_agent_run(run_id).await?;
+        self.scope.require_granted_common_directory(Path::new(&record.run.repository_id))?;
         if matches!(action, Control::Cancel) {
             let source = record.source_worktree_path.as_deref().ok_or_else(|| {
                 run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })

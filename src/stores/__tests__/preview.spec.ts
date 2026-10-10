@@ -163,6 +163,22 @@ describe('preview store', () => {
     expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'repository' })
   })
 
+  it('keeps a vanished checkout unavailable after its guest has stopped', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(1) })
+    await store.refresh(TAB)
+    api.resolvePreviewIdentity.mockResolvedValueOnce({ kind: 'unavailable', value: 'repository' })
+    await store.refresh(TAB)
+    expect(store.records[TAB]?.liveGeneration).toBeNull()
+    const lookups = api.getPreviewSession.mock.calls.length
+    api.resolvePreviewIdentity.mockResolvedValueOnce({ kind: 'unavailable', value: 'repository' })
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: { ...session(1), phase: 'stopped', guestRunning: false } })
+    await store.refresh(TAB)
+    expect(api.getPreviewSession).toHaveBeenCalledTimes(lookups)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'repository' })
+  })
+
   it('retains the stop generation when repository loss interrupts teardown', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)

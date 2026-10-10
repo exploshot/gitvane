@@ -1489,6 +1489,8 @@ pub async fn stop_preview(
     service: State<'_, Arc<PreviewService>>,
     webviews: State<'_, PreviewWebviews>,
 ) -> Result<PreviewSessionOutcome, IpcError> {
+    let repository_path = service.recorded_repository_path(identity.clone())?;
+    repository_scope().require_granted_repository_path(Path::new(&repository_path))?;
     let outcome = service.stop(identity.clone(), generation).map_err(IpcError::from)?;
     close_other_revisions(&webviews, &identity, None, &service)?;
     Ok(outcome)

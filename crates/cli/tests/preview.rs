@@ -118,6 +118,13 @@ fn recorded_vm_with_id(
         .expect("authorization");
     let session = store.begin_preview_session(identity.clone()).expect("session");
     store
+        .set_preview_session_repository_path(
+            identity.clone(),
+            session.generation,
+            repository.to_str().expect("repository path").to_owned(),
+        )
+        .expect("record repository path");
+    store
         .advance_preview_session(
             identity.clone(),
             session.generation,
@@ -170,6 +177,46 @@ fn preview_stop_recovers_durable_vm_record_from_another_process() {
     let durable = store.get_preview_session(identity).expect("session").expect("record");
     assert_eq!(durable.generation, generation);
     assert_eq!(durable.phase, PreviewPhase::Stopped);
+}
+
+#[test]
+fn preview_stop_refuses_a_session_from_another_repository_before_guest_cleanup() {
+    let fixture = common::repository();
+    let other = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (store, identity, share, generation) =
+        recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    let (code, refusal) = run(data.path(), &other.path, &["stop", VM_SESSION_ID]);
+    assert_ne!(code, 0);
+    common::assert_failure(&refusal, "repository_not_in_session", "refused");
+    assert!(share.exists());
+    let session = store.get_preview_session(identity).expect("session").expect("record");
+    assert_eq!(session.generation, generation);
+    assert_eq!(session.phase, PreviewPhase::Starting);
+}
+
+#[test]
+fn preview_stop_pair_checks_both_repository_grants_before_teardown() {
+    let first = common::repository();
+    let second = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (first_store, _, first_share, _) =
+        recorded_vm_with_id(data.path(), &first.path, &first.head.to_string(), VM_SESSION_ID);
+    drop(first_store);
+    let (_store, _, second_share, _) = recorded_vm_with_id(
+        data.path(),
+        &second.path,
+        &second.head.to_string(),
+        OTHER_VM_SESSION_ID,
+    );
+    assert!(first_share.exists());
+    assert!(second_share.exists());
+    let (code, refusal) =
+        run(data.path(), &first.path, &["stop", VM_SESSION_ID, OTHER_VM_SESSION_ID]);
+    assert_ne!(code, 0);
+    common::assert_failure(&refusal, "repository_not_in_session", "refused");
+    assert!(first_share.exists());
+    assert!(second_share.exists());
 }
 
 #[test]

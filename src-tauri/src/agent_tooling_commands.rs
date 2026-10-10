@@ -40,7 +40,10 @@ pub fn initialize_mcp_host(
 
 fn safe_error(error: Error) -> IpcError {
     match error {
-        Error::AgentTooling { .. } => IpcError::from(error),
+        Error::AgentTooling { .. }
+        | Error::RepositoryNotInSession { .. }
+        | Error::RepositoryPathUnavailable { .. }
+        | Error::RepositoryNotFound { .. } => IpcError::from(error),
         _ => IpcError::from(Error::AgentTooling { reason: AgentToolingRejection::Denied }),
     }
 }

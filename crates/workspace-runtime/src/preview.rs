@@ -929,6 +929,13 @@ impl PreviewService {
         }))
     }
 
+    pub fn recorded_repository_path(&self, identity: PreviewIdentity) -> Result<String> {
+        self.store
+            .get_durable_preview_session(identity)?
+            .and_then(|record| record.repository_path)
+            .ok_or(Error::RepositoryNotInSession { path: None })
+    }
+
     pub fn session(&self, identity: PreviewIdentity) -> Result<PreviewSessionOutcome> {
         if self.peer {
             return Ok(match self.store.get_durable_preview_session(identity) {
@@ -1331,6 +1338,12 @@ impl PreviewService {
                 Err(reason) => reason,
             }));
         }
+        let canonical_repository_path =
+            Path::new(&request.repository_path).canonicalize().map_err(|_| {
+                Error::RepositoryPathUnavailable { path: PathBuf::from(&request.repository_path) }
+            })?;
+        let canonical_repository_path =
+            canonical_repository_path.to_str().ok_or_else(invalid)?.to_owned();
         let Some(owner_process_identity) = &self.owner_process_identity else {
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Workspace));
         };
@@ -1419,6 +1432,11 @@ impl PreviewService {
                 }
                 Err(_) => return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Storage)),
             };
+            self.store.set_preview_session_repository_path(
+                session.identity.clone(),
+                session.generation,
+                canonical_repository_path.clone(),
+            )?;
             Self::register_preparing(&mut live, &session)?;
             let mut logs = self.logs.lock().map_err(|_| state_error())?;
             logs.retain(|identity, _| live.contains_key(identity));

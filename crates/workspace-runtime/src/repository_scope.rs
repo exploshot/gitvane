@@ -376,6 +376,14 @@ fn scope_lock_poisoned() -> shared_errors::Error {
 }
 
 impl RepositoryScope {
+    pub fn require_granted_common_directory(&self, common: &Path) -> shared_errors::Result<()> {
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        if entries.entries.values().any(|grant| grant.granted_common.as_deref() == Some(common)) {
+            return Ok(());
+        }
+        Err(refuse_repository(common))
+    }
+
     pub fn require_granted_repository_path(&self, path: &Path) -> shared_errors::Result<()> {
         let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
         if entries.entries.values().any(|grant| grant.entry.canonical == path) {

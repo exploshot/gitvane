@@ -327,7 +327,7 @@ export const usePreviewStore = defineStore('preview', () => {
     const lookupGeneration = ++state.sessionLookupGeneration
     try {
       let outcome: PreviewSessionOutcome
-      if (generation !== null && state.repositoryPath !== null && state.pullRequestId !== null) {
+      if (state.repositoryPath !== null && state.pullRequestId !== null) {
         const admission = await resolvePreviewIdentity(state.repositoryPath, state.pullRequestId, state.revision)
         outcome = admission.kind === 'unavailable'
           ? { kind: 'unavailable', value: admission.value }

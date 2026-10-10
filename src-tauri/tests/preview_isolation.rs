@@ -16,7 +16,7 @@ use ngg::preview_commands::{
     preview_installation_is_current, preview_navigation_allowed, preview_route_url,
     preview_session_is_live, preview_session_key, preview_source_paths_script,
     preview_start_admission, read_preview_configuration_source, receive_preview_adapter_navigation,
-    start_preview,
+    start_preview, stop_preview,
 };
 use shared_types::preview::{
     PREVIEW_ADAPTER_PROTOCOL_VERSION, PREVIEW_OID_BYTES, PreviewAdapterStatus,
@@ -189,6 +189,67 @@ async fn preview_session_lookup_refuses_vanished_repository_with_stored_session(
         .expect("typed lookup"),
         PreviewSessionOutcome::Unavailable(PreviewUnavailable::Repository),
     );
+}
+
+#[tokio::test]
+async fn preview_stop_requires_repository_grant_before_stopping_stored_session() {
+    let directory = tempfile::tempdir().expect("preview directory");
+    let repository = directory.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    let repository = repository.canonicalize().expect("canonical repository");
+    let common = git_engine::repository_identity(repository.to_str().expect("path"))
+        .expect("common directory");
+    let identity = PreviewIdentity {
+        repository_identity: shared_types::RepositoryIdentity::from_directory(&common)
+            .expect("repository identity")
+            .as_str()
+            .to_owned(),
+        provider_repository_id: "provider".to_owned(),
+        pull_request_id: "review".to_owned(),
+        revision: "a".repeat(PREVIEW_OID_BYTES),
+    };
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("preview store"));
+    let session = store.begin_preview_session(identity.clone()).expect("stored session");
+    store
+        .set_preview_session_repository_path(
+            identity.clone(),
+            session.generation,
+            repository.to_str().expect("repository path").to_owned(),
+        )
+        .expect("record repository path");
+    let app = tauri::test::mock_app();
+    assert!(app.manage(Arc::new(PreviewService::new(Arc::clone(&store)))));
+    assert!(app.manage(PreviewWebviews::default()));
+    let error = stop_preview(
+        identity.clone(),
+        session.generation,
+        app.state::<Arc<PreviewService>>(),
+        app.state::<PreviewWebviews>(),
+    )
+    .await
+    .expect_err("grant refusal");
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
+    assert_eq!(
+        store.get_preview_session(identity.clone()).expect("session"),
+        Some(session.clone())
+    );
+    repository_scope()
+        .grant_repository_identity(
+            repository_identity_from_directory(&repository).expect("grant identity"),
+            &repository,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    std::fs::remove_dir_all(repository).expect("remove repository");
+    let authorized = stop_preview(
+        identity.clone(),
+        session.generation,
+        app.state::<Arc<PreviewService>>(),
+        app.state::<PreviewWebviews>(),
+    )
+    .await
+    .expect("authorized stop");
+    assert_eq!(authorized, PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace));
 }
 
 fn capability_files() -> Vec<PathBuf> {

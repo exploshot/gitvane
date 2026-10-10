@@ -972,18 +972,16 @@ async fn run_session_command(
     session_id: &str,
     global: &GlobalArgs,
 ) -> Result<Output, Failure> {
-    if global.remote.is_some()
-        || (name != STOP
-            && repository_location(global).is_none_or(|(path, _)| {
-                with_scoped_repository(&path, || git_engine::preview_source_context(&path)).is_err()
-            }))
-    {
+    if global.remote.is_some() {
         return unavailable_for(name, PreviewUnavailable::Repository);
     }
     let directory = match crate::data_dir::app_data_dir() {
         Ok(directory) => directory,
         Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
     };
+    if !store::sql_database_path(&directory).exists() && repository_location(global).is_none() {
+        return unavailable_for(name, PreviewUnavailable::Repository);
+    }
     let store = match store::open_peer_sql_store(&directory) {
         Ok(store) => Arc::new(store),
         Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
@@ -993,9 +991,8 @@ async fn run_session_command(
         Ok(None) => return unavailable_for(name, PreviewUnavailable::Session),
         Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
     };
-    if (name != STOP || repository_location(global).is_some())
-        && selected_repository(global, &record.session.identity).is_none()
-    {
+    authorize_recorded_session(global, record.repository_path.as_deref())?;
+    if name != STOP && selected_repository(global, &record.session.identity).is_none() {
         return unavailable_for(name, PreviewUnavailable::Repository);
     }
     let service = PreviewService::peer(Arc::clone(&store));
@@ -1062,6 +1059,26 @@ async fn run_session_command(
     } else {
         session_output(name, service.session(record.session.identity)?, true)
     }
+}
+
+fn authorize_recorded_session(
+    global: &GlobalArgs,
+    repository_path: Option<&str>,
+) -> Result<(), Failure> {
+    let selected = match &global.repo {
+        Some(path) => path.clone(),
+        None => {
+            std::env::current_dir().map_err(|_| Error::RepositoryNotInSession { path: None })?
+        }
+    };
+    let selected = match selected.canonicalize() {
+        Ok(path) => path,
+        Err(_) => selected,
+    };
+    if repository_path.is_some_and(|path| Path::new(path) == selected) {
+        return Ok(());
+    }
+    Err(Error::RepositoryNotInSession { path: repository_path.map(PathBuf::from) }.into())
 }
 
 #[derive(Serialize)]
@@ -1660,6 +1677,19 @@ async fn run_route(
         Some(other) => vec![session_id, other],
         None => vec![session_id],
     };
+    let directory = match crate::data_dir::app_data_dir() {
+        Ok(directory) => directory,
+        Err(_) => return unavailable_route_output(path, &session_ids),
+    };
+    let store = match store::open_peer_sql_store(&directory) {
+        Ok(store) => Arc::new(store),
+        Err(_) => return unavailable_route_output(path, &session_ids),
+    };
+    for id in &session_ids {
+        if let Some(record) = store.get_durable_preview_session_by_id((*id).to_owned())? {
+            authorize_recorded_session(global, record.repository_path.as_deref())?;
+        }
+    }
     let Some((repository_path, _)) = repository_location(global) else {
         return unavailable_route_output(path, &session_ids);
     };
@@ -1670,14 +1700,6 @@ async fn run_route(
     {
         return unavailable_route_output(path, &session_ids);
     }
-    let directory = match crate::data_dir::app_data_dir() {
-        Ok(directory) => directory,
-        Err(_) => return unavailable_route_output(path, &session_ids),
-    };
-    let store = match store::open_peer_sql_store(&directory) {
-        Ok(store) => Arc::new(store),
-        Err(_) => return unavailable_route_output(path, &session_ids),
-    };
     let mut sessions = Vec::new();
     for id in session_ids {
         sessions.push(probe_session_route(&store, global, id, path).await);
@@ -1712,6 +1734,14 @@ async fn run_stop_pair(
     session_id: &str,
     other: &str,
 ) -> Result<Output, Failure> {
+    let directory = crate::data_dir::app_data_dir()?;
+    let store = store::open_peer_sql_store(&directory)?;
+    for id in [session_id, other] {
+        let record = store.get_durable_preview_session_by_id(id.to_owned())?;
+        if let Some(record) = record {
+            authorize_recorded_session(global, record.repository_path.as_deref())?;
+        }
+    }
     let mut sessions = Vec::new();
     let mut unavailable = false;
     for id in [session_id, other] {

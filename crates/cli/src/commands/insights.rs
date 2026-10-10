@@ -316,7 +316,7 @@ fn unavailable_ci(reason: CiInsightsUnavailableReason) -> CiInsights {
     CiInsights::Unavailable { reason }
 }
 
-fn output(report: &CiInsights) -> Result<Output, Failure> {
+pub fn ci_output(report: &CiInsights) -> Result<Output, Failure> {
     let text = serde_json::to_string_pretty(report)
         .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })?;
     Output::new(CI_COMMAND, report, format!("{text}\n"))
@@ -329,7 +329,7 @@ pub async fn run(number: Option<u64>, global: &GlobalArgs) -> Result<Output, Fai
     };
     let report = collect(number, &target).await;
     let output = match report {
-        Ok(report) => output(&report),
+        Ok(report) => ci_output(&report),
         Err(error) => ci_collect_failure(error),
     };
     match Failure::settle(output, target.close().await) {
@@ -340,7 +340,7 @@ pub async fn run(number: Option<u64>, global: &GlobalArgs) -> Result<Output, Fai
 
 pub fn ci_collect_failure(error: Failure) -> Result<Output, Failure> {
     if repository_gone(&error) {
-        output(&unavailable_ci(CiInsightsUnavailableReason::RepositoryUnavailable))
+        ci_output(&unavailable_ci(CiInsightsUnavailableReason::RepositoryUnavailable))
     } else {
         Err(error)
     }

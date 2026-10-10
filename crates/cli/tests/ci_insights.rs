@@ -20,7 +20,7 @@ use shared_types::remote_protocol::{
     JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
     RemoteSessionId, RpcRequest, ServerWelcome,
 };
-use shared_types::{HistoryIndexStatus, RemoteEntry};
+use shared_types::{CiInsights, CiInsightsUnavailableReason, HistoryIndexStatus, RemoteEntry};
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command as Process;
 use std::sync::Arc;
@@ -201,6 +201,23 @@ fn provider_not_found_is_not_reclassified_by_gv_insights_ci() {
     let error = gitvane_cli::commands::insights::ci_collect_failure(denied.into())
         .expect_err("unrelated provider errors must remain failures");
     assert_eq!(error.code(), shared_errors::PROVIDER_RESPONSE_FAILURE_CODE);
+}
+
+#[test]
+fn gv_insights_ci_renders_reprobed_repository_and_deleted_pr_outcomes() {
+    let cases = [
+        (CiInsightsUnavailableReason::RepositoryUnavailable, "repositoryUnavailable"),
+        (CiInsightsUnavailableReason::HistoryIncomplete, "historyIncomplete"),
+    ];
+    assert_eq!(cases.len(), 2);
+    for (reason, expected) in cases {
+        let report = CiInsights::Unavailable { reason };
+        let output = gitvane_cli::commands::insights::ci_output(&report).expect("gv CI output");
+        assert_eq!(output.command, "insights.ci");
+        assert_eq!(output.result["kind"], "unavailable");
+        assert_eq!(output.result["data"]["reason"], expected);
+        assert!(output.text.contains(expected));
+    }
 }
 
 #[tokio::test]

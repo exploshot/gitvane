@@ -35,6 +35,53 @@ fn unavailable(reason: CiInsightsUnavailableReason) -> CiInsights {
     CiInsights::Unavailable { reason }
 }
 
+async fn repository_missing(
+    service: &ProviderService,
+    repository: &ProviderRepository,
+) -> Result<bool, Error> {
+    match resolve_provider_review_read_target(service, repository).await {
+        Ok(_) => Ok(false),
+        Err(Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. }) => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+async fn classify_missing_read(
+    service: &ProviderService,
+    repository: &ProviderRepository,
+    read_target: Option<&ProviderRepository>,
+) -> Result<CiInsights, Error> {
+    if repository_missing(service, repository).await? {
+        return Ok(unavailable(CiInsightsUnavailableReason::RepositoryUnavailable));
+    }
+    if let Some(target) = read_target
+        && target.remote_id != repository.remote_id
+        && repository_missing(service, target).await?
+    {
+        return Ok(unavailable(CiInsightsUnavailableReason::RepositoryUnavailable));
+    }
+    Ok(unavailable(CiInsightsUnavailableReason::HistoryIncomplete))
+}
+
+fn source_target(
+    adapter: &Adapter,
+    identity: &identity::RepositoryIdentity,
+    request: &domain::ChangeRequest,
+    repository: &ProviderRepository,
+) -> Result<ProviderRepository, Error> {
+    if !request.from_fork || !matches!(adapter, Adapter::GitHub(_)) {
+        return Ok(repository.clone());
+    }
+    let source = source_repository(adapter.scope(), identity, request)?;
+    Ok(ProviderRepository {
+        connection_id: repository.connection_id.clone(),
+        remote_id: source.remote_id().as_str().to_owned(),
+        full_path: source.locator().full_path(),
+        web_url: String::new(),
+        can_write: false,
+    })
+}
+
 fn attempt(check: domain::CheckRun) -> CiCheckAttempt {
     CiCheckAttempt {
         id: check.id,
@@ -118,7 +165,13 @@ pub async fn collect(
             }
             Err(error) => return Err(error),
         };
-    let request = connection.request(&identity, number).await?;
+    let request = match connection.request(&identity, number).await {
+        Ok(request) => request,
+        Err(Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. }) => {
+            return classify_missing_read(service, &repository, None).await;
+        }
+        Err(error) => return Err(error),
+    };
     if request.number != number || request.source.ref_name.is_empty() {
         return Err(Error::Validation { reason: INVALID_REQUEST.to_owned() });
     }
@@ -127,6 +180,10 @@ pub async fn collect(
     let heads = match commit_heads(&concrete.adapter, &identity, number, &request.head_oid).await {
         Ok(heads) => heads,
         Err(CiInsightReadFailure::Unavailable(reason)) => return Ok(unavailable(reason)),
+        Err(CiInsightReadFailure::Error(Error::ProviderResponse {
+            status_code: PROVIDER_NOT_FOUND_STATUS,
+            ..
+        })) => return classify_missing_read(service, &repository, None).await,
         Err(CiInsightReadFailure::Error(error)) => return Err(error),
     };
     let mut attempts = Vec::new();
@@ -136,6 +193,13 @@ pub async fn collect(
         let mut collected = match head_attempts(&concrete.adapter, &identity, &selected).await {
             Ok(collected) => collected,
             Err(CiInsightReadFailure::Unavailable(reason)) => return Ok(unavailable(reason)),
+            Err(CiInsightReadFailure::Error(Error::ProviderResponse {
+                status_code: PROVIDER_NOT_FOUND_STATUS,
+                ..
+            })) => {
+                let target = source_target(&concrete.adapter, &identity, &selected, &repository)?;
+                return classify_missing_read(service, &repository, Some(&target)).await;
+            }
             Err(CiInsightReadFailure::Error(error)) => return Err(error),
         };
         if attempts.len() + collected.len() > CI_INSIGHT_MAX_ATTEMPTS {
@@ -243,7 +307,6 @@ async fn gitlab_attempts(
     let mut cursor = PageCursor::First;
     let mut complete = false;
     for _ in 0..MAX_CHECK_PAGES {
-        let first_page = matches!(&cursor, PageCursor::First);
         let response = if request.from_fork {
             adapter
                 .merge_request_pipelines(repository, request.number, &request.head_oid, cursor)
@@ -251,17 +314,7 @@ async fn gitlab_attempts(
         } else {
             adapter.pipelines(repository, &request.head_oid, cursor).await
         };
-        let page = match response {
-            Ok(page) => page,
-            Err(Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. })
-                if first_page && !request.from_fork =>
-            {
-                return Err(CiInsightReadFailure::Unavailable(
-                    CiInsightsUnavailableReason::RepositoryUnavailable,
-                ));
-            }
-            Err(error) => return Err(error.into()),
-        };
+        let page = response?;
         let next = page.cursor();
         pipelines.extend(page.items);
         if pipelines.len() > MAX_PIPELINES {
@@ -291,18 +344,8 @@ async fn gitlab_attempts(
         let mut cursor = PageCursor::First;
         let mut complete = false;
         for _ in 0..MAX_CHECK_PAGES {
-            let page = match adapter
-                .job_attempts(repository, pipeline_id, &request.head_oid, cursor)
-                .await
-            {
-                Ok(page) => page,
-                Err(Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. }) => {
-                    return Err(CiInsightReadFailure::Unavailable(
-                        CiInsightsUnavailableReason::HistoryIncomplete,
-                    ));
-                }
-                Err(error) => return Err(error.into()),
-            };
+            let page =
+                adapter.job_attempts(repository, pipeline_id, &request.head_oid, cursor).await?;
             let next = page.cursor();
             if attempts.len() + page.items.len() > CI_INSIGHT_MAX_ATTEMPTS {
                 return Err(CiInsightReadFailure::Unavailable(

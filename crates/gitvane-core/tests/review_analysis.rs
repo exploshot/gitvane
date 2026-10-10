@@ -60,6 +60,12 @@ const FIRST_REVIEW_FILE: &str = "docs/alpha.md";
 const SECOND_REVIEW_FILE: &str = "notes/beta.md";
 const DELETED_PIPELINE_ID: u64 = 9;
 const DELETED_PIPELINE_JOBS_PATH: &str = "/pipelines/9/jobs";
+const CI_REPOSITORY_PATH: &str = "/repos/fixture/repository";
+const CI_REQUEST_PATH: &str = "/repos/fixture/repository/pulls/7";
+const CI_COMMITS_PATH: &str = "/repos/fixture/repository/pulls/7/commits";
+const CI_FORK_PATH: &str = "/repos/fixture/fork";
+const CI_REQUEST_NUMBER: u64 = 7;
+const CI_REPOSITORY_READS_BEFORE_LOSS: usize = 3;
 
 fn commit_hotspot_review(repository: &git2::Repository) -> String {
     let mut index = repository.index().expect("review index");
@@ -353,9 +359,8 @@ async fn deleted_gitlab_pipeline_jobs_leave_ci_history_incomplete() {
     assert_eq!(transport.0.load(Ordering::SeqCst), 2);
     assert!(matches!(
         result,
-        Err(CiInsightReadFailure::Unavailable(
-            shared_types::CiInsightsUnavailableReason::HistoryIncomplete
-        ))
+        Err(CiInsightReadFailure::Error(Error::ProviderResponse { status_code, .. }))
+            if status_code == StatusCode::NOT_FOUND.as_u16()
     ));
 }
 
@@ -464,6 +469,232 @@ async fn ci_insights_deleted_provider_repository_is_unavailable() {
             ));
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum LateMissingCase {
+    RepositoryDisappears,
+    PullRequestDeleted,
+    CheckDeleted,
+    ForkDisappears,
+}
+
+struct LateMissingHttp {
+    case: LateMissingCase,
+    repository_reads: AtomicUsize,
+    fork_reads: AtomicUsize,
+    resource_reads: AtomicUsize,
+}
+
+impl HttpTransport for LateMissingHttp {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        let path = request.url().path().to_owned();
+        let (status, body) = if path == CI_REPOSITORY_PATH {
+            let count = self.repository_reads.fetch_add(1, Ordering::SeqCst);
+            if matches!(self.case, LateMissingCase::RepositoryDisappears)
+                && count >= CI_REPOSITORY_READS_BEFORE_LOSS
+            {
+                (StatusCode::NOT_FOUND, json!({"message": "repository missing"}))
+            } else {
+                (
+                    StatusCode::OK,
+                    json!({
+                        "id": 42,
+                        "full_name": FULL_PATH,
+                        "fork": false,
+                        "default_branch": "main",
+                        "html_url": "https://github.com/fixture/repository"
+                    }),
+                )
+            }
+        } else if path == CI_REQUEST_PATH {
+            self.resource_reads.fetch_add(1, Ordering::SeqCst);
+            if matches!(self.case, LateMissingCase::PullRequestDeleted) {
+                (StatusCode::NOT_FOUND, json!({"message": "pull request missing"}))
+            } else {
+                let source_repository = if matches!(self.case, LateMissingCase::ForkDisappears) {
+                    json!({"id": 43, "full_name": "fixture/fork"})
+                } else {
+                    json!({"id": 42, "full_name": FULL_PATH})
+                };
+                (
+                    StatusCode::OK,
+                    json!({
+                        "id": 7,
+                        "number": CI_REQUEST_NUMBER,
+                        "title": "CI fixture",
+                        "body": "",
+                        "state": "open",
+                        "draft": false,
+                        "user": {"login": "fixture"},
+                        "head": {"repo": source_repository, "ref": "feature", "sha": HEAD_OID},
+                        "base": {"repo": {"id": 42, "full_name": FULL_PATH}, "ref": "main", "sha": BASE_OID},
+                        "html_url": "https://github.com/fixture/repository/pull/7",
+                        "created_at": "2026-10-08T10:00:00Z",
+                        "updated_at": "2026-10-08T10:00:00Z"
+                    }),
+                )
+            }
+        } else if path == CI_COMMITS_PATH {
+            self.resource_reads.fetch_add(1, Ordering::SeqCst);
+            if matches!(self.case, LateMissingCase::RepositoryDisappears) {
+                (StatusCode::NOT_FOUND, json!({"message": "commit listing missing"}))
+            } else {
+                (StatusCode::OK, json!([{"sha": HEAD_OID}]))
+            }
+        } else if path == CI_FORK_PATH {
+            self.fork_reads.fetch_add(1, Ordering::SeqCst);
+            (StatusCode::NOT_FOUND, json!({"message": "fork missing"}))
+        } else if path.ends_with("/check-runs") {
+            self.resource_reads.fetch_add(1, Ordering::SeqCst);
+            (StatusCode::NOT_FOUND, json!({"message": "check run missing"}))
+        } else {
+            panic!("unexpected CI provider path: {path}");
+        };
+        Box::pin(async move {
+            Ok(HttpResponse {
+                status,
+                headers: reqwest::header::HeaderMap::new(),
+                body: serde_json::to_vec(&body).expect("CI provider response"),
+            })
+        })
+    }
+}
+
+async fn collect_late_missing_ci(transport: Arc<LateMissingHttp>) -> Result<CiInsights, Error> {
+    let directory = tempfile::tempdir().expect("store directory");
+    let sql = Arc::new(
+        store::open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("sql store"),
+    );
+    let service = ProviderService::new(Arc::clone(&sql), Arc::clone(&sql)).expect("service");
+    let kind = providers::contract::identity::ProviderKind::GitHub;
+    let api = InstanceOrigin::parse(API_ORIGIN).expect("API origin");
+    let web = InstanceOrigin::parse(WEB_ORIGIN).expect("web origin");
+    let instance = ProviderInstance::new(kind, Deployment::Cloud, api.clone(), web);
+    let scope = AccountScope::new(instance, AccountId::new(REMOTE_ACCOUNT_ID).expect("account"));
+    let credential = BoundCredential::new(
+        scope,
+        api,
+        AuthScheme::default_for(kind),
+        ApiToken::new("fixture-token").expect("token"),
+    )
+    .expect("credential");
+    let adapter = Adapter::GitHub(
+        GithubAdapter::new(ApiClient::new(credential, transport).expect("client"))
+            .expect("adapter"),
+    );
+    let connection = Arc::new(Connection::new(
+        shared_types::provider::ProviderAccount {
+            connection_id: CONNECTION_ID.to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: shared_types::provider::ProviderDeployment::Cloud,
+            account_id: REMOTE_ACCOUNT_ID.to_owned(),
+            login: "fixture".to_owned(),
+            api_origin: API_ORIGIN.to_owned(),
+            web_origin: WEB_ORIGIN.to_owned(),
+            server_version: None,
+        },
+        adapter,
+        true,
+    ));
+    service
+        .install_test_connection(connection, store::RecordId::generate().expect("account id"))
+        .await;
+    let (cache, _) = store::open_cache_store(
+        &directory.path().join(CACHE_DIRECTORY),
+        &store::CacheInstance::gui(),
+    )
+    .expect("cache store");
+    gitvane_core::ci_insights::collect(
+        &service,
+        &cache,
+        ProviderRepository {
+            connection_id: CONNECTION_ID.to_owned(),
+            remote_id: REMOTE_ID.to_owned(),
+            full_path: FULL_PATH.to_owned(),
+            web_url: String::new(),
+            can_write: false,
+        },
+        CI_REQUEST_NUMBER,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn ci_insights_reprobes_repository_after_later_commit_read_misses() {
+    let transport = Arc::new(LateMissingHttp {
+        case: LateMissingCase::RepositoryDisappears,
+        repository_reads: AtomicUsize::new(0),
+        fork_reads: AtomicUsize::new(0),
+        resource_reads: AtomicUsize::new(0),
+    });
+    let report = collect_late_missing_ci(Arc::clone(&transport)).await.expect("typed result");
+    assert_eq!(transport.repository_reads.load(Ordering::SeqCst), 4);
+    assert_eq!(transport.resource_reads.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        report,
+        CiInsights::Unavailable {
+            reason: shared_types::CiInsightsUnavailableReason::RepositoryUnavailable,
+        }
+    );
+}
+
+#[tokio::test]
+async fn ci_insights_deleted_pr_with_existing_repository_is_incomplete() {
+    let transport = Arc::new(LateMissingHttp {
+        case: LateMissingCase::PullRequestDeleted,
+        repository_reads: AtomicUsize::new(0),
+        fork_reads: AtomicUsize::new(0),
+        resource_reads: AtomicUsize::new(0),
+    });
+    let report = collect_late_missing_ci(Arc::clone(&transport)).await.expect("typed result");
+    assert_eq!(transport.repository_reads.load(Ordering::SeqCst), 3);
+    assert_eq!(transport.resource_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        report,
+        CiInsights::Unavailable {
+            reason: shared_types::CiInsightsUnavailableReason::HistoryIncomplete,
+        }
+    );
+}
+
+#[tokio::test]
+async fn ci_insights_deleted_check_with_existing_repository_is_incomplete() {
+    let transport = Arc::new(LateMissingHttp {
+        case: LateMissingCase::CheckDeleted,
+        repository_reads: AtomicUsize::new(0),
+        fork_reads: AtomicUsize::new(0),
+        resource_reads: AtomicUsize::new(0),
+    });
+    let report = collect_late_missing_ci(Arc::clone(&transport)).await.expect("typed result");
+    assert_eq!(transport.repository_reads.load(Ordering::SeqCst), 5);
+    assert_eq!(transport.resource_reads.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        report,
+        CiInsights::Unavailable {
+            reason: shared_types::CiInsightsUnavailableReason::HistoryIncomplete,
+        }
+    );
+}
+
+#[tokio::test]
+async fn ci_insights_missing_fork_after_resolution_is_unavailable() {
+    let transport = Arc::new(LateMissingHttp {
+        case: LateMissingCase::ForkDisappears,
+        repository_reads: AtomicUsize::new(0),
+        fork_reads: AtomicUsize::new(0),
+        resource_reads: AtomicUsize::new(0),
+    });
+    let report = collect_late_missing_ci(Arc::clone(&transport)).await.expect("typed result");
+    assert_eq!(transport.repository_reads.load(Ordering::SeqCst), 4);
+    assert_eq!(transport.fork_reads.load(Ordering::SeqCst), 2);
+    assert_eq!(transport.resource_reads.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        report,
+        CiInsights::Unavailable {
+            reason: shared_types::CiInsightsUnavailableReason::RepositoryUnavailable,
+        }
+    );
 }
 
 fn review(number: u64) -> WorkspaceReview {

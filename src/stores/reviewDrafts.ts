@@ -87,6 +87,10 @@ function markRepositoryUnavailable(record: ReviewDraftTabState, error: { code: s
   return true
 }
 
+function isDraftUnavailable(record: ReviewDraftTabState): boolean {
+  return record.syncState === 'unavailable'
+}
+
 function composerKey(baseOid: string, headOid: string, path: string, side: DiffSide, line: number): string {
   return JSON.stringify([baseOid, headOid, path, side, line])
 }
@@ -534,12 +538,12 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           const result = await commands.deleteDraftComment(commentId)
           if (this.records[id] !== record || record.draft?.id !== draft.id) return false
           if (result.status === 'error') {
-            if (record.syncState !== 'unavailable' && !markRepositoryUnavailable(record, result.error)) record.error = result.error.message
+            if (!isDraftUnavailable(record) && !markRepositoryUnavailable(record, result.error)) record.error = result.error.message
             return false
           }
           if (!result.data) return false
         } catch (error) {
-          if (this.records[id] === record && record.draft?.id === draft.id && record.syncState !== 'unavailable') {
+          if (this.records[id] === record && record.draft?.id === draft.id && !isDraftUnavailable(record)) {
             record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed)
           }
           return false
@@ -547,11 +551,11 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       }
       const currentDraft = record.draft
       if (this.records[id] !== record || currentDraft === null || currentDraft.id !== draft.id
-        || (!wasPersisted && record.syncState === 'unavailable')) return false
+        || (!wasPersisted && isDraftUnavailable(record))) return false
       currentDraft.comments = currentDraft.comments.filter((comment) => comment.id !== commentId)
       delete record.persistedCommentIds[commentId]
       if (wasPersisted) record.draftGeneration += 1
-      if (record.syncState !== 'unavailable') {
+      if (!isDraftUnavailable(record)) {
         record.syncState = 'unsynced'
         if (wasPersisted) void this.saveDraftNow(id)
         else this.scheduleSave(id)
@@ -585,6 +589,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
             }
             return false
           }
+          if (record.saveGeneration !== generation || isDraftUnavailable(record)) return false
           const reconciled = reconcileDraft(currentDraft, request, result.data)
           record.draft = reconciled.draft
           const currentCommentIds = new Set(reconciled.draft.comments.map((comment) => comment.id))
@@ -592,7 +597,6 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
             if (currentCommentIds.has(comment.id)) record.persistedCommentIds[comment.id] = true
           }
           record.draftGeneration += 1
-          if (record.saveGeneration !== generation || record.syncState === 'unavailable') return false
           record.error = null
           record.syncState = reconciled.hasLocalEdits ? 'unsynced' : 'saved'
           return true
@@ -625,14 +629,14 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           const result = await commands.discardReviewDraft(draft.id)
           if (this.records[id] !== record || record.draft?.id !== draft.id) return false
           if (result.status === 'error') {
-            if (record.syncState === 'unavailable') return false
+            if (isDraftUnavailable(record)) return false
             if (!markRepositoryUnavailable(record, result.error)) record.error = result.error.message
             return false
           }
           record.draft = null
           record.draftGeneration += 1
           record.persistedCommentIds = {}
-          record.syncState = record.syncState === 'unavailable' || record.localRepositoryId === null ? 'unavailable' : 'unsynced'
+          record.syncState = isDraftUnavailable(record) || record.localRepositoryId === null ? 'unavailable' : 'unsynced'
           return true
         } catch (error) {
           if (this.records[id] === record && record.draft?.id === draft.id && record.syncState !== 'unavailable') {

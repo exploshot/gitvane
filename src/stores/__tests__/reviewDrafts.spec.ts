@@ -474,7 +474,9 @@ describe('useReviewDraftsStore comment submission (NGG-341-gated)', () => {
   it('upserts a new comment and saves the draft via saveReviewDraft', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store)
-    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ comments: [comment()] }) })
+    commands.saveReviewDraft.mockImplementation(async (request: SaveReviewDraftRequest) => ({
+      status: 'ok', data: draft({ comments: request.comments }),
+    }))
 
     const created = store.upsertComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), PLACEHOLDER_CONTEXT_HASH, {
       path: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10, anchorHeadOid: 'b'.repeat(40), body: 'left a note',
@@ -490,7 +492,7 @@ describe('useReviewDraftsStore comment submission (NGG-341-gated)', () => {
       comments: expect.arrayContaining([expect.objectContaining({ path: 'src/index.ts', body: 'left a note' })]),
     }))
     expect(store.records[TAB_ID]?.syncState).toBe('saved')
-    expect(store.records[TAB_ID]?.persistedCommentIds['comment-1']).toBe(true)
+    expect(store.records[TAB_ID]?.persistedCommentIds[created?.id ?? '']).toBe(true)
   })
 
   it('returns the reference held in the reactive container, so a write through it reaches watchers reading the store', async () => {

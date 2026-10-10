@@ -7,6 +7,7 @@ use gitvane_core::review_analysis::{
     get_review_precompute_progress, project_review_file, rank_pull_request_inbox,
     resolve_review_file_repository, resolve_review_pull_request_id,
 };
+use gitvane_core::review_hotspots::{ReviewHotspotWindow, analyze_with_repository_hotspots};
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
     identity::{AccountId, AccountScope, Deployment, ProviderInstance},
@@ -14,9 +15,12 @@ use providers::contract::{
 use providers::github::GithubAdapter;
 use providers::transport::{ApiClient, HttpTransport, ResponseFuture, origin::InstanceOrigin};
 use reqwest::Request;
+use review_analysis::ReviewOrderRuleInput;
 use shared_errors::Error;
+use shared_errors::ReviewOrderRuleSource;
 use shared_types::{
-    ReviewAnalysisScope, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
+    ReviewAnalysisInventory, ReviewAnalysisScope, ReviewChangeKind, ReviewFile,
+    ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
     ReviewLineUnavailableReason, ReviewNodeRanking, ReviewOrderRuleTable, ReviewPriority,
     WorkspaceReview, provider::ProviderKind,
 };
@@ -37,6 +41,155 @@ const REMOTE_ACCOUNT_ID: &str = "1001";
 const CONNECTION_ID: &str = "fixture-connection";
 const FULL_PATH: &str = "fixture/repository";
 const CREDENTIAL_REFERENCE: &str = "keychain:fixture";
+const HOTSPOT_REVIEW_TIME: i64 = 1_700_000_100;
+const FIRST_REVIEW_FILE: &str = "docs/alpha.md";
+const SECOND_REVIEW_FILE: &str = "notes/beta.md";
+
+fn commit_hotspot_review(repository: &git2::Repository) -> String {
+    let mut index = repository.index().expect("review index");
+    for path in [FIRST_REVIEW_FILE, SECOND_REVIEW_FILE] {
+        index.add_path(std::path::Path::new(path)).expect("stage review file");
+    }
+    index.write().expect("write review index");
+    let tree_oid = index.write_tree().expect("review tree oid");
+    let tree = repository.find_tree(tree_oid).expect("review tree");
+    let signature = git2::Signature::new(
+        "Review fixture",
+        "review@example.test",
+        &git2::Time::new(HOTSPOT_REVIEW_TIME, 0),
+    )
+    .expect("review signature");
+    let parent = repository.head().ok().and_then(|head| head.peel_to_commit().ok());
+    let oid = match parent {
+        Some(parent) => repository
+            .commit(Some("HEAD"), &signature, &signature, "review", &tree, &[&parent])
+            .expect("review commit"),
+        None => repository
+            .commit(Some("HEAD"), &signature, &signature, "review", &tree, &[])
+            .expect("initial review commit"),
+    };
+    oid.to_string()
+}
+
+#[test]
+fn repository_hotspots_change_order_and_broken_history_records_unavailability() {
+    let directory = tempfile::tempdir().expect("review fixture directory");
+    let repository = git2::Repository::init(directory.path()).expect("review repository");
+    for file in [FIRST_REVIEW_FILE, SECOND_REVIEW_FILE] {
+        let path = directory.path().join(file);
+        std::fs::create_dir_all(path.parent().expect("review file parent"))
+            .expect("review file directory");
+        std::fs::write(path, "before\n").expect("initial review file");
+    }
+    let base_oid = commit_hotspot_review(&repository);
+    std::fs::write(
+        directory.path().join(SECOND_REVIEW_FILE),
+        "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n",
+    )
+    .expect("hotspot history file");
+    commit_hotspot_review(&repository);
+    std::fs::write(directory.path().join(FIRST_REVIEW_FILE), "after\n").expect("first review file");
+    std::fs::write(directory.path().join(SECOND_REVIEW_FILE), "after\n")
+        .expect("second review file");
+    let head_oid = commit_hotspot_review(&repository);
+    let inventory = ReviewAnalysisInventory {
+        scope: ReviewAnalysisScope {
+            provider_kind: ProviderKind::GitHub,
+            provider_account_id: "account".to_owned(),
+            provider_repository_id: "repository".to_owned(),
+            pull_request_id: "request".to_owned(),
+            base_oid,
+            head_oid,
+        },
+        completeness: ReviewInventoryCompleteness::Complete,
+        files: [FIRST_REVIEW_FILE, SECOND_REVIEW_FILE]
+            .into_iter()
+            .enumerate()
+            .map(|(index, path)| ReviewInventoryFile {
+                id: format!("file-{index}"),
+                path: path.to_owned(),
+                previous_path: None,
+                line_coverage: ReviewFileLineCoverage::Complete,
+            })
+            .collect(),
+    };
+    let path = directory.path().to_str().expect("review repository path");
+    let (baseline, _) = review_analysis::analyze_pull_request_with_rules_and_publication(
+        path,
+        &inventory,
+        &ReviewOrderRuleTable::default(),
+        &ReviewOrderRuleSource::Global,
+        &mut |_, _, _, _| Ok(()),
+        &mut |_| Ok("baseline".to_owned()),
+        &mut |_| Ok(()),
+    )
+    .expect("baseline review analysis");
+    assert_eq!(baseline.files.len(), inventory.files.len());
+    let baseline_first = baseline
+        .files
+        .iter()
+        .find(|file| file.path == FIRST_REVIEW_FILE)
+        .expect("first baseline file");
+    let baseline_second = baseline
+        .files
+        .iter()
+        .find(|file| file.path == SECOND_REVIEW_FILE)
+        .expect("second baseline file");
+    assert!(baseline_first.ranking.order_rank < baseline_second.ranking.order_rank);
+    let mut published = Vec::new();
+    let (analysis, _) = analyze_with_repository_hotspots(
+        path,
+        &inventory,
+        ReviewOrderRuleInput {
+            table: &ReviewOrderRuleTable::default(),
+            source: &ReviewOrderRuleSource::Global,
+        },
+        ReviewHotspotWindow { analyzed_at: HOTSPOT_REVIEW_TIME, checkpoint: &|| Ok(()) },
+        &mut |_, _, _, _| Ok(()),
+        &mut |_| Ok("generation".to_owned()),
+        &mut |page| {
+            published.push(page);
+            Ok(())
+        },
+    )
+    .expect("published review analysis");
+    assert_eq!(analysis.files.len(), inventory.files.len());
+    let published_files = published.iter().flat_map(|page| &page.files).collect::<Vec<_>>();
+    assert_eq!(published_files.len(), inventory.files.len());
+    assert!(!published_files.is_empty());
+    let first = published_files
+        .iter()
+        .find(|file| file.path == FIRST_REVIEW_FILE)
+        .expect("first published file");
+    let second = published_files
+        .iter()
+        .find(|file| file.path == SECOND_REVIEW_FILE)
+        .expect("second published file");
+    assert!(second.ranking.order_rank < first.ranking.order_rank);
+    std::fs::write(directory.path().join(".git/refs/heads/broken"), format!("{HEAD_OID}\n"))
+        .expect("broken unrelated ref");
+    assert!(git_engine::get_commit_graph(path).is_err());
+    let mut published_summary = None;
+    let (degraded, _) = analyze_with_repository_hotspots(
+        path,
+        &inventory,
+        ReviewOrderRuleInput {
+            table: &ReviewOrderRuleTable::default(),
+            source: &ReviewOrderRuleSource::Global,
+        },
+        ReviewHotspotWindow { analyzed_at: HOTSPOT_REVIEW_TIME, checkpoint: &|| Ok(()) },
+        &mut |_, _, _, _| Ok(()),
+        &mut |partition| {
+            published_summary = Some(partition.summary.clone());
+            Ok("degraded-generation".to_owned())
+        },
+        &mut |_| Ok(()),
+    )
+    .expect("published review without hotspot history");
+    assert_eq!(degraded.files.len(), inventory.files.len());
+    assert!(degraded.summary.contains("Hotspot history unavailable:"));
+    assert_eq!(published_summary, Some(degraded.summary));
+}
 
 struct NoHttp;
 

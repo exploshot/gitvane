@@ -17,20 +17,21 @@ use shared_types::{
     CommitGraph, CommitIdentity, CommitOutcome, CommitRange, CommitRequest, ConflictResolution,
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, DestructiveOperation, DiffContextRequest,
     DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, FetchOutcome, FetchRequest,
-    FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit,
-    HistoryIndexStatus, HunkSelection, JobCancelRequest, JobId, JobProgress, MergeConflict,
-    OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome, PullRequest,
-    PushOutcome, PushRefspecRequest, PushRequest, RebaseAvailability, RebaseExecution, RebasePause,
-    RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint,
-    RepositoryStatus, ResetRequest, RevertRequest, StashApplyRequest, StashDropRequest, StashEntry,
-    StashListing, StashPopRequest, StashSaveRequest, StoreIdentity, SubmoduleInspection,
-    SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest,
-    TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
-    WorkspaceSession, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
-    WorktreeState, WorktreeStateRead,
+    FileBlame, FileHistoryEntry, GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatRange,
+    GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit, HistoryIndexStatus, HunkSelection,
+    JobCancelRequest, JobId, JobProgress, MergeConflict, OperationConsequence, PatchApplyOutcome,
+    PatchApplyRequest, PullOutcome, PullRequest, PushOutcome, PushRefspecRequest, PushRequest,
+    RebaseAvailability, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
+    RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint, RepositoryStatus, ResetRequest,
+    RevertRequest, StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
+    StashSaveRequest, StoreIdentity, SubmoduleInspection, SubmoduleListing, SubtreeAddRequest,
+    SubtreeEntry, SubtreeListing, SubtreePullRequest, TagCreateOutcome, TagCreateRequest,
+    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession, Worktree,
+    WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
+use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 
 use crate::error::IpcError;
@@ -101,6 +102,23 @@ pub struct CommitGraphReadRequest {
     pub seed_filter: Option<GraphSeedFilter>,
     pub pinned_sha: Option<String>,
     pub lane: JobLane,
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphDateSelectionRequest {
+    pub snapshot: String,
+    pub from_timestamp: i64,
+    pub to_timestamp: i64,
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphHeatRangeRequest {
+    pub snapshot: String,
+    pub start: u64,
+    pub count: u32,
+    pub metric: GraphHeatMetric,
 }
 
 #[derive(serde::Deserialize, specta::Type)]
@@ -2348,6 +2366,40 @@ mod worktree_view_state_tests;
 
 #[tauri::command]
 #[specta::specta]
+pub async fn get_file_hotspots(
+    repo_path: String,
+    since: i64,
+    history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<FileHotspots, IpcError> {
+    if remote_routing::is_remote(&repo_path)? {
+        let target = route(&window, &remote, &windows);
+        return remote_routing::read(
+            target,
+            &repo_path,
+            ReadOperation::CurrentFileHotspots { since },
+        )
+        .await?
+        .into_file_hotspots()
+        .map_err(IpcError::from);
+    }
+    let query_path = repo_path.clone();
+    let service = Arc::clone(history.inner());
+    dispatch::run_history_query(query_path, GitOperationKind::HeavyRead, move |admission| {
+        service.runtime_service().current_file_hotspots(
+            &repo_path,
+            &admission.runtime_admission()?,
+            since,
+            &|| admission.checkpoint(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_commit_index_status(
     repo_path: String,
     seed_filter: Option<GraphSeedFilter>,
@@ -2451,5 +2503,96 @@ pub async fn get_commit_range(
         GitOperationKind::IndexedRead,
         move |admission| service.range(&admission, &snapshot, start, count, pinned_sha.as_deref()),
     )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_graph_date_map(
+    repo_path: String,
+    snapshot: String,
+    history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<GraphDateMap, IpcError> {
+    if remote_routing::is_remote(&repo_path)? {
+        let operation = ReadOperation::GraphDateMap { snapshot };
+        let result =
+            remote_routing::read(route(&window, &remote, &windows), &repo_path, operation.clone())
+                .await?;
+        result.validate_indexed_history(&operation)?;
+        return result.into_graph_date_map().map_err(IpcError::from);
+    }
+    let service = Arc::clone(history.inner());
+    dispatch::run_history_query(repo_path, GitOperationKind::IndexedRead, move |admission| {
+        service.runtime_service().graph_date_map(&admission.runtime_admission()?, &snapshot)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_graph_date_selection(
+    repo_path: String,
+    request: GraphDateSelectionRequest,
+    history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<GraphDateSelection, IpcError> {
+    let GraphDateSelectionRequest { snapshot, from_timestamp, to_timestamp } = request;
+    if remote_routing::is_remote(&repo_path)? {
+        let operation =
+            ReadOperation::GraphDateSelection { snapshot, from_timestamp, to_timestamp };
+        let result =
+            remote_routing::read(route(&window, &remote, &windows), &repo_path, operation.clone())
+                .await?;
+        result.validate_indexed_history(&operation)?;
+        return result.into_graph_date_selection().map_err(IpcError::from);
+    }
+    let service = Arc::clone(history.inner());
+    dispatch::run_history_query(repo_path, GitOperationKind::IndexedRead, move |admission| {
+        service.runtime_service().graph_date_selection(
+            &admission.runtime_admission()?,
+            &snapshot,
+            from_timestamp,
+            to_timestamp,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_graph_heat_range(
+    repo_path: String,
+    request: GraphHeatRangeRequest,
+    history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<GraphHeatRange, IpcError> {
+    let GraphHeatRangeRequest { snapshot, start, count, metric } = request;
+    if remote_routing::is_remote(&repo_path)? {
+        let operation = ReadOperation::GraphHeatRange { snapshot, start, count, metric };
+        let result =
+            remote_routing::read(route(&window, &remote, &windows), &repo_path, operation.clone())
+                .await?;
+        result.validate_indexed_history(&operation)?;
+        return result.into_graph_heat_range().map_err(IpcError::from);
+    }
+    let service = Arc::clone(history.inner());
+    dispatch::run_history_query(repo_path, GitOperationKind::IndexedRead, move |admission| {
+        let runtime_admission = admission.runtime_admission()?;
+        service.runtime_service().graph_heat_range(
+            &runtime_admission,
+            &snapshot,
+            start,
+            count,
+            metric,
+            &|| runtime_admission.checkpoint(),
+        )
+    })
     .await
 }

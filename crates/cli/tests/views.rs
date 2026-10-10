@@ -177,7 +177,7 @@ fn json_is_opt_in_and_piped_human_errors_use_stderr() {
         .arg(temporary.path().join("missing"))
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(3));
     assert!(output.stdout.is_empty());
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(error.starts_with("error: "));

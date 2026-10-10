@@ -1,13 +1,15 @@
 import { createPinia, setActivePinia, getActivePinia } from 'pinia'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, shallowMount, flushPromises } from '@vue/test-utils'
 import { toRaw } from 'vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
+import GcCouplingWarnings from '@/components/molecules/GcCouplingWarnings.vue'
 import { sessionSnapshot } from '@/composables/useSessionPersistence'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
@@ -17,10 +19,11 @@ import { useShellStore } from '@/stores/shell'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
+import { COUPLING_COPY } from '@/constants/repositoryCoupling'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail, ProviderReviewSection } from '@/types/generated/bindings'
-const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn(), openRepository: vi.fn(), linkReviewTabRepository: vi.fn(), getDiffFile: vi.fn() }))
+const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn(), openRepository: vi.fn(), linkReviewTabRepository: vi.fn(), getDiffFile: vi.fn(), getRepositoryCoupling: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 const HEAD = 'a'.repeat(40)
 const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
@@ -48,8 +51,103 @@ beforeEach(() => {
   commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account, { ...account, connectionId: 'second' }], unavailable: [] } })
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: '/repo' } })
   commands.resolveMergeBase.mockImplementation((_path, baseOid) => Promise.resolve({ status: 'ok', data: baseOid }))
+  commands.getRepositoryCoupling.mockResolvedValue({ status: 'ok', data: { status: 'ready', windowCommits: 0, eligibleCommits: 0, observedPaths: ['first.ts'], unobservedPaths: [], relations: [], missing: [] } })
 })
 describe('independent provider review tabs', () => {
+  it('checks coupling for the complete PR file set', async () => {
+    const detail = review()
+    detail.request.changedFiles = 1
+    detail.files.nextCursor = null
+    commands.getProviderReview.mockResolvedValue({ status: 'ok', data: detail })
+    const id = open()
+    await useReviewTabsStore().load(id)
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(wrapper.getComponent(GcCouplingWarnings).props('paths')).toEqual(['first.ts'])
+    expect(commands.getRepositoryCoupling).toHaveBeenCalledWith('/repo', ['first.ts'])
+    wrapper.unmount()
+  })
+  it('counts the previous path of a renamed PR companion as reviewed', async () => {
+    const detail = review()
+    detail.files.items.push({ path: 'renamed.ts', previousPath: 'companion.ts', kind: 'renamed',
+      additions: 1, deletions: 1, binary: false, patch: '+renamed' })
+    detail.request.changedFiles = detail.files.items.length
+    detail.files.nextCursor = null
+    commands.getProviderReview.mockResolvedValue({ status: 'ok', data: detail })
+    commands.getRepositoryCoupling.mockImplementation((_repoPath: string, paths: string[]) => {
+      const relation = { path: 'first.ts', companion: 'companion.ts', support: 3, pathCommits: 4 }
+      return Promise.resolve({ status: 'ok', data: { status: 'ready', windowCommits: 4,
+        eligibleCommits: 4, observedPaths: paths, unobservedPaths: [], relations: [relation],
+        missing: paths.includes('companion.ts') ? [] : [relation] } })
+    })
+    const id = open()
+    await useReviewTabsStore().load(id)
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const paths = wrapper.getComponent(GcCouplingWarnings).props('paths') as string[]
+    expect(detail.files.items.length).toBeGreaterThan(1)
+    expect(paths.length).toBe(detail.files.items.length + 1)
+    expect(paths).toEqual(['first.ts', 'renamed.ts', 'companion.ts'])
+    expect(commands.getRepositoryCoupling).toHaveBeenCalledWith('/repo', paths)
+    expect(wrapper.find('[data-ui="coupling"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it('counts both paths of a local PR rename as reviewed', async () => {
+    const workspace = useWorkspaceStore()
+    const id = workspace.openLocalReviewTab({ repoPath: '/repo', localPullRequestId: 'local-review-1' }, 'Local review')
+    const local = useLocalPullRequestsStore()
+    const review = local.reviews[id]
+    if (review === undefined) throw new Error('local review fixture missing')
+    review.record = { repository_identity: 'repository-1', id: 'local-review-1', title: 'Local review',
+      state: 'open', base_oid: 'a'.repeat(40), head_oid: 'b'.repeat(40), revision: 0, revision_oid: 'c'.repeat(40) }
+    review.files = [
+      { oldPath: 'first.ts', newPath: 'first.ts', status: 'modified', binary: false,
+        context: null, contextUnavailableReason: null, hunks: [] },
+      { oldPath: 'companion.ts', newPath: 'renamed.ts', status: 'renamed', binary: false,
+        context: null, contextUnavailableReason: null, hunks: [] },
+    ]
+    vi.spyOn(local, 'loadReview').mockResolvedValue(true)
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = shallowMount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const paths = wrapper.getComponent(GcCouplingWarnings).props('paths') as string[]
+    expect(review.files.length).toBeGreaterThan(0)
+    expect(paths).toEqual(['first.ts', 'renamed.ts', 'companion.ts'])
+    wrapper.unmount()
+  })
+  it.each(['copied', 'added'] as const)('warns when a PR file is %s and names an unchanged previous path', async kind => {
+    const detail = review()
+    const newPath = kind === 'copied' ? 'copied.ts' : 'added.ts'
+    detail.files.items.push({ path: newPath, previousPath: 'companion.ts', kind,
+      additions: 1, deletions: 0, binary: false, patch: '+new' })
+    detail.request.changedFiles = detail.files.items.length
+    detail.files.nextCursor = null
+    commands.getProviderReview.mockResolvedValue({ status: 'ok', data: detail })
+    const relation = { path: 'first.ts', companion: 'companion.ts', support: 3, pathCommits: 4 }
+    commands.getRepositoryCoupling.mockImplementation((_repoPath: string) =>
+      Promise.resolve({ status: 'ok', data: { status: 'ready', windowCommits: 4,
+        eligibleCommits: 4, observedPaths: ['first.ts'], unobservedPaths: [newPath], relations: [relation], missing: [relation] } }))
+    const id = open()
+    await useReviewTabsStore().load(id)
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const paths = wrapper.getComponent(GcCouplingWarnings).props('paths') as string[]
+    expect(detail.files.items.length).toBeGreaterThan(1)
+    expect(paths.length).toBe(detail.files.items.length)
+    expect(paths).toEqual(['first.ts', newPath])
+    expect(commands.getRepositoryCoupling).toHaveBeenCalledWith('/repo', paths)
+    expect(wrapper.get('[data-ui="coupling"]').attributes('data-state')).toBe('partial')
+    expect(wrapper.get('[data-ui="coupling"]').text()).toContain(COUPLING_COPY.reviewWarning('first.ts', 'companion.ts'))
+    expect(wrapper.get('[data-ui="coupling"]').text()).toContain(COUPLING_COPY.unobservedPath(newPath))
+    wrapper.unmount()
+  })
   it('routes review workspace operations through store actions', async () => {
     const reviews = useReviewTabsStore()
     commands.openRepository.mockResolvedValue({ status: 'ok', data: null })

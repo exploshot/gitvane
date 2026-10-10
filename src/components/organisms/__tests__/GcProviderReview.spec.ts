@@ -471,6 +471,7 @@ describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () =>
     expect(buttons.length).toBeGreaterThan(0)
     const discard = buttons.find(button => button.text() === draftCopy.discardReview)
     expect(discard).toBeDefined()
+    await vi.waitFor(() => expect(discard?.attributes('disabled')).toBeUndefined())
     await discard!.trigger('click')
     const confirmationButtons = wrapper.get('[role="alertdialog"]').findAll('button')
     expect(confirmationButtons.length).toBeGreaterThan(0)
@@ -504,6 +505,7 @@ describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () =>
     await vi.waitFor(() => expect(banner.text()).toContain(draftCopy.reconcilePartial(1, 2)))
 
     const discard = banner.findAll('button').find(button => button.text() === draftCopy.discardReview)!
+    await vi.waitFor(() => expect(discard.attributes('disabled')).toBeUndefined())
     await discard.trigger('click')
     const confirmation = wrapper.get('[role="alertdialog"]')
     const confirm = confirmation.findAll('button').find(button => button.text() === draftCopy.discardReviewConfirm)!

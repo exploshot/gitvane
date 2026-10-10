@@ -1266,7 +1266,7 @@ fn push_named_branch_with_checkpoint(
         }
     };
     if ssh_transport::is_ssh(&effective_url)? {
-        return ssh_transport::push(
+        let outcome = ssh_transport::push(
             &repo,
             ssh_transport::TransportTarget { repo_path, url: &effective_url, environment },
             &remote_name,
@@ -1279,7 +1279,17 @@ fn push_named_branch_with_checkpoint(
             },
             checkpoint,
             source,
-        );
+        )?;
+        if !is_tag {
+            update_pushed_tracking_refs(
+                &repo,
+                &remote_name,
+                &destination_ref,
+                local_oid,
+                environment,
+            )?;
+        }
+        return Ok(outcome);
     }
     let mut remote = if environment == crate::GitEnvironmentPolicy::HonourCaller {
         repo.remote_anonymous(&effective_url)
@@ -1419,6 +1429,9 @@ fn push_named_branch_with_checkpoint(
     if !rejected.is_empty() {
         return Err(Error::PushRejected { remote_name, rejections: rejected });
     }
+    if !is_tag {
+        update_pushed_tracking_refs(&repo, &remote_name, &destination_ref, local_oid, environment)?;
+    }
     Ok(PushOutcome {
         remote_name,
         branch_name,
@@ -1426,6 +1439,64 @@ fn push_named_branch_with_checkpoint(
         advertised_remote_oid: advertised_oid.map(|oid| oid.to_string()),
         warnings: warning.into_iter().collect(),
     })
+}
+
+fn update_pushed_tracking_refs(
+    repo: &Repository,
+    remote_name: &str,
+    destination_ref: &str,
+    oid: Oid,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let refspecs = if environment == crate::GitEnvironmentPolicy::HonourCaller {
+        caller_fetch_values(
+            repo,
+            &format!("remote.{remote_name}{FETCH_CONFIG_SUFFIX}"),
+            environment,
+        )?
+    } else {
+        let remote = find_remote(repo, remote_name)?;
+        remote
+            .refspecs()
+            .filter(|spec| spec.direction() == Direction::Fetch)
+            .map(|spec| spec.str().map(str::to_owned).map_err(|error| git_err(OP_PUSH, error)))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    if excluded_by_refspecs(&refspecs, destination_ref) {
+        return Ok(());
+    }
+    for refspec in refspecs {
+        let Some(tracking_ref) = pushed_tracking_ref(&refspec, destination_ref) else {
+            continue;
+        };
+        repo.reference(&tracking_ref, oid, true, OP_PUSH)
+            .map_err(|error| git_err(OP_PUSH, error))?;
+    }
+    Ok(())
+}
+
+fn pushed_tracking_ref(refspec: &str, destination_ref: &str) -> Option<String> {
+    let body = match refspec.strip_prefix(REFSPEC_FORCE_PREFIX) {
+        Some(body) => body,
+        None => refspec,
+    };
+    let (source, destination) = body.split_once(REFSPEC_DESTINATION_SEPARATOR)?;
+    if !destination.starts_with(REMOTE_BRANCH_REF_PREFIX) {
+        return None;
+    }
+    let tracking_ref = match source.split_once(REFSPEC_WILDCARD) {
+        Some((prefix, suffix)) => {
+            let captured = destination_ref.strip_prefix(prefix)?.strip_suffix(suffix)?;
+            let (destination_prefix, destination_suffix) =
+                destination.split_once(REFSPEC_WILDCARD)?;
+            format!("{destination_prefix}{captured}{destination_suffix}")
+        }
+        None if source == destination_ref && !destination.contains(REFSPEC_WILDCARD) => {
+            destination.to_owned()
+        }
+        None => return None,
+    };
+    git2::Reference::is_valid_name(&tracking_ref).then_some(tracking_ref)
 }
 
 fn resolve_push_source(

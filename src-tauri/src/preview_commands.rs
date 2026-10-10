@@ -835,96 +835,102 @@ pub async fn open_preview_webview(
     let endpoint = live_endpoint(&key, &service)?;
     let expected_endpoint = endpoint.clone();
     let window = main_window(&app)?;
-    let mut state = webviews.inner.lock().map_err(|_| failed())?;
-    if state.pending.get(&key).is_none_or(|(current, _)| *current != owner) {
-        return Err(refused());
-    }
-    if let Some(entry) = state.open.get_mut(&key) {
-        if !entry.owner.claim(owner) {
+    let (webview, label) = {
+        let mut state = webviews.inner.lock().map_err(|_| failed())?;
+        if state.pending.get(&key).is_none_or(|(current, _)| *current != owner) {
             return Err(refused());
         }
-        if entry.react_adapter {
-            let (source_paths, refresh) = {
-                let mut adapter = entry.adapter.lock().map_err(|_| failed())?;
-                adapter.source_paths(&changed_paths).map_err(|_| refused())?
-            };
-            if let Some(script) = preview_source_paths_script(&source_paths, refresh)? {
-                entry.webview.eval(script).map_err(|_| failed())?;
+        if let Some(entry) = state.open.get_mut(&key) {
+            if !entry.owner.claim(owner) {
+                return Err(refused());
             }
+            if entry.react_adapter {
+                let (source_paths, refresh) = {
+                    let mut adapter = entry.adapter.lock().map_err(|_| failed())?;
+                    adapter.source_paths(&changed_paths).map_err(|_| refused())?
+                };
+                if let Some(script) = preview_source_paths_script(&source_paths, refresh)? {
+                    entry.webview.eval(script).map_err(|_| failed())?;
+                }
+            }
+            return Ok(());
         }
-        return Ok(());
-    }
-    let bootstrap = service
-        .bootstrap_url(&key.identity, key.generation)
-        .map_err(|_| refused())?
-        .ok_or_else(refused)?
-        .parse::<tauri::Url>()
-        .map_err(|_| refused())?;
-    if !preview_navigation_allowed(&endpoint, &bootstrap) {
-        return Err(refused());
-    }
-    let bounds = state.pending.get(&key).and_then(|(_, bounds)| *bounds).ok_or_else(refused)?;
-    let (adapter_state, source_prefix, revision_files, source_paths, react_adapter) = match service
-        .live_adapter_source(&key.identity, key.generation)
-    {
-        Ok(Some(source)) => {
-            let react_adapter = source.revision_files.is_empty();
-            let (adapter, source_paths) = if react_adapter {
-                PreviewAdapterState::with_initial_source_paths(Some(source.root), &changed_paths)
-            } else {
-                (
-                    PreviewAdapterState::for_revision(source.root, source.revision_files.clone()),
-                    Vec::new(),
-                )
+        let bootstrap = service
+            .bootstrap_url(&key.identity, key.generation)
+            .map_err(|_| refused())?
+            .ok_or_else(refused)?
+            .parse::<tauri::Url>()
+            .map_err(|_| refused())?;
+        if !preview_navigation_allowed(&endpoint, &bootstrap) {
+            return Err(refused());
+        }
+        let bounds = state.pending.get(&key).and_then(|(_, bounds)| *bounds).ok_or_else(refused)?;
+        let (adapter_state, source_prefix, revision_files, source_paths, react_adapter) =
+            match service.live_adapter_source(&key.identity, key.generation) {
+                Ok(Some(source)) => {
+                    let react_adapter = source.revision_files.is_empty();
+                    let (adapter, source_paths) = if react_adapter {
+                        PreviewAdapterState::with_initial_source_paths(
+                            Some(source.root),
+                            &changed_paths,
+                        )
+                    } else {
+                        (
+                            PreviewAdapterState::for_revision(
+                                source.root,
+                                source.revision_files.clone(),
+                            ),
+                            Vec::new(),
+                        )
+                    };
+                    (
+                        adapter,
+                        Some(source.source_prefix),
+                        source.revision_files,
+                        source_paths,
+                        react_adapter,
+                    )
+                }
+                Ok(None) | Err(_) => {
+                    (PreviewAdapterState::unavailable(), None, Vec::new(), Vec::new(), false)
+                }
             };
-            (
-                adapter,
-                Some(source.source_prefix),
-                source.revision_files,
-                source_paths,
-                react_adapter,
-            )
-        }
-        Ok(None) | Err(_) => {
-            (PreviewAdapterState::unavailable(), None, Vec::new(), Vec::new(), false)
-        }
-    };
-    let project_root = match source_prefix.as_deref() {
-        Some("") => ".",
-        Some(prefix) => prefix.trim_end_matches('/'),
-        None => "",
-    };
-    let adapter = Arc::new(Mutex::new(adapter_state));
-    let adapter_receiver = Arc::clone(&adapter);
-    let adapter_loader = Arc::clone(&adapter);
-    let navigation_service = Arc::clone(&service);
-    let load_service = Arc::clone(&service);
-    let navigation_key = key.clone();
-    let load_key = key.clone();
-    let adapter_session_id = session_id.clone();
-    let bridge = adapter_bridge_script(
-        &session_id,
-        &key.identity.revision,
-        &endpoint,
-        &source_paths,
-        project_root,
-        source_prefix.as_deref(),
-        &revision_files,
-        react_adapter,
-    )?;
-    let label = label(PREVIEW_WEBVIEW_LABEL_PREFIX)?;
-    let adapter_label = label.clone();
-    let adapter_app = app.clone();
-    let data_directory = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|_| failed())?
-        .join(PREVIEW_WEBVIEW_DIRECTORY)
-        .join(&label);
-    std::fs::create_dir_all(&data_directory).map_err(|_| failed())?;
-    let navigation_origin = endpoint.clone();
-    let blank = PREVIEW_BLANK_URL.parse::<tauri::Url>().map_err(|_| failed())?;
-    let builder = WebviewBuilder::new(label.clone(), WebviewUrl::External(blank))
+        let project_root = match source_prefix.as_deref() {
+            Some("") => ".",
+            Some(prefix) => prefix.trim_end_matches('/'),
+            None => "",
+        };
+        let adapter = Arc::new(Mutex::new(adapter_state));
+        let adapter_receiver = Arc::clone(&adapter);
+        let adapter_loader = Arc::clone(&adapter);
+        let navigation_service = Arc::clone(&service);
+        let load_service = Arc::clone(&service);
+        let navigation_key = key.clone();
+        let load_key = key.clone();
+        let adapter_session_id = session_id.clone();
+        let bridge = adapter_bridge_script(
+            &session_id,
+            &key.identity.revision,
+            &endpoint,
+            &source_paths,
+            project_root,
+            source_prefix.as_deref(),
+            &revision_files,
+            react_adapter,
+        )?;
+        let label = label(PREVIEW_WEBVIEW_LABEL_PREFIX)?;
+        let adapter_label = label.clone();
+        let adapter_app = app.clone();
+        let data_directory = app
+            .path()
+            .app_local_data_dir()
+            .map_err(|_| failed())?
+            .join(PREVIEW_WEBVIEW_DIRECTORY)
+            .join(&label);
+        std::fs::create_dir_all(&data_directory).map_err(|_| failed())?;
+        let navigation_origin = endpoint.clone();
+        let blank = PREVIEW_BLANK_URL.parse::<tauri::Url>().map_err(|_| failed())?;
+        let builder = WebviewBuilder::new(label.clone(), WebviewUrl::External(blank))
         .data_directory(data_directory.clone())
         .incognito(true)
         .initialization_script_for_all_frames(PREVIEW_WEBRTC_BLOCK_SCRIPT)
@@ -996,32 +1002,33 @@ pub async fn open_preview_webview(
         })
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false);
-    #[cfg(target_os = "macos")]
-    let builder = builder.initialization_script_for_all_frames(PREVIEW_PERMISSION_SCRIPT);
-    let result = window.add_child(
-        builder,
-        tauri::LogicalPosition::new(bounds.x, bounds.y),
-        tauri::LogicalSize::new(bounds.width, bounds.height),
-    );
-    let webview = match result {
-        Ok(webview) => webview,
-        Err(_) => {
-            std::fs::remove_dir_all(&data_directory).map_err(|_| failed())?;
-            return Err(failed());
-        }
+        #[cfg(target_os = "macos")]
+        let builder = builder.initialization_script_for_all_frames(PREVIEW_PERMISSION_SCRIPT);
+        let result = window.add_child(
+            builder,
+            tauri::LogicalPosition::new(bounds.x, bounds.y),
+            tauri::LogicalSize::new(bounds.width, bounds.height),
+        );
+        let webview = match result {
+            Ok(webview) => webview,
+            Err(_) => {
+                std::fs::remove_dir_all(&data_directory).map_err(|_| failed())?;
+                return Err(failed());
+            }
+        };
+        state.open.register(
+            key.clone(),
+            label.clone(),
+            PreviewWebview {
+                webview: webview.clone(),
+                data_directory,
+                adapter,
+                react_adapter,
+                owner: PreviewWebviewOwner::new(owner),
+            },
+        );
+        (webview, label)
     };
-    state.open.register(
-        key.clone(),
-        label.clone(),
-        PreviewWebview {
-            webview: webview.clone(),
-            data_directory,
-            adapter,
-            react_adapter,
-            owner: PreviewWebviewOwner::new(owner),
-        },
-    );
-    drop(state);
     let (sender, receiver) = tokio::sync::oneshot::channel();
     if webview
         .with_webview(move |platform| {

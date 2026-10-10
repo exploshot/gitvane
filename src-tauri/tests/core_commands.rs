@@ -13,7 +13,7 @@ use workspace_runtime::reads::{ReadOperation, ReadServices};
 #[test]
 fn message_insights_missing_repository_is_typed_unavailable() {
     let error = IpcError::repository_path_unavailable("repository missing");
-    let report = ngg::ipc::unavailable_message_insights(&error);
+    let report = ngg::ipc::unavailable_message_insights(error).expect("unavailable report");
     assert_eq!(report.availability, MessageAvailability::Unavailable);
     assert_eq!(report.unavailable_reason, Some(MessageUnavailableReason::Repository));
     assert_eq!(report.sampled_commits, 0);

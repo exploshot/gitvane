@@ -49,11 +49,11 @@ pub fn classify_registered_repository_metadata_error(
     error: std::io::Error,
     registered: bool,
 ) -> shared_errors::Error {
-    if !registered {
-        return refuse_repository(path);
-    }
     if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) {
         return shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() };
+    }
+    if !registered {
+        return refuse_repository(path);
     }
     shared_errors::Error::Repo {
         operation: REPOSITORY_SCOPE_METADATA_OPERATION,

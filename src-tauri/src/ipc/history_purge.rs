@@ -115,17 +115,18 @@ pub async fn get_history_size(
         Some(job),
     )
     .await;
+    classify_history_size_read(read)
+}
+
+pub fn classify_history_size_read(
+    read: Result<workspace_runtime::reads::ReadResult, IpcError>,
+) -> Result<HistorySizeOutcome, IpcError> {
     match read {
         Ok(result) => result.into_history_size().map_err(IpcError::from),
         Err(error) => match error.code {
             IpcErrorCode::RepositoryNotFound
             | IpcErrorCode::RepositoryPathUnavailable
-            | IpcErrorCode::RepositoryNotInSession
-            | IpcErrorCode::Repo
-            | IpcErrorCode::Git
-            | IpcErrorCode::Validation
-            | IpcErrorCode::WorktreeNotAWorkingTree
-            | IpcErrorCode::NotFound => {
+            | IpcErrorCode::WorktreeNotAWorkingTree => {
                 Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Repository })
             }
             IpcErrorCode::RemoteProtocol

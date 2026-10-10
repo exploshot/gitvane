@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { commands } from '@/types/generated/bindings'
 import { unwrapIpc } from '@/api/ipcResult'
+import { errorMessage } from '@/utils/ipcError'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -112,8 +113,9 @@ const view = useReviewDensity(
   () => props.expandedNodeKeysByStackId,
 )
 const hotspotResult = ref<FileHotspots | null>(null)
+const hotspotError = ref<string | null>(null)
 let hotspotRequest = 0
-watch(() => [props.repositoryPath, props.analysis?.scope.headOid] as const, async ([path], _previous, onCleanup) => {
+watch(() => [props.repositoryPath, props.analysis?.scope.headOid] as const, async ([path], previous, onCleanup) => {
   const request = ++hotspotRequest
   let timer: ReturnType<typeof setTimeout> | null = null
   onCleanup(() => {
@@ -122,7 +124,8 @@ watch(() => [props.repositoryPath, props.analysis?.scope.headOid] as const, asyn
   })
   hotspotResult.value = path === null || path === undefined
     ? { state: 'unavailable', reason: copy.hotspotsRepositoryUnavailable }
-    : null
+    : previous?.[0] === path && hotspotResult.value?.state === 'unavailable' ? hotspotResult.value : null
+  if (previous?.[0] !== path) hotspotError.value = null
   if (path === null || path === undefined) return
   const repositoryPath = path
   const current = (): boolean => request === hotspotRequest
@@ -132,11 +135,15 @@ watch(() => [props.repositoryPath, props.analysis?.scope.headOid] as const, asyn
       const result = unwrapIpc(await commands.getFileHotspots(repositoryPath, since))
       if (!current()) return
       hotspotResult.value = result
+      hotspotError.value = null
       if (result.state === 'indexBuilding' || result.state === 'snapshotReplaced') {
         timer = setTimeout(() => { timer = null; void readHotspots() }, REVIEW_HOTSPOT_INDEX_POLL_MS)
       }
-    } catch {
-      if (current()) hotspotResult.value = { state: 'unavailable', reason: copy.hotspotsUnavailable }
+    } catch (reason: unknown) {
+      if (current()) {
+        hotspotResult.value = null
+        hotspotError.value = errorMessage(reason, copy.hotspotsUnavailable)
+      }
     }
   }
   await readHotspots()
@@ -356,6 +363,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
     </div>
     <template v-if="analysis !== null">
       <p v-if="hotspotResult?.state === 'unavailable'" class="review-analysis-unavailable" role="status">{{ copy.hotspotsUnavailable }}</p>
+      <p v-if="hotspotError !== null" class="review-analysis-error" role="alert">{{ hotspotError }}</p>
       <section class="review-analysis-intent">
         <p class="review-analysis-label">{{ copy.intent }}</p>
         <p>{{ analysis.summary }}</p>

@@ -92,6 +92,29 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 describe('GcCommitComposer', () => {
+  it('keeps a typed unavailable insight visible while a changed subject loads', async () => {
+    commands.getMessageInsights.mockResolvedValueOnce({ status: 'ok', data: {
+      availability: 'unavailable', unavailableReason: 'repository', historyComplete: false,
+      sampledCommits: 0, conventionalPercent: 0, conventional: false, scopes: [], ticketKeys: [],
+      ticketPosition: null, subjectLengths: [], subjectLimit: null, suggestedType: null,
+      suggestedScope: null, warnings: [],
+    } }).mockImplementationOnce(() => new Promise<never>(() => {}))
+    const { wrapper } = composer()
+    await vi.waitFor(() => expect(wrapper.find(field('insightsUnavailable')).exists()).toBe(true))
+    await wrapper.get(field('summary')).setValue('Changed subject')
+    expect(wrapper.find(field('insightsUnavailable')).exists()).toBe(true)
+  })
+
+  it('shows a typed insight scope refusal as an error', async () => {
+    commands.getMessageInsights.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_not_in_session', message: 'Repository is not open in this session',
+    } })
+    const { wrapper } = composer()
+    await vi.waitFor(() => expect(wrapper.find(field('insightsError')).exists()).toBe(true))
+    expect(wrapper.find(field('insightsUnavailable')).exists()).toBe(false)
+    expect(wrapper.get(field('insightsError')).text()).toContain('not open in this session')
+  })
+
   it('refreshes the type and scope suggestion as staged paths change without editing the subject', async () => {
     const context = setup()
     commands.getMessageInsights.mockImplementation(() => {

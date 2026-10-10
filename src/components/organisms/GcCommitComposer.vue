@@ -12,6 +12,7 @@ import { COMMIT_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardSh
 import { MESSAGE_INSIGHTS_DEBOUNCE_MS, MESSAGE_INSIGHTS_RETRY_MS, REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { COUPLING_RENAMED_FILE_KIND, COUPLING_STAGED_IGNORED } from '@/constants/repositoryCoupling'
 import { couplingFilePaths } from '@/utils/repositoryCoupling'
+import { errorMessage } from '@/utils/ipcError'
 import { COMMIT_DRAFT_SUSPENSION_NONE, COMMIT_DRAFT_SUSPENSION_STEP } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -41,6 +42,7 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => identityLoad
 const summary = ref('')
 const insights = ref<MessageInsights | null>(null)
 const insightsUnavailable = ref<MessageUnavailableReason | null>(null)
+const insightsError = ref<string | null>(null)
 const insightsLoading = ref(false)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => insightsLoading.value,
   repoPath: () => repository.repoPath, subject: () => copy.loadingMessageInsights })
@@ -171,9 +173,13 @@ watch(() => [props.active, repository.repoPath, repository.activeTabId, reposito
   }, { immediate: true, flush: 'sync' })
 watch(() => [props.active, repository.repoPath, repository.loadState, summary.value,
   repository.loadGeneration, repository.status?.entries.map(entry => [entry.path, entry.indexStatus])] as const,
-  ([active, path, state, subject], _, onCleanup) => {
+  ([active, path, state, subject], previous, onCleanup) => {
+    const retainedUnavailable = previous?.[1] === path
+      ? insightsUnavailable.value ?? (insights.value?.availability === 'unavailable'
+        ? insights.value.unavailableReason : null) : null
     insights.value = null
-    insightsUnavailable.value = null
+    insightsUnavailable.value = active ? retainedUnavailable : null
+    if (!active || previous?.[1] !== path) insightsError.value = null
     if (!active) return
     if (path === null || state === 'error') {
       insightsUnavailable.value = 'repository'
@@ -190,10 +196,16 @@ watch(() => [props.active, repository.repoPath, repository.loadState, summary.va
         if (cancelled) return
         if (response.status === 'ok') {
           insights.value = response.data
+          insightsError.value = null
+          insightsUnavailable.value = response.data.availability === 'unavailable'
+            ? response.data.unavailableReason ?? 'readFailure' : null
           if (response.data.availability === 'indexing') timer = setTimeout(() => { void load() }, MESSAGE_INSIGHTS_RETRY_MS)
-        } else insightsUnavailable.value = 'readFailure'
-      } catch {
-        if (!cancelled) insightsUnavailable.value = 'readFailure'
+        } else {
+          insightsUnavailable.value = null
+          insightsError.value = response.error.message
+        }
+      } catch (reason: unknown) {
+        if (!cancelled) { insightsUnavailable.value = null; insightsError.value = errorMessage(reason, copy.messageInsightsUnavailable) }
       } finally {
         if (!cancelled) insightsLoading.value = false
       }
@@ -271,6 +283,7 @@ defineExpose({ focus })
     <pre v-if="commitOutput.length" role="status" data-ui="commit.output">{{ commitOutput.join('') }}</pre>
     <label>{{ copy.summary }}<input ref="summaryInput" v-model="summary" data-ui="commit.summary" required :disabled="pending || !active" @input="onDraftInput"></label>
     <p v-if="insightsUnavailable !== null || insights?.availability === 'unavailable'" data-ui="commit.insightsUnavailable">{{ copy.messageInsightsUnavailable }}</p>
+    <p v-if="insightsError !== null" data-ui="commit.insightsError" role="alert">{{ insightsError }}</p>
     <div v-if="suggestion" data-ui="commit.suggestion">
       <span>{{ copy.messageSuggestion(suggestion, insights?.suggestedScope ?? null) }}</span>
       <button type="button" :disabled="pending || !active" @click="applySuggestion">{{ copy.applyMessageSuggestion }}</button>

@@ -1,5 +1,6 @@
 use ngg::error::{IpcError, IpcErrorCode};
-use ngg::repository_insights_commands::{unavailable_for_scope_refusal, validate_coupling_read};
+use ngg::ipc::history_purge::classify_history_size_read;
+use ngg::repository_insights_commands::validate_coupling_read;
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::ReadResult;
 
@@ -53,7 +54,7 @@ fn vanished_repository_coupling_read_is_typed_unavailable() {
     let directory = tempfile::tempdir().expect("directory");
     let missing = directory.path().join("vanished-repository");
     let vanished =
-        Err(IpcError::from(shared_errors::Error::RepositoryNotInSession { path: Some(missing) }));
+        Err(IpcError::from(shared_errors::Error::RepositoryPathUnavailable { path: missing }));
 
     let report = validate_coupling_read(vanished, &selected).expect("unavailable report");
 
@@ -79,14 +80,37 @@ fn admitted_scope_refusal_for_an_existing_path_remains_an_ipc_error() {
 }
 
 #[test]
-fn denied_metadata_error_does_not_mark_repository_unavailable() {
-    let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-    let refusal = IpcError::from(shared_errors::Error::RepositoryNotInSession { path: None });
-
-    let error = unavailable_for_scope_refusal(refusal, Err(denied))
-        .expect_err("permission errors must preserve the scope refusal");
-
+fn scope_refusal_is_not_reclassified_by_reopening_a_missing_path() {
+    let directory = tempfile::tempdir().expect("directory");
+    let missing = directory.path().join("missing");
+    let refused =
+        IpcError::from(shared_errors::Error::RepositoryNotInSession { path: Some(missing) });
+    let error = validate_coupling_read(Err(refused), &["src/a.ts".to_owned()])
+        .expect_err("admission refusal must remain typed");
     assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
+}
+
+#[test]
+fn message_and_history_size_reads_preserve_session_scope_refusal() {
+    let denied = || IpcError::from(shared_errors::Error::RepositoryNotInSession { path: None });
+    let message = ngg::ipc::unavailable_message_insights(denied())
+        .expect_err("message insight refusal must fail");
+    assert_eq!(message.code, IpcErrorCode::RepositoryNotInSession);
+    let size =
+        classify_history_size_read(Err(denied())).expect_err("history size refusal must fail");
+    assert_eq!(size.code, IpcErrorCode::RepositoryNotInSession);
+}
+
+#[test]
+fn missing_repository_history_size_is_typed_unavailable() {
+    let error = IpcError::repository_path_unavailable("repository missing");
+    let report = classify_history_size_read(Err(error)).expect("missing repository outcome");
+    assert!(matches!(
+        report,
+        shared_types::repository_insights::HistorySizeOutcome::Unavailable {
+            reason: shared_types::repository_insights::HistorySizeUnavailable::Repository
+        }
+    ));
 }
 
 #[test]

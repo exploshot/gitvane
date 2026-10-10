@@ -206,14 +206,39 @@ describe('GcHistoryPurgeWizard', () => {
     expect(store.pathsText).toBe('.env')
   })
 
-  it('keeps a failed size audit in the unavailable state', async () => {
-    commands.getHistorySize.mockRejectedValue(new Error('repository removed'))
+  it('keeps a typed unavailable audit visible after the ref filter changes', async () => {
+    commands.getHistorySize.mockResolvedValue({ status: 'ok', data: { status: 'unavailable', data: { reason: 'repository' } } })
     const { wrapper, store } = mountWizard()
     await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(true)
+    store.allRefs = false
+    store.refsText = 'refs/heads/main'
+    await flushPromises()
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(false)
+  })
+
+  it('keeps a failed size audit as an error', async () => {
+    commands.getHistorySize.mockRejectedValue(new Error('repository removed'))
+    const { wrapper, store } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="history-purge.size-error"]').text()).toContain('repository removed')
     expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(false)
     expect(store.pathsText).toBe('.env')
+  })
+
+  it('shows a typed scope refusal without calling the repository unavailable', async () => {
+    commands.getHistorySize.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_not_in_session', message: 'Repository is not open in this session',
+    } })
+    const { wrapper } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="history-purge.size-error"]').text()).toContain('not open in this session')
   })
 
   it('rejects malformed history size rows before offering purge selections', async () => {
@@ -225,7 +250,8 @@ describe('GcHistoryPurgeWizard', () => {
     const { wrapper } = mountWizard()
     await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="history-purge.size-error"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="history-purge.size-select"]').exists()).toBe(false)
   })
 

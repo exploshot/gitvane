@@ -35,16 +35,21 @@ fn enroll(scope: &RepositoryScope, path: &Path) -> String {
 fn registered_repository_metadata_errors_mark_missing_and_nondirectory_paths_unavailable() {
     let selected = Path::new("registered-repository");
     let unavailable_kinds = [std::io::ErrorKind::NotFound, std::io::ErrorKind::NotADirectory];
+    let registration_states = [true, false];
+    assert!(!unavailable_kinds.is_empty());
+    assert!(!registration_states.is_empty());
     for kind in unavailable_kinds {
-        let unavailable = classify_registered_repository_metadata_error(
-            selected,
-            std::io::Error::from(kind),
-            true,
-        );
-        assert!(matches!(
-            unavailable,
-            Error::RepositoryPathUnavailable { path } if path.as_path() == selected
-        ));
+        for registered in registration_states {
+            let unavailable = classify_registered_repository_metadata_error(
+                selected,
+                std::io::Error::from(kind),
+                registered,
+            );
+            assert!(matches!(
+                unavailable,
+                Error::RepositoryPathUnavailable { path } if path.as_path() == selected
+            ));
+        }
     }
 
     let error = classify_registered_repository_metadata_error(
@@ -60,6 +65,16 @@ fn registered_repository_metadata_errors_mark_missing_and_nondirectory_paths_una
             detail,
         } if path.as_path() == selected && !detail.is_empty()
     ));
+}
+
+#[test]
+fn admission_reports_an_unregistered_missing_path_as_unavailable() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let missing = root.path().join("missing");
+    let scope = RepositoryScope::default();
+    assert!(
+        matches!(scope.admit(&missing), Err(Error::RepositoryPathUnavailable { path }) if path == missing)
+    );
 }
 
 #[cfg(unix)]

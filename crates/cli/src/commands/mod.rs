@@ -660,7 +660,7 @@ where
             if let Command::Insights { command } = &command {
                 return match command.kind() {
                     insights::InsightsKind::Messages | insights::InsightsKind::Size => {
-                        insights::unavailable_open(&error, global, command.kind())
+                        insights::unavailable_open(error, global, command.kind())
                     }
                     insights::InsightsKind::Hotspots | insights::InsightsKind::Coupling => {
                         insights::unavailable_for(command, error)

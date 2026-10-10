@@ -92,4 +92,24 @@ describe('GcCouplingWarnings', () => {
     expect(wrapper.get('[data-ui="coupling"]').attributes('data-state')).toBe('unavailable')
     expect(wrapper.get('[data-ui="coupling"]').text()).toBe(COUPLING_COPY.unavailable)
   })
+
+  it('keeps a typed unavailable result visible while a changed path set loads', async () => {
+    commands.getRepositoryCoupling.mockResolvedValueOnce({ status: 'ok', data: { status: 'unavailable', reason: 'repository' } })
+      .mockImplementationOnce(() => new Promise<unknown>(() => {}))
+    const wrapper = mountWarnings()
+    await flushPromises()
+    expect(wrapper.get('[data-ui="coupling"]').attributes('data-state')).toBe('unavailable')
+    await wrapper.setProps({ paths: [PATH, COMPANION] })
+    expect(wrapper.get('[data-ui="coupling"]').attributes('data-state')).toBe('unavailable')
+  })
+
+  it('shows a typed coupling scope refusal as an error', async () => {
+    commands.getRepositoryCoupling.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_not_in_session', message: 'Repository is not open in this session',
+    } })
+    const wrapper = mountWarnings()
+    await flushPromises()
+    expect(wrapper.get('[data-ui="coupling"]').attributes('data-state')).toBe('error')
+    expect(wrapper.get('[data-ui="coupling"] [role="alert"]').text()).toContain('not open in this session')
+  })
 })

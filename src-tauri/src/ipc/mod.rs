@@ -2363,25 +2363,26 @@ pub async fn get_message_insights(
     .await;
     match result {
         Ok(result) => result.into_message_insights().map_err(IpcError::from),
-        Err(error) => Ok(unavailable_message_insights(&error)),
+        Err(error) => unavailable_message_insights(error),
     }
 }
 
-pub fn unavailable_message_insights(error: &IpcError) -> MessageInsights {
+pub fn unavailable_message_insights(error: IpcError) -> Result<MessageInsights, IpcError> {
     let reason = match error.code {
-        IpcErrorCode::RepositoryNotFound
-        | IpcErrorCode::RepositoryPathUnavailable
-        | IpcErrorCode::RepositoryNotInSession
-        | IpcErrorCode::Repo => MessageUnavailableReason::Repository,
+        IpcErrorCode::RepositoryNotFound | IpcErrorCode::RepositoryPathUnavailable => {
+            MessageUnavailableReason::Repository
+        }
         IpcErrorCode::Worktree | IpcErrorCode::WorktreeNotAWorkingTree => {
             MessageUnavailableReason::Worktree
         }
-        IpcErrorCode::Transport | IpcErrorCode::RemoteRequestCapacityBusy => {
-            MessageUnavailableReason::RemoteSession
-        }
-        _ => MessageUnavailableReason::ReadFailure,
+        IpcErrorCode::Transport
+        | IpcErrorCode::RemoteConnect
+        | IpcErrorCode::RemoteProtocol
+        | IpcErrorCode::RemoteRequestCapacityBusy => MessageUnavailableReason::RemoteSession,
+        IpcErrorCode::Repo | IpcErrorCode::Git => MessageUnavailableReason::ReadFailure,
+        _ => return Err(error),
     };
-    MessageInsights::unavailable(reason)
+    Ok(MessageInsights::unavailable(reason))
 }
 
 #[tauri::command]

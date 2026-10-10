@@ -91,12 +91,21 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
             let result =
                 match target.read(ReadOperation::HistorySize { scope: refs.into_scope() }).await {
                     Ok(result) => result,
-                    Err(error) if unavailable_read(&error) => {
-                        return unavailable(if matches!(target, Target::Remote(_)) {
-                            HistorySizeUnavailable::RemoteSession
-                        } else {
-                            HistorySizeUnavailable::Repository
-                        });
+                    Err(error)
+                        if unavailable_size_read(&error, matches!(target, Target::Remote(_))) =>
+                    {
+                        return unavailable(
+                            if matches!(
+                                error.code(),
+                                "repository_path_unavailable" | "repository_not_found"
+                            ) {
+                                HistorySizeUnavailable::Repository
+                            } else if matches!(target, Target::Remote(_)) {
+                                HistorySizeUnavailable::RemoteSession
+                            } else {
+                                HistorySizeUnavailable::Repository
+                            },
+                        );
                     }
                     Err(error) => return Err(error),
                 };
@@ -109,21 +118,21 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
 }
 
 pub fn unavailable_open(
-    error: &Failure,
+    error: Failure,
     global: &GlobalArgs,
     kind: InsightsKind,
 ) -> Result<Output, Failure> {
-    if matches!(kind, InsightsKind::Size) {
-        return unavailable(size_unavailable_reason(error, global));
-    }
-    let report = if error.class() == ErrorClass::InvalidInput && global.repo.is_some() {
-        MessageInsights::unavailable(MessageUnavailableReason::Repository)
-    } else if error.class() == ErrorClass::InvalidInput && global.remote.is_some() {
-        MessageInsights::unavailable(MessageUnavailableReason::RemoteSession)
+    if !(if matches!(kind, InsightsKind::Size) {
+        unavailable_size_read(&error, global.remote.is_some())
     } else {
-        unavailable_message_insights(error)
-    };
-    render(report)
+        unavailable_read(&error)
+    }) {
+        return Err(error);
+    }
+    if matches!(kind, InsightsKind::Size) {
+        return unavailable(size_unavailable_reason(&error, global));
+    }
+    render(unavailable_message_insights(&error))
 }
 
 pub fn unavailable_close(
@@ -132,6 +141,13 @@ pub fn unavailable_close(
     kind: InsightsKind,
 ) -> Result<Output, Failure> {
     let failure = Failure::Local(error);
+    if !(if matches!(kind, InsightsKind::Size | InsightsKind::Coupling) {
+        unavailable_size_read(&failure, global.remote.is_some())
+    } else {
+        unavailable_read(&failure)
+    }) {
+        return Err(failure);
+    }
     match kind {
         InsightsKind::Messages => render(unavailable_message_insights(&failure)),
         InsightsKind::Size => unavailable(size_unavailable_reason(&failure, global)),
@@ -141,7 +157,9 @@ pub fn unavailable_close(
 }
 
 fn size_unavailable_reason(error: &Failure, global: &GlobalArgs) -> HistorySizeUnavailable {
-    if global.remote.is_some() || error.class() == ErrorClass::Transport {
+    if matches!(error.code(), "repository_path_unavailable" | "repository_not_found") {
+        HistorySizeUnavailable::Repository
+    } else if global.remote.is_some() || error.class() == ErrorClass::Transport {
         HistorySizeUnavailable::RemoteSession
     } else {
         HistorySizeUnavailable::Repository
@@ -171,7 +189,10 @@ pub async fn read(target: &Target, message: Option<String>) -> Result<MessageIns
         let result =
             match target.read(ReadOperation::MessageInsights { message: message.clone() }).await {
                 Ok(result) => result,
-                Err(error) => return Ok(unavailable_message_insights(&error)),
+                Err(error) if unavailable_read(&error) => {
+                    return Ok(unavailable_message_insights(&error));
+                }
+                Err(error) => return Err(error),
             };
         let ReadResult::MessageInsights(report) = result else {
             return Err(result_mismatch(COMMAND));
@@ -188,10 +209,9 @@ pub async fn read(target: &Target, message: Option<String>) -> Result<MessageIns
 
 pub fn unavailable_message_insights(error: &Failure) -> MessageInsights {
     let reason = match error.code() {
-        "repository_not_found"
-        | "repository_path_unavailable"
-        | "repository_not_in_session"
-        | "repo" => MessageUnavailableReason::Repository,
+        "repository_not_found" | "repository_path_unavailable" => {
+            MessageUnavailableReason::Repository
+        }
         "worktree" | "worktree_not_a_working_tree" => MessageUnavailableReason::Worktree,
         _ if matches!(error.class(), ErrorClass::Transport | ErrorClass::Busy) => {
             MessageUnavailableReason::RemoteSession
@@ -203,12 +223,19 @@ pub fn unavailable_message_insights(error: &Failure) -> MessageInsights {
 
 fn unavailable_read(error: &Failure) -> bool {
     matches!(error.class(), ErrorClass::NotFound | ErrorClass::Unavailable | ErrorClass::Transport)
-        || matches!(
-            error,
-            Failure::Local(
-                Error::Repo { .. } | Error::Git { .. } | Error::RepositoryNotInSession { .. }
-            )
-        )
+        || matches!(error, Failure::Local(Error::Repo { .. } | Error::Git { .. }))
+}
+
+fn repository_gone(error: &Failure) -> bool {
+    matches!(
+        error.code(),
+        "repository_path_unavailable" | "repository_not_found" | "worktree_not_a_working_tree"
+    )
+}
+
+fn unavailable_size_read(error: &Failure, remote: bool) -> bool {
+    repository_gone(error)
+        || remote && matches!(error.class(), ErrorClass::Transport | ErrorClass::Unavailable)
 }
 
 pub fn unavailable(reason: HistorySizeUnavailable) -> Result<Output, Failure> {
@@ -249,9 +276,13 @@ pub fn hotspots_unavailable(reason: String) -> Result<Output, Failure> {
 
 pub fn unavailable_for(command: &InsightsCommand, error: Failure) -> Result<Output, Failure> {
     match command {
-        InsightsCommand::Hotspots { .. } => hotspots_unavailable(error.message()),
+        InsightsCommand::Hotspots { .. } if unavailable_read(&error) => {
+            hotspots_unavailable(error.message())
+        }
         InsightsCommand::Coupling { .. } => unavailable_for_coupling(error),
-        InsightsCommand::Messages | InsightsCommand::Size { .. } => Err(error),
+        InsightsCommand::Messages
+        | InsightsCommand::Size { .. }
+        | InsightsCommand::Hotspots { .. } => Err(error),
     }
 }
 
@@ -279,7 +310,12 @@ pub fn settle(
 ) -> Result<Output, Failure> {
     match (outcome, released) {
         (Ok(output), Ok(())) => Ok(output),
-        (Ok(output), Err(_)) if output.command == COUPLING_COMMAND => coupling_unavailable(),
+        (Ok(_), Err(error)) if !unavailable_read(&Failure::Local(error.clone())) => {
+            Err(Failure::Local(error))
+        }
+        (Ok(output), Err(error)) if output.command == COUPLING_COMMAND => {
+            unavailable_for_coupling(Failure::Local(error))
+        }
         (Ok(_), Err(error)) => hotspots_unavailable(error.to_string()),
         (Err(error), released) => Failure::settle(Err(error), released),
     }
@@ -302,7 +338,9 @@ async fn hotspots(since: Option<i64>, target: &Target) -> Result<Output, Failure
     let result = match target.indexed_read(ReadOperation::CurrentFileHotspots { since }, None).await
     {
         Ok(result) => result,
-        Err(error) => return hotspots_unavailable(error.message()),
+        Err(error) => {
+            return unavailable_for(&InsightsCommand::Hotspots { since: Some(since) }, error);
+        }
     };
     let ReadResult::FileHotspots(hotspots) = result else {
         return Err(result_mismatch(HOTSPOTS_COMMAND));
@@ -355,7 +393,7 @@ pub fn present_coupling(
 }
 
 fn unavailable_for_coupling(error: Failure) -> Result<Output, Failure> {
-    if unavailable_read(&error) { coupling_unavailable() } else { Err(error) }
+    if repository_gone(&error) { coupling_unavailable() } else { Err(error) }
 }
 
 fn coupling_unavailable() -> Result<Output, Failure> {

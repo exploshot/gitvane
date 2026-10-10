@@ -97,6 +97,32 @@ beforeEach(() => setActivePinia(createPinia()))
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('GcReviewAnalysisPanel', () => {
+  it('keeps a typed unavailable hotspot visible while a changed analysis loads', async () => {
+    vi.spyOn(commands, 'getFileHotspots')
+      .mockResolvedValueOnce({ status: 'ok', data: { state: 'unavailable', reason: 'repository' } })
+      .mockImplementationOnce(() => new Promise<never>(() => {}))
+    const current = analysis()
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: current, density: '10x', repositoryPath: '/repo',
+    } })
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(true)
+    await wrapper.setProps({ analysis: { ...current, scope: { ...current.scope, headOid: '3'.repeat(40) } } })
+    expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(true)
+  })
+
+  it('shows a typed hotspot scope refusal as an error', async () => {
+    vi.spyOn(commands, 'getFileHotspots').mockResolvedValue({ status: 'error', error: {
+      code: 'repository_not_in_session', message: 'Repository is not open in this session',
+    } })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repo',
+    } })
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
+    expect(wrapper.get('.review-analysis-error').text()).toContain('not open in this session')
+  })
+
   it('badges a changed hotspot with commit and line counts', async () => {
     const hotspot = { path: 'src/request.ts', insertions: 19, deletions: 7,
       commitCount: 3, lastTouch: 1_700_000_100, hotspot: true }

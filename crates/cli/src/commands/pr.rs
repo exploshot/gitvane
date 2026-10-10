@@ -578,19 +578,8 @@ fn unavailable_link() -> Result<Output, Failure> {
     Output::new("pr.link.resolve", &result, crate::views::pr_link(&result))
 }
 
-fn unavailable_target_failure(error: &Failure) -> bool {
-    matches!(error.class(), ErrorClass::NotFound | ErrorClass::Transport)
-        || matches!(error, Failure::Remote { .. })
-        || matches!(
-            error,
-            Failure::Local(
-                Error::Repo { .. }
-                    | Error::Git { .. }
-                    | Error::Worktree { .. }
-                    | Error::RemoteTransport { .. }
-                    | Error::Validation { .. }
-            )
-        )
+pub fn unavailable_target_failure(error: &Failure) -> bool {
+    matches!(error.class(), ErrorClass::NotFound | ErrorClass::Transport | ErrorClass::Unavailable)
 }
 
 pub async fn run_resolve(global: &GlobalArgs) -> Result<Output, Failure> {

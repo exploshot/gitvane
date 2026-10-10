@@ -20,6 +20,8 @@ mod agent_tool_interaction;
 mod branch;
 #[path = "../branch_integration.rs"]
 mod branch_integration;
+#[path = "../changelog.rs"]
+mod changelog;
 #[path = "../checkout.rs"]
 mod checkout;
 #[path = "../ci_insights.rs"]

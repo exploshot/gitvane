@@ -3,7 +3,7 @@ use std::path::Path;
 use providers::contract::{
     auth::{ApiToken, OsApiCredentialStore},
     identity,
-    time::SystemClock,
+    time::{Clock, SystemClock},
 };
 use shared_errors::{Error, Result};
 use shared_types::pr_query::PrQueryState;
@@ -308,6 +308,19 @@ pub async fn require_draft_for_checkout_impl(
         return Err(invalid(DRAFT_REPOSITORY_MISMATCH));
     }
     Ok(draft)
+}
+
+pub async fn recover_interrupted_submission_for_checkout_impl(
+    sql: &SqlStore,
+    common_git_dir: &Path,
+    review_draft_id: &str,
+    clock: &dyn Clock,
+) -> Result<()> {
+    let draft = require_draft_for_checkout_impl(sql, common_git_dir, review_draft_id).await?;
+    if draft.state == store::ReviewDraftState::Submitting {
+        sql.recover_interrupted_review_draft_submission(draft.id, clock.unix_seconds()?).await?;
+    }
+    Ok(())
 }
 
 pub async fn require_draft_comment_for_checkout_impl(

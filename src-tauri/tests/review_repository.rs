@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use syn::{FnArg, Item, Type};
 
+const COMMAND_SIGNATURES: &str = include_str!("fixtures/ipc_command_signatures.txt");
 mod ipc_registration {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/ipc_registration.rs"));
 }
@@ -38,11 +39,11 @@ fn ipc_inventory_matches_registered_commands() {
     assert_eq!(validation.code, ngg::error::IpcErrorCode::Validation);
     let registrations = ipc_registration::registered_source_commands();
     assert!(registrations.len() >= MINIMUM_COMMAND_POPULATION);
-    let signatures: Vec<_> = include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
-    assert_eq!(registrations.len(), signatures.len());
+    assert_eq!(registrations.len(), COMMAND_SIGNATURES.lines().count());
     let unique: BTreeSet<_> = registrations.iter().collect();
     assert_eq!(unique.len(), registrations.len());
     for command in [
+        "get_changelog",
         "analyze_pull_request",
         "get_review_analysis_manifest",
         "get_review_analysis_page",

@@ -23,6 +23,7 @@ import GcExplorerStashRow from '@/components/molecules/GcExplorerStashRow.vue'
 import GcSaveStashForm from '@/components/molecules/GcSaveStashForm.vue'
 import GcSubtreeDialogs from '@/components/molecules/GcSubtreeDialogs.vue'
 import GcSavedPrViewPanel from '@/components/organisms/GcSavedPrViewPanel.vue'
+import GcReleaseView from '@/components/organisms/GcReleaseView.vue'
 import GcWorktreeConfirmation from '@/components/molecules/GcWorktreeConfirmation.vue'
 import { explorerSectionKey, explorerStickySection, explorerTreeItemPositions, explorerTreeKeyTarget, EXPLORER_TREE_KEYS, isExpandableRow } from '@/composables/explorerTree'
 import type { ExplorerNoteAction, ExplorerNoteTone, ExplorerTreeItemAttrs, ExplorerTreeRow } from '@/composables/explorerTree'
@@ -51,6 +52,7 @@ import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import { SUBMODULE_COPY, SUBMODULE_PRESENCE_LABELS } from '@/constants/submodules'
 import { STASH_COPY } from '@/constants/stash'
 import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
+import { RELEASE_COPY } from '@/constants/releases'
 import { AGENT_RUN_COPY } from '@/constants/agentRuns'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
@@ -101,6 +103,7 @@ const props = withDefaults(defineProps<{
   isStashActionPending: () => false, stashActionError: null, isSaveStashPending: false, stashSaveDialogOpen: false,
 })
 const { labels: menuLabels, unavailable: menuUnavailable } = CONTEXT_MENU_COPY
+const releaseOpen = ref(false)
 
 const emit = defineEmits<{
   toggleCollapsed: []
@@ -682,6 +685,7 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
             <GcIcon name="moreHorizontal" size="branch" />
             <template #panel>
               <button type="button" role="menuitem" data-ui="explorer-settings" @click="emit('settings')">{{ EXPLORER_COPY.settings }}</button>
+              <button type="button" role="menuitem" data-ui="explorer-release" :disabled="tags.length < 2" @click="releaseOpen = true">{{ RELEASE_COPY.open }}</button>
               <button type="button" role="menuitem" data-ui="explorer-more.manage-worktrees" @click="emit('manageWorktrees')">
                 {{ managingWorktrees ? REPOSITORY_SURFACE_COPY.hideWorktrees : REPOSITORY_SURFACE_COPY.manageWorktrees }}
               </button>
@@ -907,6 +911,7 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
     <GcModal :open="stashSaveDialogOpen" :title="STASH_COPY.stashChanges" role="dialog" @close="closeStashSave">
       <GcSaveStashForm ref="stashSaveForm" namespace="explorer-stashes.save-form" :pending="isSaveStashPending" @submit="submitStashSave" />
     </GcModal>
+    <GcReleaseView :open="releaseOpen" :repo-path="repoPath" :tags="tags.map(tag => tag.name)" @close="releaseOpen = false" />
     <GcSubtreeDialogs ref="subtreeDialogs" :repo-path="repoPath" :subtrees="subtrees" :subtree-state="subtreeState"
       :is-pull-pending="isSubtreePullPending" :action-error="subtreeActionError" :is-add-pending="isAddSubtreePending"
       @pull="(prefix, remoteUrl, gitRef, squash) => emit('pullSubtree', prefix, remoteUrl, gitRef, squash)"

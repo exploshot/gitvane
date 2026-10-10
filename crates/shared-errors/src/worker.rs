@@ -34,6 +34,24 @@ pub enum WorkerError {
     },
 }
 
+impl WorkerError {
+    pub fn repository_unavailable(&self) -> Option<crate::Error> {
+        match self {
+            Self::Operation(crate::Error::RepositoryPathUnavailable { path }) => {
+                Some(crate::Error::RepositoryPathUnavailable { path: path.clone() })
+            }
+            Self::Operation(crate::Error::RepositoryNotFound { path }) => {
+                Some(crate::Error::RepositoryNotFound { path: path.clone() })
+            }
+            Self::StoppingFailed { cause, completion }
+            | Self::ReleaseFailed { cause, release: completion } => {
+                cause.repository_unavailable().or_else(|| completion.repository_unavailable())
+            }
+            _ => None,
+        }
+    }
+}
+
 pub type WorkerResult<T> = core::result::Result<T, WorkerError>;
 
 #[derive(Debug, thiserror::Error)]

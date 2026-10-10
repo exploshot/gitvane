@@ -1307,6 +1307,7 @@ pub fn grant_read_worktree_states(
                 let rejected = match &error {
                     Error::RepositoryNotInSession { path: Some(path) }
                     | Error::RepositoryPathUnavailable { path }
+                    | Error::RepositoryNotFound { path }
                     | Error::Repo { path: Some(path), .. }
                         if linked.contains(path) =>
                     {

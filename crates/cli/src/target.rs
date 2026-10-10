@@ -622,7 +622,7 @@ pub fn canonicalized_repository_path(
     canonical: std::io::Result<PathBuf>,
 ) -> Result<PathBuf, Failure> {
     canonical.map_err(|error| match error.kind() {
-        ErrorKind::NotFound | ErrorKind::NotADirectory => {
+        ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::PermissionDenied => {
             Error::RepositoryPathUnavailable { path: path.to_path_buf() }.into()
         }
         _ => Error::Repo {

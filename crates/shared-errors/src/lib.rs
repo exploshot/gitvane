@@ -184,6 +184,10 @@ pub enum Error {
     RepositoryLeaseHandoffRefused,
     #[error("repository scope is busy")]
     RepositoryScopeBusy,
+    #[error("agent lease advisory is busy")]
+    AgentLeaseAdvisoryBusy,
+    #[error("agent lease advisory is not a regular file")]
+    AgentLeaseAdvisoryInvalidFile,
     #[error("an advisory corpus sync is already running")]
     AdvisoryCorpusSyncBusy,
     #[error("repository lease state is unavailable")]
@@ -232,6 +236,8 @@ pub enum Error {
     RemoteWatchRetriesExhausted { attempts: u32, reason: String },
     #[error("remote cleanup mutex is poisoned")]
     RemoteCleanupLockPoisoned,
+    #[error("remote repository grant was revoked")]
+    RemoteGrantRevoked,
     #[error("repository {operation} failed: {detail}")]
     Repo { operation: &'static str, path: Option<PathBuf>, detail: String },
 
@@ -801,5 +807,5 @@ mod code;
 pub use code::{
     ERROR_CODES, ErrorClass, PROVIDER_FAILURE_CODE, PROVIDER_NOT_FOUND_CODE,
     PROVIDER_NOT_FOUND_STATUS, PROVIDER_RESPONSE_FAILURE_CODE, canonical_error_code,
-    error_class_for_code,
+    error_class_for_code, is_repository_unavailable_code,
 };

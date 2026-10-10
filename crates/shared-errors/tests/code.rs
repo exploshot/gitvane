@@ -11,6 +11,26 @@ const PROVIDER_RESPONSE_CODE: &str = "provider_response";
 const HELPER_MISSING: &str = "missing";
 
 #[test]
+fn repository_unavailability_uses_typed_error_codes() {
+    let errors = [
+        Error::RepositoryPathUnavailable { path: HELPER_MISSING.into() },
+        Error::RepositoryNotFound { path: HELPER_MISSING.into() },
+    ];
+    assert_eq!(errors.len(), 2);
+    for error in errors {
+        assert!(shared_errors::is_repository_unavailable_code(error.code()));
+    }
+    assert!(!shared_errors::is_repository_unavailable_code(
+        Error::Repo {
+            operation: "repository",
+            path: None,
+            detail: "repository not found".to_owned(),
+        }
+        .code()
+    ));
+}
+
+#[test]
 fn error_codes_are_unique_and_cover_every_variant() {
     assert!(ERROR_CODES.len() >= ErrorClass::ALL.len());
     assert!(!ERROR_CODES.is_empty());
@@ -125,6 +145,7 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Refused,
         ),
         (Error::RemoteCleanupLockPoisoned, "remote_cleanup_lock_poisoned", ErrorClass::Internal),
+        (Error::RemoteGrantRevoked, "remote_grant_revoked", ErrorClass::Refused),
         (Error::RemotePeerClosed, "remote_peer_closed", ErrorClass::Transport),
         (
             Error::RemoteConnection { message: "consent missing".into() },
@@ -132,6 +153,12 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Transport,
         ),
         (Error::RepositoryScopeBusy, "repository_scope_busy", ErrorClass::Busy),
+        (Error::AgentLeaseAdvisoryBusy, "agent_lease_advisory_busy", ErrorClass::Busy),
+        (
+            Error::AgentLeaseAdvisoryInvalidFile,
+            "agent_lease_advisory_invalid_file",
+            ErrorClass::Refused,
+        ),
         (Error::AdvisoryCorpusSyncBusy, "advisory_corpus_sync_busy", ErrorClass::Busy),
         (
             Error::Authentication { host: "h".into(), username: None },

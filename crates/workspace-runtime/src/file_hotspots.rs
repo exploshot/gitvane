@@ -73,11 +73,7 @@ pub fn from_indexed_commits(
     checkpoint()?;
     match git_engine::repository_metadata(repository_path) {
         Ok(_) => {}
-        Err(
-            Error::RepositoryNotFound { .. }
-            | Error::RepositoryPathUnavailable { .. }
-            | Error::Repo { .. },
-        ) => {
+        Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
             return Ok(FileHotspots::Unavailable {
                 reason: "repository is unavailable".to_owned(),
             });
@@ -117,11 +113,7 @@ pub fn from_indexed_commits(
         );
         let stats = match stats {
             Ok(stats) => stats,
-            Err(
-                Error::RepositoryNotFound { .. }
-                | Error::RepositoryPathUnavailable { .. }
-                | Error::Repo { .. },
-            ) => {
+            Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
                 return Ok(FileHotspots::Unavailable {
                     reason: "repository is unavailable".to_owned(),
                 });

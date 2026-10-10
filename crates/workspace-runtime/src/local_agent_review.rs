@@ -47,17 +47,13 @@ pub trait LocalReviewer: Send + Sync {
 pub fn admission_unavailability(
     error: &shared_errors::Error,
 ) -> Option<LocalAgentReviewAvailability> {
+    if shared_errors::is_repository_unavailable_code(error.code()) {
+        return Some(LocalAgentReviewAvailability::RepositoryUnavailable);
+    }
     match error {
         shared_errors::Error::Dispatch { source, .. } => admission_unavailability(source),
         shared_errors::Error::WorktreeNotAWorkingTree { .. } => {
             Some(LocalAgentReviewAvailability::WorktreeUnavailable)
-        }
-        shared_errors::Error::RepositoryNotFound { .. }
-        | shared_errors::Error::RepositoryPathUnavailable { .. }
-        | shared_errors::Error::RepositoryNotInSession { .. }
-        | shared_errors::Error::RepositoryEndpointUnsupported { .. }
-        | shared_errors::Error::Repo { .. } => {
-            Some(LocalAgentReviewAvailability::RepositoryUnavailable)
         }
         _ => None,
     }
@@ -316,8 +312,15 @@ pub fn prepare_local_agent_review(
     request: StartLocalAgentReviewRequest,
 ) -> Result<std::result::Result<PreparedLocalAgentReview, LocalAgentReviewAvailability>> {
     let path = Path::new(&request.repository_path);
-    if !path.is_absolute() || !path.is_dir() {
+    if !path.is_absolute() {
         return Ok(Err(LocalAgentReviewAvailability::RepositoryUnavailable));
+    }
+    match git_engine::repository_metadata(&request.repository_path) {
+        Ok(_) => {}
+        Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
+            return Ok(Err(LocalAgentReviewAvailability::RepositoryUnavailable));
+        }
+        Err(error) => return Err(error),
     }
     let (record, files) = match pinned_pull_request(
         &request.repository_path,

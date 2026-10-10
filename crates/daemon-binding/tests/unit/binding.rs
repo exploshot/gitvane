@@ -1,4 +1,5 @@
 use super::*;
+use providers_remote::MAX_PENDING_WORKER_FRAMES;
 use shared_types::remote_workers::{WorkerOutcome, WorkerProfileLabel};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -10,6 +11,54 @@ const SUBTREE_REF: &str = "HEAD";
 const SUBTREE_REMOTE_NAME: &str = "origin";
 const SUBMODULE_PATH: &str = "vendor/library";
 const SUBMODULE_NETWORK_URL: &str = "https://example.invalid/repo.git";
+const PENDING_FRAME_GRANT: &str = "grant-pending-frame-123456789";
+const PENDING_FRAME_LEASE: &str = "0123456789abcdef0123456789abcdef";
+
+#[tokio::test]
+async fn revocation_of_pending_frame_keeps_terminal_sequence_contiguous() {
+    let welcome = welcome("session-pending-frame-123456789");
+    let mut stream = FrameStream {
+        session_id: welcome.session_id,
+        incarnation: welcome.incarnation,
+        grant_id: RemoteGrantId::try_from(PENDING_FRAME_GRANT.to_owned()).unwrap(),
+        lease: RemoteLeaseId::try_from(PENDING_FRAME_LEASE.to_owned()).unwrap(),
+        sequence: 0,
+    };
+    let (sink, mut receiver) = worker_frame_channel();
+    for _ in 0..MAX_PENDING_WORKER_FRAMES {
+        stream.send(&sink, WorkerOutputUpdate::FrameLimitExceeded {}).await.unwrap();
+    }
+    assert_eq!(stream.sequence, MAX_PENDING_WORKER_FRAMES as u64);
+
+    let mut pending = Box::pin(stream.send(&sink, WorkerOutputUpdate::FrameLimitExceeded {}));
+    let first_poll =
+        std::future::poll_fn(|context| std::task::Poll::Ready(pending.as_mut().poll(context)))
+            .await;
+    assert!(first_poll.is_pending());
+    let revoked = Cancellation::default();
+    revoked.request();
+    tokio::select! {
+        biased;
+        _ = revoked.cancelled() => {},
+        result = &mut pending => panic!("pending frame queued after revocation: {result:?}"),
+    }
+    drop(pending);
+
+    let mut received = 0;
+    for expected in 1..=MAX_PENDING_WORKER_FRAMES as u64 {
+        let frame = receiver.next().await.unwrap();
+        assert_eq!(frame.sequence().value(), expected);
+        received += 1;
+    }
+    assert_eq!(received, MAX_PENDING_WORKER_FRAMES);
+    assert_eq!(stream.sequence, received as u64);
+    let terminal =
+        stream.frame(WorkerOutputUpdate::Finished { outcome: WorkerOutcome::Fenced {} }).unwrap();
+    sink.send_terminal(terminal, TerminalReceipt::new(|_| {})).await;
+    let terminal = receiver.next().await.unwrap();
+    assert_eq!(terminal.sequence().value(), received as u64 + 1);
+    assert!(terminal.update().is_terminal());
+}
 
 fn commit_subtree_fixture(repository: &git2::Repository, path: &Path, body: &str) {
     std::fs::write(path.join(SUBTREE_SOURCE_FILE), body).unwrap();
@@ -137,6 +186,154 @@ fn recorded_exit_does_not_hide_worker_failure() {
         .count();
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn nested_advisory_timeout_is_busy_only_when_every_leaf_times_out() {
+    type Wrap = fn(WorkerError, WorkerError) -> WorkerError;
+    let wrappers: [(&str, Wrap); 2] = [
+        ("stopping", |cause, completion| WorkerError::StoppingFailed {
+            cause: Box::new(cause),
+            completion: Box::new(completion),
+        }),
+        ("release", |cause, release| WorkerError::ReleaseFailed {
+            cause: Box::new(cause),
+            release: Box::new(release),
+        }),
+    ];
+    let teardown = || {
+        WorkerError::Operation(Error::MicroVmTeardown {
+            session_id: shared_errors::MicroVmSessionId::try_from(
+                "0123456789abcdef0123456789abcdef".to_owned(),
+            )
+            .unwrap(),
+            residue: vec![shared_errors::TeardownResidue {
+                kind: shared_errors::microvm::ResidueKind::VmProcess,
+                identifier: "vm-process".to_owned(),
+            }],
+        })
+    };
+    let mut mixed = Vec::new();
+    let mut timeout_only = Vec::new();
+    for (name, wrap) in wrappers.iter().copied() {
+        mixed.push((name.to_owned(), wrap(WorkerError::AdvisoryLockTimedOut, teardown())));
+        mixed.push((name.to_owned(), wrap(teardown(), WorkerError::AdvisoryLockTimedOut)));
+        for (inner_name, inner) in wrappers.iter().copied() {
+            mixed.push((
+                format!("{name}/{inner_name}"),
+                wrap(
+                    WorkerError::AdvisoryLockTimedOut,
+                    inner(WorkerError::AdvisoryLockTimedOut, teardown()),
+                ),
+            ));
+            mixed.push((
+                format!("{inner_name}/{name}"),
+                wrap(
+                    inner(teardown(), WorkerError::AdvisoryLockTimedOut),
+                    WorkerError::AdvisoryLockTimedOut,
+                ),
+            ));
+        }
+        timeout_only.push((
+            name,
+            wrap(WorkerError::AdvisoryLockTimedOut, WorkerError::AdvisoryLockTimedOut),
+        ));
+    }
+    assert_eq!(mixed.len(), 12);
+    assert_eq!(timeout_only.len(), 2);
+    for (name, error) in mixed {
+        assert!(
+            matches!(worker_error(error), Error::Agent { detail, .. }
+                if detail.contains("microVM teardown failed")),
+            "{name} hid VM teardown"
+        );
+    }
+    for (name, error) in timeout_only {
+        assert!(matches!(worker_error(error), Error::AgentLeaseAdvisoryBusy), "{name}");
+    }
+
+    let cancelled_with_timeout = WorkerError::StoppingFailed {
+        cause: Box::new(WorkerError::Cancelled),
+        completion: Box::new(WorkerError::AdvisoryLockTimedOut),
+    };
+    assert!(matches!(worker_error(cancelled_with_timeout), Error::Agent { .. }));
+}
+
+#[test]
+fn nested_repository_loss_keeps_its_typed_error_during_worker_release() {
+    const MISSING_REPOSITORY: &str = "/repositories/disappeared";
+    type Wrap = fn(WorkerError, WorkerError) -> WorkerError;
+    type RepositoryError = fn(std::path::PathBuf) -> Error;
+    let wrappers: [(&str, Wrap); 2] = [
+        ("stopping", |cause, completion| WorkerError::StoppingFailed {
+            cause: Box::new(cause),
+            completion: Box::new(completion),
+        }),
+        ("release", |cause, release| WorkerError::ReleaseFailed {
+            cause: Box::new(cause),
+            release: Box::new(release),
+        }),
+    ];
+    let unavailable: [RepositoryError; 2] = [
+        |path| Error::RepositoryPathUnavailable { path },
+        |path| Error::RepositoryNotFound { path },
+    ];
+    let path = std::path::PathBuf::from(MISSING_REPOSITORY);
+    let mut cases = Vec::new();
+    for (name, wrap) in wrappers {
+        for repository_error in unavailable {
+            cases.push((
+                name,
+                wrap(
+                    WorkerError::Cancelled,
+                    WorkerError::Operation(repository_error(path.clone())),
+                ),
+                repository_error(path.clone()),
+            ));
+            cases.push((
+                name,
+                wrap(
+                    WorkerError::Operation(repository_error(path.clone())),
+                    WorkerError::Cancelled,
+                ),
+                repository_error(path.clone()),
+            ));
+        }
+    }
+    cases.push((
+        "nested release",
+        WorkerError::ReleaseFailed {
+            cause: Box::new(WorkerError::Cancelled),
+            release: Box::new(WorkerError::StoppingFailed {
+                cause: Box::new(WorkerError::JoinFailed),
+                completion: Box::new(WorkerError::Operation(Error::RepositoryPathUnavailable {
+                    path: path.clone(),
+                })),
+            }),
+        },
+        Error::RepositoryPathUnavailable { path: path.clone() },
+    ));
+    assert_eq!(cases.len(), 9);
+    for (name, error, expected) in cases {
+        let actual = worker_error(error);
+        assert_eq!(actual.code(), expected.code(), "{name}");
+        match (actual, expected) {
+            (
+                Error::RepositoryPathUnavailable { path: actual },
+                Error::RepositoryPathUnavailable { path: expected },
+            )
+            | (
+                Error::RepositoryNotFound { path: actual },
+                Error::RepositoryNotFound { path: expected },
+            ) => assert_eq!(actual, expected, "{name}"),
+            (actual, expected) => panic!("{name}: {actual:?} did not match {expected:?}"),
+        }
+    }
+    assert!(matches!(
+        worker_error(WorkerError::Operation(Error::RemotePeerClosed)),
+        Error::RemotePeerClosed
+    ));
+}
+
 fn leases() -> Arc<agents::LeaseService> {
     Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock::default())).unwrap())
 }
@@ -188,8 +385,8 @@ async fn failed_worker_launch_removes_its_repository_lease_entry() {
     for request in requests {
         assert!(binding.execute(request, Cancellation::default()).await.is_err());
     }
-    let entries = lock(&binding.worker_repository_leases).unwrap();
-    assert_eq!(entries.len(), 0);
+    let entries = lock(&binding.worker_repository_leases.state).unwrap();
+    assert_eq!(entries.held.len(), 0);
 }
 
 #[test]
@@ -207,8 +404,8 @@ fn failed_worker_launch_preserves_shared_repository_lease_entry() {
         .unwrap();
     drop(failed);
 
-    let entries = lock(&binding.worker_repository_leases).unwrap();
-    assert_eq!(entries.len(), 1);
+    let entries = lock(&binding.worker_repository_leases.state).unwrap();
+    assert_eq!(entries.held.len(), 1);
     drop(entries);
 
     let next = binding.worker_repository_lease(admission, "next-worker", &task_id).unwrap();
@@ -236,10 +433,10 @@ fn repository_lease_insert_prunes_dead_entries() {
             drop(lease);
         }
     }
-    let entries = lock(&binding.worker_repository_leases).unwrap();
-    let live = entries.values().filter(|lease| lease.strong_count() > 0).count();
+    let entries = lock(&binding.worker_repository_leases.state).unwrap();
+    let live = entries.held.values().filter(|lease| lease.strong_count() > 0).count();
     assert_eq!(live, 1);
-    assert_eq!(entries.len(), 1);
+    assert_eq!(entries.held.len(), 1);
     drop(entries);
     drop(retained);
 }
@@ -394,6 +591,40 @@ async fn conflict_dispatch_checkpoint_fences_revocation_and_request_cancellation
     ));
     drop(operation);
     assert!(revoking.await.unwrap().unwrap());
+}
+
+#[tokio::test]
+async fn revocation_deactivates_grant_before_waiting_for_worker_slots() {
+    let (root, _, _, binding) = fixture();
+    let welcome = welcome("session-revoke-before-cancel-0001");
+    binding.session_opened(&welcome).unwrap();
+    let grant_id = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
+    let session = binding.session(&welcome.session_id).unwrap();
+    let grant = lock(&session.grants).unwrap().get(&grant_id).cloned().unwrap();
+    let bound =
+        binding.capture_grant(&welcome.session_id, &welcome.incarnation, &grant_id).unwrap();
+    let slots = lock(&session.workers).unwrap();
+    let revoking_session = Arc::clone(&session);
+    let revoking_grant = Arc::clone(&grant);
+    let revoking_id = grant_id.clone();
+    let revoking = std::thread::spawn(move || {
+        cancel_workers(&revoking_session, Some(&revoking_id), Some(&revoking_grant))
+    });
+    let deadline = std::time::Instant::now() + DEADLINE;
+    while grant.active.load(Ordering::SeqCst) {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let stop = RequestStop {
+        job: job_id(&session, "revoke-before-cancel"),
+        cancellation: Cancellation::default(),
+    };
+    assert!(matches!(
+        launch_checkpoint(&bound, &LaunchAbort::default(), &stop),
+        Err(Error::RemoteGrantRevoked)
+    ));
+    drop(slots);
+    revoking.join().unwrap().unwrap();
 }
 
 #[tokio::test]

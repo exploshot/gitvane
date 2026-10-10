@@ -1,8 +1,8 @@
 #![cfg(unix)]
 
 use agents::{
-    LeaseClock, LeaseError, LeaseResult, LeaseService, SystemLeaseClock, WorkerTiming,
-    WorktreeAuthority, start_owned_worker,
+    AdvisoryPublicationStep, LeaseClock, LeaseError, LeaseResult, LeaseService, SystemLeaseClock,
+    WorkerTiming, WorktreeAuthority, start_owned_worker,
 };
 use shared_errors::{Error, WorkerError};
 use shared_types::agent_lease::{
@@ -31,6 +31,251 @@ const LOCK_OBSERVATION_TIMEOUT: Duration = Duration::from_secs(8);
 const LOCK_TEST_PATH: &str = "GITVANE_ADVISORY_LOCK_TEST_PATH";
 const LOCK_READY: &str = "GITVANE_ADVISORY_LOCK_READY";
 const FIRST_ADVISORY_CLOCK_CALL: usize = 3;
+
+fn publication_fault(
+    step: AdvisoryPublicationStep,
+    errno: rustix::io::Errno,
+    orphan: bool,
+    cleanup: bool,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().canonicalize().unwrap();
+    let common = worktree.join(".git");
+    let advisory = common.join("worktrees").join("agent");
+    std::fs::create_dir_all(&advisory).unwrap();
+    if orphan {
+        std::fs::write(advisory.join(ADVISORY_FILE), b"orphan").unwrap();
+    }
+    let observed = Arc::new(AtomicUsize::new(0));
+    let signal = Arc::clone(&observed);
+    let started = Arc::new(AtomicUsize::new(0));
+    let worker_started = Arc::clone(&started);
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    service
+        .observe_advisory_publication(Arc::new(move |current| {
+            if current == step {
+                signal.fetch_add(1, Ordering::SeqCst);
+                return Err(std::io::Error::from_raw_os_error(errno.raw_os_error()));
+            }
+            if cleanup && current == AdvisoryPublicationStep::Link {
+                return Err(std::io::Error::other("force cleanup"));
+            }
+            Ok(())
+        }))
+        .unwrap();
+    let handle = service
+        .register_worktree(Arc::new(Authority::new(worktree.clone(), common, advisory)))
+        .unwrap();
+    let result = start_owned_worker(
+        Arc::clone(&service),
+        handle,
+        OWNER,
+        TASK,
+        WorkerTiming { ttl: RELEASE_TTL, heartbeat_interval: RELEASE_HEARTBEAT },
+        move |_| {
+            worker_started.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(WorkerError::Operation(Error::RepositoryPathUnavailable { path })) if path == worktree
+    ));
+    assert_eq!(observed.load(Ordering::SeqCst), 1);
+    assert_eq!(started.load(Ordering::SeqCst), 0);
+    assert!(service.snapshot().unwrap().is_empty());
+}
+
+fn removed_directory_after_temporary_open(step: AdvisoryPublicationStep, orphan: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().canonicalize().unwrap();
+    let common = worktree.join(".git");
+    let advisory = common.join("worktrees").join("agent");
+    std::fs::create_dir_all(&advisory).unwrap();
+    if orphan {
+        std::fs::write(advisory.join(ADVISORY_FILE), b"orphan").unwrap();
+    }
+    let observed = Arc::new(AtomicUsize::new(0));
+    let signal = Arc::clone(&observed);
+    let removed = advisory.clone();
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    service
+        .observe_advisory_publication(Arc::new(move |current| {
+            if current == step {
+                signal.fetch_add(1, Ordering::SeqCst);
+                std::fs::remove_dir_all(&removed)?;
+            }
+            Ok(())
+        }))
+        .unwrap();
+    let handle = service
+        .register_worktree(Arc::new(Authority::new(worktree.clone(), common, advisory)))
+        .unwrap();
+    let result = start_owned_worker(
+        Arc::clone(&service),
+        handle,
+        OWNER,
+        TASK,
+        WorkerTiming { ttl: RELEASE_TTL, heartbeat_interval: RELEASE_HEARTBEAT },
+        |_| Ok(()),
+    );
+    assert!(matches!(
+        result,
+        Err(WorkerError::Operation(Error::RepositoryPathUnavailable { path })) if path == worktree
+    ));
+    assert_eq!(observed.load(Ordering::SeqCst), 1);
+    assert!(service.snapshot().unwrap().is_empty());
+}
+
+#[test]
+fn publication_lock_open_enoent_is_path_unavailable() {
+    publication_fault(
+        AdvisoryPublicationStep::PublicationLockOpen,
+        rustix::io::Errno::NOENT,
+        false,
+        false,
+    );
+}
+
+#[test]
+fn publication_lock_enoent_is_path_unavailable() {
+    publication_fault(
+        AdvisoryPublicationStep::PublicationLock,
+        rustix::io::Errno::NOENT,
+        false,
+        false,
+    );
+}
+
+#[test]
+fn publication_owner_lock_open_enotdir_is_path_unavailable() {
+    publication_fault(
+        AdvisoryPublicationStep::OwnerLockOpen,
+        rustix::io::Errno::NOTDIR,
+        false,
+        false,
+    );
+}
+
+#[test]
+fn publication_owner_lock_enotdir_is_path_unavailable() {
+    publication_fault(AdvisoryPublicationStep::OwnerLock, rustix::io::Errno::NOTDIR, false, false);
+}
+
+#[test]
+fn publication_existing_open_enotdir_is_path_unavailable() {
+    publication_fault(
+        AdvisoryPublicationStep::ExistingOpen,
+        rustix::io::Errno::NOTDIR,
+        false,
+        false,
+    );
+}
+
+#[test]
+fn publication_owner_truncate_enoent_is_path_unavailable() {
+    publication_fault(
+        AdvisoryPublicationStep::OwnerTruncate,
+        rustix::io::Errno::NOENT,
+        false,
+        false,
+    );
+}
+
+#[test]
+fn publication_owner_write_enotdir_is_path_unavailable() {
+    publication_fault(AdvisoryPublicationStep::OwnerWrite, rustix::io::Errno::NOTDIR, false, false);
+}
+
+#[test]
+fn publication_owner_fsync_enoent_is_path_unavailable() {
+    publication_fault(AdvisoryPublicationStep::OwnerSync, rustix::io::Errno::NOENT, false, false);
+}
+
+#[test]
+fn publication_temporary_open_enotdir_is_path_unavailable() {
+    publication_fault(
+        AdvisoryPublicationStep::TemporaryOpen,
+        rustix::io::Errno::NOTDIR,
+        false,
+        false,
+    );
+}
+
+#[test]
+fn publication_temporary_write_enoent_is_path_unavailable() {
+    publication_fault(
+        AdvisoryPublicationStep::TemporaryWrite,
+        rustix::io::Errno::NOENT,
+        false,
+        false,
+    );
+}
+
+#[test]
+fn publication_temporary_fsync_enotdir_is_path_unavailable() {
+    publication_fault(
+        AdvisoryPublicationStep::TemporarySync,
+        rustix::io::Errno::NOTDIR,
+        false,
+        false,
+    );
+}
+
+#[test]
+fn publication_rename_enoent_is_path_unavailable() {
+    publication_fault(AdvisoryPublicationStep::Rename, rustix::io::Errno::NOENT, true, false);
+}
+
+#[test]
+fn publication_link_enotdir_is_path_unavailable() {
+    publication_fault(AdvisoryPublicationStep::Link, rustix::io::Errno::NOTDIR, false, false);
+}
+
+#[test]
+fn publication_temporary_unlink_enoent_is_path_unavailable() {
+    publication_fault(
+        AdvisoryPublicationStep::TemporaryUnlink,
+        rustix::io::Errno::NOENT,
+        false,
+        false,
+    );
+}
+
+#[test]
+fn publication_directory_fsync_enotdir_is_path_unavailable() {
+    publication_fault(
+        AdvisoryPublicationStep::DirectorySync,
+        rustix::io::Errno::NOTDIR,
+        false,
+        false,
+    );
+}
+
+#[test]
+fn publication_cleanup_unlink_enoent_is_path_unavailable() {
+    publication_fault(
+        AdvisoryPublicationStep::CleanupUnlink,
+        rustix::io::Errno::NOENT,
+        false,
+        true,
+    );
+}
+
+#[test]
+fn removed_directory_after_temporary_open_maps_link_to_path_unavailable() {
+    removed_directory_after_temporary_open(AdvisoryPublicationStep::Link, false);
+}
+
+#[test]
+fn removed_directory_after_temporary_open_maps_rename_to_path_unavailable() {
+    removed_directory_after_temporary_open(AdvisoryPublicationStep::Rename, true);
+}
+
+#[test]
+fn removed_directory_after_temporary_open_maps_unlink_to_path_unavailable() {
+    removed_directory_after_temporary_open(AdvisoryPublicationStep::TemporaryUnlink, false);
+}
 
 struct FirstAdvisoryClock {
     calls: AtomicUsize,
@@ -142,6 +387,56 @@ async fn list_cannot_pass_launch_lock_before_first_advisory() {
     assert!(advisory_absent);
     assert!(matches!(list_lock, Err(rustix::io::Errno::WOULDBLOCK)));
     assert!(advisory_written);
+}
+
+#[test]
+fn removed_directory_after_owner_lock_maps_temporary_open_to_path_unavailable() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().canonicalize().unwrap();
+    let common = worktree.join(".git");
+    let advisory = common.join("worktrees").join("agent");
+    std::fs::create_dir_all(&advisory).unwrap();
+    let (entered_sender, entered_receiver) = mpsc::channel();
+    let (clock_release, clock_released) = mpsc::channel();
+    let clock = FirstAdvisoryClock {
+        calls: AtomicUsize::new(0),
+        entered: entered_sender,
+        release: Mutex::new(clock_released),
+    };
+    let service = Arc::new(LeaseService::new(1, Arc::new(clock)).unwrap());
+    let handle = service
+        .register_worktree(Arc::new(Authority::new(worktree.clone(), common, advisory.clone())))
+        .unwrap();
+    let (launch_sender, launch_receiver) = mpsc::channel();
+    let launch = std::thread::spawn(move || {
+        let result = start_owned_worker(
+            service,
+            handle,
+            OWNER,
+            TASK,
+            WorkerTiming { ttl: RELEASE_TTL, heartbeat_interval: RELEASE_HEARTBEAT },
+            |_| Ok(()),
+        );
+        launch_sender.send(result).unwrap();
+    });
+    entered_receiver.recv_timeout(OBSERVATION_DEADLINE).unwrap();
+    let owner = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(advisory.join(OWNER_LOCK_FILE))
+        .unwrap();
+    assert!(matches!(
+        rustix::fs::flock(&owner, rustix::fs::FlockOperation::NonBlockingLockExclusive),
+        Err(rustix::io::Errno::WOULDBLOCK)
+    ));
+    std::fs::remove_dir_all(&advisory).unwrap();
+    clock_release.send(()).unwrap();
+    let result = launch_receiver.recv_timeout(OBSERVATION_DEADLINE).unwrap();
+    assert!(matches!(
+        result,
+        Err(WorkerError::Operation(Error::RepositoryPathUnavailable { path })) if path == worktree
+    ));
+    launch.join().unwrap();
 }
 
 #[tokio::test]
@@ -548,6 +843,40 @@ async fn malformed_advisory_is_removed_and_reported_after_job_completion() {
             detail,
             ..
         })) if !detail.is_empty()
+    ));
+    assert!(service.snapshot().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn removed_advisory_before_release_is_path_unavailable() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().canonicalize().unwrap();
+    let common = worktree.join(".git");
+    let advisory = common.join("worktrees").join("agent");
+    std::fs::create_dir_all(&advisory).unwrap();
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let handle = service
+        .register_worktree(Arc::new(Authority::new(worktree.clone(), common, advisory.clone())))
+        .unwrap();
+    let (release, released) = mpsc::channel();
+    let worker = start_owned_worker(
+        Arc::clone(&service),
+        handle,
+        OWNER,
+        TASK,
+        WorkerTiming { ttl: RELEASE_TTL, heartbeat_interval: RELEASE_HEARTBEAT },
+        move |_| {
+            released.recv().unwrap();
+            Ok(())
+        },
+    )
+    .unwrap();
+    std::fs::remove_file(advisory.join(ADVISORY_FILE)).unwrap();
+    release.send(()).unwrap();
+    let result = worker.wait().await;
+    assert!(matches!(
+        result,
+        Err(WorkerError::Operation(Error::RepositoryPathUnavailable { path })) if path == worktree
     ));
     assert!(service.snapshot().unwrap().is_empty());
 }

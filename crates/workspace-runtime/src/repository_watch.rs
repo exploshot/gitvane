@@ -1037,24 +1037,25 @@ fn emit_terminal(
         Some(detail) => format!("{detail}; {TOPOLOGY_RESYNC}"),
         None => TOPOLOGY_RESYNC.to_string(),
     });
-    repository_unavailable(event);
+    repository_unavailable(event)?;
     event.ref_changes = None;
     emit(event.clone())?;
     stop.store(true, Ordering::Release);
     Ok(())
 }
 
-fn repository_unavailable(event: &mut RepositoryWatchEvent) -> bool {
+fn repository_unavailable(event: &mut RepositoryWatchEvent) -> Result<bool, Error> {
     match git_engine::repository_metadata(&event.repo_path) {
-        Ok(_) => false,
-        Err(error) => {
+        Ok(_) => Ok(false),
+        Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
             event.error = Some(error.to_string());
             event.unavailable_reason = Some(git_engine::repository_unavailable_reason(
                 std::path::Path::new(&event.repo_path),
             ));
             event.ref_changes = None;
-            true
+            Ok(true)
         }
+        Err(error) => Err(error),
     }
 }
 
@@ -1086,7 +1087,7 @@ fn run_events(
     while !stop.load(Ordering::Acquire) {
         if availability_checked.elapsed() >= REPOSITORY_AVAILABILITY_CHECK_INTERVAL {
             availability_checked = std::time::Instant::now();
-            if repository_unavailable(&mut event) {
+            if repository_unavailable(&mut event)? {
                 event.sequence = event
                     .sequence
                     .checked_add(1)
@@ -1151,7 +1152,7 @@ fn run_events(
                     None => None,
                 };
                 if terminal {
-                    repository_unavailable(&mut event);
+                    repository_unavailable(&mut event)?;
                 }
                 emit(event.clone())?;
                 if terminal {

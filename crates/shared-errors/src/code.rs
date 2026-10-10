@@ -7,6 +7,12 @@ pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
 pub const PROVIDER_FAILURE_CODE: &str = "provider";
 pub const PROVIDER_NOT_FOUND_CODE: &str = "provider_not_found";
 pub const PROVIDER_NOT_FOUND_STATUS: u16 = 404;
+const REPOSITORY_NOT_FOUND_CODE: &str = "repository_not_found";
+const REPOSITORY_PATH_UNAVAILABLE_CODE: &str = "repository_path_unavailable";
+
+pub fn is_repository_unavailable_code(code: &str) -> bool {
+    code == REPOSITORY_NOT_FOUND_CODE || code == REPOSITORY_PATH_UNAVAILABLE_CODE
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorClass {
@@ -262,6 +268,8 @@ define_error_codes! {
     Error::WorktreeOccupiedByAgent { .. } => "worktree_occupied_by_agent", Busy,
     Error::RepositoryLeaseHandoffRefused => "repository_lease_handoff_refused", Refused,
     Error::RepositoryScopeBusy => "repository_scope_busy", Busy,
+    Error::AgentLeaseAdvisoryBusy => "agent_lease_advisory_busy", Busy,
+    Error::AgentLeaseAdvisoryInvalidFile => "agent_lease_advisory_invalid_file", Refused,
     Error::AdvisoryCorpusSyncBusy => "advisory_corpus_sync_busy", Busy,
     Error::RepositoryLeaseStateUnavailable => "repository_lease_state_unavailable", Internal,
     Error::RepositoryLeaseClosed { .. } => "repository_lease_closed", Refused,
@@ -282,12 +290,13 @@ define_error_codes! {
     Error::RemoteProtocol { .. } => "remote_protocol", Transport,
     Error::RemoteWatchRetriesExhausted { .. } => "remote_watch_retries_exhausted", Transport,
     Error::RemoteCleanupLockPoisoned => "remote_cleanup_lock_poisoned", Internal,
+    Error::RemoteGrantRevoked => "remote_grant_revoked", Refused,
     Error::RemoteClone { .. } => "remote_clone", Transport,
     Error::AccountRegistry { .. } => "account_registry", Refused,
     Error::RemoteDaemonArtifactUnavailable => "remote_daemon_artifact_unavailable", Transport,
     Error::Repo { .. } => "repo", Internal,
     Error::CliOutputClosed => "cli_output_closed", Internal,
-    Error::RepositoryNotFound { .. } => "repository_not_found", NotFound,
+    Error::RepositoryNotFound { .. } => REPOSITORY_NOT_FOUND_CODE, NotFound,
     Error::Git { .. } => "git", Internal,
     Error::GitSubprocessTimeout { .. } => "git_subprocess_timeout", Transport,
     Error::OutputLimitExceeded { .. } => "output_limit_exceeded", Refused,
@@ -334,7 +343,7 @@ define_error_codes! {
     Error::RepositoryNotInSession { .. } => "repository_not_in_session", Refused,
     Error::ProviderRepositoryNotAdmitted { .. } => "provider_repository_not_admitted", Refused,
     Error::ProviderAccountInUse { .. } => "provider_account_in_use", Busy,
-    Error::RepositoryPathUnavailable { .. } => "repository_path_unavailable", NotFound,
+    Error::RepositoryPathUnavailable { .. } => REPOSITORY_PATH_UNAVAILABLE_CODE, NotFound,
     Error::GitDirectoryAccessRefused { .. } => "git_directory_access_refused", Refused,
     Error::NonRegularFileAccessRefused { .. } => "non_regular_file_access_refused", Refused,
     Error::ExecutableFileAccessRefused { .. } => "executable_file_access_refused", Refused,

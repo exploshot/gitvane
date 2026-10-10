@@ -71,6 +71,20 @@ fn gitdir_file_reports_invalid_repository_for_missing_target() {
 }
 
 #[test]
+fn existing_directory_with_invalid_git_metadata_is_typed_unavailable() {
+    let fixture = tempfile::tempdir().unwrap();
+    let repository_path = fixture.path().join("repository");
+    std::fs::create_dir(&repository_path).unwrap();
+    std::fs::write(repository_path.join(GIT_DIRECTORY_FILE), "invalid gitdir pointer\n").unwrap();
+    let error = git_engine::repository_metadata(repository_path.to_str().unwrap()).unwrap_err();
+    assert!(matches!(
+        &error,
+        shared_errors::Error::RepositoryPathUnavailable { path } if path == &repository_path
+    ));
+    assert!(shared_errors::is_repository_unavailable_code(error.code()));
+}
+
+#[test]
 fn git_dir_without_work_tree_discovers_the_invocation_directory() {
     const ISOLATED: &str = "GITVANE_REPOSITORY_DISCOVERY_ISOLATED";
     if std::env::var_os(ISOLATED).is_none() {

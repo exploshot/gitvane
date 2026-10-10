@@ -127,6 +127,8 @@ pub enum IpcErrorCode {
     RepositoryLeaseHandoffRefused,
     WorktreeLockedByAgent,
     AgentLeaseNotFound,
+    AgentLeaseAdvisoryBusy,
+    AgentLeaseAdvisoryInvalidFile,
     Store,
     Migration,
     Provider,
@@ -197,6 +199,7 @@ pub enum IpcErrorCode {
     RemoteClone,
     RemoteConnect,
     RemoteDaemonArtifactUnavailable,
+    RemoteGrantRevoked,
     SshConfig,
     RemoteDirectory,
     RemoteHostSpecs,
@@ -338,6 +341,8 @@ define_ipc_error_codes! {
     shared_errors::Error::ProviderAccountInUse { .. } => AccountRegistry,
     shared_errors::Error::WorktreeOccupiedByAgent { .. } => WorktreeOccupiedByAgent,
     shared_errors::Error::AgentLeaseNotFound { .. } => AgentLeaseNotFound,
+    shared_errors::Error::AgentLeaseAdvisoryBusy => AgentLeaseAdvisoryBusy,
+    shared_errors::Error::AgentLeaseAdvisoryInvalidFile => AgentLeaseAdvisoryInvalidFile,
     shared_errors::Error::RepositoryLeaseHandoffRefused => RepositoryLeaseHandoffRefused,
     shared_errors::Error::RepositoryScopeBusy => RepositoryScopeBusy,
     shared_errors::Error::AdvisoryCorpusSyncBusy => AdvisoryCorpusSyncBusy,
@@ -351,6 +356,7 @@ define_ipc_error_codes! {
     shared_errors::Error::RemoteClone { .. } => RemoteClone,
     shared_errors::Error::AccountRegistry { .. } => AccountRegistry,
     shared_errors::Error::RemoteDaemonArtifactUnavailable => RemoteDaemonArtifactUnavailable,
+    shared_errors::Error::RemoteGrantRevoked => RemoteGrantRevoked,
     shared_errors::Error::Repo { .. } => Repo,
     shared_errors::Error::CliOutputClosed => CliOutputClosed,
     shared_errors::Error::RepositoryNotFound { .. } => RepositoryNotFound,
@@ -513,6 +519,13 @@ impl PartialEq for IpcError {
 impl Eq for IpcError {}
 
 impl IpcError {
+    pub fn is_repository_unavailable(&self) -> bool {
+        matches!(
+            self.code,
+            IpcErrorCode::RepositoryNotFound | IpcErrorCode::RepositoryPathUnavailable
+        )
+    }
+
     pub fn not_found(message: impl Into<String>) -> Self {
         Self {
             code: IpcErrorCode::NotFound,

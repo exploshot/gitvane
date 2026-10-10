@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -15,7 +15,6 @@ const MAX_CACHED_DIFF_BYTES: usize = 512 * 1024;
 pub const MAX_IDLE_OVERLAP_SEQUENCES: usize = 128;
 const INVALID_WORKTREE: &str = "worktree is not registered with the repository";
 const GENERATION_ENCODING: &str = "overlap generation cannot be encoded";
-const REPOSITORY_OPEN_OPERATION: &str = "open";
 const OVERLAP_COORDINATOR_UNAVAILABLE: &str = "overlap coordinator is unavailable";
 const OVERLAP_SEQUENCE_EXHAUSTED: &str = "overlap request sequence exhausted";
 const OVERLAP_SUPERSEDED: &str = "superseded by a newer overlap request";
@@ -289,8 +288,8 @@ impl OverlapIndex {
         let mut branch_heads = BTreeMap::new();
         for owner in worktrees {
             checkpoint()?;
-            let reason = if !Path::new(&owner.path).exists() {
-                Some(OverlapUnavailableReason::Missing)
+            let reason = if let Some(reason) = worktree_unavailable_reason(&owner.path)? {
+                Some(reason)
             } else if owner.unavailable_reason.is_some() {
                 Some(OverlapUnavailableReason::CannotOpen)
             } else if owner.branch_name.is_none() {
@@ -310,10 +309,12 @@ impl OverlapIndex {
                 Ok(head) => {
                     branch_heads.insert(owner.path.clone(), head);
                 }
-                Err(Error::Repo { operation, .. }) if operation == REPOSITORY_OPEN_OPERATION => {
-                    mark_unavailable(owner, &mut unavailable);
-                }
-                Err(error) => return Err(error),
+                Err(error) => match worktree_unavailable_reason(&owner.path)? {
+                    Some(reason) => {
+                        unavailable.push(OverlapUnavailable { owner: owner.path.clone(), reason });
+                    }
+                    None => return Err(error),
+                },
             }
         }
         let mut truncated = BTreeMap::<String, OverlapTruncated>::new();
@@ -468,11 +469,8 @@ fn load_changed_ranges(
     if unavailable.iter().any(|entry| entry.owner == owner.path) {
         return Ok(None);
     }
-    if !Path::new(&owner.path).exists() {
-        unavailable.push(OverlapUnavailable {
-            owner: owner.path.clone(),
-            reason: OverlapUnavailableReason::Missing,
-        });
+    if let Some(reason) = worktree_unavailable_reason(&owner.path)? {
+        unavailable.push(OverlapUnavailable { owner: owner.path.clone(), reason });
         return Ok(None);
     }
     match git_engine::changed_ranges_bounded(&owner.path, base, MAX_CACHED_DIFF_BYTES) {
@@ -490,17 +488,14 @@ fn load_changed_ranges(
             cached_diffs.insert(key, None);
             Ok(None)
         }
-        Err(Error::Repo { operation, .. }) if operation == REPOSITORY_OPEN_OPERATION => {
-            mark_unavailable(owner, unavailable);
-            cached_diffs.insert(key, None);
-            Ok(None)
-        }
-        Err(Error::Validation { .. }) if !Path::new(&owner.path).exists() => {
-            mark_unavailable(owner, unavailable);
-            cached_diffs.insert(key, None);
-            Ok(None)
-        }
-        Err(error) => Err(error),
+        Err(error) => match worktree_unavailable_reason(&owner.path)? {
+            Some(reason) => {
+                unavailable.push(OverlapUnavailable { owner: owner.path.clone(), reason });
+                cached_diffs.insert(key, None);
+                Ok(None)
+            }
+            None => Err(error),
+        },
     }
 }
 
@@ -513,13 +508,19 @@ fn mark_cache_truncated(owner: &str, truncated: &mut BTreeMap<String, OverlapTru
     entry.files = true;
 }
 
-fn mark_unavailable(owner: &Worktree, unavailable: &mut Vec<OverlapUnavailable>) {
-    let reason = if Path::new(&owner.path).exists() {
-        OverlapUnavailableReason::CannotOpen
-    } else {
-        OverlapUnavailableReason::Missing
-    };
-    unavailable.push(OverlapUnavailable { owner: owner.path.clone(), reason });
+fn worktree_unavailable_reason(path: &str) -> Result<Option<OverlapUnavailableReason>, Error> {
+    match git_engine::repository_metadata(path) {
+        Ok(_) => Ok(None),
+        Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
+            Ok(Some(match git_engine::repository_unavailable_reason(std::path::Path::new(path)) {
+                shared_types::RepositoryUnavailableReason::Missing => {
+                    OverlapUnavailableReason::Missing
+                }
+                _ => OverlapUnavailableReason::CannotOpen,
+            }))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn record_truncation(

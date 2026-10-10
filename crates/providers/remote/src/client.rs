@@ -49,7 +49,7 @@ use crate::connection::{
 const WIDEST_PROVISIONAL_REQUEST_ID: u64 = u64::MAX;
 const OUTCOME_UNKNOWN: &str =
     "Request outcome is unknown; inspect repository state before retrying";
-const CONNECTION_CLOSED: &str = "remote connection closed";
+const SOCKET_READ_FAILED: &str = "remote socket read failed";
 const ADMISSION_TIMED_OUT: &str = "client request admission timed out";
 
 pub struct RemoteClient<P, R> {
@@ -286,7 +286,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 _bytes: budget,
             }))
             .await
-            .map_err(|_| transport(CONNECTION_CLOSED))?;
+            .map_err(|_| Error::RemotePeerClosed)?;
         match result.await {
             Ok(result) => result,
             Err(_) => {
@@ -294,7 +294,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 if sent_id != 0 {
                     fallback.id = RequestId::new(sent_id)?;
                 }
-                unavailable_response(&fallback, sent_id != 0, CONNECTION_CLOSED)
+                unavailable_response(&fallback, sent_id != 0, Error::RemotePeerClosed)
             }
         }
     }
@@ -303,9 +303,9 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         let admission = async {
             tokio::select! {
                 permit = Arc::clone(&self.bytes).acquire_many_owned(reservation) => {
-                    permit.map_err(|_| transport(CONNECTION_CLOSED))
+                    permit.map_err(|_| Error::RemotePeerClosed)
                 }
-                () = self.sender.closed() => Err(transport(CONNECTION_CLOSED)),
+                () = self.sender.closed() => Err(Error::RemotePeerClosed),
             }
         };
         timeout(self.admission_timeout, admission)
@@ -318,7 +318,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
     }
 
     pub async fn close(&self) -> Result<()> {
-        self.sender.send(Command::Close).await.map_err(|_| transport(CONNECTION_CLOSED))
+        self.sender.send(Command::Close).await.map_err(|_| Error::RemotePeerClosed)
     }
 }
 
@@ -386,7 +386,14 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                         }
                         Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| transport("pong write timed out"))?.map_err(|_| transport("pong write failed"))?; }
                         Some(Ok(Message::Pong(payload))) => heartbeat.pong(&payload)?,
-                        Some(Ok(Message::Close(_))) | None => return Err(limited(loss_limit, RemoteLossLimit::PeerClosed, CONNECTION_CLOSED)),
+                        Some(Ok(Message::Close(_))) | None => return Err(peer_closed(loss_limit)),
+                        Some(Err(error)) => {
+                            let failure = connection::socket_failure(error, SOCKET_READ_FAILED);
+                            if matches!(&failure, Error::RemotePeerClosed) {
+                                return Err(peer_closed(loss_limit));
+                            }
+                            return Err(failure);
+                        }
                         _ => return Err(transport("unsupported or failed WebSocket frame")),
                     }
                 }
@@ -433,7 +440,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                         let now = Instant::now();
                         if now >= entry.deadline {
                             entry.cancellation.request();
-                            if let Some(reply) = entry.reply.take() { let _closed_receiver = reply.send(unavailable_response(&entry.request, true, "remote read timed out")); }
+                            if let Some(reply) = entry.reply.take() { let _closed_receiver = reply.send(unavailable_response(&entry.request, true, transport("remote read timed out"))); }
                         }
                         if entry.cancellation.requested() && !entry.cancel_sent {
                             let cancel = CancelNotification {
@@ -461,7 +468,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
             let _closed_receiver = reply.send(unavailable_response(
                 &entry.request,
                 entry.attempted.load(Ordering::Acquire) != 0,
-                CONNECTION_CLOSED,
+                Error::RemotePeerClosed,
             ));
         }
     }
@@ -475,6 +482,11 @@ fn limited(
 ) -> Error {
     let _already_classified = loss_limit.set(limit);
     transport(reason)
+}
+
+fn peer_closed(loss_limit: &OnceLock<RemoteLossLimit>) -> Error {
+    let _already_classified = loss_limit.set(RemoteLossLimit::PeerClosed);
+    Error::RemotePeerClosed
 }
 
 fn frame_reservation(limits: &TransportLimits) -> Result<u32> {
@@ -541,7 +553,7 @@ fn register_launch<P: RpcOperation, R: 'static>(
 fn unavailable_response<P: RpcOperation, R>(
     request: &RpcRequest<P>,
     attempted: bool,
-    reason: &'static str,
+    closed: Error,
 ) -> Result<RpcResponse<R>> {
     let indeterminate = matches!(
         request.method,
@@ -554,7 +566,7 @@ fn unavailable_response<P: RpcOperation, R>(
     ) || launch(request).is_some()
         || lease_break(request);
     if !attempted || !indeterminate {
-        return Err(transport(reason));
+        return Err(closed);
     }
     Ok(RpcResponse::Failure(RpcErrorResponse {
         jsonrpc: JsonRpcVersion::V2,

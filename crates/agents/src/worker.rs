@@ -30,6 +30,19 @@ pub(crate) struct Supervision {
     pub(crate) shutdown: ShutdownPolicy,
 }
 
+pub struct WorkerStartChecks<'a> {
+    pub before_spawn: &'a dyn Fn() -> WorkerResult<()>,
+    pub worker_start: Arc<dyn Fn() -> WorkerResult<()> + Send + Sync>,
+}
+
+pub(crate) struct WorkerSpec {
+    pub(crate) service: Arc<LeaseService>,
+    pub(crate) worktree: WorktreeHandle,
+    pub(crate) owner: String,
+    pub(crate) task: String,
+    pub(crate) supervision: Supervision,
+}
+
 pub struct WorkerTiming {
     pub ttl: Duration,
     pub heartbeat_interval: Duration,
@@ -111,38 +124,45 @@ where
     F: FnOnce(WorkerContext) -> WorkerResult<()> + Send + 'static,
 {
     spawn_owned(
-        service,
-        worktree,
-        owner,
-        task,
-        Supervision { timing, shutdown: ShutdownPolicy::Bound },
+        WorkerSpec {
+            service,
+            worktree,
+            owner: owner.to_owned(),
+            task: task.to_owned(),
+            supervision: Supervision { timing, shutdown: ShutdownPolicy::Bound },
+        },
         job,
         || (),
+        WorkerStartChecks { before_spawn: &|| Ok(()), worker_start: Arc::new(|| Ok(())) },
     )
 }
 
 pub(crate) fn spawn_owned<F, C>(
-    service: Arc<LeaseService>,
-    worktree: WorktreeHandle,
-    owner: &str,
-    task: &str,
-    supervision: Supervision,
+    spec: WorkerSpec,
     job: F,
     released: C,
+    checks: WorkerStartChecks<'_>,
 ) -> WorkerResult<OwnedWorker>
 where
     F: FnOnce(WorkerContext) -> WorkerResult<()> + Send + 'static,
     C: FnOnce() + Send + 'static,
 {
+    let WorkerSpec { service, worktree, owner, task, supervision } = spec;
+    let WorkerStartChecks { before_spawn, worker_start } = checks;
     let Supervision { timing, shutdown } = supervision;
     timing.validate()?;
-    let session = service.open_session(owner)?;
-    let lease = Arc::new(service.acquire(&session, &worktree, task, timing.ttl)?);
+    let session = service.open_session(&owner)?;
+    let lease = Arc::new(service.acquire(&session, &worktree, &task, timing.ttl)?);
     let id = lease.id();
     let advisory = match worktree.advisory_directory() {
-        Some(directory) => Some(AdvisoryPublication::new(directory, &service, id)?),
+        Some(directory) => {
+            Some(AdvisoryPublication::new(directory, worktree.canonical_path(), &service, id)?)
+        }
         None => None,
     };
+    before_spawn()?;
+    #[cfg(feature = "test-support")]
+    service.notify_worker_thread_start()?;
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = Arc::clone(&cancel);
     let (sender, receiver) = oneshot::channel();
@@ -159,6 +179,7 @@ where
                 move |context, guard| {
                     thread::Builder::new().name(WORKER_NAME.to_owned()).spawn(move || {
                         let _guard = guard;
+                        worker_start()?;
                         context.checkpoint()?;
                         job(context)
                     })

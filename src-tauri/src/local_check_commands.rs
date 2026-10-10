@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, Runtime, State};
 
-use crate::error::{IpcError, IpcErrorCode};
+use crate::error::IpcError;
 use crate::ipc::dispatch::{
     GitOperationKind, repository_scope, run_custom_repository_mutation,
     run_repository_identity_operation,
@@ -204,11 +204,9 @@ pub async fn run_admitted_local_checks(
                 let _runtime = runtime.enter();
                 let admission = match repository_scope().admit(&path) {
                     Ok(admission) => admission,
-                    Err(
-                        Error::RepositoryPathUnavailable { .. }
-                        | Error::RepositoryNotInSession { .. }
-                        | Error::Repo { .. },
-                    ) => return Err(Error::RepositoryPathUnavailable { path }),
+                    Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
+                        return Err(Error::RepositoryPathUnavailable { path });
+                    }
                     Err(error) => return Err(error),
                 };
                 let gate = LocalCheckRepositoryGate {
@@ -228,12 +226,13 @@ pub async fn run_admitted_local_checks(
                             }
                             match repository_scope().validate_repository_admission(&admission) {
                                 Ok(()) => Ok(()),
-                                Err(
-                                    Error::RepositoryPathUnavailable { .. }
-                                    | Error::RepositoryNotInSession { .. }
-                                    | Error::Repo { .. }
-                                    | Error::Validation { .. },
-                                ) => Err(Error::RepositoryPathUnavailable { path: path.clone() }),
+                                Err(error)
+                                    if shared_errors::is_repository_unavailable_code(
+                                        error.code(),
+                                    ) =>
+                                {
+                                    Err(Error::RepositoryPathUnavailable { path: path.clone() })
+                                }
                                 Err(error) => Err(error),
                             }
                         },
@@ -242,12 +241,9 @@ pub async fn run_admitted_local_checks(
                 });
                 match repository_scope().validate_repository_admission(&admission) {
                     Ok(()) => result,
-                    Err(
-                        Error::RepositoryPathUnavailable { .. }
-                        | Error::RepositoryNotInSession { .. }
-                        | Error::Repo { .. }
-                        | Error::Validation { .. },
-                    ) => Err(Error::RepositoryPathUnavailable { path }),
+                    Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
+                        Err(Error::RepositoryPathUnavailable { path })
+                    }
                     Err(error) => Err(error),
                 }
             })
@@ -255,13 +251,13 @@ pub async fn run_admitted_local_checks(
             .map_err(|error| IpcError::from(Error::Ipc { detail: error.to_string() }))?;
             match result {
                 Ok(outcome) => Ok(outcome),
-                Err(Error::RepositoryPathUnavailable { .. }) => {
+                Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
                     unavailable_local_check_report(&store, &request).await
                 }
                 Err(error) => Err(IpcError::from(error)),
             }
         }
-        Err(error) if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+        Err(error) if error.is_repository_unavailable() => {
             unavailable_local_check_report(&store, &request).await
         }
         Err(error) => Err(error),

@@ -158,23 +158,32 @@ fn coupling_denied_read_fails() {
 
 #[test]
 fn coupling_remote_repository_loss_is_typed_unavailable() {
-    let vanished = gitvane_cli::reply::Failure::Remote {
-        code: "repository_path_unavailable",
-        class: shared_errors::ErrorClass::NotFound,
-        message: "repository path is no longer available".to_owned(),
-    };
-
-    let output = insights::present_coupling(Err(vanished), "src/a.ts")
-        .expect("typed repository loss must be unavailable");
-
-    assert_eq!(output.result["status"], "unavailable");
-    assert_eq!(output.result["reason"], "repository");
-    assert_eq!(output.exit_code(), 0);
+    let errors = [
+        shared_errors::Error::RepositoryPathUnavailable { path: "missing".into() },
+        shared_errors::Error::RepositoryNotFound { path: "missing".into() },
+    ];
+    assert_eq!(errors.len(), 2);
+    for error in errors {
+        let code = error.code();
+        let local = gitvane_cli::reply::Failure::Local(error);
+        let remote = gitvane_cli::reply::Failure::Remote {
+            code,
+            class: shared_errors::ErrorClass::NotFound,
+            message: "unrelated diagnostic".to_owned(),
+        };
+        for failure in [local, remote] {
+            let output = insights::present_coupling(Err(failure), "src/a.ts")
+                .expect("typed repository loss must be unavailable");
+            assert_eq!(output.result["status"], "unavailable");
+            assert_eq!(output.result["reason"], "repository");
+            assert_eq!(output.exit_code(), 0);
+        }
+    }
 }
 
 #[tokio::test]
 async fn coupling_remote_session_loss_is_typed_unavailable() {
-    let lost = shared_errors::Error::RemoteTransport { reason: "remote connection closed" };
+    let lost = shared_errors::Error::RemotePeerClosed;
 
     let output = insights::present_coupling(Err(lost.into()), "src/a.ts")
         .expect("typed session loss must be unavailable");
@@ -403,7 +412,7 @@ fn coupling_missing_explicit_repository_is_typed_unavailable() {
 }
 
 #[test]
-fn explicit_repository_permission_error_is_not_unavailable() {
+fn explicit_repository_permission_error_is_unavailable() {
     let selected = Path::new("denied-repository");
     let error = gitvane_cli::target::canonicalized_repository_path(
         selected,
@@ -412,11 +421,26 @@ fn explicit_repository_permission_error_is_not_unavailable() {
     .expect_err("repository selection must fail");
     assert!(matches!(
         error,
+        gitvane_cli::Failure::Local(shared_errors::Error::RepositoryPathUnavailable { path })
+            if path.as_path() == selected
+    ));
+}
+
+#[test]
+fn explicit_repository_host_io_error_remains_an_error() {
+    let selected = Path::new("unreadable-repository");
+    let error = gitvane_cli::target::canonicalized_repository_path(
+        selected,
+        Err(std::io::Error::from(IoErrorKind::Other)),
+    )
+    .expect_err("host I/O failure must fail");
+    assert!(matches!(
+        error,
         gitvane_cli::Failure::Local(shared_errors::Error::Repo {
             operation: "cli_repository_selection",
             path: Some(path),
-            detail,
-        }) if path.as_path() == selected && !detail.is_empty()
+            ..
+        }) if path.as_path() == selected
     ));
 }
 

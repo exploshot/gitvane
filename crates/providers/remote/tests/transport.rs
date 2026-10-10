@@ -37,7 +37,6 @@ const AUTH_SECRET_BYTES: usize = 32;
 const AUTH_SECRET_HEX_BYTE: &str = "07";
 const SOCKET_URL: &str = "ws://localhost/gitvane";
 const CAPACITY_EXHAUSTED: &str = "client request capacity exhausted";
-const CONNECTION_CLOSED: &str = "remote connection closed";
 const ADMISSION_TIMED_OUT: &str = "client request admission timed out";
 const GRANT: &str = "fixture-grant-one";
 const HOST_GRANT: &str = "fixture-host-grant-one";
@@ -568,10 +567,7 @@ async fn disconnect_and_server_task_abort_cancel_reads_and_close_sessions() -> T
         count(&state.sessions, 0).await?;
         let held_result = timeout(WAIT, held).await??;
         let Err(error) = held_result else { panic!("held request must fail after disconnect") };
-        let Error::RemoteTransport { reason } = error else {
-            panic!("expected RemoteTransport, got {error:?}")
-        };
-        assert_eq!(reason, "remote connection closed");
+        assert!(matches!(&error, Error::RemotePeerClosed), "{error:?}");
     }
     Ok(())
 }
@@ -1105,10 +1101,7 @@ async fn close_and_driver_failure_wake_queued_mutations_as_unsent() -> TestResul
         }
         let unsent = timeout(WAIT, queued).await??;
         let Err(error) = unsent else { panic!("an unsent mutation must not report unknown") };
-        let Error::RemoteTransport { reason } = error else {
-            panic!("expected RemoteTransport, got {error:?}")
-        };
-        assert_eq!(reason, CONNECTION_CLOSED, "abort={abort}");
+        assert!(matches!(&error, Error::RemotePeerClosed), "abort={abort}: {error:?}");
         assert_unknown(timeout(WAIT, attempted).await???);
         count(&state.cancelled, 1).await?;
         assert_eq!(state.started.load(Ordering::SeqCst), 1, "abort={abort}");
@@ -1309,10 +1302,7 @@ async fn invalidations_and_reads_share_a_connection_without_blocking_each_other(
     timeout(WAIT, task).await???;
     let closed = timeout(WAIT, received.next()).await?;
     let Err(error) = closed else { panic!("a closed invalidation channel must be refused") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "invalidation connection ended");
+    assert!(matches!(&error, Error::RemotePeerClosed), "{error:?}");
     Ok(())
 }
 
@@ -1613,16 +1603,10 @@ async fn shutdown_joins_driver_and_settles_admitted_read() -> TestResult {
     shutdown??;
     let admitted_read = response??;
     let Err(error) = admitted_read else { panic!("an admitted read must fail after shutdown") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "remote connection closed");
+    assert!(matches!(&error, Error::RemotePeerClosed), "{error:?}");
     let disconnected = disconnected?;
     let Err(error) = disconnected else { panic!("invalidations must end after shutdown") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "invalidation connection ended");
+    assert!(matches!(&error, Error::RemotePeerClosed), "{error:?}");
     assert_eq!(state.started.load(Ordering::SeqCst), 1);
     assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
     Ok(())
@@ -1748,10 +1732,7 @@ async fn shutdown_after_driver_failure_discards_buffered_invalidations() -> Test
     assert!(matches!(result, Err(Error::RemoteTransport { reason: "invalid server envelope" })));
     let driver_failure = timeout(WAIT, events.next()).await?;
     let Err(error) = driver_failure else { panic!("invalidations must end after driver failure") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "invalidation connection ended");
+    assert!(matches!(&error, Error::RemotePeerClosed), "{error:?}");
     Ok(())
 }
 

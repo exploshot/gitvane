@@ -536,9 +536,10 @@ fn assert_channel_refusal(error: &RemoteConnectError) {
     fn is_invalidation_connection_end(err: &RemoteConnectError) -> bool {
         matches!(
             err,
-            RemoteConnectError::Protocol(Error::RemoteTransport {
-                reason: INVALIDATION_CONNECTION_ENDED,
-            })
+            RemoteConnectError::Protocol(
+                Error::RemoteTransport { reason: INVALIDATION_CONNECTION_ENDED }
+                    | Error::RemotePeerClosed
+            )
         )
     }
 
@@ -572,9 +573,10 @@ fn assert_unregistered_output_refusal(error: &RemoteConnectError) {
     fn is_invalidation_connection_end(err: &RemoteConnectError) -> bool {
         matches!(
             err,
-            RemoteConnectError::Protocol(Error::RemoteTransport {
-                reason: INVALIDATION_CONNECTION_ENDED,
-            })
+            RemoteConnectError::Protocol(
+                Error::RemoteTransport { reason: INVALIDATION_CONNECTION_ENDED }
+                    | Error::RemotePeerClosed
+            )
         )
     }
 

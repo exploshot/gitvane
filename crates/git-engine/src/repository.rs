@@ -612,7 +612,7 @@ fn validate_bound_workdir(binding: &RepositoryBinding) -> Result<(), Error> {
 
 pub fn repository_metadata(repo_path: &str) -> Result<RepositoryMetadata, Error> {
     let repository = open_repository(repo_path)?;
-    repository_directories(&repository)
+    repository_metadata_result(repo_path, repository_directories(&repository))
 }
 
 #[cfg(unix)]
@@ -620,7 +620,16 @@ pub fn repository_metadata_with_common_pin(
     repo_path: &str,
 ) -> Result<(RepositoryMetadata, std::fs::File), Error> {
     let repository = open_repository(repo_path)?;
-    repository_directories_with_common_pin(&repository)
+    repository_metadata_result(repo_path, repository_directories_with_common_pin(&repository))
+}
+
+fn repository_metadata_result<T>(repo_path: &str, result: Result<T, Error>) -> Result<T, Error> {
+    result.map_err(|error| match error {
+        Error::Validation { .. } => {
+            Error::RepositoryPathUnavailable { path: PathBuf::from(repo_path) }
+        }
+        other => other,
+    })
 }
 
 fn repository_directories(repository: &Repository) -> Result<RepositoryMetadata, Error> {
@@ -676,7 +685,12 @@ fn directory_identity(path: &Path) -> Result<RepositoryFileIdentity, Error> {
 }
 
 pub(crate) fn repository_directory_error(path: &Path, error: std::io::Error) -> Error {
-    if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) {
+    if matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound
+            | std::io::ErrorKind::NotADirectory
+            | std::io::ErrorKind::PermissionDenied
+    ) {
         return Error::RepositoryPathUnavailable { path: path.to_path_buf() };
     }
     Error::Repo {
@@ -837,17 +851,7 @@ fn open_repository_at(path: &Path) -> Result<Repository, Error> {
         Some(git_dir) => git_dir.as_path(),
         None => path,
     };
-    let repository = Repository::open(open_path).map_err(|err| {
-        if err.code() == ErrorCode::NotFound {
-            Error::RepositoryPathUnavailable { path: open_path.to_path_buf() }
-        } else {
-            Error::Repo {
-                operation: OPEN_OPERATION,
-                path: Some(open_path.to_path_buf()),
-                detail: err.message().to_string(),
-            }
-        }
-    })?;
+    let repository = open_repository_path(open_path)?;
     if selection.is_some_and(|selection| selection.git_dir.is_some()) {
         repository.set_workdir(path, false).map_err(|error| git_err(SELECT_OPERATION, error))?;
     }
@@ -892,7 +896,7 @@ pub(crate) fn open_pinned_repository(directory: &std::fs::File) -> Result<Reposi
         RepositoryOpenFlags::NO_SEARCH | RepositoryOpenFlags::NO_DOTGIT,
         &[] as &[&OsStr],
     )
-    .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+    .map_err(|_| Error::RepositoryPathUnavailable { path: expected.workdir.clone() })?;
     let actual = repository_directories(&repository)?;
     if actual.gitdir_identity != expected.metadata.gitdir_identity
         || actual.common_identity != expected.metadata.common_identity
@@ -1166,9 +1170,9 @@ fn repository_metadata_io(error: impl std::fmt::Display) -> Error {
 
 pub(crate) fn open_repository_directory(
     path: &Path,
-    operation: &'static str,
+    _operation: &'static str,
 ) -> Result<Repository, Error> {
-    let repository = Repository::open(path).map_err(|error| git_err(operation, error))?;
+    let repository = open_repository_path(path)?;
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
         let binding = binding.borrow();
         if let Some(binding) = binding.as_ref() {
@@ -1330,9 +1334,9 @@ fn local_check_cache_error(path: &Path, detail: impl Into<String>) -> Error {
 
 pub(crate) fn open_repository_worktree(
     path: &Path,
-    operation: &'static str,
+    _operation: &'static str,
 ) -> Result<Repository, Error> {
-    let repository = Repository::open(path).map_err(|error| git_err(operation, error))?;
+    let repository = open_repository_path(path)?;
     verify_worktree_binding(path, &repository)?;
     Ok(repository)
 }
@@ -1453,8 +1457,9 @@ pub(crate) fn with_admitted_worktree<T>(
                 }
             };
             if worktree.path() == path && registered == requested {
-                let repository = Repository::open_from_worktree(&worktree)
-                    .map_err(|error| git_err(operation, error))?;
+                let repository = Repository::open_from_worktree(&worktree).map_err(|_| {
+                    Error::RepositoryPathUnavailable { path: worktree.path().to_path_buf() }
+                })?;
                 metadata = Some(repository_directories(&repository)?);
                 break;
             }
@@ -1464,7 +1469,7 @@ pub(crate) fn with_admitted_worktree<T>(
     let Some(registered_metadata) = registered_metadata else {
         return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
     };
-    let repository = Repository::open(&requested).map_err(|error| git_err(operation, error))?;
+    let repository = open_repository_path(&requested)?;
     let metadata = repository_directories(&repository)?;
     if metadata != registered_metadata
         || metadata.common_identity != outer.metadata.common_identity
@@ -1487,8 +1492,9 @@ pub(crate) fn open_repository_from_worktree(
     operation: &'static str,
 ) -> Result<Repository, Error> {
     with_admitted_worktree(worktree.path(), operation, || {
-        let repository =
-            Repository::open_from_worktree(worktree).map_err(|error| git_err(operation, error))?;
+        let repository = Repository::open_from_worktree(worktree).map_err(|_| {
+            Error::RepositoryPathUnavailable { path: worktree.path().to_path_buf() }
+        })?;
         verify_worktree_binding(worktree.path(), &repository)?;
         Ok(repository)
     })
@@ -1570,6 +1576,11 @@ pub(crate) fn subprocess_git_directory(repository: &Repository) -> Result<PathBu
 
 pub(crate) fn git_err(operation: &'static str, err: git2::Error) -> Error {
     Error::Git { operation, detail: err.message().to_string() }
+}
+
+fn open_repository_path(path: &Path) -> Result<Repository, Error> {
+    Repository::open(path)
+        .map_err(|_| Error::RepositoryPathUnavailable { path: path.to_path_buf() })
 }
 
 pub(crate) fn observed_ref_target(

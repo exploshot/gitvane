@@ -18,16 +18,21 @@ fn denied_coupling_read_remains_an_ipc_error() {
 #[test]
 fn remote_repository_loss_is_typed_unavailable() {
     let selected = vec!["src/a.ts".to_owned()];
-    let lost = Err(IpcError::repository_path_unavailable("remote repository is missing"));
-
-    let report = validate_coupling_read(lost, &selected).expect("unavailable report");
-
-    assert!(matches!(
-        report,
-        shared_types::repository_insights::CouplingReport::Unavailable {
-            reason: shared_types::repository_insights::CouplingUnavailableReason::Repository
-        }
-    ));
+    let errors = [
+        shared_errors::Error::RepositoryPathUnavailable { path: "missing".into() },
+        shared_errors::Error::RepositoryNotFound { path: "missing".into() },
+    ];
+    assert_eq!(errors.len(), 2);
+    for error in errors {
+        let report = validate_coupling_read(Err(IpcError::from(error)), &selected)
+            .expect("unavailable report");
+        assert!(matches!(
+            report,
+            shared_types::repository_insights::CouplingReport::Unavailable {
+                reason: shared_types::repository_insights::CouplingUnavailableReason::Repository
+            }
+        ));
+    }
 }
 
 #[test]
@@ -66,21 +71,29 @@ fn vanished_repository_coupling_read_is_typed_unavailable() {
 }
 
 #[test]
-fn admitted_scope_refusal_for_an_existing_path_remains_an_ipc_error() {
+fn admitted_scope_refusal_for_an_existing_nonrepository_is_unavailable() {
     let selected = vec!["src/a.ts".to_owned()];
     let directory = tempfile::tempdir().expect("directory");
     let denied = Err(IpcError::from(shared_errors::Error::RepositoryNotInSession {
         path: Some(directory.path().to_path_buf()),
     }));
 
-    let error = validate_coupling_read(denied, &selected).expect_err("denied read must fail");
-
-    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
+    let report = validate_coupling_read(denied, &selected).expect("unavailable report");
+    assert!(matches!(
+        report,
+        shared_types::repository_insights::CouplingReport::Unavailable {
+            reason: shared_types::repository_insights::CouplingUnavailableReason::Repository
+        }
+    ));
 }
 
 #[test]
 fn denied_metadata_error_does_not_mark_repository_unavailable() {
-    let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    let denied = shared_errors::Error::Repo {
+        operation: "repository_metadata",
+        path: None,
+        detail: "host I/O failure".to_owned(),
+    };
     let refusal = IpcError::from(shared_errors::Error::RepositoryNotInSession { path: None });
 
     let error = unavailable_for_scope_refusal(refusal, Err(denied))

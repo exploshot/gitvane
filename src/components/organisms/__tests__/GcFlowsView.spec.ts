@@ -100,7 +100,7 @@ describe('GcFlowsView', () => {
     expect(rows[1]?.text()).toContain(AGENT_WORKBENCH_COPY.runTitle(
       AGENT_WORKBENCH_COPY.runKinds.author, second.runId.slice(0, AGENT_RUN_SHORT_ID_LENGTH)))
     expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain('Loading run history')
-    expect(wrapper.get('[data-flow="example"]').exists()).toBe(true)
+    expect(wrapper.find('[data-flow="example"]').exists()).toBe(true)
     await rows[1]?.trigger('click')
     expect(wrapper.emitted('selectRun')).toEqual([[second.runId]])
     await wrapper.setProps({ runId: second.runId, runHistoryPhase: 'unavailable' })

@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "906b1eb71cb747255cb06d98ccafca905f084b34",
-  "commandCount": 340,
+  "baselineCommit": "034f1109850c3d6def7085ef45963dd1d9c22217",
+  "commandCount": 341,
   "commands": [
     "send_bus_message",
     "get_gui_bus_principal",
@@ -167,6 +167,7 @@
     "get_graph_date_selection",
     "get_graph_heat_range",
     "get_commit_graph_page",
+    "search_history",
     "issue_job_sequence",
     "get_job_progress",
     "cancel_job",
@@ -344,6 +345,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 245761,
-  "sha256": "2d268ed42e69763cf69daff30f591255d8eea55d040bc4be042b994c2a67a43f"
+  "byteLength": 246445,
+  "sha256": "8d5567840cde329b0d354587428374c953491d92faec4fd436f1d0bc1020f742"
 }

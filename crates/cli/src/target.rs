@@ -15,7 +15,7 @@ use shared_types::remote_protocol::{
 };
 use shared_types::{AgentWorktreeLease, JobCancelRequest, JobId, JobProgress};
 use std::io::{ErrorKind, Read};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -54,6 +54,7 @@ const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
 const TOKEN_UNREADABLE: &str = "daemon token could not be read";
 const NONCE_OPERATION: &str = "cli_handshake_nonce";
 const DAEMON_RUNTIME_INSPECTION: &str = "daemon_runtime_inspection";
+const DAEMON_RUNTIME_DISCOVERY: &str = "daemon_runtime_discovery";
 const DAEMON_SOCKET_INSPECTION: &str = "daemon_socket_inspection";
 const DAEMON_SOCKET_CONNECT: &str = "daemon_socket_connect";
 const REMOTE_REQUEST_EXCEEDS_LIMIT: &str = "remote request exceeds the negotiated transfer limit";
@@ -1149,7 +1150,9 @@ impl Remote {
                         }
                         let mut candidates = Vec::new();
                         for entry in entries {
-                            let entry = entry.map_err(|_| daemon_error())?;
+                            let entry = entry.map_err(|error| {
+                                daemon_io(DAEMON_RUNTIME_DISCOVERY, &base, error)
+                            })?;
                             if entry
                                 .file_name()
                                 .to_string_lossy()
@@ -1167,8 +1170,8 @@ impl Remote {
                         candidates
                     }
                     Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
-                    Err(_) => {
-                        return Err(daemon_error());
+                    Err(error) => {
+                        return Err(daemon_io(DAEMON_RUNTIME_DISCOVERY, &base, error));
                     }
                 }
             }
@@ -1177,7 +1180,7 @@ impl Remote {
         for runtime in candidates {
             let private = match private_runtime_directory(&runtime) {
                 Ok(private) => private,
-                Err(error) if explicit.is_some() => return Err(error),
+                Err(Failure::Local(Error::Validation { .. })) if explicit.is_none() => continue,
                 Err(error) => return Err(error),
             };
             if !private {
@@ -1197,10 +1200,12 @@ impl Remote {
                     }
                     Err(_) => continue,
                 };
-            let token = match read_token(&runtime.join(TOKEN_NAME)) {
+            let token_path = runtime.join(TOKEN_NAME);
+            let token = match read_token(&token_path) {
                 Ok(token) => token,
-                Err(error) if explicit.is_some() => return Err(error),
-                Err(_) => continue,
+                Err(Failure::Local(Error::Validation { .. })) if explicit.is_none() => continue,
+                Err(_) if explicit.is_none() && absent_token(&token_path)? => continue,
+                Err(error) => return Err(error),
             };
             let secret = AuthSecret::from_bytes(token);
             let client = match tokio::time::timeout(
@@ -1321,9 +1326,19 @@ fn daemon_socket_absent(socket: &Path, error: &std::io::Error) -> Result<bool, F
         return Ok(false);
     }
     match std::fs::symlink_metadata(socket) {
-        Ok(_) => Ok(false),
+        Ok(metadata) => {
+            Ok(error.kind() == ErrorKind::ConnectionRefused && metadata.file_type().is_socket())
+        }
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
         Err(error) => Err(daemon_io(DAEMON_SOCKET_INSPECTION, socket, error)),
+    }
+}
+
+fn absent_token(path: &Path) -> Result<bool, Failure> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(daemon_io(DAEMON_RUNTIME_INSPECTION, path, error)),
     }
 }
 

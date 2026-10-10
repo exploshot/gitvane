@@ -32,6 +32,16 @@ describe('GcCiInsights', () => {
     expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
   })
 
+  it('loads provider CI without a linked local repository path', async () => {
+    commands.getCiInsights.mockResolvedValue({ status: 'ok', data: {
+      kind: 'unavailable', data: { reason: 'noCheckHistory' },
+    } })
+    const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: null } })
+    await flushPromises()
+    expect(commands.getCiInsights).toHaveBeenCalledWith(repository, 7)
+    expect(wrapper.text()).toContain('No check history is available')
+  })
+
   it('shows typed unavailable data and ignores a late response for another repository', async () => {
     let resolveOld: (value: unknown) => void = () => {}
     commands.getCiInsights.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
@@ -118,7 +128,7 @@ describe('GcCiInsights', () => {
     expect(wrapper.text()).toContain('No check history is available')
   })
 
-  it('drops a pending CI result when its repository path disappears', async () => {
+  it('keeps a pending provider CI result when its local repository path disappears', async () => {
     let resolveOld: (value: unknown) => void = () => {}
     commands.getCiInsights.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
     const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
@@ -129,7 +139,6 @@ describe('GcCiInsights', () => {
     } } })
     await flushPromises()
     expect(commands.getCiInsights).toHaveBeenCalledTimes(1)
-    expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(true)
-    expect(wrapper.find('[data-ui="ci-insights.sample"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="ci-insights.sample"]').text()).toContain('1 observed attempt')
   })
 })

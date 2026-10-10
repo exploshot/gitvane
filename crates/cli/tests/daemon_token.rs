@@ -1,3 +1,4 @@
+use crate::common;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -16,6 +17,8 @@ const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const GRANT: &str = "main";
 const TOKEN_REJECTION_DEADLINE: Duration = Duration::from_secs(2);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+const DISCOVERY_ARGS: [&str; 7] =
+    ["agent", "conflict", "dispatch", "missing-operation", "feature/conflict", "account", "model"];
 
 fn remote_status(runtime: &std::path::Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
@@ -73,13 +76,53 @@ fn daemon_target_distinguishes_absent_socket_from_connect_failures() {
     assert_eq!(remote_status_code(runtime.path()), UNAVAILABLE_CODE);
     let listener = UnixListener::bind(&socket).unwrap();
     drop(listener);
-    assert_eq!(remote_status_code(runtime.path()), REPO_CODE);
+    assert!(std::fs::symlink_metadata(&socket).is_ok());
+    assert_eq!(remote_status_code(runtime.path()), UNAVAILABLE_CODE);
     std::fs::remove_file(&socket).unwrap();
     std::os::unix::fs::symlink("missing", &socket).unwrap();
     assert_eq!(remote_status_code(runtime.path()), REPO_CODE);
     std::fs::remove_file(&socket).unwrap();
     std::fs::create_dir(&socket).unwrap();
     assert_eq!(remote_status_code(runtime.path()), REPO_CODE);
+}
+
+fn discovery_status_code(repository: &std::path::Path, base: &std::path::Path) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(repository)
+        .arg("--json")
+        .args(DISCOVERY_ARGS)
+        .env("GITVANE_DAEMON_RUNTIME_BASE", base)
+        .env_remove("GITVANE_DAEMON_RUNTIME_DIR")
+        .env("GITVANE_DATA_DIR", base.parent().unwrap().join("app-data"))
+        .output()
+        .unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    reply["code"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn daemon_discovery_preserves_runtime_io_failures() {
+    let fixture = common::repository();
+    let missing = fixture.temp.path().join("missing-runtime-base");
+    assert_eq!(discovery_status_code(&fixture.path, &missing), "remote_transport");
+
+    let base = fixture.temp.path().join("runtime-base");
+    std::fs::write(&base, b"not a directory").unwrap();
+    assert_eq!(discovery_status_code(&fixture.path, &base), REPO_CODE);
+
+    std::fs::remove_file(&base).unwrap();
+    std::fs::create_dir(&base).unwrap();
+    std::fs::set_permissions(&base, std::fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE))
+        .unwrap();
+    let runtime = base.join("gv-unreadable-token");
+    std::fs::create_dir(&runtime).unwrap();
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE))
+        .unwrap();
+    std::fs::create_dir(runtime.join(TOKEN_NAME)).unwrap();
+    let listener = UnixListener::bind(runtime.join(SOCKET_NAME)).unwrap();
+    assert_eq!(discovery_status_code(&fixture.path, &base), "credential_file");
+    drop(listener);
 }
 
 #[test]

@@ -27,7 +27,7 @@ async function refresh(): Promise<void> {
   const repository = props.repository
   result.value = { kind: 'unavailable', data: { reason: 'repositoryUnavailable' } }
   failure.value = null
-  if (repository === null || props.repoPath === null) {
+  if (repository === null) {
     loading.value = false
     return
   }
@@ -50,7 +50,7 @@ async function refresh(): Promise<void> {
   }
 }
 
-watch(() => [props.repository?.connectionId, props.repository?.remoteId, props.repository?.fullPath, props.number, props.repoPath], () => { void refresh() }, { immediate: true })
+watch(() => [props.repository?.connectionId, props.repository?.remoteId, props.repository?.fullPath, props.number], () => { void refresh() }, { immediate: true })
 onBeforeUnmount(() => { generation += 1 })
 </script>
 

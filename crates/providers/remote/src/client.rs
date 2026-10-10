@@ -18,7 +18,7 @@ use shared_types::remote_workers::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
     Arc, OnceLock,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::time::Duration;
 
@@ -68,6 +68,7 @@ pub struct RemoteClient<P, R> {
     catalog: RepositoryGrants,
     driver: Mutex<Option<JoinHandle<Result<()>>>>,
     loss_limit: Arc<OnceLock<RemoteLossLimit>>,
+    peer_closed: Arc<AtomicBool>,
 }
 
 struct ClientStreams {
@@ -166,6 +167,8 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         let streams = ClientStreams { invalidations: events, progress: frames, workers: outputs };
         let loss_limit = Arc::new(OnceLock::new());
         let driver_loss_limit = Arc::clone(&loss_limit);
+        let peer_closed = Arc::new(AtomicBool::new(false));
+        let driver_peer_closed = Arc::clone(&peer_closed);
         let driver = tokio::spawn(async move {
             let _disconnected = CancelOnDrop(disconnected);
             let _progress_disconnected = CancelOnDrop(progress_disconnected);
@@ -177,6 +180,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 streams,
                 DriverSession { welcome: event_welcome, granted },
                 &driver_loss_limit,
+                &driver_peer_closed,
             )
             .await
         });
@@ -196,6 +200,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
             catalog,
             driver: Mutex::new(Some(driver)),
             loss_limit,
+            peer_closed,
         })
     }
 
@@ -234,6 +239,9 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
     }
 
     pub async fn request(&self, grant_id: RemoteGrantId, params: P) -> Result<RpcResponse<R>> {
+        if self.peer_closed.load(Ordering::Acquire) {
+            return Err(Error::RemotePeerClosed);
+        }
         let slot = Arc::clone(&self.slots)
             .try_acquire_owned()
             .map_err(|_| transport("client request capacity exhausted"))?;
@@ -286,7 +294,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 _bytes: budget,
             }))
             .await
-            .map_err(|_| transport(CONNECTION_CLOSED))?;
+            .map_err(|_| self.closed_error())?;
         match result.await {
             Ok(result) => result,
             Err(_) => {
@@ -294,7 +302,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 if sent_id != 0 {
                     fallback.id = RequestId::new(sent_id)?;
                 }
-                unavailable_response(&fallback, sent_id != 0, transport(CONNECTION_CLOSED))
+                unavailable_response(&fallback, sent_id != 0, self.closed_error())
             }
         }
     }
@@ -303,9 +311,9 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         let admission = async {
             tokio::select! {
                 permit = Arc::clone(&self.bytes).acquire_many_owned(reservation) => {
-                    permit.map_err(|_| transport(CONNECTION_CLOSED))
+                    permit.map_err(|_| self.closed_error())
                 }
-                () = self.sender.closed() => Err(transport(CONNECTION_CLOSED)),
+                () = self.sender.closed() => Err(self.closed_error()),
             }
         };
         timeout(self.admission_timeout, admission)
@@ -319,6 +327,14 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
 
     pub async fn close(&self) -> Result<()> {
         self.sender.send(Command::Close).await.map_err(|_| transport(CONNECTION_CLOSED))
+    }
+
+    fn closed_error(&self) -> Error {
+        if self.peer_closed.load(Ordering::Acquire) {
+            Error::RemotePeerClosed
+        } else {
+            transport(CONNECTION_CLOSED)
+        }
     }
 }
 
@@ -335,6 +351,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
     streams: ClientStreams,
     session: DriverSession,
     loss_limit: &OnceLock<RemoteLossLimit>,
+    peer_closed_state: &AtomicBool,
 ) -> Result<()> {
     let DriverSession { welcome, granted } = session;
     let mut event_order = InvalidationOrder::default();
@@ -463,6 +480,9 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
             }
         }
     }.await;
+    if matches!(&result, Err(Error::RemotePeerClosed)) {
+        peer_closed_state.store(true, Ordering::Release);
+    }
     for (_, mut entry) in pending {
         if let Some(reply) = entry.reply.take() {
             let error = if matches!(&result, Err(Error::RemotePeerClosed)) {

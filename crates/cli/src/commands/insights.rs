@@ -493,8 +493,6 @@ fn repository_gone(error: &Failure) -> bool {
 
 fn remote_session_lost(error: &Failure) -> bool {
     matches!(error.code(), "remote_session_unavailable" | "remote_peer_closed")
-        || matches!(error, Failure::Local(Error::RemoteTransport { reason })
-            if *reason == crate::target::DAEMON_UNREACHABLE)
 }
 
 pub fn present(hotspots: FileHotspots) -> Result<Output, Failure> {

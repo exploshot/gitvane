@@ -218,6 +218,8 @@ pub enum Error {
     RemotePeerClosed,
     #[error("remote session is unavailable")]
     RemoteSessionUnavailable,
+    #[error("provider sign-in session is unavailable")]
+    OAuthSessionUnavailable,
     #[error("{message}")]
     RemoteConnection { message: String },
     #[error("{message}")]

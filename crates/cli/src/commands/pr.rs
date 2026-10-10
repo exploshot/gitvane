@@ -586,17 +586,15 @@ fn unavailable_target_failure(error: &Failure) -> bool {
             | "transport_repository_not_found"
             | "remote_peer_closed"
             | "remote_session_unavailable"
-    ) || matches!(error, Failure::Local(Error::RemoteTransport { reason })
-        if *reason == crate::target::DAEMON_UNREACHABLE)
-        || matches!(
-            error,
-            Failure::Local(
-                Error::Repo { .. }
-                    | Error::Git { .. }
-                    | Error::Worktree { .. }
-                    | Error::Validation { .. }
-            )
+    ) || matches!(
+        error,
+        Failure::Local(
+            Error::Repo { .. }
+                | Error::Git { .. }
+                | Error::Worktree { .. }
+                | Error::Validation { .. }
         )
+    )
 }
 
 pub async fn run_resolve(global: &GlobalArgs) -> Result<Output, Failure> {

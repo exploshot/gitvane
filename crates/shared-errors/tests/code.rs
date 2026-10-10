@@ -32,6 +32,13 @@ fn history_index_retry_reasons_share_a_busy_error_code() {
 }
 
 #[test]
+fn oauth_session_unavailability_has_a_distinct_transport_code() {
+    let error = Error::OAuthSessionUnavailable;
+    assert_eq!(error.code(), "oauth_session_unavailable");
+    assert_eq!(error.class(), ErrorClass::Transport);
+}
+
+#[test]
 fn incomplete_review_draft_cleanup_has_a_distinct_conflict_code() {
     let error = Error::ReviewDraftCleanupIncomplete {
         source: Box::new(Error::Validation { reason: "missing draft ID".into() }),

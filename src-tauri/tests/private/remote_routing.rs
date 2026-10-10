@@ -1795,6 +1795,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("remote_connect_timed_out", IpcErrorCode::RemoteConnect),
         ("remote_connect_output_too_large", IpcErrorCode::RemoteConnect),
         ("remote_connect_process_exited", IpcErrorCode::RemoteConnect),
+        ("remote_connect_launcher_exited", IpcErrorCode::RemoteConnect),
         ("remote_connect_host_key_changed", IpcErrorCode::RemoteConnect),
         ("remote_connect_host_key_unverified", IpcErrorCode::RemoteConnect),
         ("remote_connect_authentication_refused", IpcErrorCode::RemoteConnect),
@@ -2359,11 +2360,11 @@ fn typed_daemon_stale_working_file_keeps_its_desktop_error_code() {
 }
 
 #[test]
-fn lost_transport_replies_settle_as_unknown_outcomes() {
+fn pre_dispatch_transport_errors_fail_without_claiming_unknown_outcomes() {
     let operation = RepositoryOperation::Transport(pull(PullPolicy::Rebase));
     let lost = transport_reply(Err(transport(CONNECTION_CLOSED)), &operation);
-    assert!(matches!(lost, Ok(TransportReply::OutcomeUnknown)));
-    assert!(matches!(transport_settlement(&lost), TransportSettlement::OutcomeUnknown));
+    assert!(matches!(lost, Err(Error::RemoteTransport { .. })));
+    assert!(matches!(transport_settlement(&lost), TransportSettlement::Failed(_)));
     let invalid = Error::Validation { reason: TRANSPORT_JOB.to_owned() };
     let refused = transport_reply(Err(invalid), &operation);
     assert!(matches!(refused, Err(Error::Validation { .. })));
@@ -2371,11 +2372,11 @@ fn lost_transport_replies_settle_as_unknown_outcomes() {
 }
 
 #[test]
-fn peer_close_during_transport_reports_unknown_outcome() {
+fn peer_close_before_dispatch_remains_typed() {
     let operation = RepositoryOperation::Transport(pull(PullPolicy::Rebase));
     let reply = transport_reply(Err(Error::RemotePeerClosed), &operation);
-    assert!(matches!(reply, Ok(TransportReply::OutcomeUnknown)));
-    assert!(matches!(transport_settlement(&reply), TransportSettlement::OutcomeUnknown));
+    assert!(matches!(reply, Err(Error::RemotePeerClosed)));
+    assert!(matches!(transport_settlement(&reply), TransportSettlement::Failed(_)));
 }
 
 #[test]

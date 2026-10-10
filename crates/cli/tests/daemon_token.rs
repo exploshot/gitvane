@@ -21,7 +21,7 @@ fn daemon_token_requires_exact_length() {
     let runtime = tempfile::tempdir().unwrap();
     for (length, expected_code, expected_error) in [
         (TOKEN_BYTES - 1, 2, "validation"),
-        (TOKEN_BYTES, 8, "remote_transport"),
+        (TOKEN_BYTES, 9, "remote_session_unavailable"),
         (TOKEN_BYTES + 1, 2, "validation"),
     ] {
         std::fs::write(runtime.path().join(TOKEN_NAME), vec![71; length]).unwrap();

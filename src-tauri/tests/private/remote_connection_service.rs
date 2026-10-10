@@ -559,9 +559,7 @@ async fn non_retryable_reconnect_failure_is_returned_after_disconnection_is_publ
 
 #[test]
 fn retry_requires_observed_launcher_exit_without_other_cleanup_failures() {
-    let exit = RemoteConnectError::Protocol(shared_errors::Error::RemoteTransport {
-        reason: super::super::REMOTE_LAUNCHER_EXITED,
-    });
+    let exit = RemoteConnectError::LauncherExited;
     assert!(observed_launcher_exit(&exit));
     let failed_exit = RemoteConnectError::CleanupFailed {
         primary: Box::new(exit),

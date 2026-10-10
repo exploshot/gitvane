@@ -97,7 +97,6 @@ pub const SESSION_SOCKET_NAME: &str = "oauth-session.sock";
 pub const SESSION_REQUEST_LIMIT: u64 = 4096;
 pub const SESSION_REPLY_LIMIT: u64 = 8192;
 
-const SESSION_UNAVAILABLE: &str = "provider sign-in session is unavailable";
 const SESSION_PROTOCOL: &str = "provider sign-in session response is invalid";
 const SESSION_REQUEST_TOO_LARGE: &str = "provider sign-in session request is too large";
 
@@ -167,7 +166,7 @@ impl SessionResponse {
 }
 
 pub fn session_unavailable() -> Error {
-    Error::RemoteTransport { reason: SESSION_UNAVAILABLE }
+    Error::OAuthSessionUnavailable
 }
 
 pub fn session_protocol() -> Error {

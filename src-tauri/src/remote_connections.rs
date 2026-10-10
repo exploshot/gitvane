@@ -59,7 +59,6 @@ const SESSION_RETIRED: &str = "remote session retired";
 const READ_JOB_ONLY: &str = "remote read jobs accept only repository reads";
 const TRANSPORT_JOB: &str = "remote pulls require a job identity; fetch and push accept none";
 const HOST_CREDENTIAL_UNAVAILABLE: &str = "remote host credentials are unavailable";
-const REMOTE_LAUNCHER_EXITED: &str = "remote launcher exited";
 type ConnectResult<T> = std::result::Result<T, ConnectError>;
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 type Emit = Arc<dyn Fn(RemoteRepositoryEvent) -> ConnectResult<()> + Send + Sync>;
@@ -876,7 +875,7 @@ async fn supervise(
                 _ = session.stop.cancelled() => break Ok(()),
                 exited = daemon.wait_for_exit() => {
                     reason = RemoteDisconnectReason::TransportLost;
-                    break exited.and_then(|_| Err(refused(REMOTE_LAUNCHER_EXITED)));
+                    break exited.and_then(|_| Err(ConnectError::LauncherExited));
                 },
                 delivery = streams.next() => {
                     if let Err(error) = deliver(&session, delivery) { reason = RemoteDisconnectReason::TransportLost; break Err(error); }
@@ -1040,9 +1039,6 @@ fn transport_reply(
             Ok(TransportReply::OutcomeUnknown)
         }
         Ok(response) => Ok(TransportReply::Settled(Box::new(response))),
-        Err(Error::RemoteTransport { .. } | Error::RemotePeerClosed) => {
-            Ok(TransportReply::OutcomeUnknown)
-        }
         Err(error) => Err(error),
     }
 }
@@ -1550,6 +1546,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "repository_lease_handoff_refused" => Ok(IpcErrorCode::RepositoryLeaseHandoffRefused),
         "agent_lease_not_found" => Ok(IpcErrorCode::AgentLeaseNotFound),
         "remote_transport" => Ok(IpcErrorCode::Transport),
+        "oauth_session_unavailable" => Ok(IpcErrorCode::Transport),
         "remote_peer_closed" => Ok(IpcErrorCode::RemotePeerClosed),
         "remote_session_unavailable" => Ok(IpcErrorCode::RemoteSessionUnavailable),
         "remote_connect" => Ok(IpcErrorCode::RemoteConnect),
@@ -1571,6 +1568,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         | "remote_connect_timed_out"
         | "remote_connect_output_too_large"
         | "remote_connect_process_exited"
+        | "remote_connect_launcher_exited"
         | "remote_connect_host_key_changed"
         | "remote_connect_host_key_unverified"
         | "remote_connect_authentication_refused"

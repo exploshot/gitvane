@@ -52,6 +52,8 @@ pub enum RemoteConnectError {
     OutputTooLarge { phase: RemoteConnectPhase },
     #[error("remote connection {phase:?} process exited with status {code:?}")]
     Exited { phase: RemoteConnectPhase, code: Option<i32> },
+    #[error("remote launcher exited")]
+    LauncherExited,
     #[error("remote host key changed during {phase:?}")]
     HostKeyChanged { phase: RemoteConnectPhase },
     #[error("remote host key could not be verified during {phase:?}")]
@@ -103,6 +105,7 @@ impl RemoteConnectError {
             Self::Timeout { .. } => ("remote_connect_timed_out", Class::Transport),
             Self::OutputTooLarge { .. } => ("remote_connect_output_too_large", Class::Refused),
             Self::Exited { .. } => ("remote_connect_process_exited", Class::Transport),
+            Self::LauncherExited => ("remote_connect_launcher_exited", Class::Transport),
             Self::HostKeyChanged { .. } => ("remote_connect_host_key_changed", Class::Credential),
             Self::HostKeyUnverified { .. } => {
                 ("remote_connect_host_key_unverified", Class::Credential)

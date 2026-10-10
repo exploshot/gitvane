@@ -578,6 +578,25 @@ async fn disconnect_and_server_task_abort_cancel_reads_and_close_sessions() -> T
 }
 
 #[tokio::test]
+async fn peer_close_keeps_later_requests_typed() -> TestResult {
+    let state = Arc::new(State::default());
+    let (client, task) = connect(server(Arc::clone(&state), limits())?).await?;
+    let client = Arc::new(client);
+    let waiting = Arc::clone(&client);
+    let pending =
+        tokio::spawn(async move { waiting.request(grant()?, Operation::Held { value: 1 }).await });
+    count(&state.started, 1).await?;
+    task.abort();
+    let Err(join) = task.await else { panic!("server task must abort") };
+    assert!(join.is_cancelled());
+    let first = timeout(WAIT, pending).await??;
+    assert!(matches!(first, Err(Error::RemotePeerClosed)));
+    let later = timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 2 })).await?;
+    assert!(matches!(later, Err(Error::RemotePeerClosed)));
+    Ok(())
+}
+
+#[tokio::test]
 async fn abrupt_disconnect_drains_shutdown_and_removes_socket() -> TestResult {
     let directory = tempfile::tempdir()?;
     let socket_path = directory.path().join("remote.sock");

@@ -185,7 +185,7 @@ pub async fn begin(request: ProviderSignInRequest) -> shared_errors::Result<Prov
     let wire = SessionRequest::Begin { kind: request.kind, scope_profile: request.scope_profile };
     match exchange(&wire).await {
         Ok(status) => return ready_status(status).await,
-        Err(Error::RemoteTransport { .. }) => {}
+        Err(Error::OAuthSessionUnavailable) => {}
         Err(error) => return Err(error),
     }
     let executable = std::env::current_exe().map_err(|_| session_unavailable())?;
@@ -200,7 +200,7 @@ pub async fn begin(request: ProviderSignInRequest) -> shared_errors::Result<Prov
         tokio::time::sleep(Duration::from_millis(START_RETRY_MILLIS)).await;
         match exchange(&wire).await {
             Ok(status) => return ready_status(status).await,
-            Err(Error::RemoteTransport { .. }) => {}
+            Err(Error::OAuthSessionUnavailable) => {}
             Err(error) => return Err(error),
         }
     }

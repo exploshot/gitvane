@@ -11,6 +11,8 @@ use std::io::ErrorKind as IoErrorKind;
 use std::path::Path;
 
 const BROKEN_REF_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const DAEMON_TOKEN_BYTES: usize = 32;
+const DAEMON_TOKEN_BYTE: u8 = 7;
 
 #[test]
 fn hotspots_accept_since_and_json_in_both_global_positions() {
@@ -215,6 +217,31 @@ async fn coupling_remote_session_loss_is_typed_unavailable() {
     .expect("opening a missing remote session must be unavailable");
 
     assert_eq!(opened.result["status"], "unavailable");
+}
+
+#[tokio::test]
+async fn unreadable_daemon_token_is_an_error_and_missing_daemon_is_unavailable() {
+    let directory = tempfile::tempdir().expect("runtime root");
+    let runtime = directory.path().join("daemon");
+    std::fs::create_dir(&runtime).expect("daemon runtime");
+    std::fs::create_dir(runtime.join("token")).expect("unreadable token fixture");
+    let command = || Command::Insights {
+        command: InsightsCommand::Coupling { path: common::TRACKED.to_owned() },
+    };
+    let global = GlobalArgs {
+        remote: Some(runtime),
+        grant: Some("main".to_owned()),
+        ..GlobalArgs::default()
+    };
+    let failure = commands::run(command(), &global).await.expect_err("token read must fail");
+    assert_eq!(failure.code(), "credential_file");
+    let stopped_runtime = directory.path().join("stopped-daemon");
+    std::fs::create_dir(&stopped_runtime).expect("stopped daemon runtime");
+    std::fs::write(stopped_runtime.join("token"), [DAEMON_TOKEN_BYTE; DAEMON_TOKEN_BYTES])
+        .expect("stopped daemon token");
+    let missing = GlobalArgs { remote: Some(stopped_runtime), ..global };
+    let output = commands::run(command(), &missing).await.expect("missing daemon is unavailable");
+    assert_eq!(output.result["status"], "unavailable");
 }
 
 #[test]
@@ -580,9 +607,9 @@ fn binary_refusals_carry_stable_codes_classes_and_exit_codes() {
                 "main".into(),
                 "--json".into(),
             ],
-            "remote_transport",
-            "transport",
-            8,
+            "remote_session_unavailable",
+            "unavailable",
+            9,
         ),
     ];
     assert_eq!(cases.len(), 3);

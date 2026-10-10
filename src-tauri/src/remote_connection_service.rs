@@ -794,9 +794,7 @@ fn reconnectable(error: &RemoteConnectError) -> bool {
 
 fn observed_launcher_exit(error: &RemoteConnectError) -> bool {
     match error {
-        RemoteConnectError::Protocol(shared_errors::Error::RemoteTransport { reason }) => {
-            *reason == super::REMOTE_LAUNCHER_EXITED
-        }
+        RemoteConnectError::LauncherExited => true,
         RemoteConnectError::CleanupFailed { primary, cleanup } => {
             observed_launcher_exit(primary)
                 && matches!(

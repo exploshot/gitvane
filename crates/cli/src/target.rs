@@ -51,7 +51,7 @@ const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const CURRENT_DIRECTORY_OPERATION: &str = "cli_current_directory";
 const REPOSITORY_SELECTION_OPERATION: &str = "cli_repository_selection";
 const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
-pub(crate) const DAEMON_UNREACHABLE: &str = "gitvane-daemon runtime directory is unreachable";
+const TOKEN_UNREADABLE: &str = "daemon token could not be read";
 const NONCE_OPERATION: &str = "cli_handshake_nonce";
 const REMOTE_REQUEST_EXCEEDS_LIMIT: &str = "remote request exceeds the negotiated transfer limit";
 const TOKEN_INVALID: &str = "daemon token must be exactly 32 bytes";
@@ -1165,7 +1165,7 @@ impl Remote {
                     }
                     Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
                     Err(_) => {
-                        return Err(Error::RemoteTransport { reason: DAEMON_UNREACHABLE }.into());
+                        return Err(daemon_error());
                     }
                 }
             }
@@ -1288,6 +1288,9 @@ fn private_runtime_directory(path: &Path) -> Result<bool, Failure> {
 }
 
 pub(crate) async fn open_host_client(runtime: &Path) -> Result<Client, Failure> {
+    if !runtime.exists() {
+        return Err(daemon_error());
+    }
     let secret = AuthSecret::from_bytes(read_token(&runtime.join(TOKEN_NAME))?);
     let stream =
         UnixStream::connect(runtime.join(SOCKET_NAME)).await.map_err(|_| daemon_error())?;
@@ -1299,13 +1302,13 @@ fn read_token(path: &Path) -> Result<[u8; TOKEN_BYTES], Failure> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|file| file.take((TOKEN_BYTES + 1) as u64).read_to_end(&mut bytes))
-        .map_err(|_| daemon_error())?;
+        .map_err(|_| Failure::Local(Error::CredentialFile { reason: TOKEN_UNREADABLE }))?;
     <[u8; TOKEN_BYTES]>::try_from(bytes.as_slice())
         .map_err(|_| Failure::Local(Error::Validation { reason: TOKEN_INVALID.to_owned() }))
 }
 
 fn daemon_error() -> Failure {
-    Failure::Local(Error::RemoteTransport { reason: DAEMON_UNREACHABLE })
+    Failure::Local(Error::RemoteSessionUnavailable)
 }
 
 fn job_owner_unavailable() -> Failure {

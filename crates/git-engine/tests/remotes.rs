@@ -33,6 +33,8 @@ const ALIAS_BRANCH: &str = "alias";
 const ALIAS_REF: &str = "refs/heads/alias";
 const ACTUAL_REF: &str = "refs/heads/actual";
 const ALIAS_FETCH_REFSPEC: &str = "refs/heads/actual:refs/remotes/origin/alias";
+const MAIN_ALIAS_FETCH_REFSPEC: &str = "refs/heads/main:refs/remotes/origin/alias";
+const ALIAS_TRACKING_REF: &str = "refs/remotes/origin/alias";
 const ORIGIN_FETCH_CONFIG_KEY: &str = "remote.origin.fetch";
 const SLASH_REMOTE_NAME: &str = "origin/team";
 const OVERLAPPING_BRANCH: &str = "team/main";
@@ -1148,6 +1150,108 @@ fn fast_forward_push_updates_the_remote_branch() {
     assert_eq!(outcome.advertised_remote_oid, Some(initial.to_string()));
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn successful_push_updates_tracking_ref_and_branch_list() {
+    let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
+    let initial = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    let local = advance_local(&fixture);
+    assert_ne!(local, initial);
+    let before = git_engine::list_branches(repo_path(&fixture)).unwrap();
+    let branch = before.iter().find(|branch| branch.full_name == MAIN_REF).unwrap();
+    assert_eq!(branch.ahead, 1);
+
+    push_branch(
+        repo_path(&fixture),
+        &push_request(false),
+        &CountingCredentialSource::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), local);
+    let after = git_engine::list_branches(repo_path(&fixture)).unwrap();
+    let branch = after.iter().find(|branch| branch.full_name == MAIN_REF).unwrap();
+    assert_eq!(branch.ahead, 0);
+    assert_eq!(branch.behind, 0);
+    let tracking = after.iter().find(|branch| branch.full_name == TRACKING_REF).unwrap();
+    assert_eq!(tracking.target_sha, local.to_string());
+}
+
+#[test]
+fn refspec_push_updates_tracking_ref_with_caller_config() {
+    let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
+    let initial = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    let local = advance_local(&fixture);
+    let request = PushRefspecRequest {
+        remote_name: ORIGIN.to_string(),
+        source_branch: MAIN_BRANCH.to_string(),
+        destination_branch: MAIN_BRANCH.to_string(),
+        expected_remote_oid: None,
+    };
+
+    push_refspec_with_checkpoint(
+        repo_path(&fixture),
+        &request,
+        &CountingCredentialSource::default(),
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap();
+
+    assert_ne!(local, initial);
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), local);
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);
+}
+
+#[test]
+fn rejected_push_preserves_tracking_ref() {
+    let fixture = BareRemoteFixture::new(REFUSAL_FIXTURE);
+    let tracking = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    fixture.diverge();
+    let request = PushRefspecRequest {
+        remote_name: ORIGIN.to_string(),
+        source_branch: MAIN_BRANCH.to_string(),
+        destination_branch: MAIN_BRANCH.to_string(),
+        expected_remote_oid: None,
+    };
+
+    let error = push_refspec_with_checkpoint(
+        repo_path(&fixture),
+        &request,
+        &CountingCredentialSource::default(),
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap_err();
+
+    assert!(matches!(error, Error::PushNonFastForward { .. }));
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), tracking);
+}
+
+#[test]
+fn push_uses_configured_fetch_mapping_for_tracking_ref() {
+    let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
+    let initial = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    fixture
+        .local
+        .config()
+        .unwrap()
+        .set_str(ORIGIN_FETCH_CONFIG_KEY, MAIN_ALIAS_FETCH_REFSPEC)
+        .unwrap();
+    let local = advance_local(&fixture);
+
+    push_branch(
+        repo_path(&fixture),
+        &push_request(false),
+        &CountingCredentialSource::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert_eq!(fixture.local.refname_to_id(ALIAS_TRACKING_REF).unwrap(), local);
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), initial);
 }
 
 #[test]

@@ -5,11 +5,13 @@ use crate::views;
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{CommitNode, DiffFile, DiffTarget, GraphPageRequest, GraphSeedFilter};
+use std::path::{Component, Path};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const COMMAND: &str = "show";
 const COMMIT_PREFIX: &str = "commit ";
 const BINARY_FILE: &str = "binary file cannot be displayed";
+const INVALID_TREE_PATH: &str = "revision path must be relative and contain no '..' or NUL";
 
 #[derive(Serialize)]
 struct ShowResult {
@@ -78,8 +80,15 @@ struct ShowFileAtRevisionData {
 }
 
 async fn file_at_revision(target: &Target, revision: &str, path: &str) -> Result<Output, Failure> {
+    let candidate = Path::new(path);
+    if candidate.is_absolute()
+        || path.contains('\0')
+        || candidate.components().any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err(Error::Validation { reason: INVALID_TREE_PATH.to_owned() }.into());
+    }
     let sha = resolve_revision(target, COMMAND, revision).await?;
-    let path = target.path_argument(path)?;
+    let path = path.to_owned();
     let result = target
         .read(ReadOperation::FileAtRevision { path: path.clone(), revision: sha.clone() })
         .await?;

@@ -940,16 +940,21 @@ pub(super) fn conflicted_paths(index: &Index) -> Result<Vec<String>, Error> {
     Ok(paths.into_iter().collect())
 }
 
+pub(super) struct DriveOptions<'a> {
+    pub cancellation: &'a dyn StackRestackCancellation,
+    pub selected: &'a BTreeSet<String>,
+    pub policy: crate::StructuralPolicy,
+}
+
 pub(super) fn drive<'a>(
     repository: &Repository,
     anchors: &mut Anchors<'_>,
     trunk_branch: &str,
     trunk_tip: Oid,
     lines: &'a [RestackLine],
-    cancellation: &dyn StackRestackCancellation,
-    selected: &BTreeSet<String>,
-    policy: crate::StructuralPolicy,
+    options: DriveOptions<'_>,
 ) -> Result<Driven<'a>, Error> {
+    let DriveOptions { cancellation, selected, policy } = options;
     let mut outcomes: Vec<LineOutcome<'a>> = Vec::with_capacity(lines.len());
     let mut stops = Stops::default();
     let mut requested = false;
@@ -973,9 +978,7 @@ pub(super) fn drive<'a>(
                     anchors,
                     lines,
                     line,
-                    parent_tip,
-                    secondary_tip,
-                    carry,
+                    ReplayLineBase { parent_tip, secondary_tip, carry },
                     policy,
                 )?;
                 let cause = matches!(outcome, Outcome::Blocked).then_some(owner).flatten();
@@ -1034,9 +1037,7 @@ pub(super) fn drive_seeded<'a>(
                             anchors,
                             lines,
                             line,
-                            parent_tip,
-                            secondary_tip,
-                            carry,
+                            ReplayLineBase { parent_tip, secondary_tip, carry },
                             policy,
                         )?;
                         let cause = matches!(outcome, Outcome::Blocked).then_some(owner).flatten();
@@ -1115,16 +1116,21 @@ fn unchanged(line: &RestackLine, parent_tip: Oid, secondary_tip: Option<Oid>) ->
         }
 }
 
+struct ReplayLineBase {
+    parent_tip: Oid,
+    secondary_tip: Option<Oid>,
+    carry: Option<Carry>,
+}
+
 fn replay_line(
     repository: &Repository,
     anchors: &mut Anchors<'_>,
     lines: &[RestackLine],
     line: &RestackLine,
-    parent_tip: Oid,
-    secondary_tip: Option<Oid>,
-    carry: Option<Carry>,
+    base: ReplayLineBase,
     policy: crate::StructuralPolicy,
 ) -> Result<Outcome, Error> {
+    let ReplayLineBase { parent_tip, secondary_tip, carry } = base;
     if unchanged(line, parent_tip, secondary_tip) {
         return Ok(Outcome::Unchanged(line.original_tip));
     }

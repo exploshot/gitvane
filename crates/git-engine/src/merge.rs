@@ -131,7 +131,7 @@ pub(crate) fn fast_forward_merge(
 pub fn continue_merge(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
-    _policy: StructuralPolicy,
+    policy: StructuralPolicy,
 ) -> Result<MergeOutcome, Error> {
     let repo = open_repository(repo_path)?;
     if repo.state() != RepositoryState::Merge {
@@ -141,10 +141,10 @@ pub fn continue_merge(
     command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR).arg(MERGE).arg(CONTINUE);
     let output =
         capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
-    if !output.status.success() {
-        return Err(output_error(&output));
-    }
     let after = open_repository(repo_path)?;
+    if !output.status.success() {
+        return paused_merge_or_error(&after, &output, policy);
+    }
     Ok(MergeOutcome {
         status: MergeStatus::Merged,
         head_oid: head_oid(&after)?,

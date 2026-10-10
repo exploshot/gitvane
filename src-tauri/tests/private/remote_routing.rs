@@ -2062,6 +2062,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("preview_proposal_stale", IpcErrorCode::PreviewProposalStale),
         ("history_index_retry", IpcErrorCode::Busy),
         ("revision_not_found", IpcErrorCode::NotFound),
+        ("revision_file_not_found", IpcErrorCode::NotFound),
         ("revision_invalid", IpcErrorCode::RevisionInvalid),
         ("revision_ambiguous", IpcErrorCode::Validation),
         ("revision_not_commit", IpcErrorCode::Validation),

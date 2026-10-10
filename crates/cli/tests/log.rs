@@ -105,10 +105,32 @@ fn path_log_filters_history_and_pages_with_json_request_echo() {
         cursor["snapshotId"].as_str().unwrap(),
         cursor["position"].as_str().unwrap()
     );
+    let human =
+        gv_in(&fixture.path, ["log", "--oneline", "--limit", PATH_LOG_LIMIT, "--", TRACKED]);
+    assert!(human.status.success());
+    let human = String::from_utf8(human.stdout).unwrap();
+    let lines = human.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 2);
+    assert!(lines.iter().any(|line| *line == format!("next {cursor}")));
     let (exit, reply) = json_in(
         &fixture.path,
         ["log", "--oneline", "--limit", PATH_LOG_LIMIT, "--cursor", &cursor, "--", TRACKED],
     );
+    assert_eq!(exit, 0);
+    assert_success(&reply, "log", "log");
+    let commits = reply["result"]["data"]["commits"].as_array().unwrap();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0]["sha"], fixture.head.to_string());
+}
+
+#[test]
+fn path_log_reports_typed_lookup_failure_when_no_selected_revision_contains_path() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["log", "--", "missing.txt"]);
+    assert_eq!(exit, 4);
+    assert_failure(&reply, "revision_file_not_found", "not_found");
+
+    let (exit, reply) = json_in(&fixture.path, ["log", "--", "missing.txt", TRACKED]);
     assert_eq!(exit, 0);
     assert_success(&reply, "log", "log");
     let commits = reply["result"]["data"]["commits"].as_array().unwrap();

@@ -387,6 +387,7 @@ define_ipc_error_codes! {
     shared_errors::Error::PreviewProposalStale => PreviewProposalStale,
     shared_errors::Error::HistoryIndexRetry { .. } => Busy,
     shared_errors::Error::RevisionNotFound { .. } => NotFound,
+    shared_errors::Error::RevisionFileNotFound { .. } => NotFound,
     shared_errors::Error::RevisionInvalid { .. } => RevisionInvalid,
     shared_errors::Error::RevisionAmbiguous { .. } => Validation,
     shared_errors::Error::RevisionNotCommit { .. } => Validation,

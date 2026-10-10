@@ -297,6 +297,13 @@ async fn path_history(
             }
         }
     }
+    if commits.is_empty()
+        && let (Some(revision), Some(path)) = (positive.first(), paths.first())
+    {
+        return Err(
+            Error::RevisionFileNotFound { revision: revision.clone(), path: path.clone() }.into()
+        );
+    }
     let mut excluded = HashSet::new();
     for revision in &hidden {
         for path in &paths {
@@ -351,6 +358,11 @@ async fn path_history(
         text.push_str(&views::sanitize(&sha));
         text.push(' ');
         text.push_str(&views::sanitize(&entry.summary));
+        text.push('\n');
+    }
+    if let Some(cursor) = next_cursor.as_ref() {
+        text.push_str(NEXT_PREFIX);
+        text.push_str(&views::sanitize(&cursor_hint(cursor)));
         text.push('\n');
     }
     Output::new(

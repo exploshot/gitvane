@@ -341,6 +341,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::GraphDateSelection(_)
             | ReadResult::GraphHeatRange(_)
             | ReadResult::FileHistory(_)
+            | ReadResult::FileAtRevision(_)
             | ReadResult::FileBlame(_)
             | ReadResult::Changelog(_)
             | ReadResult::HistorySearch(_)

@@ -1,6 +1,9 @@
 use crate::common;
 
 use common::{AUTHOR, EMAIL, TRACKED, assert_failure, assert_success, gv_in, json_in};
+use gitvane_cli::{Failure, GlobalArgs, Target, commands::show};
+use shared_errors::Error;
+use std::os::unix::fs::symlink;
 use std::path::Path;
 
 #[test]
@@ -47,6 +50,41 @@ fn show_reads_text_blob_at_revision_and_reports_missing_path() {
     let (exit, reply) = json_in(&fixture.path, ["show", &format!("{}:missing.txt", fixture.head)]);
     assert_eq!(exit, 4);
     assert_failure(&reply, "revision_file_not_found", "not_found");
+}
+
+#[test]
+fn show_reads_revision_tree_when_checkout_path_is_a_symlink() {
+    let fixture = common::repository();
+    std::fs::remove_file(fixture.path.join(TRACKED)).unwrap();
+    let outside = fixture.temp.path().join("outside.txt");
+    std::fs::write(&outside, "outside\n").unwrap();
+    symlink(&outside, fixture.path.join(TRACKED)).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["show", &format!("{}:{TRACKED}", fixture.head)]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "show", "show");
+    assert_eq!(reply["result"]["data"]["content"], "one\n");
+    assert_eq!(reply["result"]["data"]["path"], TRACKED);
+}
+
+#[test]
+fn show_rejects_absolute_and_parent_revision_paths() {
+    let fixture = common::repository();
+    for path in ["/tmp/outside.txt", "../tracked.txt", "folder/../tracked.txt"] {
+        let (exit, reply) = json_in(&fixture.path, ["show", &format!("{}:{path}", fixture.head)]);
+        assert_eq!(exit, 2, "{path:?}: {reply}");
+        assert_failure(&reply, "validation", "invalid_input");
+    }
+}
+
+#[tokio::test]
+async fn show_rejects_nul_revision_path_before_reading() {
+    let fixture = common::repository();
+    let global = GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() };
+    let target = Target::open(&global).await.unwrap();
+    let result = show::run(&target, &format!("{}:bad\0path", fixture.head)).await;
+    assert!(matches!(result, Err(Failure::Local(Error::Validation { .. }))));
+    target.close().await.unwrap();
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use git_engine::{MergeStatus, get_merge_conflicts, start_merge};
+use git_engine::{MergeStatus, continue_merge, get_merge_conflicts, start_merge};
 use git2::{Index, Repository, RepositoryState, build::CheckoutBuilder};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -85,6 +85,41 @@ fn scenario_contents_at(
     repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
     drop(base);
     (temp, repo)
+}
+
+#[test]
+fn continue_merge_applies_selected_structural_policy_to_remaining_conflicts() {
+    for (policy, expected_resolved) in [
+        (git_engine::StructuralPolicy::Enabled, true),
+        (git_engine::StructuralPolicy::Disabled, false),
+    ] {
+        let (directory, repo) = scenario("rs_adjacent_functions");
+        let path = directory.path().to_str().unwrap();
+        let started = start_merge(
+            path,
+            BRANCH,
+            false,
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Disabled,
+        )
+        .unwrap();
+        assert!(matches!(started.status, MergeStatus::Conflicted));
+        assert!(refreshed_index(&repo).has_conflicts());
+
+        let continued =
+            continue_merge(path, git_engine::GitEnvironmentPolicy::ScrubInherited, policy).unwrap();
+        assert!(matches!(
+            (expected_resolved, continued.status),
+            (true, MergeStatus::Paused) | (false, MergeStatus::Conflicted)
+        ));
+        assert_eq!(continued.structurally_resolved_paths.len(), usize::from(expected_resolved));
+        assert_eq!(refreshed_index(&repo).has_conflicts(), !expected_resolved);
+        assert_eq!(repo.state(), RepositoryState::Merge);
+        if expected_resolved {
+            assert_eq!(continued.structurally_resolved_paths[0], PATH);
+        }
+    }
 }
 
 #[test]

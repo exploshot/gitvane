@@ -1102,6 +1102,11 @@ fn merge(
     Ok(applied(request.operation, &request.target_ref, target, result, moved, moved_ids))
 }
 
+struct RebaseMode {
+    environment: crate::GitEnvironmentPolicy,
+    policy: StructuralPolicy,
+}
+
 fn rebase(
     repo: &Repository,
     repo_path: &str,
@@ -1109,8 +1114,7 @@ fn rebase(
     source: Oid,
     target: Oid,
     moved: u32,
-    environment: crate::GitEnvironmentPolicy,
-    policy: StructuralPolicy,
+    mode: RebaseMode,
 ) -> Result<BranchIntegrationOutcome, Error> {
     if moved == 0 {
         return Err(refusal(BranchIntegrationRejection::Empty));
@@ -1145,8 +1149,8 @@ fn rebase(
             &request.source_ref,
             plan,
             REFLOG_MESSAGE,
-            environment,
-            policy,
+            mode.environment,
+            mode.policy,
         )?;
         if let Some(pause) = execution.pause {
             let sequencer = crate::rebase::open_sequencer_repository(
@@ -1202,8 +1206,7 @@ pub fn integrate_branches(
             source,
             target,
             candidate.source_commit_count,
-            environment,
-            policy,
+            RebaseMode { environment, policy },
         ),
     }
 }

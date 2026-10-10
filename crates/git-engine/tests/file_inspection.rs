@@ -1,3 +1,4 @@
+use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use git2::{ObjectType, Oid, Repository, Signature};
@@ -31,6 +32,29 @@ fn stage(repo: &Repository, path: &str) {
     let mut index = repo.index().unwrap();
     index.add_path(Path::new(path)).unwrap();
     index.write().unwrap();
+}
+
+#[test]
+fn file_at_revision_uses_tree_without_resolving_checkout_symlinks() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), CONTENT).unwrap();
+    stage(&repo, OLD_PATH);
+    let revision = commit(&repo, &[], "original").to_string();
+    std::fs::remove_file(temp.path().join(OLD_PATH)).unwrap();
+    let outside = temp.path().join("outside.txt");
+    std::fs::write(&outside, CHANGED).unwrap();
+    symlink(&outside, temp.path().join(OLD_PATH)).unwrap();
+
+    let path = temp.path().to_str().unwrap();
+    let content = git_engine::file_at_revision(path, &revision, OLD_PATH).unwrap();
+    assert_eq!(content, CONTENT.as_bytes());
+    let missing = git_engine::file_at_revision(path, &revision, NEW_PATH);
+    assert!(matches!(missing, Err(Error::RevisionFileNotFound { .. })));
+    for invalid in ["/outside.txt", "../outside.txt", "bad\0path"] {
+        let result = git_engine::file_at_revision(path, &revision, invalid);
+        assert!(matches!(result, Err(Error::Validation { .. })));
+    }
 }
 
 #[test]

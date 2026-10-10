@@ -942,9 +942,17 @@ fn dispatch_mutation(
                 crate::repository_settings::policy_at(path)?,
             )?;
             if let Some(candidate) = candidate {
-                outcome.cleanup = git_engine::cleanup_merged_branch(path, &candidate, environment)?;
+                if matches!(outcome.status, shared_types::MergeStatus::Merged) {
+                    outcome.cleanup =
+                        git_engine::cleanup_merged_branch(path, &candidate, environment)?;
+                } else {
+                    git_engine::record_merge_cleanup(path, &candidate)?;
+                    outcome.cleanup.skipped_reason = Some(MERGE_AWAITS_RESOLUTION.to_owned());
+                }
             }
-            git_engine::clear_merge_cleanup_record(path)?;
+            if matches!(outcome.status, shared_types::MergeStatus::Merged) {
+                git_engine::clear_merge_cleanup_record(path)?;
+            }
             Ok(MutationResult::ContinueMerge(outcome))
         }
         MutationOperation::AbortMerge {} => {

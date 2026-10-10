@@ -121,11 +121,11 @@ async fn run() -> Result<ExitCode, Error> {
             cursor: None,
             follow: None,
             path: None,
-            paths: [],
+            paths,
             pickaxe_string: None,
             pickaxe_regex: None,
             ..
-        }
+        } if paths.is_empty()
     ) {
         let result = if json {
             commands::stream_log_json(cli.command, &cli.global, |output| {

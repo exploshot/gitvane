@@ -495,7 +495,7 @@ pub async fn stream_log(
         pickaxe_string: None,
         pickaxe_regex: None,
         path: None,
-        paths: [],
+        paths,
     } = command
     else {
         return Err(shared_errors::Error::Validation {
@@ -503,6 +503,12 @@ pub async fn stream_log(
         }
         .into());
     };
+    if !paths.is_empty() {
+        return Err(shared_errors::Error::Validation {
+            reason: LOG_STREAM_SELECTION_ERROR.to_owned(),
+        }
+        .into());
+    }
     let target = Target::open(global).await?;
     let result = log::stream(
         &target,
@@ -535,7 +541,7 @@ pub async fn stream_log_json(
         pickaxe_string: None,
         pickaxe_regex: None,
         path: None,
-        paths: [],
+        paths,
     } = command
     else {
         return Err(shared_errors::Error::Validation {
@@ -543,6 +549,12 @@ pub async fn stream_log_json(
         }
         .into());
     };
+    if !paths.is_empty() {
+        return Err(shared_errors::Error::Validation {
+            reason: LOG_STREAM_SELECTION_ERROR.to_owned(),
+        }
+        .into());
+    }
     let target = Target::open(global).await?;
     let result = log::stream_json(
         &target,

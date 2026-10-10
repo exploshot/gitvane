@@ -39,8 +39,8 @@ use refs::{
 };
 pub(crate) use refs::{stale_checkouts_refreshable, validate_operation_id};
 use replay::{
-    Carry, Driven, Halt, HaltCause, LineOutcome, Outcome, RestackLine, SecondaryParent, Seed, Stop,
-    adopted_commits, drive, drive_seeded, restack_lines,
+    Carry, DriveOptions, Driven, Halt, HaltCause, LineOutcome, Outcome, RestackLine,
+    SecondaryParent, Seed, Stop, adopted_commits, drive, drive_seeded, restack_lines,
 };
 use synthetic_anchor::Anchors;
 
@@ -336,9 +336,7 @@ fn preview_restack_inner(
         synthetic_anchor_max_commits,
         validated,
         &lines,
-        &(),
-        root_branch,
-        policy,
+        TrunkDriveOptions { cancellation: &(), root_branch, policy },
     )?;
     let mut preview = build_preview(&repository, validated, &driven.outcomes, &collapses)?;
     preview.root_branch = root_branch.map(str::to_string);
@@ -375,9 +373,11 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
         context.synthetic_anchor_max_commits,
         validated,
         &lines,
-        cancellation,
-        preview.root_branch.as_deref(),
-        context.structural_policy,
+        TrunkDriveOptions {
+            cancellation,
+            root_branch: preview.root_branch.as_deref(),
+            policy: context.structural_policy,
+        },
     )?;
     for entry in &outcomes {
         if !matches!(entry.outcome, Outcome::Unchanged(_)) {
@@ -1970,30 +1970,36 @@ fn recorded_tips(validated: &ValidatedStack) -> Result<BTreeMap<String, Oid>, Er
         .collect()
 }
 
+struct TrunkDriveOptions<'a> {
+    cancellation: &'a dyn StackRestackCancellation,
+    root_branch: Option<&'a str>,
+    policy: StructuralPolicy,
+}
+
 fn drive_from_trunk<'l>(
     repository: &Repository,
     repo_path: &str,
     synthetic_anchor_max_commits: usize,
     validated: &ValidatedStack,
     lines: &'l [RestackLine],
-    cancellation: &dyn StackRestackCancellation,
-    root_branch: Option<&str>,
-    policy: StructuralPolicy,
+    options: TrunkDriveOptions<'_>,
 ) -> Result<(replay::Driven<'l>, BTreeMap<String, StackMergeBaseCollapse>), Error> {
     let trunk_branch = &validated.stack().trunk_branch;
     let trunk_tip = branch_tip(repository, trunk_branch)?;
     let mut anchors =
         Anchors::open(repo_path, trunk_branch, trunk_tip, synthetic_anchor_max_commits)?;
-    let selected = crate::stack_subtree_branches(validated, root_branch)?;
+    let selected = crate::stack_subtree_branches(validated, options.root_branch)?;
     let driven = drive(
         repository,
         &mut anchors,
         trunk_branch,
         trunk_tip,
         lines,
-        cancellation,
-        &selected,
-        policy,
+        DriveOptions {
+            cancellation: options.cancellation,
+            selected: &selected,
+            policy: options.policy,
+        },
     )?;
     Ok((driven, anchors.take_collapses()))
 }

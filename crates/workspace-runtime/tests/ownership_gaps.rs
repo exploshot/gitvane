@@ -30,6 +30,9 @@ fn github_codeowners_repository() -> tempfile::TempDir {
     directory
 }
 
+const MALFORMED_OWNER_FLOOR: usize = 20;
+const VALID_OWNER_FLOOR: usize = 8;
+
 #[test]
 fn github_last_matching_rule_can_remove_coverage() {
     let rules = Codeowners::parse(
@@ -379,12 +382,14 @@ fn malformed_owner_handles_do_not_cover() {
         "a@b",
         "a@.b",
     ];
-    assert!(!malformed.is_empty());
+    let mut rejected = 0;
     for owner in malformed {
         let rules = Codeowners::parse(&format!("/config/ {owner}\n"), CodeownersSyntax::GitHub)
             .expect("GitHub rules parse");
         assert!(!rules.covers("config/settings.yml"), "{owner} covered");
+        rejected += 1;
     }
+    assert!(rejected >= MALFORMED_OWNER_FLOOR, "{rejected} malformed owners checked");
     let valid = [
         "@user",
         "@user-1",
@@ -395,12 +400,14 @@ fn malformed_owner_handles_do_not_cover() {
         "@org/team_name",
         "first.last@example.com",
     ];
-    assert!(!valid.is_empty());
+    let mut accepted = 0;
     for owner in valid {
         let rules = Codeowners::parse(&format!("/config/ {owner}\n"), CodeownersSyntax::GitHub)
             .expect("GitHub rules parse");
         assert!(rules.covers("config/settings.yml"), "{owner} not covered");
+        accepted += 1;
     }
+    assert!(accepted >= VALID_OWNER_FLOOR, "{accepted} valid owners checked");
     let nested = Codeowners::parse("/config/ @group/sub/first.last\n", CodeownersSyntax::GitLab)
         .expect("GitLab rules parse");
     assert!(nested.covers("config/settings.yml"));

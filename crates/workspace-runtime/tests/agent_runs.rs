@@ -758,8 +758,10 @@ struct AdmissionProbeRunner {
     expected_tools: Vec<GitVaneTool>,
 }
 
+type LaneDispatch = (bool, Option<AccountId>, Option<AccountId>);
+
 struct RecordingLaneRunner {
-    dispatches: Arc<Mutex<Vec<(bool, Option<AccountId>, Option<AccountId>)>>>,
+    dispatches: Arc<Mutex<Vec<LaneDispatch>>>,
 }
 
 struct AccountSwitchRunner {

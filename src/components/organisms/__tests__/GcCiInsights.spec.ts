@@ -81,15 +81,17 @@ describe('GcCiInsights', () => {
     expect(wrapper.find('[data-ui="ci-insights.failure"]').exists()).toBe(false)
   })
 
-  it('renders unavailable for a deleted provider repository', async () => {
-    commands.getCiInsights.mockResolvedValueOnce({ status: 'error', error: {
-      code: 'provider_not_found', message: 'The repository was deleted',
-    } })
-    const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
-    await flushPromises()
-    expect(wrapper.find('[data-ui="ci-insights.unavailable"]').text()).toContain('repository')
-    expect(wrapper.find('[data-ui="ci-insights.failure"]').exists()).toBe(false)
-  })
+  it.each(['The pull request was deleted', 'The repository was deleted'])(
+    'preserves a provider 404 as a failure regardless of its message (%s)', async message => {
+      commands.getCiInsights.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'provider_not_found', message,
+      } })
+      const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
+      await flushPromises()
+      expect(wrapper.find('[data-ui="ci-insights.failure"]').text()).toBe(`provider_not_found: ${message}`)
+      expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
+    },
+  )
 
   it('renders a typed deleted repository result from CI collection', async () => {
     commands.getCiInsights.mockResolvedValueOnce({ status: 'ok', data: {

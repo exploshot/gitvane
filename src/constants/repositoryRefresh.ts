@@ -42,7 +42,7 @@ export const REFRESH_COPY = {
 export const REPOSITORY_SESSION_ERROR_CODE = 'repository_not_in_session'
 
 export const REPOSITORY_GONE_ERROR_CODES: ReadonlySet<string> = new Set([
-  'repository_not_found', 'repository_path_unavailable', 'provider_not_found',
+  'repository_not_found', 'repository_path_unavailable',
   'remote_peer_closed', 'remote_session_unavailable',
 ])
 

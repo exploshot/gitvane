@@ -172,6 +172,16 @@ describe('repository insights', () => {
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
   })
 
+  it('preserves a provider 404 during activity as a failure', async () => {
+    commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'provider_not_found', message: 'Requested item was deleted',
+    } })
+    const wrapper = mountInsights()
+    await flushPromises()
+    expect(wrapper.find('[data-ui="insights.failure"]').text()).toBe('provider_not_found: Requested item was deleted')
+    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
+  })
+
   it('preserves a typed progress failure instead of reporting repository loss', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'ok', data: { state: 'building' } })

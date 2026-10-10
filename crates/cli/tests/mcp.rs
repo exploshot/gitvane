@@ -3843,6 +3843,11 @@ fn structured_tool_arguments_dispatch_and_reject_wrong_types() {
         "params": {"name": "log", "arguments": {"limit": 1, "refs": ["HEAD"], "paths": [common::TRACKED]}}
     }));
     assert_eq!(path_log["result"]["structuredContent"], expected_path_log);
+    let option_ref = server.send(&json!({
+        "jsonrpc": "2.0", "id": 75, "method": "tools/call",
+        "params": {"name": "log", "arguments": {"limit": 1, "refs": ["--graph"], "paths": [common::TRACKED]}}
+    }));
+    assert_eq!(option_ref["error"]["code"], -32602);
     let invalid = server.send(&json!({
         "jsonrpc": "2.0", "id": 71, "method": "tools/call",
         "params": {"name": "fetch", "arguments": {"remote_name": 42}}

@@ -3104,19 +3104,17 @@ fn listed_staging_belongs_to_repository(
                     }
                 }
                 RemovalRecordRead::Provenance(record)
-                    if provenance_paths_match(common, &marker, &record)? =>
+                    if provenance_paths_match(common, &marker, &record)?
+                        && (record.staging_directory == path
+                            || record.quarantine.as_ref().is_some_and(|quarantine| {
+                                quarantine.path == path
+                                    || quarantine
+                                        .holder
+                                        .as_ref()
+                                        .is_some_and(|holder| holder.path == path)
+                            })) =>
                 {
-                    if record.staging_directory == path
-                        || record.quarantine.as_ref().is_some_and(|quarantine| {
-                            quarantine.path == path
-                                || quarantine
-                                    .holder
-                                    .as_ref()
-                                    .is_some_and(|holder| holder.path == path)
-                        })
-                    {
-                        return Ok(true);
-                    }
+                    return Ok(true);
                 }
                 _ => {}
             }

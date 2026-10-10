@@ -55,6 +55,9 @@ const TOO_MANY_ARGUMENTS: &str = "too many tool arguments";
 const INVALID_COMMAND: &str = "invalid command arguments";
 const INVALID_FRAME: &str = "invalid JSON-RPC frame";
 const INVALID_TOOL_PARAMS: &str = "invalid tool parameters";
+const OPTION_LIKE_POSITIONAL: &str =
+    "positional tool argument must not start with an option prefix";
+const OPTION_PREFIX: char = '-';
 pub(crate) const MCP_STDIN_UNAVAILABLE: &str = "MCP tool input_file must name a file";
 const FILE_SAVE_TOOL: &str = "git.file.save";
 const FILE_READ_TOOL: &str = "git.file.read";
@@ -1568,8 +1571,11 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
             if words.is_empty() {
                 continue;
             }
-            if is_last || (first && !has_last_positional) {
+            let separated = is_last || (first && !has_last_positional);
+            if separated {
                 options.push("--".to_owned());
+            } else if words.iter().any(|word| word.starts_with(OPTION_PREFIX)) {
+                return Err(argument_error(OPTION_LIKE_POSITIONAL));
             }
             options.extend(words);
             first = false;

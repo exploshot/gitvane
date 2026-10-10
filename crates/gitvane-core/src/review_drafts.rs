@@ -387,7 +387,7 @@ pub async fn submit_review_draft_within(
     let current_path =
         ensure_submission_target_matches_draft(store, provider, &draft, &request).await?;
     let server_started_at = provider.server_clock_seconds(request.repository.clone()).await?;
-    let (draft, stored_comments) = store
+    let (draft, stored_comments, _submission_guard) = store
         .begin_review_draft_submission(
             draft_id.clone(),
             draft.pull_request_id,

@@ -98,6 +98,8 @@ function rustType(tokens: Token[]): string {
     && typeof tokens[2] === 'string' && IDENTIFIER.test(tokens[2])) return tokens[2]
   if (tokens.length === 3 && tokens[0] === 'implementation' && tokens[1] === '::'
     && tokens[2] === 'ScheduledCorpusSnapshot') return tokens[2]
+  if (tokens.length === 5 && tokens[0] === 'workspace_runtime' && tokens[1] === '::'
+    && tokens[2] === 'changelog' && tokens[3] === '::' && tokens[4] === 'ChangelogReport') return tokens[4]
   if (tokens.length === 3 && tokens[0] === 'workers' && tokens[1] === '::'
     && (tokens[2] === 'RemoteWorkerOutputEvent' || tokens[2] === 'RemoteWorkerSubscription')) return tokens[2]
 
@@ -276,6 +278,13 @@ describe('NGG-32 generated IPC coverage', () => {
   it('covers both command populations and Rust signatures', () => {
     const { registered, rust, generated } = liveSurface()
     expect(compare(registered, rust, generated)).toEqual(EMPTY_REPORT)
+  })
+
+  it('includes the changelog command in registration, Rust, and generated bindings', () => {
+    const { registered, rust, generated } = liveSurface()
+    expect(registered).toContain('get_changelog')
+    expect(rust.map(({ name }) => name)).toContain('get_changelog')
+    expect(generated.map(({ name }) => name)).toContain('get_changelog')
   })
 
   it('exports all nine review analysis commands', () => {

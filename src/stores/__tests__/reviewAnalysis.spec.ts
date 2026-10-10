@@ -1673,7 +1673,7 @@ it('evicts pages with drafts while retaining draft anchors for a revisited stack
   drafts.records['draft-tab'] = {
     context: review, localRepositoryId: null, repoPath: null, pullRequestId: null,
     draft: null, syncState: 'unavailable', error: null, submitting: false, submitError: null,
-    receipt: null, persistedCommentIds: {}, saveGeneration: 0, sessionDraft: null,
+    receipt: null, persistedCommentIds: {}, saveGeneration: 0, draftGeneration: 0, sessionDraft: null,
   }
   await store.load(review, headOid)
   for (let ordinal = 0; ordinal < stackCount; ordinal += 1) {

@@ -1063,6 +1063,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_feedback_kinds: (): FeedbackKind[] => [],
   submit_feedback: (): FeedbackReceipt => ({ issueId: '' }),
   get_commit_graph: (): CommitGraph => ({ nodes: commits, layout: graphLayout }),
+  get_changelog: unavailableQaCommand,
   get_repository_coupling: unavailableQaCommand,
   get_file_hotspots: unavailableQaCommand,
   inspect_context_target: unavailableQaCommand,

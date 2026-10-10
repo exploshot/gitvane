@@ -108,6 +108,7 @@ function seedDraftRecord(id: string): void {
     receipt: null,
     persistedCommentIds: {},
     saveGeneration: 0,
+    draftGeneration: 0,
     sessionDraft: null,
   } satisfies ReviewDraftTabState
 }
@@ -737,6 +738,7 @@ describe('GcPrDiffViewer', () => {
       receipt: null,
       persistedCommentIds: {},
       saveGeneration: 0,
+      draftGeneration: 0,
       sessionDraft: null,
     } satisfies ReviewDraftTabState
     const wrapper = mount(GcPrDiffViewer, {
@@ -770,6 +772,7 @@ describe('GcPrDiffViewer', () => {
       receipt: null,
       persistedCommentIds: {},
       saveGeneration: 0,
+      draftGeneration: 0,
       sessionDraft: null,
     } satisfies ReviewDraftTabState
     vi.spyOn(useReviewDraftsStore(), 'resolveAnchorContextHash').mockRejectedValue(new Error('backend unreachable'))

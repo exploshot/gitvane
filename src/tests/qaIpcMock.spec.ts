@@ -96,6 +96,14 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
     }
   })
 
+  it('covers changelog with a typed unavailable result without a QA repository', async () => {
+    const registered = registeredCommands()
+    expect(registered).toContain('get_changelog')
+    await expect(internals.invoke('get_changelog', {
+      repoPath: QA_STACK_REPO, fromRef: 'main', toRef: 'HEAD',
+    })).rejects.toMatchObject({ code: 'ipc', message: QA_COMMAND_UNAVAILABLE })
+  })
+
   it('covers bus conversations and conflict agent drafts with empty QA state', async () => {
     const inbox = await internals.invoke('list_bus_inbox')
     expect(inbox).toEqual({ rows: [], nextSeq: 0, hasMore: false })

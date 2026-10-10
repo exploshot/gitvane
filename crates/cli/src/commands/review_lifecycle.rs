@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use clap::Subcommand;
 use gitvane_core::cli_provider::{
-    require_draft_comment_for_checkout_impl, require_draft_for_checkout_impl,
+    recover_interrupted_submission_for_checkout_impl, require_draft_comment_for_checkout_impl,
+    require_draft_for_checkout_impl,
 };
 use gitvane_core::review_drafts::{
     apply_review_draft_anchors, compute_anchor_context_hash_in_repository,
@@ -108,7 +109,13 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                 .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
                     context.checkpoint()?;
                     gitvane_core::stack_journal::block_on(async {
-                        require_draft_for_checkout_impl(&sql, &common, &review_draft_id).await?;
+                        recover_interrupted_submission_for_checkout_impl(
+                            &sql,
+                            &common,
+                            &review_draft_id,
+                            &SystemClock,
+                        )
+                        .await?;
                         discard_review_draft_impl(&sql, review_draft_id, &SystemClock).await
                     })
                 })
@@ -121,7 +128,13 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                 .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
                     context.checkpoint()?;
                     gitvane_core::stack_journal::block_on(async {
-                        require_draft_for_checkout_impl(&sql, &common, &review_draft_id).await?;
+                        recover_interrupted_submission_for_checkout_impl(
+                            &sql,
+                            &common,
+                            &review_draft_id,
+                            &SystemClock,
+                        )
+                        .await?;
                         confirm_review_draft_submission_impl(&sql, review_draft_id, &SystemClock)
                             .await
                     })
@@ -139,7 +152,13 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                 .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
                     context.checkpoint()?;
                     gitvane_core::stack_journal::block_on(async {
-                        require_draft_for_checkout_impl(&sql, &common, &review_draft_id).await?;
+                        recover_interrupted_submission_for_checkout_impl(
+                            &sql,
+                            &common,
+                            &review_draft_id,
+                            &SystemClock,
+                        )
+                        .await?;
                         reopen_unconfirmed_review_draft_impl(&sql, review_draft_id, &SystemClock)
                             .await
                     })
@@ -167,12 +186,16 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
             let outcome = local
                 .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
                     context.checkpoint()?;
-                    gitvane_core::stack_journal::block_on(linked.reconcile_draft(
-                        &connection,
-                        &sql,
-                        &common,
-                        request,
-                    ))
+                    gitvane_core::stack_journal::block_on(async {
+                        recover_interrupted_submission_for_checkout_impl(
+                            &sql,
+                            &common,
+                            &request.review_draft_id,
+                            &SystemClock,
+                        )
+                        .await?;
+                        linked.reconcile_draft(&connection, &sql, &common, request).await
+                    })
                 })
                 .await?;
             let text = format!("{}\n", views::sanitize(&outcome.detail));

@@ -36,7 +36,6 @@ EXISTING_POOL_HISTORY_COMMANDS = (
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"
-SYNTHETIC_COMMAND_COUNT = 334
 MIN_LINK_COMMAND_BODY_TOKENS = 20
 
 
@@ -283,9 +282,9 @@ tauri_specta::collect_commands![
         self.assertEqual(len(module.registered_command_names()), COMMAND_COUNT)
         self.assertEqual(module.MIN_BINDINGS_BYTES, MIN_BINDINGS_BYTES)
 
-    def test_count_checks_follow_a_334_command_registration_and_fixture(self):
+    def test_count_checks_follow_the_registration_and_fixture(self):
         module = contract_module()
-        names = default_names(SYNTHETIC_COMMAND_COUNT)
+        names = default_names()
         registration = self.directory / "lib.rs"
         registration.write_text(
             "fn fixture() { let _ = tauri_specta::collect_commands!["
@@ -295,7 +294,7 @@ tauri_specta::collect_commands![
         self.artifact(names)
         with patch.object(module, "REGISTRATION_PATH", registration):
             facts = module.binding_facts(self.bindings)
-            self.assertEqual(facts["commandCount"], SYNTHETIC_COMMAND_COUNT)
+            self.assertEqual(facts["commandCount"], COMMAND_COUNT)
             self.assertEqual(facts["commands"], names)
             self.contract.write_text(
                 json.dumps(
@@ -306,7 +305,7 @@ tauri_specta::collect_commands![
             self.artifact(names[:-1])
             with self.assertRaisesRegex(
                 module.ContractError,
-                f"{SYNTHETIC_COMMAND_COUNT - 1} commands; expected {SYNTHETIC_COMMAND_COUNT}",
+                f"{COMMAND_COUNT - 1} commands; expected {COMMAND_COUNT}",
             ):
                 module.binding_facts(self.bindings)
 

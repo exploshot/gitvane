@@ -22,6 +22,7 @@ fn ipc_inventory_matches_registered_commands() {
     let unique: BTreeSet<_> = registrations.iter().collect();
     assert_eq!(unique.len(), registrations.len());
     for command in [
+        "get_changelog",
         "analyze_pull_request",
         "get_review_analysis_manifest",
         "get_review_analysis_page",

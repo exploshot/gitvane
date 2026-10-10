@@ -529,6 +529,7 @@ describe('independent provider review tabs', () => {
       receipt: null,
       persistedCommentIds: {},
       saveGeneration: 0,
+      draftGeneration: 0,
       sessionDraft: null,
     }
     const pinia = getActivePinia()

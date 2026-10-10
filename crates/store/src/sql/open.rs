@@ -24,6 +24,8 @@ const MIGRATION_LOCK_SUFFIX: &str = "-migration.lock";
 const MIGRATION_LOCK_OPERATION: &str = "sql_migration_lock";
 const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
 const GUI_OWNER_LOCK_OPERATION: &str = "sql_gui_owner_lock";
+const REVIEW_SUBMISSION_LOCK_SUFFIX: &str = "-review-submission.lock";
+const REVIEW_SUBMISSION_LOCK_OPERATION: &str = "sql_review_submission_lock";
 #[cfg(not(unix))]
 const MIGRATION_LOCK_UNSUPPORTED: &str = "cross-process migration locking requires unix";
 
@@ -31,6 +33,10 @@ const MIGRATION_LOCK_UNSUPPORTED: &str = "cross-process migration locking requir
 pub(crate) type GuiOwnerLock = std::os::fd::OwnedFd;
 #[cfg(not(unix))]
 pub(crate) type GuiOwnerLock = ();
+#[cfg(unix)]
+pub(crate) type ReviewSubmissionLock = std::os::fd::OwnedFd;
+#[cfg(not(unix))]
+pub(crate) type ReviewSubmissionLock = ();
 
 #[cfg(unix)]
 pub(crate) fn acquire_gui_owner_lock(path: &Path) -> Result<GuiOwnerLock> {
@@ -47,6 +53,36 @@ pub(crate) fn acquire_gui_owner_lock(path: &Path) -> Result<GuiOwnerLock> {
         }
         Err(error) => Err(sql_err(GUI_OWNER_LOCK_OPERATION, SQL_DATABASE_SUBJECT)(error)),
     }
+}
+
+#[cfg(unix)]
+pub(crate) fn acquire_review_submission_lock(
+    path: &Path,
+    exclusive: bool,
+) -> Result<ReviewSubmissionLock> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+
+    let lock_path = sidecar_path(path, REVIEW_SUBMISSION_LOCK_SUFFIX);
+    create_private_file(&lock_path)?;
+    let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map_err(sql_err(REVIEW_SUBMISSION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+    let operation = if exclusive {
+        FlockOperation::NonBlockingLockExclusive
+    } else {
+        FlockOperation::NonBlockingLockShared
+    };
+    match flock(&lock, operation) {
+        Ok(()) => Ok(lock),
+        Err(rustix::io::Errno::WOULDBLOCK) => {
+            Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
+        }
+        Err(error) => Err(sql_err(REVIEW_SUBMISSION_LOCK_OPERATION, SQL_DATABASE_SUBJECT)(error)),
+    }
+}
+
+#[cfg(not(unix))]
+pub(crate) fn acquire_review_submission_lock(_: &Path, _: bool) -> Result<ReviewSubmissionLock> {
+    Err(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })
 }
 
 #[cfg(not(unix))]

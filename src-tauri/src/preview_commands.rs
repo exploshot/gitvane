@@ -183,9 +183,10 @@ define_class!(
 
 #[cfg(target_os = "macos")]
 impl PreviewPermissionDelegate {
-    fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let delegate = Self::alloc(mtm);
-        unsafe { msg_send![super(delegate), init] }
+    fn new(mtm: MainThreadMarker) -> Result<Retained<Self>, IpcError> {
+        let delegate = Self::alloc(mtm).set_ivars(());
+        let initialized: Option<Retained<Self>> = unsafe { msg_send![super(delegate), init] };
+        initialized.ok_or_else(refused)
     }
 }
 
@@ -200,7 +201,7 @@ fn install_preview_permission_handler(
 ) -> Result<(), IpcError> {
     let mtm = MainThreadMarker::new().ok_or_else(failed)?;
     let view = unsafe { platform.inner().cast::<WKWebView>().as_ref() }.ok_or_else(failed)?;
-    let delegate = PreviewPermissionDelegate::new(mtm);
+    let delegate = PreviewPermissionDelegate::new(mtm)?;
     let protocol = ProtocolObject::from_ref(&*delegate);
     unsafe {
         objc_setAssociatedObject(

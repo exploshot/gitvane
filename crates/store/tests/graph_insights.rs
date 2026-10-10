@@ -110,7 +110,7 @@ fn heat_cache_is_repository_scoped_and_rebuildable() {
 }
 
 #[test]
-fn schema_fifteen_adds_rebuildable_insight_tables() {
+fn v14_cache_migrates_through_both_insight_steps() {
     use redb::TableDefinition;
 
     let directory = tempfile::tempdir().expect("directory");

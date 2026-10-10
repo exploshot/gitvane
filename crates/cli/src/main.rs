@@ -116,7 +116,15 @@ async fn run() -> Result<ExitCode, Error> {
     }
     if matches!(
         &cli.command,
-        commands::Command::Log { limit: None, cursor: None, follow: None, .. }
+        commands::Command::Log {
+            limit: None,
+            cursor: None,
+            follow: None,
+            path: None,
+            pickaxe_string: None,
+            pickaxe_regex: None,
+            ..
+        }
     ) {
         let result = if json {
             commands::stream_log_json(cli.command, &cli.global, |output| {

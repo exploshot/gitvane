@@ -30,6 +30,7 @@ mod graph_layout;
 mod graph_pages;
 mod history_edit;
 pub mod history_purge;
+mod history_search;
 mod incremental_graph_layout;
 mod local_check_git_cache;
 mod local_check_worktree;
@@ -150,6 +151,10 @@ pub use graph_pages::{
     render_stock_log,
 };
 pub use history_edit::{apply_history_edit, preview_drop_commit};
+pub use history_search::{
+    MAX_HISTORY_SEARCH_COMMITS, MAX_HISTORY_SEARCH_HITS, MAX_HISTORY_SEARCH_SUMMARY_CHARS,
+    search_history,
+};
 pub use incremental_graph_layout::IncrementalGraphLayout;
 pub use local_check_git_cache::stage_local_check_git_revision;
 pub use local_check_worktree::{

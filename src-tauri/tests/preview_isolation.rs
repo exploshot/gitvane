@@ -1,4 +1,10 @@
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    future::Future,
+    path::PathBuf,
+    sync::Mutex,
+    task::{Context, Waker},
+};
 
 use ngg::error::IpcErrorCode;
 use ngg::preview_commands::{
@@ -18,6 +24,7 @@ use workspace_runtime::preview_adapter::PreviewAdapterState;
 const CAPABILITY_DIRECTORY: &str = "capabilities";
 const CAPABILITY_FILE_COUNT: usize = 2;
 const MAIN_WEBVIEW: &str = "main";
+const REGISTERED_CHILD_COUNT: usize = 1;
 
 #[test]
 fn stale_preview_draft_has_a_distinct_ipc_code() {
@@ -68,20 +75,30 @@ fn preview_webview_cannot_inherit_main_webview_capabilities() {
     preview_bounds_are_clamped_to_the_main_window();
     preview_session_key_refuses_stale_generation_and_missing_endpoint();
     let webview_source = include_str!("../src/preview_commands.rs");
+    let opener = webview_source
+        .split_once("pub async fn open_preview_webview(")
+        .expect("preview opener")
+        .1
+        .split_once("pub async fn navigate_preview(")
+        .expect("preview navigation")
+        .0;
     assert!(webview_source.contains(".on_new_window(|_, _| NewWindowResponse::Deny)"));
     assert!(webview_source.contains(".on_download(|_, _| false)"));
     assert!(webview_source.contains(".bootstrap_url(&key.identity, key.generation)"));
     assert!(webview_source.contains("WebviewUrl::External(blank)"));
-    assert!(webview_source.contains("await_preview_installation(receiver, &webviews.inner"));
-    assert!(webview_source.contains("webview.navigate(bootstrap)"));
+    assert!(opener.contains("await_preview_installation(receiver, &webviews.inner"));
+    assert!(opener.contains("preview_installation_is_current(&state.open, &key, &label)"));
+    assert!(opener.contains("webview.navigate(bootstrap)"));
     #[cfg(target_os = "linux")]
-    assert!(webview_source.contains(
-        "register_preview_permission_handler(&WebkitPreviewPermissionPlatform(platform))"
-    ));
+    {
+        assert!(webview_source.contains("self.0.inner().connect_permission_request"));
+        assert!(opener.contains(
+            "register_preview_permission_handler(&WebkitPreviewPermissionPlatform(platform))"
+        ));
+    }
     #[cfg(target_os = "macos")]
     assert!(
-        webview_source
-            .contains("builder.initialization_script_for_all_frames(PREVIEW_PERMISSION_SCRIPT)")
+        opener.contains("builder.initialization_script_for_all_frames(PREVIEW_PERMISSION_SCRIPT)")
     );
 }
 
@@ -681,4 +698,50 @@ fn reopened_panel_owns_webview_after_stale_attach_finishes() {
     assert!(!owner.owns(STALE_PANEL));
     assert!(!owner.claim(STALE_PANEL));
     assert!(owner.owns(REOPENED_PANEL));
+}
+
+#[test]
+fn preview_cleanup_borrows_named_registry_guards() {
+    let source = include_str!("../src/preview_commands.rs");
+    let calls = source.matches("close_registered(&mut state,").count();
+    assert!(calls > 0);
+    assert!(!source.contains("&mut webviews.inner.lock()"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn preview_delegate_initializes_ivars_and_handles_nil_init() {
+    let source = include_str!("../src/preview_commands.rs");
+    assert!(source.contains("Self::alloc(mtm).set_ivars(())"));
+    assert!(source.contains("let initialized: Option<Retained<Self>>"));
+    assert!(source.contains("initialized.ok_or_else(refused)"));
+    assert!(source.contains("PreviewPermissionDelegate::new(mtm)?"));
+}
+
+#[test]
+fn stale_registration_cleanup_preserves_reopened_panel_owner() {
+    const SESSION_GENERATION: u64 = 2;
+    const STALE_PANEL: u64 = 1;
+    const REOPENED_PANEL: u64 = 2;
+    const REVISION_LENGTH: usize = 40;
+    let key = PreviewSessionKey {
+        identity: PreviewIdentity {
+            repository_identity: "directory:1:2".into(),
+            provider_repository_id: "provider:1".into(),
+            pull_request_id: "pull:1".into(),
+            revision: "a".repeat(REVISION_LENGTH),
+        },
+        generation: SESSION_GENERATION,
+    };
+    let mut registry = PreviewOpenRegistry::default();
+    registry.register(key.clone(), "first".into(), PreviewWebviewOwner::new(STALE_PANEL));
+    assert_eq!(registry.keys().count(), REGISTERED_CHILD_COUNT);
+    let (_, mut owner) = registry.take_current(&key, Some("first")).expect("first owner");
+    assert!(owner.claim(REOPENED_PANEL));
+    registry.register(key.clone(), "second".into(), owner);
+    assert_eq!(registry.keys().count(), REGISTERED_CHILD_COUNT);
+    assert!(registry.take_current(&key, Some("first")).is_none());
+    let (_, current) = registry.take_current(&key, Some("second")).expect("reopened owner");
+    assert!(current.owns(REOPENED_PANEL));
+    assert!(!current.owns(STALE_PANEL));
 }

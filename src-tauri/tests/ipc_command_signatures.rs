@@ -1,4 +1,4 @@
-const EXPECTED_COMMAND_COUNT: usize = 366;
+const EXPECTED_COMMAND_COUNT: usize = 367;
 mod ipc_registration {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/ipc_registration.rs"));
 }

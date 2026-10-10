@@ -6,6 +6,7 @@ import { errorMessage } from '@/utils/ipcError'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'
+import GcHistoryCodeSearch from '@/components/molecules/GcHistoryCodeSearch.vue'
 import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
 import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
 import type { CommitNode } from '@/types/generated/bindings'
@@ -55,7 +56,8 @@ import { useShellStore } from '@/stores/shell'
 import { commitRange, commitSelectionGesture, type CommitRangeResult, type CommitSelectionGesture } from '@/utils/commitSelection'
 
 const props = withDefaults(defineProps<{ now: number; query?: string; selectedWorktree?: string | null; revealTarget?: GraphRevealTarget | null; compareSha?: string | null; selectionShas?: ReadonlySet<string> }>(), { query: '', selectedWorktree: null, revealTarget: null, compareSha: null, selectionShas: () => new Set<string>() })
-const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string]; toggleSelection: [sha: string]; selectRange: [selection: { end: string; shas: readonly string[] }]; rangeUnavailable: [] }>()
+const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string]; reveal: [sha: string]; toggleSelection: [sha: string]; selectRange: [selection: { end: string; shas: readonly string[] }]; rangeUnavailable: [] }>()
+const selectionShas = computed(() => props.selectionShas)
 const store = useRepositoryStore()
 const workspace = useWorkspaceStore()
 const rebase = useRebaseStore()
@@ -388,7 +390,9 @@ async function onSelect(sha: string): Promise<void> {
         selectionUnavailable.value = result.reason
       }
     }
-    else emit('toggleSelection', sha)
+    else {
+      emit('toggleSelection', sha)
+    }
     return
   }
   emit('select', sha)
@@ -398,6 +402,7 @@ async function onSelect(sha: string): Promise<void> {
 
 <template>
   <section ref="panelRef" class="flex min-w-0 flex-1 flex-col overflow-x-auto bg-bg" @click.capture="onSelectionClick" @click="endSelectionClick">
+    <GcHistoryCodeSearch :repo-path="repoPath" :available="loadState === 'ready' && store.graphLoadError === null" @reveal="emit('reveal', $event)" />
     <div class="flex min-h-0 flex-1 flex-col" :style="{ minWidth: `${graphMinimumWidth(widths) + scrollbarWidth}px` }">
       <GcCommitGraphHeader :widths="widths" :required-rail="requiredRail" :style="{ marginRight: `${scrollbarWidth}px` }" @resize="resize" />
       <GcCommitGraphView v-if="store.graphLoadError !== null" class="min-h-0 flex-1" />

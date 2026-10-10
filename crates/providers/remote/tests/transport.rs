@@ -37,8 +37,8 @@ const AUTH_SECRET_BYTES: usize = 32;
 const AUTH_SECRET_HEX_BYTE: &str = "07";
 const SOCKET_URL: &str = "ws://localhost/gitvane";
 const CAPACITY_EXHAUSTED: &str = "client request capacity exhausted";
-const CONNECTION_CLOSED: &str = "remote connection closed";
 const ADMISSION_TIMED_OUT: &str = "client request admission timed out";
+const AFTER_TERMINAL_READ_VALUE: u32 = 2;
 const GRANT: &str = "fixture-grant-one";
 const HOST_GRANT: &str = "fixture-host-grant-one";
 fn grant() -> Result<RemoteGrantId> {
@@ -410,6 +410,9 @@ async fn server_closes_during_established_read_as_peer_closed() -> TestResult {
     assert!(terminated.is_cancelled());
     let result = timeout(WAIT, request).await??;
     assert!(matches!(&result, Err(Error::RemotePeerClosed)), "{result:?}");
+    let later =
+        client.request(grant()?, Operation::Immediate { value: AFTER_TERMINAL_READ_VALUE }).await;
+    assert!(matches!(later, Err(Error::RemotePeerClosed)));
     assert_eq!(
         client.loss_limit(),
         Some(shared_types::remote_connect::RemoteLossLimit::PeerClosed)
@@ -588,14 +591,7 @@ async fn disconnect_and_server_task_abort_cancel_reads_and_close_sessions() -> T
         count(&state.sessions, 0).await?;
         let held_result = timeout(WAIT, held).await??;
         let Err(error) = held_result else { panic!("held request must fail after disconnect") };
-        if abort {
-            assert!(matches!(&error, Error::RemotePeerClosed), "{error:?}");
-        } else {
-            let Error::RemoteTransport { reason } = error else {
-                panic!("expected RemoteTransport, got {error:?}")
-            };
-            assert_eq!(reason, CONNECTION_CLOSED);
-        }
+        assert!(matches!(&error, Error::RemotePeerClosed), "{error:?}");
     }
     Ok(())
 }
@@ -1129,20 +1125,38 @@ async fn close_and_driver_failure_wake_queued_mutations_as_unsent() -> TestResul
         }
         let unsent = timeout(WAIT, queued).await??;
         let Err(error) = unsent else { panic!("an unsent mutation must not report unknown") };
-        if abort {
-            assert!(matches!(&error, Error::RemotePeerClosed), "{error:?}");
-        } else {
-            let Error::RemoteTransport { reason } = error else {
-                panic!("expected RemoteTransport, got {error:?}")
-            };
-            assert_eq!(reason, CONNECTION_CLOSED);
-        }
+        assert!(matches!(&error, Error::RemotePeerClosed), "{error:?}");
         assert_unknown(timeout(WAIT, attempted).await???);
         count(&state.cancelled, 1).await?;
         assert_eq!(state.started.load(Ordering::SeqCst), 1, "abort={abort}");
         state.release.notify_waiters();
         count(&state.finished, 1).await?;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn clean_close_fences_an_admitted_and_a_queued_read() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.buffered_bytes = reservation(&bounded);
+    let (client, task) = connect_with(server(Arc::clone(&state), limits())?, bounded).await?;
+    let client = Arc::new(client);
+    let admitted = spawn_request(&client, Operation::Held { value: 1 }).await;
+    count(&state.started, 1).await?;
+    let queued =
+        spawn_request(&client, Operation::Immediate { value: AFTER_TERMINAL_READ_VALUE }).await;
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    assert!(matches!(timeout(WAIT, admitted).await??, Err(Error::RemotePeerClosed)));
+    assert!(matches!(timeout(WAIT, queued).await??, Err(Error::RemotePeerClosed)));
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    let later =
+        client.request(grant()?, Operation::Immediate { value: AFTER_TERMINAL_READ_VALUE }).await;
+    assert!(matches!(later, Err(Error::RemotePeerClosed)));
+    count(&state.cancelled, 1).await?;
+    state.release.notify_waiters();
+    count(&state.finished, 1).await?;
     Ok(())
 }
 
@@ -1641,10 +1655,10 @@ async fn shutdown_joins_driver_and_settles_admitted_read() -> TestResult {
     shutdown??;
     let admitted_read = response??;
     let Err(error) = admitted_read else { panic!("an admitted read must fail after shutdown") };
-    let Error::RemoteTransport { reason } = error else {
-        panic!("expected RemoteTransport, got {error:?}")
-    };
-    assert_eq!(reason, "remote connection closed");
+    assert!(matches!(error, Error::RemotePeerClosed));
+    let later =
+        client.request(grant()?, Operation::Immediate { value: AFTER_TERMINAL_READ_VALUE }).await;
+    assert!(matches!(later, Err(Error::RemotePeerClosed)));
     let disconnected = disconnected?;
     let Err(error) = disconnected else { panic!("invalidations must end after shutdown") };
     let Error::RemoteTransport { reason } = error else {
@@ -1770,10 +1784,16 @@ async fn shutdown_after_driver_failure_discards_buffered_invalidations() -> Test
     let mut events = client.take_invalidations().ok_or("missing invalidations")?;
     let failed_read =
         timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 1 })).await?;
-    assert!(failed_read.is_err());
+    assert!(matches!(
+        failed_read,
+        Err(Error::RemoteTransport { reason: "invalid server envelope" })
+    ));
     let result = timeout(WAIT, client.shutdown()).await?;
     timeout(WAIT, server_task).await??;
     assert!(matches!(result, Err(Error::RemoteTransport { reason: "invalid server envelope" })));
+    let later =
+        client.request(grant()?, Operation::Immediate { value: AFTER_TERMINAL_READ_VALUE }).await;
+    assert!(matches!(later, Err(Error::RemoteTransport { reason: "invalid server envelope" })));
     let driver_failure = timeout(WAIT, events.next()).await?;
     let Err(error) = driver_failure else { panic!("invalidations must end after driver failure") };
     let Error::RemoteTransport { reason } = error else {

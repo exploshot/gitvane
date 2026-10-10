@@ -107,7 +107,6 @@ const MUTATION_JOB: &str = "remote mutations do not accept a job identity";
 const WINDOW_UNREGISTERED: &str = "remote window not registered";
 const FOREIGN_ENDPOINT: &str = "remote endpoint belongs to another window";
 const ENDPOINT_UNREGISTERED: &str = "remote endpoint not registered";
-const REGISTRY_CLOSED: &str = "remote registry closed";
 const FOREIGN_JOB: &str = "remote job belongs to another window";
 const STALE_SEQUENCE: &str = "job sequence must increase";
 const DUPLICATE_JOB: &str = "job identity has already been submitted";
@@ -1013,12 +1012,16 @@ async fn closed_and_replaced_sessions_fence_pending_and_stale_requests() {
         result
     };
     let shutdown = JobCancellationReason::SchedulerShutdown;
-    assert_eq!(result.unwrap_err(), cancelled_error(&job, shutdown));
+    assert_eq!(result.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
     assert_eq!(poll_job(route, &job).unwrap().phase, cancelled_phase(shutdown));
     let error = dispatched(route, &old, ReadOperation::Branches {}).await.unwrap_err();
-    assert_eq!(error, transport_error(REGISTRY_CLOSED));
+    assert_eq!(error, IpcError::from(Error::RemotePeerClosed));
     let error = staged(route, &old, CHANGED_FILE, None).await.unwrap_err();
-    assert_eq!(error, transport_error(REGISTRY_CLOSED));
+    assert_eq!(error, IpcError::from(Error::RemotePeerClosed));
+    let unknown = dispatched(route, "remote://unknown/repository", ReadOperation::Branches {})
+        .await
+        .unwrap_err();
+    assert_eq!(unknown, transport_error(ENDPOINT_UNREGISTERED));
 
     let released = harness.windows.take_for_release(MAIN).unwrap();
     assert!(released.is_some(), "reload must release the closed window before replacing it");
@@ -1034,6 +1037,55 @@ async fn closed_and_replaced_sessions_fence_pending_and_stale_requests() {
 
     assert_eq!(harness.observed(0), [STASHES_COMMAND]);
     assert_eq!(harness.observed(1), [GRAPH_COMMAND]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn registry_shutdown_fences_a_granted_read_and_refuses_an_unknown_endpoint() {
+    let harness = Harness::new(1).await;
+    let route = harness.route(MAIN);
+    let endpoint = harness.endpoint.as_str();
+    let pending = read(route, endpoint, ReadOperation::Stashes {});
+    tokio::pin!(pending);
+    tokio::select! {
+        () = harness.scripts[0].0.blocked.notified() => {}
+        result = &mut pending => panic!("read finished before shutdown: {result:?}"),
+    }
+    let (closed, result) = tokio::join!(harness.registry.shutdown(), pending);
+    closed.unwrap();
+    assert_eq!(result.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
+    let error = read(route, endpoint, ReadOperation::Branches {}).await.unwrap_err();
+    assert_eq!(error, IpcError::from(Error::RemotePeerClosed));
+    let unknown =
+        read(route, "remote://unknown/repository", ReadOperation::Branches {}).await.unwrap_err();
+    assert_eq!(unknown, transport_error(ENDPOINT_UNREGISTERED));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn replacement_connection_keeps_retired_grants_unavailable_to_the_original_owner() {
+    let harness = Harness::new(2).await;
+    let route = harness.route(MAIN);
+    let old = harness.endpoint.clone();
+    let pending = read(route, &old, ReadOperation::Stashes {});
+    tokio::pin!(pending);
+    tokio::select! {
+        () = harness.scripts[0].0.blocked.notified() => {}
+        result = &mut pending => panic!("read finished before retirement: {result:?}"),
+    }
+    let session = recover(&harness.registry.state).endpoints[&old].session.clone();
+    retire_session(&Arc::downgrade(&harness.registry.state), &session, LockPoison::Propagate)
+        .unwrap();
+    session.request_stop();
+    assert_eq!(pending.await.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
+    let replacement = connect(&harness.service, &harness.main, &harness.release).await;
+    assert_ne!(replacement, old);
+    let stale = read(route, &old, ReadOperation::Branches {}).await.unwrap_err();
+    assert_eq!(stale, IpcError::from(Error::RemotePeerClosed));
+    let current = read(route, &replacement, ReadOperation::Branches {}).await.unwrap();
+    assert_eq!(current.into_branches().unwrap().len(), 1);
+    assert_eq!(harness.observed(0), [STASHES_COMMAND]);
+    assert_eq!(harness.observed(1), [BRANCHES_COMMAND]);
     harness.finish().await;
 }
 
@@ -1350,7 +1402,7 @@ async fn no_job_index_reads_are_fenced_after_the_response_arrives() {
         }
         recover(&harness.registry.state).closed = true;
         script.gate.notify_one();
-        assert_eq!(pending.await.unwrap_err(), transport_error(REGISTRY_CLOSED));
+        assert_eq!(pending.await.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
         recover(&harness.registry.state).closed = false;
 
         let pending = read(route, endpoint, progress());
@@ -1456,7 +1508,7 @@ async fn read_job_returns_the_fence_error_after_the_host_response() {
         recover(&harness.registry.state).closed = true;
         script.gate.notify_one();
 
-        assert_eq!(pending.await.unwrap_err(), transport_error(REGISTRY_CLOSED));
+        assert_eq!(pending.await.unwrap_err(), IpcError::from(Error::RemotePeerClosed));
         assert_eq!(
             poll_job(route, &job).unwrap().phase,
             cancelled_phase(JobCancellationReason::SchedulerShutdown)
@@ -1675,7 +1727,7 @@ async fn closing_the_window_during_a_remote_pull_reports_an_unknown_outcome() {
     assert_eq!(result.unwrap_err(), unknown_outcome());
     assert_eq!(poll_job(route, &job).unwrap().phase, unknown_phase());
     let error = transported(route, &endpoint, fetch(), &credentials, None).await.unwrap_err();
-    assert_eq!(error, transport_error(REGISTRY_CLOSED));
+    assert_eq!(error, IpcError::from(Error::RemotePeerClosed));
 
     assert_eq!(harness.observed(0), [PULL_COMMAND]);
     assert_eq!(credentials.prompts(), 0, "expected vs actual desktop credential prompts");

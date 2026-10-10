@@ -81,6 +81,7 @@ try {
     throw error
   })
   assert.ok(guestSession.requestCount() > 0, 'the preview guest was never loaded')
+  assert.equal(guestSession.permissionAcceptanceCount(), 1, 'the preview permission spec did not pass exactly once')
 } finally {
   if (guestSession) await guestSession.close()
   await rm(fixtureRoot, { recursive: true, force: true })

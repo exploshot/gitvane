@@ -23,6 +23,7 @@ const EPHEMERAL_PORT = 0
 const GUEST_PATH = '/'
 const REPORTS_PATH = '/reports'
 const REPORT_PATH_PREFIX = '/report/'
+const PERMISSION_ACCEPTANCE_PATH = '/permission-acceptance'
 const HTTP_OK = 200
 const HTTP_NO_CONTENT = 204
 const HTTP_BAD_REQUEST = 400
@@ -43,8 +44,14 @@ export const PREVIEW_SESSION_ID = JSON.stringify({
 
 export async function startGuestSession() {
   let requests = 0
+  let permissionAcceptances = 0
   const reports = new Map()
   const server = createServer((request, response) => {
+    if (request.url === PERMISSION_ACCEPTANCE_PATH && request.method === 'POST') {
+      permissionAcceptances += 1
+      response.writeHead(HTTP_NO_CONTENT).end()
+      return
+    }
     if (request.url === REPORTS_PATH && request.method === 'GET') {
       response.writeHead(HTTP_OK, { 'Content-Type': 'application/json' })
         .end(JSON.stringify(Object.fromEntries(reports)))
@@ -82,6 +89,7 @@ export async function startGuestSession() {
   return {
     endpoint: `http://${LOOPBACK_HOST}:${address.port}${GUEST_PATH}`,
     requestCount: () => requests,
+    permissionAcceptanceCount: () => permissionAcceptances,
     close: () => new Promise((resolve, reject) => {
       server.close(error => error ? reject(error) : resolve())
     }),

@@ -34,3 +34,19 @@ test('guest session returns only recorded permission results', async () => {
     await guest.close()
   }
 })
+
+test('guest session records native permission acceptance only after an explicit receipt', async () => {
+  const guest = await startGuestSession()
+  try {
+    const acceptance = new URL('/permission-acceptance', guest.endpoint)
+    assert.equal(guest.permissionAcceptanceCount(), 0)
+    assert.equal((await fetch(guest.endpoint)).status, 200)
+    assert.equal(guest.permissionAcceptanceCount(), 0)
+    assert.equal((await fetch(acceptance)).status, 404)
+    assert.equal(guest.permissionAcceptanceCount(), 0)
+    assert.equal((await fetch(acceptance, { method: 'POST' })).status, 204)
+    assert.equal(guest.permissionAcceptanceCount(), 1)
+  } finally {
+    await guest.close()
+  }
+})

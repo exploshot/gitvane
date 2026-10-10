@@ -9,7 +9,9 @@ const PREVIEW_OWNER = 1
 const GEOLOCATION_DENIED_CODE = 1
 const PERMISSION_NAMES = ['camera', 'microphone', 'geolocation', 'notification']
 const EXPECTED_PERMISSION_COUNT = 4
+const HTTP_NO_CONTENT = 204
 const REPORTS_PATH = '/reports'
+const PERMISSION_ACCEPTANCE_PATH = '/permission-acceptance'
 const OPEN_DRIVER_COMMAND = 'open_preview_wdio_driver'
 
 describe('preview child permission requests', () => {
@@ -48,6 +50,8 @@ describe('preview child permission requests', () => {
       assert.equal(reports.microphone, 'NotAllowedError')
       assert.equal(reports.geolocation, GEOLOCATION_DENIED_CODE)
       assert.equal(reports.notification, 'denied')
+      const acceptance = await fetch(new URL(PERMISSION_ACCEPTANCE_PATH, endpoint), { method: 'POST' })
+      assert.equal(acceptance.status, HTTP_NO_CONTENT)
     } finally {
       if (opened) {
         await browser.execute((id, owner) => window.__TAURI_INTERNALS__.invoke('close_preview_webview', {

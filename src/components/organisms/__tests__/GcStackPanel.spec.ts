@@ -576,6 +576,9 @@ describe('GcStackPanel', () => {
     expect(cards).toHaveLength(1)
     const islands = wrapper.findAllComponents(GcIsland)
     expect(islands.length).toBeGreaterThan(0)
+    for (const surface of ['sp-rail', 'sp-main', 'sp-inspector']) {
+      expect(islands.some((island) => island.classes().includes(surface))).toBe(true)
+    }
     for (const surface of ['sp-title', 'sp-lanes', 'sp-detail']) {
       expect(islands.some((island) => island.classes().includes(surface))).toBe(true)
     }
@@ -617,7 +620,8 @@ describe('GcStackPanel', () => {
     await segments[2]!.trigger('click')
     expect(wrapper.get('.sp-lanes').attributes('data-stack-mode')).toBe('overview')
     expect(wrapper.getComponent(GcStackLaneGraph).props('overview')).toBe(false)
-    expect(wrapper.get('.sp-lanes [role="columnheader"]:first-child').text()).toBe('#')
+    expect(wrapper.getComponent(GcStackLaneGraph).props('showStep')).toBe(false)
+    expect(wrapper.get('.sp-lanes').findAll('[role="columnheader"]').map((header) => header.text())).not.toContain('#')
     expect(mockCommands.previewStackRestack).not.toHaveBeenCalled()
   })
 
@@ -827,6 +831,23 @@ describe('GcStackPanel', () => {
     await flushPromises()
     expect(wrapper.find('[data-stack-create-form]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-import-unavailable]').exists()).toBe(false)
+  })
+
+  it('NGG-1721 draws the trunk and next branch beside grouped empty-state actions', async () => {
+    const stack = linearStackFixture({ nodes: [], edges: [] })
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+
+    const illustration = wrapper.get('.sp-trunk-illustration')
+    expect(illustration.attributes('aria-hidden')).toBe('true')
+    expect(illustration.findAll('svg path')).toHaveLength(2)
+    expect(illustration.findAll('svg circle')).toHaveLength(1)
+    expect(illustration.getComponent(GcRefChip).props('label')).toBe(stack.trunkBranch)
+    expect(illustration.text()).toContain(STACK_VIEW_COPY.nextBranch)
+    const actions = wrapper.get('.sp-empty-actions').findAllComponents(GcButton)
+    expect(actions).toHaveLength(2)
+    expect(actions.map((action) => action.props('variant'))).toEqual(['primary', 'secondary'])
   })
 
   it('NGG-1730 creates a named stack from selected local branches and reloads it', async () => {
@@ -2151,8 +2172,7 @@ describe('GcStackPanel', () => {
     })
   })
 
-  // see NGG-427: a declined synthetic anchor and a tier-1 content conflict pause
-  // with the same reason and paths; only the journalled verdict separates them.
+  // see NGG-427
   it.each([
     { anchorVerdict: 'declinedUpstreamPartiallyMerged', explain: STACK_COPY.anchorDeclinePartiallyMerged },
     { anchorVerdict: 'declinedUpstreamRebaseMerged', explain: STACK_COPY.anchorDeclineRebaseMerged },
@@ -2384,8 +2404,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-stack-undo]').exists()).toBe(false)
   })
 
-  // see NGG-426: a stale worktree refusal is the one undo failure the panel
-  // must answer with a way out, and it stays confirmed and explicit.
+  // see NGG-426
   it('offers a confirmed worktree refresh when the undo is refused for a stale checkout', async () => {
     const { wrapper, store, operation } = await appliedRestack()
     mockCommands.restoreStackBackup.mockResolvedValue(staleCheckoutRefusal())

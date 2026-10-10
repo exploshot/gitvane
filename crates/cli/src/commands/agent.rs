@@ -9,7 +9,7 @@ use gitvane_core::model_providers::{self, ModelProviderSnapshot};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use shared_errors::{AgentHistoryRejection, AgentRunError, Error, ErrorClass};
+use shared_errors::{AgentHistoryRejection, AgentRunError, Error};
 use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::agent_history::{
     AgentRunDetail, PoolHistoryRetentionOutcome, PoolHistoryRetentionSettings,

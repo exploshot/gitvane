@@ -22,7 +22,7 @@ vi.mock('@/components/organisms/GcPreviewPanel.vue', async () => {
   const { defineComponent, h } = await import('vue')
   return { default: defineComponent({
     name: 'GcPreviewPanel',
-    props: ['tabId', 'revision', 'sideLabel', 'comparisonStale', 'startAllowed', 'comparisonViewport', 'browserVisible'],
+    props: ['tabId', 'revision', 'sideLabel', 'comparisonStale', 'startAllowed', 'comparisonViewport', 'browserVisible', 'selectedSourceAbsent'],
     setup(props, { expose }) {
       expose({ openRoute: (path: string) => props.sideLabel === PREVIEW_COPY.before
         ? routes.before(path) : routes.after(path) })
@@ -61,6 +61,20 @@ beforeEach(() => {
 })
 
 describe('GcPreviewComparisonPanel', () => {
+  it('keeps added and removed component absence on the correct revision', async () => {
+    const wrapper = mount(GcPreviewComparisonPanel, { props: { ...props,
+      selectedPath: 'src/New.vue', baseSelectedPath: 'src/New.vue',
+      baseSelectedSourceAbsent: true, headSelectedSourceAbsent: false } })
+    let sides = wrapper.findAllComponents(GcPreviewPanel)
+    expect(sides.map(side => side.props('selectedSourceAbsent'))).toEqual([true, false])
+    await wrapper.setProps({ baseSelectedSourceAbsent: false, headSelectedSourceAbsent: true })
+    sides = wrapper.findAllComponents(GcPreviewPanel)
+    expect(sides.map(side => side.props('selectedSourceAbsent'))).toEqual([false, true])
+    await wrapper.setProps({ headRevision: NEXT_HEAD })
+    sides = wrapper.findAllComponents(GcPreviewPanel)
+    expect(sides.map(side => side.props('selectedSourceAbsent'))).toEqual([false, false])
+  })
+
   it('offers Stop for a repository-lost preview with a known generation', async () => {
     store.records[baseId] = { liveGeneration: 2, status: { kind: 'unavailable', reason: 'repository' } }
     const wrapper = mount(GcPreviewComparisonPanel, { props })

@@ -448,7 +448,25 @@ impl PreviewAdapterState {
         if let Some(error) = &self.unavailable_source {
             return Err(error.clone());
         }
-        let result = self.validate_and_apply(raw, session_id, revision);
+        let envelope = if raw.len() > MAX_PREVIEW_ADAPTER_MESSAGE_BYTES {
+            Err(invalid())
+        } else {
+            serde_json::from_str::<PreviewAdapterEnvelope>(raw).map_err(|_| invalid())
+        };
+        let envelope = match envelope {
+            Ok(envelope) => envelope,
+            Err(error) => {
+                self.invalidate();
+                return Err(error);
+            }
+        };
+        if envelope.session_id != session_id || envelope.revision != revision {
+            return Err(invalid());
+        }
+        if envelope.document_epoch != self.document_epoch {
+            return Ok(());
+        }
+        let result = self.validate_and_apply(envelope.message);
         match &result {
             Err(
                 error @ (Error::RepositoryPathUnavailable { .. }
@@ -468,18 +486,8 @@ impl PreviewAdapterState {
         result
     }
 
-    fn validate_and_apply(&mut self, raw: &str, session_id: &str, revision: &str) -> Result<()> {
-        if raw.len() > MAX_PREVIEW_ADAPTER_MESSAGE_BYTES {
-            return Err(invalid());
-        }
-        let envelope: PreviewAdapterEnvelope = serde_json::from_str(raw).map_err(|_| invalid())?;
-        if envelope.session_id != session_id || envelope.revision != revision {
-            return Err(invalid());
-        }
-        if envelope.document_epoch != self.document_epoch {
-            return Ok(());
-        }
-        match envelope.message {
+    fn validate_and_apply(&mut self, message: PreviewAdapterMessage) -> Result<()> {
+        match message {
             PreviewAdapterMessage::Handshake {
                 protocol_version,
                 adapter_name,

@@ -498,7 +498,7 @@ fn vue_preview_adapter_messages_stay_within_revision_and_project_source_root() {
     let mut stale = PreviewAdapterState::new(root.path().to_path_buf());
     stale.accept_raw(&handshake, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("stale handshake");
     assert!(stale.accept_raw(&mounted, ADAPTER_SESSION_ID, "other-revision").is_err());
-    assert_eq!(stale.snapshot().status, PreviewAdapterStatus::Error);
+    assert_eq!(stale.snapshot().status, PreviewAdapterStatus::Available);
     let mut malicious = PreviewAdapterState::new(root.path().to_path_buf());
     malicious
         .accept_raw(&handshake, ADAPTER_SESSION_ID, ADAPTER_REVISION)
@@ -675,12 +675,10 @@ fn preview_adapter_tracks_multiple_mounts_unmounts_and_reuse() {
 }
 
 #[test]
-fn preview_adapter_rejects_stale_cross_session_malformed_and_oversized_messages() {
+fn preview_adapter_rejects_malformed_and_oversized_messages() {
     let root = adapter_root();
     let handshake = adapter_handshake(&["sourceMapping"]);
     for wrong in [
-        handshake.replace(ADAPTER_SESSION_ID, "other-session"),
-        handshake.replace(ADAPTER_REVISION, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
         "{".to_owned(),
         "x".repeat(shared_types::preview::MAX_PREVIEW_ADAPTER_MESSAGE_BYTES + 1),
         adapter_wire(serde_json::json!({"kind":"futureMessage"})),
@@ -689,6 +687,34 @@ fn preview_adapter_rejects_stale_cross_session_malformed_and_oversized_messages(
         let mut state = PreviewAdapterState::new(root.path().to_path_buf());
         assert!(state.accept_raw(&wrong, ADAPTER_SESSION_ID, ADAPTER_REVISION).is_err());
         assert_eq!(state.snapshot().status, PreviewAdapterStatus::Error);
+    }
+}
+
+#[test]
+fn preview_adapter_rejects_cross_session_and_revision_without_erasing_live_mapping() {
+    let root = adapter_root();
+    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
+    state
+        .accept_raw(
+            &adapter_handshake(&["sourceMapping", "focus"]),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION,
+        )
+        .expect("handshake");
+    let mounted = adapter_wire(serde_json::json!({
+        "kind": "mounted", "value": adapter_instance("live", "src/App.vue")
+    }));
+    state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("live mount");
+    for wrong in [
+        mounted.replace(ADAPTER_SESSION_ID, "other-session"),
+        mounted.replace(ADAPTER_REVISION, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+    ] {
+        assert!(state.accept_raw(&wrong, ADAPTER_SESSION_ID, ADAPTER_REVISION).is_err());
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.status, PreviewAdapterStatus::Available);
+        assert_eq!(snapshot.instances.len(), 1);
+        assert_eq!(snapshot.instances[0].instance_id, "live");
+        assert!(state.can_focus("live").is_ok());
     }
 }
 

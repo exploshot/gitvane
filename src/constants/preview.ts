@@ -127,6 +127,7 @@ export const PREVIEW_COPY = {
   adapterNoFocus: 'This adapter does not support focusing a rendered instance.',
   adapterEmpty: 'No rendered instances are reported.',
   adapterSourceUnsupported: 'No mounted client region has source metadata for this file. Manual navigation is available.',
+  sourceAbsentAtRevision: (path: string) => `${path} is absent from this revision.`,
   adapterChangedFilesUnavailable: 'Changed files are unavailable for this revision. Manual navigation is available.',
   adapterNoChangedInstances: 'The current page reports no instance matching a changed file. Manual navigation is available.',
   adapterUnmappedChanged: (count: number) => `${count} changed Vue files have no mounted client instance.`,

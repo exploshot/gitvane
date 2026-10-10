@@ -168,6 +168,7 @@ impl LiveFlowRunner {
             return operation();
         };
         let path = Path::new(repository_path);
+        scope.require_granted_repository_path(path)?;
         let admission = scope.admit(path)?;
         scope.with_valid_admission(&admission, || admission.with_binding(operation))
     }

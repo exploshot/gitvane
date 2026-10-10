@@ -251,7 +251,9 @@ impl PreviewService {
         let Some(scope) = &self.repository_scope else {
             return operation();
         };
-        let admission = scope.admit(Path::new(repository_path))?;
+        let path = Path::new(repository_path);
+        scope.require_granted_repository_path(path)?;
+        let admission = scope.admit(path)?;
         scope.with_valid_admission(&admission, || admission.with_binding(operation))
     }
 
@@ -262,7 +264,7 @@ impl PreviewService {
     fn admit_start_repository(&self, repository_path: &str) -> Result<Option<PreviewStartOutcome>> {
         match self.admit_repository(repository_path) {
             Ok(()) => Ok(None),
-            Err(Error::RepositoryPathUnavailable { .. }) => {
+            Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
                 Ok(Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository)))
             }
             Err(error) => Err(error),
@@ -1456,9 +1458,12 @@ impl PreviewService {
                 )
             };
             let result = match scope {
-                Some(scope) => scope.admit(Path::new(&preparation_path)).and_then(|admission| {
-                    scope.with_valid_admission(&admission, || admission.with_binding(prepare))
-                }),
+                Some(scope) => scope
+                    .require_granted_repository_path(Path::new(&preparation_path))
+                    .and_then(|()| scope.admit(Path::new(&preparation_path)))
+                    .and_then(|admission| {
+                        scope.with_valid_admission(&admission, || admission.with_binding(prepare))
+                    }),
                 None => prepare(),
             };
             (result, record_failed)
@@ -1475,7 +1480,10 @@ impl PreviewService {
                 if git_engine::repository_metadata(&repository_path).is_err() {
                     return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
                 }
-                if matches!(&error, Error::RepositoryPathUnavailable { .. }) {
+                if matches!(
+                    &error,
+                    Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }
+                ) {
                     return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
                 }
                 if matches!(&error, Error::RepositoryNotInSession { .. }) {

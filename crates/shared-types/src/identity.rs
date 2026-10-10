@@ -14,7 +14,7 @@ pub struct RepositoryIdentity(String);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepositoryIdentityError {
-    Metadata { path: PathBuf, detail: String },
+    Metadata { path: PathBuf, kind: std::io::ErrorKind, detail: String },
     NotUtf8 { path: PathBuf },
 }
 
@@ -24,13 +24,12 @@ impl RepositoryIdentity {
         use std::os::unix::fs::MetadataExt;
         let metadata = path.metadata().map_err(|error| RepositoryIdentityError::Metadata {
             path: path.to_path_buf(),
+            kind: error.kind(),
             detail: error.to_string(),
         })?;
         Ok(Self(format!("{DIRECTORY_IDENTITY_PREFIX}:{}:{}", metadata.dev(), metadata.ino())))
     }
 
-    /// Pin a directory inode for the lifetime of a live authorization. O_DIRECTORY
-    /// refuses files/FIFOs even if the path is replaced just before opening.
     #[cfg(unix)]
     pub fn open_directory(path: &Path) -> Result<(Self, std::fs::File), RepositoryIdentityError> {
         use std::os::unix::fs::MetadataExt;
@@ -43,16 +42,19 @@ impl RepositoryIdentity {
         )
         .map_err(|error| RepositoryIdentityError::Metadata {
             path: path.to_path_buf(),
+            kind: std::io::Error::from(error).kind(),
             detail: error.to_string(),
         })?;
         let file = std::fs::File::from(descriptor);
         let metadata = file.metadata().map_err(|error| RepositoryIdentityError::Metadata {
             path: path.to_path_buf(),
+            kind: error.kind(),
             detail: error.to_string(),
         })?;
         if !metadata.is_dir() {
             return Err(RepositoryIdentityError::Metadata {
                 path: path.to_path_buf(),
+                kind: std::io::ErrorKind::NotADirectory,
                 detail: OPENED_IDENTITY_NOT_DIRECTORY.to_owned(),
             });
         }

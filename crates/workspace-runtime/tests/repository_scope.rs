@@ -95,6 +95,41 @@ fn admission_marks_repository_lost_after_authorization_unavailable() {
     ));
 }
 
+#[cfg(unix)]
+#[test]
+fn admission_marks_repository_lost_between_metadata_and_pin_not_found() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let checkout = root.path().join("checkout");
+    git2::Repository::init(&checkout).expect("checkout");
+    let scope = RepositoryScope::default();
+    enroll(&scope, &checkout);
+
+    assert!(matches!(
+        scope.admit_with_metadata_checkpoint(&checkout, || {
+            std::fs::remove_dir_all(&checkout).expect("remove checkout after metadata");
+        }),
+        Err(Error::RepositoryNotFound { path }) if path == checkout
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn admission_marks_checkout_replaced_by_file_between_metadata_and_pin_not_found() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let checkout = root.path().join("checkout");
+    git2::Repository::init(&checkout).expect("checkout");
+    let scope = RepositoryScope::default();
+    enroll(&scope, &checkout);
+
+    assert!(matches!(
+        scope.admit_with_metadata_checkpoint(&checkout, || {
+            std::fs::remove_dir_all(&checkout).expect("remove checkout after metadata");
+            std::fs::write(&checkout, b"").expect("replace checkout with file");
+        }),
+        Err(Error::RepositoryNotFound { path }) if path == checkout
+    ));
+}
+
 #[test]
 fn validation_marks_repository_lost_after_authorization_unavailable() {
     let root = tempfile::tempdir().expect("temporary root");

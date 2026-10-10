@@ -484,22 +484,18 @@ pub struct RepositoryMetadata {
 impl RepositoryMetadata {
     #[cfg(unix)]
     pub fn matches_gitdir_directory(&self, directory: &std::fs::File) -> Result<bool, Error> {
-        let metadata = directory.metadata().map_err(|error| Error::Repo {
-            operation: REPOSITORY_METADATA_OPERATION,
-            path: Some(self.gitdir.clone()),
-            detail: error.to_string(),
-        })?;
+        let metadata = directory
+            .metadata()
+            .map_err(|error| repository_directory_error(&self.gitdir, error))?;
         Ok(metadata.dev() == self.gitdir_identity.device
             && metadata.ino() == self.gitdir_identity.inode)
     }
 
     #[cfg(unix)]
     pub fn matches_common_directory(&self, directory: &std::fs::File) -> Result<bool, Error> {
-        let metadata = directory.metadata().map_err(|error| Error::Repo {
-            operation: REPOSITORY_METADATA_OPERATION,
-            path: Some(self.common.clone()),
-            detail: error.to_string(),
-        })?;
+        let metadata = directory
+            .metadata()
+            .map_err(|error| repository_directory_error(&self.common, error))?;
         Ok(metadata.dev() == self.common_identity.device
             && metadata.ino() == self.common_identity.inode)
     }
@@ -1168,7 +1164,13 @@ pub(crate) fn open_repository_directory(
     path: &Path,
     operation: &'static str,
 ) -> Result<Repository, Error> {
-    let repository = Repository::open(path).map_err(|error| git_err(operation, error))?;
+    let repository = Repository::open(path).map_err(|error| {
+        if error.code() == ErrorCode::NotFound {
+            Error::RepositoryPathUnavailable { path: path.to_path_buf() }
+        } else {
+            git_err(operation, error)
+        }
+    })?;
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
         let binding = binding.borrow();
         if let Some(binding) = binding.as_ref() {
@@ -1590,29 +1592,24 @@ mod tests;
 pub fn repository_identity(repo_path: &str) -> Result<std::path::PathBuf, Error> {
     const OPERATION: &str = "repository_identity";
     let repository = open_repository(repo_path)?;
-    let directory = repository.path().canonicalize().map_err(|error| Error::Repo {
-        operation: OPERATION,
-        path: Some(repository.path().to_path_buf()),
-        detail: error.to_string(),
-    })?;
+    let directory = repository
+        .path()
+        .canonicalize()
+        .map_err(|error| repository_directory_error(repository.path(), error))?;
     if !repository.is_worktree() {
         return Ok(directory);
     }
-    let common =
-        std::fs::read_to_string(directory.join("commondir")).map_err(|error| Error::Repo {
-            operation: OPERATION,
-            path: Some(directory.clone()),
-            detail: error.to_string(),
-        })?;
+    let common_path = directory.join("commondir");
+    let common = std::fs::read_to_string(&common_path)
+        .map_err(|error| repository_directory_error(&common_path, error))?;
     let common = common.trim_end_matches(['\r', '\n']);
     if common.is_empty() {
         return Err(Error::Validation { reason: "worktree common directory is empty".to_string() });
     }
-    let common = directory.join(common).canonicalize().map_err(|error| Error::Repo {
-        operation: OPERATION,
-        path: Some(directory),
-        detail: error.to_string(),
-    })?;
+    let common_path = directory.join(common);
+    let common = common_path
+        .canonicalize()
+        .map_err(|error| repository_directory_error(&common_path, error))?;
     open_repository_directory(&common, OPERATION)?;
     Ok(common)
 }

@@ -10,10 +10,13 @@ use git_engine::{
     LocalMergeStrategy, LocalPullRequestId, LocalReviewAuthor, LocalReviewThreadMutationOutcome,
     MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, OpenLocalPullRequestOutcome,
     SetLocalReviewThreadResolutionRequest, create_local_pull_request, create_local_review_thread,
-    merge_local_pull_request, merge_local_pull_request_with_rendezvous, open_local_pull_request,
-    set_local_review_thread_resolution, unresolved_local_review_thread_count,
+    merge_local_pull_request, merge_local_pull_request_on_target,
+    merge_local_pull_request_on_target_with_rendezvous, merge_local_pull_request_with_rendezvous,
+    open_local_pull_request, set_local_review_thread_resolution,
+    unresolved_local_review_thread_count,
 };
 use git2::{Oid, Repository, Signature, Time, WorktreeAddOptions};
+use shared_errors::{Error, FlowRejection};
 use shared_types::DiffSide;
 use tempfile::TempDir;
 
@@ -58,6 +61,12 @@ const HOOK_MARKER_ENV: &str = "GITVANE_HOOK_MARKER";
 const WORKTREE_HOOK_CHILD: &str = "GITVANE_LOCAL_MERGE_WORKTREE_HOOK_CHILD";
 const RELATIVE_WORKTREE_HOOKS: &str = "../target-hooks";
 const STOCK_MERGE_MESSAGE: &str = "Stock worktree merge";
+const SECOND_PR_ID: &str = "second-task";
+const THIRD_PR_ID: &str = "third-task";
+const SECOND_FILE_NAME: &str = "second.txt";
+const THIRD_FILE_NAME: &str = "third.txt";
+const SECOND_TASK_CONTENT: &str = "second task\n";
+const THIRD_TASK_CONTENT: &str = "third task\n";
 
 struct Fixture {
     _directory: TempDir,
@@ -171,6 +180,49 @@ impl Fixture {
         )
         .expect("create local pr");
         assert!(matches!(outcome, CreateLocalPullRequestOutcome::Created(_)));
+    }
+
+    fn independent_pull_request(
+        &self,
+        id: &str,
+        file_name: &str,
+        content: &str,
+    ) -> MergeLocalPullRequestRequest {
+        let parent = self.repository.find_commit(self.base).expect("task base");
+        let parent_tree = parent.tree().expect("base tree");
+        let blob = self.repository.blob(content.as_bytes()).expect("task blob");
+        let mut builder = self.repository.treebuilder(Some(&parent_tree)).expect("task tree");
+        builder.insert(file_name, blob, FILE_MODE).expect("task file");
+        let tree_oid = builder.write().expect("write task tree");
+        let tree = self.repository.find_tree(tree_oid).expect("task tree");
+        let head = self
+            .repository
+            .commit(None, &signature(), &signature(), id, &tree, &[&parent])
+            .expect("task commit");
+        let pull_request_id = LocalPullRequestId::parse(id).expect("task id");
+        let request = CreateLocalPullRequestRequest {
+            id: pull_request_id.clone(),
+            title: id.to_owned(),
+            base: self.base.to_string(),
+            head: head.to_string(),
+        };
+        assert!(matches!(
+            create_local_pull_request(
+                self.path(),
+                &request,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            )
+            .expect("task pull request"),
+            CreateLocalPullRequestOutcome::Created(_)
+        ));
+        MergeLocalPullRequestRequest {
+            id: pull_request_id,
+            strategy: LocalMergeStrategy::Merge,
+            expected_head_oid: head.to_string(),
+            expected_base_oid: self.base.to_string(),
+            target_branch: BASE_REF.to_owned(),
+            squash_message: None,
+        }
     }
 
     fn request(&self, strategy: LocalMergeStrategy) -> MergeLocalPullRequestRequest {
@@ -559,6 +611,108 @@ fn merged_oid(outcome: MergeLocalPullRequestOutcome) -> Oid {
         }
         outcome => panic!("unexpected merge outcome: {outcome:?}"),
     }
+}
+
+#[test]
+fn independent_task_pull_requests_merge_in_order_after_partial_delivery_retry() {
+    let fixture = Fixture::linear();
+    let second =
+        fixture.independent_pull_request(SECOND_PR_ID, SECOND_FILE_NAME, SECOND_TASK_CONTENT);
+    let third = fixture.independent_pull_request(THIRD_PR_ID, THIRD_FILE_NAME, THIRD_TASK_CONTENT);
+    let first_merge = merged_oid(
+        merge_local_pull_request(
+            fixture.path(),
+            &fixture.request(LocalMergeStrategy::Merge),
+            &green_gate(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .expect("merge first task"),
+    );
+    let stale = refused(
+        merge_local_pull_request_on_target(
+            fixture.path(),
+            &second,
+            &fixture.base.to_string(),
+            &green_gate(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .expect("stale target refusal"),
+    );
+    assert!(matches!(stale, LocalMergeRefusal::TargetMoved { .. }));
+    let red_gate = LocalMergeGate {
+        checks: LocalCheckVerdict::Red { failed: vec![CHECK_NAME.to_owned()] },
+        unresolved_threads: 0,
+    };
+    let refused_second = refused(
+        merge_local_pull_request_on_target(
+            fixture.path(),
+            &second,
+            &first_merge.to_string(),
+            &red_gate,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .expect("failed second gate"),
+    );
+    assert!(matches!(refused_second, LocalMergeRefusal::ChecksRed { .. }));
+    assert_eq!(fixture.target_oid(), first_merge);
+    let second_merge = merged_oid(
+        merge_local_pull_request_on_target(
+            fixture.path(),
+            &second,
+            &first_merge.to_string(),
+            &green_gate(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .expect("retry second task"),
+    );
+    let third_merge = merged_oid(
+        merge_local_pull_request_on_target(
+            fixture.path(),
+            &third,
+            &second_merge.to_string(),
+            &green_gate(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .expect("merge third task"),
+    );
+    assert_eq!(fixture.target_oid(), third_merge);
+    let merged = fixture.repository.find_commit(third_merge).expect("delivered commit");
+    assert_eq!(merged.parent_id(0).expect("target parent"), second_merge);
+    let tree = merged.tree().expect("delivered tree");
+    assert!(tree.len() >= 3);
+    for (file_name, expected) in [
+        (FILE_NAME, SECOND_CONTENT),
+        (SECOND_FILE_NAME, SECOND_TASK_CONTENT),
+        (THIRD_FILE_NAME, THIRD_TASK_CONTENT),
+    ] {
+        let entry = tree.get_name(file_name).expect("delivered file");
+        let content = fixture.repository.find_blob(entry.id()).expect("delivered blob");
+        assert_eq!(content.content(), expected.as_bytes());
+    }
+}
+
+#[test]
+fn cancelled_on_target_merge_keeps_target_and_pull_request_open() {
+    let fixture = Fixture::linear();
+    let target = fixture.target_oid();
+    let revision = fixture.revision_oid();
+    let result = merge_local_pull_request_on_target_with_rendezvous(
+        fixture.path(),
+        &fixture.request(LocalMergeStrategy::Merge),
+        &target.to_string(),
+        &green_gate(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || Err(Error::Flow { reason: FlowRejection::ExecutionChanged }),
+    );
+    assert!(matches!(result, Err(Error::Flow { reason: FlowRejection::ExecutionChanged })));
+    assert_unchanged(&fixture, target, &revision);
+    let OpenLocalPullRequestOutcome::Found(pull_request) =
+        open_local_pull_request(fixture.path(), &fixture.id())
+            .expect("open cancelled pull request")
+    else {
+        panic!("cancelled pull request missing");
+    };
+    assert_eq!(pull_request.state, git_engine::LocalPullRequestState::Open);
 }
 
 #[test]

@@ -1,10 +1,12 @@
 mod branch_integration;
 mod branch_upstream;
 mod conflict_agent;
+mod flow;
 mod insight_unavailability;
 pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
 pub use conflict_agent::ConflictAgentRefusal;
+pub use flow::FlowRejection;
 pub use insight_unavailability::InsightUnavailability;
 pub mod account_registry;
 mod agent_bus;
@@ -59,6 +61,23 @@ pub use submodule::{SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
 
 use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewSourceUnavailableReason {
+    NotFound,
+    PermissionDenied,
+    Other,
+}
+
+impl std::fmt::Display for PreviewSourceUnavailableReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::NotFound => "not found",
+            Self::PermissionDenied => "permission denied",
+            Self::Other => "unavailable",
+        })
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushRejection {
@@ -135,6 +154,10 @@ pub enum HistoryIndexRetry {
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
+    #[error("preview draft changed since it was read")]
+    PreviewDraftStale,
+    #[error("preview proposal changed since it was reviewed")]
+    PreviewProposalStale,
     #[error("{reason}")]
     HistoryIndexRetry { reason: HistoryIndexRetry },
     #[error("microVM refused at {stage}: {reason}")]
@@ -145,6 +168,8 @@ pub enum Error {
     MicroVmTeardown { session_id: MicroVmSessionId, residue: Vec<TeardownResidue> },
     #[error("agent run refused: {reason}")]
     AgentRun { reason: AgentRunError },
+    #[error("flow refused: {reason}")]
+    Flow { reason: FlowRejection },
     #[error("conflict agent refused: {reason}")]
     ConflictAgentRefused { reason: ConflictAgentRefusal },
     #[error("agent history refused: {reason}")]
@@ -493,6 +518,9 @@ pub enum Error {
 
     #[error("repository path '{}' is no longer available", path.display())]
     RepositoryPathUnavailable { path: PathBuf },
+
+    #[error("preview source path '{}' is unavailable: {reason}", path.display())]
+    PreviewSourceUnavailable { path: PathBuf, reason: PreviewSourceUnavailableReason },
 
     #[error("access to '{path}' refused: inside the git directory")]
     GitDirectoryAccessRefused { path: String },

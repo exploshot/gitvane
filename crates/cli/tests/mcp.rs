@@ -102,6 +102,141 @@ fn mcp_advertises_ci_insights_tool() {
 }
 
 #[test]
+fn mcp_preview_authorization_requires_operator_action() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1714, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("tools");
+    assert!(!tools.is_empty());
+    assert_eq!(tools.iter().filter(|tool| tool["name"] == "preview.config.authorize").count(), 0);
+    assert_eq!(tools.iter().filter(|tool| tool["name"] == "preview.config.approve").count(), 0);
+    assert_eq!(tools.iter().filter(|tool| tool["name"] == "preview.start").count(), 1);
+    let denied = call_tool(
+        &mut server,
+        1715,
+        "preview.config.authorize",
+        json!({"identity": "{}", "authorization": "{}"}),
+    );
+    assert_eq!(denied["error"]["code"], -32602, "{denied}");
+}
+
+#[test]
+fn mcp_preview_start_enters_owner_validation_for_an_admitted_source() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let sql = store::open_app_sql_store(data.path()).expect("store");
+    let local_id = store::RecordId::generate().expect("local id");
+    let account_id = store::RecordId::generate().expect("account id");
+    let provider_id = store::RecordId::generate().expect("provider id");
+    let pull_id = store::RecordId::generate().expect("pull id");
+    let common = git_engine::repository_identity(fixture.path.to_str().expect("repository path"))
+        .expect("common directory");
+    let repository_identity =
+        shared_types::RepositoryIdentity::from_directory(&common).expect("repository identity");
+    let provider = store::ProviderRepositoryRecord {
+        id: provider_id.clone(),
+        provider_account_id: account_id.clone(),
+        remote_repository_id: "remote-id".to_owned(),
+        display_name: "preview fixture".to_owned(),
+        full_path: "fixture/preview".to_owned(),
+    };
+    tokio::runtime::Runtime::new().expect("runtime").block_on(async {
+        sql.upsert_provider_account(store::ProviderAccountRecord {
+            id: account_id,
+            provider_kind: store::StoredProviderKind::GitHub,
+            deployment: store::StoredDeployment::Cloud,
+            host: store::ProviderHost::parse("github.com").expect("host"),
+            origin: "https://github.com:443".to_owned(),
+            remote_account_id: "fixture".to_owned(),
+            credential_reference: store::CredentialReference::parse("keychain:fixture")
+                .expect("reference"),
+            login: Some("fixture".to_owned()),
+        })
+        .await
+        .expect("account");
+        sql.upsert_provider_repository(provider.clone()).await.expect("provider");
+        sql.persist_repository_provider_link(
+            store::RepositoryRecord {
+                id: local_id,
+                canonical_git_dir: store::LocalDirectoryPath::parse(
+                    common.to_str().expect("common path"),
+                )
+                .expect("local path"),
+                display_name: "preview fixture".to_owned(),
+                last_opened_at: 1,
+                pinned_rank: None,
+            },
+            provider,
+            1,
+        )
+        .await
+        .expect("link");
+        sql.upsert_pull_request(store::PullRequestRecord {
+            id: pull_id.clone(),
+            provider_repository_id: provider_id.clone(),
+            remote_pull_request_id: "preview-pr".to_owned(),
+            number: 1,
+            title: "preview fixture".to_owned(),
+            state: store::PullRequestState::Open,
+            head_oid: store::CommitOid::parse(&fixture.head.to_string()).expect("head"),
+            fetched_at: 1,
+            base_oid: None,
+            author: None,
+            labels: None,
+            review_decision: None,
+            provider_updated_at: None,
+            facts: Default::default(),
+        })
+        .await
+        .expect("pull request");
+    });
+    let identity = shared_types::preview::PreviewIdentity {
+        repository_identity: repository_identity.as_str().to_owned(),
+        provider_repository_id: provider_id.as_str().to_owned(),
+        pull_request_id: pull_id.as_str().to_owned(),
+        revision: fixture.head.to_string(),
+    };
+    let mut server = Server::start_with_data_dir(&fixture.path, data.path());
+    let reply = call_tool(
+        &mut server,
+        1716,
+        "preview.start",
+        json!({"identity": serde_json::to_string(&identity).expect("identity JSON")}),
+    );
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert_eq!(
+        reply["result"]["structuredContent"]["result"],
+        json!({"kind":"unavailable","value":"configuration"}),
+        "{reply}"
+    );
+}
+
+#[test]
+fn mcp_advertises_preview_export_with_the_pull_request_argument() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1718, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("tools");
+    assert!(!tools.is_empty());
+    let exports = tools.iter().filter(|tool| tool["name"] == "preview.export").collect::<Vec<_>>();
+    assert_eq!(exports.len(), 1);
+    assert_eq!(exports[0]["inputSchema"]["required"], json!(["pr"]));
+}
+
+#[test]
+fn mcp_advertises_preview_mapping_with_typed_unavailable_result() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1700, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("advertised tools");
+    assert!(tools.len() >= 1);
+    let mapping: Vec<_> = tools.iter().filter(|tool| tool["name"] == "preview.mapping").collect();
+    assert_eq!(mapping.len(), 1);
+    let result = call_tool(&mut server, 1701, "preview.mapping", json!({}));
+    assert_eq!(result["result"]["structuredContent"]["result"]["kind"], "unavailable");
+}
+
+#[test]
 fn mcp_advertises_revert_abort_on_conflict() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

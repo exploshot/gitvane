@@ -91,7 +91,6 @@ fn ipc_inventory_matches_registered_commands() {
         "get_graph_date_selection",
         "get_graph_heat_range",
         "resolve_preview_identity",
-        "revoke_preview_authorization",
         "save_preview_proposal",
         "authorize_preview_configuration",
         "get_preview_configuration",
@@ -106,6 +105,9 @@ fn ipc_inventory_matches_registered_commands() {
         "inspect_context_target",
         "get_file_history",
         "get_file_blame",
+        "revoke_preview_authorization",
+        "get_preview_adapter",
+        "focus_preview_instance",
     ] {
         assert!(unique.contains(&command.to_owned()));
     }

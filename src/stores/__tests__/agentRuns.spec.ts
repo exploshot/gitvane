@@ -32,6 +32,34 @@ beforeEach(() => {
 })
 
 describe('agent runs store', () => {
+  it('classifies an ungranted repository separately from a missing repository', async () => {
+    const store = useAgentRunsStore()
+    mocks.listAgentRuns.mockRejectedValueOnce(new AgentRunApiError({
+      code: 'repository_not_in_session', message: 'grant denied',
+    }))
+    await store.open(AGENT_TEST_REPOSITORY)
+    expect(store.phase).toBe('authorization')
+    mocks.listAgentRuns.mockRejectedValueOnce(new AgentRunApiError({
+      code: 'repository_not_found', message: 'missing',
+    }))
+    await store.open(AGENT_TEST_REPOSITORY)
+    expect(store.phase).toBe('repositoryUnavailable')
+  })
+
+  it('hides cached running rows when repository ownership becomes unavailable', async () => {
+    const store = useAgentRunsStore()
+    await store.open(AGENT_TEST_REPOSITORY)
+    expect(store.groupedRuns.running).toHaveLength(1)
+    mocks.listAgentWorktreeOwners.mockResolvedValueOnce({
+      state: 'repositoryUnavailable', value: { repositoryPath: AGENT_TEST_REPOSITORY },
+    })
+    mocks.cancelAgentRun.mockResolvedValueOnce(agentRun({ revision: 5 }))
+    await store.act(agentRun(), 'cancel')
+    expect(store.phase).toBe('repositoryUnavailable')
+    expect(store.groupedRuns.running).toHaveLength(0)
+    expect(store.runs[agentRun().runId]).toBeDefined()
+  })
+
   it('refreshes an already admitted run so a second cancel uses its running revision', async () => {
     const store = useAgentRunsStore()
     await store.open(AGENT_TEST_REPOSITORY)

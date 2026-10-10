@@ -1725,6 +1725,7 @@ describe('repository view tab round trips', () => {
 
   it.each([
     { code: 'repository_path_unavailable', dropsSelection: true },
+    { code: 'repository_not_found', dropsSelection: true },
     { code: 'git', dropsSelection: false },
     { code: 'ipc', dropsSelection: false },
   ])('restores a worktree inspection after a $code error', async ({ code, dropsSelection }) => {

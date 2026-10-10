@@ -1,0 +1,604 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FlowApiError } from '@/api/flows'
+import GcFlowsView from '@/components/organisms/GcFlowsView.vue'
+import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
+import type { AgentRunDetail, FlowDefinition, FlowExecution, FlowRecord, FlowSimulation } from '@/types/generated/bindings'
+import { agentRun } from '@/tests/support/agentRunFixtures'
+
+const mocks = vi.hoisted(() => ({
+  listFlows: vi.fn(), getFlow: vi.fn(), createFlow: vi.fn(), duplicateFlow: vi.fn(),
+  archiveFlow: vi.fn(), restoreFlow: vi.fn(), saveFlowDraft: vi.fn(),
+  saveFlowVersion: vi.fn(), importFlowYaml: vi.fn(), exportFlowYaml: vi.fn(),
+  validateFlow: vi.fn(), parseFlowYaml: vi.fn(), renderFlowYaml: vi.fn(),
+  simulateFlow: vi.fn(), listFlowExecutions: vi.fn(), getFlowExecution: vi.fn(), getFlowExecutionForRun: vi.fn(),
+  startFlowExecution: vi.fn(), approveFlowExecution: vi.fn(), rejectFlowExecution: vi.fn(), stopFlowExecution: vi.fn(),
+}))
+
+vi.mock('@/api/flows', () => ({
+  ...mocks,
+  FlowApiError: class FlowApiError extends Error {
+    constructor(readonly ipcError: { code: string; message: string }) { super(ipcError.message) }
+  },
+}))
+
+function fixture(): FlowRecord {
+  const draft = {
+    version: 1,
+    id: 'example',
+    name: 'Example flow',
+    limits: { max_parallel_agents: 2, max_steps: 20 },
+    nodes: [
+      { id: 'start', type: 'package.received', label: 'Start', position: { x: 0, y: 0 }, settings: {} },
+      { id: 'worker', type: 'agents.run', label: 'Worker', position: { x: 256, y: 0 }, settings: { role: 'Implement', provider: 'auto', concurrency: 1, workspace: 'isolated' } },
+      { id: 'done', type: 'delivery.cleanup', label: 'Done', position: { x: 512, y: 0 }, settings: {} },
+    ],
+    edges: [
+      { from: 'start', outcome: 'received', to: 'worker' },
+      { from: 'worker', outcome: 'completed', to: 'done' },
+      { from: 'worker', outcome: 'failed', to: 'done' },
+    ],
+  } as unknown as FlowDefinition
+  return {
+    summary: { id: draft.id, name: draft.name, archived: false, latest_version: 0 },
+    draft,
+    versions: [],
+    simulations: [],
+  }
+}
+
+function executionFixture(): FlowExecution {
+  return {
+    id: 'execution-1', flowId: 'example', version: 1, definition: fixture().draft,
+    package: { repositoryPath: '/tmp/example', title: 'Implement issue', brief: 'Change code', targetBranch: 'main', plan: ['Work'] },
+    plan: ['Work'], state: 'waiting_review', currentNodeId: 'worker', revision: 4,
+    nodes: [
+      { nodeId: 'start', state: 'completed', attempts: 1, startedAtMs: 1_000, finishedAtMs: 2_000, agentRunIds: [], localPullRequestIds: [], reviewVerdicts: [], gateResults: [] },
+      { nodeId: 'worker', state: 'waiting', attempts: 2, startedAtMs: 2_000, finishedAtMs: null, agentRunIds: ['run-1'], localPullRequestIds: ['local-1'], reviewVerdicts: ['accepted'], gateResults: [] },
+      { nodeId: 'done', state: 'queued', attempts: 0, startedAtMs: null, finishedAtMs: null, agentRunIds: [], localPullRequestIds: [], reviewVerdicts: [], gateResults: [] },
+    ],
+    events: [
+      { sequence: 1, nodeId: 'start', state: 'completed', outcome: 'received', attempt: 1, atMs: 2_000 },
+      { sequence: 2, nodeId: 'worker', state: 'completed', outcome: 'completed', attempt: 1, atMs: 2_000 },
+      { sequence: 3, nodeId: 'worker', state: 'waiting', outcome: 'completed', attempt: 2, atMs: 3_000 },
+    ],
+    createdAtMs: 1_000, updatedAtMs: 3_000,
+  } as FlowExecution
+}
+
+async function openDesigner() {
+  const wrapper = mount(GcFlowsView)
+  await flushPromises()
+  await wrapper.get('[data-flow="example"] button').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-ui="flow.tab.designer"]').trigger('click')
+  await flushPromises()
+  return wrapper
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  for (const mock of Object.values(mocks)) mock.mockReset()
+  mocks.listFlows.mockResolvedValue([fixture().summary])
+  mocks.listFlowExecutions.mockResolvedValue([])
+  mocks.getFlowExecutionForRun.mockResolvedValue(null)
+  mocks.getFlow.mockImplementation(async () => fixture())
+  mocks.validateFlow.mockResolvedValue(undefined)
+  mocks.renderFlowYaml.mockResolvedValue('version: 1\nid: example')
+  mocks.saveFlowDraft.mockImplementation(async (definition: FlowDefinition) => ({
+    ...fixture(), draft: structuredClone(definition),
+  }))
+  mocks.saveFlowVersion.mockResolvedValue({ number: 1, definition: fixture().draft })
+  mocks.simulateFlow.mockResolvedValue({
+    definition: fixture().draft,
+    choices: {},
+    events: [
+      { node_id: 'start', outcome: 'received', attempt: 0 },
+      { node_id: 'worker', outcome: 'completed', attempt: 0 },
+      { node_id: 'done', outcome: null, attempt: 0 },
+    ],
+  } as FlowSimulation)
+})
+afterEach(() => { vi.unstubAllGlobals() })
+
+describe('GcFlowsView', () => {
+  it.each([
+    { code: 'repository_path_unavailable' as const, message: 'unrelated diagnostic', expected: 'The repository is unavailable. Reopen it before starting this flow.' },
+    { code: 'repository_not_found' as const, message: 'unrelated diagnostic', expected: 'The repository is unavailable. Reopen it before starting this flow.' },
+    { code: 'ipc' as const, message: 'repository path unavailable', expected: 'The flow operation failed.' },
+  ])('classifies a start failure with code $code', async ({ code, message, expected }) => {
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    mocks.startFlowExecution.mockRejectedValue(new FlowApiError({ code, message }))
+    const wrapper = mount(GcFlowsView, { props: {
+      repositoryPath: '/tmp/example', targetBranch: 'main',
+    } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('input[aria-label="Package title"]').setValue('Implement issue')
+    await wrapper.get('textarea[aria-label="Package brief"]').setValue('Change code')
+    await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain(expected)
+  })
+
+  it('drops the latest execution when its refresh becomes unavailable', async () => {
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    mocks.listFlowExecutions.mockResolvedValueOnce([executionFixture()]).mockRejectedValueOnce(new Error('repository unavailable'))
+    mocks.startFlowExecution.mockResolvedValue(executionFixture())
+    const wrapper = mount(GcFlowsView, { props: {
+      repositoryPath: '/tmp/example', targetBranch: 'main',
+    } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="flow.latest-execution"]').text()).toContain('execution-1')
+    await wrapper.get('input[aria-label="Package title"]').setValue('Implement issue')
+    await wrapper.get('textarea[aria-label="Package brief"]').setValue('Change code')
+    await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.overview"]').trigger('click')
+    expect(wrapper.find('[data-ui="flow.latest-execution"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Execution history unavailable.')
+  })
+
+  it('opens a Workbench run on its pinned flow execution', async () => {
+    mocks.getFlowExecutionForRun.mockResolvedValue(executionFixture())
+    mocks.listFlowExecutions.mockResolvedValue([executionFixture()])
+    const wrapper = mount(GcFlowsView, { props: {
+      runId: 'run-1', runDetail: null, runHistoryPhase: 'ready', showRun: true,
+    } })
+    await flushPromises()
+    expect(mocks.getFlowExecutionForRun).toHaveBeenCalledWith('run-1')
+    expect(wrapper.find('[data-ui="flow.execution-canvas"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="flow.selected-run"]').exists()).toBe(false)
+  })
+
+  it('hides a selected execution when linked run history becomes unavailable', async () => {
+    mocks.getFlowExecutionForRun.mockResolvedValue(executionFixture())
+    mocks.listFlowExecutions.mockResolvedValue([executionFixture()])
+    const wrapper = mount(GcFlowsView, { props: {
+      runId: 'run-1', runDetail: null, runHistoryPhase: 'ready', showRun: true,
+    } })
+    await flushPromises()
+    await wrapper.get('[data-node="worker"]').trigger('click')
+    expect(wrapper.find('[data-ui="flow.checkpoint-approve"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="flow.execution-canvas"]').exists()).toBe(true)
+    await wrapper.setProps({ runHistoryPhase: 'unavailable' })
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain('The selected run history is unavailable.')
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).not.toContain('no recorded flow link')
+    expect(wrapper.find('[data-ui="flow.execution-canvas"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="flow.checkpoint-approve"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="flow.checkpoint-stop"]').exists()).toBe(false)
+    expect(wrapper.find('[data-execution]').exists()).toBe(false)
+    await wrapper.get('[data-ui="flow.tab.overview"]').trigger('click')
+    expect(wrapper.find('[data-ui="flow.latest-execution"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('The selected run history is unavailable.')
+  })
+
+  it('shows another flow executions after leaving an unavailable linked run', async () => {
+    const other = fixture()
+    other.summary = { ...other.summary, id: 'other', name: 'Other flow' }
+    other.draft = { ...other.draft, id: 'other', name: 'Other flow' }
+    const otherExecution = {
+      ...executionFixture(), id: 'execution-2', flowId: 'other', definition: other.draft,
+      nodes: executionFixture().nodes.map(node => ({ ...node, agentRunIds: [] })),
+    }
+    mocks.listFlows.mockResolvedValue([fixture().summary, other.summary])
+    mocks.getFlow.mockImplementation(async (id: string) => id === 'other' ? other : fixture())
+    mocks.listFlowExecutions.mockImplementation(async (id: string) =>
+      id === 'other' ? [otherExecution] : [executionFixture()])
+    mocks.getFlowExecutionForRun.mockResolvedValue(executionFixture())
+    const wrapper = mount(GcFlowsView, { props: {
+      runId: 'run-1', runDetail: null, runHistoryPhase: 'ready', showRun: true,
+    } })
+    await flushPromises()
+    await wrapper.setProps({ runHistoryPhase: 'unavailable' })
+    expect(wrapper.text()).toContain('The selected run history is unavailable.')
+    await wrapper.get('.flows-breadcrumb button').trigger('click')
+    await wrapper.get('[data-flow="other"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    expect(mocks.listFlowExecutions).toHaveBeenCalledWith('other')
+    expect(wrapper.get('[data-ui="flow.executions"]').findAll('[data-execution]')).toHaveLength(1)
+    expect(wrapper.find('[data-execution="execution-2"]').exists()).toBe(true)
+    expect(wrapper.find('[data-execution="execution-1"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="flow.execution-canvas"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="flow.selected-run"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('The selected run history is unavailable.')
+  })
+
+  it('keeps a linked execution separate from unavailable history and drops it after a failed refresh', async () => {
+    mocks.getFlowExecutionForRun.mockResolvedValue(executionFixture())
+    mocks.listFlowExecutions.mockRejectedValue(new Error('repository unavailable'))
+    mocks.approveFlowExecution.mockResolvedValue(executionFixture())
+    const wrapper = mount(GcFlowsView, { props: {
+      runId: 'run-1', runDetail: null, runHistoryPhase: 'ready', showRun: true,
+    } })
+    await flushPromises()
+    expect(mocks.getFlowExecutionForRun).toHaveBeenCalledWith('run-1')
+    expect(wrapper.get('[data-ui="flow.tab.runs"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.text()).toContain('Execution history unavailable.')
+    expect(wrapper.find('[data-execution]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="flow.latest-execution"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="flow.execution-canvas"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="flow.selected-run"]').exists()).toBe(false)
+    await wrapper.get('[data-node="worker"]').trigger('click')
+    await wrapper.get('[data-ui="flow.checkpoint-approve"]').trigger('click')
+    await flushPromises()
+    expect(mocks.approveFlowExecution).toHaveBeenCalledWith('execution-1', 4)
+    expect(wrapper.find('[data-ui="flow.execution-canvas"]').exists()).toBe(false)
+    expect(wrapper.find('[data-execution]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Execution history unavailable.')
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).not.toContain('no recorded flow link')
+  })
+
+  it('draws pinned execution overlays, edge counts and clicked node data', async () => {
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    mocks.listFlowExecutions.mockResolvedValue([executionFixture()])
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    const graph = wrapper.getComponent(GcNodeCanvas).props('graph')
+    expect(graph.nodes).toHaveLength(3)
+    expect(graph.nodes.find(node => node.id === 'worker')?.attemptLabel).toBe('2/2')
+    expect(graph.nodes.find(node => node.id === 'worker')?.checkpoint).toBe(true)
+    expect(graph.edges.find(edge => edge.from === 'start')?.takenCount).toBe(1)
+    expect(graph.edges.find(edge => edge.from === 'worker' && edge.port === 'completed')?.takenCount).toBe(1)
+    await wrapper.get('[data-node="worker"]').trigger('click')
+    expect(wrapper.get('[data-ui="flow.execution-panel"]').text()).toContain('Implement issue')
+    expect(wrapper.get('[data-ui="flow.execution-panel"]').text()).toContain('run-1')
+    expect(wrapper.get('[data-ui="flow.execution-panel"]').text()).toContain('accepted')
+  })
+
+  it('approves a checkpoint from the canvas with the pinned revision', async () => {
+    mocks.listFlowExecutions.mockResolvedValue([executionFixture()])
+    mocks.approveFlowExecution.mockResolvedValue(executionFixture())
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    await wrapper.get('[data-node="worker"] [aria-label="Approve"]').trigger('click')
+    await flushPromises()
+    expect(mocks.approveFlowExecution).toHaveBeenCalledWith('execution-1', 4)
+  })
+
+  it('rejects a checkpoint from the node panel with the pinned revision', async () => {
+    mocks.listFlowExecutions.mockResolvedValue([executionFixture()])
+    mocks.rejectFlowExecution.mockResolvedValue(executionFixture())
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    await wrapper.get('[data-node="worker"]').trigger('click')
+    await wrapper.get('[data-ui="flow.checkpoint-reject"]').trigger('click')
+    await flushPromises()
+    expect(mocks.rejectFlowExecution).toHaveBeenCalledWith('execution-1', 4)
+  })
+
+  it('resumes an interrupted execution and keeps stop available', async () => {
+    const interrupted = { ...executionFixture(), state: 'interrupted' } as FlowExecution
+    mocks.listFlowExecutions.mockResolvedValue([interrupted])
+    mocks.approveFlowExecution.mockResolvedValue(interrupted)
+    mocks.stopFlowExecution.mockResolvedValue(interrupted)
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    await wrapper.get('[data-node="worker"]').trigger('click')
+    expect(wrapper.find('[data-ui="flow.checkpoint-resume"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="flow.checkpoint-stop"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="flow.checkpoint-reject"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="flow.checkpoint-resume"]').trigger('click')
+    await flushPromises()
+    expect(mocks.approveFlowExecution).toHaveBeenCalledWith('execution-1', 4)
+  })
+
+  it('offers retry after approved delivery becomes unavailable', async () => {
+    const unavailable = executionFixture()
+    unavailable.state = 'unavailable'
+    const integrate = unavailable.definition.nodes.find(node => node.id === 'worker')
+    if (integrate === undefined) throw new Error('Worker fixture is missing')
+    integrate.type = 'delivery.integrate'
+    unavailable.events.push({ sequence: 4, nodeId: 'worker', state: 'waiting', outcome: 'passed', attempt: 2, atMs: 4_000 })
+    mocks.listFlowExecutions.mockResolvedValue([unavailable])
+    mocks.approveFlowExecution.mockResolvedValue(unavailable)
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    await wrapper.get('[data-node="worker"]').trigger('click')
+    await wrapper.get('[data-ui="flow.checkpoint-resume"]').trigger('click')
+    await flushPromises()
+    expect(mocks.approveFlowExecution).toHaveBeenCalledWith('execution-1', 4)
+  })
+
+  it('keeps stop available while an execution is running', async () => {
+    const running = { ...executionFixture(), state: 'running' } as FlowExecution
+    mocks.listFlowExecutions.mockResolvedValue([running])
+    mocks.stopFlowExecution.mockResolvedValue(running)
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    await wrapper.get('[data-node="worker"]').trigger('click')
+    await wrapper.get('[data-ui="flow.checkpoint-stop"]').trigger('click')
+    await flushPromises()
+    expect(mocks.stopFlowExecution).toHaveBeenCalledWith('execution-1', 4)
+  })
+  it('shows the selected recorded run path and artifacts separately from flow definitions', async () => {
+    const run = agentRun()
+    const detail: AgentRunDetail = {
+      run, worktreeAvailability: 'removed',
+      steps: [{ runId: run.runId, sequence: 1, eventSequence: 1, attempt: 1, revision: 1,
+        runState: 'running', kind: 'execution', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null }],
+      artifacts: [{ id: 'a'.repeat(32), runId: run.runId, stepSequence: 1, kind: 'snapshot',
+        sha256Hex: 'b'.repeat(64), sizeBytes: 12, createdAtMs: 150, expiresAtMs: null }],
+      nextStepSequence: null, nextArtifactId: null,
+    }
+    const wrapper = mount(GcFlowsView, { props: {
+      runId: run.runId, runDetail: detail, runHistoryPhase: 'ready', showRun: true,
+    } })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain(run.runId)
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain('no recorded flow link')
+    expect(wrapper.get('[data-ui="flow.run-steps"]').text()).toContain('execution · succeeded')
+    expect(wrapper.get('[data-ui="flow.run-receipts"]').text()).toContain('snapshot')
+    expect(wrapper.get('[data-ui="flow.run-receipts"]').text()).toContain('12 bytes')
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    expect(wrapper.get('[data-ui="flow.run-steps"]').text()).toContain('execution · succeeded')
+  })
+
+  it('shows unavailable run history and never reuses a different run receipt', async () => {
+    const stale = agentRun()
+    const selected = agentRun({ runId: '00000000000000000000000000000002' })
+    const wrapper = mount(GcFlowsView, { props: {
+      runId: selected.runId, runDetail: { run: stale, worktreeAvailability: 'none',
+        steps: [], artifacts: [{ id: 'a'.repeat(32), runId: stale.runId, stepSequence: null,
+          kind: 'stale-snapshot', sha256Hex: 'b'.repeat(64), sizeBytes: 12, createdAtMs: 1, expiresAtMs: null }],
+        nextStepSequence: null, nextArtifactId: null },
+      runHistoryPhase: 'ready', showRun: true,
+    } })
+    await flushPromises()
+    expect(wrapper.find('[data-ui="flow.run-receipts"]').exists()).toBe(false)
+    await wrapper.setProps({ runHistoryPhase: 'unavailable' })
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain('The selected run history is unavailable.')
+    expect(wrapper.find('[data-ui="flow.run-receipts"]').exists()).toBe(false)
+  })
+  it('edits the designer and saves an immutable version after the draft', async () => {
+    const wrapper = await openDesigner()
+    await wrapper.get('[data-node="worker"]').trigger('click')
+    await wrapper.get('[data-ui="flow.node-label"]').setValue('Updated worker')
+    await wrapper.get('[data-ui="flow.node-label"]').trigger('change')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.save-version"]').trigger('click')
+    await flushPromises()
+    expect(mocks.saveFlowDraft).toHaveBeenCalledOnce()
+    expect(mocks.saveFlowDraft.mock.calls[0]?.[0].nodes[1].label).toBe('Updated worker')
+    expect(mocks.saveFlowVersion).toHaveBeenCalledWith('example')
+  })
+
+  it('replaces and deletes a connection, then undoes and redoes the draft edit', async () => {
+    const wrapper = await openDesigner()
+    const canvas = wrapper.getComponent(GcNodeCanvas)
+    canvas.vm.$emit('connect', 'start', 'received', 'done')
+    await flushPromises()
+    let edges = wrapper.getComponent(GcNodeCanvas).props('graph').edges
+    expect(edges).toHaveLength(3)
+    expect(edges.find(edge => edge.from === 'start')?.to).toBe('done')
+    canvas.vm.$emit('deleteEdge', 'start:received')
+    await flushPromises()
+    edges = wrapper.getComponent(GcNodeCanvas).props('graph').edges
+    expect(edges).toHaveLength(2)
+    await wrapper.get('[data-ui="flow.undo"]').trigger('click')
+    edges = wrapper.getComponent(GcNodeCanvas).props('graph').edges
+    expect(edges).toHaveLength(3)
+    await wrapper.get('[data-ui="flow.redo"]').trigger('click')
+    edges = wrapper.getComponent(GcNodeCanvas).props('graph').edges
+    expect(edges).toHaveLength(2)
+  })
+
+  it('inserts a node on an outcome and reconnects the previous target', async () => {
+    const wrapper = await openDesigner()
+    wrapper.getComponent(GcNodeCanvas).vm.$emit('insert', 'agents.plan', 96, 48, 'start', 'received')
+    await flushPromises()
+    const graph = wrapper.getComponent(GcNodeCanvas).props('graph')
+    expect(graph.nodes).toHaveLength(4)
+    const inserted = graph.nodes.find(node => node.subtitle === 'agents.plan')
+    expect(inserted).toBeDefined()
+    expect(graph.edges.find(edge => edge.from === 'start')?.to).toBe(inserted?.id)
+    expect(graph.edges.find(edge => edge.from === inserted?.id)?.to).toBe('worker')
+  })
+
+  it('copies, pastes, duplicates and lays out selected nodes', async () => {
+    const wrapper = await openDesigner()
+    const canvas = wrapper.getComponent(GcNodeCanvas)
+    canvas.vm.$emit('copy', ['worker'])
+    canvas.vm.$emit('paste')
+    await flushPromises()
+    expect(wrapper.getComponent(GcNodeCanvas).props('graph').nodes).toHaveLength(4)
+    canvas.vm.$emit('duplicate', ['worker'])
+    await flushPromises()
+    expect(wrapper.getComponent(GcNodeCanvas).props('graph').nodes).toHaveLength(5)
+    canvas.vm.$emit('layout')
+    await flushPromises()
+    const positions = wrapper.getComponent(GcNodeCanvas).props('graph').nodes.map(node => node.x)
+    expect(positions).toHaveLength(5)
+    expect(positions).toEqual([...positions].sort((left, right) => left - right))
+  })
+
+  it('renders visual edits as YAML before opening the YAML editor', async () => {
+    const wrapper = await openDesigner()
+    await wrapper.get('[data-node="worker"]').trigger('click')
+    await wrapper.get('[data-ui="flow.node-label"]').setValue('Visual worker')
+    await wrapper.get('[data-ui="flow.editor.yaml"]').trigger('click')
+    await flushPromises()
+    const rendered = mocks.renderFlowYaml.mock.calls.at(-1)?.[0] as FlowDefinition
+    expect(rendered.nodes).toHaveLength(3)
+    expect(rendered.nodes[1]?.label).toBe('Visual worker')
+    expect(wrapper.get('[data-ui="flow.yaml-editor"]').element).toBeDefined()
+  })
+
+  it('applies valid YAML and preserves the draft when YAML is invalid', async () => {
+    const wrapper = await openDesigner()
+    await wrapper.get('[data-ui="flow.editor.yaml"]').trigger('click')
+    await flushPromises()
+    const updated = fixture().draft
+    updated.nodes[1].label = 'YAML worker'
+    mocks.parseFlowYaml.mockResolvedValueOnce(updated)
+    await wrapper.get('[data-ui="flow.yaml-editor"]').setValue('valid YAML')
+    await wrapper.get('[data-ui="flow.yaml-apply"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-node="worker"]').text()).toContain('YAML worker')
+    await wrapper.get('[data-ui="flow.editor.yaml"]').trigger('click')
+    await flushPromises()
+    const { FlowApiError } = await import('@/api/flows')
+    mocks.parseFlowYaml.mockRejectedValueOnce(new FlowApiError({ code: 'flow_yaml', message: 'invalid' } as never))
+    await wrapper.get('[data-ui="flow.yaml-editor"]').setValue('invalid YAML')
+    await wrapper.get('[data-ui="flow.yaml-apply"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('YAML')
+    expect(wrapper.getComponent(GcNodeCanvas).props('graph').nodes.find(node => node.id === 'worker')?.label).toBe('YAML worker')
+  })
+
+  it('marks invalid nodes and disables version save', async () => {
+    const broken = fixture()
+    broken.draft.edges = broken.draft.edges.filter(edge => edge.from !== 'worker')
+    mocks.getFlow.mockResolvedValue(broken)
+    mocks.validateFlow.mockRejectedValue(new Error('unwired'))
+    const wrapper = await openDesigner()
+    await flushPromises()
+    expect(wrapper.find('[data-node="worker"].invalid').exists()).toBe(true)
+    expect(wrapper.get('[data-ui="flow.save-version"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('steps a simulation on the read-only canvas', async () => {
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.simulations"]').trigger('click')
+    await wrapper.get('[data-ui="flow.simulate"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="flow.simulation-step"]').text()).toContain('start')
+    expect(wrapper.find('.node-canvas-port').exists()).toBe(false)
+    await wrapper.findAll('button').find(button => button.text() === 'Next step')?.trigger('click')
+    expect(wrapper.get('[data-ui="flow.simulation-step"]').text()).toContain('worker')
+  })
+
+  it('shows unavailable library state when the store cannot open', async () => {
+    mocks.listFlows.mockRejectedValue(new Error('unavailable'))
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Flow library unavailable')
+    expect(wrapper.find('[data-flow="example"]').exists()).toBe(false)
+  })
+
+  it('shows unavailable state when a saved flow cannot be opened', async () => {
+    mocks.getFlow.mockRejectedValue(new Error('unavailable'))
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Flow library unavailable')
+    expect(wrapper.find('[data-flow="example"]').exists()).toBe(false)
+  })
+
+  it('creates a flow from the built-in definition', async () => {
+    vi.stubGlobal('crypto', { randomUUID: () => 'new-id' })
+    mocks.listFlows.mockResolvedValueOnce([{ ...fixture().summary, id: 'implement-review-deliver' }])
+    mocks.createFlow.mockImplementation(async (definition: FlowDefinition) => ({
+      ...fixture(), summary: { ...fixture().summary, id: definition.id, name: definition.name }, draft: definition,
+    }))
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.new"]').trigger('click')
+    await wrapper.get('[data-ui="flow.new-name"]').setValue('New delivery')
+    await wrapper.get('[data-ui="flow.create"]').trigger('click')
+    await flushPromises()
+    expect(mocks.createFlow).toHaveBeenCalledOnce()
+    expect(mocks.createFlow.mock.calls[0]?.[0].id).toBe('flow-new-id')
+    expect(wrapper.get('[data-ui="flow.tab.designer"]').attributes('aria-current')).toBe('page')
+  })
+
+  it('imports YAML and preserves library entries when import fails', async () => {
+    mocks.importFlowYaml.mockRejectedValueOnce(new Error('invalid')).mockResolvedValueOnce(fixture())
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'Import YAML')?.trigger('click')
+    await wrapper.get('[data-ui="flow.import-text"]').setValue('bad')
+    await wrapper.findAll('.flows-dialog button').find(button => button.text() === 'Import YAML')?.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-flow="example"]').exists()).toBe(true)
+    await wrapper.findAll('.flows-dialog button').find(button => button.text() === 'Import YAML')?.trigger('click')
+    await flushPromises()
+    expect(mocks.importFlowYaml).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-ui="flow.tab.designer"]').attributes('aria-current')).toBe('page')
+  })
+
+  it('archives and restores without dropping the library entry', async () => {
+    mocks.archiveFlow.mockResolvedValue({ ...fixture().summary, archived: true })
+    mocks.restoreFlow.mockResolvedValue(fixture().summary)
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"]').findAll('button')[2]?.trigger('click')
+    await flushPromises()
+    expect(mocks.archiveFlow).toHaveBeenCalledWith('example')
+    expect(wrapper.get('[data-flow="example"]').text()).toContain('Archived')
+    await wrapper.get('[data-flow="example"]').findAll('button')[2]?.trigger('click')
+    await flushPromises()
+    expect(mocks.restoreFlow).toHaveBeenCalledWith('example')
+    expect(wrapper.get('[data-flow="example"]').text()).toContain('Active')
+  })
+
+  it('filters the library and duplicates a flow', async () => {
+    vi.stubGlobal('crypto', { randomUUID: () => 'duplicate-id' })
+    mocks.duplicateFlow.mockResolvedValue({
+      ...fixture(), summary: { ...fixture().summary, id: 'flow-duplicate-id' },
+    })
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('input[type="search"]').setValue('missing')
+    expect(wrapper.find('[data-flow="example"]').exists()).toBe(false)
+    await wrapper.get('input[type="search"]').setValue('example')
+    expect(wrapper.find('[data-flow="example"]').exists()).toBe(true)
+    await wrapper.get('[data-flow="example"]').findAll('button')[1]?.trigger('click')
+    await flushPromises()
+    expect(mocks.duplicateFlow).toHaveBeenCalledWith('example', 'flow-duplicate-id', 'Example flow copy')
+  })
+
+  it('copies a saved version to the draft and shows its YAML', async () => {
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: structuredClone(saved.draft) }]
+    saved.versions[0]!.definition.nodes[1]!.label = 'Version worker'
+    mocks.getFlow.mockResolvedValue(saved)
+    mocks.exportFlowYaml.mockResolvedValue('version: 1')
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.versions"]').trigger('click')
+    await wrapper.findAll('.flows-version button')[1]?.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.flows-version pre').text()).toContain('version: 1')
+    await wrapper.findAll('.flows-version button')[0]?.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-node="worker"]').text()).toContain('Version worker')
+  })
+})

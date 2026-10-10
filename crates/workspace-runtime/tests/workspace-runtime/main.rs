@@ -42,6 +42,8 @@ mod dependency_boundary;
 mod file_hotspots;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
+#[path = "../flows.rs"]
+mod flows;
 #[path = "../graph_cache.rs"]
 mod graph_cache;
 #[path = "../graph_insights_contract.rs"]
@@ -92,6 +94,8 @@ mod path_probe;
 mod pr_flow_insights;
 #[path = "../preview.rs"]
 mod preview;
+#[path = "../preview_configuration.rs"]
+mod preview_configuration;
 #[path = "../pull_request_inbox_gate.rs"]
 mod pull_request_inbox_gate;
 #[path = "../read_lane_isolation.rs"]

@@ -51,6 +51,12 @@ pub fn repository_scope_handle() -> Arc<RepositoryScope> {
     Arc::clone(shared_repository_scope())
 }
 
+pub fn require_repository_available(repo_path: &str) -> shared_errors::Result<()> {
+    git_engine::repository_metadata(repo_path).map(|_| ()).map_err(|_| {
+        shared_errors::Error::RepositoryPathUnavailable { path: PathBuf::from(repo_path) }
+    })
+}
+
 pub fn grant_repository_to_scope(
     identity: RepositoryIdentity,
     canonical: &Path,

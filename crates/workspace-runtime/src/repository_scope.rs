@@ -32,11 +32,17 @@ pub fn repository_identity_from_directory(
 
 fn map_repository_identity_error(error: RepositoryIdentityError) -> shared_errors::Error {
     match error {
-        RepositoryIdentityError::Metadata { path, detail } => shared_errors::Error::Repo {
-            operation: REPOSITORY_SCOPE_IDENTITY_OPERATION,
-            path: Some(path),
-            detail,
-        },
+        RepositoryIdentityError::Metadata { path, kind, detail } => {
+            if matches!(kind, std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) {
+                shared_errors::Error::RepositoryNotFound { path }
+            } else {
+                shared_errors::Error::Repo {
+                    operation: REPOSITORY_SCOPE_IDENTITY_OPERATION,
+                    path: Some(path),
+                    detail,
+                }
+            }
+        }
         RepositoryIdentityError::NotUtf8 { .. } => {
             shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_string() }
         }
@@ -51,6 +57,14 @@ pub fn classify_registered_repository_metadata_error(
     if !registered {
         return refuse_repository(path);
     }
+    classify_authorized_repository_path_error(path, error, REPOSITORY_SCOPE_METADATA_OPERATION)
+}
+
+fn classify_authorized_repository_path_error(
+    path: &Path,
+    error: std::io::Error,
+    operation: &'static str,
+) -> shared_errors::Error {
     if matches!(
         error.kind(),
         std::io::ErrorKind::NotFound
@@ -60,7 +74,7 @@ pub fn classify_registered_repository_metadata_error(
         return shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() };
     }
     shared_errors::Error::Repo {
-        operation: REPOSITORY_SCOPE_METADATA_OPERATION,
+        operation,
         path: Some(path.to_path_buf()),
         detail: error.to_string(),
     }
@@ -72,9 +86,7 @@ fn pin_resolved_common_directory(
     resolved: &git_engine::RepositoryMetadata,
     file: std::fs::File,
 ) -> shared_errors::Result<std::fs::File> {
-    if resolved.common() != common
-        || !resolved.matches_common_directory(&file).map_err(|_| refuse_repository(common))?
-    {
+    if resolved.common() != common || !resolved.matches_common_directory(&file)? {
         return Err(refuse_repository(common));
     }
     Ok(file)
@@ -366,6 +378,27 @@ fn scope_lock_poisoned() -> shared_errors::Error {
 }
 
 impl RepositoryScope {
+    pub fn require_granted_common_directory(&self, common: &Path) -> shared_errors::Result<()> {
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        if entries.entries.values().any(|grant| grant.granted_common.as_deref() == Some(common)) {
+            return Ok(());
+        }
+        Err(refuse_repository(common))
+    }
+
+    pub fn require_granted_repository_path(&self, path: &Path) -> shared_errors::Result<()> {
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        if entries.entries.values().any(|grant| grant.entry.canonical == path) {
+            return Ok(());
+        }
+        let identity =
+            RepositoryIdentity::from_directory(path).map_err(|_| refuse_repository(path))?;
+        if entries.entries.contains_key(&identity) {
+            return Ok(());
+        }
+        Err(refuse_repository(path))
+    }
+
     pub fn validate_stored_repository_grant(
         &self,
         source: &Path,
@@ -463,6 +496,43 @@ impl RepositoryScope {
                 path: Some(common_directory.to_path_buf()),
             }),
         }
+    }
+
+    pub fn admitted_worktree_for_repository_identity(
+        &self,
+        repository_identity: &str,
+    ) -> shared_errors::Result<PathBuf> {
+        let common = {
+            let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+            let mut found = None;
+            for grant in entries.entries.values() {
+                let Some(common) = grant.granted_common.as_ref() else { continue };
+                #[cfg(unix)]
+                let identity = {
+                    let pin = grant.common_pin.as_ref().ok_or_else(|| {
+                        shared_errors::Error::RepositoryPathUnavailable { path: common.clone() }
+                    })?;
+                    RepositoryIdentity::from_file(pin).map_err(|error| {
+                        shared_errors::Error::Repo {
+                            operation: REPOSITORY_SCOPE_IDENTITY_OPERATION,
+                            path: Some(common.clone()),
+                            detail: error.to_string(),
+                        }
+                    })?
+                };
+                #[cfg(not(unix))]
+                let identity = RepositoryIdentity::from_directory(common)
+                    .map_err(map_repository_identity_error)?;
+                if identity.as_str() == repository_identity {
+                    found = Some(common.clone());
+                    break;
+                }
+            }
+            found
+        };
+        let common =
+            common.ok_or_else(|| shared_errors::Error::RepositoryNotInSession { path: None })?;
+        self.admitted_worktree_for_common_directory(&common)
     }
 
     fn prepare_grant(
@@ -831,8 +901,8 @@ impl RepositoryScope {
 fn registered_worktree(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
     registered_worktree_metadata(common, canonical)?;
     let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
-    let registered =
-        git_engine::list_worktrees(target).map_err(|_| refuse_repository(canonical))?;
+    let registered = git_engine::list_worktrees(target)
+        .map_err(|error| preserve_repository_loss(canonical, error))?;
     if !registered
         .iter()
         .any(|worktree| !worktree.prunable && Path::new(&worktree.path) == canonical)
@@ -844,8 +914,35 @@ fn registered_worktree(common: &Path, canonical: &Path) -> shared_errors::Result
 
 fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
     let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
-    let metadata = git_engine::repository_metadata(target)?;
-    if metadata.common() != common {
+    let repository_metadata = git_engine::repository_metadata(target)?;
+    if repository_metadata.common() != common {
+        return Err(refuse_repository(canonical));
+    }
+    let git_metadata = canonical.join(GIT_DIRECTORY);
+    let metadata = git_metadata.metadata().map_err(|error| {
+        classify_authorized_repository_path_error(
+            canonical,
+            error,
+            REPOSITORY_SCOPE_METADATA_OPERATION,
+        )
+    })?;
+    if metadata.is_dir() {
+        let directory = git_metadata.canonicalize().map_err(|error| {
+            classify_authorized_repository_path_error(
+                canonical,
+                error,
+                REPOSITORY_SCOPE_METADATA_OPERATION,
+            )
+        })?;
+        if directory != common {
+            return Err(refuse_repository(canonical));
+        }
+    } else if !metadata.is_file() {
+        return Err(refuse_repository(canonical));
+    }
+    let current = git_engine::repository_identity(target)
+        .map_err(|error| preserve_repository_loss(canonical, error))?;
+    if current != common {
         return Err(refuse_repository(canonical));
     }
     Ok(())
@@ -853,6 +950,14 @@ fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_error
 
 fn refuse_repository(path: &Path) -> shared_errors::Error {
     shared_errors::Error::RepositoryNotInSession { path: Some(path.to_path_buf()) }
+}
+
+fn preserve_repository_loss(path: &Path, error: shared_errors::Error) -> shared_errors::Error {
+    match error {
+        shared_errors::Error::RepositoryPathUnavailable { .. }
+        | shared_errors::Error::RepositoryNotFound { .. } => error,
+        _ => refuse_repository(path),
+    }
 }
 
 #[cfg(unix)]
@@ -871,7 +976,13 @@ fn pin_authorized_directory(
     let (identity, directory) =
         RepositoryIdentity::open_directory(canonical).map_err(map_repository_identity_error)?;
     if identity == grant.identity {
-        if same_directory(&directory, &grant.pin).map_err(|_| refuse_repository(path))? {
+        if same_directory(&directory, &grant.pin).map_err(|error| {
+            classify_authorized_repository_path_error(
+                path,
+                error,
+                REPOSITORY_SCOPE_IDENTITY_OPERATION,
+            )
+        })? {
             return Ok((identity, directory));
         }
         return Err(refuse_repository(path));
@@ -889,12 +1000,24 @@ fn pin_authorized_directory(
         | rustix::fs::OFlags::NOFOLLOW
         | rustix::fs::OFlags::CLOEXEC;
     let root = rustix::fs::openat(common_pin, root_name, flags, rustix::fs::Mode::empty())
-        .map_err(|_| refuse_repository(path))?;
+        .map_err(|error| {
+            classify_authorized_repository_path_error(
+                path,
+                std::io::Error::from(error),
+                REPOSITORY_SCOPE_IDENTITY_OPERATION,
+            )
+        })?;
     let authorized = rustix::fs::openat(&root, sequencer_name, flags, rustix::fs::Mode::empty())
-        .map_err(|_| refuse_repository(path))?;
-    if !same_directory(&directory, &std::fs::File::from(authorized))
-        .map_err(|_| refuse_repository(path))?
-    {
+        .map_err(|error| {
+            classify_authorized_repository_path_error(
+                path,
+                std::io::Error::from(error),
+                REPOSITORY_SCOPE_IDENTITY_OPERATION,
+            )
+        })?;
+    if !same_directory(&directory, &std::fs::File::from(authorized)).map_err(|error| {
+        classify_authorized_repository_path_error(path, error, REPOSITORY_SCOPE_IDENTITY_OPERATION)
+    })? {
         return Err(refuse_repository(path));
     }
     git_engine::verify_retained_rebase_sequencer_directory(&directory)
@@ -1002,6 +1125,33 @@ impl RepositoryScope {
     }
 
     pub fn admit(&self, path: &Path) -> shared_errors::Result<RepositoryAdmission> {
+        self.admit_after_authorization(path, || {}, || {})
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn admit_with_authorization_checkpoint(
+        &self,
+        path: &Path,
+        checkpoint: impl FnOnce(),
+    ) -> shared_errors::Result<RepositoryAdmission> {
+        self.admit_after_authorization(path, checkpoint, || {})
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn admit_with_metadata_checkpoint(
+        &self,
+        path: &Path,
+        checkpoint: impl FnOnce(),
+    ) -> shared_errors::Result<RepositoryAdmission> {
+        self.admit_after_authorization(path, || {}, checkpoint)
+    }
+
+    fn admit_after_authorization(
+        &self,
+        path: &Path,
+        checkpoint: impl FnOnce(),
+        metadata_checkpoint: impl FnOnce(),
+    ) -> shared_errors::Result<RepositoryAdmission> {
         let grant = match self.authorize_repository(path) {
             Ok(grant) => grant,
             Err(shared_errors::Error::RepositoryNotInSession { .. }) => {
@@ -1010,6 +1160,7 @@ impl RepositoryScope {
             }
             Err(error) => return Err(error),
         };
+        checkpoint();
         let canonical = path
             .canonicalize()
             .map_err(|error| classify_registered_repository_metadata_error(path, error, true))?;
@@ -1017,14 +1168,13 @@ impl RepositoryScope {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
         let metadata = git_engine::repository_metadata(text)?;
+        metadata_checkpoint();
         #[cfg(unix)]
         let (directory_identity, directory_pin) =
             pin_authorized_directory(path, &canonical, &grant)?;
         #[cfg(unix)]
         if let Some(common_pin) = grant.common_pin.as_deref()
-            && !metadata
-                .matches_common_directory(common_pin)
-                .map_err(|_| refuse_repository(path))?
+            && !metadata.matches_common_directory(common_pin)?
             && (directory_identity == grant.identity
                 || !git_engine::is_retained_rebase_sequencer_path(
                     grant.granted_common.as_deref().ok_or_else(|| refuse_repository(path))?,
@@ -1045,9 +1195,15 @@ impl RepositoryScope {
                     | rustix::fs::OFlags::CLOEXEC,
                 rustix::fs::Mode::empty(),
             )
-            .map_err(|_| refuse_repository(path))?;
+            .map_err(|error| {
+                classify_authorized_repository_path_error(
+                    path,
+                    std::io::Error::from(error),
+                    REPOSITORY_SCOPE_METADATA_OPERATION,
+                )
+            })?;
             let file = std::fs::File::from(descriptor);
-            if !metadata.matches_gitdir_directory(&file).map_err(|_| refuse_repository(path))? {
+            if !metadata.matches_gitdir_directory(&file)? {
                 return Err(refuse_repository(path));
             }
             std::sync::Arc::new(file)
@@ -1082,6 +1238,23 @@ impl RepositoryScope {
         &self,
         admission: &RepositoryAdmission,
     ) -> shared_errors::Result<()> {
+        self.validate_repository_admission_after_authorization(admission, || {})
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn validate_repository_admission_with_authorization_checkpoint(
+        &self,
+        admission: &RepositoryAdmission,
+        checkpoint: impl FnOnce(),
+    ) -> shared_errors::Result<()> {
+        self.validate_repository_admission_after_authorization(admission, checkpoint)
+    }
+
+    fn validate_repository_admission_after_authorization(
+        &self,
+        admission: &RepositoryAdmission,
+        checkpoint: impl FnOnce(),
+    ) -> shared_errors::Result<()> {
         if !std::sync::Arc::ptr_eq(&self.authority, &admission.authority) {
             return Err(refuse_repository(&admission.local));
         }
@@ -1089,6 +1262,7 @@ impl RepositoryScope {
         if current_grant != admission.grant {
             return Err(refuse_repository(&admission.local));
         }
+        checkpoint();
         let text = admission.canonical.to_str().ok_or_else(|| {
             shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
         })?;

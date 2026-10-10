@@ -70,6 +70,8 @@ mod sql_durable_concurrency;
 mod sql_durable_list_overflow;
 #[path = "../sql_durable_row_bounds.rs"]
 mod sql_durable_row_bounds;
+#[path = "../sql_flows.rs"]
+mod sql_flows;
 #[path = "../sql_invariants.rs"]
 mod sql_invariants;
 #[path = "../sql_local_agent_reviews.rs"]

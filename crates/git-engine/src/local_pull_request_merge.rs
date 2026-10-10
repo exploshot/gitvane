@@ -126,10 +126,69 @@ pub fn merge_local_pull_request(
     merge_local_pull_request_with_rendezvous(repo_path, request, gate, environment, || Ok(()))
 }
 
+pub fn merge_local_pull_request_on_target(
+    repo_path: &str,
+    request: &MergeLocalPullRequestRequest,
+    expected_target_oid: &str,
+    gate: &LocalMergeGate,
+    environment: GitEnvironmentPolicy,
+) -> Result<MergeLocalPullRequestOutcome, Error> {
+    merge_local_pull_request_on_target_with_rendezvous(
+        repo_path,
+        request,
+        expected_target_oid,
+        gate,
+        environment,
+        || Ok(()),
+    )
+}
+
+pub fn merge_local_pull_request_on_target_with_rendezvous<F>(
+    repo_path: &str,
+    request: &MergeLocalPullRequestRequest,
+    expected_target_oid: &str,
+    gate: &LocalMergeGate,
+    environment: GitEnvironmentPolicy,
+    rendezvous: F,
+) -> Result<MergeLocalPullRequestOutcome, Error>
+where
+    F: FnOnce() -> Result<(), Error>,
+{
+    merge_local_pull_request_at_target(
+        repo_path,
+        request,
+        expected_target_oid,
+        gate,
+        environment,
+        rendezvous,
+    )
+}
+
 #[doc(hidden)]
 pub fn merge_local_pull_request_with_rendezvous<F>(
     repo_path: &str,
     request: &MergeLocalPullRequestRequest,
+    gate: &LocalMergeGate,
+    environment: GitEnvironmentPolicy,
+    rendezvous: F,
+) -> Result<MergeLocalPullRequestOutcome, Error>
+where
+    F: FnOnce() -> Result<(), Error>,
+{
+    merge_local_pull_request_at_target(
+        repo_path,
+        request,
+        &request.expected_base_oid,
+        gate,
+        environment,
+        rendezvous,
+    )
+}
+
+fn merge_local_pull_request_at_target<F>(
+    repo_path: &str,
+    request: &MergeLocalPullRequestRequest,
+    expected_target_oid: &str,
     gate: &LocalMergeGate,
     environment: GitEnvironmentPolicy,
     rendezvous: F,
@@ -143,6 +202,7 @@ where
     validate_request(request)?;
     let expected_head = canonical_oid(&request.expected_head_oid, "expected head oid")?;
     let expected_base = canonical_oid(&request.expected_base_oid, "expected base oid")?;
+    let expected_target = canonical_oid(expected_target_oid, "expected target oid")?;
     let repository = open_repository(repo_path)?;
     let pull_request = match local_pull_request_for_merge(&repository, &request.id)? {
         LocalPullRequestForMerge::Found(value) => value,
@@ -180,14 +240,24 @@ where
         Ok(reference) => reference,
         Err(error) if error.code() == ErrorCode::NotFound => {
             return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
-                expected: request.expected_base_oid.clone(),
+                expected: expected_target_oid.to_owned(),
                 observed: None,
             }));
         }
         Err(error) => return Err(git_err("find_local_merge_target", error)),
     };
     let target_oid = target_reference.target();
-    if target_oid != Some(expected_base) {
+    if target_oid != Some(expected_target) {
+        return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
+            expected: expected_target_oid.to_owned(),
+            observed: target_oid.map(|oid| oid.to_string()),
+        }));
+    }
+    if expected_target != expected_base
+        && !repository
+            .graph_descendant_of(expected_target, expected_base)
+            .map_err(|error| git_err("check_local_merge_target_ancestry", error))?
+    {
         return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
             expected: request.expected_base_oid.clone(),
             observed: target_oid.map(|oid| oid.to_string()),
@@ -203,7 +273,7 @@ where
         None => None,
     };
     let base = repository
-        .find_commit(expected_base)
+        .find_commit(expected_target)
         .map_err(|error| git_err("find_local_merge_base", error))?;
     let head = repository
         .find_commit(expected_head)
@@ -234,7 +304,7 @@ where
     let merge_oid = commit_local_merge(
         &repository,
         MergeCommit {
-            base_oid: expected_base,
+            base_oid: expected_target,
             head_oid: expected_head,
             tree_oid: tree.id(),
             strategy: request.strategy,
@@ -262,7 +332,7 @@ where
     let expected_metadata = canonical_oid(&pull_request.revision_oid, "local PR revision oid")?;
     if let RefTransactionOutcome::Rejected(detail) = update_merge_refs(
         &repository,
-        RefUpdate { reference: &request.target_branch, next: merge_oid, expected: expected_base },
+        RefUpdate { reference: &request.target_branch, next: merge_oid, expected: expected_target },
         RefUpdate { reference: &metadata_ref, next: metadata_oid, expected: expected_metadata },
         environment,
     )? {
@@ -284,9 +354,9 @@ where
         }
         let observed =
             observed_ref_target(&repository, &request.target_branch, "observe_local_merge_target")?;
-        if observed.as_deref() != Some(request.expected_base_oid.as_str()) {
+        if observed.as_deref() != Some(expected_target_oid) {
             return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
-                expected: request.expected_base_oid.clone(),
+                expected: expected_target_oid.to_owned(),
                 observed,
             }));
         }

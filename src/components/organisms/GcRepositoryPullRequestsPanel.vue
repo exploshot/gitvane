@@ -14,7 +14,8 @@ import { classifyProviderRepositoryError } from '@/composables/providerRepositor
 import { resolveRepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
-import { REMOTE_SESSION_ERROR_CODES, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { useRepositoryStore } from '@/stores/repository'
 import type { ProviderRepository, StaleRemoteUrl } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
@@ -44,10 +45,10 @@ function mappingFailure(reason: unknown): PanelState {
 }
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => COPY.loading,
-  failure: () => state.value.kind === 'error' || state.value.kind === 'unavailable' ? state.value.message : null })
+  failure: () => state.value.kind === 'error' || state.value.kind === 'unavailable' || state.value.kind === 'authorization' ? state.value.message : null })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => revalidating.value,
   repoPath: () => props.repoPath, subject: () => COPY.revalidating,
-  failure: () => state.value.kind === 'unavailable' ? state.value.message : null })
+  failure: () => state.value.kind === 'unavailable' || state.value.kind === 'authorization' ? state.value.message : null })
 let generation = 0
 let expiryTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -91,12 +92,15 @@ async function load(repoPath: string | null): Promise<void> {
     && repository.refreshError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code))) {
     invalidateProviderMapping(repoPath, false)
     const error = repository.refreshError ?? repository.error
-    const remoteSession = error !== null && REMOTE_SESSION_ERROR_CODES.has(error.code)
+    const remoteSession = error !== null && (REMOTE_SESSION_ERROR_CODES.has(error.code)
+      || error.code === REMOTE_SESSION_UNAVAILABLE_ERROR_CODE)
     showState(repoPath, repository.repoPath === repoPath && repository.loadState === 'loading'
       ? { kind: 'loading' }
-      : remoteSession
-        ? { kind: 'unavailable', scope: 'remoteSession', message: COPY.remoteSessionUnavailable }
-        : { kind: 'unavailable', scope: 'repository', message: COPY.repositoryUnavailable })
+      : repository.error?.code === REPOSITORY_SESSION_ERROR_CODE || repository.refreshError?.code === REPOSITORY_SESSION_ERROR_CODE
+        ? { kind: 'authorization', message: REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session }
+        : remoteSession
+          ? { kind: 'unavailable', scope: 'remoteSession', message: COPY.remoteSessionUnavailable }
+          : { kind: 'unavailable', scope: 'repository', message: COPY.repositoryUnavailable })
     return
   }
   const signature = remoteSignature()
@@ -159,6 +163,7 @@ onUnmounted(() => { generation += 1; clearExpiryTimer() })
     <GcEmptyState v-else-if="state.kind === 'notLinked'" icon="pullRequests" :line="COPY.notLinkedHeading" :detail="COPY.notLinkedReason[state.reason]" />
     <GcEmptyState v-else-if="state.kind === 'ambiguousRepositories'" icon="pullRequests" :line="COPY.ambiguousHeading" :detail="`${COPY.ambiguousRepositoriesDetail}${state.candidates.map(candidate => candidate.fullPath).join(COPY.ambiguousListSeparator)}`" />
     <GcEmptyState v-else-if="state.kind === 'unavailable'" icon="pullRequests" :line="state.scope === 'repository' ? COPY.repositoryUnavailableHeading : state.scope === 'remoteSession' ? COPY.remoteSessionUnavailableHeading : COPY.unavailableHeading" :detail="state.message" />
+    <GcEmptyState v-else-if="state.kind === 'authorization'" icon="pullRequests" :line="state.message" />
     <GcEmptyState v-else-if="state.kind === 'error'" icon="pullRequests" :line="COPY.errorHeading" :detail="state.message" />
   </div>
 </template>

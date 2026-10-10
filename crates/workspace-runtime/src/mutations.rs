@@ -1283,6 +1283,44 @@ pub fn merge_local_pull_request_mutation(
     unresolved_threads: u64,
     environment: GitEnvironmentPolicy,
 ) -> Result<MergeLocalPullRequestOutcome, Error> {
+    merge_local_pull_request_mutation_on_target(
+        path,
+        request,
+        None,
+        checks,
+        unresolved_threads,
+        environment,
+    )
+}
+
+pub fn merge_local_pull_request_mutation_on_target(
+    path: &str,
+    request: MergeLocalPullRequestRequest,
+    expected_target_oid: Option<&str>,
+    checks: LocalCheckVerdict,
+    unresolved_threads: u64,
+    environment: GitEnvironmentPolicy,
+) -> Result<MergeLocalPullRequestOutcome, Error> {
+    merge_local_pull_request_mutation_on_target_with_checkpoint(
+        path,
+        request,
+        expected_target_oid,
+        checks,
+        unresolved_threads,
+        environment,
+        || Ok(()),
+    )
+}
+
+pub fn merge_local_pull_request_mutation_on_target_with_checkpoint(
+    path: &str,
+    request: MergeLocalPullRequestRequest,
+    expected_target_oid: Option<&str>,
+    checks: LocalCheckVerdict,
+    unresolved_threads: u64,
+    environment: GitEnvironmentPolicy,
+    checkpoint: impl FnOnce() -> Result<(), Error>,
+) -> Result<MergeLocalPullRequestOutcome, Error> {
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
     let strategy = match request.strategy {
         LocalMergeStrategy::Merge => git_engine::LocalMergeStrategy::Merge,
@@ -1304,7 +1342,17 @@ pub fn merge_local_pull_request_mutation(
     let unresolved_threads = usize::try_from(unresolved_threads)
         .map_err(|_| Error::Validation { reason: LOCAL_REVIEW_THREAD_COUNT_OVERFLOW.to_owned() })?;
     let gate = git_engine::LocalMergeGate { checks, unresolved_threads };
-    let outcome = git_engine::merge_local_pull_request(path, &engine_request, &gate, environment)?;
+    let outcome = match expected_target_oid {
+        Some(oid) => git_engine::merge_local_pull_request_on_target_with_rendezvous(
+            path,
+            &engine_request,
+            oid,
+            &gate,
+            environment,
+            checkpoint,
+        )?,
+        None => git_engine::merge_local_pull_request(path, &engine_request, &gate, environment)?,
+    };
     Ok(merge_outcome(outcome))
 }
 

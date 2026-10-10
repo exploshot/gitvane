@@ -1,0 +1,207 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum FlowNodeType {
+    #[serde(rename = "package.received")]
+    PackageReceived,
+    #[serde(rename = "agents.plan")]
+    AgentsPlan,
+    #[serde(rename = "agents.run")]
+    AgentsRun,
+    #[serde(rename = "agents.review")]
+    AgentsReview,
+    #[serde(rename = "control.retry")]
+    ControlRetry,
+    #[serde(rename = "control.attention")]
+    ControlAttention,
+    #[serde(rename = "delivery.harvest")]
+    DeliveryHarvest,
+    #[serde(rename = "delivery.integrate")]
+    DeliveryIntegrate,
+    #[serde(rename = "delivery.cleanup")]
+    DeliveryCleanup,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct FlowPosition {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct FlowNodeSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub concurrency: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_attempts: Option<u32>,
+}
+
+impl FlowNodeSettings {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct FlowNode {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: FlowNodeType,
+    pub label: String,
+    pub position: FlowPosition,
+    #[serde(default, skip_serializing_if = "FlowNodeSettings::is_empty")]
+    pub settings: FlowNodeSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct FlowEdge {
+    pub from: String,
+    pub outcome: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct FlowLimits {
+    pub max_parallel_agents: u32,
+    pub max_steps: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct FlowDefinition {
+    pub version: u32,
+    pub id: String,
+    pub name: String,
+    pub limits: FlowLimits,
+    pub nodes: Vec<FlowNode>,
+    pub edges: Vec<FlowEdge>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct FlowSummary {
+    pub id: String,
+    pub name: String,
+    pub archived: bool,
+    pub latest_version: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct FlowVersion {
+    pub number: u32,
+    pub definition: FlowDefinition,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct FlowSimulationEvent {
+    pub node_id: String,
+    pub outcome: Option<String>,
+    pub attempt: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct FlowSimulation {
+    pub definition: FlowDefinition,
+    pub choices: BTreeMap<String, String>,
+    pub events: Vec<FlowSimulationEvent>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct FlowRecord {
+    pub summary: FlowSummary,
+    pub draft: FlowDefinition,
+    pub versions: Vec<FlowVersion>,
+    pub simulations: Vec<FlowSimulation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FlowPackage {
+    pub repository_path: String,
+    pub title: String,
+    pub brief: String,
+    pub target_branch: String,
+    pub plan: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum FlowExecutionState {
+    Running,
+    Interrupted,
+    WaitingReview,
+    WaitingDelivery,
+    WaitingGateRetry,
+    Completed,
+    Rejected,
+    Stopped,
+    NeedsAttention,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum FlowNodeState {
+    Queued,
+    Running,
+    Waiting,
+    Completed,
+    Failed,
+    NeedsAttention,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FlowNodeExecution {
+    pub node_id: String,
+    pub state: FlowNodeState,
+    pub attempts: u32,
+    pub started_at_ms: Option<i64>,
+    pub finished_at_ms: Option<i64>,
+    pub agent_run_ids: Vec<String>,
+    pub local_pull_request_ids: Vec<String>,
+    pub review_verdicts: Vec<String>,
+    pub gate_results: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FlowExecutionEvent {
+    pub sequence: u32,
+    pub node_id: String,
+    pub state: FlowNodeState,
+    pub outcome: Option<String>,
+    pub attempt: u32,
+    pub at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FlowExecution {
+    pub id: String,
+    pub flow_id: String,
+    pub version: u32,
+    pub definition: FlowDefinition,
+    pub package: FlowPackage,
+    pub plan: Vec<String>,
+    pub state: FlowExecutionState,
+    pub current_node_id: String,
+    pub revision: u64,
+    pub nodes: Vec<FlowNodeExecution>,
+    pub events: Vec<FlowExecutionEvent>,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}

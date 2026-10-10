@@ -1,6 +1,9 @@
 import type { PreviewFailure, PreviewUnavailable } from '@/types/generated/bindings'
 
+const PREVIEW_CAPACITY_UNAVAILABLE = 'No preview VM slot is available. Stop an existing preview before starting this side.'
+
 export const PREVIEW_POLL_MS = 2_000
+export const PREVIEW_ADAPTER_PROTOCOL_VERSION = 1
 export const PREVIEW_LOG_CHAR_LIMIT = 16_384
 export const PREVIEW_PANEL_DEFAULT_WIDTH_PX = 440
 export const PREVIEW_PANEL_MIN_WIDTH_PX = 320
@@ -38,7 +41,24 @@ export const PREVIEW_COPY = {
   stale: 'Preview belongs to an older revision',
   loading: 'Loading preview information',
   noConfiguration: 'This review has no preview configuration.',
+  source: 'Source',
+  sourceFile: 'Checked-in .gitvane/preview.yaml or .yml at this revision',
+  sourceDetected: 'Detected from files at this revision',
+  rejection: (reason: string) => `Preview configuration rejected: ${reason}.`,
+  draft: 'Edit detected proposal JSON',
+  saveDraft: 'Save draft',
+  unsavedDraft: 'Save the edited draft before approving or starting it.',
+  configurationChanged: 'Preview configuration changed in another window. Review and save this draft again.',
+  exportDraft: 'Export .gitvane/preview.yaml',
+  exportName: '.gitvane/preview.yaml',
+  exported: 'Exported to .gitvane/preview.yaml in this worktree.',
+  approve: 'Approve locally',
+  invalidDraft: 'The edited preview proposal is invalid.',
+  approvalFailed: 'Preview approval is unavailable.',
+  exportFailed: 'Preview configuration export is unavailable.',
   authorization: 'Preview configuration needs local authorization.',
+  repositoryAuthorization: 'Access to this repository has not been granted in this session. Reopen it to continue.',
+  capacity: PREVIEW_CAPACITY_UNAVAILABLE,
   unsupported: 'This configuration does not support a browser preview.',
   browserUnavailable: 'The embedded preview browser is unavailable.',
   endpointUnavailable: 'The preview endpoint is unavailable.',
@@ -63,7 +83,8 @@ export const PREVIEW_COPY = {
   running: 'Guest ready',
   error: 'Preview information could not be loaded.',
   failure: (reason: PreviewFailure) => `Preview failed during ${reason}.`,
-  unavailableReason: (reason: PreviewUnavailable) => `Preview unavailable: ${reason}.`,
+  unavailableReason: (reason: PreviewUnavailable) => reason === 'capacity'
+    ? PREVIEW_CAPACITY_UNAVAILABLE : `Preview unavailable: ${reason}.`,
   before: 'Before',
   after: 'After',
   identicalRevisions: 'Identical revisions',
@@ -94,4 +115,24 @@ export const PREVIEW_COPY = {
   independentState: 'Routes and viewport can be matched. Events, sign-in, and backend state are separate.',
   syncRoute: 'Open route on both sides',
   routeToSync: 'Route on both sides',
+  adapter: 'Source mapping',
+  adapterProtocol: (version: number) => `Development adapter protocol v${version}`,
+  adapterAbsent: 'No development adapter is connected. Manual navigation is available.',
+  adapterUnavailable: 'Source mapping is unavailable. Manual navigation is available.',
+  adapterUnsupported: 'This adapter version, capability set, or build mode is unsupported. Manual navigation is available.',
+  adapterError: 'The development adapter reported an error. Manual navigation is available.',
+  adapterReady: (name: string, version: string) => `${name} ${version}`,
+  adapterSsr: 'SSR and hydration mappings cover mounted client instances only.',
+  adapterProduction: 'Source metadata is unavailable in this preview. Manual navigation is available.',
+  adapterNoFocus: 'This adapter does not support focusing a rendered instance.',
+  adapterEmpty: 'No rendered instances are reported.',
+  adapterSourceUnsupported: 'No mounted client region has source metadata for this file. Manual navigation is available.',
+  adapterChangedFilesUnavailable: 'Changed files are unavailable for this revision. Manual navigation is available.',
+  adapterNoChangedInstances: 'The current page reports no instance matching a changed file. Manual navigation is available.',
+  adapterUnmappedChanged: (count: number) => `${count} changed Vue files have no mounted client instance.`,
+  adapterSourceNotReported: (path: string) => `${path}: no rendered instance is reported on the current page. Manual navigation is available.`,
+  adapterRoutes: 'Route hints',
+  adapterRoutesHint: 'Routes are hints; reachability is not guaranteed.',
+  adapterFocus: 'Focus instance',
+  adapterSource: (path: string, line: number, column: number) => `${path}:${line}:${column}`,
 } as const

@@ -1,3 +1,24 @@
+async listFlows() : Promise<Result<FlowSummary[], IpcError>> {
+async listFlowExecutions(flowId: string) : Promise<Result<FlowExecution[], IpcError>> {
+async getFlowExecution(id: string) : Promise<Result<FlowExecution, IpcError>> {
+async getFlowExecutionForRun(runId: string) : Promise<Result<FlowExecution | null, IpcError>> {
+async startFlowExecution(flowId: string, version: number, package: FlowPackage) : Promise<Result<FlowExecution, IpcError>> {
+async approveFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {
+async rejectFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {
+async stopFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {
+async getFlow(id: string) : Promise<Result<FlowRecord, IpcError>> {
+async createFlow(definition: FlowDefinition) : Promise<Result<FlowRecord, IpcError>> {
+async duplicateFlow(id: string, newId: string, name: string) : Promise<Result<FlowRecord, IpcError>> {
+async archiveFlow(id: string) : Promise<Result<FlowSummary, IpcError>> {
+async restoreFlow(id: string) : Promise<Result<FlowSummary, IpcError>> {
+async saveFlowDraft(definition: FlowDefinition) : Promise<Result<FlowRecord, IpcError>> {
+async saveFlowVersion(id: string) : Promise<Result<FlowVersion, IpcError>> {
+async importFlowYaml(yaml: string) : Promise<Result<FlowRecord, IpcError>> {
+async exportFlowYaml(id: string, version: number | null) : Promise<Result<string, IpcError>> {
+async validateFlow(definition: FlowDefinition) : Promise<Result<null, IpcError>> {
+async parseFlowYaml(yaml: string) : Promise<Result<FlowDefinition, IpcError>> {
+async renderFlowYaml(definition: FlowDefinition) : Promise<Result<string, IpcError>> {
+async simulateFlow(id: string, choices: { [key in string]: string }) : Promise<Result<FlowSimulation, IpcError>> {
 async sendBusMessage(request: SendBusMessageRequest) : Promise<Result<BusMessage, IpcError>> {
 async getGuiBusPrincipal() : Promise<Result<BusPrincipalId, IpcError>> {
 async getBusMailboxMode() : Promise<Result<MailboxMode, IpcError>> {
@@ -131,18 +152,24 @@ async resolveLocalReviewThread(request: ResolveLocalReviewThreadRequest) : Promi
 async listLocalReviewThreads(request: ListLocalReviewThreadsRequest) : Promise<Result<LocalReviewThreadListOutcome, IpcError>> {
 async runLocalChecks(request: RunLocalChecksRequest) : Promise<Result<RunLocalChecksOutcome, IpcError>> {
 async getLatestLocalCheckRun(request: GetLatestLocalCheckRunRequest) : Promise<Result<LocalCheckRun | null, IpcError>> {
-async savePreviewProposal(identity: PreviewIdentity, layers: PreviewProposalLayer[], context: ResolutionContext) : Promise<Result<null, IpcError>> {
+async savePreviewProposal(identity: PreviewIdentity, layers: PreviewProposalLayer[], context: ResolutionContext, expectedPriorDigest: string | null) : Promise<Result<string, IpcError>> {
+async readPreviewConfigurationSource(repositoryPath: string, identity: PreviewIdentity, detectionOnly: boolean) : Promise<Result<PreviewConfigurationOutcome, IpcError>> {
+async exportPreviewConfiguration(proposal: PreviewProposal) : Promise<Result<string, IpcError>> {
+async writePreviewConfiguration(repositoryPath: string, proposal: PreviewProposal) : Promise<Result<PreviewExportOutcome, IpcError>> {
 async authorizePreviewConfiguration(identity: PreviewIdentity, authorization: PreviewLocalAuthorization) : Promise<Result<null, IpcError>> {
 async revokePreviewAuthorization(identity: PreviewIdentity) : Promise<Result<null, IpcError>> {
+async approvePreviewConfiguration(identity: PreviewIdentity, expectedProposalDigest: string) : Promise<Result<null, IpcError>> {
 async getPreviewConfiguration(identity: PreviewIdentity) : Promise<Result<PreviewSettingsOutcome, IpcError>> {
 async resolvePreviewIdentity(repositoryPath: string, pullRequestId: string, revision: string) : Promise<Result<PreviewIdentityOutcome, IpcError>> {
 async startPreview(request: StartPreviewRequest) : Promise<Result<PreviewStartOutcome, IpcError>> {
 async getPreviewSession(identity: PreviewIdentity) : Promise<Result<PreviewSessionOutcome, IpcError>> {
 async stopPreview(identity: PreviewIdentity, generation: number) : Promise<Result<PreviewSessionOutcome, IpcError>> {
-async openPreviewWebview(sessionId: string, owner: number) : Promise<Result<null, IpcError>> {
+async openPreviewWebview(sessionId: string, owner: number, changedPaths: string[]) : Promise<Result<null, IpcError>> {
 async setPreviewViewport(sessionId: string, bounds: PreviewBounds | null, owner: number) : Promise<Result<null, IpcError>> {
 async navigatePreview(sessionId: string, direction: PreviewNavigation) : Promise<Result<PreviewRouteAvailability, IpcError>> {
 async closePreviewWebview(sessionId: string, owner: number) : Promise<Result<null, IpcError>> {
+async getPreviewAdapter(sessionId: string, changedPaths: string[] | null) : Promise<Result<PreviewAdapterSnapshot, IpcError>> {
+async focusPreviewInstance(sessionId: string, instanceId: string) : Promise<Result<null, IpcError>> {
 async startLocalAgentReview(request: StartLocalAgentReviewRequest) : Promise<Result<LocalAgentReviewOutcome, IpcError>> {
 async getLocalAgentReviewCapability() : Promise<Result<boolean, IpcError>> {
 async listLocalAgentReviews(request: ListLocalAgentReviewsRequest) : Promise<Result<LocalAgentReviewListOutcome, IpcError>> {

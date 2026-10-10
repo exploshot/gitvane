@@ -12,12 +12,13 @@ use git_engine::{
     OpenLocalPullRequestOutcome, advance_local_pull_request_head, create_local_pull_request,
     create_local_review_thread, list_local_review_threads, open_local_pull_request,
 };
-use git2::{Repository, Signature};
+use git2::{Repository, RepositoryInitOptions, Signature};
 use shared_errors::{AgentRunError, Error, MicroVmSessionId, Result};
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt, RunKind,
     RunState, WorktreeDisposition,
 };
+use shared_types::flow::{FlowExecution, FlowExecutionState, FlowNode, FlowNodeType, FlowPackage};
 use shared_types::local_agent_review::{
     LocalAgentReviewListOutcome, LocalAgentReviewOutcome, LocalAgentReviewReport,
     LocalAgentSuggestionOutcome, LocalAgentSuggestionState, SettleLocalAgentSuggestionRequest,
@@ -25,21 +26,32 @@ use shared_types::local_agent_review::{
 };
 use shared_types::microvm::{GuestExit, SessionEvent, TeardownReport};
 use shared_types::{
-    DiffSide, LocalPullRequestId as SharedLocalPullRequestId, LocalPullRequestRevisionOid,
+    DiffSide, LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus,
+    LocalCheckVerdict, LocalCommitOid, LocalPullRequestId as SharedLocalPullRequestId,
+    LocalPullRequestRevisionOid, LocalRepositoryIdentity,
 };
+use std::collections::BTreeSet;
 use std::ffi::OsString;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use workspace_runtime::agent_author::{AuthorArtifact, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX};
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::flow_execution::{self, FlowNodeResult, FlowNodeRunner, FlowProgress};
+use workspace_runtime::flow_live::LiveFlowRunner;
+use workspace_runtime::flow_service::FlowService;
+use workspace_runtime::flows::{built_in_definition, ensure_builtin};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::local_agent_review::{
     list_admitted_local_agent_reviews, settle_admitted_local_agent_suggestion,
     start_local_agent_review,
 };
+use workspace_runtime::local_checks::LocalCheckGuest;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -67,6 +79,15 @@ const FEEDBACK_LINE: u32 = 2;
 const FEEDBACK_TIME: i64 = 1;
 const STATE_POLL: Duration = Duration::from_millis(20);
 const STATE_DEADLINE: Duration = Duration::from_secs(10);
+const FLOW_REVIEW_OUTPUT: &str = r#"{"dependencyAudit":"No dependencies changed.","apiAudit":"Independent files.","suggestions":[]}"#;
+const FLOW_TASKS: [&str; 3] = ["first", "second", "third"];
+const FLOW_DEADLINE: Duration = Duration::from_secs(30);
+const FLOW_CHECK_NAME: &str = "fixture-check";
+const FLOW_CHECK_PROGRAM: &str = "sh";
+const FLOW_CHECK_TIMEOUT_SECS: u64 = 30;
+const FLOW_STOP_POLL: Duration = Duration::from_millis(20);
+const FLOW_AWAIT_SETTLE: Duration = Duration::from_millis(100);
+const FLOW_TEST_TARGET_BRANCH: &str = "HEAD";
 
 struct CommittingRunner {
     revision_inputs: Arc<Mutex<Vec<String>>>,
@@ -219,6 +240,253 @@ fn commit_in_worktree(path: &Path, content: &str) {
         .expect("agent commit");
 }
 
+struct FlowAuthorRunner;
+
+impl AgentRunner for FlowAuthorRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        Box::pin(async move {
+            let reviewer = context.task.starts_with(REVIEW_TASK_PREFIX);
+            if !reviewer {
+                assert!(context.task.starts_with(NEW_AUTHOR_PREFIX));
+                let file_name = format!("task-{}.txt", context.run_id.to_hex());
+                let repository = Repository::open(&context.worktree.canonical_path)
+                    .expect("flow author worktree");
+                std::fs::write(
+                    context.worktree.canonical_path.join(&file_name),
+                    file_name.as_bytes(),
+                )
+                .expect("write independent task");
+                let mut index = repository.index().expect("flow author index");
+                index.add_path(Path::new(&file_name)).expect("stage independent task");
+                index.write().expect("write author index");
+                let tree = repository
+                    .find_tree(index.write_tree().expect("author tree ID"))
+                    .expect("author tree");
+                let parent = repository
+                    .head()
+                    .expect("author HEAD")
+                    .peel_to_commit()
+                    .expect("author parent");
+                let signature =
+                    Signature::now("Flow fixture", "flow@example.test").expect("flow signature");
+                repository
+                    .commit(Some("HEAD"), &signature, &signature, &file_name, &tree, &[&parent])
+                    .expect("commit independent task");
+            }
+            let session_id = MicroVmSessionId::try_from(context.run_id.to_hex())?;
+            let (status, _) = watch::channel(RunnerLiveness::Alive);
+            let (sender, receiver) = mpsc::channel(EVENT_CAPACITY);
+            let guest = CompletedGuest {
+                session_id,
+                status: status.clone(),
+                events: Mutex::new(Some(receiver)),
+            };
+            tokio::spawn(async move {
+                if reviewer {
+                    sender
+                        .send(SessionEvent::Stdout {
+                            sequence: EXIT_SEQUENCE,
+                            bytes: FLOW_REVIEW_OUTPUT
+                                .as_bytes()
+                                .to_vec()
+                                .try_into()
+                                .expect("flow review output"),
+                        })
+                        .await
+                        .expect("flow review event");
+                }
+                sender
+                    .send(SessionEvent::Exited {
+                        sequence: if reviewer { REVIEW_EXIT_SEQUENCE } else { EXIT_SEQUENCE },
+                        outcome: GuestExit::Code { code: SUCCESS_CODE },
+                    })
+                    .await
+                    .expect("flow exit event");
+                status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                    GuestExit::Code { code: SUCCESS_CODE },
+                )));
+            });
+            RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        handle.inspect_micro_vm()
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        handle.stop_micro_vm()
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+struct SuspendedGuest {
+    inner: CompletedGuest,
+    _sender: mpsc::Sender<SessionEvent>,
+    stops: Arc<AtomicUsize>,
+}
+
+impl MicroVmBackendHandle for SuspendedGuest {
+    fn session_id(&self) -> MicroVmSessionId {
+        self.inner.session_id()
+    }
+
+    fn isolation(&self) -> IsolationClass {
+        self.inner.isolation()
+    }
+
+    fn terminal_status(&self) -> watch::Receiver<RunnerLiveness> {
+        self.inner.terminal_status()
+    }
+
+    fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>> {
+        self.inner.take_events()
+    }
+
+    fn cancel(&self) {
+        self.inner.cancel();
+    }
+
+    fn stop(&self) -> AgentRunFuture<TeardownReport> {
+        self.stops.fetch_add(1, Ordering::SeqCst);
+        self.inner.stop()
+    }
+}
+
+struct SuspendedAgentRunner {
+    entered: Arc<Notify>,
+    stops: Arc<AtomicUsize>,
+}
+
+impl AgentRunner for SuspendedAgentRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let entered = Arc::clone(&self.entered);
+        let stops = Arc::clone(&self.stops);
+        Box::pin(async move {
+            let session_id = MicroVmSessionId::try_from(context.run_id.to_hex())?;
+            let (status, _) = watch::channel(RunnerLiveness::Alive);
+            let (sender, receiver) = mpsc::channel(EVENT_CAPACITY);
+            let guest = SuspendedGuest {
+                inner: CompletedGuest { session_id, status, events: Mutex::new(Some(receiver)) },
+                _sender: sender,
+                stops,
+            };
+            entered.notify_one();
+            RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        handle.inspect_micro_vm()
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        handle.stop_micro_vm()
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+struct PhaseLiveRunner {
+    live: Arc<LiveFlowRunner>,
+    phase: FlowNodeType,
+    pull_request_id: String,
+    author_run_id: String,
+}
+
+impl FlowNodeRunner for PhaseLiveRunner {
+    fn execute<'a>(
+        &'a self,
+        node: &'a FlowNode,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<FlowNodeResult>> + Send + 'a>> {
+        if node.kind == self.phase {
+            return self.live.execute(node, execution, progress);
+        }
+        Box::pin(async move {
+            let mut result = FlowNodeResult::new(match node.kind {
+                FlowNodeType::AgentsReview => "accepted",
+                FlowNodeType::DeliveryIntegrate => "passed",
+                _ => "completed",
+            });
+            if node.kind == FlowNodeType::AgentsPlan {
+                result.plan = execution.package.plan.clone();
+            }
+            if node.kind == FlowNodeType::AgentsRun {
+                result.agent_run_ids.push(self.author_run_id.clone());
+                result.local_pull_request_ids.push(self.pull_request_id.clone());
+            }
+            Ok(result)
+        })
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        self.live.integrate(execution, progress)
+    }
+
+    fn cleanup_stopped<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        self.live.cleanup_stopped(execution)
+    }
+}
+
+struct DeliveryHarnessRunner {
+    live: Arc<LiveFlowRunner>,
+}
+
+impl FlowNodeRunner for DeliveryHarnessRunner {
+    fn execute<'a>(
+        &'a self,
+        node: &'a FlowNode,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<FlowNodeResult>> + Send + 'a>> {
+        if node.kind == FlowNodeType::DeliveryIntegrate {
+            Box::pin(async { Ok(FlowNodeResult::new("passed")) })
+        } else {
+            self.live.execute(node, execution, progress)
+        }
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        self.live.integrate(execution, progress)
+    }
+}
+
 async fn completed_author(
     services: &RunServices,
     store: &store::SqlStore,
@@ -259,6 +527,8 @@ async fn completed_author(
 struct RoundTrip {
     repository_path: String,
     store: Arc<store::SqlStore>,
+    services: RunServices,
+    author_run_ids: Vec<AgentRunId>,
     staged: LocalPullRequest,
     with_feedback: LocalPullRequest,
     feedback_thread: LocalReviewThread,
@@ -474,6 +744,8 @@ async fn reviewed_round_trip() -> RoundTrip {
     RoundTrip {
         repository_path: repository_path.to_owned(),
         store,
+        services,
+        author_run_ids: vec![author.run.run_id, revision.run.run_id],
         staged,
         with_feedback,
         feedback_thread: *feedback_thread,
@@ -482,6 +754,28 @@ async fn reviewed_round_trip() -> RoundTrip {
         revision_inputs,
         _scratch: scratch,
     }
+}
+
+#[tokio::test]
+async fn completed_flow_authors_remove_only_their_clean_worktrees() {
+    let round_trip = reviewed_round_trip().await;
+    assert_eq!(round_trip.author_run_ids.len(), 2);
+    for run_id in &round_trip.author_run_ids {
+        let before = round_trip.store.get_agent_run(*run_id).await.expect("author before cleanup");
+        assert_eq!(before.run.disposition, WorktreeDisposition::CleanRemovable);
+        let path = before.run.worktree_path.as_ref().expect("author path");
+        assert!(Path::new(path).is_dir());
+        let after = round_trip
+            .services
+            .remove_completed_author_worktree(*run_id)
+            .await
+            .expect("remove completed author worktree");
+        assert_eq!(after.disposition, WorktreeDisposition::Removed);
+        assert!(!Path::new(path).exists());
+    }
+    let rejected =
+        round_trip.services.remove_completed_author_worktree(round_trip.report.run_id).await;
+    assert!(rejected.is_err());
 }
 
 #[tokio::test]
@@ -560,4 +854,335 @@ async fn accepted_round_trip_suggestion_is_persisted_after_reload() {
             && thread.anchor.file_path == FILE
             && matches!(&thread.comments[0].author, LocalReviewAuthor::Agent { .. })
     }));
+}
+
+#[tokio::test]
+async fn stopping_live_flow_cancels_planning_author_review_and_checks() {
+    let phases = [
+        FlowNodeType::AgentsPlan,
+        FlowNodeType::AgentsRun,
+        FlowNodeType::AgentsReview,
+        FlowNodeType::DeliveryIntegrate,
+    ];
+    let definition = built_in_definition();
+    let populated = phases
+        .iter()
+        .filter(|phase| definition.nodes.iter().any(|node| node.kind == **phase))
+        .count();
+    assert!(populated > 0);
+    assert_eq!(populated, phases.len());
+    for phase in phases {
+        let round_trip = reviewed_round_trip().await;
+        let RoundTrip {
+            repository_path, store, services, revised, author_run_ids, _scratch, ..
+        } = round_trip;
+        assert!(author_run_ids.len() > 1);
+        let suspended = Arc::new(SuspendedAgentRunner {
+            entered: Arc::new(Notify::new()),
+            stops: Arc::new(AtomicUsize::new(0)),
+        });
+        let services = Arc::new(services.with_runner_for_test(suspended.clone()));
+        let check_guest = Arc::new(super::local_checks::FakeGuest::hanging());
+        if phase == FlowNodeType::DeliveryIntegrate {
+            let common = git_engine::repository_identity(&repository_path)
+                .expect("check repository identity");
+            store
+                .put_local_check_definition(
+                    LocalRepositoryIdentity::new(common.to_str().expect("check identity path")),
+                    LocalCheckDefinition {
+                        name: FLOW_CHECK_NAME.to_owned(),
+                        program: FLOW_CHECK_PROGRAM.to_owned(),
+                        args: Vec::new(),
+                        timeout_secs: FLOW_CHECK_TIMEOUT_SECS,
+                    },
+                )
+                .await
+                .expect("check definition");
+        }
+        let guest: Option<Arc<dyn LocalCheckGuest>> =
+            if phase == FlowNodeType::DeliveryIntegrate { Some(check_guest.clone()) } else { None };
+        let live = Arc::new(LiveFlowRunner::new(services, Arc::clone(&store), guest));
+        let runner = Arc::new(PhaseLiveRunner {
+            live,
+            phase,
+            pull_request_id: revised.id.as_str().to_owned(),
+            author_run_id: author_run_ids[1].to_hex(),
+        });
+        let service = Arc::new(FlowService::new(Arc::clone(&store), runner));
+        let package = FlowPackage {
+            repository_path,
+            title: TITLE.to_owned(),
+            brief: INSTRUCTIONS.to_owned(),
+            target_branch: FLOW_TEST_TARGET_BRANCH.to_owned(),
+            plan: (phase != FlowNodeType::AgentsPlan).then(|| vec![INSTRUCTIONS.to_owned()]),
+        };
+        let id = definition.id.clone();
+        let driver = if phase == FlowNodeType::DeliveryIntegrate {
+            let review = service.start(id.clone(), 1, package).await.expect("review checkpoint");
+            assert_eq!(review.state, FlowExecutionState::WaitingReview);
+            let service = Arc::clone(&service);
+            tokio::spawn(async move { service.approve(review.id, review.revision).await })
+        } else {
+            let service = Arc::clone(&service);
+            let flow_id = id.clone();
+            tokio::spawn(async move { service.start(flow_id, 1, package).await })
+        };
+        if phase == FlowNodeType::DeliveryIntegrate {
+            tokio::time::timeout(FLOW_DEADLINE, async {
+                while !check_guest.attempted.load(Ordering::Acquire) {
+                    tokio::time::sleep(FLOW_STOP_POLL).await;
+                }
+            })
+            .await
+            .expect("live check entered");
+        } else {
+            tokio::time::timeout(FLOW_DEADLINE, suspended.entered.notified())
+                .await
+                .expect("live agent entered");
+            tokio::time::sleep(FLOW_AWAIT_SETTLE).await;
+        }
+        assert!(!driver.is_finished());
+        let rows = store.list_flow_executions(id).await.expect("running flow");
+        assert_eq!(rows.len(), 1);
+        let active = &rows[0];
+        let stop_service = Arc::clone(&service);
+        let execution_id = active.id.clone();
+        let revision = active.revision;
+        let stop = tokio::spawn(async move { stop_service.stop(execution_id, revision).await });
+        if phase == FlowNodeType::DeliveryIntegrate {
+            tokio::time::timeout(FLOW_DEADLINE, async {
+                while !check_guest.stopping.load(Ordering::Acquire) {
+                    tokio::time::sleep(FLOW_STOP_POLL).await;
+                }
+            })
+            .await
+            .expect("check teardown began");
+            assert!(!stop.is_finished());
+            check_guest.stop_gate.notify_one();
+        }
+        let stopped = tokio::time::timeout(FLOW_DEADLINE, stop)
+            .await
+            .expect("stop deadline")
+            .expect("stop join")
+            .expect("stop live phase");
+        assert_eq!(stopped.state, FlowExecutionState::Stopped);
+        assert_eq!(
+            tokio::time::timeout(FLOW_DEADLINE, driver)
+                .await
+                .expect("driver deadline")
+                .expect("driver join"),
+            Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged })
+        );
+        if phase != FlowNodeType::DeliveryIntegrate {
+            assert!(suspended.stops.load(Ordering::SeqCst) > 0);
+        }
+        assert_eq!(
+            store.get_flow_execution(stopped.id).await.expect("stored stop").state,
+            FlowExecutionState::Stopped
+        );
+    }
+}
+
+#[tokio::test]
+async fn stopping_flow_removes_its_completed_author_worktree() {
+    let round_trip = reviewed_round_trip().await;
+    let RoundTrip { repository_path, store, services, author_run_ids, staged, _scratch, .. } =
+        round_trip;
+    assert!(!author_run_ids.is_empty());
+    let run_id = author_run_ids[0];
+    let run = services.get(run_id).await.expect("completed author");
+    assert_eq!(run.disposition, WorktreeDisposition::CleanRemovable);
+    let worktree_path = run.worktree_path.as_ref().expect("author worktree").clone();
+    assert!(Path::new(&worktree_path).is_dir());
+    ensure_builtin(store.as_ref()).await.expect("seed flow");
+    let id = AgentRunId::generate().expect("flow execution ID").to_hex();
+    let mut execution = flow_execution::start(
+        id.clone(),
+        1,
+        built_in_definition(),
+        FlowPackage {
+            repository_path,
+            title: "Stop author".to_owned(),
+            brief: "Stop and clean the authored worktree".to_owned(),
+            target_branch: "refs/heads/main".to_owned(),
+            plan: Some(vec!["author task".to_owned()]),
+        },
+        FEEDBACK_TIME,
+    )
+    .expect("running flow");
+    let author_node =
+        execution.nodes.iter_mut().find(|entry| entry.node_id == "implement").expect("author node");
+    author_node.agent_run_ids.push(run_id.to_hex());
+    author_node.local_pull_request_ids.push(staged.id.as_str().to_owned());
+    store.create_flow_execution(execution).await.expect("store running flow");
+    let services = Arc::new(services);
+    let runner = Arc::new(LiveFlowRunner::new(Arc::clone(&services), Arc::clone(&store), None));
+    let service = FlowService::new(Arc::clone(&store), runner.clone());
+    let stopped = service.stop(id, 0).await.expect("stop and clean worktree");
+    assert_eq!(stopped.state, FlowExecutionState::Stopped);
+    assert!(!Path::new(&worktree_path).exists());
+    assert_eq!(
+        services.get(run_id).await.expect("cleaned author").disposition,
+        WorktreeDisposition::Removed
+    );
+}
+
+#[tokio::test]
+async fn live_flow_delivers_three_independent_author_pull_requests() {
+    let scratch = tempfile::tempdir().expect("flow scratch");
+    let path = scratch.path().join("repository");
+    let mut options = RepositoryInitOptions::new();
+    options.initial_head("workspace");
+    let repository = Repository::init_opts(&path, &options).expect("flow repository");
+    std::fs::write(path.join(FILE), BASE_CONTENT).expect("base file");
+    let mut index = repository.index().expect("base index");
+    index.add_path(Path::new(FILE)).expect("stage base");
+    index.write().expect("write base index");
+    let tree = repository.find_tree(index.write_tree().expect("base tree ID")).expect("base tree");
+    let signature = Signature::now("Flow fixture", "flow@example.test").expect("flow signature");
+    let base_oid = repository
+        .commit(Some("HEAD"), &signature, &signature, "base", &tree, &[])
+        .expect("base commit");
+    let base = repository.find_commit(base_oid).expect("base branch commit");
+    repository.branch("main", &base, false).expect("target branch");
+    let path = path.canonicalize().expect("canonical repository");
+    let repository_path = path.to_str().expect("repository path").to_owned();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).expect("repository identity"),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("flow store"));
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("flow leases"),
+    );
+    let mut launch = RunLaunchConfig::default();
+    launch
+        .insert(
+            LOCAL_TASK_PROFILE.to_owned(),
+            PathBuf::from(HOST_PROGRAM),
+            Vec::<OsString>::new(),
+            Vec::new(),
+        )
+        .expect("host profile");
+    launch
+        .insert_guest(
+            LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let services = Arc::new(
+        RunServices::new(
+            scope,
+            Arc::clone(&store),
+            GitScheduler::default(),
+            leases,
+            DEFAULT_RUN_CAPACITY,
+            launch,
+        )
+        .expect("flow run services")
+        .with_runner_for_test(Arc::new(FlowAuthorRunner)),
+    );
+    services.reconcile().await.expect("flow startup reconciliation");
+    let runner = Arc::new(LiveFlowRunner::new(services, Arc::clone(&store), None));
+    let service = FlowService::new(Arc::clone(&store), runner.clone());
+    let package = FlowPackage {
+        repository_path: repository_path.clone(),
+        title: "Three independent changes".to_owned(),
+        brief: "Implement and review three independent changes".to_owned(),
+        target_branch: "refs/heads/main".to_owned(),
+        plan: Some(FLOW_TASKS.into_iter().map(str::to_owned).collect()),
+    };
+    let review =
+        tokio::time::timeout(FLOW_DEADLINE, service.start(built_in_definition().id, 1, package))
+            .await
+            .expect("flow start deadline")
+            .expect("start live flow");
+    assert_eq!(review.state, FlowExecutionState::WaitingReview);
+    let authors =
+        review.nodes.iter().find(|entry| entry.node_id == "implement").expect("author node");
+    assert_eq!(review.plan.len(), FLOW_TASKS.len());
+    assert!(!review.plan.is_empty());
+    assert_eq!(authors.agent_run_ids.len(), review.plan.len());
+    assert_eq!(authors.local_pull_request_ids.len(), review.plan.len());
+    let unique = authors.local_pull_request_ids.iter().collect::<BTreeSet<_>>();
+    assert_eq!(unique.len(), authors.local_pull_request_ids.len());
+    let common = git_engine::repository_identity(&repository_path).expect("repository identity");
+    let common = common.to_str().expect("identity path").to_owned();
+    for id in &authors.local_pull_request_ids {
+        let id = LocalPullRequestId::parse(id).expect("local pull request ID");
+        let OpenLocalPullRequestOutcome::Found(pull_request) =
+            open_local_pull_request(&repository_path, &id).expect("open authored pull request")
+        else {
+            panic!("authored pull request missing");
+        };
+        assert_eq!(pull_request.state, LocalPullRequestState::Open);
+        store
+            .record_local_check_run(
+                LocalRepositoryIdentity::new(common.clone()),
+                SharedLocalPullRequestId::new(id.as_str()),
+                LocalCheckRun {
+                    head_oid: LocalCommitOid::new(pull_request.head_oid),
+                    started_at: FEEDBACK_TIME,
+                    finished_at: FEEDBACK_TIME,
+                    checks: vec![LocalCheckResult {
+                        name: FLOW_CHECK_NAME.to_owned(),
+                        status: LocalCheckStatus::Passed,
+                        output_excerpt: String::new(),
+                    }],
+                    verdict: LocalCheckVerdict::Green,
+                },
+            )
+            .await
+            .expect("green fixture check");
+    }
+    let delivery_service =
+        FlowService::new(Arc::clone(&store), Arc::new(DeliveryHarnessRunner { live: runner }));
+    let delivery = tokio::time::timeout(
+        FLOW_DEADLINE,
+        delivery_service.approve(review.id.clone(), review.revision),
+    )
+    .await
+    .expect("review approval deadline")
+    .expect("approve live review");
+    assert_eq!(delivery.state, FlowExecutionState::WaitingDelivery);
+    let completed = tokio::time::timeout(
+        FLOW_DEADLINE,
+        delivery_service.approve(delivery.id.clone(), delivery.revision),
+    )
+    .await
+    .expect("delivery approval deadline")
+    .expect("deliver live flow");
+    assert_eq!(completed.state, FlowExecutionState::Completed);
+    let delivered = completed
+        .nodes
+        .iter()
+        .find(|entry| entry.node_id == "implement")
+        .expect("delivered author node");
+    assert_eq!(completed.plan.len(), review.plan.len());
+    assert_eq!(delivered.local_pull_request_ids.len(), completed.plan.len());
+    assert_eq!(delivered.agent_run_ids.len(), delivered.local_pull_request_ids.len());
+    let target = Repository::open(&path).expect("delivered repository");
+    let target_tree = target
+        .find_reference("refs/heads/main")
+        .expect("delivered target")
+        .peel_to_tree()
+        .expect("delivered tree");
+    for (run_id, id) in delivered.agent_run_ids.iter().zip(&delivered.local_pull_request_ids) {
+        let file_name = format!("task-{run_id}.txt");
+        assert!(target_tree.get_name(&file_name).is_some());
+        let id = LocalPullRequestId::parse(id).expect("delivered pull request ID");
+        let OpenLocalPullRequestOutcome::Found(pull_request) =
+            open_local_pull_request(&repository_path, &id).expect("open delivered pull request")
+        else {
+            panic!("delivered pull request missing");
+        };
+        assert_eq!(pull_request.state, LocalPullRequestState::Merged);
+    }
 }

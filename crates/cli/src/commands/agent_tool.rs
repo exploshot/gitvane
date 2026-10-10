@@ -198,7 +198,10 @@ fn parse_tools(value: &str) -> Result<Vec<GitVaneTool>, Failure> {
 
 fn safe_error(error: Error) -> Failure {
     match error {
-        Error::AgentTooling { .. } => error.into(),
+        Error::AgentTooling { .. }
+        | Error::RepositoryNotInSession { .. }
+        | Error::RepositoryPathUnavailable { .. }
+        | Error::RepositoryNotFound { .. } => error.into(),
         _ => Error::AgentTooling { reason: AgentToolingRejection::Denied }.into(),
     }
 }

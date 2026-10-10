@@ -52,6 +52,8 @@ mod e2e_guard;
 mod file_inspection;
 #[path = "../file_open_reveal.rs"]
 mod file_open_reveal;
+#[path = "../flow.rs"]
+mod flow;
 #[path = "../git_editing.rs"]
 mod git_editing;
 #[path = "../graph.rs"]
@@ -84,6 +86,8 @@ mod pr_inbox;
 mod pr_parity;
 #[path = "../pr_review_tab.rs"]
 mod pr_review_tab;
+#[path = "../preview.rs"]
+mod preview;
 #[path = "../provider_commands.rs"]
 mod provider_commands;
 #[path = "../provider_review.rs"]

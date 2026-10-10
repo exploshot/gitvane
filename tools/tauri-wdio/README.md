@@ -10,6 +10,11 @@ Stock `git` checks refs, index, worktree, clone, and remote state, including
 non-fast-forward push and divergent pull refusals. The fixture runner isolates
 application data and removes the repositories after the run. A missing initial
 commit or fewer than two changed hunks fails before any UI action.
+The runner also serves a static preview guest on an ephemeral 127.0.0.1 port
+and creates a debug-only preview session in memory. The native permission spec
+opens that guest and checks camera, microphone, geolocation, and notifications.
+It requires all four requests to complete with denial and runs without a
+supplied preview session or external network.
 
 The `wdio-webdriver` Cargo feature registers the embedded server only in debug
 builds. Release compilation with the feature is rejected. The feature also
@@ -21,6 +26,8 @@ and release capabilities and CSP are unchanged.
 The Linux `tauriWdio` Dagger lane builds a debug Debian bundle, installs it in
 a container, and runs the suite under Xvfb. It is included in the full
 verification gate. It uses a real binary and real filesystem state.
+The macOS preview bundle smoke job in the verification workflow builds a debug
+app bundle with the same WebDriver feature and runs the same suite.
 
 For local macOS QA, use a debug binary built with `wdio-webdriver` and its
 matching structural helper. Run from the worktree root in the Nix dev shell:

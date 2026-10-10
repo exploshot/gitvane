@@ -205,7 +205,7 @@ fn resource_directory(explicit: Option<PathBuf>) -> Result<Option<PathBuf>, Erro
     }
 }
 
-fn services(
+pub(crate) fn services(
     local: &Local,
     store: Arc<store::SqlStore>,
     resource_dir: Option<PathBuf>,

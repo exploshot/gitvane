@@ -45,6 +45,7 @@ const GUEST_MARKER_FILE: &str = "guest-started";
 const TASK_INPUT: &str = "Wait for cancellation";
 const LIFECYCLE_DEADLINE: Duration = Duration::from_secs(60);
 const APP_DATA_DIRECTORY_ENVIRONMENT: &str = "GITVANE_DATA_DIR";
+const EMPTY_APP_DATA_ERROR: &str = "GITVANE_DATA_DIR must not be empty";
 const FIXTURE_AUTHOR_NAME: &str = "Fixture";
 const FIXTURE_AUTHOR_EMAIL: &str = "fixture@example.test";
 struct Running(Child);
@@ -106,6 +107,48 @@ fn daemon_spawn_clears_inherited_resource_dir() {
         .collect();
     assert_eq!(resource_overrides.len(), 1);
     assert!(resource_overrides[0].1.is_none());
+}
+
+#[tokio::test]
+async fn preview_mapping_read_preserves_data_directory_failure() {
+    let root = setup();
+    let mut command = daemon_command(root.path(), None);
+    command.env(APP_DATA_DIRECTORY_ENVIRONMENT, "");
+    let mut daemon = Running(command.spawn().unwrap());
+    let stdout = daemon.0.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
+        "GitVane daemon ready"
+    );
+    let socket = root.path().join("gitvane.sock");
+    let mut client = RemoteClient::<RepositoryOperation, RepositoryResult>::connect_private_stream(
+        UnixStream::connect(&socket).await.unwrap(),
+        &AuthSecret::from_bytes(TOKEN),
+        hello(),
+        TransportLimits::default(),
+    )
+    .await
+    .unwrap();
+    let catalog = client.repository_grants().clone();
+    assert_eq!(catalog.repositories.len(), 1);
+    let grant = catalog.repositories[0].grant_id.clone();
+    let first = client.request(grant.clone(), RepositoryOperation::PreviewMapping).await.unwrap();
+    let RpcResponse::Failure(first) = first else {
+        panic!("preview mapping read concealed data directory failure")
+    };
+    assert!(first.error.message.as_str().contains(EMPTY_APP_DATA_ERROR));
+    assert_eq!(first.error.typed.as_ref().and_then(|typed| typed.code().ok()), Some("validation"));
+    let second = client.request(grant, RepositoryOperation::PreviewMapping).await.unwrap();
+    let RpcResponse::Failure(second) = second else {
+        panic!("repeated preview mapping read concealed data directory failure")
+    };
+    assert_eq!(second.error.typed, first.error.typed);
+    assert_eq!(second.error.message, first.error.message);
 }
 
 #[tokio::test]

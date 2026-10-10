@@ -11,6 +11,7 @@ mod dropped_entity_change;
 pub(crate) mod durable_records;
 pub(crate) mod error;
 mod filter;
+pub mod flows;
 mod limits;
 pub mod local_agent_reviews;
 mod local_checks;
@@ -28,7 +29,10 @@ pub mod pull_request_inbox;
 mod pull_request_inbox_poll;
 pub use pull_request_inbox_poll::PullRequestInboxPollClaim;
 mod preview;
-pub use preview::PreviewRecoveryWorkspace;
+pub use preview::{
+    DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace,
+    StoredPreviewMapping,
+};
 pub mod pull_request_inbox_filters;
 pub mod pull_request_sync;
 mod recent_repositories;
@@ -269,6 +273,7 @@ pub use types::{
     WorktreePresence,
 };
 pub use worker::{
-    CONNECTION_CLOSED, GuiBusStore, ReviewSubmissionGuard, SQL_WORKER_QUEUE_CAPACITY, SqlStore,
-    contain_job_panic, open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store,
+    CONNECTION_CLOSED, FlowExecutionDriverLock, GuiBusStore, ReviewSubmissionGuard,
+    SQL_WORKER_QUEUE_CAPACITY, SqlStore, contain_job_panic, open_app_sql_store,
+    open_cli_bus_sql_store, open_peer_sql_store,
 };

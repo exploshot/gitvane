@@ -7,6 +7,7 @@ export interface AgentMapFlowExecution {
   readonly label: string
   readonly state: NodeCanvasState
   readonly runIds: readonly AgentRun['runId'][]
+  readonly targetBranch?: string
 }
 
 function canvasState(state: AgentRun['state']): NodeCanvasState {

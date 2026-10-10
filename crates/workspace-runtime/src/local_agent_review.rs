@@ -1,4 +1,5 @@
 use crate::agent_runs::RunServices;
+use crate::repository_scope::RepositoryScope;
 use git_engine::{ListLocalReviewThreadsOutcome, LocalPullRequest, OpenLocalPullRequestOutcome};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
 use serde::{Deserialize, Serialize};
@@ -355,6 +356,24 @@ pub async fn complete_local_agent_review(
     prepared: PreparedLocalAgentReview,
     reviewed: Result<Option<String>>,
 ) -> Result<LocalAgentReviewOutcome> {
+    complete_local_agent_review_inner(store, prepared, reviewed, None).await
+}
+
+pub async fn complete_local_agent_review_with_repository_scope(
+    store: &store::SqlStore,
+    prepared: PreparedLocalAgentReview,
+    reviewed: Result<Option<String>>,
+    scope: &RepositoryScope,
+) -> Result<LocalAgentReviewOutcome> {
+    complete_local_agent_review_inner(store, prepared, reviewed, Some(scope)).await
+}
+
+async fn complete_local_agent_review_inner(
+    store: &store::SqlStore,
+    prepared: PreparedLocalAgentReview,
+    reviewed: Result<Option<String>>,
+    scope: Option<&RepositoryScope>,
+) -> Result<LocalAgentReviewOutcome> {
     let PreparedLocalAgentReview { request, files, run_request } = prepared;
     let raw = match reviewed {
         Ok(Some(raw)) => raw,
@@ -373,11 +392,21 @@ pub async fn complete_local_agent_review(
         Ok(report) => report,
         Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
     };
-    match pinned_pull_request(
-        &request.repository_path,
-        request.local_pull_request_id.as_str(),
-        request.expected_revision_oid.as_str(),
-    ) {
+    let pinned = || {
+        pinned_pull_request(
+            &request.repository_path,
+            request.local_pull_request_id.as_str(),
+            request.expected_revision_oid.as_str(),
+        )
+    };
+    let pinned = match scope {
+        Some(scope) => {
+            let admission = scope.admit(Path::new(&request.repository_path))?;
+            scope.with_valid_admission(&admission, || admission.with_binding(|| Ok(pinned())))?
+        }
+        None => pinned(),
+    };
+    match pinned {
         Ok(_) => {}
         Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
     }

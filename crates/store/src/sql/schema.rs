@@ -29,6 +29,26 @@ diesel::table! {
         worktree_name -> Nullable<Text>,
         worktree_path -> Nullable<Text>,
         snapshot_path -> Nullable<Text>,
+        owner_process_identity -> Nullable<Text>,
+        session_id -> Nullable<Text>,
+        logs -> Binary,
+        dropped_log_bytes -> BigInt,
+        stop_requested -> Integer,
+        endpoint -> Nullable<Text>,
+        repository_path -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
+    preview_mapping (repository_identity, provider_repository_id, pull_request_id, revision) {
+        repository_identity -> Text,
+        provider_repository_id -> Text,
+        pull_request_id -> Text,
+        revision -> Text,
+        generation -> BigInt,
+        source_prefix -> Text,
+        adapter_json -> Text,
+        changed_paths_json -> Text,
     }
 }
 
@@ -42,7 +62,51 @@ diesel::table! {
         session_id -> Text,
         share_path -> Text,
         scratch_path -> Text,
-        process_identity -> Nullable<Text>,
+        owner_process_identity -> Nullable<Text>,
+        guest_liveness_json -> Text,
+    }
+}
+
+diesel::table! {
+    flow_definitions (id) {
+        id -> Text,
+        name -> Text,
+        archived -> Integer,
+        draft_json -> Text,
+        latest_version -> Integer,
+    }
+}
+
+diesel::table! {
+    flow_versions (flow_id, number) {
+        flow_id -> Text,
+        number -> Integer,
+        definition_json -> Text,
+    }
+}
+
+diesel::table! {
+    flow_simulations (id) {
+        id -> Nullable<Integer>,
+        flow_id -> Text,
+        simulation_json -> Text,
+    }
+}
+
+diesel::table! {
+    flow_executions (id) {
+        id -> Text,
+        flow_id -> Text,
+        created_at_ms -> BigInt,
+        revision -> Integer,
+        execution_json -> Text,
+    }
+}
+
+diesel::table! {
+    flow_execution_agent_runs (run_id) {
+        run_id -> Text,
+        execution_id -> Text,
     }
 }
 
@@ -690,11 +754,11 @@ diesel::table! {
         conflict_retry_after -> Nullable<BigInt>,
         conflict_target_oid -> Nullable<Text>,
         change_size_status -> Nullable<Text>,
+        display_json -> Nullable<Text>,
         created_at -> Nullable<BigInt>,
         closed_at -> Nullable<BigInt>,
         first_review_at -> Nullable<BigInt>,
         review_rounds -> Nullable<BigInt>,
-        display_json -> Nullable<Text>,
     }
 }
 
@@ -1160,6 +1224,10 @@ diesel::joinable!(stack_node -> stack (stack_id));
 diesel::joinable!(stack_operation_restore_edge -> stack_operation (operation_id));
 diesel::joinable!(stack_operation_step -> stack_operation (operation_id));
 diesel::joinable!(worktree -> repository (repository_id));
+diesel::joinable!(flow_versions -> flow_definitions (flow_id));
+diesel::joinable!(flow_simulations -> flow_definitions (flow_id));
+diesel::joinable!(flow_executions -> flow_definitions (flow_id));
+diesel::joinable!(flow_execution_agent_runs -> flow_executions (execution_id));
 diesel::joinable!(agent_run_steps -> agent_runs (run_id));
 diesel::joinable!(agent_run_process_identity -> agent_runs (run_id));
 diesel::joinable!(agent_artifacts -> agent_runs (run_id));
@@ -1181,7 +1249,13 @@ diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 diesel::allow_tables_to_appear_in_same_query!(
     preview_settings,
     preview_sessions,
+    preview_mapping,
     preview_vm_ownership,
+    flow_definitions,
+    flow_versions,
+    flow_simulations,
+    flow_executions,
+    flow_execution_agent_runs,
     repository_configuration_legacy_keys,
     mcp_approval_scope,
     mcp_approval_policy_digests,

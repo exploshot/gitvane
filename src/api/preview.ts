@@ -1,10 +1,11 @@
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type {
-  PreviewIdentity, PreviewLocalAuthorization, PreviewProposalLayer, PreviewSession,
+  PreviewConfigurationOutcome, PreviewExportOutcome, PreviewIdentity, PreviewLocalAuthorization, PreviewProposal,
+  PreviewProposalLayer, PreviewSession,
   PreviewIdentityOutcome, PreviewSessionOutcome,
   PreviewSettingsOutcome, PreviewStartOutcome, ResolutionContext, StartPreviewRequest,
-  PreviewBounds, PreviewNavigation, PreviewRouteAvailability,
+  PreviewBounds, PreviewNavigation, PreviewRouteAvailability, PreviewAdapterSnapshot,
 } from '@/types/generated/bindings'
 
 export class PreviewApiError extends IpcApiError {}
@@ -29,8 +30,27 @@ export type PreviewSessionTelemetry = Pick<
 
 export async function savePreviewProposal(
   identity: PreviewIdentity, layers: PreviewProposalLayer[], context: ResolutionContext,
-): Promise<void> {
-  await unwrapIpc(await commands.savePreviewProposal(identity, layers, context), PreviewApiError)
+  expectedPriorDigest: string | null,
+): Promise<string> {
+  return unwrapIpc(await commands.savePreviewProposal(identity, layers, context, expectedPriorDigest), PreviewApiError)
+}
+
+export async function readPreviewConfigurationSource(
+  repositoryPath: string, identity: PreviewIdentity, detectionOnly = false,
+): Promise<PreviewConfigurationOutcome> {
+  return unwrapIpc(await commands.readPreviewConfigurationSource(repositoryPath, identity, detectionOnly), PreviewApiError)
+}
+
+export async function exportPreviewConfiguration(proposal: PreviewProposal): Promise<string> {
+  return unwrapIpc(await commands.exportPreviewConfiguration(proposal), PreviewApiError)
+}
+
+export async function writePreviewConfiguration(repositoryPath: string, proposal: PreviewProposal): Promise<PreviewExportOutcome> {
+  return unwrapIpc(await commands.writePreviewConfiguration(repositoryPath, proposal), PreviewApiError)
+}
+
+export async function approvePreviewConfiguration(identity: PreviewIdentity, expectedProposalDigest: string): Promise<void> {
+  await unwrapIpc(await commands.approvePreviewConfiguration(identity, expectedProposalDigest), PreviewApiError)
 }
 
 export async function authorizePreviewConfiguration(
@@ -63,8 +83,8 @@ export async function setPreviewViewport(sessionId: string, bounds: PreviewBound
   await unwrapIpc(await commands.setPreviewViewport(sessionId, bounds, owner), PreviewApiError)
 }
 
-export async function openPreviewWebview(sessionId: string, owner: number): Promise<void> {
-  await unwrapIpc(await commands.openPreviewWebview(sessionId, owner), PreviewApiError)
+export async function openPreviewWebview(sessionId: string, owner: number, changedPaths: string[]): Promise<void> {
+  await unwrapIpc(await commands.openPreviewWebview(sessionId, owner, changedPaths), PreviewApiError)
 }
 
 export type PreviewNavigationRequest = PreviewNavigation | { route: { path: string } }
@@ -75,4 +95,12 @@ export async function navigatePreview(sessionId: string, direction: PreviewNavig
 
 export async function closePreviewWebview(sessionId: string, owner: number): Promise<void> {
   await unwrapIpc(await commands.closePreviewWebview(sessionId, owner), PreviewApiError)
+}
+
+export async function getPreviewAdapter(sessionId: string, changedPaths: string[] | null): Promise<PreviewAdapterSnapshot> {
+  return unwrapIpc(await commands.getPreviewAdapter(sessionId, changedPaths), PreviewApiError)
+}
+
+export async function focusPreviewInstance(sessionId: string, instanceId: string): Promise<void> {
+  await unwrapIpc(await commands.focusPreviewInstance(sessionId, instanceId), PreviewApiError)
 }

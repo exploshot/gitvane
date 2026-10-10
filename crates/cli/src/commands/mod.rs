@@ -12,6 +12,7 @@ pub mod conflicts;
 pub mod dependency;
 pub mod diff;
 pub mod feedback;
+pub mod flow;
 pub mod git;
 pub mod graph;
 pub mod history;
@@ -23,6 +24,7 @@ pub mod lease;
 pub mod log;
 pub mod merge;
 pub mod pr;
+pub mod preview;
 pub mod rebase;
 pub mod remote;
 pub mod remote_host;
@@ -123,6 +125,8 @@ const LOG_FOLLOW_OPTIONS_ERROR: &str =
 const GRAPH_SUBCOMMAND_OPTIONS_ERROR: &str =
     "graph page options cannot be used with graph subcommands";
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
+const PREVIEW_ABOUT: &str =
+    "Inspect and manage pull request previews, configuration and source mapping";
 const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
 const ACCOUNT_ABOUT: &str = "Manage provider accounts and OAuth availability";
 const AGENT_ABOUT: &str = "Inspect agent runs, messaging, tooling, conflicts and worktree leases";
@@ -138,10 +142,16 @@ const MCP_RETENTION_AUTHORIZATION_HELP: &str =
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
+const FLOW_ABOUT: &str = "Manage orchestration flow definitions";
 const INSIGHTS_ABOUT: &str = "Inspect repository insights";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = FLOW_ABOUT)]
+    Flow {
+        #[command(subcommand)]
+        command: flow::FlowCommand,
+    },
     #[command(about = INSIGHTS_ABOUT)]
     Insights {
         #[command(subcommand)]
@@ -197,6 +207,11 @@ pub enum Command {
     Pr {
         #[command(subcommand)]
         command: pr::PrCommand,
+    },
+    #[command(about = PREVIEW_ABOUT)]
+    Preview {
+        #[command(subcommand)]
+        command: preview::PreviewCommand,
     },
     #[command(about = REVIEW_ABOUT)]
     Review {
@@ -607,6 +622,7 @@ where
         return schema::run();
     }
     let command = match command {
+        Command::Flow { command } => return flow::run(command).await,
         Command::Account { command } => return account::run(command).await,
         Command::Issue { command } => return issue::run(command, global).await,
         Command::Feedback { command } => return feedback::run(command).await,
@@ -617,6 +633,9 @@ where
             command: insights::InsightsCommand::Activity { from_day, through_day, group_by },
         } => {
             return insights::activity_global(from_day, through_day, group_by, global).await;
+        }
+        Command::Preview { command } if !matches!(&command, preview::PreviewCommand::Mapping) => {
+            return preview::run(command, global).await;
         }
         Command::Pr { command } if command.detached() => {
             return pr::run_global(command, global, mcp).await;
@@ -680,6 +699,17 @@ where
     };
     let target = match Target::open_leased(global, lease).await {
         Ok(target) => target,
+        Err(error)
+            if matches!(
+                &command,
+                Command::Preview { command: preview::PreviewCommand::Mapping }
+            ) =>
+        {
+            let reason = preview::open_unavailable(error, global.remote.is_some())?;
+            return preview::output(shared_types::preview::PreviewMappingOutcome::Unavailable(
+                reason,
+            ));
+        }
         Err(error) if agent_run && error.class() == shared_errors::ErrorClass::Transport => {
             return Err(agent::host_unavailable());
         }
@@ -705,6 +735,7 @@ async fn dispatch(
     host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     match command {
+        Command::Flow { command } => flow::run(command).await,
         Command::Insights { command: insights::InsightsCommand::Ci { number } } => {
             insights::run(number, global).await
         }
@@ -727,6 +758,10 @@ async fn dispatch(
         Command::Job { command } => job::run(command, target).await,
         Command::Repo { command } => repo::run(command, target).await,
         Command::Pr { command } => pr::run(command, target).await,
+        Command::Preview { command: preview::PreviewCommand::Mapping } => {
+            preview::run_mapping(target).await
+        }
+        Command::Preview { command } => preview::run(command, global).await,
         Command::Review { command } => review::run(command, target, global).await,
         Command::Git { command } => git::run(command, target, mcp).await,
         Command::Schema => schema::run(),

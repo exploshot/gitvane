@@ -12,6 +12,34 @@ const WORKTREE_REMOVE_LOCKED_MESSAGE: &str = "the worktree is locked and was not
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum IpcErrorCode {
+    PreviewDraftStale,
+    PreviewProposalStale,
+    FlowVersion,
+    FlowIdentity,
+    FlowLimits,
+    FlowSize,
+    FlowNodeId,
+    FlowNodeShape,
+    FlowSettings,
+    FlowTrigger,
+    FlowWorker,
+    FlowUnknownNode,
+    FlowUnknownOutcome,
+    FlowDuplicateOutcome,
+    FlowUnwiredOutcome,
+    FlowUnreachable,
+    FlowUnboundedCycle,
+    FlowYaml,
+    FlowSimulationChoice,
+    FlowSimulationLimit,
+    FlowNotFound,
+    FlowVersionNotFound,
+    FlowDuplicateId,
+    FlowPackage,
+    FlowExecutionNotFound,
+    FlowCheckpoint,
+    FlowExecutionChanged,
+    FlowExecutionUnavailable,
     AgentBusUnknownPrincipal,
     AgentBusUnknownThread,
     AgentBusGrantDenied,
@@ -232,6 +260,12 @@ pub enum IpcErrorCode {
     Unknown,
 }
 
+impl IpcErrorCode {
+    pub fn is_repository_loss(self) -> bool {
+        matches!(self, Self::RepositoryPathUnavailable | Self::RepositoryNotFound)
+    }
+}
+
 macro_rules! define_ipc_error_codes {
     ($($pattern:pat => $ipc:ident,)+) => {
         fn ipc_error_code(err: &shared_errors::Error) -> IpcErrorCode {
@@ -244,6 +278,32 @@ macro_rules! define_ipc_error_codes {
 }
 
 define_ipc_error_codes! {
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Version } => FlowVersion,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Identity } => FlowIdentity,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Limits } => FlowLimits,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Size } => FlowSize,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::NodeId } => FlowNodeId,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::NodeShape } => FlowNodeShape,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Settings } => FlowSettings,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Trigger } => FlowTrigger,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Worker } => FlowWorker,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::UnknownNode } => FlowUnknownNode,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::UnknownOutcome } => FlowUnknownOutcome,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::DuplicateOutcome } => FlowDuplicateOutcome,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::UnwiredOutcome } => FlowUnwiredOutcome,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Unreachable } => FlowUnreachable,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::UnboundedCycle } => FlowUnboundedCycle,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Yaml } => FlowYaml,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::SimulationChoice } => FlowSimulationChoice,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::SimulationLimit } => FlowSimulationLimit,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::NotFound } => FlowNotFound,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::VersionNotFound } => FlowVersionNotFound,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::DuplicateId } => FlowDuplicateId,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Package } => FlowPackage,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::ExecutionNotFound } => FlowExecutionNotFound,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Checkpoint } => FlowCheckpoint,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged } => FlowExecutionChanged,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::ExecutionUnavailable } => FlowExecutionUnavailable,
     shared_errors::Error::MicroVmRefused { .. } => MicroVmRefused,
     shared_errors::Error::MicroVmFailed { .. } => MicroVmFailed,
     shared_errors::Error::MicroVmTeardown { .. } => MicroVmTeardown,
@@ -323,6 +383,8 @@ define_ipc_error_codes! {
     shared_errors::Error::Authentication { .. } => Credential,
     shared_errors::Error::Transport { .. } => Transport,
     shared_errors::Error::Validation { .. } => Validation,
+    shared_errors::Error::PreviewDraftStale => PreviewDraftStale,
+    shared_errors::Error::PreviewProposalStale => PreviewProposalStale,
     shared_errors::Error::HistoryIndexRetry { .. } => Busy,
     shared_errors::Error::RevisionNotFound { .. } => NotFound,
     shared_errors::Error::RevisionInvalid { .. } => RevisionInvalid,
@@ -421,7 +483,7 @@ define_ipc_error_codes! {
     shared_errors::Error::RepositoryLeaseInvalidClock => RepositoryLeaseInvalidClock,
     shared_errors::Error::RepositoryLeaseGenerationExhausted => RepositoryLeaseGenerationExhausted,
     shared_errors::Error::RepositoryLeaseRandomUnavailable => RepositoryLeaseRandomUnavailable,
-    shared_errors::Error::RepositoryPathUnavailable { .. } => RepositoryPathUnavailable,
+    shared_errors::Error::RepositoryPathUnavailable { .. } | shared_errors::Error::PreviewSourceUnavailable { .. } => RepositoryPathUnavailable,
     shared_errors::Error::FileInspectionRefused { .. } => FileInspectionRefused,
     shared_errors::Error::GitDirectoryAccessRefused { .. } => GitDirectoryAccessRefused,
     shared_errors::Error::NonRegularFileAccessRefused { .. } => NonRegularFileAccessRefused,

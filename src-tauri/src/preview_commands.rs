@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 #[cfg(target_os = "macos")]
@@ -21,32 +21,74 @@ use objc2_web_kit::{
 };
 use serde::{Deserialize, Serialize};
 use shared_types::preview::{
-    PreviewConnection, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
-    PreviewPhase, PreviewProposalLayer, PreviewRouteAvailability, PreviewSession,
+    MAX_PREVIEW_ADAPTER_MESSAGE_BYTES, PREVIEW_ADAPTER_HOST_CAPABILITIES,
+    PREVIEW_ADAPTER_PROTOCOL_VERSION, PreviewAdapterEnvelope, PreviewAdapterHostCommand,
+    PreviewAdapterSnapshot, PreviewAdapterStatus, PreviewConfigurationOutcome, PreviewConnection,
+    PreviewExportOutcome, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
+    PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewRouteAvailability, PreviewSession,
     PreviewSessionOutcome, PreviewSettingsOutcome, PreviewStartOutcome, PreviewUnavailable,
     StartPreviewRequest, validate_preview_route,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use specta::Type;
-use tauri::webview::{NewWindowResponse, WebviewBuilder};
+use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{Manager, State, WebviewUrl};
 use workspace_runtime::preview::PreviewService;
+use workspace_runtime::preview_adapter::{MAX_REACT_SOURCE_PATHS, PreviewAdapterState};
 
 use crate::error::{IpcError, IpcErrorCode};
-use crate::ipc::dispatch::{GitOperationKind, run_repository_operation};
+use crate::ipc::dispatch::{
+    GitOperationKind, repository_scope, require_repository_available, run_repository_operation,
+};
 
 pub const PREVIEW_WEBVIEW_LABEL_PREFIX: &str = "preview-session-";
 const PREVIEW_WEBVIEW_DIRECTORY: &str = "preview-webviews";
 const MAX_SESSION_ID_BYTES: usize = 2048;
 const LABEL_RANDOM_BYTES: usize = 16;
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const HEX_DIGITS_PER_BYTE: usize = 2;
 const ZERO_BOUND: f64 = 0.0;
 const MAIN_WINDOW_LABEL: &str = "main";
 const PREVIEW_WEBVIEW_REFUSED: &str = "preview webview session is unavailable";
 const PREVIEW_WEBVIEW_FAILED: &str = "preview webview operation failed";
 const PREVIEW_INVALID_REQUEST: &str = "invalid preview request";
-const PREVIEW_BLANK_URL: &str = "about:blank";
 const PREVIEW_HISTORY_BACK: &str = "history.back()";
 const PREVIEW_HISTORY_FORWARD: &str = "history.forward()";
+const PREVIEW_ADAPTER_SCHEME: &str = "gitvane-preview-adapter";
+const PREVIEW_ADAPTER_HOST: &str = "message";
+const PREVIEW_ADAPTER_QUERY: &str = "payload";
+const PREVIEW_ADAPTER_GLOBAL: &str = "gitvanePreviewAdapter";
+const PREVIEW_ADAPTER_EPOCH_EVENT: &str = "gitvane-preview-epoch";
+const PREVIEW_ADAPTER_ACK_EVENT: &str = "gitvane-preview-ack";
+const PREVIEW_ADAPTER_FOCUS_EVENT: &str = "gitvane-preview-focus";
+const PREVIEW_ADAPTER_SOURCES_EVENT: &str = "gitvane-preview-sources";
+const MAX_PREVIEW_ADAPTER_PENDING_MESSAGES: usize = 1024;
+const PREVIEW_ADAPTER_URL_OVERHEAD_BYTES: usize = 128;
+const MAX_PREVIEW_ADAPTER_URL_BYTES: usize =
+    MAX_PREVIEW_ADAPTER_MESSAGE_BYTES * 3 + PREVIEW_ADAPTER_URL_OVERHEAD_BYTES;
+const PREVIEW_WEBRTC_BLOCK_SCRIPT: &str = r#"
+(() => {
+  const BlockedPeerConnection = function BlockedPeerConnection() {
+    throw new DOMException('GitVane preview blocks WebRTC', 'SecurityError');
+  };
+  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
+    Object.defineProperty(globalThis, name, {
+      value: BlockedPeerConnection,
+      writable: false,
+      configurable: false
+    });
+  }
+})();
+"#;
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const E2E_PROFILE_ENV: &str = "GITVANE_E2E_PROFILE";
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const E2E_PROFILE_ENABLED: &str = "1";
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const E2E_PREVIEW_SIZE: f64 = 1.0;
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const E2E_PREVIEW_LABEL_PREFIX: &str = "preview-webrtc-fixture-";
+const PREVIEW_BLANK_URL: &str = "about:blank";
 #[cfg(target_os = "macos")]
 const PREVIEW_PERMISSION_SCRIPT: &str = r#"(() => {
   const denied = 'denied';
@@ -264,32 +306,9 @@ struct PreviewWebviewState {
 struct PreviewWebview {
     webview: tauri::Webview,
     data_directory: PathBuf,
+    adapter: Arc<Mutex<PreviewAdapterState>>,
+    react_adapter: bool,
     owner: PreviewWebviewOwner,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PreviewWebviewOwner(u64);
-
-impl PreviewWebviewOwner {
-    pub fn new(generation: u64) -> Self {
-        Self(generation)
-    }
-
-    pub fn can_claim(self, generation: u64) -> bool {
-        generation >= self.0
-    }
-
-    pub fn claim(&mut self, generation: u64) -> bool {
-        if !self.can_claim(generation) {
-            return false;
-        }
-        self.0 = generation;
-        true
-    }
-
-    pub fn owns(self, generation: u64) -> bool {
-        self.0 == generation
-    }
 }
 
 pub struct PreviewOpenRegistry<T> {
@@ -320,6 +339,10 @@ impl<T> PreviewOpenRegistry<T> {
             return None;
         }
         self.entries.remove(key)
+    }
+
+    fn contains_key(&self, key: &PreviewSessionKey) -> bool {
+        self.entries.contains_key(key)
     }
 
     fn get(&self, key: &PreviewSessionKey) -> Option<&T> {
@@ -354,6 +377,170 @@ pub async fn await_preview_installation<'a, T>(
         return Err(refused());
     }
     Ok(state)
+}
+
+fn unavailable_adapter() -> PreviewAdapterSnapshot {
+    PreviewAdapterSnapshot {
+        status: PreviewAdapterStatus::Unavailable,
+        adapter_name: None,
+        adapter_version: None,
+        build_mode: None,
+        capabilities: Vec::new(),
+        instances: Vec::new(),
+        route_candidates: Vec::new(),
+    }
+}
+
+pub fn preview_adapter_navigation_payload(url: &tauri::Url) -> Option<String> {
+    if url.as_str().len() > MAX_PREVIEW_ADAPTER_URL_BYTES
+        || url.scheme() != PREVIEW_ADAPTER_SCHEME
+        || url.host_str() != Some(PREVIEW_ADAPTER_HOST)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.path() != "/"
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let mut pairs = url.query_pairs();
+    let (name, payload) = pairs.next()?;
+    if name != PREVIEW_ADAPTER_QUERY
+        || pairs.next().is_some()
+        || payload.len() > MAX_PREVIEW_ADAPTER_MESSAGE_BYTES
+    {
+        return None;
+    }
+    Some(payload.into_owned())
+}
+
+pub fn receive_preview_adapter_navigation(
+    adapter: &mut PreviewAdapterState,
+    url: &tauri::Url,
+    session_id: &str,
+    revision: &str,
+) -> Option<u64> {
+    match preview_adapter_navigation_payload(url) {
+        Some(payload) => {
+            let acknowledged_epoch = serde_json::from_str::<PreviewAdapterEnvelope>(&payload)
+                .ok()
+                .filter(|envelope| {
+                    envelope.session_id == session_id
+                        && envelope.revision == revision
+                        && envelope.document_epoch == adapter.document_epoch()
+                })
+                .map(|envelope| envelope.document_epoch);
+            let _ = adapter.accept_raw(&payload, session_id, revision);
+            acknowledged_epoch
+        }
+        None => {
+            adapter.invalidate();
+            None
+        }
+    }
+}
+
+pub fn preview_focus_script(instance_id: String) -> Result<String, IpcError> {
+    let command = serde_json::to_string(&PreviewAdapterHostCommand::Focus { instance_id })
+        .map_err(|_| failed())?;
+    Ok(format!(
+        "window.dispatchEvent(new CustomEvent({PREVIEW_ADAPTER_FOCUS_EVENT:?},{{detail:{command}}}))"
+    ))
+}
+
+pub fn preview_source_paths_script(
+    paths: &[String],
+    refresh: bool,
+) -> Result<Option<String>, IpcError> {
+    if !refresh {
+        return Ok(None);
+    }
+    let source_paths = serde_json::to_string(paths).map_err(|_| failed())?;
+    Ok(Some(format!(
+        "window.dispatchEvent(new CustomEvent({PREVIEW_ADAPTER_SOURCES_EVENT:?},{{detail:{source_paths}}}))"
+    )))
+}
+
+fn adapter_bridge_script(
+    session_id: &str,
+    revision: &str,
+    endpoint: &tauri::Url,
+    source_paths: &[String],
+    project_root: &str,
+    source_prefix: Option<&str>,
+    revision_files: &[String],
+    react_adapter: bool,
+) -> Result<String, IpcError> {
+    let config = serde_json::json!({
+        "sessionId": session_id,
+        "revision": revision,
+        "origin": endpoint.origin().ascii_serialization(),
+        "protocolVersion": PREVIEW_ADAPTER_PROTOCOL_VERSION,
+        "hostCapabilities": PREVIEW_ADAPTER_HOST_CAPABILITIES,
+        "epochEvent": PREVIEW_ADAPTER_EPOCH_EVENT,
+        "ackEvent": PREVIEW_ADAPTER_ACK_EVENT,
+        "global": PREVIEW_ADAPTER_GLOBAL,
+        "scheme": PREVIEW_ADAPTER_SCHEME,
+        "host": PREVIEW_ADAPTER_HOST,
+        "query": PREVIEW_ADAPTER_QUERY,
+        "messageLimit": MAX_PREVIEW_ADAPTER_MESSAGE_BYTES,
+        "pendingLimit": MAX_PREVIEW_ADAPTER_PENDING_MESSAGES,
+        "sourcePaths": source_paths,
+        "sourcePathsEvent": PREVIEW_ADAPTER_SOURCES_EVENT,
+        "sourcePathLimit": MAX_REACT_SOURCE_PATHS,
+        "projectRoot": project_root,
+        "focusEvent": PREVIEW_ADAPTER_FOCUS_EVENT,
+        "sourcePrefix": source_prefix,
+        "revisionFiles": revision_files,
+    });
+    let install = if react_adapter {
+        "installReactPreviewAdapter(window,config)"
+    } else {
+        "installVuePreviewAdapter(window,config)"
+    };
+    Ok(format!(
+        "{}\n{}\n{}\nif(installPreviewAdapterBridge(window,{config})){{try{{{install}}}catch{{window.gitvanePreviewAdapter.send({{kind:'error'}})}}}}",
+        include_str!("preview_adapter_bridge.js"),
+        include_str!("../../crates/workspace-runtime/src/preview_react_adapter.js"),
+        include_str!("../../crates/workspace-runtime/src/vue_preview_adapter.js")
+    ))
+}
+
+pub fn preview_adapter_ack_script(epoch: u64) -> String {
+    format!(
+        "window.dispatchEvent(new CustomEvent({PREVIEW_ADAPTER_ACK_EVENT:?},{{detail:{epoch}}}))"
+    )
+}
+
+pub fn preview_adapter_epoch_script(epoch: u64) -> String {
+    format!(
+        "window.dispatchEvent(new CustomEvent({PREVIEW_ADAPTER_EPOCH_EVENT:?},{{detail:{epoch}}}))"
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreviewWebviewOwner(u64);
+
+impl PreviewWebviewOwner {
+    pub fn new(generation: u64) -> Self {
+        Self(generation)
+    }
+
+    pub fn can_claim(self, generation: u64) -> bool {
+        generation >= self.0
+    }
+
+    pub fn claim(&mut self, generation: u64) -> bool {
+        if !self.can_claim(generation) {
+            return false;
+        }
+        self.0 = generation;
+        true
+    }
+
+    pub fn owns(self, generation: u64) -> bool {
+        self.0 == generation
+    }
 }
 
 impl Default for PreviewWebviews {
@@ -477,6 +664,12 @@ fn live_endpoint(
     key: &PreviewSessionKey,
     service: &PreviewService,
 ) -> Result<tauri::Url, IpcError> {
+    let repository_path =
+        service.recorded_repository_path(key.identity.clone()).map_err(|_| refused())?;
+    repository_scope()
+        .require_granted_repository_path(Path::new(&repository_path))
+        .map_err(|_| refused())?;
+    repository_scope().admit(Path::new(&repository_path)).map_err(|_| refused())?;
     let outcome = service.session(key.identity.clone()).map_err(|_| refused())?;
     let PreviewSessionOutcome::Session(session) = outcome else { return Err(refused()) };
     if !preview_session_is_live(key, &session) {
@@ -505,6 +698,7 @@ fn close_registered(
     state: &mut PreviewWebviewState,
     key: &PreviewSessionKey,
     label: Option<&str>,
+    service: &PreviewService,
 ) -> Result<bool, IpcError> {
     let Some((registered_label, entry)) = state.open.take_current(key, label) else {
         if label.is_none() {
@@ -512,6 +706,10 @@ fn close_registered(
         }
         return Ok(false);
     };
+    if service.invalidate_adapter(key.identity.clone(), key.generation).is_err() {
+        state.open.register(key.clone(), registered_label, entry);
+        return Err(failed());
+    }
     if entry.webview.close().is_err() {
         state.open.register(key.clone(), registered_label, entry);
         return Err(failed());
@@ -528,6 +726,7 @@ fn close_other_revisions(
     webviews: &PreviewWebviews,
     identity: &PreviewIdentity,
     live_generation: Option<u64>,
+    service: &PreviewService,
 ) -> Result<(), IpcError> {
     let mut state = webviews.inner.lock().map_err(|_| failed())?;
     state
@@ -540,19 +739,34 @@ fn close_other_revisions(
         .cloned()
         .collect();
     for key in keys {
-        close_registered(&mut state, &key, None)?;
+        close_registered(&mut state, &key, None, service)?;
     }
     Ok(())
 }
 
-fn label() -> Result<String, IpcError> {
+fn label(prefix: &str) -> Result<String, IpcError> {
     let mut random = [0_u8; LABEL_RANDOM_BYTES];
     getrandom::fill(&mut random).map_err(|_| failed())?;
-    let mut label = PREVIEW_WEBVIEW_LABEL_PREFIX.to_owned();
+    let mut label = prefix.to_owned();
     for byte in random {
         label.push_str(&format!("{byte:02x}"));
     }
     Ok(label)
+}
+
+fn preview_webview_builder(
+    label: String,
+    bootstrap: tauri::Url,
+    data_directory: PathBuf,
+    endpoint: tauri::Url,
+) -> WebviewBuilder<tauri::Wry> {
+    WebviewBuilder::new(label, WebviewUrl::External(bootstrap))
+        .data_directory(data_directory)
+        .incognito(true)
+        .initialization_script_for_all_frames(PREVIEW_WEBRTC_BLOCK_SCRIPT)
+        .on_navigation(move |url| preview_navigation_allowed(&endpoint, url))
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_download(|_, _| false)
 }
 
 #[tauri::command]
@@ -568,7 +782,7 @@ pub async fn set_preview_viewport(
     let key = preview_session_key(&session_id)?;
     if let Err(error) = live_endpoint(&key, &service) {
         let mut state = webviews.inner.lock().map_err(|_| failed())?;
-        close_registered(&mut state, &key, None)?;
+        close_registered(&mut state, &key, None, &service)?;
         return Err(error);
     }
     let bounds = bounds.map(|bounds| window_bounds(&app, bounds)).transpose()?;
@@ -599,7 +813,11 @@ pub async fn set_preview_viewport(
         }
         entry.owner.claim(owner);
     }
-    state.pending.insert(key, (owner, bounds));
+    if let Some(bounds) = bounds {
+        state.pending.insert(key, (owner, bounds));
+    } else if let Some((current, _)) = state.pending.get_mut(&key) {
+        *current = owner;
+    }
     Ok(())
 }
 
@@ -608,6 +826,7 @@ pub async fn set_preview_viewport(
 pub async fn open_preview_webview(
     session_id: String,
     owner: u64,
+    changed_paths: Vec<String>,
     app: tauri::AppHandle,
     service: State<'_, Arc<PreviewService>>,
     webviews: State<'_, PreviewWebviews>,
@@ -616,71 +835,193 @@ pub async fn open_preview_webview(
     let endpoint = live_endpoint(&key, &service)?;
     let expected_endpoint = endpoint.clone();
     let window = main_window(&app)?;
-    let (webview, bootstrap, registration) = {
-        let mut state = webviews.inner.lock().map_err(|_| failed())?;
-        if state.pending.get(&key).is_none_or(|(current, _)| *current != owner) {
+    let mut state = webviews.inner.lock().map_err(|_| failed())?;
+    if state.pending.get(&key).is_none_or(|(current, _)| *current != owner) {
+        return Err(refused());
+    }
+    if let Some(entry) = state.open.get_mut(&key) {
+        if !entry.owner.claim(owner) {
             return Err(refused());
         }
-        if let Some(entry) = state.open.get_mut(&key) {
-            if !entry.owner.claim(owner) {
-                return Err(refused());
+        if entry.react_adapter {
+            let (source_paths, refresh) = {
+                let mut adapter = entry.adapter.lock().map_err(|_| failed())?;
+                adapter.source_paths(&changed_paths).map_err(|_| refused())?
+            };
+            if let Some(script) = preview_source_paths_script(&source_paths, refresh)? {
+                entry.webview.eval(script).map_err(|_| failed())?;
             }
-            return Ok(());
         }
-        let bootstrap = service
-            .bootstrap_url(&key.identity, key.generation)
-            .map_err(|_| refused())?
-            .ok_or_else(refused)?
-            .parse::<tauri::Url>()
-            .map_err(|_| refused())?;
-        if !preview_navigation_allowed(&endpoint, &bootstrap) {
-            return Err(refused());
+        return Ok(());
+    }
+    let bootstrap = service
+        .bootstrap_url(&key.identity, key.generation)
+        .map_err(|_| refused())?
+        .ok_or_else(refused)?
+        .parse::<tauri::Url>()
+        .map_err(|_| refused())?;
+    if !preview_navigation_allowed(&endpoint, &bootstrap) {
+        return Err(refused());
+    }
+    let bounds = state.pending.get(&key).map(|(_, bounds)| *bounds).ok_or_else(refused)?;
+    let (adapter_state, source_prefix, revision_files, source_paths, react_adapter) = match service
+        .live_adapter_source(&key.identity, key.generation)
+    {
+        Ok(Some(source)) => {
+            let react_adapter = source.revision_files.is_empty();
+            let (adapter, source_paths) = if react_adapter {
+                PreviewAdapterState::with_initial_source_paths(Some(source.root), &changed_paths)
+            } else {
+                (
+                    PreviewAdapterState::for_revision(source.root, source.revision_files.clone()),
+                    Vec::new(),
+                )
+            };
+            (
+                adapter,
+                Some(source.source_prefix),
+                source.revision_files,
+                source_paths,
+                react_adapter,
+            )
         }
-        let bounds = state.pending.get(&key).and_then(|(_, bounds)| *bounds).ok_or_else(refused)?;
-        let label = label()?;
-        let data_directory = app
-            .path()
-            .app_local_data_dir()
-            .map_err(|_| failed())?
-            .join(PREVIEW_WEBVIEW_DIRECTORY)
-            .join(&label);
-        let navigation_origin = endpoint.clone();
-        let blank = PREVIEW_BLANK_URL.parse::<tauri::Url>().map_err(|_| failed())?;
-        std::fs::create_dir_all(&data_directory).map_err(|_| failed())?;
-        let builder = WebviewBuilder::new(label.clone(), WebviewUrl::External(blank))
-            .data_directory(data_directory.clone())
-            .incognito(true)
-            .on_navigation(move |url| {
-                url.as_str() == PREVIEW_BLANK_URL
-                    || preview_navigation_allowed(&navigation_origin, url)
-            })
-            .on_new_window(|_, _| NewWindowResponse::Deny)
-            .on_download(|_, _| false);
-        #[cfg(target_os = "macos")]
-        let builder = builder.initialization_script_for_all_frames(PREVIEW_PERMISSION_SCRIPT);
-        let result = window.add_child(
-            builder,
-            tauri::LogicalPosition::new(bounds.x, bounds.y),
-            tauri::LogicalSize::new(bounds.width, bounds.height),
-        );
-        let webview = match result {
-            Ok(webview) => webview,
-            Err(_) => {
-                std::fs::remove_dir_all(&data_directory).map_err(|_| failed())?;
-                return Err(failed());
-            }
-        };
-        state.open.register(
-            key.clone(),
-            label.clone(),
-            PreviewWebview {
-                webview: webview.clone(),
-                data_directory,
-                owner: PreviewWebviewOwner::new(owner),
-            },
-        );
-        (webview, bootstrap, label)
+        Ok(None) | Err(_) => {
+            (PreviewAdapterState::unavailable(), None, Vec::new(), Vec::new(), false)
+        }
     };
+    let project_root = match source_prefix.as_deref() {
+        Some("") => ".",
+        Some(prefix) => prefix.trim_end_matches('/'),
+        None => "",
+    };
+    let adapter = Arc::new(Mutex::new(adapter_state));
+    let adapter_receiver = Arc::clone(&adapter);
+    let adapter_loader = Arc::clone(&adapter);
+    let navigation_service = Arc::clone(&service);
+    let load_service = Arc::clone(&service);
+    let navigation_key = key.clone();
+    let load_key = key.clone();
+    let adapter_session_id = session_id.clone();
+    let bridge = adapter_bridge_script(
+        &session_id,
+        &key.identity.revision,
+        &endpoint,
+        &source_paths,
+        project_root,
+        source_prefix.as_deref(),
+        &revision_files,
+        react_adapter,
+    )?;
+    let label = label(PREVIEW_WEBVIEW_LABEL_PREFIX)?;
+    let adapter_label = label.clone();
+    let adapter_app = app.clone();
+    let data_directory = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| failed())?
+        .join(PREVIEW_WEBVIEW_DIRECTORY)
+        .join(&label);
+    std::fs::create_dir_all(&data_directory).map_err(|_| failed())?;
+    let navigation_origin = endpoint.clone();
+    let blank = PREVIEW_BLANK_URL.parse::<tauri::Url>().map_err(|_| failed())?;
+    let builder = WebviewBuilder::new(label.clone(), WebviewUrl::External(blank))
+        .data_directory(data_directory.clone())
+        .incognito(true)
+        .initialization_script_for_all_frames(PREVIEW_WEBRTC_BLOCK_SCRIPT)
+        .initialization_script(bridge)
+        .on_navigation(move |url| {
+            if url.scheme() == PREVIEW_ADAPTER_SCHEME {
+                let origin_allowed = adapter_app.get_webview(&adapter_label).is_some_and(|webview| {
+                    webview.url().is_ok_and(|current| preview_navigation_allowed(&navigation_origin, &current))
+                });
+                if origin_allowed && matches!(live_endpoint(&navigation_key, &navigation_service), Ok(current) if current == navigation_origin) {
+                    if let Ok(mut state) = adapter_receiver.lock() {
+                        let acknowledged_epoch = receive_preview_adapter_navigation(
+                            &mut state,
+                            url,
+                            &adapter_session_id,
+                            &navigation_key.identity.revision,
+                        );
+                        drop(state);
+                        if let Some(epoch) = acknowledged_epoch {
+                            let delivered = adapter_app
+                                .get_webview(&adapter_label)
+                                .is_some_and(|webview| webview.eval(preview_adapter_ack_script(epoch)).is_ok());
+                            if !delivered {
+                                let mut state = match adapter_receiver.lock() {
+                                    Ok(state) => state,
+                                    Err(poisoned) => poisoned.into_inner(),
+                                };
+                                state.invalidate();
+                            }
+                        }
+                    }
+                }
+                return false;
+            }
+            let allowed = url.as_str() == PREVIEW_BLANK_URL
+                || preview_navigation_allowed(&navigation_origin, url);
+            if allowed {
+                return adapter_receiver
+                    .lock()
+                    .is_ok_and(|mut state| state.advance_document().is_ok());
+            }
+            allowed
+        })
+        .on_page_load(move |webview, payload| {
+            if !preview_navigation_allowed(&endpoint, payload.url())
+                || !matches!(live_endpoint(&load_key, &load_service), Ok(current) if current == endpoint)
+            {
+                return;
+            }
+            if let Ok(mut state) = adapter_loader.lock() {
+                match payload.event() {
+                    PageLoadEvent::Started => {
+                        if state.advance_document().is_err() {
+                            state.invalidate();
+                        }
+                    }
+                    PageLoadEvent::Finished => {
+                        if matches!(webview.url(), Ok(current) if current == *payload.url()) {
+                            let sources = preview_source_paths_script(state.document_source_paths(), true);
+                            match sources {
+                                Ok(Some(script)) if webview.eval(script).is_ok()
+                                    && webview.eval(preview_adapter_epoch_script(state.document_epoch())).is_ok() => {}
+                                Ok(_) | Err(_) => state.invalidate(),
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_download(|_, _| false);
+    #[cfg(target_os = "macos")]
+    let builder = builder.initialization_script_for_all_frames(PREVIEW_PERMISSION_SCRIPT);
+    let result = window.add_child(
+        builder,
+        tauri::LogicalPosition::new(bounds.x, bounds.y),
+        tauri::LogicalSize::new(bounds.width, bounds.height),
+    );
+    let webview = match result {
+        Ok(webview) => webview,
+        Err(_) => {
+            std::fs::remove_dir_all(&data_directory).map_err(|_| failed())?;
+            return Err(failed());
+        }
+    };
+    state.open.register(
+        key.clone(),
+        label.clone(),
+        PreviewWebview {
+            webview: webview.clone(),
+            data_directory,
+            adapter,
+            react_adapter,
+            owner: PreviewWebviewOwner::new(owner),
+        },
+    );
+    drop(state);
     let (sender, receiver) = tokio::sync::oneshot::channel();
     if webview
         .with_webview(move |platform| {
@@ -695,35 +1036,106 @@ pub async fn open_preview_webview(
         })
         .is_err()
     {
-        let mut state = webviews.inner.lock().map_err(|_| failed())?;
-        close_registered(&mut state, &key, Some(&registration))?;
+        close_registered(
+            &mut *webviews.inner.lock().map_err(|_| failed())?,
+            &key,
+            Some(&label),
+            &service,
+        )?;
         return Err(failed());
     }
     let mut state = match await_preview_installation(receiver, &webviews.inner, |state| {
-        preview_installation_is_current(&state.open, &key, &registration)
+        preview_installation_is_current(&state.open, &key, &label)
+            && state.pending.get(&key).is_some_and(|(current, _)| *current == owner)
     })
     .await
     {
         Ok(state) => state,
         Err(error) => {
-            let mut state = webviews.inner.lock().map_err(|_| failed())?;
-            close_registered(&mut state, &key, Some(&registration))?;
+            close_registered(
+                &mut *webviews.inner.lock().map_err(|_| failed())?,
+                &key,
+                Some(&label),
+                &service,
+            )?;
             return Err(error);
         }
     };
     if !matches!(live_endpoint(&key, &service), Ok(current) if current == expected_endpoint) {
-        close_registered(&mut state, &key, Some(&registration))?;
+        close_registered(&mut state, &key, Some(&label), &service)?;
         return Err(refused());
     }
     if webview.navigate(bootstrap).is_err() {
-        close_registered(&mut state, &key, Some(&registration))?;
+        close_registered(&mut state, &key, Some(&label), &service)?;
         return Err(failed());
     }
     if !matches!(live_endpoint(&key, &service), Ok(current) if current == expected_endpoint) {
-        close_registered(&mut state, &key, Some(&registration))?;
+        close_registered(&mut state, &key, Some(&label), &service)?;
         return Err(refused());
     }
     Ok(())
+}
+
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+#[tauri::command]
+pub async fn open_preview_webrtc_fixture(
+    url: String,
+    app: tauri::AppHandle,
+) -> Result<String, IpcError> {
+    if !std::env::var(E2E_PROFILE_ENV).is_ok_and(|value| value == E2E_PROFILE_ENABLED) {
+        return Err(refused());
+    }
+    let endpoint = url.parse::<tauri::Url>().map_err(|_| refused())?;
+    if !preview_navigation_allowed(&endpoint, &endpoint) {
+        return Err(refused());
+    }
+    let window = main_window(&app)?;
+    let label = label(E2E_PREVIEW_LABEL_PREFIX)?;
+    let data_directory = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| failed())?
+        .join(PREVIEW_WEBVIEW_DIRECTORY)
+        .join(&label);
+    std::fs::create_dir_all(&data_directory).map_err(|_| failed())?;
+    let builder =
+        preview_webview_builder(label.clone(), endpoint.clone(), data_directory.clone(), endpoint);
+    if window
+        .add_child(
+            builder,
+            tauri::LogicalPosition::new(ZERO_BOUND, ZERO_BOUND),
+            tauri::LogicalSize::new(E2E_PREVIEW_SIZE, E2E_PREVIEW_SIZE),
+        )
+        .is_err()
+    {
+        std::fs::remove_dir_all(&data_directory).map_err(|_| failed())?;
+        return Err(failed());
+    }
+    Ok(label)
+}
+
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+#[tauri::command]
+pub async fn close_preview_webrtc_fixture(
+    label: String,
+    app: tauri::AppHandle,
+) -> Result<(), IpcError> {
+    if !std::env::var(E2E_PROFILE_ENV).is_ok_and(|value| value == E2E_PROFILE_ENABLED)
+        || label.len() != E2E_PREVIEW_LABEL_PREFIX.len() + LABEL_RANDOM_BYTES * HEX_DIGITS_PER_BYTE
+        || !label.starts_with(E2E_PREVIEW_LABEL_PREFIX)
+        || !label[E2E_PREVIEW_LABEL_PREFIX.len()..].bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(refused());
+    }
+    let webview = app.get_webview(&label).ok_or_else(refused)?;
+    webview.close().map_err(|_| failed())?;
+    let data_directory = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| failed())?
+        .join(PREVIEW_WEBVIEW_DIRECTORY)
+        .join(label);
+    std::fs::remove_dir_all(data_directory).map_err(|_| failed())
 }
 
 #[tauri::command]
@@ -739,7 +1151,7 @@ pub async fn navigate_preview(
         Ok(endpoint) => endpoint,
         Err(error) => {
             let mut state = webviews.inner.lock().map_err(|_| failed())?;
-            close_registered(&mut state, &key, None)?;
+            close_registered(&mut state, &key, None, &service)?;
             return Err(error);
         }
     };
@@ -763,11 +1175,56 @@ pub async fn navigate_preview(
     match direction {
         PreviewNavigation::Back => entry.webview.eval(PREVIEW_HISTORY_BACK),
         PreviewNavigation::Forward => entry.webview.eval(PREVIEW_HISTORY_FORWARD),
-        PreviewNavigation::Reload => entry.webview.reload(),
+        PreviewNavigation::Reload => {
+            entry
+                .adapter
+                .lock()
+                .map_err(|_| failed())?
+                .advance_document()
+                .map_err(|_| refused())?;
+            entry.webview.reload()
+        }
         PreviewNavigation::Route { .. } => return Err(refused()),
     }
     .map_err(|_| failed())?;
     Ok(PreviewRouteAvailability::Unknown)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_preview_adapter(
+    session_id: String,
+    changed_paths: Option<Vec<String>>,
+    service: State<'_, Arc<PreviewService>>,
+    webviews: State<'_, PreviewWebviews>,
+) -> Result<PreviewAdapterSnapshot, IpcError> {
+    let Ok(key) = preview_session_key(&session_id) else { return Ok(unavailable_adapter()) };
+    if live_endpoint(&key, &service).is_err() {
+        return Ok(unavailable_adapter());
+    }
+    let state = webviews.inner.lock().map_err(|_| failed())?;
+    let Some(entry) = state.open.get(&key) else { return Ok(unavailable_adapter()) };
+    let adapter = entry.adapter.lock().map_err(|_| failed())?.snapshot();
+    match service.publish_adapter(key.identity, key.generation, adapter, changed_paths) {
+        Ok(Some(snapshot)) => Ok(snapshot),
+        Ok(None) | Err(_) => Ok(unavailable_adapter()),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn focus_preview_instance(
+    session_id: String,
+    instance_id: String,
+    service: State<'_, Arc<PreviewService>>,
+    webviews: State<'_, PreviewWebviews>,
+) -> Result<(), IpcError> {
+    let key = preview_session_key(&session_id)?;
+    live_endpoint(&key, &service)?;
+    let state = webviews.inner.lock().map_err(|_| failed())?;
+    let entry = state.open.get(&key).ok_or_else(refused)?;
+    entry.adapter.lock().map_err(|_| failed())?.can_focus(&instance_id).map_err(|_| refused())?;
+    entry.webview.eval(preview_focus_script(instance_id)?).map_err(|_| failed())
 }
 
 #[tauri::command]
@@ -786,7 +1243,11 @@ pub async fn close_preview_webview(
     {
         return Ok(());
     }
-    if close_registered(&mut state, &key, None)? { live.map(|_| ()) } else { Err(refused()) }
+    if close_registered(&mut state, &key, None, &service)? {
+        live.map(|_| ())
+    } else {
+        Err(refused())
+    }
 }
 
 #[tauri::command]
@@ -795,9 +1256,102 @@ pub async fn save_preview_proposal(
     identity: PreviewIdentity,
     layers: Vec<PreviewProposalLayer>,
     context: ResolutionContext,
+    expected_prior_digest: Option<String>,
     service: State<'_, Arc<PreviewService>>,
-) -> Result<(), IpcError> {
-    service.save_proposals(identity, layers, context).map_err(IpcError::from)
+) -> Result<String, IpcError> {
+    service.save_proposals(identity, layers, context, expected_prior_digest).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn read_preview_configuration_source(
+    repository_path: String,
+    identity: PreviewIdentity,
+    detection_only: bool,
+    service: State<'_, Arc<PreviewService>>,
+) -> Result<PreviewConfigurationOutcome, IpcError> {
+    repository_scope().require_granted_repository_path(Path::new(&repository_path))?;
+    if let Err(error) = require_repository_available(&repository_path) {
+        return match IpcError::from(error) {
+            error if error.code.is_repository_loss() => {
+                Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
+            }
+            error => Err(error),
+        };
+    }
+    if let Err(error) =
+        run_repository_operation(repository_path.clone(), GitOperationKind::Read, || Ok(())).await
+    {
+        return match error {
+            error if error.code.is_repository_loss() => {
+                Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
+            }
+            error => Err(error),
+        };
+    }
+    let context = match service.configuration_context(&repository_path, &identity).await {
+        Ok(context) => context,
+        Err(reason) => {
+            if let Err(error) =
+                run_repository_operation(repository_path.clone(), GitOperationKind::Read, || Ok(()))
+                    .await
+            {
+                return match error {
+                    error if error.code.is_repository_loss() => {
+                        Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
+                    }
+                    error => Err(error),
+                };
+            }
+            return Ok(PreviewConfigurationOutcome::Unavailable(reason));
+        }
+    };
+    let path = repository_path.clone();
+    let service = Arc::clone(&service);
+    match run_repository_operation(repository_path, GitOperationKind::Read, move || {
+        Ok(service.configuration_source(&path, &identity, &context, detection_only))
+    })
+    .await
+    {
+        Err(error) if error.code.is_repository_loss() => {
+            Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
+        }
+        outcome => outcome,
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn export_preview_configuration(proposal: PreviewProposal) -> Result<String, IpcError> {
+    workspace_runtime::preview_configuration::export_preview_yaml(&proposal).map_err(|_| refused())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn write_preview_configuration(
+    repository_path: String,
+    proposal: PreviewProposal,
+) -> Result<PreviewExportOutcome, IpcError> {
+    repository_scope().require_granted_repository_path(Path::new(&repository_path))?;
+    if let Err(error) = require_repository_available(&repository_path) {
+        return match IpcError::from(error) {
+            error if error.code.is_repository_loss() => {
+                Ok(PreviewExportOutcome::Unavailable(PreviewUnavailable::Repository))
+            }
+            error => Err(error),
+        };
+    }
+    let path = repository_path.clone();
+    match run_repository_operation(repository_path, GitOperationKind::Mutation, move || {
+        Ok(workspace_runtime::preview_configuration::write_preview_configuration(&path, &proposal))
+    })
+    .await
+    {
+        Err(error) if error.code.is_repository_loss() => {
+            Ok(PreviewExportOutcome::Unavailable(PreviewUnavailable::Repository))
+        }
+        outcome => outcome,
+    }
 }
 
 #[tauri::command]
@@ -821,15 +1375,21 @@ pub async fn revoke_preview_authorization(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn approve_preview_configuration(
+    identity: PreviewIdentity,
+    expected_proposal_digest: String,
+    service: State<'_, Arc<PreviewService>>,
+) -> Result<(), IpcError> {
+    service.approve(identity, expected_proposal_digest).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_preview_configuration(
     identity: PreviewIdentity,
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<PreviewSettingsOutcome, IpcError> {
-    match service.settings(identity) {
-        Ok(Some(settings)) => Ok(PreviewSettingsOutcome::Settings(Box::new(settings))),
-        Ok(None) => Ok(PreviewSettingsOutcome::Unavailable(PreviewUnavailable::Configuration)),
-        Err(_) => Ok(PreviewSettingsOutcome::Unavailable(PreviewUnavailable::Storage)),
-    }
+    Ok(service.settings_outcome(identity))
 }
 
 #[tauri::command]
@@ -840,14 +1400,40 @@ pub async fn resolve_preview_identity(
     revision: String,
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<PreviewIdentityOutcome, IpcError> {
+    repository_scope().require_granted_repository_path(Path::new(&repository_path))?;
+    if let Err(error) = require_repository_available(&repository_path) {
+        return preview_identity_repository_error(IpcError::from(error));
+    }
     let path = repository_path.clone();
     let common = run_repository_operation(repository_path, GitOperationKind::Read, move || {
         git_engine::repository_identity(&path)
     })
     .await;
-    match preview_repository_admission(common)? {
-        Some(common) => Ok(service.resolve_identity(&common, &pull_request_id, &revision).await),
-        None => Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository)),
+    match common {
+        Ok(common) => Ok(service.resolve_identity(&common, &pull_request_id, &revision).await),
+        Err(error) => preview_identity_repository_error(error),
+    }
+}
+
+pub fn preview_identity_repository_error(
+    error: IpcError,
+) -> Result<PreviewIdentityOutcome, IpcError> {
+    if error.code.is_repository_loss() {
+        Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository))
+    } else {
+        Err(error)
+    }
+}
+
+pub fn preview_start_admission(
+    admission: Result<(), IpcError>,
+) -> Result<Option<PreviewStartOutcome>, IpcError> {
+    match admission {
+        Ok(()) => Ok(None),
+        Err(error) if error.code.is_repository_loss() => {
+            Ok(Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository)))
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -858,17 +1444,21 @@ pub async fn start_preview(
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<PreviewStartOutcome, IpcError> {
     validate_preview_start_request(&request)?;
-    if preview_repository_admission(
+    repository_scope().require_granted_repository_path(Path::new(&request.repository_path))?;
+    if let Some(outcome) = preview_start_admission(
+        require_repository_available(&request.repository_path).map_err(IpcError::from),
+    )? {
+        return Ok(outcome);
+    }
+    if let Some(outcome) = preview_start_admission(
         run_repository_operation(
             request.repository_path.clone(),
             GitOperationKind::Read,
             || Ok(()),
         )
         .await,
-    )?
-    .is_none()
-    {
-        return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
+    )? {
+        return Ok(outcome);
     }
     service.start(request).await.map_err(IpcError::from)
 }
@@ -880,6 +1470,30 @@ pub async fn get_preview_session(
     service: State<'_, Arc<PreviewService>>,
     webviews: State<'_, PreviewWebviews>,
 ) -> Result<PreviewSessionOutcome, IpcError> {
+    let repository_path = match service.recorded_repository_path(identity.clone()) {
+        Ok(path) => path,
+        Err(shared_errors::Error::RepositoryNotInSession { .. }) => {
+            return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Repository));
+        }
+        Err(error) => return Err(IpcError::from(error)),
+    };
+    if let Err(error) =
+        repository_scope().require_granted_repository_path(Path::new(&repository_path))
+    {
+        let error = IpcError::from(error);
+        if error.code.is_repository_loss() {
+            return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Repository));
+        }
+        return Err(error);
+    }
+    if let Err(error) =
+        run_repository_operation(repository_path, GitOperationKind::Read, || Ok(())).await
+    {
+        if error.code.is_repository_loss() {
+            return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Repository));
+        }
+        return Err(error);
+    }
     let outcome = service.session(identity.clone());
     let live_generation = match &outcome {
         Ok(PreviewSessionOutcome::Session(session))
@@ -891,7 +1505,7 @@ pub async fn get_preview_session(
         }
         _ => None,
     };
-    close_other_revisions(&webviews, &identity, live_generation)?;
+    close_other_revisions(&webviews, &identity, live_generation, &service)?;
     outcome.map_err(IpcError::from)
 }
 
@@ -903,7 +1517,9 @@ pub async fn stop_preview(
     service: State<'_, Arc<PreviewService>>,
     webviews: State<'_, PreviewWebviews>,
 ) -> Result<PreviewSessionOutcome, IpcError> {
+    let repository_path = service.recorded_repository_path(identity.clone())?;
+    repository_scope().require_granted_repository_path(Path::new(&repository_path))?;
     let outcome = service.stop(identity.clone(), generation).map_err(IpcError::from)?;
-    close_other_revisions(&webviews, &identity, None)?;
+    close_other_revisions(&webviews, &identity, None, &service)?;
     Ok(outcome)
 }

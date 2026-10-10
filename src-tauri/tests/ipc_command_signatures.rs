@@ -3,7 +3,6 @@ mod ipc_registration {
 }
 
 const MINIMUM_COMMAND_POPULATION: usize = 300;
-const SYNTHETIC_COMMAND_POPULATION: usize = 334;
 const CHANGELOG_SIGNATURE: &str = "async getChangelog(repoPath: string, fromRef: string, toRef: string) : Promise<Result<ChangelogReport, IpcError>> {";
 const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;
 const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {";
@@ -96,9 +95,11 @@ fn graph_insight_signatures_are_pinned_in_the_registered_order() {
 }
 
 #[test]
-fn registered_command_signature_counts_follow_a_334_command_registration() {
+fn registered_command_signature_counts_follow_registered_population() {
+    let command_count = ipc_registration::registered_source_commands().len();
+    assert!(command_count >= MINIMUM_COMMAND_POPULATION);
     let command_names: Vec<String> =
-        (0..SYNTHETIC_COMMAND_POPULATION).map(|index| format!("command_{index:03}")).collect();
+        (0..command_count).map(|index| format!("command_{index:03}")).collect();
     let source = format!(
         "fn fixture() {{ let _ = tauri_specta::collect_commands![{},]; }}",
         command_names.join(",")
@@ -107,14 +108,14 @@ fn registered_command_signature_counts_follow_a_334_command_registration() {
     let signatures: Vec<String> =
         command_names.iter().map(|name| format!("async {name}() : Promise<void> {{")).collect();
     let fixture: Vec<&str> = signatures.iter().map(String::as_str).collect();
-    assert_eq!(registered.len(), SYNTHETIC_COMMAND_POPULATION);
+    assert_eq!(registered.len(), command_count);
     assert_registered_signature_counts(&registered, &fixture, &fixture);
     assert!(
         std::panic::catch_unwind(|| {
             assert_registered_signature_counts(
                 &registered,
                 &fixture,
-                &fixture[..SYNTHETIC_COMMAND_POPULATION - 1],
+                &fixture[..command_count - 1],
             );
         })
         .is_err()

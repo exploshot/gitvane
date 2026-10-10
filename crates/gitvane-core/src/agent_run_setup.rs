@@ -41,15 +41,12 @@ pub fn run_packaged_linux_probe(
 ) -> Result<workspace_runtime::agent_run_microvm::LinuxProbeReport> {
     let resource = packaged_gui_resource_directory(executable)?.ok_or(Error::MicroVmRefused {
         stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::InvalidGuestDigest,
+        reason: MicroVmRefusal::GuestLayerUnavailable,
     })?;
-    let data = tempfile::tempdir().map_err(|_| Error::MicroVmRefused {
+    let data = workspace_runtime::app_data::app_data_dir()?;
+    let bundle = locate_installed_bundle(&resource, &data)?.ok_or(Error::MicroVmRefused {
         stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::UnsafeWorktree,
-    })?;
-    let bundle = locate_installed_bundle(&resource, data.path())?.ok_or(Error::MicroVmRefused {
-        stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::InvalidGuestDigest,
+        reason: MicroVmRefusal::GuestLayerUnavailable,
     })?;
     bundle.probe_linux_guest()
 }
@@ -69,7 +66,7 @@ pub fn locate_installed_bundle(
     resource_dir: &Path,
     app_data_dir: &Path,
 ) -> Result<Option<MicroVmBundle>> {
-    if !guest_image_installed(resource_dir)? {
+    if !guest_image_installed(app_data_dir)? {
         return Ok(None);
     }
     MicroVmBundle::locate(resource_dir, app_data_dir).map(Some)
@@ -113,7 +110,7 @@ pub fn packaged_gui_resource_directory(executable: &Path) -> Result<Option<PathB
     else {
         return Ok(None);
     };
-    if guest_image_installed(&directory)? { Ok(Some(directory)) } else { Ok(None) }
+    if resource_directory_available(&directory)? { Ok(Some(directory)) } else { Ok(None) }
 }
 
 pub fn packaged_cli_resource_directory(executable: &Path) -> Result<Option<PathBuf>> {
@@ -128,7 +125,7 @@ pub fn packaged_cli_resource_directory(executable: &Path) -> Result<Option<PathB
             .and_then(|directory| directory.parent())
             .map(|contents| contents.join(MACOS_RESOURCE_DIRECTORY));
         match adjacent {
-            Some(directory) if guest_image_installed(&directory)? => Ok(Some(directory)),
+            Some(directory) if resource_directory_available(&directory)? => Ok(Some(directory)),
             _ => Ok(None),
         }
     }
@@ -140,6 +137,21 @@ pub fn packaged_cli_resource_directory(executable: &Path) -> Result<Option<PathB
     {
         let _ = executable;
         Ok(None)
+    }
+}
+
+fn resource_directory_available(directory: &Path) -> Result<bool> {
+    match std::fs::symlink_metadata(directory) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(true),
+        Ok(_) => Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::GuestImageUnreadable(std::io::ErrorKind::NotADirectory.into()),
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::GuestImageUnreadable(error.kind().into()),
+        }),
     }
 }
 

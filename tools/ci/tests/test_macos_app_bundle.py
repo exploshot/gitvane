@@ -28,10 +28,6 @@ class MacosAppBundleTests(unittest.TestCase):
         self.resources.mkdir()
         for name in ('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'LIBGIT2_COPYING'):
             (self.resources / name).write_text(f'{name} fixture')
-        self.guest_image = self.root / 'guest-image'
-        self.guest_image.mkdir()
-        for name in MODULE.GUEST_IMAGE_NAMES:
-            (self.guest_image / name).write_text(f'{name} fixture')
         self.config = self.root / 'tauri.conf.json'
         self.write_config({
             'productName': 'Fixture', 'version': '1.2.3', 'identifier': 'dev.example.fixture',
@@ -47,7 +43,6 @@ class MacosAppBundleTests(unittest.TestCase):
         return MODULE.main(['--config', str(self.config), '--executable', str(self.executable),
                             '--sidecar', str(self.sidecar),
                             '--icons', str(self.icons), '--resources', str(self.resources),
-                            '--guest-image', str(self.guest_image),
                             '--minimum-system-version', '11.0',
                             '--output', str(self.root / output)])
 
@@ -65,8 +60,7 @@ class MacosAppBundleTests(unittest.TestCase):
         self.assertEqual((contents / 'Resources/icon.icns').read_bytes(), b'icns fixture')
         for name in ('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'LIBGIT2_COPYING'):
             self.assertEqual((contents / 'Resources' / name).read_text(), f'{name} fixture')
-        for name in MODULE.GUEST_IMAGE_NAMES:
-            self.assertEqual((contents / 'Resources/guest-image' / name).read_text(), f'{name} fixture')
+        self.assertFalse((contents / 'Resources/guest-image').exists())
         self.assertEqual((contents / 'PkgInfo').read_text(), 'APPL????')
         plist = plistlib.loads((contents / 'Info.plist').read_bytes())
         expected = {
@@ -88,6 +82,11 @@ class MacosAppBundleTests(unittest.TestCase):
         self.assertEqual(self.assemble(), 0)
         bundles = list((self.root / 'out').glob('*.app'))
         self.assertEqual(len(bundles), 1)
+
+    def test_bundle_does_not_require_or_include_guest_image(self):
+        self.assertFalse((self.root / 'guest-image').exists())
+        self.assertEqual(self.assemble(), 0)
+        self.assertFalse((self.root / 'out/Fixture.app/Contents/Resources/guest-image').exists())
 
     def test_invalid_inputs_never_produce_a_bundle(self):
         base = json.loads(self.config.read_text())

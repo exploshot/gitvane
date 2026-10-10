@@ -44,7 +44,6 @@ const MUSL_DAEMON_TEST_DEBUG = '0'
 const MUSL_DAEMON_TEST_STRIP = 'symbols'
 const DAEMON_MACOS_OUTPUT = '/daemon-macos-output'
 const TAURI_MACOS_ARCHITECTURES: Record<string, string | undefined> = { 'aarch64-apple-darwin': '(arm64|aarch64)', 'x86_64-apple-darwin': 'x86_64' }
-const TAURI_MACOS_GUEST_ARCH: Record<string, string | undefined> = { 'aarch64-apple-darwin': 'aarch64-linux', 'x86_64-apple-darwin': 'x86_64-linux' }
 const TAURI_MACOS_TARGET_UNSUPPORTED = 'macOS Tauri builds support only aarch64/x86_64 apple-darwin targets'
 const TAURI_LINUX_TARGETS = ['aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu']
 const TAURI_LINUX_SIDECAR_ARCH: Record<string, string | undefined> = {
@@ -1387,10 +1386,9 @@ export class Ci {
     const sidecarArch = TAURI_LINUX_SIDECAR_ARCH[target]
     if (sidecarArch === undefined) throw new Error(TAURI_LINUX_TARGET_UNSUPPORTED)
     const sidecars = await sidecarBundle(source, sidecarArch)
-    const guest = await guestImage(source, sidecarArch)
     const cargoJobs = await this.probedReleaseCargoJobs(source)
     const bundles = `${CARGO_TARGET_PATH}/${target}/release/bundle`
-    const builder = this.linuxTauriBuilder(source, target, cargoJobs, 'release', [TAURI_LINUX_BUNDLES], [], sidecars, guest)
+    const builder = this.linuxTauriBuilder(source, target, cargoJobs, 'release', [TAURI_LINUX_BUNDLES], [], sidecars)
       .withExec(['sh', '-ec', [
         `mkdir -p ${TAURI_BUNDLE_OUTPUT}`,
         `set -- ${bundles}/deb/*.deb; test "$#" -eq 1 && test -f "$1"; install -m 0644 "$1" ${TAURI_BUNDLE_OUTPUT}/`,
@@ -1454,7 +1452,7 @@ export class Ci {
     if (!SOURCE_REVISION_PATTERN.test(sourceRevision)) throw new Error(SOURCE_REVISION_INVALID)
   }
 
-  private linuxTauriBuilder(source: Directory, target: string, cargoJobs: number, profile: string, bundles: string[], flags: string[], sidecars?: Directory, guest?: Directory): Container {
+  private linuxTauriBuilder(source: Directory, target: string, cargoJobs: number, profile: string, bundles: string[], flags: string[], sidecars?: Directory): Container {
     const frontend = this.frontendContainer(source, cargoJobs)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'build'])
@@ -1488,9 +1486,7 @@ export class Ci {
       .withFile(`/src/src-tauri/binaries/virtiofsd-${target}`, sidecars.file('virtiofsd'))
       .withFile('/src/src-tauri/resources/sidecar-manifest.json', sidecars.file('manifest.json'))
       .withDirectory('/src/src-tauri/resources/sidecars', sidecars)
-    const imaged = guest === undefined ? packaged : packaged
-      .withDirectory('/src/src-tauri/resources/guest-image', guest)
-    return imaged.withExec(args)
+    return packaged.withExec(args)
   }
 
   @func()
@@ -1567,9 +1563,6 @@ export class Ci {
     sourceRevision: string,
   ): Promise<Directory> {
     const executable = await this.tauriMacosExperimentalBuild(source, macosSdk, sourceRevision, false, target)
-    const guestArch = TAURI_MACOS_GUEST_ARCH[target]
-    if (guestArch === undefined) throw new Error(TAURI_MACOS_TARGET_UNSUPPORTED)
-    const guest = await guestImage(source, guestArch)
     const assembler = dag.container()
       .from(YOUTRACK_IMAGE)
       .withFile('/app/ngg', executable.file('ngg'))
@@ -1580,7 +1573,6 @@ export class Ci {
       .withFile('/app/resources/NOTICE', source.file('NOTICE'))
       .withFile('/app/resources/THIRD_PARTY_NOTICES.txt', source.file('THIRD_PARTY_NOTICES.txt'))
       .withFile('/app/resources/LIBGIT2_COPYING', source.file('vendor/libgit2-sys/libgit2/COPYING'))
-      .withDirectory('/app/guest-image', guest)
       .withFile('/app/macos_app_bundle.py', source.file(MACOS_APP_BUNDLE))
       .withExec([
         'python3', '/app/macos_app_bundle.py',
@@ -1589,7 +1581,6 @@ export class Ci {
         '--sidecar', `/app/${TAURI_STRUCTURAL_HELPER}`,
         '--icons', '/app/icons',
         '--resources', '/app/resources',
-        '--guest-image', '/app/guest-image',
         '--minimum-system-version', MACOS_DEPLOYMENT_TARGET,
         '--output', TAURI_BUNDLE_OUTPUT,
       ])

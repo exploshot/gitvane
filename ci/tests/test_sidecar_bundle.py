@@ -61,10 +61,8 @@ class SidecarBundleTests(unittest.TestCase):
         self.assertEqual(config['bundle']['resources']['resources/sidecar-manifest.json'],
                          'sidecar-manifest.json')
         resources = config['bundle']['resources']
-        self.assertEqual(len(resources), 7)
-        self.assertEqual(resources['resources/guest-image/kernel'], 'guest-image/kernel')
-        self.assertEqual(resources['resources/guest-image/rootfs.img.gz'], 'guest-image/rootfs.img.gz')
-        self.assertEqual(resources['resources/guest-image/manifest.json'], 'guest-image/manifest.json')
+        self.assertEqual(len(resources), 4)
+        self.assertFalse(any('guest-image' in path for path in resources))
         for name in ('cloud-hypervisor', 'virtiofsd', 'manifest.json'):
             self.assertEqual(resources[f'resources/sidecars/{name}'], f'sidecars/{name}')
         self.assertEqual(base['bundle']['linux']['deb']['files']['/etc/apparmor.d/gitvane'],
@@ -76,13 +74,21 @@ class SidecarBundleTests(unittest.TestCase):
         self.assertIn('sidecars.file(\'cloud-hypervisor\')', builder)
         self.assertIn('sidecars.file(\'virtiofsd\')', builder)
         self.assertIn('sidecars.file(\'manifest.json\')', builder)
-        self.assertIn("withDirectory('/src/src-tauri/resources/guest-image', guest)", builder)
+        self.assertNotIn("withDirectory('/src/src-tauri/resources/guest-image', guest)", builder)
+        self.assertNotIn('const guest = await guestImage(source, sidecarArch)', builder)
         self.assertIn(".withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--target', target,", builder)
         self.assertIn('`${TAURI_CLI_BUNDLE}-${target}`', builder)
         self.assertIn("withDirectory('/src/src-tauri/resources/sidecars', sidecars)", builder)
         self.assertEqual(builder.count('check_sidecar_bundle.py /tmp/gitvane-deb'), 1)
         self.assertEqual(builder.count("'/src/tools/ci/check_sidecar_bundle.py', '/tmp/squashfs-root'"), 1)
         self.assertEqual(builder.count('apparmor_parser -Q -K /tmp/gitvane-policy/etc/apparmor.d/gitvane'), 1)
+
+    def test_macos_bundle_omits_guest_image(self):
+        builder = ENTRYPOINT.read_text()
+        bundle = builder.split('async tauriMacosBundle(', 1)[1].split('async failureSessionProbe(', 1)[0]
+        self.assertNotIn('guestImage(', bundle)
+        self.assertNotIn("withDirectory('/app/guest-image'", bundle)
+        self.assertNotIn("'--guest-image'", bundle)
 
     def test_apparmor_attachment_and_guarded_postinst(self):
         profile = PROFILE.read_text()

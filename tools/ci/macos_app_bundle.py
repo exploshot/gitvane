@@ -9,7 +9,6 @@ from pathlib import Path
 
 ICON_FILE_NAME = 'icon.icns'
 RESOURCE_NAMES = ('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'LIBGIT2_COPYING')
-GUEST_IMAGE_NAMES = ('kernel', 'rootfs.img.gz', 'manifest.json')
 SIDECAR_NAME = 'gitvane-structural-helper'
 EXECUTABLE_MODE = 0o755
 PACKAGE_TYPE = 'APPL'
@@ -77,7 +76,6 @@ def information(config: dict, executable: str, minimum_system_version: str) -> d
 
 
 def assemble(config_path: Path, executable: Path, sidecar: Path, icons: Path, resources: Path,
-             guest_image: Path,
              minimum_system_version: str, output: Path) -> Path:
     if not SYSTEM_VERSION_PATTERN.fullmatch(minimum_system_version):
         raise BundleFailure(f'minimum system version {minimum_system_version!r} is malformed')
@@ -87,10 +85,6 @@ def assemble(config_path: Path, executable: Path, sidecar: Path, icons: Path, re
         raise BundleFailure(f'{sidecar} is not a nonempty file')
     for name in RESOURCE_NAMES:
         path = resources / name
-        if not path.is_file() or path.stat().st_size == 0:
-            raise BundleFailure(f'{path} is not a nonempty file')
-    for name in GUEST_IMAGE_NAMES:
-        path = guest_image / name
         if not path.is_file() or path.stat().st_size == 0:
             raise BundleFailure(f'{path} is not a nonempty file')
     if output.exists():
@@ -112,10 +106,6 @@ def assemble(config_path: Path, executable: Path, sidecar: Path, icons: Path, re
     shutil.copyfile(icon_path, contents / 'Resources' / ICON_FILE_NAME)
     for name in RESOURCE_NAMES:
         shutil.copyfile(resources / name, contents / 'Resources' / name)
-    packaged_guest = contents / 'Resources' / 'guest-image'
-    packaged_guest.mkdir()
-    for name in GUEST_IMAGE_NAMES:
-        shutil.copyfile(guest_image / name, packaged_guest / name)
     with (contents / 'Info.plist').open('wb') as handle:
         plistlib.dump(plist, handle, fmt=plistlib.FMT_XML, sort_keys=True)
     (contents / 'PkgInfo').write_text(f'{PACKAGE_TYPE}{PACKAGE_SIGNATURE}')
@@ -129,14 +119,12 @@ def main(argv: list[str]) -> int:
     parser.add_argument('--sidecar', type=Path, required=True)
     parser.add_argument('--icons', type=Path, required=True)
     parser.add_argument('--resources', type=Path, required=True)
-    parser.add_argument('--guest-image', type=Path, required=True)
     parser.add_argument('--minimum-system-version', required=True)
     parser.add_argument('--output', type=Path, required=True)
     arguments = parser.parse_args(argv)
     try:
         bundle = assemble(arguments.config, arguments.executable, arguments.sidecar, arguments.icons,
                           arguments.resources,
-                          arguments.guest_image,
                           arguments.minimum_system_version, arguments.output)
     except BundleFailure as failure:
         print(f'macos app bundle: {failure}', file=sys.stderr)

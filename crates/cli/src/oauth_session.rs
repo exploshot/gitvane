@@ -37,6 +37,8 @@ const START_RETRY_MILLIS: u64 = 50;
 const READY_RETRIES: usize = 150;
 const READY_RETRY_MILLIS: u64 = 100;
 const SOCKET_PERMISSIONS: u32 = 0o600;
+const SOCKET_CONNECT_OPERATION: &str = "oauth_socket_connect";
+const SOCKET_INSPECTION_OPERATION: &str = "oauth_socket_inspection";
 
 fn browser_unavailable() -> Error {
     Error::Ipc { detail: BROWSER_UNAVAILABLE.to_owned() }
@@ -168,13 +170,20 @@ fn lock_socket(directory: &std::path::Path) -> shared_errors::Result<std::fs::Fi
 async fn listener_is_live(path: &std::path::Path) -> shared_errors::Result<bool> {
     match UnixStream::connect(path).await {
         Ok(_) => Ok(true),
-        Err(error)
-            if matches!(error.kind(), ErrorKind::ConnectionRefused | ErrorKind::NotFound) =>
-        {
-            Ok(false)
+        Err(error) if error.kind() == ErrorKind::ConnectionRefused => Ok(false),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            match std::fs::symlink_metadata(path) {
+                Err(missing) if missing.kind() == ErrorKind::NotFound => Ok(false),
+                Ok(_) => Err(socket_io(SOCKET_CONNECT_OPERATION, path, error)),
+                Err(inspect) => Err(socket_io(SOCKET_INSPECTION_OPERATION, path, inspect)),
+            }
         }
-        Err(_) => Err(session_unavailable()),
+        Err(error) => Err(socket_io(SOCKET_CONNECT_OPERATION, path, error)),
     }
+}
+
+fn socket_io(operation: &'static str, path: &std::path::Path, error: std::io::Error) -> Error {
+    Error::Repo { operation, path: Some(path.to_path_buf()), detail: error.to_string() }
 }
 
 async fn exchange(request: &SessionRequest) -> shared_errors::Result<ProviderSignInStatus> {
@@ -267,12 +276,13 @@ pub async fn serve() -> shared_errors::Result<()> {
         Ok(_) if listener_is_live(&path).await? => return Ok(()),
         Ok(_) => std::fs::remove_file(&path).map_err(|_| session_unavailable())?,
         Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(_) => return Err(session_unavailable()),
+        Err(error) => return Err(socket_io(SOCKET_INSPECTION_OPERATION, &path, error)),
     }
     let listener = UnixListener::bind(&path).map_err(|_| session_unavailable())?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(SOCKET_PERMISSIONS))
         .map_err(|_| session_unavailable())?;
-    let identity = std::fs::metadata(&path).map_err(|_| session_unavailable())?;
+    let identity = std::fs::metadata(&path)
+        .map_err(|error| socket_io(SOCKET_INSPECTION_OPERATION, &path, error))?;
     drop(startup_lock);
     let database = Arc::new(store::open_peer_sql_store(&directory)?);
     let fixture = std::env::var_os(providers::oauth::device::DEVICE_ENDPOINT_ENV).is_some();
@@ -311,7 +321,7 @@ pub async fn serve() -> shared_errors::Result<()> {
         }
         Ok(_) => {}
         Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(_) => return Err(session_unavailable()),
+        Err(error) => return Err(socket_io(SOCKET_INSPECTION_OPERATION, &path, error)),
     }
     drop(shutdown_lock);
     Ok(())

@@ -40,6 +40,27 @@ fn rpc_execution_failure_keeps_daemon_code_class_and_message() {
 }
 
 #[test]
+fn unauthorized_grant_refusal_has_a_refused_cli_code() {
+    let failure = Failure::from_rpc(RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from("fixture-session-id".to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from("fixture-incarnation".to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from("fixture-grant-id".to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::Unauthorized,
+            message: ProtocolText::try_from("grant revoked".to_owned()).unwrap(),
+            data: None,
+            typed: None,
+            git_exit: None,
+        },
+    });
+    assert_eq!(failure.code(), "remote_unauthorized");
+    assert_eq!(failure.exit_code(), gitvane_cli::reply::EXIT_REFUSED);
+}
+
+#[test]
 fn live_remote_and_consent_failures_keep_code_class_and_message_in_json() {
     let failures = [
         (

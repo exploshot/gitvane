@@ -35,6 +35,30 @@ const HOST_FAILURE_CODE: &str = "runtime_host_unavailable";
 const COLLIDING_PATH: &str = "git-raw-path:747261636b65642e747874";
 
 #[test]
+fn mcp_log_exposes_bounded_pickaxe_search() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1701, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    let logs: Vec<_> = tools.iter().filter(|tool| tool["name"] == "log").collect();
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0]["inputSchema"]["properties"]["pickaxe_string"]["type"], "string");
+    assert_eq!(logs[0]["inputSchema"]["properties"]["pickaxe_regex"]["type"], "string");
+    assert_eq!(logs[0]["inputSchema"]["properties"]["path"]["type"], "string");
+    let result = call_tool(&mut server, 1702, "log", json!({"pickaxe_string": "one"}));
+    assert_eq!(result["result"]["isError"], false, "{result}");
+    assert_success(&result["result"]["structuredContent"], "log", "historySearch");
+    assert_eq!(
+        result["result"]["structuredContent"]["result"]["data"]["hits"].as_array().unwrap().len(),
+        1
+    );
+    let history = call_tool(&mut server, 1703, "log", json!({"path": common::TRACKED}));
+    assert_eq!(history["result"]["isError"], false, "{history}");
+    assert_success(&history["result"]["structuredContent"], "log", "fileHistory");
+}
+
+#[test]
 fn mcp_advertises_ci_insights_tool() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

@@ -136,6 +136,7 @@ tauri_specta::collect_commands![
             "inspectContextTarget",
             "getFileHistory",
             "getFileBlame",
+            "searchHistory",
         ) + EXISTING_POOL_HISTORY_COMMANDS:
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)

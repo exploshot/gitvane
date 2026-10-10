@@ -841,6 +841,44 @@ async fn only_catalog_endpoints_route_and_unknown_mutation_outcomes_remain_typed
 }
 
 #[tokio::test]
+async fn non_read_routes_classify_scope_and_retired_sessions() {
+    let Fixture { root, server, owned, .. } = Fixture::new().await;
+    let (_app_data, registry) = isolated_registry();
+    let (owner, _) = window();
+    let (foreign, _) = window();
+    let catalog = registry
+        .prepare_fixture(&Handle::current(), &owner, owned)
+        .await
+        .unwrap()
+        .commit()
+        .unwrap();
+    let endpoint = catalog.repositories()[0].endpoint();
+    let mutation =
+        RepositoryOperation::Mutation(MutationOperation::StageFile { path: "file.txt".into() });
+    let transport = workspace_runtime::transport::TransportOperation::Fetch {
+        request: shared_types::FetchRequest {
+            remote_name: "origin".to_owned(),
+            refspecs: vec![],
+            prune: false,
+            download_tags: false,
+        },
+    };
+    let unknown = registry.request(&owner, "remote://unknown/repository", mutation.clone()).await;
+    assert!(matches!(unknown, Err(Error::RepositoryNotInSession { .. })));
+    let foreign_mutation = registry.request(&foreign, endpoint, mutation.clone()).await;
+    assert!(matches!(foreign_mutation, Err(Error::RepositoryNotInSession { .. })));
+    let foreign_transport =
+        registry.request_transport(&foreign, endpoint, None, transport.clone()).await;
+    assert!(matches!(foreign_transport, Err(Error::RepositoryNotInSession { .. })));
+    registry.shutdown().await.unwrap();
+    let retired_mutation = registry.request(&owner, endpoint, mutation).await;
+    assert!(matches!(retired_mutation, Err(Error::RemoteSessionUnavailable)));
+    let retired_transport = registry.request_transport(&owner, endpoint, None, transport).await;
+    assert!(matches!(retired_transport, Err(Error::RemoteSessionUnavailable)));
+    await_closed(root.path(), server).await;
+}
+
+#[tokio::test]
 async fn remote_command_refuses_local_endpoint() {
     let (_app_data, registry) = isolated_registry();
     let (owner, _emitted) = window();

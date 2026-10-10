@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{
     BranchRef, CommitNode, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
-    DiffTarget, FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphSeedFilter, JobId,
-    RepositoryStatus, WorkingFileRead,
+    DiffTarget, FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphSeedFilter,
+    HistorySearchOutcome, HistorySearchRequest, JobId, RepositoryStatus, WorkingFileRead,
 };
 
 use crate::graph_cache::GraphCacheService;
@@ -243,6 +243,9 @@ pub enum ReadOperation {
         graph: bool,
         oneline: bool,
     },
+    HistorySearch {
+        request: HistorySearchRequest,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -312,6 +315,7 @@ pub enum ReadResult {
     FileBlame(FileBlame),
     GraphPage(GraphPage),
     LogPage { page: GraphPage, text: Option<String> },
+    HistorySearch(HistorySearchOutcome),
 }
 
 impl shared_types::remote_protocol::RpcOperation for ReadOperation {
@@ -386,6 +390,7 @@ impl ReadOperation {
             Self::FileBlame { .. } => "get_file_blame",
             Self::GraphPage { .. } => "get_commit_graph_page",
             Self::LogPage { .. } => "get_log_page",
+            Self::HistorySearch { .. } => "search_history",
         }
     }
 
@@ -455,6 +460,7 @@ impl ReadOperation {
             Self::FileHistory { .. } | Self::FileBlame { .. } => GitOperationKind::HeavyRead,
             Self::GraphPage { .. } => GitOperationKind::HeavyRead,
             Self::LogPage { .. } => GitOperationKind::HeavyRead,
+            Self::HistorySearch { .. } => GitOperationKind::BackgroundRead,
         }
     }
 }
@@ -486,6 +492,7 @@ impl ReadResult {
         into_branch_integration_moved_commits => BranchIntegrationMovedCommits: Vec<String>,
         into_branch_integration_conflicts => BranchIntegrationConflicts: Vec<MergeConflict>,
         into_list_worktrees => Worktrees: Vec<Worktree>,
+        into_history_search => HistorySearch: HistorySearchOutcome,
         into_get_worktree_state => WorktreeState: WorktreeState,
         into_get_worktree_states => WorktreeStates: Vec<WorktreeStateRead>,
         into_list_submodules => Submodules: SubmoduleListing,
@@ -614,6 +621,7 @@ impl ReadResult {
                 | (Self::FileBlame(_), ReadOperation::FileBlame { .. })
                 | (Self::GraphPage(_), ReadOperation::GraphPage { .. })
                 | (Self::LogPage { .. }, ReadOperation::LogPage { .. })
+                | (Self::HistorySearch(_), ReadOperation::HistorySearch { .. })
         )
     }
 }
@@ -728,9 +736,15 @@ pub async fn execute_read_in_lane(
             context.checkpoint()?;
             let path = authority.canonical_path()?;
             let result = authority.admission.with_binding(|| {
-                dispatch_read(path, operation, &services, &authority, environment, &|| {
-                    context.checkpoint()
-                })
+                dispatch_read(
+                    path,
+                    operation,
+                    &services,
+                    &authority,
+                    environment,
+                    &|| context.checkpoint(),
+                    &|completed| context.report(completed, None),
+                )
             })?;
             authority.scope.validate_repository_admission(&authority.admission)?;
             context.checkpoint()?;
@@ -782,10 +796,18 @@ where
             context.checkpoint()?;
             let path = authority.canonical_path()?;
             let result = authority.admission.with_binding(|| {
-                dispatch_read(path, operation, &services, &authority, environment, &|| {
-                    checkpoint()?;
-                    context.checkpoint()
-                })
+                dispatch_read(
+                    path,
+                    operation,
+                    &services,
+                    &authority,
+                    environment,
+                    &|| {
+                        checkpoint()?;
+                        context.checkpoint()
+                    },
+                    &|completed| context.report(completed, None),
+                )
             })?;
             checkpoint()?;
             context.checkpoint()?;
@@ -813,8 +835,13 @@ fn dispatch_read(
     authority: &ReadAuthority,
     environment: GitEnvironmentPolicy,
     checkpoint: &impl Fn() -> Result<(), Error>,
+    progress: &impl Fn(u32) -> Result<(), Error>,
 ) -> Result<ReadResult, Error> {
     match operation {
+        ReadOperation::HistorySearch { request } => {
+            let outcome = git_engine::search_history(path, &request, progress)?;
+            validated(ReadResult::HistorySearch(outcome), &ReadOperation::HistorySearch { request })
+        }
         ReadOperation::CurrentFileHotspots { since } => {
             let result = history_index(services)?.current_file_hotspots(
                 path,

@@ -127,6 +127,8 @@ mod graph_pages;
 mod history_edit;
 #[path = "../history_purge.rs"]
 mod history_purge;
+#[path = "../history_search.rs"]
+mod history_search;
 #[path = "../history_stream.rs"]
 mod history_stream;
 #[path = "../hunk_identity_scaling.rs"]

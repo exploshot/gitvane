@@ -90,7 +90,6 @@ pub mod local_merge;
 pub mod local_review;
 pub mod local_review_threads;
 pub mod recent_repositories;
-pub mod repository_insights;
 pub mod repository_unavailable;
 pub mod review_marks;
 
@@ -941,6 +940,36 @@ pub struct GraphPageRequest {
     pub pinned_sha: Option<String>,
     pub cursor: Option<GraphCursor>,
     pub limit: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum HistorySearchMode {
+    Occurrences,
+    ChangedLines,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistorySearchRequest {
+    pub mode: HistorySearchMode,
+    pub pattern: String,
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HistorySearchHit {
+    pub sha: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HistorySearchOutcome {
+    pub hits: Vec<HistorySearchHit>,
+    pub examined: u32,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

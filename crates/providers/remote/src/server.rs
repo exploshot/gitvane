@@ -495,7 +495,26 @@ impl<H: ReadHandler> RemoteServer<H> {
                                         if request.method != request.params.method() {
                                             return Err(transport("method does not match registered operation"));
                                         }
-                                        let grant = self.handler.resolve_grant(&request)?;
+                                        let grant = match self.handler.resolve_grant(&request) {
+                                            Ok(grant) => grant,
+                                            Err(error) => {
+                                                drop(chunk_permit);
+                                                let response: RpcResponse<H::Output> = RpcResponse::Failure(RpcErrorResponse {
+                                                    jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
+                                                    session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
+                                                    id: request.id, grant_id: request.grant_id.clone(),
+                                                    error: RpcFailure {
+                                                        code: RpcFailureCode::Unauthorized,
+                                                        message: ProtocolText::from_diagnostic(&error.to_string())?,
+                                                        data: None,
+                                                        git_exit: None,
+                                                        typed: None,
+                                                    },
+                                                });
+                                                send(&mut socket, connection::message(binding.encode_response(&response, &request)?)?).await?;
+                                                continue;
+                                            }
+                                        };
                                         replay.accept(&request, &grant)?;
                                         let reservation = if chunk_permit.is_none() {
                                             request_size * REQUEST_BUFFER_COPIES + self.limits.response_bytes

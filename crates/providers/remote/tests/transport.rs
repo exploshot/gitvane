@@ -4,7 +4,7 @@ use std::net::Shutdown;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use std::time::Duration;
 
@@ -118,6 +118,7 @@ impl RpcOperation for Operation {
 #[derive(Default)]
 struct State {
     sessions: AtomicUsize,
+    grant_revoked: AtomicBool,
     started: AtomicUsize,
     cancelled: AtomicUsize,
     finished: AtomicUsize,
@@ -141,8 +142,8 @@ impl ReadHandler for Handler {
     }
     fn resolve_grant(&self, request: &RpcRequest<Operation>) -> Result<RemoteGrantId> {
         let grant = grant()?;
-        if request.grant_id != grant {
-            return Err(Error::RemoteTransport { reason: "fixture grant absent" });
+        if request.grant_id != grant || self.0.grant_revoked.load(Ordering::SeqCst) {
+            return Err(Error::RepositoryNotInSession { path: None });
         }
         Ok(grant)
     }
@@ -275,6 +276,32 @@ async fn connect_with(
     )
     .await?;
     Ok((client, task))
+}
+
+#[tokio::test]
+async fn revoked_grant_returns_authorization_refusals_without_closing_session() -> TestResult {
+    let state = Arc::new(State::default());
+    let server = server(Arc::clone(&state), limits())?;
+    let (client, task) = connect(server).await?;
+    let granted = grant()?;
+    state.grant_revoked.store(true, Ordering::SeqCst);
+    for value in [1, 2] {
+        let response =
+            timeout(WAIT, client.request(granted.clone(), Operation::Immediate { value }))
+                .await??;
+        assert!(
+            matches!(response, RpcResponse::Failure(failure) if failure.error.code == RpcFailureCode::Unauthorized)
+        );
+        assert_eq!(state.sessions.load(Ordering::SeqCst), 1);
+    }
+    state.grant_revoked.store(false, Ordering::SeqCst);
+    let response =
+        timeout(WAIT, client.request(granted, Operation::Immediate { value: 3 })).await??;
+    assert!(matches!(response, RpcResponse::Success(success) if success.result == 3));
+    client.shutdown().await?;
+    timeout(WAIT, task).await???;
+    assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
+    Ok(())
 }
 async fn scripted_handshake(
     stream: UnixStream,

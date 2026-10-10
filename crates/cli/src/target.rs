@@ -53,6 +53,9 @@ const REPOSITORY_SELECTION_OPERATION: &str = "cli_repository_selection";
 const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
 const TOKEN_UNREADABLE: &str = "daemon token could not be read";
 const NONCE_OPERATION: &str = "cli_handshake_nonce";
+const DAEMON_RUNTIME_INSPECTION: &str = "daemon_runtime_inspection";
+const DAEMON_SOCKET_INSPECTION: &str = "daemon_socket_inspection";
+const DAEMON_SOCKET_CONNECT: &str = "daemon_socket_connect";
 const REMOTE_REQUEST_EXCEEDS_LIMIT: &str = "remote request exceeds the negotiated transfer limit";
 const TOKEN_INVALID: &str = "daemon token must be exactly 32 bytes";
 const LOCAL_ONLY: &str = "this command runs only against a local repository";
@@ -1175,20 +1178,25 @@ impl Remote {
             let private = match private_runtime_directory(&runtime) {
                 Ok(private) => private,
                 Err(error) if explicit.is_some() => return Err(error),
-                Err(_) => continue,
+                Err(error) => return Err(error),
             };
             if !private {
                 continue;
             }
-            let stream = match tokio::time::timeout(
-                DAEMON_DISCOVERY_TIMEOUT,
-                UnixStream::connect(runtime.join(SOCKET_NAME)),
-            )
-            .await
-            {
-                Ok(Ok(stream)) => stream,
-                Ok(Err(_)) | Err(_) => continue,
-            };
+            let socket = runtime.join(SOCKET_NAME);
+            let stream =
+                match tokio::time::timeout(DAEMON_DISCOVERY_TIMEOUT, UnixStream::connect(&socket))
+                    .await
+                {
+                    Ok(Ok(stream)) => stream,
+                    Ok(Err(error)) => {
+                        if daemon_socket_absent(&socket, &error)? {
+                            continue;
+                        }
+                        return Err(daemon_io(DAEMON_SOCKET_CONNECT, &socket, error));
+                    }
+                    Err(_) => continue,
+                };
             let token = match read_token(&runtime.join(TOKEN_NAME)) {
                 Ok(token) => token,
                 Err(error) if explicit.is_some() => return Err(error),
@@ -1275,7 +1283,7 @@ fn private_runtime_directory(path: &Path) -> Result<bool, Failure> {
     let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-        Err(_) => return Err(daemon_error()),
+        Err(error) => return Err(daemon_io(DAEMON_RUNTIME_INSPECTION, path, error)),
     };
     if !metadata.is_dir()
         || metadata.file_type().is_symlink()
@@ -1288,14 +1296,39 @@ fn private_runtime_directory(path: &Path) -> Result<bool, Failure> {
 }
 
 pub(crate) async fn open_host_client(runtime: &Path) -> Result<Client, Failure> {
-    if !runtime.exists() {
-        return Err(daemon_error());
+    match std::fs::symlink_metadata(runtime) {
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => return Err(daemon_error()),
+        Err(error) => return Err(daemon_io(DAEMON_RUNTIME_INSPECTION, runtime, error)),
     }
     let secret = AuthSecret::from_bytes(read_token(&runtime.join(TOKEN_NAME))?);
-    let stream =
-        UnixStream::connect(runtime.join(SOCKET_NAME)).await.map_err(|_| daemon_error())?;
+    let socket = runtime.join(SOCKET_NAME);
+    let stream = match UnixStream::connect(&socket).await {
+        Ok(stream) => stream,
+        Err(error) => {
+            if daemon_socket_absent(&socket, &error)? {
+                return Err(daemon_error());
+            }
+            return Err(daemon_io(DAEMON_SOCKET_CONNECT, &socket, error));
+        }
+    };
     Ok(Client::connect_private_stream(stream, &secret, hello()?, TransportLimits::default())
         .await?)
+}
+
+fn daemon_socket_absent(socket: &Path, error: &std::io::Error) -> Result<bool, Failure> {
+    if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) {
+        return Ok(false);
+    }
+    match std::fs::symlink_metadata(socket) {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(daemon_io(DAEMON_SOCKET_INSPECTION, socket, error)),
+    }
+}
+
+fn daemon_io(operation: &'static str, path: &Path, error: std::io::Error) -> Failure {
+    Error::Repo { operation, path: Some(path.to_path_buf()), detail: error.to_string() }.into()
 }
 
 fn read_token(path: &Path) -> Result<[u8; TOKEN_BYTES], Failure> {

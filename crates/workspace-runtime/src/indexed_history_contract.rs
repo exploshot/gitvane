@@ -162,6 +162,7 @@ impl ReadOperation {
             | Self::StashShowPatch { .. }
             | Self::GraphPage { .. }
             | Self::LogPage { .. }
+            | Self::HistorySearch { .. }
             | Self::HistoryPurges {} => true,
             Self::ResolveRevision { revision, .. } => {
                 !revision.is_empty()
@@ -389,6 +390,26 @@ impl ReadResult {
             }
             (Self::ResolveRevision(oid), ReadOperation::ResolveRevision { .. }) => sha(oid),
             (Self::ResolveMergeBase(oid), ReadOperation::ResolveMergeBase { .. }) => sha(oid),
+            (Self::HistorySearch(value), ReadOperation::HistorySearch { .. }) => {
+                value.examined <= git_engine::MAX_HISTORY_SEARCH_COMMITS
+                    && value.hits.len() <= git_engine::MAX_HISTORY_SEARCH_HITS
+                    && value.hits.len() <= value.examined as usize
+                    && (!value.truncated
+                        || value.examined == git_engine::MAX_HISTORY_SEARCH_COMMITS
+                        || value.hits.len() == git_engine::MAX_HISTORY_SEARCH_HITS)
+                    && value.hits.iter().all(|hit| {
+                        git_engine::is_canonical_oid(&hit.sha)
+                            && hit.summary.chars().count()
+                                <= git_engine::MAX_HISTORY_SEARCH_SUMMARY_CHARS
+                    })
+                    && value
+                        .hits
+                        .iter()
+                        .map(|hit| &hit.sha)
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        == value.hits.len()
+            }
             (
                 Self::Remotes(_)
                 | Self::ResolveRepositoryProviderLink(_)

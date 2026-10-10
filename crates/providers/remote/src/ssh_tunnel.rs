@@ -301,9 +301,7 @@ impl SshTunnel {
                     match connection {
                         Ok(stream) if self.is_running() => return Ok(stream),
                         Ok(_) => return Err(SshTunnelError::SupervisorStopped),
-                        Err(error)
-                            if error.kind() == std::io::ErrorKind::ConnectionRefused
-                                || error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                         Err(source) => return Err(io("connect_forwarding_socket", source)),
                     }
                 }

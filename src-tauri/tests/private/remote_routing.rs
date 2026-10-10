@@ -103,8 +103,6 @@ const MUTATION_JOB: &str = "remote mutations do not accept a job identity";
 const WINDOW_UNREGISTERED: &str = "remote window not registered";
 const FIXTURE_HOST: &str = "fixture.example.test";
 const OUT_OF_SCOPE_HOST: &str = "other.example.test";
-const FOREIGN_ENDPOINT: &str = "remote endpoint belongs to another window";
-const REGISTRY_CLOSED: &str = "remote registry closed";
 const FOREIGN_JOB: &str = "remote job belongs to another window";
 const STALE_SEQUENCE: &str = "job sequence must increase";
 const DUPLICATE_JOB: &str = "job identity has already been submitted";
@@ -914,7 +912,7 @@ async fn unknown_foreign_and_unrouted_windows_are_refused_without_local_fallback
         (
             harness.route(SIDE),
             IpcError::from(Error::RepositoryNotInSession { path: None }),
-            transport_error(FOREIGN_ENDPOINT),
+            IpcError::from(Error::RepositoryNotInSession { path: None }),
         ),
         (
             None,
@@ -994,7 +992,7 @@ async fn closed_and_replaced_sessions_fence_pending_and_stale_requests() {
     let error = dispatched(route, &never_granted, ReadOperation::Branches {}).await.unwrap_err();
     assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
     let error = staged(route, &old, CHANGED_FILE, None).await.unwrap_err();
-    assert_eq!(error, transport_error(REGISTRY_CLOSED));
+    assert_eq!(error, IpcError::from(Error::RemoteSessionUnavailable));
 
     let released = harness.windows.take_for_release(MAIN).unwrap();
     assert!(released.is_some(), "reload must release the closed window before replacing it");
@@ -1504,7 +1502,7 @@ async fn remote_transports_refuse_job_shapes_and_foreign_routes_without_local_fa
 
     let refusals = [
         (harness.route(GHOST), transport_error(WINDOW_UNREGISTERED)),
-        (harness.route(SIDE), transport_error(FOREIGN_ENDPOINT)),
+        (harness.route(SIDE), IpcError::from(Error::RepositoryNotInSession { path: None })),
         (None, IpcError::from(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME })),
     ];
     assert_eq!(refusals.len(), 3);
@@ -1630,7 +1628,7 @@ async fn closing_the_window_during_a_remote_pull_reports_an_unknown_outcome() {
     assert_eq!(result.unwrap_err(), unknown_outcome());
     assert_eq!(poll_job(route, &job).unwrap().phase, unknown_phase());
     let error = transported(route, &endpoint, fetch(), &credentials, None).await.unwrap_err();
-    assert_eq!(error, transport_error(REGISTRY_CLOSED));
+    assert_eq!(error, IpcError::from(Error::RemoteSessionUnavailable));
 
     assert_eq!(harness.observed(0), [PULL_COMMAND]);
     assert_eq!(credentials.prompts(), 0, "expected vs actual desktop credential prompts");
@@ -1662,7 +1660,7 @@ async fn mismatched_transport_successes_report_unknown_outcomes() {
     assert_eq!(error.unwrap_err(), validation_error(TRANSPORT_JOB));
     let foreign = harness.route(SIDE);
     let error = transported(foreign, endpoint, push(), &credentials, None).await;
-    assert_eq!(error.unwrap_err(), transport_error(FOREIGN_ENDPOINT));
+    assert_eq!(error.unwrap_err(), IpcError::from(Error::RepositoryNotInSession { path: None }));
 
     let observed = harness.observed(0);
     assert_eq!(observed.len(), 3, "expected vs actual host transports");
@@ -1699,6 +1697,27 @@ fn host_credential_refusals_become_a_static_credential_error() {
     };
     assert_eq!(error, expected);
     assert!(!error.message.contains(HOST_SECRET));
+}
+
+#[test]
+fn unauthorized_grant_refusal_becomes_repository_scope_error() {
+    let failure = RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::Unauthorized,
+            message: ProtocolText::try_from("grant revoked".to_owned()).unwrap(),
+            data: None,
+            git_exit: None,
+            typed: None,
+        },
+    };
+    let error = rpc_failure_ipc_error(failure);
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
 }
 
 #[test]

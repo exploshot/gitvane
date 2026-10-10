@@ -815,6 +815,9 @@ export const useStacksStore = defineStore('stacks', {
         state.branchSummaryError = null
         if (state.createError !== null && REPOSITORY_GONE_ERROR_CODES.has(state.createError.code)) state.createError = null
         if (state.renameError !== null && REPOSITORY_GONE_ERROR_CODES.has(state.renameError.code)) state.renameError = null
+        for (const [stackId, error] of Object.entries(state.reconciliationErrors)) {
+          if (REPOSITORY_GONE_ERROR_CODES.has(error.code)) delete state.reconciliationErrors[stackId]
+        }
         if (state.discoveryState === 'available') void this.refreshOverlaps(repoPath)
         else {
           this.selectStack(repoPath, state.selectedStackId)

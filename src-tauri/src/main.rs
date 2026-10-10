@@ -70,6 +70,10 @@ const RELEASE_PROFILE_SCRIPT: &str = ";window.__GITVANE_E2E_PROFILE__ = false;";
 const E2E_PREVIEW_OPEN_COMMAND: &str = "open_preview_webrtc_fixture";
 #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
 const E2E_PREVIEW_CLOSE_COMMAND: &str = "close_preview_webrtc_fixture";
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const E2E_PREVIEW_SESSION_ID_ENV: &str = "GITVANE_E2E_PREVIEW_SESSION_ID";
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const E2E_PREVIEW_ENDPOINT_ENV: &str = "GITVANE_E2E_PREVIEW_ENDPOINT";
 const SQL_STORE_ALREADY_MANAGED: &str = "sql store state is already managed";
 const OVERLAP_DEBOUNCE: Duration = Duration::from_millis(250);
 const OVERLAP_STATE_UNAVAILABLE: &str = "overlap watch state is unavailable";
@@ -958,7 +962,7 @@ fn main() {
     let handler = specta_builder.invoke_handler();
     #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
     let handler = {
-        let fixture_handler = tauri::generate_handler![
+        let fixture_handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
             ngg::preview_commands::open_preview_webrtc_fixture,
             ngg::preview_commands::close_preview_webrtc_fixture,
         ];

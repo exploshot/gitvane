@@ -78,6 +78,7 @@ fn an_unavailable_repository_surfaces_only_when_no_admitted_worktree_matches() {
         "the fixture must fail admission as unavailable: {failure:?}"
     );
     let common = git_engine::repository_identity(surviving.to_str().unwrap()).unwrap();
+    let broken_common = scope.granted_common_for_path(&broken).unwrap().unwrap();
 
     let resolved = admitted_worktree_in_scope(&scope, &common);
 
@@ -87,11 +88,18 @@ fn an_unavailable_repository_surfaces_only_when_no_admitted_worktree_matches() {
         "an unreadable grant must not fail the lookup of another admitted repository"
     );
 
+    let unavailable = admitted_worktree_in_scope(&scope, &broken_common);
+
+    assert!(
+        matches!(&unavailable, Err(error) if shared_errors::is_repository_unavailable_code(error.code())),
+        "the vanished admitted repository must surface as unavailable: {unavailable:?}"
+    );
+
     let unmatched = root.path().join(UNMATCHED_COMMON_DIRECTORY);
     let missing = admitted_worktree_in_scope(&scope, &unmatched);
 
     assert!(
-        matches!(missing, Err(shared_errors::Error::RepositoryPathUnavailable { .. })),
-        "without a match the unavailable repository must surface: {missing:?}"
+        matches!(&missing, Err(shared_errors::Error::RepositoryNotInSession { .. })),
+        "an ungranted path must be refused: {missing:?}"
     );
 }

@@ -25,7 +25,7 @@ const props = withDefaults(defineProps<{
   changedPaths?: string[] | null
   changedPathsComplete?: boolean
   selectedPath?: string | null
-}>(), { browserVisible: true })
+}>(), { browserVisible: true, startAllowed: true })
 const emit = defineEmits<{ close: []; resize: [width: number]; viewportChange: [viewport: 'desktop' | 'tablet' | 'mobile'] }>()
 const store = usePreviewStore()
 const state = computed(() => store.records[props.tabId] ?? null)

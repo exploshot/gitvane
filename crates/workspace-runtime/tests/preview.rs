@@ -2757,6 +2757,9 @@ impl PreviewGuestLauncher for FakeLauncher {
             });
         }
         if !self.teardown_after_record.load(Ordering::SeqCst) {
+            if ownership.share_path.exists() || ownership.scratch_path.exists() {
+                return agents::microvm::preview::recover_preview_vm(ownership);
+            }
             assert!(!ownership.share_path.exists());
             assert!(!ownership.scratch_path.exists());
             return Ok(());

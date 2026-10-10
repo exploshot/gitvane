@@ -3459,6 +3459,17 @@ impl SessionBackend for NativeSessionBackend {
     }
 }
 
+pub fn native_virtualization_available() -> Result<()> {
+    #[cfg(target_os = "macos")]
+    verify_virtualization_entitlement()?;
+    #[cfg(target_os = "linux")]
+    {
+        super::linux::LinuxHost::check_kvm(&super::linux::RealLinuxHost)?;
+        super::linux::LinuxHost::check_user_namespace(&super::linux::RealLinuxHost)?;
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<TeardownReport> {
     if !matches!(

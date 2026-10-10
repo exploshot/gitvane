@@ -61,18 +61,48 @@ const tab = ref<RepoSettingsTab>('general')
 const structuralMergeEnabled = ref<boolean | null>(null)
 const structuralMergePending = ref(false)
 const structuralMergeError = ref(false)
+const osSandboxAgentsEnabled = ref<boolean | null>(null)
+const osSandboxPending = ref(false)
+const osSandboxError = ref(false)
 async function loadStructuralMergeSetting(path: string | null): Promise<void> {
   structuralMergeEnabled.value = null
   structuralMergeError.value = false
+  osSandboxAgentsEnabled.value = null
+  osSandboxError.value = false
   if (path === null) return
   try {
     const setting = unwrapIpc(await commands.getRepositorySettings(path))
-    if (repoPath.value === path) structuralMergeEnabled.value = setting.structuralMergeEnabled
+    if (repoPath.value === path) {
+      structuralMergeEnabled.value = setting.structuralMergeEnabled
+      osSandboxAgentsEnabled.value = setting.osSandboxAgentsEnabled
+    }
   } catch {
     if (repoPath.value === path) {
       structuralMergeEnabled.value = null
       structuralMergeError.value = true
+      osSandboxError.value = true
     }
+  }
+}
+async function toggleOsSandboxAgents(): Promise<void> {
+  const path = repoPath.value
+  if (path === null || osSandboxPending.value) return
+  if (osSandboxError.value) {
+    await loadStructuralMergeSetting(path)
+    return
+  }
+  if (osSandboxAgentsEnabled.value === null) return
+  osSandboxPending.value = true
+  try {
+    const setting = unwrapIpc(await commands.setOsSandboxAgentsEnabled(path, !osSandboxAgentsEnabled.value))
+    if (repoPath.value === path) {
+      osSandboxAgentsEnabled.value = setting.osSandboxAgentsEnabled
+      osSandboxError.value = false
+    }
+  } catch {
+    if (repoPath.value === path) osSandboxError.value = true
+  } finally {
+    osSandboxPending.value = false
   }
 }
 async function toggleStructuralMergeSetting(): Promise<void> {
@@ -150,7 +180,10 @@ watch(tab, selected => {
         <dl v-else><template v-for="remote in remoteIntegrations" :key="remote.name"><dt data-ui="repo.settings.integration.name">{{ remote.name }}</dt><dd data-ui="repo.settings.integration.status">{{ remote.status }}</dd></template></dl>
         <GcIssueTrackerSettings />
       </template>
-      <p v-else-if="tab === 'agents'">{{ copy.agentUnavailable }}</p>
+      <div v-else-if="tab === 'agents'">
+        <p>{{ copy.osSandboxAgentsDescription }}</p>
+        <button type="button" data-ui="repo.settings.os-sandbox-agents" :aria-pressed="osSandboxAgentsEnabled === true" :disabled="osSandboxPending || osSandboxAgentsEnabled === null && !osSandboxError" @click="toggleOsSandboxAgents">{{ osSandboxError ? copy.osSandboxAgentsFailed : osSandboxAgentsEnabled === null ? copy.osSandboxAgentsLoading : osSandboxAgentsEnabled ? copy.osSandboxAgentsEnabled : copy.osSandboxAgentsDisabled }}</button>
+      </div>
       <GcRepositorySubmoduleSettings
         v-else-if="tab === 'submodules'"
         :submodules="props.submodules" :submodule-state="submoduleState" :submodule-error="submoduleError"

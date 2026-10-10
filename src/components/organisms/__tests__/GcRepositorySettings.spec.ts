@@ -10,6 +10,7 @@ import type { ProviderAccountView, RemoteEntry } from '@/types/generated/binding
 
 const commands = vi.hoisted(() => ({
   listProviderAccounts: vi.fn(), getRepositorySettings: vi.fn(), setRepositorySettings: vi.fn(),
+  setOsSandboxAgentsEnabled: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -44,11 +45,29 @@ beforeEach(() => {
   resetProviderAccountsBootstrap()
   setActivePinia(createPinia())
   commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [GITHUB_ACCOUNT], unavailable: [] } })
-  commands.getRepositorySettings.mockResolvedValue({ status: 'ok', data: { structuralMergeEnabled: true } })
-  commands.setRepositorySettings.mockResolvedValue({ status: 'ok', data: { structuralMergeEnabled: false } })
+  commands.getRepositorySettings.mockResolvedValue({ status: 'ok', data: { structuralMergeEnabled: true, osSandboxAgentsEnabled: false } })
+  commands.setRepositorySettings.mockResolvedValue({ status: 'ok', data: { structuralMergeEnabled: false, osSandboxAgentsEnabled: false } })
+  commands.setOsSandboxAgentsEnabled.mockResolvedValue({ status: 'ok', data: { structuralMergeEnabled: true, osSandboxAgentsEnabled: true } })
 })
 
 describe('GcRepositorySettings integrations', () => {
+  it('requires an explicit repository opt-in for weaker OS sandbox isolation', async () => {
+    const repository = useRepositoryStore()
+    repository.repoPath = '/repo/main'
+    const wrapper = mountSettings()
+    await flushPromises()
+    const agentsTab = wrapper.findAll('nav button').find(button => button.text() === WORKBENCH_COPY.agents)
+    expect(agentsTab).toBeDefined()
+    await agentsTab?.trigger('click')
+    const toggle = wrapper.get('[data-ui="repo.settings.os-sandbox-agents"]')
+    expect(toggle.attributes('aria-pressed')).toBe('false')
+    expect(wrapper.text()).toContain('weaker isolation')
+    await toggle.trigger('click')
+    await flushPromises()
+    expect(commands.setOsSandboxAgentsEnabled).toHaveBeenCalledWith('/repo/main', true)
+    expect(toggle.attributes('aria-pressed')).toBe('true')
+  })
+
   it('reads and toggles structural merge resolution', async () => {
     const repository = useRepositoryStore()
     repository.repoPath = '/repo/main'

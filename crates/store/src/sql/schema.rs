@@ -887,6 +887,7 @@ diesel::table! {
     repository_settings (repository_identity) {
         repository_identity -> Text,
         structural_merge_enabled -> Bool,
+        os_sandbox_agents_enabled -> Bool,
     }
 }
 

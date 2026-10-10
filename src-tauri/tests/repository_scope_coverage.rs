@@ -4860,6 +4860,11 @@ fn repository_settings_commands_use_admitted_identity_and_runtime_store_operatio
     let operations = [
         ("get_repository_settings", "read", "run_repository_identity_operation"),
         ("set_repository_settings", "set", "run_custom_repository_identity_mutation"),
+        (
+            "set_os_sandbox_agents_enabled",
+            "set_os_sandbox_agents",
+            "run_custom_repository_identity_mutation",
+        ),
     ];
     for (name, operation, chokepoint) in operations {
         let command = functions.get(name).expect("repository settings command");
@@ -4878,6 +4883,12 @@ fn repository_settings_commands_use_admitted_identity_and_runtime_store_operatio
     assert!(
         history_call_names(&runtime_functions.get("set").expect("set").block)
             .contains("put_repository_settings")
+    );
+    assert!(
+        history_call_names(
+            &runtime_functions.get("set_os_sandbox_agents").expect("OS sandbox setting").block
+        )
+        .contains("put_repository_settings")
     );
 }
 

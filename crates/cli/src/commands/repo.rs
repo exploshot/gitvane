@@ -42,6 +42,7 @@ const SETTINGS_REVIEW_ORDER_LABEL: &str = "review order";
 const SETTINGS_DEPENDENCY_SCAN_LABEL: &str = "dependency scan";
 const SETTINGS_BRANCH_INTEGRATION_LABEL: &str = "branch integration";
 const SETTINGS_STRUCTURAL_MERGE_LABEL: &str = "structural merge";
+const SETTINGS_OS_SANDBOX_AGENTS_LABEL: &str = "OS sandbox agents (weaker isolation)";
 const SETTINGS_ONLINE: &str = "online";
 const SETTINGS_OFFLINE: &str = "offline";
 const SETTINGS_ENABLED: &str = "enabled";
@@ -165,6 +166,7 @@ struct SettingsScopes {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SettingsKey {
     StructuralMergeEnabled,
+    OsSandboxAgentsEnabled,
     RestoreSessionOnLaunch,
     AppearanceDensity,
     AppearanceTheme,
@@ -185,6 +187,7 @@ impl SettingsKey {
     fn parse(key: &str) -> Result<Self, Error> {
         match key {
             "repository.structuralMergeEnabled" => Ok(Self::StructuralMergeEnabled),
+            "repository.osSandboxAgentsEnabled" => Ok(Self::OsSandboxAgentsEnabled),
             "app.general.restoreSessionOnLaunch" => Ok(Self::RestoreSessionOnLaunch),
             "app.appearance.density" => Ok(Self::AppearanceDensity),
             "app.appearance.theme" => Ok(Self::AppearanceTheme),
@@ -209,6 +212,10 @@ impl SettingsKey {
         match self {
             Self::StructuralMergeEnabled => {
                 settings.repository.structural_merge_enabled =
+                    value.parse().map_err(|_| invalid())?
+            }
+            Self::OsSandboxAgentsEnabled => {
+                settings.repository.os_sandbox_agents_enabled =
                     value.parse().map_err(|_| invalid())?
             }
             Self::RestoreSessionOnLaunch => {
@@ -405,7 +412,7 @@ pub fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Output, F
 
 fn settings_text(settings: &SettingsScopes) -> String {
     format!(
-        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}\n",
+        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {SETTINGS_OS_SANDBOX_AGENTS_LABEL} {}\n",
         settings.app.review_order.version,
         if settings.app.dependency_insights.online_scan_enabled {
             SETTINGS_ONLINE
@@ -414,6 +421,11 @@ fn settings_text(settings: &SettingsScopes) -> String {
         },
         settings.app.branch_integration.default_operation,
         if settings.repository.structural_merge_enabled {
+            SETTINGS_ENABLED
+        } else {
+            SETTINGS_DISABLED
+        },
+        if settings.repository.os_sandbox_agents_enabled {
             SETTINGS_ENABLED
         } else {
             SETTINGS_DISABLED
@@ -452,6 +464,14 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                                 metadata.common(),
                                 settings.repository.structural_merge_enabled,
                             )?;
+                        }
+                        SettingsKey::OsSandboxAgentsEnabled => {
+                            settings.repository =
+                                workspace_runtime::repository_settings::set_os_sandbox_agents(
+                                    &store,
+                                    metadata.common(),
+                                    settings.repository.os_sandbox_agents_enabled,
+                                )?;
                         }
                         _ => operational_settings::save_app_settings(&store, &settings.app)?,
                     }

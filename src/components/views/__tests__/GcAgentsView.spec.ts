@@ -47,6 +47,7 @@ const commands = vi.hoisted(() => ({
   openLocalPullRequest: vi.fn(), createLocalPullRequest: vi.fn(), advanceLocalPullRequest: vi.fn(),
   resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(),
   getWorktreeState: vi.fn(),
+  getRepositorySettings: vi.fn(),
 }))
 
 vi.mock('@/api/agentRuns', () => ({ ...mocks, AgentRunApiError: class extends Error {} }))
@@ -98,6 +99,9 @@ beforeEach(() => {
     localRepositoryId: 'local-repository', repoPath: AGENT_TEST_REPOSITORY, grantRecoveryCount: 0,
   } })
   commands.resolveReviewPullRequestId.mockResolvedValue({ status: 'ok', data: 'pull-request' })
+  commands.getRepositorySettings.mockResolvedValue({ status: 'ok', data: {
+    structuralMergeEnabled: true, osSandboxAgentsEnabled: false,
+  } })
 })
 
 function mountView(path: string | null = AGENT_TEST_REPOSITORY, targetRunId: string | null = null) {
@@ -921,6 +925,22 @@ describe('GcAgentsView', () => {
     await wrapper.get('[data-modal-close]').trigger('click')
     expect(wrapper.find('[data-ui="agent-author.form"]').exists()).toBe(false)
     expect(mocks.startAgentRun).not.toHaveBeenCalled()
+  })
+
+  it('labels an opted-in OS sandbox as weaker before and during a run', async () => {
+    commands.getRepositorySettings.mockResolvedValue({ status: 'ok', data: {
+      structuralMergeEnabled: true, osSandboxAgentsEnabled: true,
+    } })
+    const sandboxRun = agentRun({ actualIsolation: 'osSandbox' })
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [sandboxRun], nextCursor: null })
+    mocks.getAgentRunDetail.mockResolvedValue({ run: sandboxRun, worktreeAvailability: 'none',
+      steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null })
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.new-task"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-author.os-sandbox-warning"]').text()).toContain('weaker')
+    await wrapper.get('[data-modal-close]').trigger('click')
+    expect(wrapper.text()).toContain(AGENT_WORKBENCH_COPY.osSandboxIsolation)
   })
 
   it('tracks agent loading through Background tasks', async () => {

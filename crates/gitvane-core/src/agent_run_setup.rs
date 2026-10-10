@@ -240,13 +240,29 @@ pub fn initialize_run_services(
                 .transpose()
         });
     let mut local_check_vm = None;
-    match isolated {
-        Ok(Some(runner)) => {
+    match (agents::microvm::session::native_virtualization_available(), isolated) {
+        (Ok(()), Ok(Some(runner))) => {
             services = services.with_micro_vm_runner(Arc::clone(&runner));
             local_check_vm = Some(runner);
         }
-        Ok(None) => {}
-        Err(error) => eprintln!("{ISOLATION_UNAVAILABLE}: {error}"),
+        (
+            Err(Error::MicroVmRefused {
+                reason:
+                    MicroVmRefusal::MissingKvm
+                    | MicroVmRefusal::MissingEntitlement
+                    | MicroVmRefusal::UserNamespaceDenied,
+                ..
+            }),
+            _,
+        ) => {
+            if agents::os_sandbox::available() {
+                services = services.with_os_sandbox_runner()?;
+            }
+        }
+        (Ok(()), Ok(None)) => {}
+        (Ok(()), Err(error)) | (Err(error), _) => {
+            eprintln!("{ISOLATION_UNAVAILABLE}: {error}");
+        }
     }
     Ok((Arc::new(services), local_check_vm))
 }

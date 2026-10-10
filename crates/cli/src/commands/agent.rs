@@ -17,7 +17,7 @@ use shared_types::agent_history::{
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunRequest, AgentWorktreeOwnership,
-    AgentWorktreeOwnershipSnapshot, RunState,
+    AgentWorktreeOwnershipSnapshot, IsolationClass, RunState,
 };
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
@@ -37,6 +37,7 @@ const AGENT_REMOTE_UNAVAILABLE: &str = "remote agent runtime";
 const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const REPOSITORY_MISMATCH: &str = "agent run request targets a different repository";
 const REQUEST_INVALID: &str = "agent run request is invalid";
+const OS_SANDBOX_WEAKER_LABEL: &str = "\tOS sandbox (weaker isolation)";
 const PROFILE_INVALID: &str = "model account profile is invalid";
 const ORDER_INVALID: &str = "model account order is invalid";
 const RETENTION_INVALID: &str = "model pool history retention settings are invalid";
@@ -936,13 +937,21 @@ fn field(value: &str) -> String {
 }
 
 fn run_line(run: &AgentRun) -> String {
+    let isolation = if run.required_isolation == IsolationClass::OsSandbox
+        || run.actual_isolation == Some(IsolationClass::OsSandbox)
+    {
+        OS_SANDBOX_WEAKER_LABEL
+    } else {
+        ""
+    };
     format!(
-        "{}\t{:?}\t{:?}\t{}\t{}",
+        "{}\t{:?}\t{:?}\t{}\t{}{}",
         run.run_id,
         run.kind,
         run.state,
         run.revision,
-        run.worktree_path.as_deref().map_or_else(String::new, field)
+        run.worktree_path.as_deref().map_or_else(String::new, field),
+        isolation,
     )
 }
 

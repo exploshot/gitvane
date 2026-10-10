@@ -297,6 +297,21 @@ pub async fn set_repository_settings(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn set_os_sandbox_agents_enabled(
+    repo_path: String,
+    enabled: bool,
+) -> Result<RepositorySettings, IpcError> {
+    let store = store::open_peer_sql_store(&workspace_runtime::data_dir::app_data_dir()?)
+        .map_err(IpcError::from)?;
+    dispatch::run_custom_repository_identity_mutation(repo_path, move |_, common, checkpoint| {
+        checkpoint()?;
+        workspace_runtime::repository_settings::set_os_sandbox_agents(&store, &common, enabled)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_repository_change_token(
     repo_path: String,
     window: tauri::Window,

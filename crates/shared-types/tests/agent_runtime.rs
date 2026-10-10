@@ -101,6 +101,18 @@ fn run() -> AgentRun {
 }
 
 #[test]
+fn os_sandbox_run_serializes_its_weaker_isolation_class() {
+    let mut sandbox = run();
+    sandbox.required_isolation = IsolationClass::OsSandbox;
+    sandbox.actual_isolation = Some(IsolationClass::OsSandbox);
+    sandbox.validate().expect("valid OS sandbox run");
+    let wire = serde_json::to_value(&sandbox).expect("serialized run");
+    assert_eq!(wire["requiredIsolation"], json!("osSandbox"));
+    assert_eq!(wire["actualIsolation"], json!("osSandbox"));
+    assert_eq!(serde_json::from_value::<AgentRun>(wire).expect("round trip"), sandbox);
+}
+
+#[test]
 fn run_id_round_trip_rejects_malformed() {
     let run = run_id();
     let worktree = worktree_id();

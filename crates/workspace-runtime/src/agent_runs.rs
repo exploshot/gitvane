@@ -711,7 +711,7 @@ impl RunServices {
     async fn retry_terminal_direct_recoveries(&self) -> Result<bool> {
         let direct =
             agents::DirectProcessRunner::new(Arc::clone(&self.leases), Arc::clone(&self.store));
-        let runner: &dyn AgentRunner = if self.runner.isolation() == IsolationClass::DirectProcess {
+        let runner: &dyn AgentRunner = if self.runner.isolation() != IsolationClass::MicroVm {
             self.runner.as_ref()
         } else {
             &direct
@@ -870,6 +870,17 @@ impl RunServices {
         self.runner = runner;
         self.runner_configured = true;
         self
+    }
+
+    pub fn with_os_sandbox_runner(mut self) -> Result<Self> {
+        let runner: Arc<dyn AgentRunner> = Arc::new(agents::DirectProcessRunner::os_sandbox(
+            Arc::clone(&self.leases),
+            Arc::clone(&self.store),
+        )?);
+        self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
+        self.runner = runner;
+        self.runner_configured = true;
+        Ok(self)
     }
 
     pub fn with_mcp_host(mut self, host: Arc<dyn RunMcpHost>) -> Self {
@@ -1136,6 +1147,9 @@ impl RunServices {
     }
 
     fn account_package(&self, record: &AgentRunRecord) -> Result<Option<PoolPackage>> {
+        if record.run.required_isolation == IsolationClass::OsSandbox {
+            return Ok(None);
+        }
         if self.current_account_pool()?.is_none() {
             if (self.require_account_pool || self.durable_account_pool)
                 && record.run.required_isolation == IsolationClass::MicroVm
@@ -1252,7 +1266,7 @@ impl RunServices {
         if isolation == IsolationClass::DirectProcess {
             return Ok(Arc::clone(&self.runner));
         }
-        if isolation != IsolationClass::MicroVm {
+        if !matches!(isolation, IsolationClass::MicroVm | IsolationClass::OsSandbox) {
             return Err(isolation_unavailable());
         }
         Ok(Arc::clone(&self.runner))
@@ -1429,6 +1443,20 @@ impl RunServices {
         {
             return Err(isolation_unavailable());
         }
+        let required = if self.runner_configured
+            && self.runner.isolation() == IsolationClass::OsSandbox
+            && matches!(
+                request.required_isolation,
+                IsolationClass::MicroVm | IsolationClass::OsSandbox
+            ) {
+            let admission = self.scope.admit(Path::new(&request.repository_path))?;
+            self.require_os_sandbox_opt_in(admission.common())?;
+            IsolationClass::OsSandbox
+        } else if request.required_isolation == IsolationClass::OsSandbox {
+            return Err(isolation_unavailable());
+        } else {
+            required
+        };
         #[cfg(feature = "test-support")]
         let required = if request.required_isolation == IsolationClass::DirectProcess
             && self.runner_configured
@@ -1436,7 +1464,7 @@ impl RunServices {
         {
             IsolationClass::DirectProcess
         } else {
-            IsolationClass::MicroVm
+            required
         };
         AgentRunRequest::new(
             request.run_id,
@@ -1447,6 +1475,16 @@ impl RunServices {
             request.input,
         )?
         .with_origin(request.display_name, request.provider, request.ticket_ref)
+    }
+
+    fn require_os_sandbox_opt_in(&self, common_directory: &Path) -> Result<()> {
+        self.scope.require_granted_common_directory(common_directory)?;
+        if !crate::repository_settings::read(self.store.as_ref(), common_directory)?
+            .os_sandbox_agents_enabled
+        {
+            return Err(isolation_unavailable());
+        }
+        Ok(())
     }
 
     async fn try_dispatch_locked(
@@ -1647,6 +1685,9 @@ impl RunServices {
         lane_launch: Option<LaneLaunch>,
     ) -> Result<AgentRun> {
         self.select_runner(run.required_isolation)?;
+        if run.required_isolation == IsolationClass::OsSandbox {
+            self.require_os_sandbox_opt_in(Path::new(&run.repository_id))?;
+        }
         let run_id = run.run_id;
         let record = self.store.get_agent_run(run_id).await?;
         if record.run.revision != run.revision || record.run.state != RunState::Queued {
@@ -2693,8 +2734,8 @@ impl RunServices {
             .leases
             .register_worktree(authority)
             .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
-        let guest_mcp = self
-            .guest_mcp_admission(
+        let guest_mcp = if prepared.run.required_isolation == IsolationClass::MicroVm {
+            self.guest_mcp_admission(
                 GuestMcpRun { run_id, run_kind: prepared.run.kind },
                 repository_identity.as_str(),
                 &repository_path,
@@ -2702,7 +2743,10 @@ impl RunServices {
                 permit.grant().record().fence().get(),
                 launch.limits.max_runtime,
             )
-            .await?;
+            .await?
+        } else {
+            None
+        };
         let host_mcp = guest_mcp
             .as_ref()
             .map(|admission| (admission.grant.clone(), admission.effective.clone()));
@@ -3108,7 +3152,10 @@ impl RunServices {
     pub async fn get_session_description(&self, run_id: AgentRunId) -> Result<SessionDescription> {
         let run = self.get(run_id).await?;
         if run.required_isolation != IsolationClass::MicroVm
-            || run.actual_isolation == Some(IsolationClass::DirectProcess)
+            || matches!(
+                run.actual_isolation,
+                Some(IsolationClass::DirectProcess | IsolationClass::OsSandbox)
+            )
         {
             return Err(isolation_unavailable());
         }
@@ -3298,6 +3345,9 @@ impl RunServices {
             return Err(run_error(AgentRunError::InputUnavailable { run_id: run_id.to_hex() }));
         }
         self.select_runner(record.run.required_isolation)?;
+        if record.run.required_isolation == IsolationClass::OsSandbox {
+            self.require_os_sandbox_opt_in(Path::new(&record.run.repository_id))?;
+        }
         #[cfg(feature = "test-support")]
         if record.run.required_isolation == IsolationClass::DirectProcess
             && (record.run.kind != RunKind::LocalTask

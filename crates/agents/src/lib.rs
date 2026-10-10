@@ -19,6 +19,7 @@ pub use worker::{
     OwnedWorker, WorkerContext, WorkerStartChecks, WorkerTiming, cancellation_refusal,
     start_owned_worker,
 };
+pub mod os_sandbox;
 mod process;
 #[cfg(feature = "test-support")]
 pub use process::process_identity_json_for_test;

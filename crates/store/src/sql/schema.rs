@@ -1006,6 +1006,7 @@ diesel::table! {
         id -> Text,
         repository_identity -> Text,
         trunk_branch -> Text,
+        display_name -> Nullable<Text>,
         schema_version -> Integer,
         provenance -> Text,
         discovered_provider -> Nullable<Text>,
@@ -1123,6 +1124,34 @@ diesel::table! {
     }
 }
 
+diesel::table! {
+    flow_definitions (id) {
+        id -> Text,
+        name -> Text,
+        archived -> Integer,
+        draft_json -> Text,
+        latest_version -> Integer,
+    }
+}
+
+diesel::table! {
+    flow_versions (flow_id, number) {
+        flow_id -> Text,
+        number -> Integer,
+        definition_json -> Text,
+    }
+}
+
+diesel::table! {
+    flow_simulations (id) {
+        id -> Integer,
+        flow_id -> Text,
+        simulation_json -> Text,
+    }
+}
+
+diesel::joinable!(flow_versions -> flow_definitions (flow_id));
+diesel::joinable!(flow_simulations -> flow_definitions (flow_id));
 diesel::joinable!(draft_comment -> review_draft (review_draft_id));
 diesel::joinable!(local_agent_review_suggestions -> local_agent_review_reports (run_id));
 diesel::joinable!(pr_inbox_last_used_filter -> saved_pr_inbox_filter (saved_filter_id));
@@ -1179,6 +1208,9 @@ diesel::joinable!(review_mark_head -> provider_repository (provider_repository_i
 diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    flow_definitions,
+    flow_versions,
+    flow_simulations,
     preview_settings,
     preview_sessions,
     preview_vm_ownership,

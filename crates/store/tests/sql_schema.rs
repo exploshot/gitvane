@@ -1,4 +1,5 @@
 use diesel::prelude::*;
+use diesel::sql_query;
 use store::SQL_TABLE_NAMES;
 use store::sql_schema::{
     advisory_corpus_pointer, agent_artifacts, agent_egress_denial_overflow, agent_egress_denials,
@@ -1090,6 +1091,7 @@ fn every_declared_column_survives_the_applied_migrations() {
             stack::id,
             stack::repository_identity,
             stack::trunk_branch,
+            stack::display_name,
             stack::schema_version,
             stack::provenance,
             stack::discovered_provider,
@@ -1097,7 +1099,9 @@ fn every_declared_column_survives_the_applied_migrations() {
             stack::updated_at,
         ))
         .limit(ZERO_ROWS)
-        .load::<(String, String, String, i32, String, Option<String>, i64, i64)>(&mut connection)
+        .load::<(String, String, String, Option<String>, i32, String, Option<String>, i64, i64)>(
+            &mut connection,
+        )
         .expect("stack projection");
     assert!(stacks.is_empty());
     covered += 1;
@@ -1451,6 +1455,15 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, i64)>(&mut connection)
         .expect("egress overflow projection");
     covered += 1;
+
+    for query in [
+        "SELECT id, name, archived, draft_json, latest_version FROM flow_definitions LIMIT 0",
+        "SELECT flow_id, number, definition_json FROM flow_versions LIMIT 0",
+        "SELECT id, flow_id, simulation_json FROM flow_simulations LIMIT 0",
+    ] {
+        sql_query(query).execute(&mut connection).expect("flow table projection");
+        covered += 1;
+    }
 
     let preview_settings_rows = preview_settings::table
         .select((

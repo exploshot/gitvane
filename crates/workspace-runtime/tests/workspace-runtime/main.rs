@@ -42,6 +42,8 @@ mod dependency_boundary;
 mod file_hotspots;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
+#[path = "../flows.rs"]
+mod flows;
 #[path = "../graph_cache.rs"]
 mod graph_cache;
 #[path = "../graph_insights_contract.rs"]

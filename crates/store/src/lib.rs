@@ -194,6 +194,10 @@ pub use sql::agent_tooling::{
     MAX_TOOL_CALLS_PER_RUN, append_tool_call, list_tool_calls, put_model_provenance,
     set_server_activation,
 };
+pub use sql::flows::{
+    create_flow, get_flow, list_flows, record_flow_simulation, save_flow_draft, save_flow_version,
+    set_flow_archived,
+};
 pub use sql::microvm::{MicroVmRecord, MicroVmRepository, NewMicroVmRecord};
 pub use sql::network_mount::{
     is_local_linux_filesystem, is_local_macos_filesystem, require_local_linux_filesystem,
@@ -230,9 +234,9 @@ pub use sql::{
     find_stack_operation, import_stack, list_incomplete_stack_operations,
     list_recoverable_stack_operations, list_stacks_for_repository, load_stack,
     load_stack_operation_restore_edges, load_stack_with_import, prune_stack_operation_retention,
-    record_submission_binding, replace_stack_if_unchanged, set_stack_operation_step_state,
-    stack_operation_in_flight, stack_revision, transition_stack_operation_state, write_stack,
-    write_stack_at_revision,
+    record_submission_binding, rename_stack, replace_stack_if_unchanged,
+    set_stack_operation_step_state, stack_operation_in_flight, stack_revision,
+    transition_stack_operation_state, write_stack, write_stack_at_revision,
 };
 pub use sql::{
     APPLY_INBOX_PAGE_OPERATION, AnchorState, BEGIN_INBOX_SWEEP_OPERATION,

@@ -12,6 +12,7 @@ pub mod conflicts;
 pub mod dependency;
 pub mod diff;
 pub mod feedback;
+pub mod flow;
 pub mod git;
 pub mod graph;
 pub mod history;
@@ -138,10 +139,16 @@ const MCP_RETENTION_AUTHORIZATION_HELP: &str =
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
+const FLOW_ABOUT: &str = "Manage orchestration flow definitions";
 const INSIGHTS_ABOUT: &str = "Inspect repository insights";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = FLOW_ABOUT)]
+    Flow {
+        #[command(subcommand)]
+        command: flow::FlowCommand,
+    },
     #[command(about = INSIGHTS_ABOUT)]
     Insights {
         #[command(subcommand)]
@@ -607,6 +614,7 @@ where
         return schema::run();
     }
     let command = match command {
+        Command::Flow { command } => return flow::run(command).await,
         Command::Account { command } => return account::run(command).await,
         Command::Issue { command } => return issue::run(command, global).await,
         Command::Feedback { command } => return feedback::run(command).await,
@@ -714,6 +722,7 @@ async fn dispatch(
                 | insights::InsightsCommand::Owners { .. }
                 | insights::InsightsCommand::Coupling { .. }),
         } => insights::run_history(command, target).await,
+        Command::Flow { command } => flow::run(command).await,
         Command::Dependency { command } => {
             dependency::run(command, target, host_network_allowed).await
         }

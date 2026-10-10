@@ -34,6 +34,15 @@ use crate::remote_connections::service::RemoteConnectionService;
 const STACK_STORE_UNAVAILABLE: &str = "stack SQL store is not registered with the application";
 const STACK_BRANCH_SUMMARY_STALE: &str = "stack changed; refresh before reading branch details";
 const OVERLAP_PATH_NOT_UTF8: &str = "worktree path is not valid UTF-8";
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateStackRequest {
+    pub display_name: String,
+    pub trunk_branch: String,
+    pub initial_branch: String,
+}
+
 static OVERLAP_COORDINATOR: OnceLock<workspace_runtime::overlap::OverlapCoordinator> =
     OnceLock::new();
 impl StackImportProviderSource for ProviderService {
@@ -314,15 +323,47 @@ pub async fn update_stack_impl(
     store: Arc<store::SqlStore>,
     repo_path: String,
     stack: Stack,
+    display_name: Option<String>,
 ) -> Result<Stack, IpcError> {
     let target = repo_path.clone();
     dispatch::run_repository_stack_mutation(route, repo_path, None, move |canonical, context| {
-        gitvane_core::stack_commands::update_stack_impl(
+        match display_name {
+            Some(display_name) => gitvane_core::stack_commands::rename_stack_impl(
+                &STACK_SERVICES,
+                store,
+                stack,
+                display_name,
+                canonical,
+            ),
+            None => gitvane_core::stack_commands::update_stack_impl(
+                &STACK_SERVICES,
+                store,
+                target,
+                stack,
+                canonical,
+                &context,
+            ),
+        }
+    })
+    .await
+}
+
+pub async fn create_stack_impl(
+    route: Option<RemoteRoute<'_>>,
+    store: Arc<store::SqlStore>,
+    repo_path: String,
+    display_name: String,
+    trunk_branch: String,
+    initial_branch: String,
+) -> Result<Stack, IpcError> {
+    dispatch::run_repository_stack_mutation(route, repo_path, None, move |canonical, context| {
+        gitvane_core::stack_commands::create_named_stack_impl(
             &STACK_SERVICES,
             store,
-            target,
-            stack,
             canonical,
+            display_name,
+            trunk_branch,
+            initial_branch,
             &context,
         )
     })
@@ -911,9 +952,31 @@ pub async fn read_stack_branch_summaries(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn create_stack(
+    repo_path: String,
+    request: CreateStackRequest,
+    store: State<'_, Arc<store::SqlStore>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<Stack, IpcError> {
+    create_stack_impl(
+        crate::ipc::route(&window, &remote, &windows),
+        Arc::clone(store.inner()),
+        repo_path,
+        request.display_name,
+        request.trunk_branch,
+        request.initial_branch,
+    )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn update_stack(
     repo_path: String,
     stack: Stack,
+    display_name: Option<String>,
     store: State<'_, Arc<store::SqlStore>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
@@ -924,6 +987,7 @@ pub async fn update_stack(
         Arc::clone(store.inner()),
         repo_path,
         stack,
+        display_name,
     )
     .await
 }

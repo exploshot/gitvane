@@ -20,41 +20,15 @@ use store::{
 use tempfile::TempDir;
 
 pub const REPOSITORY_ID_SEED: &str = "a1";
-pub const EMBEDDED_MIGRATION_COUNT: usize = 103;
-const CONTIGUOUS_MIGRATION_COUNT: usize = 89;
-const PROCESS_IDENTITY_MIGRATION_VERSION: &str = "00000000000091";
-const RETENTION_SWEEP_STATUS_MIGRATION_VERSION: &str = "00000000000092";
-const BUS_MAILBOX_REVISION_MIGRATION_VERSION: &str = "00000000000093";
-const PREVIEW_MIGRATION_VERSION: &str = "00000000000095";
-const PREVIEW_SCOPE_RECOVERY_MIGRATION_VERSION: &str = "00000000000096";
-const PREVIEW_SNAPSHOT_MIGRATION_VERSION: &str = "00000000000097";
-const PREVIEW_VM_OWNERSHIP_MIGRATION_VERSION: &str = "00000000000098";
-const PREVIEW_RUNNING_MIGRATION_VERSION: &str = "00000000000099";
-const EGRESS_LEDGER_MIGRATION_VERSION: &str = "00000000000103";
-const REVIEW_DRAFT_SUBMISSION_STARTED_MIGRATION_VERSION: &str = "00000000000094";
-const PROVIDER_REPOSITORY_SUPERSEDED_MIGRATION_VERSION: &str = "00000000000102";
-const PULL_REQUEST_DISPLAY_MIGRATION_VERSION: &str = "00000000000100";
-const AGENT_RUN_ORIGIN_MIGRATION_VERSION: &str = "00000000000101";
-const PULL_REQUEST_FLOW_MIGRATION_VERSION: &str = "00000000000104";
+pub const EMBEDDED_MIGRATION_COUNT: usize = 105;
+pub const RESERVED_MIGRATION_VERSION: usize = 90;
+pub const LATEST_MIGRATION_VERSION: usize = 106;
 
 pub fn expected_migration_versions() -> Vec<String> {
-    let mut versions: Vec<String> =
-        (1..=CONTIGUOUS_MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
-    versions.push(PROCESS_IDENTITY_MIGRATION_VERSION.to_owned());
-    versions.push(RETENTION_SWEEP_STATUS_MIGRATION_VERSION.to_owned());
-    versions.push(BUS_MAILBOX_REVISION_MIGRATION_VERSION.to_owned());
-    versions.push(REVIEW_DRAFT_SUBMISSION_STARTED_MIGRATION_VERSION.to_owned());
-    versions.push(PREVIEW_MIGRATION_VERSION.to_owned());
-    versions.push(PREVIEW_SCOPE_RECOVERY_MIGRATION_VERSION.to_owned());
-    versions.push(PREVIEW_SNAPSHOT_MIGRATION_VERSION.to_owned());
-    versions.push(PREVIEW_VM_OWNERSHIP_MIGRATION_VERSION.to_owned());
-    versions.push(PREVIEW_RUNNING_MIGRATION_VERSION.to_owned());
-    versions.push(PULL_REQUEST_DISPLAY_MIGRATION_VERSION.to_owned());
-    versions.push(AGENT_RUN_ORIGIN_MIGRATION_VERSION.to_owned());
-    versions.push(PROVIDER_REPOSITORY_SUPERSEDED_MIGRATION_VERSION.to_owned());
-    versions.push(EGRESS_LEDGER_MIGRATION_VERSION.to_owned());
-    versions.push(PULL_REQUEST_FLOW_MIGRATION_VERSION.to_owned());
-    versions
+    (1..=LATEST_MIGRATION_VERSION)
+        .filter(|version| *version != RESERVED_MIGRATION_VERSION)
+        .map(|version| format!("{version:014}"))
+        .collect()
 }
 pub const WORKTREE_ID_SEED: &str = "b2";
 pub const PROVIDER_ACCOUNT_ID_SEED: &str = "c3";
@@ -676,6 +650,7 @@ pub fn stack(
         id: id.to_string(),
         repository_identity: repository_identity.to_string(),
         trunk_branch: "main".to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION as i32,
         provenance: StackProvenanceRecord::Native,
         nodes,

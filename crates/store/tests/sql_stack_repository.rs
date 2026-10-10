@@ -1,11 +1,14 @@
 // see NGG-369
 
+use std::sync::{Barrier, mpsc};
+
 use diesel::prelude::*;
 use shared_errors::{Error, StackRejection};
 use store::{
-    StackOperationRecord, StackOperationStateRecord, StackProvenanceRecord,
-    StackProviderBindingDetails, StoredProviderKind, StoredProviderRequestState,
-    StoredStackOperationKind, StoredStackStepAction, StoredStackStepState,
+    StackImportApplication, StackImportWrite, StackOperationRecord, StackOperationStateRecord,
+    StackProvenanceRecord, StackProviderBindingDetails, StoredProviderKind,
+    StoredProviderRequestState, StoredStackOperationKind, StoredStackStepAction,
+    StoredStackStepState,
 };
 
 use crate::sql_support::{
@@ -17,6 +20,306 @@ use crate::sql_support::{
 const STACK_ID: &str = "stack-dag";
 const SOURCE_REPOSITORY_ID: &str = "fork-1";
 const STACK_TIMESTAMP_INCREMENT: i64 = 1;
+const DISPLAY_NAME: &str = "Phase 4 delivery";
+const ADVANCED_TIP: &str = "03";
+const RACING_STACK_ID: &str = "stack-racing";
+const REMOVED_STACK_ID: &str = "stack-removed";
+const RACING_CREATE_COUNT: usize = 2;
+
+fn verify_named_stack_create_is_atomic_and_visible_after_reopening_store() {
+    let directory = scratch();
+    let mut writer = open_in(directory.path());
+    let mut named = stack(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("feature", "02")],
+        vec![stack_edge("feature", "main", true)],
+    );
+    named.display_name = Some(DISPLAY_NAME.to_string());
+    assert!(store::create_stack(&mut writer, &named, None).expect("create named stack"));
+    assert!(!store::create_stack(&mut writer, &named, None).expect("reject duplicate"));
+
+    let mut reader = open_in(directory.path());
+    let listed = store::list_stacks_for_repository(&mut reader, STACK_REPOSITORY_IDENTITY)
+        .expect("reload stacks");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].display_name.as_deref(), Some(DISPLAY_NAME));
+    assert_eq!(listed[0].nodes.len(), 1);
+    assert_eq!(listed[0].nodes[0].branch_name, "feature");
+}
+
+#[test]
+fn simultaneous_named_stack_creates_reject_duplicate_branch_membership() {
+    let directory = scratch();
+    drop(open_in(directory.path()));
+    let mut first = stack(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("feature", "02")],
+        vec![stack_edge("feature", "main", true)],
+    );
+    first.display_name = Some(DISPLAY_NAME.to_string());
+    let mut second = stack(
+        RACING_STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("feature", "02")],
+        vec![stack_edge("feature", "main", true)],
+    );
+    second.display_name = Some(DISPLAY_NAME.to_string());
+    let barrier = Barrier::new(RACING_CREATE_COUNT);
+    let outcomes = std::thread::scope(|scope| {
+        let first_worker = scope.spawn(|| {
+            let mut connection = open_in(directory.path());
+            barrier.wait();
+            store::create_stack(&mut connection, &first, None)
+        });
+        let second_worker = scope.spawn(|| {
+            let mut connection = open_in(directory.path());
+            barrier.wait();
+            store::create_stack(&mut connection, &second, None)
+        });
+        [
+            first_worker.join().expect("first create completed"),
+            second_worker.join().expect("second create completed"),
+        ]
+    });
+    assert_eq!(outcomes.len(), RACING_CREATE_COUNT);
+    assert_eq!(outcomes.iter().filter(|outcome| matches!(outcome, Ok(true))).count(), 1);
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| matches!(
+                outcome,
+                Err(Error::Stack { reason: StackRejection::BranchInTwoStacks { .. } })
+            ))
+            .count(),
+        1,
+    );
+    let mut reader = open_in(directory.path());
+    let listed = store::list_stacks_for_repository(&mut reader, STACK_REPOSITORY_IDENTITY)
+        .expect("reload stacks");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].nodes.len(), 1);
+    assert_eq!(listed[0].nodes[0].branch_name, "feature");
+}
+
+#[test]
+fn named_stack_create_racing_with_stale_update_rejects_duplicate_branch_membership() {
+    let directory = scratch();
+    let mut seed = open_in(directory.path());
+    let initial = stack(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("base", "01")],
+        vec![stack_edge("base", "main", true)],
+    );
+    store::write_stack(&mut seed, &initial).expect("initial stack written");
+    let mut updated = initial.clone();
+    updated.nodes.push(stack_node("feature", "02"));
+    updated.edges.push(stack_edge("feature", "base", true));
+    let mut created = stack(
+        RACING_STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("feature", "02")],
+        vec![stack_edge("feature", "main", true)],
+    );
+    created.display_name = Some(DISPLAY_NAME.to_string());
+    let (checked_sender, checked_receiver) = mpsc::channel();
+    let (created_sender, created_receiver) = mpsc::channel();
+    let directory_path = directory.path();
+    let updated = &updated;
+    let created = &created;
+    let (create_result, update_result) = std::thread::scope(|scope| {
+        let updater = scope.spawn(move || {
+            let mut connection = open_in(directory_path);
+            let observed =
+                store::list_stacks_for_repository(&mut connection, STACK_REPOSITORY_IDENTITY)
+                    .expect("membership precheck");
+            assert_eq!(observed.len(), 1);
+            assert_eq!(observed[0].id, STACK_ID);
+            assert_eq!(observed[0].nodes.len(), 1);
+            assert_eq!(observed[0].nodes[0].branch_name, "base");
+            checked_sender.send(()).expect("membership checked");
+            created_receiver.recv().expect("competing create completed");
+            store::write_stack(&mut connection, updated)
+        });
+        let creator = scope.spawn(move || {
+            checked_receiver.recv().expect("membership checked before create");
+            let mut connection = open_in(directory_path);
+            let result = store::create_stack(&mut connection, created, None);
+            created_sender.send(()).expect("create outcome delivered");
+            result
+        });
+        (
+            creator.join().expect("create worker completed"),
+            updater.join().expect("update worker completed"),
+        )
+    });
+    assert!(create_result.expect("named stack created"));
+    assert!(matches!(
+        update_result,
+        Err(Error::Stack {
+            reason: StackRejection::BranchInTwoStacks {
+                branch_name,
+                stack_id,
+                other_stack_id,
+            }
+        }) if branch_name == "feature"
+            && stack_id == RACING_STACK_ID
+            && other_stack_id == STACK_ID
+    ));
+    let mut reader = open_in(directory.path());
+    let original = store::load_stack(&mut reader, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("original stack loaded")
+        .expect("original stack preserved");
+    assert_eq!(original, initial);
+    let competing = store::load_stack(&mut reader, RACING_STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("new stack loaded")
+        .expect("new stack persisted");
+    assert_eq!(&competing, created);
+}
+
+#[test]
+fn stack_display_name_migration_is_in_the_embedded_version_inventory() {
+    const DISPLAY_NAME_MIGRATION: &str = "00000000000106";
+
+    let versions = crate::sql_support::expected_migration_versions();
+    assert!(!versions.is_empty());
+    assert_eq!(versions.len(), crate::sql_support::EMBEDDED_MIGRATION_COUNT);
+    assert!(versions.iter().any(|version| version == DISPLAY_NAME_MIGRATION));
+}
+
+#[test]
+fn stack_display_name_migration_preserves_existing_rows_and_persists_renames() {
+    use diesel_migrations::MigrationHarness;
+
+    const DISPLAY_NAME_MIGRATION: &str = "00000000000106";
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let mut record = stack(STACK_ID, STACK_REPOSITORY_IDENTITY, Vec::new(), Vec::new());
+    store::write_stack(&mut connection, &record).expect("unnamed stack written");
+    crate::sql_support::revert_after(&mut connection, DISPLAY_NAME_MIGRATION);
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("display name reverted");
+    assert_eq!(reverted.to_string(), DISPLAY_NAME_MIGRATION);
+    let reapplied =
+        connection.run_next_migration(store::MIGRATIONS).expect("display name migration");
+    assert_eq!(reapplied.to_string(), DISPLAY_NAME_MIGRATION);
+    let existing = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("legacy stack loaded")
+        .expect("legacy stack present");
+    assert_eq!(existing.display_name, None);
+
+    store::rename_stack(
+        &mut connection,
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        None,
+        DISPLAY_NAME,
+        record.updated_at_unix_ms + STACK_TIMESTAMP_INCREMENT,
+    )
+    .expect("named stack written");
+    let loaded = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("named stack loaded")
+        .expect("named stack present");
+    assert_eq!(loaded.display_name.as_deref(), Some(DISPLAY_NAME));
+    let listed = store::list_stacks_for_repository(&mut connection, STACK_REPOSITORY_IDENTITY)
+        .expect("stacks listed");
+    assert!(!listed.is_empty());
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].display_name.as_deref(), Some(DISPLAY_NAME));
+
+    record.display_name = Some(" ".to_string());
+    assert!(matches!(record.validated(), Err(Error::Validation { .. })));
+    verify_named_stack_create_is_atomic_and_visible_after_reopening_store();
+}
+
+#[test]
+fn stack_rename_preserves_concurrent_nodes_bindings_and_rejects_a_stale_title() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let initial = stack(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("feature", "02")],
+        vec![stack_edge("feature", "main", true)],
+    );
+    store::write_stack(&mut connection, &initial).expect("initial stack written");
+
+    let mut newer = initial.clone();
+    assert_eq!(newer.nodes.len(), 1);
+    newer.nodes[0].tip_oid = seeded_oid("03");
+    newer.nodes[0].provider_binding = Some(binding());
+    newer.updated_at_unix_ms += STACK_TIMESTAMP_INCREMENT;
+    store::write_stack(&mut connection, &newer).expect("concurrent stack edit written");
+
+    let renamed = store::rename_stack(
+        &mut connection,
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        None,
+        DISPLAY_NAME,
+        newer.updated_at_unix_ms + STACK_TIMESTAMP_INCREMENT,
+    )
+    .expect("title-only rename");
+    let mut expected = newer.clone();
+    expected.display_name = Some(DISPLAY_NAME.to_owned());
+    expected.updated_at_unix_ms += STACK_TIMESTAMP_INCREMENT;
+    assert_eq!(renamed.stack, expected);
+    let persisted =
+        store::load_stack_with_import(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+            .expect("renamed stack loaded")
+            .expect("renamed stack present");
+    assert_eq!(persisted.stack, expected);
+
+    let stale = store::rename_stack(
+        &mut connection,
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        None,
+        "Stale title",
+        expected.updated_at_unix_ms + STACK_TIMESTAMP_INCREMENT,
+    )
+    .expect_err("stale title rejected");
+    assert!(matches!(stale, Error::Stack { reason: StackRejection::StackSyncStale { .. } }));
+}
+
+#[test]
+fn stack_full_update_preserves_a_concurrently_renamed_title() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let initial = stack(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("feature", "02")],
+        vec![stack_edge("feature", "main", true)],
+    );
+    store::write_stack(&mut connection, &initial).expect("initial stack written");
+
+    store::rename_stack(
+        &mut connection,
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        None,
+        DISPLAY_NAME,
+        initial.updated_at_unix_ms + STACK_TIMESTAMP_INCREMENT,
+    )
+    .expect("concurrent title written");
+
+    let mut stale_update = initial.clone();
+    assert_eq!(stale_update.nodes.len(), 1);
+    stale_update.nodes[0].tip_oid = seeded_oid(ADVANCED_TIP);
+    stale_update.updated_at_unix_ms += STACK_TIMESTAMP_INCREMENT;
+    store::write_stack(&mut connection, &stale_update).expect("stale payload written");
+
+    let saved = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("updated stack loaded")
+        .expect("updated stack present");
+    assert_eq!(saved.display_name.as_deref(), Some(DISPLAY_NAME));
+    assert_eq!(saved.nodes.len(), 1);
+    assert_eq!(saved.nodes[0].tip_oid, seeded_oid(ADVANCED_TIP));
+}
 
 #[test]
 fn submission_creation_records_binding_while_its_write_is_dispatching() {
@@ -630,6 +933,67 @@ fn importing_a_stack_writes_the_stack_and_import_row_atomically() {
     let recorded_import = loaded.import.expect("import recorded alongside the stack");
     assert_eq!(recorded_import.digest, import.digest);
     assert_eq!(recorded_import.detected_version, import.detected_version);
+}
+
+#[test]
+fn import_application_transfers_branch_membership_from_rewritten_and_removed_stacks() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let original = stack(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("base", "01"), stack_node("feature", "02")],
+        vec![stack_edge("base", "main", true), stack_edge("feature", "base", true)],
+    );
+    store::write_stack(&mut connection, &original).expect("original stack written");
+    let removed = stack(
+        REMOVED_STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("old", "03")],
+        vec![stack_edge("old", "main", true)],
+    );
+    store::write_stack(&mut connection, &removed).expect("second source stack written");
+    let revision = store::stack_revision(&mut connection, STACK_REPOSITORY_IDENTITY)
+        .expect("current stack revision");
+    let rewritten = stack(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("base", "01")],
+        vec![stack_edge("base", "main", true)],
+    );
+    let mut imported = stack(
+        RACING_STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("feature", "02"), stack_node("old", "03")],
+        vec![stack_edge("feature", "main", true), stack_edge("old", "feature", true)],
+    );
+    imported.provenance = StackProvenanceRecord::Imported;
+    let import = stack_import_record();
+    let application = StackImportApplication {
+        repository_identity: STACK_REPOSITORY_IDENTITY.to_string(),
+        expected_revision: revision,
+        imported: vec![StackImportWrite { stack: imported.clone(), import: import.clone() }],
+        rewritten: vec![rewritten.clone()],
+        removed_stack_ids: vec![REMOVED_STACK_ID.to_string()],
+    };
+    store::apply_stack_import(&mut connection, &application)
+        .expect("branch membership transferred");
+
+    let original_after = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("rewritten stack loaded")
+        .expect("rewritten stack persisted");
+    assert_eq!(original_after, rewritten);
+    assert!(
+        store::load_stack(&mut connection, REMOVED_STACK_ID, STACK_REPOSITORY_IDENTITY)
+            .expect("removed stack lookup")
+            .is_none()
+    );
+    let imported_after =
+        store::load_stack_with_import(&mut connection, RACING_STACK_ID, STACK_REPOSITORY_IDENTITY)
+            .expect("imported stack loaded")
+            .expect("imported stack persisted");
+    assert_eq!(imported_after.stack, imported);
+    assert_eq!(imported_after.import, Some(import));
 }
 
 #[test]

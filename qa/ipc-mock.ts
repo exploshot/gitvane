@@ -743,6 +743,21 @@ function unavailableQaCommand(): never {
 }
 
 export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
+  list_flows: unavailableQaCommand,
+  get_flow: unavailableQaCommand,
+  create_flow: unavailableQaCommand,
+  duplicate_flow: unavailableQaCommand,
+  archive_flow: unavailableQaCommand,
+  restore_flow: unavailableQaCommand,
+  save_flow_draft: unavailableQaCommand,
+  save_flow_version: unavailableQaCommand,
+  import_flow_yaml: unavailableQaCommand,
+  export_flow_yaml: unavailableQaCommand,
+  validate_flow: unavailableQaCommand,
+  parse_flow_yaml: unavailableQaCommand,
+  render_flow_yaml: unavailableQaCommand,
+  simulate_flow: unavailableQaCommand,
+  create_stack: unavailableQaCommand,
   get_gui_bus_principal: (): string => BUS_DELIVERY.recipient,
   get_bus_mailbox_mode: (): string => 'accept',
   get_agent_bus_mailboxes: (): BusMailbox[] => [],

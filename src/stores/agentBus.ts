@@ -5,6 +5,7 @@ import {
   getBusMailboxMode, releaseHeldBusDelivery, setBusMailboxMode, subscribeBusChanges,
 } from '@/api/agentBus'
 import { AGENT_BUS_FOCUS_PAGE_BUDGET, AGENT_BUS_INITIAL_SEQUENCE, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_PROBE_LIMIT, AGENT_BUS_UNAVAILABLE_CODES } from '@/constants/agentBus'
+import { isRepositoryUnavailableCode } from '@/constants/repositoryRefresh'
 import type {
   BusConversationEntry, BusMessageKind, BusPrincipalId, BusReviewBridge, BusThreadId, MailboxMode,
 } from '@/types/generated/bindings'
@@ -67,7 +68,13 @@ export const useAgentBusStore = defineStore('agentBus', () => {
   function fail(reason: unknown, principal: BusPrincipalId, epoch: number): void {
     if (!current(principal, epoch)) return
     error.value = reason instanceof Error ? reason.message : String(reason)
-    phase.value = reason instanceof AgentBusApiError && AGENT_BUS_UNAVAILABLE_CODES.has(reason.ipcError.code)
+    const repositoryUnavailable = reason instanceof AgentBusApiError && isRepositoryUnavailableCode(reason.ipcError.code)
+    if (repositoryUnavailable) {
+      historyRows.value = []
+      recentRows.value = []
+    }
+    phase.value = reason instanceof AgentBusApiError && (AGENT_BUS_UNAVAILABLE_CODES.has(reason.ipcError.code)
+      || repositoryUnavailable)
       ? 'unavailable' : 'error'
   }
 

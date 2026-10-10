@@ -11,6 +11,7 @@ mod dropped_entity_change;
 pub(crate) mod durable_records;
 pub(crate) mod error;
 mod filter;
+pub mod flows;
 mod limits;
 pub mod local_agent_reviews;
 mod local_checks;
@@ -177,7 +178,7 @@ pub use stack::{
     REPLACE_STACK_IF_UNCHANGED_OPERATION, StackImportApplication, StackImportWrite,
     WRITE_STACK_OPERATION, apply_stack_import, create_stack, delete_stack, import_stack,
     list_stacks_for_repository, load_stack, load_stack_with_import, record_submission_binding,
-    replace_stack_if_unchanged, stack_revision, write_stack, write_stack_at_revision,
+    rename_stack, replace_stack_if_unchanged, stack_revision, write_stack, write_stack_at_revision,
 };
 pub use stack_operation::{
     APPEND_STACK_OPERATION_STEPS, BEGIN_STACK_OPERATION, COMPLETE_STACK_RESTACK,

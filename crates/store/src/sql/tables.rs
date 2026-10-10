@@ -96,10 +96,13 @@ pub const MODEL_ACCOUNT_POOL_TABLE: &str = "model_account_pool_state";
 pub const MODEL_POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
 pub const MODEL_POOL_CAPACITY_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
 pub const POOL_HISTORY_RETENTION_SETTINGS_TABLE: &str = "pool_history_retention_settings";
+pub const FLOW_DEFINITIONS_TABLE: &str = "flow_definitions";
+pub const FLOW_VERSIONS_TABLE: &str = "flow_versions";
+pub const FLOW_SIMULATIONS_TABLE: &str = "flow_simulations";
 pub const PREVIEW_SETTINGS_TABLE: &str = "preview_settings";
 pub const PREVIEW_SESSIONS_TABLE: &str = "preview_sessions";
 pub const PREVIEW_VM_OWNERSHIP_TABLE: &str = "preview_vm_ownership";
-pub const SQL_TABLE_NAMES: [&str; 98] = [
+pub const SQL_TABLE_NAMES: [&str; 101] = [
     PREVIEW_SETTINGS_TABLE,
     PREVIEW_SESSIONS_TABLE,
     PREVIEW_VM_OWNERSHIP_TABLE,
@@ -116,6 +119,9 @@ pub const SQL_TABLE_NAMES: [&str; 98] = [
     MODEL_POOL_BINDINGS_TABLE,
     MODEL_POOL_CAPACITY_SAMPLES_TABLE,
     POOL_HISTORY_RETENTION_SETTINGS_TABLE,
+    FLOW_DEFINITIONS_TABLE,
+    FLOW_VERSIONS_TABLE,
+    FLOW_SIMULATIONS_TABLE,
     AGENT_RUN_STEPS_TABLE,
     AGENT_RUN_PROVENANCE_TABLE,
     AGENT_TOOL_CALLS_TABLE,

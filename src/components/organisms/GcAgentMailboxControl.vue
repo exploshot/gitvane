@@ -9,6 +9,7 @@ import GcCard from '@/components/atoms/GcCard.vue'
 import {
   AGENT_BUS_COPY, AGENT_BUS_INITIAL_SEQUENCE, AGENT_BUS_MAILBOX_POLL_MS, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_UNAVAILABLE_CODES,
 } from '@/constants/agentBus'
+import { isRepositoryUnavailableCode } from '@/constants/repositoryRefresh'
 import type { AgentRunId, BusDeliveryId, BusMailbox, BusPage, MailboxMode } from '@/types/generated/bindings'
 
 const props = defineProps<{ runId: AgentRunId; runRevision: number }>()
@@ -141,7 +142,8 @@ function failureText(reason: unknown): string {
 }
 
 function isUnavailable(reason: AgentBusApiError): boolean {
-  return AGENT_BUS_UNAVAILABLE_CODES.has(reason.ipcError.code) || reason.ipcError.code === 'validation'
+  return AGENT_BUS_UNAVAILABLE_CODES.has(reason.ipcError.code)
+    || isRepositoryUnavailableCode(reason.ipcError.code) || reason.ipcError.code === 'validation'
 }
 
 async function changeMode(mailbox: BusMailbox, event: Event): Promise<void> {

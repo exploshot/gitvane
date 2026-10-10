@@ -23,6 +23,21 @@ function notFixtured<K extends CommandName>(name: K): CommandFixture<K> {
 }
 
 const DEFAULT_FIXTURES: CommandFixtures = {
+  listFlows: notFixtured('listFlows'),
+  getFlow: notFixtured('getFlow'),
+  createFlow: notFixtured('createFlow'),
+  duplicateFlow: notFixtured('duplicateFlow'),
+  archiveFlow: notFixtured('archiveFlow'),
+  restoreFlow: notFixtured('restoreFlow'),
+  saveFlowDraft: notFixtured('saveFlowDraft'),
+  saveFlowVersion: notFixtured('saveFlowVersion'),
+  importFlowYaml: notFixtured('importFlowYaml'),
+  exportFlowYaml: notFixtured('exportFlowYaml'),
+  validateFlow: notFixtured('validateFlow'),
+  parseFlowYaml: notFixtured('parseFlowYaml'),
+  renderFlowYaml: notFixtured('renderFlowYaml'),
+  simulateFlow: notFixtured('simulateFlow'),
+  createStack: notFixtured('createStack'),
   searchHistory: notFixtured('searchHistory'),
   getGuiBusPrincipal: notFixtured('getGuiBusPrincipal'),
   revokePreviewAuthorization: notFixtured('revokePreviewAuthorization'),

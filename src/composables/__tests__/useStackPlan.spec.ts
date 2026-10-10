@@ -80,6 +80,8 @@ describe('useStackPlan type guards', () => {
     expect(stack.nodes.length).toBeGreaterThan(0)
     expect(isStack({ ...stack, frozenBranches: undefined })).toBe(true)
     expect(isStack({ ...stack, frozenBranches: ['feature/a', 1] })).toBe(false)
+    expect(isStack({ ...stack, displayName: ' ' })).toBe(false)
+    expect(isStack({ ...stack, displayName: 3 })).toBe(false)
     expect(isStack({ id: 'x' })).toBe(false)
     expect(isStack(null)).toBe(false)
     expect(isStackNode({ branchName: 'a' })).toBe(false)

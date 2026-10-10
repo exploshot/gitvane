@@ -98,7 +98,11 @@ fn a_rejected_completion_leaves_the_operation_incomplete_and_the_stack_unchanged
     let mut connection = open_in(directory.path());
     let original = seeded_stack(STACK_ID);
     store::write_stack(&mut connection, &original).expect("stack seeded");
-    let foreign = seeded_stack(FOREIGN_STACK_ID);
+    let mut foreign = seeded_stack(FOREIGN_STACK_ID);
+    foreign.nodes[0].branch_name = "foreign-base".to_owned();
+    foreign.nodes[1].branch_name = "foreign-feature".to_owned();
+    foreign.edges[0].parent_branch = "foreign-base".to_owned();
+    foreign.edges[0].child_branch = "foreign-feature".to_owned();
     store::write_stack(&mut connection, &foreign).expect("foreign stack seeded");
     let operation = begin_running(&mut connection);
 

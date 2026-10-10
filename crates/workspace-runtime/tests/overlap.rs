@@ -83,6 +83,7 @@ fn stack(edges: &[(&str, &str)]) -> Stack {
         id: StackId::new("overlap-test".to_owned()),
         repository_identity: "test".to_owned(),
         trunk_branch: "main".to_owned(),
+        display_name: None,
         schema_version: shared_types::STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: BRANCHES

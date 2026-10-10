@@ -11,6 +11,14 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
+FLOW_COMMANDS = (
+    "listFlows", "getFlow", "createFlow", "duplicateFlow", "archiveFlow",
+    "restoreFlow", "saveFlowDraft", "saveFlowVersion", "importFlowYaml",
+    "exportFlowYaml", "validateFlow", "parseFlowYaml", "renderFlowYaml",
+    "simulateFlow",
+)
+CREATE_STACK_COMMAND = "createStack"
+UPDATE_STACK_COMMAND = "updateStack"
 NEW_COMMANDS = (
     "revokePreviewAuthorization",
     "adoptStackCandidate",
@@ -38,7 +46,7 @@ BRANCH_COMMANDS = (
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"
-SYNTHETIC_COMMAND_COUNT = 334
+MIN_LINK_COMMAND_BODY_TOKENS = 20
 
 
 def contract_module():
@@ -149,9 +157,12 @@ tauri_specta::collect_commands![
             )
         )
         self.assertGreaterEqual(len(required), len(NEW_COMMANDS))
+        self.assertEqual(names[: len(FLOW_COMMANDS)], list(FLOW_COMMANDS))
         for name in required:
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
+        self.assertEqual(names.count(CREATE_STACK_COMMAND), 1)
+        self.assertEqual(names.index(CREATE_STACK_COMMAND) + 1, names.index(UPDATE_STACK_COMMAND))
         self.assertEqual(names, expected)
 
     def setUp(self):
@@ -270,9 +281,9 @@ tauri_specta::collect_commands![
         self.assertEqual(len(module.registered_command_names()), COMMAND_COUNT)
         self.assertEqual(module.MIN_BINDINGS_BYTES, MIN_BINDINGS_BYTES)
 
-    def test_count_checks_follow_a_334_command_registration_and_fixture(self):
+    def test_count_checks_follow_the_registration_and_fixture(self):
         module = contract_module()
-        names = default_names(SYNTHETIC_COMMAND_COUNT)
+        names = default_names()
         registration = self.directory / "lib.rs"
         registration.write_text(
             "fn fixture() { let _ = tauri_specta::collect_commands!["
@@ -282,7 +293,7 @@ tauri_specta::collect_commands![
         self.artifact(names)
         with patch.object(module, "REGISTRATION_PATH", registration):
             facts = module.binding_facts(self.bindings)
-            self.assertEqual(facts["commandCount"], SYNTHETIC_COMMAND_COUNT)
+            self.assertEqual(facts["commandCount"], COMMAND_COUNT)
             self.assertEqual(facts["commands"], names)
             self.contract.write_text(
                 json.dumps(
@@ -293,7 +304,7 @@ tauri_specta::collect_commands![
             self.artifact(names[:-1])
             with self.assertRaisesRegex(
                 module.ContractError,
-                f"{SYNTHETIC_COMMAND_COUNT - 1} commands; expected {SYNTHETIC_COMMAND_COUNT}",
+                f"{COMMAND_COUNT - 1} commands; expected {COMMAND_COUNT}",
             ):
                 module.binding_facts(self.bindings)
 

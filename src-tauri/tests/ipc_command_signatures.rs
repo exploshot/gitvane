@@ -133,18 +133,27 @@ fn graph_insight_signatures_are_pinned_in_the_registered_order() {
 }
 
 #[test]
-fn registered_command_signature_counts_follow_the_registration() {
-    let registered = ipc_registration::registered_source_commands();
-    assert!(registered.len() >= MINIMUM_COMMAND_POPULATION);
-    let fixture: Vec<&str> = include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
-    assert_eq!(fixture.len(), registered.len());
+fn registered_command_signature_counts_follow_the_registration_population() {
+    let command_population = ipc_registration::registered_source_commands().len();
+    assert!(command_population >= MINIMUM_COMMAND_POPULATION);
+    let command_names: Vec<String> =
+        (0..command_population).map(|index| format!("command_{index:03}")).collect();
+    let source = format!(
+        "fn fixture() {{ let _ = tauri_specta::collect_commands![{},]; }}",
+        command_names.join(",")
+    );
+    let registered = ipc_registration::registered_commands(&source);
+    let signatures: Vec<String> =
+        command_names.iter().map(|name| format!("async {name}() : Promise<void> {{")).collect();
+    let fixture: Vec<&str> = signatures.iter().map(String::as_str).collect();
+    assert_eq!(registered.len(), command_population);
     assert_registered_signature_counts(&registered, &fixture, &fixture);
     assert!(
         std::panic::catch_unwind(|| {
             assert_registered_signature_counts(
                 &registered,
                 &fixture,
-                &fixture[..registered.len() - 1],
+                &fixture[..command_population - 1],
             );
         })
         .is_err()

@@ -99,6 +99,7 @@ fn stack_of(id: &str, repository: &str, nodes: Vec<StackNode>, edges: Vec<StackE
         id: StackId::new(id.to_string()),
         repository_identity: repository.to_string(),
         trunk_branch: TRUNK.to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes,

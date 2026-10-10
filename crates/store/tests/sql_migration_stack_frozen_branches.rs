@@ -39,6 +39,7 @@ fn frozen_branch_migration_round_trips_rows_and_reverts_cleanly() {
     let source_reapplied =
         connection.run_next_migration(MIGRATIONS).expect("reapply source repository");
     assert_eq!(source_reapplied.to_string(), STACK_BINDING_SOURCE_REPOSITORY_VERSION);
+    connection.run_pending_migrations(MIGRATIONS).expect("apply later migrations");
     let loaded = store::load_stack(&mut connection, &record.id, STACK_REPOSITORY_IDENTITY)
         .expect("stack loaded after migration")
         .expect("stack present after migration");

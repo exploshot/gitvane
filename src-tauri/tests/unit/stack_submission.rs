@@ -107,6 +107,7 @@ fn stack() -> Stack {
         id: StackId::new(STACK_ID.to_string()),
         repository_identity: "fixture-repository".to_string(),
         trunk_branch: "main".to_string(),
+        display_name: None,
         schema_version: shared_types::STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![StackNode {
@@ -1145,6 +1146,7 @@ fn fixture_stack(fixture: &BareRemoteFixture) -> Stack {
         id: StackId::new(STACK_ID.to_string()),
         repository_identity: identity.to_str().unwrap().to_string(),
         trunk_branch: "main".to_string(),
+        display_name: None,
         schema_version: shared_types::STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: fixture

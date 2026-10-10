@@ -187,7 +187,7 @@ async fn configured_gateway_denies_global_account_without_session_selection() {
         )
         .await
         .expect("egress outcome");
-    assert!(outcome.decisions.len() >= 1);
+    assert!(!outcome.decisions.is_empty());
     assert!(matches!(
         &outcome.decisions[0].verdict,
         GatewayEgressVerdict::Denied(EgressDenyReason::HostNotAllowed)

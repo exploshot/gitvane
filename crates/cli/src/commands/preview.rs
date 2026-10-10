@@ -972,10 +972,12 @@ async fn run_session_command(
     session_id: &str,
     global: &GlobalArgs,
 ) -> Result<Output, Failure> {
-    let Some((path, _)) = repository_location(global) else {
-        return unavailable_for(name, PreviewUnavailable::Repository);
-    };
-    if with_scoped_repository(&path, || git_engine::preview_source_context(&path)).is_err() {
+    if global.remote.is_some()
+        || (name != STOP
+            && repository_location(global).is_none_or(|(path, _)| {
+                with_scoped_repository(&path, || git_engine::preview_source_context(&path)).is_err()
+            }))
+    {
         return unavailable_for(name, PreviewUnavailable::Repository);
     }
     let directory = match crate::data_dir::app_data_dir() {
@@ -991,7 +993,9 @@ async fn run_session_command(
         Ok(None) => return unavailable_for(name, PreviewUnavailable::Session),
         Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
     };
-    if selected_repository(global, &record.session.identity).is_none() {
+    if (name != STOP || repository_location(global).is_some())
+        && selected_repository(global, &record.session.identity).is_none()
+    {
         return unavailable_for(name, PreviewUnavailable::Repository);
     }
     let service = PreviewService::peer(Arc::clone(&store));

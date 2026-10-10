@@ -137,6 +137,65 @@ beforeEach(() => {
 })
 
 describe('preview store', () => {
+  it('stops a known guest after a repository lookup becomes unavailable', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(1) })
+    await store.refresh(TAB)
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'unavailable', value: 'repository' })
+    await store.refresh(TAB)
+    expect(api.stopPreview).toHaveBeenCalledWith(identity, 1)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'repository' })
+    expect(store.records[TAB]?.liveGeneration).toBeNull()
+  })
+
+  it('checks the selected checkout before trusting another surviving worktree session', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(1) })
+    await store.refresh(TAB)
+    const lookups = api.getPreviewSession.mock.calls.length
+    api.resolvePreviewIdentity.mockResolvedValueOnce({ kind: 'unavailable', value: 'repository' })
+    await store.refresh(TAB)
+    expect(api.resolvePreviewIdentity).toHaveBeenLastCalledWith(REPOSITORY, PULL_REQUEST, REVISION)
+    expect(api.getPreviewSession).toHaveBeenCalledTimes(lookups)
+    expect(api.stopPreview).toHaveBeenCalledWith(identity, 1)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'repository' })
+  })
+
+  it('retains the stop generation when repository loss interrupts teardown', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(2) })
+    await store.refresh(TAB)
+    api.stopPreview.mockRejectedValueOnce(new Error('guest stop interrupted'))
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'unavailable', value: 'repository' })
+    await store.refresh(TAB)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'repository' })
+    expect(store.records[TAB]?.liveGeneration).toBe(2)
+    api.stopPreview.mockResolvedValueOnce({ kind: 'session', value: {
+      ...session(2), phase: 'stopped', guestRunning: false,
+    } })
+    expect(await store.stop(TAB)).toBe(true)
+    expect(api.stopPreview).toHaveBeenLastCalledWith(identity, 2)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'repository' })
+    expect(store.records[TAB]?.liveGeneration).toBeNull()
+  })
+
+  it('tears down a start that completes after repository loss', async () => {
+    const started = deferred<{ kind: 'session'; value: PreviewSession }>()
+    api.startPreview.mockReturnValueOnce(started.promise)
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const pending = store.start(TAB, REPOSITORY)
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'unavailable', value: 'repository' })
+    await store.refresh(TAB)
+    started.resolve({ kind: 'session', value: session(1) })
+    await pending
+    expect(api.stopPreview).toHaveBeenCalledWith(identity, 1)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'repository' })
+  })
+
   it('treats an absent session as known idle while retaining storage failures as unavailable', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)

@@ -478,6 +478,43 @@ impl RepositoryScope {
         }
     }
 
+    pub fn admitted_worktree_for_repository_identity(
+        &self,
+        repository_identity: &str,
+    ) -> shared_errors::Result<PathBuf> {
+        let common = {
+            let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+            let mut found = None;
+            for grant in entries.entries.values() {
+                let Some(common) = grant.granted_common.as_ref() else { continue };
+                #[cfg(unix)]
+                let identity = {
+                    let pin = grant.common_pin.as_ref().ok_or_else(|| {
+                        shared_errors::Error::RepositoryPathUnavailable { path: common.clone() }
+                    })?;
+                    RepositoryIdentity::from_file(pin).map_err(|error| {
+                        shared_errors::Error::Repo {
+                            operation: REPOSITORY_SCOPE_IDENTITY_OPERATION,
+                            path: Some(common.clone()),
+                            detail: error.to_string(),
+                        }
+                    })?
+                };
+                #[cfg(not(unix))]
+                let identity = RepositoryIdentity::from_directory(common)
+                    .map_err(map_repository_identity_error)?;
+                if identity.as_str() == repository_identity {
+                    found = Some(common.clone());
+                    break;
+                }
+            }
+            found
+        };
+        let common =
+            common.ok_or_else(|| shared_errors::Error::RepositoryNotInSession { path: None })?;
+        self.admitted_worktree_for_common_directory(&common)
+    }
+
     fn prepare_grant(
         identity: RepositoryIdentity,
         canonical: &Path,

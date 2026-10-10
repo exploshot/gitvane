@@ -173,6 +173,22 @@ fn preview_stop_recovers_durable_vm_record_from_another_process() {
 }
 
 #[test]
+fn preview_status_reports_repository_loss_while_stop_recovers_guest() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (_store, identity, share, _) =
+        recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    std::fs::remove_dir_all(&fixture.path).expect("remove repository");
+    let (status_code, status) = run(data.path(), &fixture.path, &["status", &encoded(&identity)]);
+    assert_ne!(status_code, 0);
+    assert_eq!(status["result"], json!({"kind":"unavailable","value":"repository"}));
+    let (stop_code, stopped) = run(data.path(), &fixture.path, &["stop", VM_SESSION_ID]);
+    assert_eq!(stop_code, 0, "{stopped}");
+    assert_eq!(stopped["result"]["value"]["phase"], "stopped");
+    assert!(!share.exists());
+}
+
+#[test]
 fn preview_stop_reclaims_stale_process_owner() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");

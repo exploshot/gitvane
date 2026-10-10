@@ -512,7 +512,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <GcButton v-if="state?.status.kind === 'configured' && state.settings && !state.settings.localAuthorization" data-ui="preview.approve" :disabled="stale || unsavedDraft || startAllowed === false" @click="store.approve(tabId)">{{ copy.approve }}</GcButton>
       <GcButton v-if="!active" data-ui="preview.start" :disabled="state?.starting || state?.status.kind !== 'configured' || state?.settings?.localAuthorization == null || !state?.settings?.proposal.capabilities.browser || stale || unsavedDraft || startAllowed === false"
         @click="start">{{ copy.start }}</GcButton>
-      <GcButton v-if="active || state?.starting" :disabled="state?.stopping" @click="store.stop(tabId)">{{ copy.stop }}</GcButton>
+      <GcButton v-if="active || state?.starting || state?.liveGeneration != null" :disabled="state?.stopping" @click="store.stop(tabId)">{{ copy.stop }}</GcButton>
       <GcButton :disabled="state?.status.kind === 'loading' || state?.starting" @click="retry">{{ copy.retry }}</GcButton>
     </div>
     <div class="preview-browser-controls" role="group" :aria-label="copy.title">

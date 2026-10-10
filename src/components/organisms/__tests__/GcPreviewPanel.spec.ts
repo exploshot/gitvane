@@ -171,6 +171,18 @@ describe('GcPreviewPanel', () => {
     expect(wrapper.emitted('resize')?.[0]).toEqual([PREVIEW_PANEL_DEFAULT_WIDTH_PX + PREVIEW_RESIZE_STEP_PX])
   })
 
+  it('keeps Stop available while a repository-lost guest still needs cleanup', async () => {
+    preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null,
+      liveGeneration: 2, staleRevision: null, status: { kind: 'unavailable', reason: 'repository' },
+      starting: false, stopping: false }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.text()).toContain(PREVIEW_COPY.unavailableReason('repository'))
+    const stop = wrapper.findAll('button').find(button => button.text() === PREVIEW_COPY.stop)
+    expect(stop).toBeDefined()
+    await stop?.trigger('click')
+    expect(preview.stop).toHaveBeenCalledWith(props.tabId)
+  })
+
   it('explains preview capacity when no VM slot is available', () => {
     preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null, session: null,
       staleRevision: null, unavailable: 'capacity', error: null, loading: false, starting: false, stopping: false }

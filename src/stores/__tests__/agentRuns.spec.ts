@@ -46,6 +46,20 @@ describe('agent runs store', () => {
     expect(store.phase).toBe('repositoryUnavailable')
   })
 
+  it('hides cached running rows when repository ownership becomes unavailable', async () => {
+    const store = useAgentRunsStore()
+    await store.open(AGENT_TEST_REPOSITORY)
+    expect(store.groupedRuns.running).toHaveLength(1)
+    mocks.listAgentWorktreeOwners.mockResolvedValueOnce({
+      state: 'repositoryUnavailable', value: { repositoryPath: AGENT_TEST_REPOSITORY },
+    })
+    mocks.cancelAgentRun.mockResolvedValueOnce(agentRun({ revision: 5 }))
+    await store.act(agentRun(), 'cancel')
+    expect(store.phase).toBe('repositoryUnavailable')
+    expect(store.groupedRuns.running).toHaveLength(0)
+    expect(store.runs[agentRun().runId]).toBeDefined()
+  })
+
   it('refreshes an already admitted run so a second cancel uses its running revision', async () => {
     const store = useAgentRunsStore()
     await store.open(AGENT_TEST_REPOSITORY)

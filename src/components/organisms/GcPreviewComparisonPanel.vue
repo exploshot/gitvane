@@ -67,7 +67,7 @@ const onDemand = maxActive === PREVIEW_COMPARISON_ON_DEMAND_SESSIONS
 
 function active(state: typeof baseState.value): boolean {
   const session = state?.status?.kind === 'configured' ? state.status.session : null
-  return state?.starting === true || state?.stopping === true || session?.guestRunning === true
+  return state?.starting === true || state?.stopping === true || state?.liveGeneration != null || session?.guestRunning === true
     || session?.phase === 'running' || session?.phase === 'ready'
     || session?.phase === 'stopping'
 }

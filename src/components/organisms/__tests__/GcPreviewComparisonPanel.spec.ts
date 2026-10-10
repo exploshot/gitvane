@@ -50,6 +50,15 @@ beforeEach(() => {
 })
 
 describe('GcPreviewComparisonPanel', () => {
+  it('offers Stop for a repository-lost preview with a known generation', async () => {
+    store.records[baseId] = { liveGeneration: 2, status: { kind: 'unavailable', reason: 'repository' } }
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    const stop = wrapper.findAll('button').find(button => button.text() === PREVIEW_COPY.stopBefore)
+    expect(stop).toBeDefined()
+    await stop?.trigger('click')
+    expect(store.stop).toHaveBeenCalledWith(baseId)
+  })
+
   it('uses one shared session when Before and After have the same OID', async () => {
     const wrapper = mount(GcPreviewComparisonPanel, { props: { ...props, baseRevision: HEAD } })
     const sides = wrapper.findAllComponents(GcPreviewPanel)

@@ -1441,6 +1441,31 @@ pub async fn get_preview_session(
     service: State<'_, Arc<PreviewService>>,
     webviews: State<'_, PreviewWebviews>,
 ) -> Result<PreviewSessionOutcome, IpcError> {
+    let repository_path = match repository_scope()
+        .admitted_worktree_for_repository_identity(&identity.repository_identity)
+    {
+        Ok(path) => path,
+        Err(error) => {
+            let error = IpcError::from(error);
+            if error.code.is_repository_loss() {
+                return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Repository));
+            }
+            return Err(error);
+        }
+    };
+    let path = repository_path.to_str().ok_or_else(|| {
+        IpcError::from(shared_errors::Error::RepositoryPathUnavailable {
+            path: repository_path.clone(),
+        })
+    })?;
+    if let Err(error) =
+        run_repository_operation(path.to_owned(), GitOperationKind::Read, || Ok(())).await
+    {
+        if error.code.is_repository_loss() {
+            return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Repository));
+        }
+        return Err(error);
+    }
     let outcome = service.session(identity.clone());
     let live_generation = match &outcome {
         Ok(PreviewSessionOutcome::Session(session))

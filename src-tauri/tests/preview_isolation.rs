@@ -10,17 +10,19 @@ use ngg::error::IpcErrorCode;
 use ngg::ipc::dispatch::repository_scope;
 use ngg::preview_commands::{
     PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewOpenRegistry, PreviewSessionKey,
-    PreviewWebviewOwner, await_preview_installation, clamp_preview_bounds,
-    preview_adapter_ack_script, preview_adapter_epoch_script, preview_adapter_navigation_payload,
-    preview_focus_script, preview_identity_repository_error, preview_installation_is_current,
-    preview_navigation_allowed, preview_route_url, preview_session_is_live, preview_session_key,
-    preview_source_paths_script, preview_start_admission, read_preview_configuration_source,
-    receive_preview_adapter_navigation, start_preview,
+    PreviewWebviewOwner, PreviewWebviews, await_preview_installation, clamp_preview_bounds,
+    get_preview_session, preview_adapter_ack_script, preview_adapter_epoch_script,
+    preview_adapter_navigation_payload, preview_focus_script, preview_identity_repository_error,
+    preview_installation_is_current, preview_navigation_allowed, preview_route_url,
+    preview_session_is_live, preview_session_key, preview_source_paths_script,
+    preview_start_admission, read_preview_configuration_source, receive_preview_adapter_navigation,
+    start_preview,
 };
 use shared_types::preview::{
     PREVIEW_ADAPTER_PROTOCOL_VERSION, PREVIEW_OID_BYTES, PreviewAdapterStatus,
     PreviewConfigurationOutcome, PreviewConnection, PreviewIdentity, PreviewIdentityOutcome,
-    PreviewPhase, PreviewSession, PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
+    PreviewPhase, PreviewSession, PreviewSessionOutcome, PreviewStartOutcome, PreviewUnavailable,
+    StartPreviewRequest,
 };
 use tauri::Manager;
 use workspace_runtime::preview::PreviewService;
@@ -145,6 +147,48 @@ fn stale_preview_proposal_has_a_distinct_ipc_code() {
     let error = ngg::error::IpcError::from(shared_errors::Error::PreviewProposalStale);
     assert_eq!(error.code, IpcErrorCode::PreviewProposalStale);
     assert_eq!(serde_json::to_value(error.code).expect("code"), "preview_proposal_stale");
+}
+
+#[tokio::test]
+async fn preview_session_lookup_refuses_vanished_repository_with_stored_session() {
+    let directory = tempfile::tempdir().expect("preview directory");
+    let repository = directory.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    let repository = repository.canonicalize().expect("canonical repository");
+    let common = git_engine::repository_identity(repository.to_str().expect("path"))
+        .expect("common directory");
+    let identity = PreviewIdentity {
+        repository_identity: shared_types::RepositoryIdentity::from_directory(&common)
+            .expect("repository identity")
+            .as_str()
+            .to_owned(),
+        provider_repository_id: "provider".to_owned(),
+        pull_request_id: "review".to_owned(),
+        revision: "a".repeat(PREVIEW_OID_BYTES),
+    };
+    repository_scope()
+        .grant_repository_identity(
+            repository_identity_from_directory(&repository).expect("grant identity"),
+            &repository,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("preview store"));
+    store.begin_preview_session(identity.clone()).expect("stored session");
+    let app = tauri::test::mock_app();
+    assert!(app.manage(Arc::new(PreviewService::new(store))));
+    assert!(app.manage(PreviewWebviews::default()));
+    std::fs::remove_dir_all(repository).expect("remove repository");
+    assert_eq!(
+        get_preview_session(
+            identity,
+            app.state::<Arc<PreviewService>>(),
+            app.state::<PreviewWebviews>(),
+        )
+        .await
+        .expect("typed lookup"),
+        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Repository),
+    );
 }
 
 fn capability_files() -> Vec<PathBuf> {

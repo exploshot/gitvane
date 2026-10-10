@@ -20,6 +20,13 @@ pub enum RepositoryIdentityError {
 
 impl RepositoryIdentity {
     #[cfg(unix)]
+    pub fn from_file(file: &std::fs::File) -> Result<Self, std::io::Error> {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = file.metadata()?;
+        Ok(Self(format!("{DIRECTORY_IDENTITY_PREFIX}:{}:{}", metadata.dev(), metadata.ino())))
+    }
+
+    #[cfg(unix)]
     pub fn from_directory(path: &Path) -> Result<Self, RepositoryIdentityError> {
         use std::os::unix::fs::MetadataExt;
         let metadata = path.metadata().map_err(|error| RepositoryIdentityError::Metadata {

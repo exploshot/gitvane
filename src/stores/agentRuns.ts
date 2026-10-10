@@ -25,6 +25,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     const groups: Record<AgentRunGroup, AgentRun[]> = {
       queued: [], waiting: [], running: [], idle: [], paused: [], completed: [], failed: [], cancelled: [], blocked: [],
     }
+    if (phase.value === 'repositoryUnavailable') return groups
     for (const run of Object.values(runs.value)) groups[agentRunGroup(run.state)].push(run)
     for (const group of AGENT_RUN_GROUPS) groups[group].sort((a, b) => b.createdAtMs - a.createdAtMs)
     return groups

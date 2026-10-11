@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vue'
 import {
-  INSIGHTS_DAY_MS, INSIGHTS_HOURS, INSIGHTS_MINUTES_PER_HOUR, INSIGHTS_POLL_MS,
+  INSIGHTS_DAY_MS, INSIGHTS_HOURS, INSIGHTS_MINUTES_PER_HOUR, INSIGHTS_POLL_MS, INSIGHTS_PUNCH_MIN_RADIUS,
   INSIGHTS_SHORT_SHA_LENGTH,
   INSIGHTS_SECONDS_PER_MINUTE, INSIGHTS_WEEKDAYS,
 } from '@/constants/repositoryInsights'
@@ -290,6 +290,60 @@ describe('repository insights', () => {
     expect(commands.getRepositoryActivity).toHaveBeenLastCalledWith('/repo', 'snapshot', expect.objectContaining({
       fromDay: today - 29, throughDay: today,
     }))
+  })
+
+  it('places forty active UTC days in contiguous weeks ending with Through', async () => {
+    const activeDays = 40
+    const calendar = Array.from({ length: activeDays }, (_, index) => ({
+      day: today - activeDays + index + 1, commits: 1, additions: 1, deletions: 0,
+    }))
+    commands.getRepositoryActivity.mockResolvedValue({ status: 'ok', data: { ...activity(), calendar } })
+    const wrapper = mountInsights()
+    await flushPromises()
+    await wrapper.get('[data-ui="insights.from"]').setValue(new Date(calendar[0]!.day * INSIGHTS_DAY_MS).toISOString().slice(0, 10))
+    await flushPromises()
+    const grid = wrapper.get('.insights-days')
+    const cells = grid.findAll('button')
+    const coloured = cells.filter(cell => !cell.attributes('class')?.includes('insights-heat-0'))
+    const columns = cells.map(cell => Number((cell.element as HTMLElement).style.gridColumn))
+    const firstColumn = Math.min(...columns)
+    const lastColumn = Math.max(...columns)
+    expect(cells).toHaveLength(activeDays)
+    expect(coloured).toHaveLength(activeDays)
+    expect(new Set(columns).size).toBe(lastColumn - firstColumn + 1)
+    expect(lastColumn).toBe(Number(wrapper.get('.insights-calendar').attributes('style')?.match(/--calendar-columns:\s*(\d+)/)?.[1]))
+    expect(cells.at(-1)?.attributes('aria-label')).toContain(new Date(today * INSIGHTS_DAY_MS).toISOString().slice(0, 10))
+  })
+
+  it('colours every active day despite one outlier', async () => {
+    const calendar = Array.from({ length: 40 }, (_, index) => ({
+      day: today - 39 + index, commits: index === 0 ? 7_716 : 1, additions: 0, deletions: 0,
+    }))
+    commands.getRepositoryActivity.mockResolvedValue({ status: 'ok', data: { ...activity(), calendar } })
+    const wrapper = mountInsights()
+    await flushPromises()
+    const cells = wrapper.findAll('.insights-days button:not(:disabled)')
+    expect(cells).toHaveLength(calendar.length)
+    expect(cells.filter(cell => cell.classes().includes('insights-heat-0'))).toHaveLength(0)
+    expect(new Set(cells.map(cell => cell.classes().find(name => name.startsWith('insights-heat-'))))).toEqual(
+      new Set(['insights-heat-1', 'insights-heat-4']),
+    )
+    expect(wrapper.findAll('.insights-legend-square').map(square => square.classes().find(name => name.startsWith('insights-heat-'))))
+      .toEqual(['insights-heat-0', 'insights-heat-1', 'insights-heat-2', 'insights-heat-3', 'insights-heat-4'])
+  })
+
+  it('renders one visible punch dot for each non-zero weekday and hour', async () => {
+    const punchCard = activity().punchCard.map((cell, index) => ({
+      ...cell, commits: [0, INSIGHTS_HOURS + 1, INSIGHTS_HOURS * (INSIGHTS_WEEKDAYS.length - 1) + INSIGHTS_HOURS - 1]
+        .includes(index) ? index + 1 : 0,
+    }))
+    commands.getRepositoryActivity.mockResolvedValue({ status: 'ok', data: { ...activity(), punchCard } })
+    const wrapper = mountInsights()
+    await flushPromises()
+    const dots = wrapper.findAll('.insights-punch-cell:not(:disabled)')
+    expect(dots).toHaveLength(3)
+    expect(dots.every(dot => Number.parseFloat((dot.element as HTMLElement).style.width) >= 2 * INSIGHTS_PUNCH_MIN_RADIUS)).toBe(true)
+    expect(wrapper.findAll('.insights-punch-cell:disabled').every(dot => (dot.element as HTMLElement).style.width === '0px')).toBe(true)
   })
 
   it('fills missing daily buckets and shows hover values across the full chart width', async () => {

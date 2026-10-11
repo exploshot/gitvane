@@ -6,6 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { GRAPH_HOVER_DELAY_MS } from '@/constants/graphWorkspace'
 import { COMMIT_ROW_SELECT_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { COMMIT_HOVER } from '@/constants/commitHover'
+import { GRAPH_COLUMN_IDS } from '@/constants/graphWorkspace'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
@@ -662,6 +663,46 @@ describe('GcCommitGraphList', () => {
     expect(triggers.length).toBeGreaterThan(1)
     for (const trigger of triggers) expect(trigger.getAttribute('tabindex')).toBe('-1')
     expect(wrapper.element.querySelectorAll('[tabindex="0"]')).toHaveLength(1)
+  })
+
+  it('exposes the virtualized history as a grid with absolute row positions', async () => {
+    const commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index))
+    const wrapper = mountList(commits)
+    await wrapper.setProps({ selectedSha: commits[0]!.sha })
+    expect(wrapper.attributes('role')).toBe('grid')
+    expect(wrapper.attributes('aria-multiselectable')).toBe('true')
+    expect(wrapper.attributes('aria-colcount')).toBe(String(GRAPH_COLUMN_IDS.length))
+    expect(wrapper.attributes('aria-rowcount')).toBe(String(commits.length))
+    const firstRows = wrapper.findAll('[role="row"]')
+    expect(firstRows.length).toBeGreaterThan(1)
+    expect(firstRows.length).toBeLessThan(commits.length)
+    for (const row of firstRows) {
+      const index = Number(row.get(`button[${COMMIT_ROW_SELECT_ATTRIBUTE}]`).attributes(COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE))
+      expect(row.attributes('aria-rowindex')).toBe(String(index + 1))
+      expect(row.get(`button[${COMMIT_ROW_SELECT_ATTRIBUTE}]`).attributes('aria-rowindex')).toBeUndefined()
+    }
+    expect(firstRows[0]!.attributes('aria-selected')).toBe('true')
+    const last = commits.length - 1
+    wrapper.element.scrollTop = commits.length * COMMIT_ROW_HEIGHT_PX - VIEWPORT_HEIGHT_PX
+    await wrapper.trigger('scroll')
+    const lastRows = wrapper.findAll('[role="row"]')
+    expect(lastRows.length).toBeGreaterThan(0)
+    expect(lastRows.at(-1)!.attributes('aria-rowindex')).toBe(String(last + 1))
+    expect(lastRows.at(-1)!.attributes('aria-selected')).toBe('false')
+  })
+
+  it('counts WIP rows in grid positions and exposes their selection', async () => {
+    const commits = [makeCommit(0), makeCommit(1)]
+    const wrapper = mountList(commits)
+    await wrapper.setProps({
+      worktrees: [{ path: '/work/feature', headOid: commits[0]!.sha, branchName: 'feature', changeCount: 3, isCurrent: false }],
+      selectedWorktree: '/work/feature',
+    })
+    const rows = wrapper.findAll('[role="row"]')
+    expect(rows).toHaveLength(commits.length + 1)
+    expect(wrapper.attributes('aria-rowcount')).toBe(String(rows.length))
+    expect(rows.map(row => row.attributes('aria-rowindex'))).toEqual(rows.map((_, index) => String(index + 1)))
+    expect(wrapper.get('[data-uncommitted-row]').attributes('aria-selected')).toBe('true')
   })
 
   it('keeps an unmounted WIP row reachable and inspectable by keyboard', async () => {

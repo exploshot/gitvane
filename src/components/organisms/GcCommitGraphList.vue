@@ -19,7 +19,7 @@ import { useHistoryReorderModifier } from '@/composables/useHistoryReorderModifi
 import { HISTORY_REORDER_COPY, HISTORY_REORDER_DRAG_DATA, HISTORY_REORDER_TOP_HALF } from '@/constants/historyReorder'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NAVIGATION_KEYS, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS, COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_COPY, renderedGraphLaneCount } from '@/constants/graph'
-import { GRAPH_COLUMN_DEFAULTS, GRAPH_WORKSPACE_COPY, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
+import { GRAPH_COLUMN_DEFAULTS, GRAPH_COLUMN_IDS, GRAPH_WORKSPACE_COPY, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
 import type { GraphColumnWidths } from '@/constants/graphWorkspace'
 import type { BranchRef, CommitNode, GraphLayoutRow } from '@/types/generated/bindings'
 
@@ -256,7 +256,7 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
 
 <template>
   <div ref="containerRef" data-ui="history-scroll" class="relative h-full overflow-y-auto focus-visible:outline focus-visible:outline-ac"
-    role="group" :tabindex="displayRows.length > 0 && !focusedRowMounted ? 0 : -1" :aria-label="GRAPH_WORKSPACE_COPY.history" :aria-description="`${HISTORY_REORDER_COPY.holdControl} ${HISTORY_REORDER_COPY.keyboard}`"
+    role="grid" aria-multiselectable="true" :aria-colcount="GRAPH_COLUMN_IDS.length" :aria-rowcount="displayRows.length" :tabindex="displayRows.length > 0 && !focusedRowMounted ? 0 : -1" :aria-label="GRAPH_WORKSPACE_COPY.history" :aria-description="`${HISTORY_REORDER_COPY.holdControl} ${HISTORY_REORDER_COPY.keyboard}`"
     @scroll="hover.leave(); onScroll($event)" @keydown="onKeydown" @focusin="onFocusIn" @dragstart="onDragStart" @dragover="onDragOver" @drop="onDrop" @dragend="onDragEnd">
     <p v-if="dragSource !== null" role="status" data-reorder-status class="sticky top-0 z-20 h-0 text-gc-12" :class="dragReason === null ? 'text-ac2' : 'text-red'"><span class="absolute bg-panel p-gc-8">{{ dragReason ?? HISTORY_REORDER_COPY.drop }} {{ HISTORY_REORDER_COPY.keyboard }}</span></p>
     <p v-if="revealUnavailable && !suppressRevealNotice" role="status" class="sticky top-0 z-10 h-0 text-gc-12 text-tx2"><span class="absolute bg-panel p-gc-8">{{ GRAPH_WORKSPACE_COPY.revealUnavailable }}</span></p>
@@ -264,7 +264,7 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
     <p v-else-if="query.trim() && displayRows.length === 0" role="status" class="p-gc-14 text-gc-12 text-tx2">{{ GRAPH_WORKSPACE_COPY.noMatches }}</p>
     <div data-ui="history-content" class="relative" :style="{ height: `${totalHeightPx}px` }">
       <div v-if="dragTarget !== null" data-reorder-indicator class="pointer-events-none absolute inset-x-0 z-20 border-t-2" :class="dragReason === null ? 'border-ac' : 'border-red'" :style="{ top: `${(dragTarget.index + (dragTarget.before ? 0 : 1)) * COMMIT_ROW_HEIGHT_PX}px` }" />
-      <GcCommitGraphCanvas :dimmed-shas="hover.dimmed.value" :dim-unrelated="hover.dimUnrelated.value" :ancestry="hover.ancestry.value" :rows="visibleGraphRows" :edge-rows="edgeRows" :row-height="COMMIT_ROW_HEIGHT_PX" :row-offset="visibleRange.first" :lane-count="laneCount"
+      <GcCommitGraphCanvas aria-hidden="true" :dimmed-shas="hover.dimmed.value" :dim-unrelated="hover.dimUnrelated.value" :ancestry="hover.ancestry.value" :rows="visibleGraphRows" :edge-rows="edgeRows" :row-height="COMMIT_ROW_HEIGHT_PX" :row-offset="visibleRange.first" :lane-count="laneCount"
         class="absolute z-[1]" :style="{ top: `${visibleRange.first * COMMIT_ROW_HEIGHT_PX}px`, left: `${widths.refs}px` }" />
       <template v-for="row in visibleRows" :key="row.key">
         <GcCommitGraphRow v-if="row.kind === 'commit'" :commit="row.commit" :reorder-modifier-held="reorderModifierHeld" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.commit.sha)" :highlighted="hover.ancestry.value?.has(row.commit.sha)" :hover-origin="hover.target.value === row.commit.sha" :refs="refsBySha.get(row.commit.sha) ?? []"
@@ -273,11 +273,11 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
           @commit-hover="commitHover?.onHover(row.commit, $event)" @commit-card-focus="commitHover?.focus(row.commit, $event)" @issue-hover="commitHover?.dismiss()"
           :commit-card-open="commitCardSha === row.commit.sha"
           :worktree-paths="worktreePathsByHead.get(row.commit.sha) ?? []" :current="selectedWorktree === null ? row.commit.sha === selectedSha : !selectedWorktreeHasRow && row.commit.sha === selectedWorktreeHead" :selected="(selectedWorktree === null ? row.commit.sha === selectedSha : !selectedWorktreeHasRow && row.commit.sha === selectedWorktreeHead) || row.commit.sha === compareSha || selectionShas.has(row.commit.sha)" :selection-member="selectionShas.has(row.commit.sha)" :now="now" :widths="widths" class="absolute inset-x-0"
-          :[COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE]="row.graph.row" :tabindex="row.graph.row === focusedIndex ? 0 : -1"
+          :[COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE]="row.graph.row" :aria-rowindex="row.graph.row + 1" :tabindex="row.graph.row === focusedIndex ? 0 : -1"
           :style="{ top: `${row.graph.row * COMMIT_ROW_HEIGHT_PX}px` }" @select="emit('select', $event)" />
         <GcUncommittedRow :lane="row.graph.lane" v-else :path="row.worktree.path" :counts="row.worktree.counts" :pending="refActionPending" :change-count="row.worktree.changeCount"
           :current="row.worktree.isCurrent" :selected="row.worktree.path === selectedWorktree" :widths="widths" class="absolute inset-x-0"
-          :[COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE]="row.graph.row" :tabindex="row.graph.row === focusedIndex ? 0 : -1"
+          :[COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE]="row.graph.row" :aria-rowindex="row.graph.row + 1" :tabindex="row.graph.row === focusedIndex ? 0 : -1"
           :style="{ top: `${row.graph.row * COMMIT_ROW_HEIGHT_PX}px` }" @hover="$event ? hover.enter(`worktree:${row.worktree.path}`) : hover.leave()" :dimmed="hover.dimmed.value.has(`worktree:${row.worktree.path}`)" :highlighted="hover.target.value === `worktree:${row.worktree.path}`" @open="emit('openWorktree', { path: row.worktree.path, repositoryKey, contextKey })" @select="emit('inspectWorktree', row.worktree.path)" />
         <div v-if="row.graph.lane >= COMMIT_GRAPH_VISIBLE_LANE_LIMIT" class="absolute z-[2]" :style="{ top: `${row.graph.row * COMMIT_ROW_HEIGHT_PX}px`, left: `${widths.refs + COMMIT_GRAPH_VISIBLE_LANE_LIMIT * COMMIT_GRAPH_LANE_WIDTH_PX}px` }">
           <GcTooltip v-slot="{ describedBy }" :text="COMMIT_GRAPH_OVERFLOW_COPY.lane(row.graph.lane)">

@@ -683,7 +683,17 @@ fn get_diff_path_validated(
     with_read_repository(repo_path, |repo| {
         let staged = matches!(target, DiffTarget::IndexToHead);
         let live = matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead);
-        let snapshot = if live { Some(crate::staging::snapshot(&repo)?) } else { None };
+        let directory = path.ends_with('/')
+            || repo.workdir().is_some_and(|root| root.join(&requested).is_dir());
+        let snapshot = if live {
+            Some(if directory {
+                crate::staging::snapshot(&repo)?
+            } else {
+                crate::staging::snapshot_path(&repo, path)?
+            })
+        } else {
+            None
+        };
         let mut diff = pathspec_diff(&repo, target, &[path])?;
         if !path.ends_with('/')
             && let DiffTarget::TreeToWorkdir { sha } = target
@@ -731,7 +741,13 @@ fn get_diff_path_validated(
             && diff.deltas().any(|delta| matches!(delta.status(), Delta::Added | Delta::Deleted))
         {
             checkpoint()?;
-            let pairs = rename_pairs(&repo, target, snapshot, checkpoint)?;
+            let stamp = match target {
+                DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead => {
+                    Some(crate::staging::rename_snapshot(&repo)?)
+                }
+                _ => None,
+            };
+            let pairs = rename_pairs(&repo, target, stamp, checkpoint)?;
             let mut paths = vec![path.to_owned()];
             for (old, new) in pairs {
                 checkpoint()?;
@@ -786,7 +802,12 @@ fn get_diff_path_validated(
                     });
                 }
             }
-            if snapshot != crate::staging::snapshot(&repo)? {
+            let current = if directory {
+                crate::staging::snapshot(&repo)?
+            } else {
+                crate::staging::snapshot_path(&repo, path)?
+            };
+            if snapshot != current {
                 return Err(crate::staging::selection_error());
             }
         }

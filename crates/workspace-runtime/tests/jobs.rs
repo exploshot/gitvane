@@ -10,8 +10,8 @@ use shared_types::{
     JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobPhase,
 };
 use workspace_runtime::jobs::{
-    GitOperationKind, GitScheduler, MutationInterruption, RUNNING_MUTATION_NOT_INTERRUPTIBLE,
-    SchedulerLimits,
+    GitOperationKind, GitScheduler, MutationInterruption, READ_ALIAS_CAPACITY,
+    READ_FLIGHT_JOIN_CAPACITY, RUNNING_MUTATION_NOT_INTERRUPTIBLE, SchedulerLimits,
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -514,7 +514,7 @@ async fn assert_queued_cancellation(kind: GitOperationKind) {
 }
 
 #[tokio::test]
-async fn queued_read_aliases_share_queue_capacity_and_leave_on_cancellation() {
+async fn queued_read_aliases_do_not_consume_queue_capacity_and_survive_cancellation() {
     let scheduler = GitScheduler::new(SchedulerLimits {
         admitted: 1,
         records: ALIAS_CAPACITY,
@@ -537,13 +537,18 @@ async fn queued_read_aliases_share_queue_capacity_and_leave_on_cancellation() {
     })
     .await
     .unwrap();
-    let first = job("alias-first");
-    let second = job("alias-second");
-    scheduler.join_read_flight(&primary, first.clone(), PathBuf::from("alias-repo")).unwrap();
-    scheduler.join_read_flight(&primary, second.clone(), PathBuf::from("alias-repo")).unwrap();
+    let aliases = (0..READ_FLIGHT_JOIN_CAPACITY)
+        .map(|number| job(&format!("alias-{number}")))
+        .collect::<Vec<_>>();
+    assert_eq!(aliases.len(), READ_FLIGHT_JOIN_CAPACITY);
+    for alias in &aliases {
+        scheduler.join_read_flight(&primary, alias.clone(), PathBuf::from("alias-repo")).unwrap();
+    }
     assert!(matches!(
         scheduler.join_read_flight(&primary, job("alias-overflow"), PathBuf::from("alias-repo")),
-        Err(Error::SchedulerSaturated { queued: 3, capacity: 3 })
+        Err(Error::SchedulerSaturated { queued, capacity })
+            if queued as usize == READ_FLIGHT_JOIN_CAPACITY
+                && capacity as usize == READ_FLIGHT_JOIN_CAPACITY
     ));
     let cancelled = scheduler
         .cancel(&JobCancelRequest {
@@ -552,8 +557,9 @@ async fn queued_read_aliases_share_queue_capacity_and_leave_on_cancellation() {
         })
         .unwrap();
     assert!(matches!(cancelled.phase, JobPhase::Cancelled { .. }));
-    assert!(matches!(scheduler.poll(&first), Err(Error::JobNotFound { .. })));
-    assert!(matches!(scheduler.poll(&second), Err(Error::JobNotFound { .. })));
+    for alias in &aliases {
+        assert!(matches!(scheduler.poll(alias).unwrap().phase, JobPhase::Cancelled { .. }));
+    }
     let replacement = job("alias-replacement");
     let next_scheduler = scheduler.clone();
     let next_id = replacement.clone();
@@ -572,8 +578,13 @@ async fn queued_read_aliases_share_queue_capacity_and_leave_on_cancellation() {
 }
 
 #[tokio::test]
-async fn read_aliases_leave_when_flight_completes() {
-    let scheduler = GitScheduler::new(Default::default()).unwrap();
+async fn read_aliases_share_terminal_progress_until_primary_eviction() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: EVICTION_CAPACITY,
+        records: EVICTION_CAPACITY,
+        result_bytes: EVICTION_RESULT_BYTES,
+    })
+    .unwrap();
     let primary = job("completed-primary");
     let alias = job("completed-alias");
     let (entered, started) = tokio::sync::oneshot::channel();
@@ -594,7 +605,33 @@ async fn read_aliases_leave_when_flight_completes() {
     release.send(()).unwrap();
     running.await.unwrap().unwrap();
     assert!(matches!(scheduler.poll(&primary).unwrap().phase, JobPhase::Succeeded));
+    assert!(matches!(scheduler.poll(&alias).unwrap().phase, JobPhase::Succeeded));
+    scheduler
+        .run(GitOperationKind::Read, None, Some(job("replacement-primary")), |_| Ok(()))
+        .await
+        .unwrap();
+    assert!(matches!(scheduler.poll(&primary), Err(Error::JobNotFound { .. })));
     assert!(matches!(scheduler.poll(&alias), Err(Error::JobNotFound { .. })));
+}
+
+#[test]
+fn read_aliases_have_a_separate_total_capacity() {
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let flights = READ_ALIAS_CAPACITY / READ_FLIGHT_JOIN_CAPACITY;
+    assert_eq!(flights * READ_FLIGHT_JOIN_CAPACITY, READ_ALIAS_CAPACITY);
+    for flight in 0..flights {
+        let primary = job(&format!("pending-primary-{flight}"));
+        for join in 0..READ_FLIGHT_JOIN_CAPACITY {
+            let alias = job(&format!("pending-alias-{flight}-{join}"));
+            scheduler.join_read_flight(&primary, alias, PathBuf::from("alias-repo")).unwrap();
+        }
+    }
+    let primary = job("pending-primary-overflow");
+    assert!(matches!(
+        scheduler.join_read_flight(&primary, job("pending-alias-overflow"), PathBuf::from("alias-repo")),
+        Err(Error::SchedulerSaturated { queued, capacity })
+            if queued as usize == READ_ALIAS_CAPACITY && capacity as usize == READ_ALIAS_CAPACITY
+    ));
 }
 
 #[tokio::test]

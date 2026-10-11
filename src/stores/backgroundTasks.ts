@@ -185,7 +185,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function setPhase(id: BackgroundTaskId, phase: 'queued' | 'running'): void {
     const task = find(id)
-    if (task === undefined || task.phase === phase) return
+    if (task === undefined || task.phase === phase || task.phase === 'running') return
     task.phase = phase
     if (phase === 'running') {
       task.startedAt = Date.now()

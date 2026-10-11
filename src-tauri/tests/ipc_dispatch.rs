@@ -91,6 +91,10 @@ const WORKER_DEADLINE: Duration = Duration::from_secs(20);
 const HEAVY_READ_SLOTS: usize = 2;
 const READ_REMOTE_COUNT: usize = 53;
 const READ_BRANCH_COUNT: usize = 64;
+const READ_TRACKED_FILE_COUNT: usize = 5_000;
+const READ_NESTED_DIRECTORY_COUNT: usize = 50;
+const WARM_READ_COUNT: usize = 9;
+const TIMED_READ_COUNT: usize = 2;
 const READ_FIXTURE_FILE: &str = "dirty.txt";
 const READ_REMOTE_URL: &str = "https://example.test/fixture";
 
@@ -102,6 +106,20 @@ async fn warm_registered_ipc_reads_serialize_under_budget_while_background_analy
     std::fs::write(path.join(READ_FIXTURE_FILE), "original\n").unwrap();
     let mut index = repo.index().unwrap();
     index.add_path(Path::new(READ_FIXTURE_FILE)).unwrap();
+    for number in 0..READ_TRACKED_FILE_COUNT {
+        let directory = path.join(format!("nested-{}", number % READ_NESTED_DIRECTORY_COUNT));
+        std::fs::create_dir_all(&directory).unwrap();
+        let file = format!("tracked-{number}.txt");
+        std::fs::write(directory.join(&file), "unchanged\n").unwrap();
+        index
+            .add_path(Path::new(&format!(
+                "nested-{}/{}",
+                number % READ_NESTED_DIRECTORY_COUNT,
+                file
+            )))
+            .unwrap();
+    }
+    assert_eq!(index.len(), READ_TRACKED_FILE_COUNT + 1);
     index.write().unwrap();
     let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
     let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
@@ -144,8 +162,7 @@ async fn warm_registered_ipc_reads_serialize_under_budget_while_background_analy
             path: READ_FIXTURE_FILE.to_owned(),
         },
     ];
-    assert_eq!(operations.len(), 9);
-    let expected = operations.len();
+    assert_eq!(operations.len(), WARM_READ_COUNT);
     let repo_path = path.to_str().unwrap().to_owned();
     let cache = Arc::new(store::open_in_memory().unwrap());
     let app = tauri::test::mock_builder()
@@ -165,8 +182,16 @@ async fn warm_registered_ipc_reads_serialize_under_budget_while_background_analy
             .unwrap();
         assert!(!serde_json::to_vec(&result).unwrap().is_empty());
     }
+    let timed = [
+        ReadOperation::Status {},
+        ReadOperation::DiffFile {
+            target: DiffTarget::WorkdirToIndex,
+            path: READ_FIXTURE_FILE.to_owned(),
+        },
+    ];
+    assert_eq!(timed.len(), TIMED_READ_COUNT);
     let mut reads = tokio::task::JoinSet::new();
-    for operation in operations {
+    for operation in timed {
         let label = format!("{operation:?}");
         let started = std::time::Instant::now();
         let path = repo_path.clone();
@@ -179,7 +204,7 @@ async fn warm_registered_ipc_reads_serialize_under_budget_while_background_analy
             (label, started.elapsed(), result, serialized)
         });
     }
-    assert_eq!(reads.len(), expected);
+    assert_eq!(reads.len(), TIMED_READ_COUNT);
     while let Some(completed) = reads.join_next().await {
         let (label, elapsed, result, serialized) = completed.unwrap();
         result.unwrap();

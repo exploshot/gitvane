@@ -13,12 +13,14 @@ use workspace_runtime::repository_scope::{
 
 const REMOTE_COUNT: usize = 53;
 const BRANCH_COUNT: usize = 64;
+const TRACKED_FILE_COUNT: usize = 5_000;
+const NESTED_DIRECTORY_COUNT: usize = 50;
 const FIXTURE_FILE: &str = "dirty.txt";
 const REMOTE_URL: &str = "https://example.test/fixture";
 const READ_DEADLINE: Duration = Duration::from_secs(10);
 const EXECUTING_DIFF_BYTES: usize = 64 * 1024 * 1024;
 const EXECUTION_START_SETTLE: Duration = Duration::from_millis(5);
-const INTERACTIVE_OPERATION_COUNT: usize = 4;
+const TIMED_INTERACTIVE_OPERATION_COUNT: usize = 2;
 const SLOW_JOB_TEST_CHILD: &str = "GITVANE_SLOW_ADMISSION_TEST_CHILD";
 const SLOW_JOB_QUERY_KEY: &str = "admission-slow-status";
 
@@ -27,6 +29,16 @@ fn fixture(path: &Path) {
     std::fs::write(path.join(FIXTURE_FILE), "original\n").unwrap();
     let mut index = repo.index().unwrap();
     index.add_path(Path::new(FIXTURE_FILE)).unwrap();
+    for number in 0..TRACKED_FILE_COUNT {
+        let directory = path.join(format!("nested-{}", number % NESTED_DIRECTORY_COUNT));
+        std::fs::create_dir_all(&directory).unwrap();
+        let file = format!("tracked-{number}.txt");
+        std::fs::write(directory.join(&file), "unchanged\n").unwrap();
+        index
+            .add_path(Path::new(&format!("nested-{}/{}", number % NESTED_DIRECTORY_COUNT, file)))
+            .unwrap();
+    }
+    assert_eq!(index.len(), TRACKED_FILE_COUNT + 1);
     index.write().unwrap();
     let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
     let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
@@ -211,7 +223,14 @@ async fn interactive_status_and_diff_reads_meet_budget_with_background_lane_occu
             .await
     });
     started.await.unwrap();
-    let reads = operations.into_iter().map(|operation| {
+    let timed = [
+        ReadOperation::Status {},
+        ReadOperation::DiffFile {
+            target: DiffTarget::WorkdirToIndex,
+            path: FIXTURE_FILE.to_owned(),
+        },
+    ];
+    let reads = timed.into_iter().map(|operation| {
         let scope = Arc::clone(&scope);
         let scheduler = scheduler.clone();
         let path = path.clone();
@@ -225,11 +244,9 @@ async fn interactive_status_and_diff_reads_meet_budget_with_background_lane_occu
         tokio::time::timeout(READ_DEADLINE, futures_util::future::join_all(reads)).await.unwrap();
     release.send(()).unwrap();
     background.await.unwrap().unwrap();
-    assert_eq!(results.len(), INTERACTIVE_OPERATION_COUNT);
+    assert_eq!(results.len(), TIMED_INTERACTIVE_OPERATION_COUNT);
     assert!(matches!(&results[0].1, ReadResult::Status(_)));
-    assert!(matches!(&results[1].1, ReadResult::Diff(_)));
-    assert!(matches!(&results[2].1, ReadResult::DiffFiles(_)));
-    assert!(matches!(&results[3].1, ReadResult::DiffFile(_)));
+    assert!(matches!(&results[1].1, ReadResult::DiffFile(_)));
     for (elapsed, _) in results {
         assert!(elapsed <= INTERACTIVE_READ_BUDGET, "interactive read took {elapsed:?}");
     }

@@ -64,6 +64,8 @@ const MUTATION_CAPACITY: usize = 4;
 const MUTATION_REPOSITORY_CAPACITY: usize = 1;
 const ADMISSION_CAPACITY: usize = 128;
 const JOB_CAPACITY: usize = 512;
+pub const READ_FLIGHT_JOIN_CAPACITY: usize = 64;
+pub const READ_ALIAS_CAPACITY: usize = 4096;
 const INTERACTIVE_ADMISSION_RESERVE_DIVISOR: usize = 2;
 const BACKGROUND_ADMISSION_RESERVE: usize = 1;
 const SEQUENCE_MARKS_PER_RECORD: usize = 256;
@@ -478,15 +480,31 @@ impl GitScheduler {
             .collect::<HashSet<_>>();
         let queued = state.interactive_waiters.len()
             + state.background_waiters.len()
-            + state.read_aliases.len()
             + pending_primaries.len()
             + usize::from(
                 !state.records.contains_key(primary) && !pending_primaries.contains(primary),
             );
-        if queued >= self.inner.limits.records {
+        if !state.records.contains_key(primary)
+            && !pending_primaries.contains(primary)
+            && queued >= self.inner.limits.records
+        {
             return Err(Error::SchedulerSaturated {
                 queued: queued as u32,
                 capacity: self.inner.limits.records as u32,
+            });
+        }
+        let flight_joins =
+            state.read_aliases.values().filter(|(target, _)| target == primary).count();
+        if flight_joins >= READ_FLIGHT_JOIN_CAPACITY {
+            return Err(Error::SchedulerSaturated {
+                queued: flight_joins as u32,
+                capacity: READ_FLIGHT_JOIN_CAPACITY as u32,
+            });
+        }
+        if state.read_aliases.len() >= READ_ALIAS_CAPACITY {
+            return Err(Error::SchedulerSaturated {
+                queued: state.read_aliases.len() as u32,
+                capacity: READ_ALIAS_CAPACITY as u32,
             });
         }
         state.read_aliases.insert(joined, (primary.clone(), repository));
@@ -523,7 +541,7 @@ impl GitScheduler {
         self.inner.admission_changed.notify_waiters();
         let mut progress = lock(&record.state)?.progress.clone();
         progress.job = request.job.clone();
-        remove_terminal_aliases(&self.inner, &record)?;
+        prune_terminal_waiters(&self.inner, &record)?;
         Ok(progress)
     }
 
@@ -540,13 +558,13 @@ impl GitScheduler {
         self.inner.admission_changed.notify_waiters();
         let mut progress = lock(&record.state)?.progress.clone();
         progress.job = request.job.clone();
-        remove_terminal_aliases(&self.inner, &record)?;
+        prune_terminal_waiters(&self.inner, &record)?;
         Ok(progress)
     }
 
     pub fn supersede_reads(&self, job: &JobId) -> Result<(), Error> {
         validate_job(job)?;
-        let mut state = lock(&self.inner.state)?;
+        let state = lock(&self.inner.state)?;
         if state.closed {
             return Err(ipc(CLOSED));
         }
@@ -562,7 +580,6 @@ impl GitScheduler {
                 )?;
             }
         }
-        prune_terminal_aliases(&mut state)?;
         self.inner.admission_changed.notify_waiters();
         Ok(())
     }
@@ -596,7 +613,6 @@ impl GitScheduler {
                 RunningMutationPolicy::Leave,
             )?;
         }
-        prune_terminal_aliases(&mut state)?;
         self.inner.admission_changed.notify_waiters();
         Ok(())
     }
@@ -945,8 +961,8 @@ impl GitScheduler {
             .values()
             .filter_map(|(target, _)| (!state.records.contains_key(target)).then_some(target))
             .collect::<HashSet<_>>();
-        let queued = waiters.len() + state.read_aliases.len() + pending_primaries.len()
-            - usize::from(pending_primaries.contains(&job));
+        let queued =
+            waiters.len() + pending_primaries.len() - usize::from(pending_primaries.contains(&job));
         if queued >= self.inner.limits.records && !superseded_waiter {
             return Err(Error::SchedulerSaturated {
                 queued: queued as u32,
@@ -995,7 +1011,6 @@ impl GitScheduler {
                     )?;
                 }
             }
-            prune_terminal_aliases(&mut state)?;
             prune_waiters(&mut state.interactive_waiters)?;
             prune_waiters(&mut state.background_waiters)?;
         }
@@ -1156,20 +1171,6 @@ fn prune_waiters(waiters: &mut VecDeque<Arc<Record>>) -> Result<(), Error> {
     Ok(())
 }
 
-fn prune_terminal_aliases(state: &mut State) -> Result<(), Error> {
-    let terminal_ids = state
-        .records
-        .iter()
-        .filter_map(|(id, record)| match lock(&record.state) {
-            Ok(record_state) if terminal(&record_state.progress.phase) => Some(Ok(id.clone())),
-            Ok(_) => None,
-            Err(error) => Some(Err(error)),
-        })
-        .collect::<Result<HashSet<_>, _>>()?;
-    state.read_aliases.retain(|_, (primary, _)| !terminal_ids.contains(primary));
-    Ok(())
-}
-
 struct MutationCompletion {
     inner: Arc<Inner>,
     active: bool,
@@ -1210,7 +1211,7 @@ impl Drop for AsyncReadGuard {
         {
             eprintln!("{error}");
         }
-        if let Err(error) = remove_terminal_aliases(&self.1, &self.0) {
+        if let Err(error) = prune_terminal_waiters(&self.1, &self.0) {
             eprintln!("{error}");
         }
     }
@@ -1252,7 +1253,7 @@ impl Drop for QueuedGuard {
             }
         }
         self.inner.admission_changed.notify_waiters();
-        if let Err(error) = remove_terminal_aliases(&self.inner, &self.record) {
+        if let Err(error) = prune_terminal_waiters(&self.inner, &self.record) {
             eprintln!("{error}");
         }
     }
@@ -1417,17 +1418,15 @@ fn finish<T>(inner: &Inner, record: &Record, result: &Result<T, Error>) -> Resul
         };
     }
     drop(state);
-    remove_terminal_aliases(inner, record)
+    prune_terminal_waiters(inner, record)
 }
 
-fn remove_terminal_aliases(inner: &Inner, record: &Record) -> Result<(), Error> {
+fn prune_terminal_waiters(inner: &Inner, record: &Record) -> Result<(), Error> {
     let mut registry = lock(&inner.state)?;
     let state = lock(&record.state)?;
     if !terminal(&state.progress.phase) {
         return Ok(());
     }
-    let job = &state.progress.job;
-    registry.read_aliases.retain(|_, (primary, _)| primary != job);
     drop(state);
     prune_waiters(&mut registry.interactive_waiters)?;
     prune_waiters(&mut registry.background_waiters)?;

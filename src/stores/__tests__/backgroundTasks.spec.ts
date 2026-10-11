@@ -84,6 +84,30 @@ describe('background tasks store', () => {
     tasks.settle(diff)
   })
 
+  it('keeps a deduplicated row running when another owner still polls queued', async () => {
+    const tasks = useBackgroundTasksStore()
+    const firstJob = { queryKey: 'first', sequence: 1 }
+    const secondJob = { queryKey: 'second', sequence: 2 }
+    getJobProgress.mockImplementation(async (job: typeof firstJob) => ({
+      status: 'ok', data: {
+        job, phase: { kind: job.queryKey === firstJob.queryKey ? 'running' : 'queued' },
+        completedUnits: 0, totalUnits: null,
+      },
+    }))
+    const first = tasks.begin({ kind: 'diff', repoPath: REPO, job: firstJob })
+    const second = tasks.begin({ kind: 'diff', repoPath: REPO, job: secondJob })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.running).toHaveLength(1)
+    const startedAt = tasks.running[0]!.startedAt
+    const queuedWaitMs = tasks.running[0]!.queuedWaitMs
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.queued).toHaveLength(0)
+    expect(tasks.running[0]).toMatchObject({ startedAt, queuedWaitMs })
+    tasks.settle(first)
+    tasks.settle(second)
+  })
+
   it('never reveals a task that settles inside the reveal delay', async () => {
     const tasks = useBackgroundTasksStore()
     const id = tasks.begin({ kind: 'refresh', repoPath: REPO })

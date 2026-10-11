@@ -21,7 +21,8 @@ use providers::transport::pagination::{Page, PageCursor};
 use shared_errors::Error;
 use shared_types::provider::{
     ProviderCheckPage, ProviderCommentPage, ProviderFilePage, ProviderIssue, ProviderRepository,
-    ProviderReviewAction, ProviderReviewDiagnosticKind, ProviderReviewReceipt, ProviderReviewSection,
+    ProviderReviewAction, ProviderReviewDiagnosticKind, ProviderReviewReceipt,
+    ProviderReviewSection,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -75,7 +75,7 @@ async function openDiff(entry: FileHistoryEntry): Promise<void> {
   diff.value = null
   diffPath.value = null
   try {
-    const result = await commands.getDiffFile(repo, target, entry.path)
+    const result = await commands.getDiffFile(repo, target, entry.path, null)
     if (request !== generation) return
     if (result.status === 'error') { failure.value = isSchedulerSaturated(result.error) ? null : result.error.message; return }
     diff.value = result.data

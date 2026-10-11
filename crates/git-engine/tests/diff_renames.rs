@@ -279,6 +279,32 @@ fn first_selected_workdir_rename_crosses_directories() {
 }
 
 #[test]
+fn selected_deletion_becomes_cross_directory_rename_after_partner_appears() {
+    const SOURCE: &str = "src/source.txt";
+    const DESTINATION: &str = "docs/source.txt";
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::create_dir(temp.path().join("src")).unwrap();
+    std::fs::write(temp.path().join(SOURCE), ORIGINAL).unwrap();
+    stage(&repo, SOURCE);
+    let old = commit(&repo, None);
+    std::fs::remove_file(temp.path().join(SOURCE)).unwrap();
+    std::fs::create_dir(temp.path().join("docs")).unwrap();
+    std::fs::write(temp.path().join(DESTINATION), OTHER_ORIGINAL).unwrap();
+    stage(&repo, DESTINATION);
+    let target = DiffTarget::TreeToWorkdir { sha: old.to_string() };
+    let path = temp.path().to_str().unwrap();
+    let first = git_engine::get_diff_file(path, &target, SOURCE).unwrap();
+    assert_eq!(first.status, DiffFileStatus::Deleted);
+
+    std::fs::write(temp.path().join(DESTINATION), ORIGINAL).unwrap();
+    let second = git_engine::get_diff_file(path, &target, SOURCE).unwrap();
+    assert_eq!(second.status, DiffFileStatus::Renamed);
+    assert_eq!(second.new_path.as_deref(), Some(DESTINATION));
+}
+
+#[test]
 fn staged_outside_symlink_can_be_listed_and_opened() {
     use std::os::unix::fs::symlink;
 

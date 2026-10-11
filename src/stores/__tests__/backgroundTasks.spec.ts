@@ -1,14 +1,18 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { retryAlways, TASK_ABANDONED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 
 const REPO = '/repo'
+const getJobProgress = vi.hoisted(() => vi.fn())
+
+vi.mock('@/api/ipcCommands', () => ({ commands: { getJobProgress } }))
 
 beforeEach(() => {
   vi.useFakeTimers()
+  getJobProgress.mockReset()
   setActivePinia(createPinia())
 })
 afterEach(() => {
@@ -22,9 +26,9 @@ describe('background tasks store', () => {
     expect(tasks.tasks).toHaveLength(1)
     expect(tasks.running).toHaveLength(0)
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
-    expect(tasks.running.map(task => task.id)).toEqual([id])
+    expect(tasks.queued.map(task => task.id)).toEqual([id])
     tasks.report(id, 3, 10)
-    expect(tasks.running[0]?.progress).toEqual({ completed: 3, total: 10 })
+    expect(tasks.queued[0]?.progress).toEqual({ completed: 3, total: 10 })
     tasks.settle(id)
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures).toHaveLength(0)
@@ -38,9 +42,9 @@ describe('background tasks store', () => {
     expect(tasks.tasks[0]?.id).toBe(first)
     expect(tasks.tasks).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
-    expect(tasks.running).toHaveLength(1)
+    expect(tasks.queued).toHaveLength(1)
     tasks.settle(first)
-    expect(tasks.running).toHaveLength(1)
+    expect(tasks.queued).toHaveLength(1)
     tasks.settle(second)
     expect(tasks.tasks).toHaveLength(0)
   })
@@ -57,6 +61,27 @@ describe('background tasks store', () => {
     const runningTask = tasks.running[0]!
     expect(runningTask.queuedWaitMs).toBe(BACKGROUND_TASK_REVEAL_MS)
     expect(runningTask.startedAt - runningTask.queuedAt).toBe(BACKGROUND_TASK_REVEAL_MS)
+  })
+
+  it('keeps status and diff queued through admission and runs them from their JobId snapshots', async () => {
+    const tasks = useBackgroundTasksStore()
+    let phase: 'queued' | 'running' = 'queued'
+    getJobProgress.mockImplementation(async (job: { queryKey: string; sequence: number }) => ({
+      status: 'ok', data: { job, phase: { kind: phase }, completedUnits: 0, totalUnits: null },
+    }))
+    const status = tasks.begin({ kind: 'refresh', repoPath: REPO,
+      job: { queryKey: 'status', sequence: 1 } })
+    const diff = tasks.begin({ kind: 'diff', repoPath: REPO,
+      job: { queryKey: 'diff', sequence: 2 } })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    expect(tasks.queued.map(task => task.id)).toEqual([status, diff])
+    expect(tasks.running).toHaveLength(0)
+    phase = 'running'
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.queued).toHaveLength(0)
+    expect(tasks.running.map(task => task.id)).toEqual([status, diff])
+    tasks.settle(status)
+    tasks.settle(diff)
   })
 
   it('never reveals a task that settles inside the reveal delay', async () => {

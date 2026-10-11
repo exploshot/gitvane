@@ -11,6 +11,7 @@ export type BackgroundTaskKind =
   | 'history-search'
 
 export const BACKGROUND_TASK_REVEAL_MS = 400
+export const BACKGROUND_TASK_JOB_POLL_MS = 40
 export const BACKGROUND_TASK_ANNOUNCE_MS = 2_000
 export const BACKGROUND_TASK_ELAPSED_TICK_MS = 1_000
 export const BACKGROUND_TASK_FAILURE_LIMIT = 5

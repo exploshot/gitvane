@@ -857,23 +857,44 @@ pub(crate) fn with_read_repository<T>(
             })?;
             Ok::<_, Error>(repositories.get(&path).cloned())
         })?;
-        let repository = match cached {
+        let cached = match cached {
             Some(repository) => {
                 let head_path = repository.path().join("HEAD");
-                std::fs::metadata(&head_path).map_err(|error| Error::Repo {
-                    operation: OPEN_OPERATION,
-                    path: Some(head_path),
-                    detail: error.to_string(),
-                })?;
-                REPOSITORY_BINDING.with(|binding| {
-                    let binding = binding.borrow();
-                    let binding = binding.as_ref().ok_or_else(|| Error::Validation {
-                        reason: "read repository binding is missing".to_owned(),
+                let validation = std::fs::metadata(&head_path)
+                    .map_err(|error| Error::Repo {
+                        operation: OPEN_OPERATION,
+                        path: Some(head_path),
+                        detail: error.to_string(),
+                    })
+                    .and_then(|_| {
+                        REPOSITORY_BINDING.with(|binding| {
+                            let binding = binding.borrow();
+                            let binding = binding.as_ref().ok_or_else(|| Error::Validation {
+                                reason: "read repository binding is missing".to_owned(),
+                            })?;
+                            validate_bound_repository(&repository, binding, &path)
+                        })
+                    });
+                if validation.is_err() {
+                    READ_REPOSITORIES.with(|repositories| {
+                        let mut repositories =
+                            repositories.try_borrow_mut().map_err(|_| Error::Repo {
+                                operation: OPEN_OPERATION,
+                                path: Some(path.clone()),
+                                detail: READ_REPOSITORY_CACHE_UNAVAILABLE.to_owned(),
+                            })?;
+                        repositories.remove(&path);
+                        Ok::<_, Error>(())
                     })?;
-                    validate_bound_repository(&repository, binding, &path)
-                })?;
-                repository
+                    None
+                } else {
+                    Some(repository)
+                }
             }
+            None => None,
+        };
+        let repository = match cached {
+            Some(repository) => repository,
             None => {
                 let repository = Rc::new(open_repository_at(&path)?);
                 READ_REPOSITORIES.with(|repositories| {

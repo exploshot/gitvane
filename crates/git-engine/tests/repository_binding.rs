@@ -30,6 +30,54 @@ fn bound_repository_refuses_replaced_git_directory_at_same_path() {
 }
 
 #[test]
+fn cached_read_repository_reopens_after_replacement_at_same_path() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    git2::Repository::init(&checkout).expect("original repository");
+    let path = checkout.to_str().expect("checkout path");
+    let admitted = repository_metadata(path).expect("original metadata");
+    with_repository_binding(&checkout, &admitted, || git_engine::get_repository_status(path))
+        .expect("cached original status");
+
+    std::fs::rename(checkout.join(".git"), root.path().join("old.git"))
+        .expect("move original gitdir");
+    let replacement = root.path().join("replacement");
+    let new_repository = git2::Repository::init(&replacement).expect("replacement repository");
+    let tree_id = new_repository.treebuilder(None).expect("tree builder").write().expect("tree");
+    let tree = new_repository.find_tree(tree_id).expect("tree lookup");
+    let signature = git2::Signature::now("fixture", "fixture@example.test").expect("signature");
+    let head = new_repository
+        .commit(Some("HEAD"), &signature, &signature, "replacement", &tree, &[])
+        .expect("replacement commit");
+    std::fs::rename(replacement.join(".git"), checkout.join(".git"))
+        .expect("replace gitdir at same path");
+
+    let admitted = repository_metadata(path).expect("replacement metadata");
+    let status =
+        with_repository_binding(&checkout, &admitted, || git_engine::get_repository_status(path))
+            .expect("reopened replacement status");
+    assert_eq!(status.head_sha, Some(head.to_string()));
+}
+
+#[test]
+fn cached_read_repository_reports_unavailable_after_gitdir_disappears() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    git2::Repository::init(&checkout).expect("repository");
+    let path = checkout.to_str().expect("checkout path");
+    let admitted = repository_metadata(path).expect("repository metadata");
+    with_repository_binding(&checkout, &admitted, || git_engine::get_repository_status(path))
+        .expect("cached status");
+    std::fs::rename(checkout.join(".git"), root.path().join("removed.git")).expect("remove gitdir");
+    let result =
+        with_repository_binding(&checkout, &admitted, || git_engine::get_repository_status(path));
+    assert!(matches!(
+        result,
+        Err(Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. })
+    ));
+}
+
+#[test]
 fn bound_repository_refuses_resolved_path_mismatch() {
     let root = tempfile::tempdir().expect("temporary directory");
     let checkout = root.path().join("checkout");

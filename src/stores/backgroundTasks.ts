@@ -2,9 +2,10 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_FAILURE_TOAST_KEY_PREFIX, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_FAILURE_TOAST_KEY_PREFIX, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
-import type { ProviderAccountView, WorkspaceReview } from '@/types/generated/bindings'
+import type { JobId, ProviderAccountView, WorkspaceReview } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import { useToastStore } from '@/stores/toasts'
 
 export type BackgroundTaskId = number
@@ -12,6 +13,7 @@ export type BackgroundFailureId = number
 
 export interface BackgroundTaskStart {
   phase?: 'queued' | 'running'
+  job?: JobId
   kind: BackgroundTaskKind
   repoPath?: string | null
   subject?: string | null
@@ -104,6 +106,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   const tasks = ref<BackgroundTask[]>([])
   const failures = ref<BackgroundTaskFailure[]>([])
   const revealTimers = new Map<BackgroundTaskId, ReturnType<typeof setTimeout>>()
+  const jobTimers = new Map<BackgroundTaskId, ReturnType<typeof setInterval>>()
   const owners = new Map<BackgroundTaskId, { rowId: BackgroundTaskId; cancel: (() => void) | null }>()
   const failedRows = new Set<BackgroundTaskId>()
   let nextId = 0
@@ -120,12 +123,37 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const timer = revealTimers.get(id)
     if (timer !== undefined) clearTimeout(timer)
     revealTimers.delete(id)
+    const jobTimer = jobTimers.get(id)
+    if (jobTimer !== undefined) clearInterval(jobTimer)
+    jobTimers.delete(id)
     for (const [owner, value] of owners) {
-      if (value.rowId === id) owners.delete(owner)
+      if (value.rowId === id) {
+        owners.delete(owner)
+        const timer = jobTimers.get(owner)
+        if (timer !== undefined) clearInterval(timer)
+        jobTimers.delete(owner)
+      }
     }
     const task = find(id)
     if (task !== undefined) tasks.value = tasks.value.filter(candidate => candidate.id !== id)
     return task
+  }
+
+  function watchJob(id: BackgroundTaskId, job: JobId): void {
+    if (!owners.has(id)) return
+    const previous = jobTimers.get(id)
+    if (previous !== undefined) clearInterval(previous)
+    const poll = async (): Promise<void> => {
+      const result = await commands.getJobProgress(job)
+      if (!jobTimers.has(id) || result.status === 'error'
+        || result.data.job.queryKey !== job.queryKey || result.data.job.sequence !== job.sequence) return
+      if (result.data.phase.kind === 'queued' || result.data.phase.kind === 'running') {
+        setPhase(id, result.data.phase.kind)
+      }
+      report(id, result.data.completedUnits, result.data.totalUnits)
+    }
+    jobTimers.set(id, setInterval(() => { void poll().catch(() => undefined) }, BACKGROUND_TASK_JOB_POLL_MS))
+    void poll().catch(() => undefined)
   }
 
   function begin(start: BackgroundTaskStart): BackgroundTaskId {
@@ -134,13 +162,14 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       const id = ++nextId
       owners.set(id, { rowId: existing.id, cancel: start.cancel ?? null })
       if (existing.cancel === null) existing.cancel = start.cancel ?? null
+      if (start.job !== undefined) watchJob(id, start.job)
       return id
     }
     const id = ++nextId
     owners.set(id, { rowId: id, cancel: start.cancel ?? null })
     const queuedAt = Date.now()
     tasks.value = [...tasks.value, {
-      id, phase: start.phase ?? 'running', kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
+      id, phase: start.phase ?? 'queued', kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
       identityKey: start.identityKey ?? null, detail: start.detail ?? null,
       startedAt: queuedAt, queuedAt, queuedWaitMs: null,
       revealed: false, progress: null, cancel: start.cancel ?? null, cancelling: false,
@@ -150,6 +179,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       const task = find(id)
       if (task !== undefined) task.revealed = true
     }, BACKGROUND_TASK_REVEAL_MS))
+    if (start.job !== undefined) watchJob(id, start.job)
     return id
   }
 
@@ -167,6 +197,9 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const owner = owners.get(id)
     if (owner === undefined) return undefined
     owners.delete(id)
+    const jobTimer = jobTimers.get(id)
+    if (jobTimer !== undefined) clearInterval(jobTimer)
+    jobTimers.delete(id)
     const remaining = [...owners.values()].filter(value => value.rowId === owner.rowId)
     if (remaining.length > 0) {
       const task = find(owner.rowId)
@@ -268,5 +301,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
   }
 
-  return { tasks, failures, running, queued, begin, setPhase, report, describe, settle, abandon, abandonOwner, fail, recordFailure, cancel, dismiss, retry, track }
+  return { tasks, failures, running, queued, begin, watchJob, setPhase, report, describe, settle, abandon, abandonOwner, fail, recordFailure, cancel, dismiss, retry, track }
 })

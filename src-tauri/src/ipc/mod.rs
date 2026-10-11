@@ -253,6 +253,7 @@ pub async fn checkout_commit(
 #[specta::specta]
 pub async fn get_repository_status(
     repo_path: String,
+    job: Option<JobId>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
@@ -262,7 +263,7 @@ pub async fn get_repository_status(
         repo_path,
         ReadOperation::Status {},
         ReadServices::default(),
-        None,
+        job,
     )
     .await?
     .into_status()
@@ -356,6 +357,7 @@ pub async fn get_worktree_wip_diff(
 pub async fn list_diff_files(
     repo_path: String,
     target: DiffTarget,
+    job: Option<JobId>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
@@ -365,7 +367,7 @@ pub async fn list_diff_files(
         repo_path,
         ReadOperation::DiffFiles { target, tracked_only: false },
         ReadServices::default(),
-        None,
+        job,
     )
     .await?
     .into_diff_files()
@@ -422,6 +424,7 @@ pub async fn get_diff_file(
     repo_path: String,
     target: DiffTarget,
     path: String,
+    job: Option<JobId>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
@@ -431,7 +434,7 @@ pub async fn get_diff_file(
         repo_path,
         ReadOperation::DiffFile { target, path },
         ReadServices::default(),
-        None,
+        job,
     )
     .await?
     .into_diff_file()

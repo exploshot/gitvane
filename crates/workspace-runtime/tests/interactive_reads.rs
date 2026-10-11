@@ -1,11 +1,11 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use shared_types::DiffTarget;
 use shared_types::{JobId, JobPhase};
-use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
+use workspace_runtime::jobs::{GitOperationKind, GitScheduler, INTERACTIVE_READ_BUDGET};
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -18,6 +18,9 @@ const REMOTE_URL: &str = "https://example.test/fixture";
 const READ_DEADLINE: Duration = Duration::from_secs(10);
 const EXECUTING_DIFF_BYTES: usize = 64 * 1024 * 1024;
 const ANONYMOUS_JOB_KEY: &str = "gitvane:anonymous";
+const INTERACTIVE_OPERATION_COUNT: usize = 4;
+const SLOW_JOB_TEST_CHILD: &str = "GITVANE_SLOW_ADMISSION_TEST_CHILD";
+const SLOW_JOB_QUERY_KEY: &str = "admission-slow-status";
 
 fn fixture(path: &Path) {
     let repo = git2::Repository::init(path).unwrap();
@@ -79,6 +82,125 @@ async fn identical_interactive_refreshes_share_one_execution() {
     assert!(matches!(first, ReadResult::Status(_)));
     assert!(matches!(second, ReadResult::Status(_)));
     assert_eq!(scheduler.submitted_job_count(), 2);
+}
+
+#[tokio::test]
+async fn interactive_status_and_diff_reads_meet_budget_with_background_lane_occupied() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repository");
+    fixture(&path);
+    let scope = scope(&path);
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let target = DiffTarget::WorkdirToIndex;
+    let operations = [
+        ReadOperation::Status {},
+        ReadOperation::Diff { target: target.clone() },
+        ReadOperation::DiffFiles { target: target.clone(), tracked_only: false },
+        ReadOperation::DiffFile { target, path: FIXTURE_FILE.to_owned() },
+    ];
+    for operation in operations.clone() {
+        read(Arc::clone(&scope), &scheduler, path.clone(), operation).await;
+    }
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = mpsc::channel();
+    let background_scheduler = scheduler.clone();
+    let background = tokio::spawn(async move {
+        background_scheduler
+            .run(GitOperationKind::BackgroundRead, None, None, move |_| {
+                entered.send(()).unwrap();
+                waiting.recv().unwrap();
+                Ok(())
+            })
+            .await
+    });
+    started.await.unwrap();
+    let reads = operations.into_iter().map(|operation| {
+        let scope = Arc::clone(&scope);
+        let scheduler = scheduler.clone();
+        let path = path.clone();
+        async move {
+            let issued_at = Instant::now();
+            let result = read(scope, &scheduler, path, operation).await;
+            (issued_at.elapsed(), result)
+        }
+    });
+    let results =
+        tokio::time::timeout(READ_DEADLINE, futures_util::future::join_all(reads)).await.unwrap();
+    release.send(()).unwrap();
+    background.await.unwrap().unwrap();
+    assert_eq!(results.len(), INTERACTIVE_OPERATION_COUNT);
+    assert!(matches!(&results[0].1, ReadResult::Status(_)));
+    assert!(matches!(&results[1].1, ReadResult::Diff(_)));
+    assert!(matches!(&results[2].1, ReadResult::DiffFiles(_)));
+    assert!(matches!(&results[3].1, ReadResult::DiffFile(_)));
+    for (elapsed, _) in results {
+        assert!(elapsed <= INTERACTIVE_READ_BUDGET, "interactive read took {elapsed:?}");
+    }
+}
+
+#[tokio::test]
+async fn read_delayed_in_admission_emits_slow_job_event() {
+    if std::env::var_os(SLOW_JOB_TEST_CHILD).is_none() {
+        let executable = std::env::current_exe().unwrap();
+        let output = std::process::Command::new(executable)
+            .arg("read_delayed_in_admission_emits_slow_job_event")
+            .arg("--nocapture")
+            .env(SLOW_JOB_TEST_CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("slowGitJob"));
+        assert!(stderr.contains(SLOW_JOB_QUERY_KEY));
+        return;
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repository");
+    fixture(&path);
+    let scope = scope(&path);
+    let scheduler = GitScheduler::new(workspace_runtime::jobs::SchedulerLimits {
+        admitted: 1,
+        ..Default::default()
+    })
+    .unwrap();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let holder = tokio::spawn(async move {
+        held_scheduler
+            .run(GitOperationKind::Read, None, None, move |_| {
+                entered.send(()).unwrap();
+                waiting.recv().unwrap();
+                Ok(())
+            })
+            .await
+    });
+    started.await.unwrap();
+    let read_scheduler = scheduler.clone();
+    let request = tokio::spawn(async move {
+        execute_read(
+            scope,
+            &read_scheduler,
+            ReadServices::default(),
+            path,
+            ReadOperation::Status {},
+            Some(JobId { query_key: SLOW_JOB_QUERY_KEY.to_owned(), sequence: 1 }),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+    });
+    tokio::time::timeout(READ_DEADLINE, async {
+        while scheduler.submitted_job_count() < 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(INTERACTIVE_READ_BUDGET + INTERACTIVE_READ_BUDGET).await;
+    release.send(()).unwrap();
+    holder.await.unwrap().unwrap();
+    assert!(matches!(request.await.unwrap().unwrap(), ReadResult::Status(_)));
 }
 
 #[tokio::test]

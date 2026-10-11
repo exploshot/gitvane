@@ -126,7 +126,7 @@ export function useWorktreeInspection() {
       return
     }
     try {
-      const result = await commands.getDiffFile(capturedOpPath, { kind: comparison.value }, nextPath)
+      const result = await commands.getDiffFile(capturedOpPath, { kind: comparison.value }, nextPath, null)
       if (!current()) return
       if (worktreeGeneration !== store.worktreeGeneration) {
         error.value = { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
@@ -195,7 +195,7 @@ export function useWorktreeInspection() {
       return
     }
     try {
-      const result = await commands.listDiffFiles(capturedOpPath, { kind: listedComparison })
+      const result = await commands.listDiffFiles(capturedOpPath, { kind: listedComparison }, null)
       if (!current()) return
       if (worktreeGeneration !== store.worktreeGeneration || row.value === undefined || row.value.state === null || row.value.error !== null) {
         error.value = { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }

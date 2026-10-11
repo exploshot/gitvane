@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 use tokio::sync::watch;
 
 use git_engine::GitEnvironmentPolicy;
@@ -896,6 +897,7 @@ pub async fn execute_read_in_lane(
     path: PathBuf,
     request: LaneReadRequest,
 ) -> Result<ReadResult, Error> {
+    let issued_at = Instant::now();
     if request.job.is_some()
         || request.lane != JobLane::Interactive
         || !matches!(
@@ -908,7 +910,10 @@ pub async fn execute_read_in_lane(
                 | ReadOperation::ChangeToken {}
         )
     {
-        return execute_read_in_lane_inner(scope, scheduler, services, path, request, None).await;
+        return execute_read_in_lane_inner(
+            scope, scheduler, services, path, request, None, issued_at,
+        )
+        .await;
     }
     let operation = serde_json::to_string(&request.operation).map_err(|error| Error::Ipc {
         detail: format!("read query serialization failed: {error}"),
@@ -976,7 +981,7 @@ pub async fn execute_read_in_lane(
                         }),
                     }
                 }
-                result = execute_read_in_lane_inner(scope, &scheduler, services, path, request, Some(worker_entry.clone())) => result,
+                result = execute_read_in_lane_inner(scope, &scheduler, services, path, request, Some(worker_entry.clone()), issued_at) => result,
             };
             sender.send_replace(Some(result));
             if let Some(flights) = INFLIGHT_READS.get() {
@@ -1010,6 +1015,7 @@ async fn execute_read_in_lane_inner(
     path: PathBuf,
     request: LaneReadRequest,
     flight: Option<Arc<InflightEntry>>,
+    issued_at: Instant,
 ) -> Result<ReadResult, Error> {
     let LaneReadRequest { operation, job, environment, lane } = request;
     operation.validate_indexed_history()?;
@@ -1030,25 +1036,32 @@ async fn execute_read_in_lane_inner(
     let authority =
         ReadAuthority::new(scope, Arc::clone(&admitted.admission), HistoryOwner::in_process());
     scheduler
-        .run_read_in_lane(operation.kind(), lane, Some(common), job, move |context| {
-            authority.scope.validate_repository_admission(&authority.admission)?;
-            context.checkpoint()?;
-            let path = authority.canonical_path()?;
-            let result = authority.admission.with_binding(|| {
-                dispatch_read(
-                    path,
-                    operation,
-                    &services,
-                    &authority,
-                    environment,
-                    &|| context.checkpoint(),
-                    &|completed| context.report(completed, None),
-                )
-            })?;
-            authority.scope.validate_repository_admission(&authority.admission)?;
-            context.checkpoint()?;
-            Ok(result)
-        })
+        .run_read_in_lane_started(
+            operation.kind(),
+            lane,
+            Some(common),
+            job,
+            issued_at,
+            move |context| {
+                authority.scope.validate_repository_admission(&authority.admission)?;
+                context.checkpoint()?;
+                let path = authority.canonical_path()?;
+                let result = authority.admission.with_binding(|| {
+                    dispatch_read(
+                        path,
+                        operation,
+                        &services,
+                        &authority,
+                        environment,
+                        &|| context.checkpoint(),
+                        &|completed| context.report(completed, None),
+                    )
+                })?;
+                authority.scope.validate_repository_admission(&authority.admission)?;
+                context.checkpoint()?;
+                Ok(result)
+            },
+        )
         .await
 }
 

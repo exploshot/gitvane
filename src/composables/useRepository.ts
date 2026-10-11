@@ -21,16 +21,16 @@ export function fetchBranches(repoPath: string): Promise<Result<BranchRef[], Ipc
   return commands.listBranches(repoPath)
 }
 
-export function fetchRepositoryStatus(repoPath: string): Promise<Result<RepositoryStatus, IpcError>> {
-  return commands.getRepositoryStatus(repoPath)
+export function fetchRepositoryStatus(repoPath: string, job: JobId | null = null): Promise<Result<RepositoryStatus, IpcError>> {
+  return commands.getRepositoryStatus(repoPath, job)
 }
 
-export function fetchDiffFiles(repoPath: string, target: DiffTarget): Promise<Result<DiffFileSummary[], IpcError>> {
-  return commands.listDiffFiles(repoPath, target)
+export function fetchDiffFiles(repoPath: string, target: DiffTarget, job: JobId | null = null): Promise<Result<DiffFileSummary[], IpcError>> {
+  return commands.listDiffFiles(repoPath, target, job)
 }
 
-export function fetchDiffFile(repoPath: string, target: DiffTarget, path: string): Promise<Result<DiffFile, IpcError>> {
-  return commands.getDiffFile(repoPath, target, path)
+export function fetchDiffFile(repoPath: string, target: DiffTarget, path: string, job: JobId | null = null): Promise<Result<DiffFile, IpcError>> {
+  return commands.getDiffFile(repoPath, target, path, job)
 }
 
 export function fetchSubmodules(repoPath: string, job: JobId): Promise<Result<SubmoduleListing, IpcError>> {

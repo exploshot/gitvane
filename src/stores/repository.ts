@@ -30,6 +30,7 @@ import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import type { TabId } from '@/stores/workspace'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { ephemeralJobId } from '@/utils/jobId'
 import { useToastStore } from '@/stores/toasts'
 import { SCHEDULER_SATURATED_TOAST_KEY, TOAST_COPY } from '@/constants/toasts'
 import { READ_LANE, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
@@ -44,6 +45,9 @@ import { remoteNameOf } from '@/composables/useRefTone'
 import { repositoryDisplay } from '@/composables/useRepositoryPath'
 import { FIRST_PARENT_INDEX } from '@/constants/repositoryView'
 import type { AgentWorktreeLease, BranchRef, CommitGraph, CommitNode, DiffFile, DiffFileSummary, DiffTarget, GraphLayoutRow, IpcError, RemoteEntry, RepositoryStatus, Result, Worktree, WorkingFileVersion } from '@/types/generated/bindings'
+
+const STATUS_JOB_PREFIX = 'repository-status:'
+const DIFF_JOB_PREFIX = 'repository-diff:'
 
 async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: ReadLane = READ_LANE.interactive): Promise<Result<WorktreeRow[], IpcError>> {
   if (worktrees.length === 0) return { status: 'ok', data: [] }
@@ -682,7 +686,7 @@ export const useRepositoryStore = defineStore('repository', {
   },
   actions: {
     async listDiffFiles(repoPath: string, target: DiffTarget): Promise<Result<DiffFileSummary[], IpcError>> {
-      return commands.listDiffFiles(repoPath, target)
+      return commands.listDiffFiles(repoPath, target, null)
     },
     async getWorktreeWipDiff(repoPath: string, target: string): Promise<Result<DiffFile[], IpcError>> {
       return commands.getWorktreeWipDiff(repoPath, target)
@@ -907,11 +911,12 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.refreshState = 'loading'
       tab.state.refreshError = null
       const tasks = useBackgroundTasksStore()
-      const task = tasks.begin({ kind: 'refresh', repoPath })
+      const job = ephemeralJobId(STATUS_JOB_PREFIX)
+      const task = tasks.begin({ kind: 'refresh', repoPath, job })
       const promise = (async (): Promise<boolean> => {
         try {
           const [branches, status, worktrees] = await Promise.all([
-            fetchBranches(repoPath), fetchRepositoryStatus(repoPath), commands.listWorktrees(repoPath),
+            fetchBranches(repoPath), fetchRepositoryStatus(repoPath, job), commands.listWorktrees(repoPath),
           ])
           const received = current()
           if (received === null) return false
@@ -1097,10 +1102,11 @@ export const useRepositoryStore = defineStore('repository', {
       const repositoryGeneration = tab.handles.loadGeneration
       if (repoPath === null) return
       const tasks = useBackgroundTasksStore()
-      const task = tasks.begin({ kind: 'refresh', repoPath })
+      const job = ephemeralJobId(STATUS_JOB_PREFIX)
+      const task = tasks.begin({ kind: 'refresh', repoPath, job })
       statusTaskEntries(toRaw(this)).set(taskKey, task)
       try {
-        const result = await fetchRepositoryStatus(repoPath)
+        const result = await fetchRepositoryStatus(repoPath, job)
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.statusGeneration
           || repositoryGeneration !== live.handles.loadGeneration) { tasks.abandon(task); return }
@@ -1852,11 +1858,12 @@ export const useRepositoryStore = defineStore('repository', {
       }
       tab.state.commitDiffLoadState = 'loading'
       const tasks = useBackgroundTasksStore()
-      const task = tasks.begin({ kind: 'diff', repoPath, detail: commit.sha })
+      const job = ephemeralJobId(DIFF_JOB_PREFIX)
+      const task = tasks.begin({ kind: 'diff', repoPath, detail: commit.sha, job })
       try {
         await diffReads(toRaw(this)).run(owner, () => current() !== null, async () => {
           try {
-            const result = await fetchDiffFiles(repoPath, commitDiffTarget(commit))
+            const result = await fetchDiffFiles(repoPath, commitDiffTarget(commit), job)
             const live = current()
             if (live === null) return
             if (result.status === 'error') {
@@ -1945,6 +1952,7 @@ export const useRepositoryStore = defineStore('repository', {
         tab.state.diffError = { code: 'validation', message: repoPath === null ? DIFF_COPY.noRepository : DIFF_COPY.invalidTarget }
         return
       }
+      const job = ephemeralJobId(DIFF_JOB_PREFIX)
       const current = (): RepositoryTabSlice | null => {
         const live = this.resolveTab(scope)
         return live !== null && live.handles.diffReadOwner.working === owner && generation === live.handles.diffGeneration
@@ -1954,7 +1962,7 @@ export const useRepositoryStore = defineStore('repository', {
       const pendingHydration: { promise: Promise<void> | null } = { promise: null }
       const read = async (): Promise<void> => {
         try {
-          const result = await fetchDiffFiles(repoPath, target)
+          const result = await fetchDiffFiles(repoPath, target, job)
           const live = current()
           if (live === null) return
           live.state.diffLoadedFor = loadedFor
@@ -1983,7 +1991,7 @@ export const useRepositoryStore = defineStore('repository', {
         }
       }
       const tasks = useBackgroundTasksStore()
-      const task = tasks.begin({ kind: 'diff', repoPath, detail: previousPath })
+      const task = tasks.begin({ kind: 'diff', repoPath, detail: previousPath, job })
       try {
         await diffReads(toRaw(this)).run(owner, () => current() !== null, read)
         if (pendingHydration.promise !== null) await pendingHydration.promise
@@ -2044,7 +2052,7 @@ export const useRepositoryStore = defineStore('repository', {
       const previous = entries.get(scope)
       if (previous !== undefined) tasks.abandon(previous.task)
       const task = tasks.begin({ kind: 'repository-load', repoPath })
-      const result = this.performRepositoryLoad(repoPath, scope).then((): RepositoryLoadResult => {
+      const result = this.performRepositoryLoad(repoPath, scope, task).then((): RepositoryLoadResult => {
         const loaded = this.resolveTab(scope)
         if (entries.get(scope)?.result !== result || loaded?.state.repoPath !== repoPath) {
           tasks.abandon(task)
@@ -2085,7 +2093,7 @@ export const useRepositoryStore = defineStore('repository', {
     pendingRepositoryLoad(tabId: TabId): Promise<RepositoryLoadResult> | null {
       return loadEntries(toRaw(this)).get(tabId)?.result ?? null
     },
-    async performRepositoryLoad(repoPath: string, scope: TabId): Promise<void> {
+    async performRepositoryLoad(repoPath: string, scope: TabId, loadTask: BackgroundTaskId): Promise<void> {
       const tab = this.resolveTab(scope)
       if (tab === null) return
       tab.state.branchCheckoutError = null
@@ -2157,9 +2165,11 @@ export const useRepositoryStore = defineStore('repository', {
         }
       })
       const statusTasks = useBackgroundTasksStore()
-      const statusTask = statusTasks.begin({ kind: 'repository-status', repoPath })
+      const job = ephemeralJobId(STATUS_JOB_PREFIX)
+      statusTasks.watchJob(loadTask, job)
+      const statusTask = statusTasks.begin({ kind: 'repository-status', repoPath, job })
       statusTaskEntries(toRaw(this)).set(scope, statusTask)
-      const statusPromise = Promise.resolve().then(() => fetchRepositoryStatus(repoPath)).then(result => {
+      const statusPromise = Promise.resolve().then(() => fetchRepositoryStatus(repoPath, job)).then(result => {
         const live = current()
         if (live === null || startupStatusGeneration !== live.handles.statusGeneration) {
           statusTasks.abandon(statusTask)

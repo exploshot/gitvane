@@ -31,7 +31,7 @@ function panel(): HTMLElement | null {
 describe('GcBackgroundTasks', () => {
   it('shows repository pull request sync in the background jobs view', async () => {
     const { tasks, wrapper } = setup()
-    tasks.begin({ kind: 'pr-sync', repoPath: '/repo', subject: 'group/project' })
+    tasks.begin({ phase: 'running', kind: 'pr-sync', repoPath: '/repo', subject: 'group/project' })
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     expect(wrapper.get('[data-ui="background-tasks.label"]').text()).toBe(BACKGROUND_TASK_COPY.label('pr-sync', 'group/project'))
     await wrapper.get(TRIGGER).trigger('click')
@@ -59,7 +59,7 @@ describe('GcBackgroundTasks', () => {
 
   it('shows a workspace restore in Background jobs until it settles', async () => {
     const { tasks, wrapper } = setup()
-    const task = tasks.begin({ kind: 'workspace-restore', repoPath: '/repo' })
+    const task = tasks.begin({ phase: 'running', kind: 'workspace-restore', repoPath: '/repo' })
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     expect(wrapper.get('[data-ui="background-tasks.label"]').text()).toBe(BACKGROUND_TASK_COPY.label('workspace-restore', null))
     await wrapper.get(TRIGGER).trigger('click')
@@ -72,7 +72,7 @@ describe('GcBackgroundTasks', () => {
 
   it('labels agent run loading in Background tasks', async () => {
     const { tasks, wrapper } = setup()
-    tasks.begin({ kind: 'agentRuns', repoPath: '/work/repository' })
+    tasks.begin({ phase: 'running', kind: 'agentRuns', repoPath: '/work/repository' })
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     expect(wrapper.get('[data-ui="background-tasks.label"]').text()).toBe(BACKGROUND_TASK_COPY.label('agentRuns', null))
   })
@@ -87,14 +87,14 @@ describe('GcBackgroundTasks', () => {
 
   it('shows the current task label with a spinner and +N for the other running tasks', async () => {
     const { tasks, wrapper } = setup()
-    tasks.begin({ kind: 'refresh', repoPath: '/repo' })
+    tasks.begin({ phase: 'running', kind: 'refresh', repoPath: '/repo' })
     await nextTick()
     expect(wrapper.find(TRIGGER).exists()).toBe(false)
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     expect(wrapper.get('[data-ui="background-tasks.label"]').text()).toBe(BACKGROUND_TASK_COPY.label('refresh', null))
     expect(wrapper.find('[data-ui="background-tasks.more"]').exists()).toBe(false)
-    tasks.begin({ kind: 'fetch', repoPath: '/repo', subject: 'origin' })
-    tasks.begin({ kind: 'indexing', repoPath: '/other' })
+    tasks.begin({ phase: 'running', kind: 'fetch', repoPath: '/repo', subject: 'origin' })
+    tasks.begin({ phase: 'running', kind: 'indexing', repoPath: '/other' })
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     expect(tasks.running).toHaveLength(3)
     expect(wrapper.get('[data-ui="background-tasks.label"]').text()).toBe(BACKGROUND_TASK_COPY.label('refresh', null))
@@ -105,8 +105,8 @@ describe('GcBackgroundTasks', () => {
   it('opens a drop-up popover listing every running task and closes it on Escape with focus returned', async () => {
     const { tasks, wrapper } = setup()
     const cancel = vi.fn()
-    tasks.begin({ kind: 'pull', repoPath: '/work/repo', subject: 'main', cancel })
-    const indexing = tasks.begin({ kind: 'indexing', repoPath: '/work/other' })
+    tasks.begin({ phase: 'running', kind: 'pull', repoPath: '/work/repo', subject: 'main', cancel })
+    const indexing = tasks.begin({ phase: 'running', kind: 'indexing', repoPath: '/work/other' })
     tasks.report(indexing, 40, 160)
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     const trigger = wrapper.get(TRIGGER)
@@ -145,7 +145,7 @@ describe('GcBackgroundTasks', () => {
 
   it('toggles the popover from the trigger and closes it on an outside pointer press', async () => {
     const { tasks, wrapper } = setup()
-    tasks.begin({ kind: 'refresh', repoPath: '/repo' })
+    tasks.begin({ phase: 'running', kind: 'refresh', repoPath: '/repo' })
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     await wrapper.get(TRIGGER).trigger('click')
     await nextTick()
@@ -163,7 +163,7 @@ describe('GcBackgroundTasks', () => {
 
   it('keeps the popover open with an idle note when the last task settles', async () => {
     const { tasks, wrapper } = setup()
-    const id = tasks.begin({ kind: 'refresh', repoPath: '/repo' })
+    const id = tasks.begin({ phase: 'running', kind: 'refresh', repoPath: '/repo' })
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     await wrapper.get(TRIGGER).trigger('click')
     await nextTick()
@@ -175,7 +175,7 @@ describe('GcBackgroundTasks', () => {
 
   it('tracks PR file paging by PR identity with determinate progress and settles on completion', async () => {
     const { tasks, wrapper } = setup()
-    const id = tasks.begin({ kind: 'pr-files', subject: 'group/project#14' })
+    const id = tasks.begin({ phase: 'running', kind: 'pr-files', subject: 'group/project#14' })
     tasks.report(id, 1200, 3145)
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     await wrapper.get(TRIGGER).trigger('click')
@@ -194,7 +194,7 @@ describe('GcBackgroundTasks', () => {
 
   it('opens review stack page progress and its phase detail from the footer', async () => {
     const { tasks, wrapper } = setup()
-    const id = tasks.begin({ kind: 'review-analysis-page', subject: 'group/project#14', detail: 'Stack 2 of 4 · Resolving repository' })
+    const id = tasks.begin({ phase: 'running', kind: 'review-analysis-page', subject: 'group/project#14', detail: 'Stack 2 of 4 · Resolving repository' })
     tasks.report(id, 0, 1)
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     await wrapper.get(TRIGGER).trigger('click')
@@ -217,7 +217,7 @@ describe('GcBackgroundTasks', () => {
   it('records PR task failures with their identity and retry action', async () => {
     const { tasks, wrapper } = setup()
     const retry = vi.fn()
-    tasks.fail(tasks.begin({ kind: 'pr-load', subject: 'group/project#14' }), 'Provider unavailable', retryAlways(retry))
+    tasks.fail(tasks.begin({ phase: 'running', kind: 'pr-load', subject: 'group/project#14' }), 'Provider unavailable', retryAlways(retry))
     await nextTick()
     await wrapper.get(TRIGGER).trigger('click')
     await nextTick()
@@ -232,7 +232,7 @@ describe('GcBackgroundTasks', () => {
   it('lists a failed task with its error text and retries it from the popover', async () => {
     const { tasks, wrapper } = setup()
     const retry = vi.fn()
-    tasks.fail(tasks.begin({ kind: 'fetch', repoPath: '/repo', subject: 'origin' }), 'Could not resolve host', retryAlways(retry))
+    tasks.fail(tasks.begin({ phase: 'running', kind: 'fetch', repoPath: '/repo', subject: 'origin' }), 'Could not resolve host', retryAlways(retry))
     await nextTick()
     expect(wrapper.get('[data-ui="background-tasks.failed"]').text()).toBe(BACKGROUND_TASK_COPY.failureCount(1))
     await wrapper.get(TRIGGER).trigger('click')
@@ -251,7 +251,7 @@ describe('GcBackgroundTasks', () => {
 
   it('NGG-1671 attributes failure actions and announcement to their repository', async () => {
     const { tasks, wrapper } = setup()
-    tasks.fail(tasks.begin({ kind: 'fetch', repoPath: '/work/fxc', subject: 'origin' }), 'Could not resolve host', retryAlways(vi.fn()))
+    tasks.fail(tasks.begin({ phase: 'running', kind: 'fetch', repoPath: '/work/fxc', subject: 'origin' }), 'Could not resolve host', retryAlways(vi.fn()))
     await nextTick()
     await wrapper.get(TRIGGER).trigger('click')
     await nextTick()
@@ -291,14 +291,14 @@ describe('GcBackgroundTasks', () => {
 
   it('announces status changes through the live region at most once per throttle window', async () => {
     const { tasks, wrapper } = setup()
-    const refresh = tasks.begin({ kind: 'refresh', repoPath: '/repo' })
+    const refresh = tasks.begin({ phase: 'running', kind: 'refresh', repoPath: '/repo' })
     await nextTick()
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     await nextTick()
     await vi.runOnlyPendingTimersAsync()
     await nextTick()
     expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('refresh', null))
-    tasks.begin({ kind: 'fetch', repoPath: '/repo', subject: 'origin' })
+    tasks.begin({ phase: 'running', kind: 'fetch', repoPath: '/repo', subject: 'origin' })
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     tasks.settle(refresh)
     await nextTick()

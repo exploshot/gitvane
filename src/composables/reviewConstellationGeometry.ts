@@ -53,13 +53,14 @@ export function visibleReviewEdges(layout: ReviewCanvasLayout, rect: CanvasRect)
     const child = nodes.get(edge.childId)
     if (parent === undefined || child === undefined) return []
     const left = Math.min(parent.x + parent.width / 2, child.x + child.width / 2)
-    const childEdgeY = child.y + child.height + REVIEW_CANVAS_ARROW_GAP_PX
-    const top = Math.min(parent.y, childEdgeY)
+    const parentEdgeY = parent.y + parent.height
+    const childEdgeY = child.y - REVIEW_CANVAS_ARROW_GAP_PX
+    const top = Math.min(parentEdgeY, childEdgeY)
     const bounds = {
       left,
       top,
       width: Math.max(REVIEW_CANVAS_EDGE_BOUNDS_MIN_PX, Math.abs(child.x + child.width / 2 - (parent.x + parent.width / 2))),
-      height: Math.max(REVIEW_CANVAS_EDGE_BOUNDS_MIN_PX, Math.abs(parent.y - childEdgeY)),
+      height: Math.max(REVIEW_CANVAS_EDGE_BOUNDS_MIN_PX, Math.abs(parentEdgeY - childEdgeY)),
     }
     if (!canvasRectIntersects(rect, bounds)) return []
     const distanceX = edge.labelX - center.x
@@ -112,7 +113,7 @@ export function reviewGroupLabels(
     const left = Math.min(previous?.left ?? node.x, node.x)
     const right = Math.max(previous === undefined ? node.x + node.width : previous.left + previous.width, node.x + node.width)
     groups.set(id, { id, title, left, width: right - left,
-      top: source ? Math.min(previous?.top ?? node.y, node.y) : Math.max(previous?.top ?? 0, node.y + node.height) })
+      top: Math.min(previous?.top ?? node.y, node.y) })
   }
   return [...groups.values()]
 }

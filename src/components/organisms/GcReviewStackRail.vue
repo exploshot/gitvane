@@ -5,7 +5,7 @@ import GcListRow from '@/components/molecules/GcListRow.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
-import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY as routeCopy, REVIEW_PRIORITY_ORDER, REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_FILE_WINDOW_OVERSCAN, REVIEW_STACK_FILE_WINDOW_THRESHOLD, REVIEW_STACK_RAIL_MAX_HEIGHT_PX, REVIEW_STACK_ROW_HEIGHT_PX, REVIEW_STACK_WINDOW_OVERSCAN, REVIEW_STACK_WINDOW_THRESHOLD, REVIEW_CHANGE_KIND_GROUPS, REVIEW_CHANGE_KIND_LABELS, REVIEW_KIND_TONES, REVIEW_PRIORITY_LABELS, REVIEW_PRIORITY_TONES } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY as routeCopy, REVIEW_PRIORITY_ORDER, REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_FILE_WINDOW_OVERSCAN, REVIEW_STACK_FILE_WINDOW_THRESHOLD, REVIEW_STACK_ROW_HEIGHT_PX, REVIEW_STACK_WINDOW_OVERSCAN, REVIEW_STACK_WINDOW_THRESHOLD, REVIEW_CHANGE_KIND_GROUPS, REVIEW_CHANGE_KIND_LABELS, REVIEW_KIND_TONES, REVIEW_PRIORITY_LABELS, REVIEW_PRIORITY_TONES } from '@/constants/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import type { ReviewPageRecovery } from '@/stores/reviewAnalysis'
@@ -158,7 +158,7 @@ watch(() => props.selectedStackId, (id) => {
 </script>
 
 <template>
-  <div ref="rail" class="review-stack-rail" role="group" :aria-label="copy.stackRail" :style="{ maxHeight: `${REVIEW_STACK_RAIL_MAX_HEIGHT_PX}px` }" @scroll="onScroll">
+  <div ref="rail" class="review-stack-rail" role="group" :aria-label="copy.stackRail" @scroll="onScroll">
     <div v-if="windowStart" :style="{ height: `${windowStart * REVIEW_STACK_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
     <GcListRow
       v-for="row in visibleRows"
@@ -204,12 +204,11 @@ watch(() => props.selectedStackId, (id) => {
         <span class="review-stack-title">{{ copy.clearStack }}</span>
       </span></template>
     </GcListRow>
-    <section v-if="currentFiles.length" class="review-stack-files" :style="{ maxHeight: `${REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX}px` }" @scroll="onFilesScroll">
+    <section v-if="currentFiles.length" class="review-stack-files" :style="currentFiles.length > REVIEW_STACK_FILE_WINDOW_THRESHOLD ? { maxHeight: `${REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX}px` } : undefined" @scroll="onFilesScroll">
       <GcSectionHeader variant="eyebrow" as="h3" :title="REVIEW_DETAIL_PANE_COPY.files" class="mb-gc-8" />
       <div v-if="fileWindowStart" :style="{ height: `${fileWindowStart * REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
       <GcListRow v-for="row in visibleFiles" :key="row.file.id" density="compact" :data-review-file="row.file.id" :data-reviewed="row.read" :selected="row.file.id === selectedFileId" :style="{ height: `${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" :title="row.file.path" @click="emit('selectFile', row.file)">
-        <template #title><span class="review-stack-file-path">{{ row.file.path }}</span></template>
-        <template #meta><span class="review-stack-meta"><GcStatusPill :tone="REVIEW_PRIORITY_TONES[row.file.reviewPriority]" :label="REVIEW_PRIORITY_LABELS[row.file.reviewPriority]" :data-review-priority="row.file.reviewPriority" /><GcStatusPill :tone="REVIEW_KIND_TONES[REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]]" :label="REVIEW_CHANGE_KIND_LABELS[row.file.changeKind]" :data-review-kind="row.file.changeKind" :data-review-kind-group="REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]" /></span><span class="review-stack-meta"><span v-if="row.changes">{{ row.changes }}</span><span v-if="row.folded">{{ REVIEW_DETAIL_PANE_COPY.folded(row.folded) }}</span><span v-if="row.read">{{ REVIEW_DETAIL_PANE_COPY.reviewProgress(1, 1) }}</span></span></template>
+        <template #title><span class="review-stack-file-copy"><span class="review-stack-file-path"><span class="review-stack-file-directory">{{ row.file.path.slice(0, row.file.path.lastIndexOf('/') + 1) }}</span><strong class="review-stack-file-basename">{{ row.file.path.slice(row.file.path.lastIndexOf('/') + 1) }}</strong></span><span class="review-stack-file-meta"><GcStatusPill :tone="REVIEW_PRIORITY_TONES[row.file.reviewPriority]" :label="REVIEW_PRIORITY_LABELS[row.file.reviewPriority]" :data-review-priority="row.file.reviewPriority" /><GcStatusPill :tone="REVIEW_KIND_TONES[REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]]" :label="REVIEW_CHANGE_KIND_LABELS[row.file.changeKind]" :data-review-kind="row.file.changeKind" :data-review-kind-group="REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]" /><span v-if="row.changes">{{ row.changes }}</span><span v-if="row.folded">{{ REVIEW_DETAIL_PANE_COPY.folded(row.folded) }}</span><span v-if="row.read">{{ REVIEW_DETAIL_PANE_COPY.reviewProgress(1, 1) }}</span></span></span></template>
       </GcListRow>
       <div v-if="fileWindowEnd < currentFiles.length" :style="{ height: `${(currentFiles.length - fileWindowEnd) * REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
     </section>
@@ -217,12 +216,16 @@ watch(() => props.selectedStackId, (id) => {
 </template>
 
 <style scoped>
-.review-stack-rail { display: grid; align-content: start; overflow-y: auto; min-height: 0; }
+.review-stack-rail { display: grid; align-content: start; overflow-y: auto; min-height: 0; height: 100%; }
 .review-stack-rail > .review-stack-row:not(.review-stack-row--all) { box-sizing: border-box; overflow: hidden; }
 .review-stack-row--unrelated { opacity: 0.6; }
 progress { width: 100%; height: var(--gc-size-2); accent-color: var(--gc-ac); }
 .review-stack-files { padding: var(--gc-size-12); border-top: var(--gc-size-1) solid var(--gc-bd); overflow-y: auto; }
-.review-stack-file-path { min-width: 0; overflow: hidden; color: var(--gc-tx); font-family: var(--gc-font-mono); text-overflow: ellipsis; white-space: nowrap; }
+.review-stack-file-copy { display: grid; min-width: 0; gap: var(--gc-size-4); }
+.review-stack-file-path { display: flex; min-width: 0; overflow: hidden; color: var(--gc-tx); font-family: var(--gc-font-mono); white-space: nowrap; }
+.review-stack-file-directory { min-width: 0; overflow: hidden; color: var(--gc-tx3); text-overflow: ellipsis; direction: rtl; text-align: left; }
+.review-stack-file-basename { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.review-stack-file-meta { display: flex; min-width: 0; align-items: center; gap: var(--gc-size-4); overflow: hidden; white-space: nowrap; color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
 .review-stack-row { min-width: var(--gc-review-stack-row-min-width); }
 .review-stack-bar { align-self: stretch; width: var(--gc-size-2); border-radius: var(--gc-size-2); }
 .review-stack-row[data-review-priority='primary'] .review-stack-bar { background: var(--gc-review-primary); }

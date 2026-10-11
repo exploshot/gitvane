@@ -74,21 +74,21 @@ function expansionKeysByStackId(analysis: ReviewAnalysis, nodes: readonly Review
   return keysByStackId
 }
 
-describe('bottom-root review trees', () => {
-  it('puts every root on the bottom row and all children above their parent', () => {
+describe('top-root review trees', () => {
+  it('puts every root on the top row and all children below their parent', () => {
     const inputs = [node('root', null, 0), node('left', 'root', 1), node('right', 'root', 2),
       node('leaf', 'left', 3), node('other-root', null, 4, 1)]
     const layout = computeReviewCanvasLayout(inputs)
     expect(layout.nodes).toHaveLength(5)
     const roots = layout.nodes.filter((entry) => entry.parentId === null)
     expect(roots).toHaveLength(2)
-    const bottom = Math.max(...layout.nodes.map((entry) => entry.y + entry.height))
-    for (const root of roots) expect(root.y + root.height).toBe(bottom)
+    const top = Math.min(...layout.nodes.map((entry) => entry.y))
+    for (const root of roots) expect(root.y).toBe(top)
     const children = layout.nodes.filter((entry) => entry.parentId !== null)
     expect(children).toHaveLength(3)
     for (const child of children) {
       const parent = layout.nodes.find((entry) => entry.id === child.parentId)!
-      expect(child.y + child.height).toBeLessThan(parent.y)
+      expect(child.y).toBeGreaterThan(parent.y + parent.height)
     }
     const root = layout.nodes.find((entry) => entry.id === 'root')!
     const childrenCenters = children.filter((entry) => entry.parentId === root.id).map((entry) => entry.x + entry.width / 2)
@@ -97,8 +97,8 @@ describe('bottom-root review trees', () => {
     for (const edge of layout.edges) {
       const parent = layout.nodes.find((entry) => entry.id === edge.parentId)!
       const child = layout.nodes.find((entry) => entry.id === edge.childId)!
-      expect(edge.path.startsWith(`M ${parent.x + parent.width / 2} ${parent.y} `)).toBe(true)
-      expect(edge.path.endsWith(`V ${child.y + child.height + REVIEW_CANVAS_ARROW_GAP_PX}`)).toBe(true)
+      expect(edge.path.startsWith(`M ${parent.x + parent.width / 2} ${parent.y + parent.height} `)).toBe(true)
+      expect(edge.path.endsWith(`V ${child.y - REVIEW_CANVAS_ARROW_GAP_PX}`)).toBe(true)
     }
   })
 

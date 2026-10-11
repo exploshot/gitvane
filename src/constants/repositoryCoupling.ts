@@ -1,8 +1,7 @@
 export const COUPLING_COPY = {
   working: 'Analyzing file coupling',
   unavailable: 'File coupling is unavailable for this repository.',
-  unobservedPath: (path: string) =>
-    `${path} has no recent file history, so coupling is unavailable for this path.`,
+  unobservedPaths: (count: number) => `Coupling unavailable for ${count} ${count === 1 ? 'file' : 'files'}`,
   reviewWarning: (path: string, companion: string) =>
     `${path} usually changes with ${companion}, which this PR does not touch.`,
   commitWarning: (path: string, companion: string) =>

@@ -2,12 +2,12 @@ import { computed, ref } from 'vue'
 import type { Ref } from 'vue'
 import { CANVAS_MINIMAP, CANVAS_OVERLAY_INSET } from '@/constants/canvas'
 import { useCanvasViewport } from '@/composables/useCanvasViewport'
-import { buildReviewConstellation, computeReviewCanvasLayout, computeReviewSourceLayout } from '@/composables/useReviewConstellationLayout'
+import { buildReviewConstellation, computeReviewCanvasLayout, computeReviewSourceLayout, reviewCanvasFileNodeId } from '@/composables/useReviewConstellationLayout'
 import type { ReviewCanvasCard, ReviewCanvasMinimapNode, ReviewCanvasNode, ReviewCanvasNodeSize } from '@/composables/useReviewConstellationLayout'
 import type { useReviewDensity } from '@/composables/useReviewDensity'
 import type { ReviewConstellationProps } from '@/composables/reviewConstellationTypes'
 import { reviewGroupLabels, reviewNodeRect, reviewNodeStyle, reviewOverviewPaths, reviewRelationEdgeStyle, visibleReviewEdges, visibleReviewNodes, visibleReviewRelationEdges } from '@/composables/reviewConstellationGeometry'
-import { REVIEW_CANVAS_CARD_WIDTH_BY_DENSITY, REVIEW_CANVAS_CARD_HEIGHT_BY_DENSITY, REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX, REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX, REVIEW_CANVAS_FIT_PADDING_PX, REVIEW_CANVAS_MINIMAP, REVIEW_CANVAS_WINDOW_THRESHOLD, REVIEW_CANVAS_SIMPLIFY_ZOOM, REVIEW_CANVAS_EDGE_DETAIL_ZOOM, REVIEW_CANVAS_TILE_LABEL_MIN_WIDTH_PX, REVIEW_CANVAS_TILE_LABEL_MIN_HEIGHT_PX, REVIEW_CANVAS_TILE_FONT_PX } from '@/constants/reviewCanvas'
+import { REVIEW_CANVAS_CARD_WIDTH_BY_DENSITY, REVIEW_CANVAS_FILE_WIDTH_PX, REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX, REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX, REVIEW_CANVAS_FIT_PADDING_PX, REVIEW_CANVAS_MINIMAP, REVIEW_CANVAS_WINDOW_THRESHOLD, REVIEW_CANVAS_SIMPLIFY_ZOOM, REVIEW_CANVAS_EDGE_DETAIL_ZOOM, REVIEW_CANVAS_TILE_LABEL_MIN_WIDTH_PX, REVIEW_CANVAS_TILE_LABEL_MIN_HEIGHT_PX, REVIEW_CANVAS_TILE_FONT_PX, reviewCanvasCardHeight, reviewCanvasFileHeight } from '@/constants/reviewCanvas'
 import type { ReviewStack } from '@/types/generated/bindings'
 
 export interface PlacedCard { node: ReviewCanvasNode; card: ReviewCanvasCard }
@@ -23,10 +23,11 @@ export function useReviewConstellationScene(
 const nodeSizes = computed<ReadonlyMap<string, ReviewCanvasNodeSize>>(() => {
   const sizes = new Map<string, ReviewCanvasNodeSize>()
   for (const file of props.analysis?.files ?? []) {
+    sizes.set(reviewCanvasFileNodeId(file.id), { width: REVIEW_CANVAS_FILE_WIDTH_PX, height: reviewCanvasFileHeight(file) })
     for (const section of file.sectionTree?.sections ?? []) {
       sizes.set(`section:${file.id}:${section.id}`, {
         width: REVIEW_CANVAS_CARD_WIDTH_BY_DENSITY[props.density],
-        height: REVIEW_CANVAS_CARD_HEIGHT_BY_DENSITY[props.density],
+        height: reviewCanvasCardHeight(section, props.density),
       })
     }
   }

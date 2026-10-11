@@ -13,6 +13,6 @@ describe('review canvas geometry', () => {
     const layout = computeReviewCanvasLayout(nodes)
     expect(layout.nodes).toHaveLength(nodes.length)
     expect(layout.edges).toHaveLength(1)
-    expect(layout.nodes[1]?.y).toBeLessThan(layout.nodes[0]?.y ?? 0)
+    expect(layout.nodes[1]?.y).toBeGreaterThan(layout.nodes[0]?.y ?? 0)
   })
 })

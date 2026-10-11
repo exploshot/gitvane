@@ -88,9 +88,10 @@ describe('GcReviewCanvasCard typography', () => {
   it('keeps the complete file and line location reachable through a tooltip', () => {
     const wrapper = card()
     const location = wrapper.get('.review-canvas-path')
-    expect(location.text()).toBe(`${LONG_PATH}:12`)
+    expect(wrapper.get('.review-canvas-basename').text()).toBe('compare_dependencies_across_revisions.rs')
+    expect(wrapper.get('.review-canvas-directory').text()).toBe('crates/dependency-insights/src/advisory/')
     expect(location.attributes('title')).toBe(`${LONG_PATH}:12`)
-    const pathRule = ruleBody(sourceOf(CARD_SOURCE), '.review-canvas-path')
+    const pathRule = ruleBody(sourceOf(CARD_SOURCE), '.review-canvas-directory')
     expect(pathRule.length).toBeGreaterThan(0)
     expect(pathRule).toContain('text-overflow: ellipsis')
     expect(pathRule).toContain('white-space: nowrap')
@@ -140,11 +141,11 @@ describe('constellation contrast and containment regressions', () => {
     if (foreground === undefined || background === undefined) throw new Error('Missing card color tokens')
     expect((luminance(foreground) + 0.05) / (luminance(background) + 0.05)).toBeGreaterThanOrEqual(4.5)
     const wrapper = card()
-    const metadata = wrapper.findAll('.review-canvas-path')
+    const metadata = wrapper.findAll('.review-canvas-directory')
     expect(metadata).toHaveLength(1)
     for (const element of metadata) {
       const selector = `.${element.classes()[0]}`
-      expect(declarationsOf(CARD_SOURCE, selector).get('color')).toBe('var(--gc-tx2)')
+      expect(declarationsOf(CARD_SOURCE, selector).get('color')).toBe('var(--gc-tx3)')
     }
     expect(declarationsOf(CARD_SOURCE, ".review-canvas-card[data-review-mark='olderHead']").has('opacity')).toBe(false)
   })

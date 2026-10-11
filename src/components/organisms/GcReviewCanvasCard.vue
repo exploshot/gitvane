@@ -57,6 +57,8 @@ const markLabel = computed(() => markStatus.value === 'reviewed' ? REVIEW_DETAIL
 
 const label = computed(() => copy.nodeCardLabel(props.path, props.section.title, props.section.explanation))
 const pathLabel = computed(() => REVIEW_CANVAS_CARD_COPY.pathLine(props.path, props.section.changedLineRanges[0]?.lineStart ?? null))
+const basename = computed(() => props.path.split('/').at(-1) ?? props.path)
+const directory = computed(() => props.path.slice(0, props.path.length - basename.value.length))
 const expandLabel = computed(() => copy.toggleSection(props.section.title, props.expanded))
 
 const previewLines = computed(() => {
@@ -87,8 +89,9 @@ function openFullDetail(event: MouseEvent): void {
           <span class="review-canvas-dot" :data-review-priority="section.reviewPriority" aria-hidden="true" />
           <GcStatusPill :tone="REVIEW_KIND_TONES[REVIEW_CHANGE_KIND_GROUPS[section.changeKind]]" :label="REVIEW_CHANGE_KIND_LABELS[section.changeKind]" :data-review-kind="section.changeKind" :data-review-kind-group="REVIEW_CHANGE_KIND_GROUPS[section.changeKind]" />
         </span>
+        <span class="review-canvas-path" :title="pathLabel"><strong class="review-canvas-basename">{{ basename }}</strong><span class="review-canvas-directory">{{ directory }}</span></span>
         <span class="review-canvas-title" :title="section.title">{{ section.title }}</span>
-        <span class="review-canvas-path" :title="pathLabel">{{ pathLabel }}</span>
+        <span class="review-canvas-explanation">{{ section.explanation }}</span>
       </GcButton>
       <div class="review-canvas-actions">
         <GcButton
@@ -117,7 +120,7 @@ function openFullDetail(event: MouseEvent): void {
         </GcButton>
       </div>
     </div>
-    <div v-if="density !== '0.1x' && !expanded && !diffError" class="review-canvas-preview" data-review-canvas-no-pan :aria-busy="previewPending">
+    <div v-if="density === '10x' && !expanded && !diffError" class="review-canvas-preview" data-review-canvas-no-pan :aria-busy="previewPending">
       <div v-if="previewPending" class="review-canvas-preview-pending" aria-hidden="true">
         <span v-for="line in REVIEW_CANVAS_CARD_PREVIEW_LINES" :key="line" class="review-canvas-preview-skeleton-line" />
       </div>
@@ -161,10 +164,9 @@ function openFullDetail(event: MouseEvent): void {
 
 <style scoped>
 .review-canvas-card {
-  --gc-review-card-header-height: var(--gc-size-96);
   position: relative;
   display: grid;
-  grid-template-rows: var(--gc-review-card-header-height) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 0;
   align-content: start;
   width: 100%;
@@ -175,7 +177,7 @@ function openFullDetail(event: MouseEvent): void {
   box-shadow: var(--gc-review-node-shadow);
   transition: border-color var(--gc-review-motion) ease, background var(--gc-review-motion) ease;
 }
-.review-canvas-card.expanded { grid-template-rows: var(--gc-review-card-header-height) minmax(0, 1fr); }
+.review-canvas-card.expanded { grid-template-rows: auto minmax(0, 1fr); }
 .review-canvas-card.active { background: var(--gc-review-node-bg-active); border-color: var(--gc-ac); }
 .review-canvas-card[data-review-mark='reviewed'] { border-color: var(--gc-ac); }
 .review-canvas-card[data-review-mark='olderHead'] { border-color: var(--gc-amber); }
@@ -216,15 +218,17 @@ function openFullDetail(event: MouseEvent): void {
   -webkit-line-clamp: 2;
 }
 .review-canvas-path {
-  overflow: hidden;
+  display: flex;
   min-width: 0;
-  color: var(--gc-tx2);
+  gap: var(--gc-size-4);
   font-family: var(--gc-font-mono);
-  font-size: var(--gc-size-10_5);
+  font-size: var(--gc-size-11);
   line-height: var(--gc-line-description);
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
+.review-canvas-basename { flex: none; max-width: 100%; overflow: hidden; color: var(--gc-tx); text-overflow: ellipsis; direction: rtl; text-align: left; }
+.review-canvas-directory { min-width: 0; overflow: hidden; color: var(--gc-tx3); text-overflow: ellipsis; direction: rtl; text-align: left; }
+.review-canvas-explanation { display: -webkit-box; overflow: hidden; color: var(--gc-tx2); font-size: var(--gc-size-11); line-height: var(--gc-line-description); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .review-canvas-actions { display: inline-flex; flex: none; align-items: center; gap: var(--gc-size-4); padding: var(--gc-size-10) var(--gc-size-8) 0 0; }
 .review-canvas-open-detail:hover,
 .review-canvas-open-detail:focus-visible { color: var(--gc-ac2); }

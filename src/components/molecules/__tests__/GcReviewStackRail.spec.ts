@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewStackRail from '@/components/organisms/GcReviewStackRail.vue'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
-import { REVIEW_ANALYSIS_COPY, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_RAIL_MAX_HEIGHT_PX, REVIEW_STACK_ROW_HEIGHT_PX } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_ROW_HEIGHT_PX } from '@/constants/reviewAnalysis'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewFile, ReviewStack } from '@/types/generated/bindings'
 
@@ -58,7 +58,7 @@ describe('GcReviewStackRail', () => {
     })
 
     const root = wrapper.get('.review-stack-rail')
-    expect(root.attributes('style')).toContain(`max-height: ${REVIEW_STACK_RAIL_MAX_HEIGHT_PX}px`)
+    expect(root.classes()).toContain('review-stack-rail')
 
     const rows = wrapper.findAll('[data-review-stack]').filter((row) => row.attributes('data-review-stack') !== 'all')
     expect(rows).toHaveLength(fixture.stacks.length)
@@ -114,7 +114,22 @@ it('keeps long file paths in fixed-height rows with the full path in the title',
   expect(row.classes()).toContain('gc-list-row')
   expect(row.attributes('style')).toContain(`height: ${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px`)
   expect(row.attributes('title')).toBe(path)
-  expect(row.get('.review-stack-file-path').text()).toBe(path)
+  expect(row.get('.review-stack-file-basename').text()).toBe('entry.ts')
+  expect(row.get('.review-stack-file-directory').text()).toBe(path.slice(0, -'entry.ts'.length))
+})
+
+it('lists every file in a ten-file stack with path space ahead of metadata', () => {
+  const fixture = analysis(1)
+  const paths = Array.from({ length: 10 }, (_, index) => `crates/provider/deep/file-${index}.rs`)
+  fixture.files = paths.map((path, index) => ({ ...file(`file-${index}`), path }))
+  fixture.stacks[0]!.fileIds = fixture.files.map(file => file.id)
+  expect(fixture.stacks[0]!.fileIds.length).toBeGreaterThan(0)
+  const wrapper = mount(GcReviewStackRail, { props: { analysis: fixture, selectedStackId: 'stack-0' } })
+  const rows = wrapper.findAll('[data-review-file]')
+  expect(rows.length).toBeGreaterThan(0)
+  expect(rows).toHaveLength(paths.length)
+  expect(rows.map(row => row.get('.review-stack-file-basename').text())).toEqual(paths.map(path => path.split('/').at(-1)))
+  expect(rows.every(row => row.find('.review-stack-file-meta').exists())).toBe(true)
 })
 
 it('keeps long stack copy in fixed-height rows with full text in tooltips', () => {

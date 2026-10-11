@@ -262,7 +262,6 @@ export function reviewProgressFraction(progress: ReviewRepositoryProgress | null
 export const REVIEW_STACK_ROW_HEIGHT_PX = 88
 export const REVIEW_STACK_WINDOW_OVERSCAN = 4
 export const REVIEW_STACK_WINDOW_THRESHOLD = 40
-export const REVIEW_STACK_RAIL_MAX_HEIGHT_PX = 320
 export const REVIEW_ROUTE_FILE_ROW_HEIGHT_PX = 96
 export const REVIEW_ROUTE_FILE_WINDOW_OVERSCAN = 8
 export const REVIEW_ROUTE_FILE_WINDOW_THRESHOLD = 100

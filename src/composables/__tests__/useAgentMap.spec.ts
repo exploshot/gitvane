@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { deriveAgentMap } from '@/composables/useAgentMap'
 import { AGENT_MAP_COPY, AGENT_MAP_LAYOUT } from '@/constants/agentRuns'
 import { agentRun } from '@/tests/support/agentRunFixtures'
+import type { AgentWorktreeOwnership } from '@/types/generated/bindings'
 
 describe('deriveAgentMap', () => {
   it('keeps a single orchestrator node and no edges for zero runs', () => {
@@ -23,6 +24,24 @@ describe('deriveAgentMap', () => {
       to: `${AGENT_MAP_LAYOUT.runPrefix}${run.runId}`, label: AGENT_MAP_COPY.ticketUnavailable })
     expect(graph.nodes.some(node => node.label.includes('/work/agent'))).toBe(false)
     expect(graph.nodes[1]?.subtitle).toContain(run.state)
+  })
+
+  it('links owned worktrees to their run and unowned worktrees to the orchestrator', () => {
+    const run = agentRun()
+    const owners = [
+      { worktree: { path: '/work/owned', branchName: 'feature' }, owner: { runId: run.runId } },
+      { worktree: { path: '/work/free', branchName: 'free' }, owner: null },
+    ] as unknown as AgentWorktreeOwnership[]
+    const graph = deriveAgentMap([run], [], owners)
+    expect(graph.nodes.filter(node => node.id.startsWith(AGENT_MAP_LAYOUT.worktreePrefix))).toHaveLength(2)
+    expect(graph.edges).toContainEqual(expect.objectContaining({
+      from: `${AGENT_MAP_LAYOUT.runPrefix}${run.runId}`,
+      to: `${AGENT_MAP_LAYOUT.worktreePrefix}/work/owned`,
+    }))
+    expect(graph.edges).toContainEqual(expect.objectContaining({
+      from: AGENT_MAP_LAYOUT.rootId,
+      to: `${AGENT_MAP_LAYOUT.worktreePrefix}/work/free`,
+    }))
   })
 
   it('uses the stored run display name on the map', () => {

@@ -1186,12 +1186,12 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
               v-else-if="runStats?.state === 'repositoryUnavailable'"
               class="agents-metric-card"
               data-ui="agent-workspace.metrics.types-unavailable"
-            />
+            ><h4>{{ AGENT_WORKBENCH_COPY.typeStatistics }}</h4><p>{{ AGENT_WORKBENCH_COPY.statsEmpty }}</p></GcCard>
             <GcCard
               v-else-if="runStatsFailed"
               class="agents-metric-card"
               data-ui="agent-workspace.metrics.types-error"
-            />
+            ><h4>{{ AGENT_WORKBENCH_COPY.typeStatistics }}</h4><p>{{ AGENT_WORKBENCH_COPY.statsFailed }}</p></GcCard>
             <GcCard v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card">
               <h4>
                 {{ AGENT_WORKBENCH_COPY.whereWorkRan }}
@@ -1215,7 +1215,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 {{ AGENT_WORKBENCH_COPY.noRuns }}
               </p>
             </GcCard>
-            <GcCard v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card">
+            <GcCard v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card agents-metric-throughput">
               <h4>
                 {{ AGENT_WORKBENCH_COPY.throughput }}
               </h4>
@@ -1474,6 +1474,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
 .agents-stats > * { display: grid; gap: var(--gc-size-6); }
 .agents-stats strong { font-size: calc(var(--gc-size-18) + var(--gc-ui-font-offset)); }
 .agents-metrics-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gc-island-gap); }
+.agents-metric-throughput { grid-column: 1 / -1; }
 .agents-meter-row { display: grid; grid-template-columns: 1fr auto; gap: var(--gc-size-4); margin: var(--gc-size-8) 0; }
 .agents-meter { width: 100%; height: var(--gc-size-4); background: var(--gc-bd); border-radius: var(--gc-size-4); align-self: end; }
 .agents-meter-row .agents-meter { grid-column: 1 / -1; }

@@ -1,5 +1,5 @@
 import { AGENT_MAP_COPY, AGENT_MAP_LAYOUT, AGENT_WORKBENCH_COPY } from '@/constants/agentRuns'
-import type { AgentRun } from '@/types/generated/bindings'
+import type { AgentRun, AgentWorktreeOwnership } from '@/types/generated/bindings'
 import type { NodeCanvasGraph, NodeCanvasState } from '@/types/nodeCanvas'
 
 export interface AgentMapFlowExecution {
@@ -36,6 +36,7 @@ function groupOrder(state: NodeCanvasState): number {
 export function deriveAgentMap(
   runs: readonly AgentRun[],
   flows: readonly AgentMapFlowExecution[] = [],
+  owners: readonly AgentWorktreeOwnership[] = [],
 ): NodeCanvasGraph {
   const nodes: NodeCanvasGraph['nodes'][number][] = [{
     id: AGENT_MAP_LAYOUT.rootId,
@@ -78,6 +79,19 @@ export function deriveAgentMap(
       state: canvasState(run.state), input: true, outputs: [], problems: [] })
     edges.push({ id: `${from}:${id}`, from, port: AGENT_MAP_LAYOUT.outputPort,
       to: id, label: run.ticketRef ?? '', taken: true })
+  }
+  for (const [index, ownership] of owners.entries()) {
+    const id = `${AGENT_MAP_LAYOUT.worktreePrefix}${ownership.worktree.path}`
+    const runId = ownership.owner?.runId
+    const runNode = runId === undefined ? undefined : nodes.find(node => node.id === `${AGENT_MAP_LAYOUT.runPrefix}${runId}`)
+    const from = runNode?.id ?? AGENT_MAP_LAYOUT.rootId
+    nodes.push({ id, label: ownership.worktree.branchName ?? AGENT_MAP_COPY.worktree,
+      subtitle: AGENT_MAP_COPY.worktree, icon: AGENT_MAP_COPY.runIcon,
+      x: AGENT_MAP_LAYOUT.groupedRunX + AGENT_MAP_LAYOUT.flowX,
+      y: AGENT_MAP_LAYOUT.rootY + index * AGENT_MAP_LAYOUT.rowGap,
+      state: 'idle', input: true, outputs: [], problems: [] })
+    edges.push({ id: `${from}:${id}`, from, port: AGENT_MAP_LAYOUT.outputPort,
+      to: id, label: AGENT_MAP_COPY.worktree, taken: true })
   }
   return { nodes, edges }
 }

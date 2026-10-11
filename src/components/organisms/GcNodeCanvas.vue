@@ -9,8 +9,9 @@ import GcCanvasMinimap from '@/components/molecules/GcCanvasMinimap.vue'
 import GcFlowNodeContent from '@/components/molecules/GcFlowNodeContent.vue'
 import GcCanvasEdgePath from '@/components/atoms/GcCanvasEdgePath.vue'
 import GcCanvasPort from '@/components/atoms/GcCanvasPort.vue'
-import { useCanvasViewport } from '@/composables/useCanvasViewport'
-import { CANVAS_ARROW, CANVAS_MINIMAP, CANVAS_OVERLAY_INSET } from '@/constants/canvas'
+import { calculateCanvasFit, canvasRectIntersects, useCanvasViewport } from '@/composables/useCanvasViewport'
+import type { CanvasFitInsets, CanvasRect } from '@/composables/useCanvasViewport'
+import { CANVAS_ARROW, CANVAS_KEYBOARD, CANVAS_MINIMAP, CANVAS_OVERLAY_INSET } from '@/constants/canvas'
 import { FLOW_CANVAS, FLOW_COPY, FLOW_GROUPS, FLOW_NODE_TYPES } from '@/constants/flows'
 import type { NodeCanvasGraph, NodeCanvasNode } from '@/types/nodeCanvas'
 import { flowEntryNode, flowNodeHeight, flowPortOffset, flowRoutePath, routeFlow } from '@/composables/flowLayout'
@@ -19,6 +20,7 @@ const props = defineProps<{
   graph: NodeCanvasGraph
   mode: 'edit' | 'view'
   selectedId: string | null
+  inspectorOpen?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -36,6 +38,7 @@ const emit = defineEmits<{
   undo: []
   redo: []
   layout: []
+  collapseInspector: []
 }>()
 
 const canvasHost = ref<InstanceType<typeof GcCanvasHost> | null>(null)
@@ -80,27 +83,35 @@ const routed = computed(() => routeFlow({ nodes: props.graph.nodes.map(node => (
 const routes = computed(() => new Map(routed.value.routes.map(route => [route.id, route])))
 const sceneWidth = computed(() => routed.value.width)
 const sceneHeight = computed(() => routed.value.height)
-const needsReadableAnchor = computed(() => {
-  const host = canvasViewport.hostSize.value
-  const bounds = routed.value.bounds
-  return host.width > 0 && host.height > 0 && bounds.width > 0 && bounds.height > 0
-    && Math.min((host.width - FLOW_CANVAS.fitPadding * 2) / bounds.width,
-      (host.height - FLOW_CANVAS.fitPadding * 2) / bounds.height) < FLOW_CANVAS.minZoom
-})
-const minimapFits = computed(() => {
-  const host = canvasViewport.hostSize.value
-  const bounds = routed.value.bounds
-  return host.width > 0 && host.height > 0 && bounds.width > 0 && bounds.height > 0
-    && Math.min((host.width - FLOW_CANVAS.fitPadding * 2 - CANVAS_MINIMAP.width - CANVAS_OVERLAY_INSET) / bounds.width,
-      (host.height - FLOW_CANVAS.fitPadding * 2 - CANVAS_MINIMAP.height - CANVAS_OVERLAY_INSET) / bounds.height)
-      >= FLOW_CANVAS.minZoom
-})
+function fitInsets(): CanvasFitInsets {
+  const padding = FLOW_CANVAS.fitPadding
+  const minimap = minimapOpen.value ? CANVAS_OVERLAY_INSET : 0
+  const insets = {
+    left: padding, top: padding,
+    right: padding + (minimapOpen.value ? CANVAS_MINIMAP.width + minimap : 0),
+    bottom: padding + (minimapOpen.value ? CANVAS_MINIMAP.height + minimap : 0),
+  }
+  const host = canvasHost.value?.element
+  const toolbar = host?.querySelector<HTMLElement>('.node-canvas-tools')
+  if (host === undefined || host === null || toolbar === undefined || toolbar === null) return insets
+  const toolbarBounds = toolbar.getBoundingClientRect()
+  if (toolbarBounds.width <= 0 || toolbarBounds.height <= 0) return insets
+  const hostBounds = host.getBoundingClientRect()
+  const overlay: CanvasRect = { left: toolbarBounds.left - hostBounds.left,
+    top: toolbarBounds.top - hostBounds.top, width: toolbarBounds.width, height: toolbarBounds.height }
+  const fit = calculateCanvasFit(routed.value.bounds, canvasViewport.hostSize.value, insets)
+  const obstructed = props.graph.nodes.some(node => canvasRectIntersects(overlay, {
+    left: fit.offset.x + position(node).x * fit.zoom,
+    top: fit.offset.y + position(node).y * fit.zoom,
+    width: FLOW_CANVAS.nodeWidth * fit.zoom,
+    height: flowNodeHeight(node) * fit.zoom,
+  }))
+  return obstructed ? { ...insets, bottom: Math.max(insets.bottom,
+    canvasViewport.hostSize.value.height - overlay.top + padding) } : insets
+}
 const canvasViewport = useCanvasViewport(() => ({ width: sceneWidth.value, height: sceneHeight.value }),
-  event => props.mode === 'view' || event.altKey, FLOW_CANVAS.minZoom, () => ({
-    left: FLOW_CANVAS.fitPadding, top: FLOW_CANVAS.fitPadding,
-    right: FLOW_CANVAS.fitPadding + (minimapOpen.value && minimapFits.value ? CANVAS_MINIMAP.width + CANVAS_OVERLAY_INSET : 0),
-    bottom: FLOW_CANVAS.fitPadding + (minimapOpen.value && minimapFits.value ? CANVAS_MINIMAP.height + CANVAS_OVERLAY_INSET : 0),
-  }), () => routed.value.bounds, () => canvasViewport.interactionRevision.value === fittedRevision,
+  event => props.mode === 'view' || event.altKey, FLOW_CANVAS.minZoom, fitInsets,
+  () => routed.value.bounds, () => canvasViewport.interactionRevision.value === fittedRevision,
   () => { const entry = flowEntryNode(props.graph); return entry === undefined ? undefined : position(entry).x })
 const minimapNodes = computed(() => props.graph.nodes.map(node => ({ id: node.id, ...position(node),
   width: FLOW_CANVAS.nodeWidth, height: flowNodeHeight(node), priority: 'primary' as const })))
@@ -109,7 +120,6 @@ const graphSignature = computed(() => JSON.stringify({
   edges: props.graph.edges.map(edge => [edge.id, edge.from, edge.to, edge.port, edge.label]),
 }))
 let fittedRevision = canvasViewport.interactionRevision.value
-let minimapDismissed = false
 onMounted(() => { const element = canvasHost.value?.element; if (element) canvasViewport.attach(element) })
 watch(() => [canvasViewport.hostSize.value.width, canvasViewport.hostSize.value.height], ([width, height]) => {
   if (width > 0 && height > 0 && canvasViewport.interactionRevision.value === fittedRevision) fit()
@@ -336,6 +346,13 @@ function dropOnPort(event: DragEvent, from: string, port: string): void {
 }
 
 function keydown(event: KeyboardEvent): void {
+  if (event.key === CANVAS_KEYBOARD.fitKey && event.target === canvasHost.value?.element
+    && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    fit()
+    return
+  }
   if (props.mode !== 'edit') return
   const target = event.target as HTMLElement
   if (target.matches('input, textarea, select') && event.key !== 'Escape') return
@@ -368,13 +385,18 @@ function keydown(event: KeyboardEvent): void {
 }
 
 function fit(): void {
-  if (needsReadableAnchor.value && !minimapDismissed) minimapOpen.value = true
-  canvasViewport.fitToView()
+  const host = canvasViewport.hostSize.value
+  if (host.width <= 0 || host.height <= 0) return
+  const naturalZoom = calculateCanvasFit(routed.value.bounds, host, fitInsets()).zoom
+  if (naturalZoom < FLOW_CANVAS.minZoom && props.inspectorOpen) {
+    emit('collapseInspector')
+    return
+  }
+  canvasViewport.fitToView(Math.min(FLOW_CANVAS.minZoom, naturalZoom))
   fittedRevision = canvasViewport.interactionRevision.value
 }
 function toggleMinimap(): void {
   minimapOpen.value = !minimapOpen.value
-  minimapDismissed = !minimapOpen.value
   fit()
 }
 function changeZoom(direction: -1 | 1): void {

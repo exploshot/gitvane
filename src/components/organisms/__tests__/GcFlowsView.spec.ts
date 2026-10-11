@@ -205,6 +205,23 @@ describe('GcFlowsView', () => {
     expect(wrapper.get('.flow-tab-inspector-content').text()).toContain(FLOW_COPY.flowDetails)
   })
 
+  it('collapses the active inspector when either flow canvas needs readable width', async () => {
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAllComponents(GcNodeCanvas)).toHaveLength(1)
+    wrapper.getComponent(GcNodeCanvas).vm.$emit('collapseInspector')
+    await flushPromises()
+    expect(wrapper.get('.flow-tab-inspector').classes()).toContain('collapsed')
+    await wrapper.get('[data-ui="flow.tab.designer"]').trigger('click')
+    expect(wrapper.get('.flow-tab-inspector').classes()).not.toContain('collapsed')
+    expect(wrapper.findAllComponents(GcNodeCanvas)).toHaveLength(1)
+    wrapper.getComponent(GcNodeCanvas).vm.$emit('collapseInspector')
+    await flushPromises()
+    expect(wrapper.get('.flow-tab-inspector').classes()).toContain('collapsed')
+  })
+
   it('shows Overview node states only when execution history contains a run', async () => {
     const withoutRun = mount(GcFlowsView)
     await flushPromises()

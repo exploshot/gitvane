@@ -59,17 +59,14 @@ function close(): void {
         <label v-for="operation in BRANCH_INTEGRATION_OPERATIONS" :key="operation" class="flex items-center gap-gc-8 px-gc-8 py-gc-6" :data-integration-option="operation">
           <input v-model="selected" type="radio" :name="operationGroupName" :value="operation" :disabled="reason(operation) !== null || integration.pending">
           <span>{{ label(operation) }}</span>
-          <span v-if="reason(operation) !== null" :class="operation === 'fastForward' && integration.choice.candidate.blockedReason === null ? 'text-tx2' : 'text-red'" data-integration-disabled-reason>{{ reason(operation) }}</span>
         </label>
       </div>
-      <p v-if="integration.error" role="alert" class="text-red">{{ integration.error }}</p>
       <div class="mt-gc-12 flex gap-gc-8">
         <button type="button" class="gc-settings-button" :disabled="integration.pending" @click="close">{{ copy.cancel }}</button>
         <button type="button" class="gc-settings-button" data-integration-confirm :disabled="integration.pending || reason(selected) !== null" @click="integration.run(selected)">{{ copy.confirm }}</button>
       </div>
     </template>
     <template v-else-if="integration.outcome?.kind === 'applied'">
-      <p role="status" data-integration-result>{{ copy.applied(integration.outcome.operation, integration.outcome.movedCommits, integration.outcome.branchRef) }}</p>
       <p id="integration-result-commit-list-label" data-integration-commit-list-label class="mt-gc-8">
         {{ integration.outcome.operation === 'rebase' ? copy.originalCommitsBeforeRebase : copy.integratedCommits }}
       </p>
@@ -82,23 +79,20 @@ function close(): void {
         {{ copy.moreCommits(integration.movedCommitCount - integration.movedCommitIds.length) }}
       </button>
       <p class="mt-gc-8 font-mono text-gc-11" data-integration-undo>{{ copy.undoReference(integration.outcome.undoRef) }}</p>
-      <p v-if="integration.error" role="alert" class="text-red">{{ integration.error }}</p>
       <div class="mt-gc-12 flex gap-gc-8">
         <button type="button" class="gc-settings-button" data-integration-undo-action :disabled="integration.pending" @click="integration.undo()">{{ copy.undo }}</button>
         <button type="button" class="gc-settings-button" :disabled="integration.pending" @click="close">{{ copy.dismiss }}</button>
       </div>
     </template>
     <template v-else-if="integration.outcome?.kind === 'undone'">
-      <p role="status" data-integration-undone>{{ copy.undone(integration.outcome.branchRef) }}</p>
       <button type="button" class="gc-settings-button mt-gc-12" @click="close">{{ copy.dismiss }}</button>
     </template>
     <template v-else-if="integration.outcome?.kind === 'conflicted'">
-      <p role="alert" data-integration-conflict>{{ copy.conflicted }}</p>
+      
       <p v-for="path in integration.outcome.paths" :key="path" class="font-mono text-gc-11">{{ path }}</p>
       <button type="button" class="gc-settings-button mt-gc-12" data-integration-inspect-conflicts @click="emit('inspectConflicts', integration.outcome.worktreePath, integration.outcome.sourceWorktreePath); close()">{{ copy.inspectConflicts }}</button>
     </template>
     <template v-else-if="integration.error !== null">
-      <p role="alert" class="text-red">{{ integration.error }}</p>
       <button type="button" class="gc-settings-button mt-gc-12" @click="close">{{ copy.dismiss }}</button>
     </template>
   </GcModal>

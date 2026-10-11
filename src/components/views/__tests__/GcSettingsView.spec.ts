@@ -12,6 +12,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const { commands, retrySessionPersistence } = vi.hoisted(() => ({
@@ -234,7 +235,7 @@ describe('GcSettingsView', () => {
 
     const { wrapper } = await panel()
 
-    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionEffectUnavailable)
+    expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain(SETTINGS_DETAIL_COPY.sessionEffectUnavailable)
     expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
   })
 
@@ -468,7 +469,8 @@ describe('GcSettingsView', () => {
     const { wrapper } = await panel()
     expect(wrapper.find('[data-settings-store-identity]').exists()).toBe(false)
     await wrapper.get('[data-settings-section="storage"]').trigger('click')
-    expect(wrapper.get('.gc-settings-detail').text()).toContain(SETTINGS_DETAIL_COPY.identityUnavailable)
+    expect(wrapper.get('.gc-settings-detail').text()).not.toContain(SETTINGS_DETAIL_COPY.identityUnavailable)
+    expect(useMessagesStore().items.some(item => item.text === SETTINGS_COPY.storeFailed)).toBe(true)
     expect(wrapper.get('.gc-settings-detail').text()).not.toContain(SETTINGS_COPY.loading)
   })
 
@@ -476,7 +478,7 @@ describe('GcSettingsView', () => {
     commands.getAppSettings.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Read failed' } })
     const { wrapper } = await panel()
     expect(wrapper.get('#restore-session').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.settingsUnavailable)
+    expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain(SETTINGS_DETAIL_COPY.settingsUnavailable)
     expect(wrapper.find('.gc-settings-effect-value').exists()).toBe(false)
   })
 

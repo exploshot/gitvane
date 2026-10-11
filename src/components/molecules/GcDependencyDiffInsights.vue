@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
@@ -15,6 +15,7 @@ import {
   DEPENDENCY_SETTINGS_SECTION, DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY, DEPENDENCY_SUMMARY_COPY,
 } from '@/constants/dependencyInsights'
 import { useShellStore } from '@/stores/shell'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { DependencyIdentity } from '@/types/generated/bindings'
 
 const props = defineProps<{
@@ -29,7 +30,20 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => insights.sta
   identityKey: () => JSON.stringify([props.context.headRevision, props.context.path]),
   failure: () => insights.message.value })
 const shell = useShellStore()
+const backgroundTasks = useBackgroundTasksStore()
 const { popover } = insights
+watch(() => [insights.status.value, insights.message.value, insights.mapped.value.incomplete] as const,
+  ([status, message, incomplete]) => {
+    const identityKey = JSON.stringify([props.context.headRevision, props.context.path])
+    if (insights.eligible.value && status !== 'clear' && status !== 'loading' && status !== 'absent' && message === null) {
+      backgroundTasks.warn({ kind: 'component-progress', repoPath: props.context.repoPath,
+        subject: DEPENDENCY_STATUS_COPY.loading, identityKey }, DEPENDENCY_STATUS_COPY[status])
+    }
+    if (incomplete) {
+      backgroundTasks.warn({ kind: 'component-progress', repoPath: props.context.repoPath,
+        subject: COPY.history, identityKey }, COPY.spanUnavailable)
+    }
+  }, { immediate: true })
 const summaryText = computed<string | null>(() => {
   if (insights.report.value === null) return null
   const { dependencies, advisories } = insights.summary.value
@@ -57,27 +71,19 @@ async function details(identity: DependencyIdentity): Promise<void> {
     :class="DEPENDENCY_HEADER_CLASSES.row"
     data-dependency-analysis
   >
-    <GcTooltip
+    <span
       v-if="insights.status.value !== 'loading'"
-      v-slot="{ describedBy }"
-      :text="DEPENDENCY_STATUS_COPY[insights.status.value]"
+      role="status"
+      class="inline-flex items-center gap-gc-6"
+      :class="DEPENDENCY_STATUS_CLASSES[insights.status.value]"
+      :data-state="insights.status.value"
     >
-      <span
-        role="status"
-        tabindex="0"
-        class="inline-flex items-center gap-gc-6"
-        :class="DEPENDENCY_STATUS_CLASSES[insights.status.value]"
-        :data-state="insights.status.value"
-        :aria-label="DEPENDENCY_STATUS_COPY[insights.status.value]"
-        :aria-describedby="describedBy"
-      >
-        <GcIcon
-          :name="DEPENDENCY_DETAIL_ICONS[insights.status.value]"
-          size="status"
-          aria-hidden="true"
-        />
-      </span>
-    </GcTooltip>
+      <GcIcon
+        :name="DEPENDENCY_DETAIL_ICONS[insights.status.value]"
+        size="status"
+        aria-hidden="true"
+      />
+    </span>
     <span
       v-if="summaryText !== null"
       class="min-w-0 truncate"
@@ -97,40 +103,6 @@ async function details(identity: DependencyIdentity): Promise<void> {
         data-dependency-history
       >
         {{ COPY.historyTag }}
-      </span>
-    </GcTooltip>
-    <GcTooltip
-      v-if="insights.mapped.value.incomplete"
-      v-slot="{ describedBy }"
-      :text="COPY.spanUnavailable"
-    >
-      <span
-        tabindex="0"
-        class="inline-flex text-amber"
-        :aria-label="COPY.spanUnavailable"
-        :aria-describedby="describedBy"
-        data-dependency-incomplete
-      >
-        <GcIcon
-          name="warning"
-          size="status"
-          aria-hidden="true"
-        />
-      </span>
-    </GcTooltip>
-    <GcTooltip
-      v-if="insights.message.value !== null"
-      v-slot="{ describedBy }"
-      :text="insights.message.value"
-      trigger-class="min-w-0"
-    >
-      <span
-        tabindex="0"
-        class="min-w-0 truncate"
-        :aria-describedby="describedBy"
-        data-dependency-message
-      >
-        {{ insights.message.value }}
       </span>
     </GcTooltip>
     <span class="ml-auto inline-flex items-center gap-gc-4">

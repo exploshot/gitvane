@@ -1,3 +1,4 @@
+import { useMessagesStore } from '@/stores/messages'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { h } from 'vue'
@@ -318,7 +319,8 @@ describe('GcProviderReview finish review guard (NGG-232 m8)', () => {
     await finishButton.trigger('click')
 
     expect(wrapper.find('[data-ui="pr-finish-review-modal"]').exists()).toBe(false)
-    expect(wrapper.get('[role="alert"]').text()).toContain(draftCopy.unavailable)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text.includes(draftCopy.unavailable))).toBe(true)
     wrapper.unmount()
   })
 
@@ -337,7 +339,8 @@ describe('GcProviderReview finish review guard (NGG-232 m8)', () => {
     await finishButton.trigger('click')
 
     expect(wrapper.find('[data-ui="pr-finish-review-modal"]').exists()).toBe(false)
-    expect(wrapper.get('[role="alert"]').text()).toContain(draftCopy.pullRequestUnavailable)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text.includes(draftCopy.pullRequestUnavailable))).toBe(true)
     wrapper.unmount()
   })
 })
@@ -382,7 +385,7 @@ describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () =>
     const confirm = buttons.find(button => button.text() === draftCopy.discardReviewConfirm)
     expect(confirm).toBeDefined()
     await confirm!.trigger('click')
-    await vi.waitFor(() => expect(wrapper.get('[data-ui="review-draft.unavailable"]').text()).toContain('Repository is unavailable'))
+    await vi.waitFor(() => expect(wrapper.find('[data-ui="review-draft.unavailable"]').exists()).toBe(false))
     expect(useReviewDraftsStore().records['tab-1']?.draft?.state).toBe('submitting')
     expect(wrapper.find('[data-ui="review-draft.discard-interrupted"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="review-draft.check-interrupted"]').exists()).toBe(false)
@@ -410,7 +413,7 @@ describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () =>
     expect(await store.reconcileSubmission('tab-1')).toBe(false)
     await wrapper.vm.$nextTick()
 
-    expect(wrapper.get('[data-ui="review-draft.unavailable"]').text()).toContain('Repository folder is missing')
+    expect(wrapper.find('[data-ui="review-draft.unavailable"]').exists()).toBe(false)
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
     expect(commands.discardReviewDraft).not.toHaveBeenCalled()
     store.records['tab-1']!.syncState = 'unsynced'
@@ -434,7 +437,7 @@ describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () =>
     })
 
     await wrapper.get('[data-ui="review-draft.check-interrupted"]').trigger('click')
-    await vi.waitFor(() => expect(wrapper.get('[data-ui="review-draft.unavailable"]').text()).toContain('Repository folder is missing'))
+    await vi.waitFor(() => expect(wrapper.find('[data-ui="review-draft.unavailable"]').exists()).toBe(false))
     expect(wrapper.find('[data-ui="review-draft.check-interrupted"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="review-draft.discard-interrupted"]').exists()).toBe(false)
     expect(useReviewDraftsStore().records['tab-1']?.syncState).toBe('unavailable')
@@ -454,7 +457,7 @@ describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () =>
       props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitLab', busy: false, submitting: false, receipt: null },
     })
 
-    expect(wrapper.get('[data-ui="review-draft.unavailable"]').text()).toContain('Repository folder is missing')
+    expect(wrapper.find('[data-ui="review-draft.unavailable"]').exists()).toBe(false)
     expect(wrapper.find(`[aria-label="${draftCopy.unconfirmedTitle}"]`).exists()).toBe(false)
     const buttons = wrapper.findAll('button')
     expect(buttons.length).toBeGreaterThan(0)
@@ -479,12 +482,12 @@ describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () =>
       props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitLab', busy: false, submitting: false, receipt: null },
     })
 
-    expect(wrapper.get('[role="alert"]').text()).toContain(draftCopy.interruptedTitle)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     await wrapper.get('[data-ui="review-draft.check-interrupted"]').trigger('click')
     await vi.waitFor(() => expect(commands.reconcileReviewDraftSubmission).toHaveBeenCalledWith(expect.objectContaining({ reviewDraftId: 'draft-1' })))
     await vi.waitFor(() => expect(useReviewDraftsStore().records['tab-1']?.draft?.state).toBe('unconfirmed'))
-    expect(wrapper.get('[role="alert"]').text()).toContain(draftCopy.unconfirmedTitle)
-    const buttons = wrapper.get('[role="alert"]').findAll('button')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    const buttons = wrapper.get('.discard-review-confirm').findAll('button')
     expect(buttons.length).toBeGreaterThan(0)
     const discard = buttons.find(button => button.text() === draftCopy.discardReview)
     expect(discard).toBeDefined()
@@ -515,11 +518,11 @@ describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () =>
       props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitLab', busy: false, submitting: false, receipt: null },
     })
 
-    const banner = wrapper.get('[role="alert"]')
+    const banner = wrapper.get('.discard-review-confirm')
     const check = banner.findAll('button').find(button => button.text() === draftCopy.reconcileSubmission)!
     await check.trigger('click')
     await vi.waitFor(() => expect(commands.reconcileReviewDraftSubmission).toHaveBeenCalledTimes(1))
-    await vi.waitFor(() => expect(banner.text()).toContain(draftCopy.reconcilePartial(1, 2)))
+    await vi.waitFor(() => expect(useMessagesStore().items.some(item => item.text === draftCopy.reconcilePartial(1, 2))).toBe(true))
 
     const discard = banner.findAll('button').find(button => button.text() === draftCopy.discardReview)!
     await vi.waitFor(() => expect(discard.attributes('disabled')).toBeUndefined())
@@ -543,8 +546,8 @@ describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () =>
       props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
     })
 
-    const banner = wrapper.get('[role="alert"]')
-    expect(banner.text()).toContain(draftCopy.unconfirmedTitle)
+    const banner = wrapper.get('.discard-review-confirm')
+    expect(banner.text()).not.toContain(draftCopy.unconfirmedTitle)
     const finishButton = wrapper.findAll('button').find(button => button.text().startsWith(draftCopy.finishReview))!
     expect(finishButton.attributes('disabled')).toBeDefined()
 
@@ -568,7 +571,7 @@ describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () =>
       props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
     })
 
-    const banner = wrapper.get('[role="alert"]')
+    const banner = wrapper.get('.discard-review-confirm')
     const confirmButton = banner.findAll('button').find(button => button.text() === draftCopy.confirmSubmitted)!
     await confirmButton.trigger('click')
     await Promise.resolve()

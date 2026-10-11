@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcHistoryPurgeWizard from '@/components/organisms/GcHistoryPurgeWizard.vue'
 import { HISTORY_PURGE_COPY, HISTORY_SIZE_SCHEMA_VERSION } from '@/constants/historyPurge'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
+import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 import type { JobId } from '@/types/generated/bindings'
 
@@ -92,7 +93,7 @@ describe('GcHistoryPurgeWizard', () => {
     const { wrapper } = mountWizard()
     await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-ui="history-purge.size-error"]').exists()).toBe(true)
+    expect(useMessagesStore().items.at(-1)?.severity).toBe('error')
     expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(false)
   })
 
@@ -155,7 +156,7 @@ describe('GcHistoryPurgeWizard', () => {
     expect(commands.getHistorySize).toHaveBeenNthCalledWith(2, REPO, {
       kind: 'explicit', refs: ['refs/heads/main'],
     }, expect.anything())
-    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
   })
 
   it('keeps the new scope audit busy when an earlier audit finishes', async () => {
@@ -182,7 +183,7 @@ describe('GcHistoryPurgeWizard', () => {
     resolveNewAudit({ status: 'ok', data: { status: 'unavailable', data: { reason: 'head' } } })
     await flushPromises()
     expect(wrapper.get('[data-ui="history-purge.size-audit"]').attributes('disabled')).toBeUndefined()
-    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
   })
 
   it('explains an empty reachable history audit', async () => {
@@ -201,7 +202,7 @@ describe('GcHistoryPurgeWizard', () => {
     const { wrapper, store } = mountWizard()
     await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(false)
     expect(store.pathsText).toBe('.env')
   })
@@ -211,11 +212,11 @@ describe('GcHistoryPurgeWizard', () => {
     const { wrapper, store } = mountWizard()
     await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
     store.allRefs = false
     store.refsText = 'refs/heads/main'
     await flushPromises()
-    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(false)
   })
 
@@ -225,7 +226,7 @@ describe('GcHistoryPurgeWizard', () => {
     await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="history-purge.size-error"]').text()).toContain('repository removed')
+    expect(useMessagesStore().items.at(-1)?.text).toContain('repository removed')
     expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(false)
     expect(store.pathsText).toBe('.env')
   })
@@ -238,7 +239,8 @@ describe('GcHistoryPurgeWizard', () => {
     await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="history-purge.size-error"]').text()).toContain('not open in this session')
+    expect(wrapper.find('[data-ui="history-purge.size-error"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text.includes('not open in this session'))).toBe(true)
   })
 
   it('rejects malformed history size rows before offering purge selections', async () => {
@@ -251,7 +253,7 @@ describe('GcHistoryPurgeWizard', () => {
     await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
-    expect(wrapper.find('[data-ui="history-purge.size-error"]').exists()).toBe(true)
+    expect(useMessagesStore().items.at(-1)?.severity).toBe('error')
     expect(wrapper.find('[data-ui="history-purge.size-select"]').exists()).toBe(false)
   })
 
@@ -281,13 +283,15 @@ describe('GcHistoryPurgeWizard', () => {
 
   it('shows the rotation notice at every step and requires a preview', async () => {
     const { wrapper, store } = mountWizard()
-    expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).toContain(HISTORY_PURGE_COPY.rotation)
+    expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).not.toContain(HISTORY_PURGE_COPY.rotation)
+    expect(useMessagesStore().items.some(item => item.text === HISTORY_PURGE_COPY.rotation)).toBe(true)
     expect(wrapper.find('[data-ui="history-purge.preview"]').exists()).toBe(true)
     await wrapper.get('[data-ui="history-purge.preview"]').trigger('click')
     await flushPromises()
     expect(store.step).toBe('preview')
     expect(wrapper.text()).toContain(HISTORY_PURGE_COPY.signatures)
-    expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).toContain(HISTORY_PURGE_COPY.rotation)
+    expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).not.toContain(HISTORY_PURGE_COPY.rotation)
+    expect(useMessagesStore().items.some(item => item.text === HISTORY_PURGE_COPY.rotation)).toBe(true)
   })
 
   it('requires the typed repository name and a separate finalize confirmation', async () => {
@@ -304,7 +308,8 @@ describe('GcHistoryPurgeWizard', () => {
     await flushPromises()
     expect(store.step).toBe('result')
     expect(wrapper.get('[data-ui="history-purge.finalize"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).toContain(HISTORY_PURGE_COPY.rotation)
+    expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).not.toContain(HISTORY_PURGE_COPY.rotation)
+    expect(useMessagesStore().items.some(item => item.text === HISTORY_PURGE_COPY.rotation)).toBe(true)
     await wrapper.get('[data-ui="history-purge.finalize-confirm"]').setValue(true)
     expect(wrapper.get('[data-ui="history-purge.finalize"]').attributes('disabled')).toBeUndefined()
   })

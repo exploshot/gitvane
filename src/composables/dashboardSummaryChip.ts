@@ -23,6 +23,6 @@ export function pullRequestChip({ loaded, available, truncated, incomplete }: Pu
 export function attentionChip(input: { hasStatus: boolean; valid: boolean; refreshing: boolean; attentionCount: number; total: number; unavailable: number }): SummaryChip {
   const value = !input.hasStatus || (input.attentionCount === 0 && !input.valid) ? copy.unknown : String(input.attentionCount)
   const detail = input.refreshing ? copy.unknown : input.valid ? copy.currentStatus(input.total)
-    : copy.partialStatus(input.total - input.unavailable, input.unavailable)
+    : copy.partialStatus(input.total - input.unavailable)
   return { value, detail }
 }

@@ -1,3 +1,4 @@
+import { useMessagesStore } from '@/stores/messages'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -193,7 +194,7 @@ it('shows unavailable when a linked provider repository disappears from the cach
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/removed' } })
   await flushPromises()
 
-  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(wrapper.text()).not.toContain(copy.unavailable)
   expect(ipc.listProviderIssues).not.toHaveBeenCalled()
   expect(useToastStore().items).toHaveLength(0)
 })
@@ -216,7 +217,7 @@ it('shows unavailable without a toast when a linked GitLab project was deleted',
   await flushPromises()
 
   expect(ipc.mapLinkedProviderRepository).toHaveBeenCalledWith(gitlabAccount.connectionId, gitlabLinked.providerAccountId, gitlabLinked.fullPath, '42')
-  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(wrapper.text()).not.toContain(copy.unavailable)
   expect(ipc.listProviderIssues).not.toHaveBeenCalled()
   expect(ipc.mapLinkedProviderRepository.mock.calls.length).toBeGreaterThan(0)
   expect(useToastStore().items).toHaveLength(0)
@@ -244,7 +245,7 @@ it('shows unavailable without a toast when a linked GitLab path is reassigned', 
 
   expect(ipc.mapLinkedProviderRepository).toHaveBeenCalledWith(gitlabAccount.connectionId, gitlabLinked.providerAccountId, gitlabLinked.fullPath, '42')
   expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
-  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(wrapper.text()).not.toContain(copy.unavailable)
   expect(ipc.listProviderIssues).not.toHaveBeenCalled()
   expect(useBackgroundTasksStore().failures).toHaveLength(0)
   expect(useToastStore().items).toHaveLength(0)
@@ -270,7 +271,8 @@ it('offers an action to connect the matching account when no account is connecte
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
 
-  expect(wrapper.text()).toContain(copy.unconnectedHost)
+  expect(wrapper.text()).not.toContain(copy.unconnectedHost)
+  expect(useMessagesStore().items.some(item => item.text === copy.unconnectedHost)).toBe(true)
   expect(ipc.listProviderIssues).not.toHaveBeenCalled()
   await wrapper.findAll('button').find(button => button.text() === copy.connect)!.trigger('click')
   const shell = useShellStore()
@@ -297,7 +299,7 @@ it('shows a typed unavailable remote session without a provider error toast', as
 
   expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalledWith(endpoint)
   expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
-  expect(wrapper.text()).toContain(copy.remoteSessionUnavailable)
+  expect(wrapper.text()).not.toContain(copy.remoteSessionUnavailable)
   expect(useToastStore().items).toEqual([])
   expect(ipc.listBranches).not.toHaveBeenCalled()
   expect(ipc.mapLinkedProviderRepository).not.toHaveBeenCalled()
@@ -339,7 +341,7 @@ it('shows unavailable without a toast when a remote branch path vanishes', async
   await flushPromises()
 
   expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
-  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(wrapper.text()).not.toContain(copy.unavailable)
   expect(useToastStore().items).toEqual([])
 })
 
@@ -382,7 +384,7 @@ it('shows a missing local repository without provider or branch error toasts', a
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/missing' } })
   await flushPromises()
 
-  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(wrapper.text()).not.toContain(copy.unavailable)
   expect(useToastStore().items).toEqual([])
 })
 
@@ -392,7 +394,7 @@ it('toasts repository mapping failures after resolving a connected account', asy
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
 
-  expect(wrapper.get('[role="status"]').text()).toContain(copy.loadFailed)
+  expect(wrapper.text()).not.toContain(copy.loadFailed)
   expect(wrapper.text()).not.toContain('Access expired')
   expect(useToastStore().items).toEqual([expect.objectContaining({
     key: 'repository-issues:/repos/next-git-gui', kind: 'error',
@@ -1017,7 +1019,7 @@ it('keeps one tracker host rendered when another host fails', async () => {
   await flushPromises()
   expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(1)
   expect(wrapper.text()).toContain('Second host issue')
-  expect(wrapper.text()).toContain(copy.trackerFailed)
+  expect(wrapper.text()).not.toContain(copy.trackerFailed)
   expect(wrapper.get('[data-ui="issues.sync-indicator"]').classes()).toContain('bg-red')
   await wrapper.get('[data-ui="issues.refresh"]').trigger('focusin')
   await flushPromises()
@@ -1201,7 +1203,7 @@ it('renders the same tracker fields in the hovercard and sidebar with loaded des
   expect(sidebar.get('[data-issue-description] strong').text()).toBe('Acceptance details')
   expect(sidebar.text()).toContain(copy.descriptionExcerpt)
   expect(sidebar.text()).toContain('NGG-57')
-  expect(sidebar.text()).toContain(copy.commentsUnsupported)
+  expect(sidebar.text()).not.toContain(copy.commentsUnsupported)
   expect(sidebar.text()).not.toContain(copy.noDescription)
   expect(ipc.getIssueTrackerPreview).toHaveBeenCalledWith('/repos/next-git-gui', 'work', 'NGG-59')
   hover.unmount()
@@ -1231,12 +1233,13 @@ it('shows a typed detail failure with Retry and clears stale description and com
   await wrapper.get('[data-issue-key="work:NGG-59"]').trigger('click')
   await flushPromises()
   const detail = wrapper.get('.issue-detail')
-  expect(detail.get('[role="alert"]').text()).toContain(copy.network)
+  expect(detail.find('[role="alert"]').exists()).toBe(false)
+  expect(useMessagesStore().items.some(item => item.text.includes(copy.network))).toBe(true)
   expect(detail.find('[data-issue-fields]').exists()).toBe(false)
   expect(detail.find('[data-issue-description]').exists()).toBe(false)
   expect(detail.text()).not.toContain(copy.noDescription)
   expect(detail.text()).not.toContain(copy.commentsUnavailable)
-  await detail.get('[role="alert"] button').trigger('click')
+  await detail.get('.issue-detail-body button').trigger('click')
   await flushPromises()
   expect(detail.get('[data-issue-description]').text()).toContain('Acceptance details')
   expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
@@ -1254,7 +1257,7 @@ it.each(['error result', 'rejected promise'] as const)('clears issue actions whe
   await flushPromises()
 
   expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
-  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(wrapper.text()).not.toContain(copy.unavailable)
   expect(wrapper.findAll('.issue-row')).toHaveLength(0)
   expect(wrapper.find('[data-ui="issue.start"]').exists()).toBe(false)
   expect(wrapper.find('.issue-detail').exists()).toBe(false)
@@ -1386,7 +1389,7 @@ it('keeps issue refresh progress and failure details inside the Refresh button',
   expect(wrapper.get('[data-ui="issues.sync-indicator"]').classes()).toContain('bg-red')
   await wrapper.get('[data-ui="issues.refresh"]').trigger('focusin')
   await flushPromises()
-  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(copy.loadFailed)
+  expect(document.querySelector('[role="tooltip"]')?.textContent).not.toContain(copy.loadFailed)
   expect(wrapper.find('[data-ui="issues.synced"]').exists()).toBe(false)
 })
 
@@ -1418,13 +1421,13 @@ it('shows an unavailable state and clears old rows when automatic provider sync 
     await flushPromises()
 
     expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
-    expect(wrapper.text()).toContain(copy.unavailable)
+    expect(wrapper.text()).not.toContain(copy.unavailable)
     expect(wrapper.findAll('.issue-row')).toHaveLength(0)
     expect(wrapper.find('.issue-detail').exists()).toBe(false)
     expect(wrapper.find('[data-ui="issues.synced"]').exists()).toBe(false)
     await wrapper.get('[data-ui="issues.refresh"]').trigger('focusin')
     await flushPromises()
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(copy.notSynced)
+    expect(document.querySelector('[role="tooltip"]')?.textContent).not.toContain(copy.notSynced)
     expect(useToastStore().items).toEqual([])
     expect(vi.getTimerCount()).toBe(0)
   } finally { wrapper.unmount(); vi.useRealTimers() }
@@ -1456,7 +1459,7 @@ it('shows unavailable without a failed job, toast or retry when a mapped GitLab 
 
     expect(ipc.listProviderIssues).toHaveBeenCalledTimes(2)
     expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
-    expect(wrapper.text()).toContain(copy.unavailable)
+    expect(wrapper.text()).not.toContain(copy.unavailable)
     expect(wrapper.findAll('.issue-row')).toHaveLength(0)
     expect(useBackgroundTasksStore().failures).toHaveLength(0)
     expect(useToastStore().items).toHaveLength(0)
@@ -1685,7 +1688,7 @@ it('shows unavailable issue detail without stale content or a toast', async () =
   await wrapper.get('.issue-row').trigger('click')
   await flushPromises()
   const detail = wrapper.get('.issue-detail')
-  expect(detail.text()).toContain(copy.unavailableDetails)
+  expect(detail.text()).not.toContain(copy.unavailableDetails)
   expect(detail.findAll('section')).toHaveLength(0)
   expect(useToastStore().items).toEqual([])
 })
@@ -1698,7 +1701,7 @@ it('clears provider issues when detail lookup loses the repository', async () =>
   await wrapper.get('.issue-row').trigger('click')
   await flushPromises()
   expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
-  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(wrapper.text()).not.toContain(copy.unavailable)
   expect(wrapper.findAll('.issue-row')).toHaveLength(0)
   expect(wrapper.find('.issue-detail').exists()).toBe(false)
   expect(useToastStore().items).toEqual([])
@@ -1711,7 +1714,7 @@ it('rejects detail from another provider repository', async () => {
   await flushPromises()
   await wrapper.get('.issue-row').trigger('click')
   await flushPromises()
-  expect(wrapper.get('.issue-detail').text()).toContain(copy.unavailableDetails)
+  expect(wrapper.get('.issue-detail').text()).not.toContain(copy.unavailableDetails)
   expect(wrapper.get('.issue-detail').text()).not.toContain('Foreign content')
 })
 

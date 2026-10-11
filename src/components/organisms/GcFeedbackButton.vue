@@ -12,6 +12,7 @@ import {
 import { MIN_HIT_TARGET_CLASSES } from '@/constants/shell'
 import { commands } from '@/api/ipcCommands'
 import type { FeedbackKind, FeedbackReporter } from '@/types/generated/bindings'
+import { useMessagesStore } from '@/stores/messages'
 
 const open = ref(false)
 const loading = ref(false)
@@ -23,7 +24,14 @@ const description = ref('')
 const kindId = ref('')
 const kinds = ref<FeedbackKind[]>([])
 const error = ref('')
+const messages = useMessagesStore()
+watch(error, failure => {
+  if (failure) messages.add({ key: `feedback:${failure}`, severity: 'error', source: copy.title, text: failure })
+})
 const receipt = ref('')
+watch(receipt, value => {
+  if (value) messages.add({ key: `feedback-receipt:${value}`, severity: 'info', source: copy.title, text: copy.received(value) })
+})
 
 const emailValid = computed(() => anonymous.value || FEEDBACK_EMAIL_PATTERN.test(email.value))
 
@@ -74,18 +82,17 @@ async function submit(): Promise<void> {
     <GcIcon name="file" size="utility" />
   </button>
   <GcModal :open="open" :title="copy.title" @close="close">
-    <p v-if="receipt" role="status" class="text-green">{{ copy.received(receipt) }}</p>
-    <form v-else class="flex min-w-0 flex-col gap-gc-12" @submit.prevent="submit">
+    <form v-if="!receipt" class="flex min-w-0 flex-col gap-gc-12" @submit.prevent="submit">
       <p class="text-gc-12 text-tx2">{{ copy.privacy }}</p>
       <label class="flex items-center gap-gc-6"><input v-model="anonymous" type="checkbox" :disabled="sending" data-ui="feedback.anonymous">{{ copy.anonymous }}</label>
       <p v-if="anonymous" class="text-gc-12 text-tx2">{{ copy.anonymousHint }}</p>
       <label v-else class="flex flex-col gap-gc-4">{{ copy.email }}<input v-model="email" type="email" required :maxlength="limits.email" :disabled="sending" autocomplete="email" data-ui="feedback.email" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"></label>
-      <p v-if="!anonymous && email && !emailValid" role="alert" class="text-red">{{ copy.invalidEmail }}</p>
+
       <label class="flex flex-col gap-gc-4">{{ copy.summary }}<input v-model="summary" required :maxlength="limits.summary" :disabled="sending" data-ui="feedback.summary" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"></label>
       <label class="flex flex-col gap-gc-4">{{ copy.description }}<textarea v-model="description" :maxlength="limits.description" :disabled="sending" rows="6" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" /></label>
       <label class="flex flex-col gap-gc-4">{{ copy.type }}<select v-model="kindId" required :disabled="sending || loading" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"><option v-for="kind in kinds" :key="kind.id" :value="kind.id">{{ kind.name }}</option></select></label>
       <p v-if="loading" role="status">{{ copy.loading }}</p>
-      <p v-if="error" role="alert" class="text-red">{{ error }}</p>
+
       <button v-if="kinds.length === 0 && !loading" type="button" class="text-ac" @click="load">{{ copy.retry }}</button>
       <button type="submit" :disabled="sending || loading || kinds.length === 0 || !emailValid" class="rounded-gc-6 bg-ac p-gc-8 text-on-accent disabled:opacity-50">{{ sending ? copy.sending : copy.send }}</button>
     </form>

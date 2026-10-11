@@ -81,5 +81,4 @@ export const BACKGROUND_TASK_COPY = {
     return minutes === 0 ? `${seconds}s` : `${minutes}m ${String(remainder).padStart(SECOND_DIGITS, '0')}s`
   },
   announceRunning: (label: string, others: number) => others === 0 ? label : `${label}, ${others} more`,
-  announceFailure: (label: string, message: string) => `${label}: ${message}`,
 } as const

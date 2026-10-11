@@ -1,5 +1,6 @@
 import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
+import { useMessagesStore } from '@/stores/messages'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -660,7 +661,7 @@ describe('GcExplorerRefRow', () => {
     commands.applyHistoryEdit.mockResolvedValue({ status: 'ok', data: PAUSED_HISTORY_EDIT })
     const wrapper = await chooseFromMenu(localBranch, labels.moveCommitDown)
     await flushPromises()
-    const notice = wrapper.get('[data-ui="branch-action.notice"]').text()
+    const notice = (useMessagesStore().items.filter(item => item.severity === 'info').at(-1)?.text ?? '')
     expect(notice).toContain(shortOid(PAUSED_EDIT_OID))
     expect(notice).not.toBe(HISTORY_ACTION_COPY.outcomes.moved)
   })
@@ -698,21 +699,21 @@ describe('GcExplorerRefRow', () => {
     await submitPrompt(wrapper, 'v3.0.0', 'the release')
     expect(commands.getCommitIdentity).not.toHaveBeenCalled()
     expect(commands.createTag).toHaveBeenCalledOnce()
-    expect(wrapper.get('[data-ui="branch-action.error"]').text()).toBe(message)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(message)
   })
 
   it('applies a patch and reports what the engine did with each path', async () => {
     const wrapper = await chooseFromMenu(localBranch, labels.applyPatch)
     await submitPrompt(wrapper, 'diff --git a/a.txt b/a.txt\n')
     expect(commands.applyPatch).toHaveBeenCalledWith(REPO_PATH, { patchText: 'diff --git a/a.txt b/a.txt\n' })
-    expect(wrapper.get('[data-ui="branch-action.notice"]').text()).toContain(BRANCH_ACTION_COPY.patchApplied(1))
+    expect((useMessagesStore().items.filter(item => item.severity === 'info').at(-1)?.text ?? '')).toContain(BRANCH_ACTION_COPY.patchApplied(1))
   })
 
   it('surfaces an engine refusal instead of reporting success', async () => {
     commands.renameBranch.mockResolvedValue({ status: 'error', error: { code: 'branch_rename_refused', message: 'name taken' } })
     const wrapper = await chooseFromMenu(localBranch, labels.renameRef(localBranch.name))
     await submitPrompt(wrapper, 'taken')
-    expect(wrapper.get('[data-ui="branch-action.error"]').text()).toBe('name taken')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe('name taken')
     expect(wrapper.find('[data-ui="branch-action.notice"]').exists()).toBe(false)
   })
 
@@ -808,7 +809,7 @@ describe('Set Upstream', () => {
     commands.setBranchUpstream.mockResolvedValueOnce({ status: 'error', error: { code: 'branch_upstream_refused', message: 'Target disappeared', refusal: { kind: 'branchUpstream', reason: 'targetMissing' } } })
     const refresh = vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(true)
     await submitPrompt(wrapper, remoteBranch.fullName)
-    expect(wrapper.get('[data-ui="branch-action.error"]').text()).toBe('Target disappeared')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe('Target disappeared')
     expect(refresh).not.toHaveBeenCalled()
     expect(wrapper.find('[data-ui="branch-action.notice"]').exists()).toBe(false)
   })
@@ -888,7 +889,7 @@ describe('Remote branch actions', () => {
     await flushPromises()
     await itemFor(wrapper.findAll('[role="menuitem"]'), labels.pullRequestTo(remoteBranch.fullName)).trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="branch-action.error"]').text()).toBe('Default branch disappeared')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe('Default branch disappeared')
   })
 
   async function readyMenu() {
@@ -930,7 +931,8 @@ describe('Remote branch actions', () => {
         branchMerged: branchName === null ? null : false, branchCheckedOut: branchName === null ? null : false },
     }))
     const wrapper = await chooseFromMenu(localBranch, labels.deleteRef(localBranch.name))
-    expect(wrapper.get('[data-ui="branch-action.unmerged-warning"]').text()).toBe(LOCAL_DELETE_COPY.unmerged(localBranch.name))
+    expect(wrapper.find('[data-ui="branch-action.unmerged-warning"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === LOCAL_DELETE_COPY.unmerged(localBranch.name))).toBe(true)
     expect(commands.deleteBranch).not.toHaveBeenCalled()
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
@@ -951,7 +953,7 @@ describe('Remote branch actions', () => {
     await reopened.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
     expect(commands.deleteBranch).not.toHaveBeenCalled()
-    expect(reopened.get('[data-ui="destructive-confirmation.error"]').text()).toBe(BRANCH_ACTION_COPY.deleteLocalBranchChanged)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(BRANCH_ACTION_COPY.deleteLocalBranchChanged)
   })
 
   it('does not delete the confirmed branch after switching tabs during reinspection', async () => {
@@ -1051,8 +1053,8 @@ describe('Remote branch actions', () => {
     vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(true)
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="branch-action.warning"]').text()).toBe(PUSH_WARNING_COPY.ignoredHook(hookPath))
-    expect(wrapper.get('[data-ui="branch-action.notice"]').text()).toBe(REMOTE_DELETE_COPY.deleted('origin', 'topic'))
+    expect((useMessagesStore().items.filter(item => item.severity === 'warning').at(-1)?.text ?? '')).toBe(PUSH_WARNING_COPY.ignoredHook(hookPath))
+    expect((useMessagesStore().items.filter(item => item.severity === 'info').at(-1)?.text ?? '')).toBe(REMOTE_DELETE_COPY.deleted('origin', 'topic'))
   })
 
   it('surfaces a typed remote deletion refusal without refreshing', async () => {
@@ -1063,7 +1065,7 @@ describe('Remote branch actions', () => {
     } })
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="branch-action.error"]').text()).toBe('Remote branch moved')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe('Remote branch moved')
     expect(refresh).not.toHaveBeenCalled()
     expect(wrapper.find('[data-ui="branch-action.notice"]').exists()).toBe(false)
   })
@@ -1116,7 +1118,7 @@ describe('Remote branch actions', () => {
     } })
     await itemFor(wrapper.findAll('[role="menuitem"]'), labels.openPullRequestInBrowser).trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="branch-action.error"]').text()).toBe('Pull request URL host does not match the connection')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe('Pull request URL host does not match the connection')
     expect(wrapper.find('[data-ui="branch-action.notice"]').exists()).toBe(false)
   })
 

@@ -38,7 +38,7 @@ const navigation = useRepositoryNavigation()
 const connectedAccount = computed(() => accounts.value[0] ?? null)
 const accountMenuLabel = computed(() => connectedAccount.value
   ? PROVIDER_COPY.accountMenuFor(connectedAccount.value.login)
-  : SHELL_COPY.identityUnavailable)
+  : PROVIDER_COPY.accountMenu)
 function navigate(view: ShellView): void {
   if (view === 'repository' && workspace.activeTab?.kind === 'review' && repository.activeTabId !== null) {
     navigation.activateTab(repository.activeTabId)
@@ -81,7 +81,7 @@ function navigate(view: ShellView): void {
       <GcMenuButton :label="accountMenuLabel" trigger-class="rounded-full focus-visible:outline focus-visible:outline-ac" panel-class="min-w-gc-210">
         <GcUserAvatar
           :initials="connectedAccount ? PROVIDER_COPY.accountInitials(connectedAccount.login) : SHELL_COPY.anonymousInitials"
-          :label="connectedAccount?.login ?? SHELL_COPY.identityUnavailable"
+          :label="connectedAccount?.login ?? PROVIDER_COPY.accountMenu"
         />
         <template #panel>
           <div class="flex flex-col gap-gc-2" role="none">

@@ -1,3 +1,4 @@
+import { useMessagesStore } from '@/stores/messages'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import type { VueWrapper } from '@vue/test-utils'
@@ -313,7 +314,8 @@ describe('working changes groups', () => {
     await flushPromises()
     expect(openWorkdirFile).toHaveBeenCalledTimes(1)
     expect(openWorkdirFile).toHaveBeenCalledWith('/repo', 'active.ts')
-    expect(wrapper.get('[role="alert"]').text()).toContain(refusal.message)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text.includes(refusal.message))).toBe(true)
   })
 
   it('keeps valid peer rows on refresh failure and exposes invalid data and retry', async () => {
@@ -322,12 +324,14 @@ describe('working changes groups', () => {
     await wrapper.setProps({ revision: 2 })
     await resolve(1, [file('duplicate.ts'), file('duplicate.ts')])
     expect(rows(wrapper, 'indexToHead')).toHaveLength(1)
-    expect(wrapper.get('[role="alert"]').text()).toContain('invalid diff data')
-    await wrapper.get('[role="alert"] button').trigger('click')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text.includes('invalid diff data'))).toBe(true)
+    await wrapper.get('.changes-error button').trigger('click')
     expect(pending).toHaveLength(3)
     pending[2].resolve({ status: 'error', error: { code: 'git', message: 'Worktree is locked' } })
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toContain('Worktree is locked')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text.includes('Worktree is locked'))).toBe(true)
     expect(rows(wrapper, 'workdirToIndex')).toHaveLength(1)
     expect(rows(wrapper, 'indexToHead')).toHaveLength(1)
   })

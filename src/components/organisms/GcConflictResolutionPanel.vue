@@ -19,6 +19,7 @@ import {
 import type { ConflictChoiceKind, ConflictHunkProvenance } from '@/constants/conflict'
 import { integrationBranchName } from '@/constants/branchIntegration'
 import { useConflictStore } from '@/stores/conflict'
+import { useMessagesStore } from '@/stores/messages'
 import type { BranchIntegrationRequest, RebasePause } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
@@ -33,10 +34,15 @@ const props = withDefaults(defineProps<{
 }>(), { scopeRepoPath: null, sourceWorktreePath: null, mergeRequest: null, rebaseRequest: null, rebasePause: null, ourLabel: null, theirLabel: null })
 
 const store = useConflictStore()
+const messages = useMessagesStore()
 const {
   conflicts, rows, loadState, error, selectedPath, selectedRow, selectedHunkIndex, choices,
   mergedText, resolvedCount, unresolvedCount, ancestorVisible, submitting, submitError, canSubmit,
 } = storeToRefs(store)
+watch(() => submitError.value?.message, failure => {
+  if (failure) messages.add({ key: `${props.repoPath}:${failure}`, severity: 'error', source: CONFLICT_COPY.submitFailed,
+    text: failure, detail: submitError.value?.code })
+}, { immediate: true })
 useBackgroundStatusTask({
   kind: 'component-progress', active: () => loadState.value === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => CONFLICT_COPY.loading,
@@ -171,10 +177,7 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
       </aside>
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <p v-if="loadState === 'idle'" data-conflict-idle class="p-gc-12 text-gc-13 text-tx3">{{ CONFLICT_COPY.idle }}</p>
-        <div v-else-if="loadState === 'error'" role="alert" data-conflict-error class="p-gc-12 text-gc-13 text-red">
-          <p>{{ CONFLICT_COPY.errorHeading }}</p>
-          <p v-if="error">{{ error.code }}: {{ error.message }}</p>
-        </div>
+        <template v-else-if="loadState === 'error'"></template>
         <div v-else-if="loadState === 'loading'" />
         <p v-else-if="readyToContinue" role="status" data-conflict-ready class="p-gc-12 text-gc-13 text-green">
           {{ rebaseRequest !== null ? CONFLICT_COPY.readyRebase : CONFLICT_COPY.readyMerge }}
@@ -221,9 +224,6 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
               @choose="chooseSide('theirs')"
             />
           </div>
-          <p v-if="submitError" role="alert" data-submit-error class="shrink-0 border-t border-bd px-gc-12 py-gc-8 text-gc-12 text-red">
-            {{ CONFLICT_COPY.submitFailed }} {{ submitError.code }}: {{ submitError.message }}
-          </p>
           <footer :class="CONFLICT_LAYOUT.bar" class="flex shrink-0 items-center gap-gc-8 border-t border-bd bg-panel px-gc-16">
             <GcButton :disabled="selectedHunkIndex <= FIRST_HUNK_INDEX" :aria-label="previousTarget" data-previous-hunk @click="store.previousHunk()">{{ CONFLICT_COPY.previousHunk }}</GcButton>
             <GcButton :disabled="selectedHunkIndex >= hunkTotal - HUNK_STEP" :aria-label="nextTarget" data-next-hunk @click="store.nextHunk()">{{ CONFLICT_COPY.nextHunk }}</GcButton>

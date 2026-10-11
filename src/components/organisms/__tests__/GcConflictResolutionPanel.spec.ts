@@ -6,6 +6,7 @@ import GcConflictMergedEditor from '@/components/molecules/GcConflictMergedEdito
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import { CONFLICT_COPY } from '@/constants/conflict'
 import { useConflictStore } from '@/stores/conflict'
+import { useMessagesStore } from '@/stores/messages'
 import type { ConflictBlob, IpcError, MergeConflict } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -112,7 +113,7 @@ async function mountPanel() {
   const files = wrapper.findAll('[data-conflict-file]')
   expect(files.length).toBeGreaterThan(0)
   expect(files).toHaveLength(conflicts.length)
-  return { wrapper, store }
+  return { wrapper, store, pinia }
 }
 
 it('renders the paused stack conflict agent hook in the resolver view', async () => {
@@ -471,7 +472,7 @@ describe('GcConflictResolutionPanel submission', () => {
   })
 
   it('reports a typed failure and keeps the merged buffer on screen', async () => {
-    const { wrapper } = await mountPanel()
+    const { wrapper, pinia } = await mountPanel()
     await resolveAll(wrapper)
     await selectFile(wrapper, bothModified.path)
     await wrapper.get('[data-choose="merged"]').trigger('click')
@@ -479,9 +480,9 @@ describe('GcConflictResolutionPanel submission', () => {
     commands.resolveMergeConflicts.mockResolvedValue({ status: 'error', error: failure })
     await wrapper.get('[data-submit]').trigger('click')
     await flushPromises()
-    const alert = wrapper.get('[data-submit-error]')
-    expect(alert.text()).toContain(failure.message)
-    expect(alert.text()).toContain(CONFLICT_COPY.submitFailed)
+    const message = useMessagesStore(pinia).items.find(item => item.text === failure.message)
+    expect(message?.source).toBe(CONFLICT_COPY.submitFailed)
+    expect(wrapper.find('[data-submit-error]').exists()).toBe(false)
     expect(wrapper.get<HTMLTextAreaElement>('[data-merged-text]').element.value).toBe('let merged = 42;\n')
     expect(commands.getMergeConflicts).toHaveBeenCalledTimes(1)
   })
@@ -510,7 +511,7 @@ describe('GcConflictResolutionPanel states', () => {
     const wrapper = mount(GcConflictResolutionPanel, { props: { repoPath: REPO }, global: { plugins: [pinia] } })
     await flushPromises()
     expect(wrapper.findAll('[data-conflict-file]')).toHaveLength(0)
-    expect(wrapper.get('[data-conflict-error]').text()).toContain(failure.message)
+    expect(useMessagesStore(pinia).items.at(-1)?.text).toContain(failure.message)
   })
 
   it('stays idle without a repository', async () => {

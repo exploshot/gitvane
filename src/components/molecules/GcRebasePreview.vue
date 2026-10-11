@@ -30,7 +30,7 @@ const rows = computed(() => plan.value?.steps.filter((step) =>
       <p v-else-if="rows.length === 0" class="text-gc-12 text-tx3">{{ REBASE_COPY.empty }}</p>
       <ol v-else class="flex flex-col gap-gc-12 border-l border-ac pl-gc-18">
         <li v-for="row in rows" :key="row.oid" class="text-gc-12_5 text-tx">
-          {{ row.message ?? REBASE_COPY.unavailable }}
+          {{ row.message ?? '' }}
         </li>
       </ol>
     </div>

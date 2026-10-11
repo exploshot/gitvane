@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { AGENT_CONSOLE_TABS, AGENT_RUN_COPY, AGENT_WORKBENCH_COPY } from '@/constants/agentRuns'
 import type { AgentRunId } from '@/types/generated/bindings'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const props = defineProps<{
   context: 'workbench' | 'map'
@@ -10,20 +11,24 @@ const props = defineProps<{
   historyPhase: 'loading' | 'ready' | 'unavailable' | 'error'
   log: { phase: 'loading' | 'ready' | 'unavailable'; text: string }
   partial: boolean
-  artifactCount: number
   loadingMore: boolean
   runUnavailable: boolean
 }>()
 const emit = defineEmits<{ loadMore: [] }>()
 const uiPrefix = computed(() => props.context === 'map' ? 'agent-workspace.map' : 'agent-workspace')
 const tab = ref<(typeof AGENT_CONSOLE_TABS)[number]>('output')
+const backgroundTasks = useBackgroundTasksStore()
+watch(tab, value => {
+  if (value === 'commands') backgroundTasks.warn({ kind: 'agentRuns', subject: AGENT_WORKBENCH_COPY.source,
+    identityKey: `${props.runId}:commands` }, AGENT_WORKBENCH_COPY.commandsUnavailable)
+})
 const query = ref('')
 const lines = computed(() => {
-  if (tab.value === 'commands') return AGENT_WORKBENCH_COPY.commandsUnavailable
-  if (props.runUnavailable || props.historyPhase === 'unavailable' || props.historyPhase === 'error') return AGENT_WORKBENCH_COPY.logUnavailable
+  if (tab.value === 'commands') return ''
+  if (props.runUnavailable || props.historyPhase === 'unavailable' || props.historyPhase === 'error') return ''
   if (props.historyPhase === 'loading' || props.log.phase === 'loading') return ''
-  if (props.log.phase === 'unavailable') return props.partial ? AGENT_WORKBENCH_COPY.logPartial : AGENT_WORKBENCH_COPY.logUnavailable
-  if (props.log.text.length === 0) return props.partial ? AGENT_WORKBENCH_COPY.logPartial : AGENT_WORKBENCH_COPY.noRecordedLines
+  if (props.log.phase === 'unavailable') return ''
+  if (props.log.text.length === 0) return props.partial ? '' : AGENT_WORKBENCH_COPY.noRecordedLines
   const search = query.value.trim().toLocaleLowerCase()
   if (search.length === 0) return props.log.text
   return props.log.text.split(/\r?\n/).filter(line => line.toLocaleLowerCase().includes(search)).join('\n')
@@ -46,7 +51,6 @@ const lines = computed(() => {
       <small>{{ runId }}</small>
     </div>
     <div v-if="partial && tab !== 'commands'" class="agents-console-filter" :data-ui="`${uiPrefix}.log-partial`">
-      <span>{{ AGENT_WORKBENCH_COPY.partialArtifacts(artifactCount) }}</span>
       <GcButton size="row" :disabled="loadingMore" :data-ui="`${uiPrefix}.log-more`" @click="emit('loadMore')">
         {{ AGENT_RUN_COPY.moreHistory }}
       </GcButton>

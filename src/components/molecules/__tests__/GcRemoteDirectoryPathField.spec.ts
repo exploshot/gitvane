@@ -1,4 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { useMessagesStore } from '@/stores/messages'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick, ref } from 'vue'
 
@@ -15,7 +17,7 @@ vi.mock('@/types/generated/bindings', async () => {
 })
 
 enableAutoUnmount(afterEach)
-beforeEach(() => { mockCommands.listRemoteDirectory.mockReset() })
+beforeEach(() => { setActivePinia(createPinia()); mockCommands.listRemoteDirectory.mockReset() })
 afterEach(() => { vi.useRealTimers() })
 
 const COORDS: RemoteHostCoordinates = { host: 'box-96core', user: null, port: 22 }
@@ -134,7 +136,8 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     const wrapper = mountField()
     await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="remote-connect.directory-truncated"]').text()).toBe(REMOTE_CONNECT_COPY.pickerTruncated)
+    expect(wrapper.find('[data-ui="remote-connect.directory-truncated"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === REMOTE_CONNECT_COPY.pickerTruncated)).toBe(true)
   })
 
   it('renders two different typed failures with distinct text', async () => {
@@ -142,13 +145,13 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     const permissionDenied = mountField()
     await permissionDenied.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
     await flushPromises()
-    const first = permissionDenied.get('[data-ui="remote-connect.directory-error"]').text()
+    const first = (useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')
 
     mockCommands.listRemoteDirectory.mockResolvedValueOnce({ status: 'error', error: { code: 'remote_directory', message: 'host is unreachable' } })
     const unreachable = mountField()
     await unreachable.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
     await flushPromises()
-    const second = unreachable.get('[data-ui="remote-connect.directory-error"]').text()
+    const second = (useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')
 
     expect(first).not.toBe(second)
     expect(first).toContain('permission denied')
@@ -192,7 +195,7 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     })
     await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
     await nextTick()
-    expect(wrapper.get('[data-ui="remote-connect.directory-error"]').text()).toContain('permission denied')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('permission denied')
 
     await input.trigger('keydown', { key: 'Enter' })
     await nextTick()
@@ -333,7 +336,7 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     await Promise.resolve()
     await nextTick()
 
-    expect(wrapper.get('[data-ui="remote-connect.directory-error"]').text()).toContain('new host unavailable')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('new host unavailable')
     await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
     expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(1)
     expect(mockCommands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ host: 'new-host', path: '/home' }))

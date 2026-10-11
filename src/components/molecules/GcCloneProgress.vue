@@ -45,7 +45,7 @@ const terminalMessage = computed(() => {
       {{ terminalMessage }}
     </p>
     <p v-if="job.status === 'failed' && job.failureDetail !== null" data-ui="clone-progress.terminal-detail" class="text-gc-12 text-tx2">
-      {{ job.failureDetail }}
+      
     </p>
 
     <div v-if="canShowCancel" class="flex gap-gc-8">

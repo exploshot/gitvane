@@ -6,6 +6,7 @@ import { nextTick } from 'vue'
 import GcProviderConnectionForm from '@/components/organisms/GcProviderConnectionForm.vue'
 import { PROVIDER_COPY as copy, PROVIDER_SIGN_IN_COUNTDOWN_TICK_MS } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
+import { useMessagesStore } from '@/stores/messages'
 import type { ProviderSignInStatus } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -31,7 +32,7 @@ function setup() {
   const store = useProvidersStore(pinia)
   const start = vi.spyOn(store, 'startSignIn').mockResolvedValue()
   const wrapper = mount(GcProviderConnectionForm, { props: { busy: false }, global: { plugins: [pinia] } })
-  return { wrapper, store, start }
+  return { wrapper, store, start, pinia }
 }
 beforeEach(() => {
   vi.resetAllMocks()
@@ -60,10 +61,11 @@ describe('provider browser connection form', () => {
     commands.getProviderOauthAvailability.mockResolvedValue({ status: 'ok', data: { providers: [
       { kind: 'gitHub', configured: false, configurationError: 'GitHub client identifier is invalid', clientIdVariable: 'GITVANE_GITHUB_CLIENT_ID', scopes: ['repo', 'read:user'], readOnlyScopes: [], grant: 'deviceCode' },
     ] } })
-    const { wrapper, start } = setup()
+    const { wrapper, start, pinia } = setup()
     await flushPromises()
-    expect(wrapper.text()).toContain(copy.signInUnavailable)
-    expect(wrapper.text()).toContain('GitHub client identifier is invalid')
+    expect(wrapper.text()).not.toContain(copy.signInUnavailable)
+    expect(wrapper.text()).not.toContain('GitHub client identifier is invalid')
+    expect(useMessagesStore(pinia).items.some(item => item.text === 'GitHub client identifier is invalid')).toBe(true)
     expect(wrapper.get('details.provider-advanced').attributes('open')).toBeUndefined()
     expect(start).not.toHaveBeenCalled()
   })
@@ -121,12 +123,13 @@ describe('provider browser connection form', () => {
 
   it('surfaces a failed clipboard copy without touching the sign-in status', async () => {
     const writeText = mockClipboard(vi.fn().mockRejectedValueOnce(new Error('denied')))
-    const { wrapper, store } = setup()
+    const { wrapper, store, pinia } = setup()
     await flushPromises()
     store.signIn = deviceStatus()
     await flushPromises()
     expect(writeText).toHaveBeenCalledOnce()
-    expect(wrapper.get('.provider-code-status').text()).toBe(copy.signInCopyFailed)
+    expect(wrapper.get('.provider-code-status').text()).not.toBe(copy.signInCopyFailed)
+    expect(useMessagesStore(pinia).items.some(item => item.text === copy.signInCopyFailed)).toBe(true)
     expect(store.signIn?.state).toBe('waiting')
   })
 
@@ -186,14 +189,14 @@ describe('provider browser connection form', () => {
     commands.openProviderSignInVerification.mockResolvedValue({
       status: 'error', error: { code: 'validation', message: 'the system browser could not be opened' },
     })
-    const { wrapper, store } = setup()
+    const { wrapper, store, pinia } = setup()
     await flushPromises()
     store.signIn = deviceStatus()
     await flushPromises()
     const openButton = wrapper.findAll('button').find((button) => button.text() === copy.signInOpenVerification)
     await openButton!.trigger('click')
     await flushPromises()
-    expect(wrapper.get('.provider-verification-failed').text()).toBe('the system browser could not be opened')
+    expect(useMessagesStore(pinia).items.some(item => item.text === 'the system browser could not be opened')).toBe(true)
   })
 
   it('offers a retry once the code expires and starts a fresh device authorization', async () => {
@@ -201,7 +204,7 @@ describe('provider browser connection form', () => {
     await flushPromises()
     store.signIn = deviceStatus({ state: 'expired', failure: { code: 'expired', message: 'The code expired.' } })
     await flushPromises()
-    expect(wrapper.find('.provider-expired').exists()).toBe(true)
+    expect(wrapper.find('.provider-expired').exists()).toBe(false)
     expect(wrapper.find('.provider-expires').exists()).toBe(false)
     const retry = wrapper.findAll('button').find((button) => button.text() === copy.signInRetry)
     expect(retry).toBeDefined()
@@ -217,6 +220,6 @@ describe('provider browser connection form', () => {
       failure: { code: 'accountInUse', message: copy.signInAccountInUse },
     })
     await nextTick()
-    expect(wrapper.get('.provider-account-in-use').text()).toBe(copy.signInAccountInUse)
+    expect(wrapper.find('.provider-account-in-use').exists()).toBe(false)
   })
 })

@@ -173,11 +173,11 @@ describe('GcNavigationRail', () => {
 
   it('labels the empty avatar menu as disconnected', () => {
     const wrapper = mount(GcNavigationRail, { global: { plugins: [createPinia()] } })
-    const avatar = wrapper.get(`[aria-label="${SHELL_COPY.identityUnavailable}"][role="img"]`)
+    const avatar = wrapper.get(`[aria-label="${PROVIDER_COPY.accountMenu}"][role="img"]`)
     const accountMenu = wrapper.get('[data-ui="menu-button.trigger"]')
 
-    expect(avatar.attributes('aria-label')).toBe(SHELL_COPY.identityUnavailable)
-    expect(accountMenu.attributes('aria-label')).toBe(SHELL_COPY.identityUnavailable)
+    expect(avatar.attributes('aria-label')).toBe(PROVIDER_COPY.accountMenu)
+    expect(accountMenu.attributes('aria-label')).toBe(PROVIDER_COPY.accountMenu)
   })
 
   it('navigates the mounted shell regions and returns to the Dashboard', async () => {

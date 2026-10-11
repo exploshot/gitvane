@@ -15,6 +15,8 @@ import type { HunkLineSelection } from '@/types/generated/bindings'
 import type { DiscardConfirmation, FileStagingBatch, StagingVerb } from '@/constants/staging'
 import { commands, setIpcFailureObserver } from '@/api/ipcCommands'
 import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
+import { AGENT_LEASE_COPY } from '@/constants/agentWorktreeLease'
+import { useMessagesStore } from '@/stores/messages'
 import { isAgentWorktreeLeaseList, isWorktreeList, isWorktreeState, worktreeError } from '@/composables/useWorktrees'
 import type { WorktreeConfirmation, WorktreeRow } from '@/composables/useWorktrees'
 
@@ -82,6 +84,10 @@ async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: 
       const worktree = requested.get(item.path)!
       if (typeof item.error === 'string' && item.state === null
         && (item.unavailableReason === 'missing' || item.unavailableReason === 'invalidRepository' || item.unavailableReason === 'permissionDenied')) {
+        useMessagesStore().add({ key: `worktree-inspection:${repoPath}:${item.path}`,
+          identity: { kind: 'worktree-inspection', subject: `${repoPath}:${item.path}` },
+          severity: 'warning', source: WORKTREE_COPY.heading,
+          text: WORKTREE_UNAVAILABLE_REASON_COPY[item.unavailableReason], detail: item.path })
         results.set(item.path, { worktree, state: null, error: { code: 'worktree', message: WORKTREE_UNAVAILABLE_REASON_COPY[item.unavailableReason] } })
       } else if (typeof item.error === 'string' && item.state === null && item.unavailableReason == null) {
         results.set(item.path, { worktree, state: null, error: { code: 'worktree', message: WORKTREE_COPY.unavailable } })
@@ -1170,7 +1176,7 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.stagingBatch = { ...live.state.stagingBatch, pending: false, progress: null }
           const failure = live.state.stagingBatch.failures[0]
           if (failure === undefined) tasks.settle(task)
-          else tasks.fail(task, failure.message, null)
+          else tasks.fail(task, STAGING_COPY.failureDetail(failure.path, failure.message), null)
         }
       }
     },
@@ -1267,6 +1273,8 @@ export const useRepositoryStore = defineStore('repository', {
       }
       if (tab.state.stagingPending[stagingKey('hunk', id)]) return
       tab.state.discardConfirmation = { id, path, header: hunk.header, repoPath, generation: tab.handles.diffGeneration, lines: copyHunkLines(lines) }
+      useBackgroundTasksStore().warn({ kind: 'component-progress', repoPath,
+        subject: STAGING_COPY.discard, identityKey: id }, STAGING_COPY.warning)
     },
     cancelDiscard(tabId: TabId | null = null): void {
       const tab = this.resolveTab(tabId ?? this.activeTabId)
@@ -1591,11 +1599,17 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.agentWorktreeLeasesUnavailable = false
         } else {
           live.state.agentWorktreeLeasesUnavailable = true
+          useMessagesStore().add({ key: `agent-worktree-leases:${repoPath}`,
+            identity: { kind: 'worktree-inspection', subject: `agent-worktree-leases:${repoPath}` },
+            severity: 'warning', source: WORKTREE_COPY.heading, text: AGENT_LEASE_COPY.leaseStatusUnknown })
         }
       } catch {
         const live = this.resolveTab(scope)
         if (live !== null && generation === live.handles.agentWorktreeLeaseGeneration && repoPath === live.state.repoPath) {
           live.state.agentWorktreeLeasesUnavailable = true
+          useMessagesStore().add({ key: `agent-worktree-leases:${repoPath}`,
+            identity: { kind: 'worktree-inspection', subject: `agent-worktree-leases:${repoPath}` },
+            severity: 'warning', source: WORKTREE_COPY.heading, text: AGENT_LEASE_COPY.leaseStatusUnknown })
         }
       }
     },

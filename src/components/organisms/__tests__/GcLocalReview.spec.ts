@@ -12,6 +12,7 @@ import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { LOCAL_AGENT_REVIEW_COPY } from '@/constants/localAgentReview'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import { useMessagesStore } from '@/stores/messages'
 import type { LocalReviewState } from '@/stores/localPullRequests'
 import type { LocalReviewThread } from '@/types/generated/bindings'
 
@@ -224,7 +225,7 @@ describe('GcLocalReview', () => {
     expect(wrapper.findAll('[data-ui="local-review.agent-accept"]')).toHaveLength(1)
     expect(wrapper.find('[data-ui="local-review.agent-accept"]').attributes('disabled')).toBeUndefined()
     expect(wrapper.findAll('[data-ui="local-review.agent-suggestion"]')[1].text()).toContain('Second')
-    expect(wrapper.findAll('[data-ui="local-review.agent-suggestion"]')[2].text()).toContain(LOCAL_AGENT_REVIEW_COPY.stale)
+    expect(wrapper.findAll('[data-ui="local-review.agent-suggestion"]')[2].text()).not.toContain(LOCAL_AGENT_REVIEW_COPY.stale)
   })
 
   it('places a pending suggestion marker on its diff line', async () => {
@@ -270,9 +271,8 @@ describe('GcLocalReview', () => {
     agentApi.listLocalAgentReviews.mockResolvedValue({ kind: 'unavailable', data: 'repositoryUnavailable' })
     const wrapper = mountReview(activeReview)
     await flushPromises()
-    expect(wrapper.get('[data-ui="local-review.agent-unavailable"]').text()).toBe(
-      LOCAL_AGENT_REVIEW_COPY.unavailable.repositoryUnavailable,
-    )
+    expect(wrapper.find('[data-ui="local-review.agent-unavailable"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === LOCAL_AGENT_REVIEW_COPY.unavailable.repositoryUnavailable)).toBe(true)
     expect(wrapper.get('[data-ui="local-review.agent-start"]').attributes('disabled')).toBeDefined()
     expect(agentApi.startLocalAgentReview).not.toHaveBeenCalled()
     expect(wrapper.text()).not.toContain(LOCAL_AGENT_REVIEW_COPY.checkNotice)
@@ -311,9 +311,8 @@ describe('GcLocalReview', () => {
       repositoryPath: activeReview.identity.repoPath,
       localPullRequestId: activeReview.identity.localPullRequestId,
     }, activeReview.record!.revision_oid)
-    expect(wrapper.get('[data-ui="local-review.agent-unavailable"]').text()).toBe(
-      LOCAL_AGENT_REVIEW_COPY.unavailable.runtimeUnavailable,
-    )
+    expect(wrapper.find('[data-ui="local-review.agent-unavailable"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === LOCAL_AGENT_REVIEW_COPY.unavailable.runtimeUnavailable)).toBe(true)
     expect(wrapper.find('[data-ui="local-review.check-status"]').exists()).toBe(false)
   })
 
@@ -330,9 +329,8 @@ describe('GcLocalReview', () => {
     expect(wrapper.get('[data-ui="local-review.agent-report"]').text()).toContain('Previous dependency audit')
     await wrapper.get('[data-ui="local-review.agent-start"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="local-review.agent-unavailable"]').text()).toBe(
-      LOCAL_AGENT_REVIEW_COPY.unavailable.runtimeUnavailable,
-    )
+    expect(wrapper.find('[data-ui="local-review.agent-unavailable"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === LOCAL_AGENT_REVIEW_COPY.unavailable.runtimeUnavailable)).toBe(true)
     expect(wrapper.find('[data-ui="local-review.agent-report"]').exists()).toBe(false)
   })
 
@@ -345,7 +343,8 @@ describe('GcLocalReview', () => {
     }] } })
     const wrapper = mountReview(activeReview)
     await flushPromises()
-    expect(wrapper.get('[data-ui="local-review.agent-suggestion"]').text()).toContain(LOCAL_AGENT_REVIEW_COPY.stale)
+    expect(wrapper.get('[data-ui="local-review.agent-suggestion"]').text()).not.toContain(LOCAL_AGENT_REVIEW_COPY.stale)
+    expect(useMessagesStore().items.some(item => item.text === LOCAL_AGENT_REVIEW_COPY.stale)).toBe(true)
     expect(wrapper.find('[data-ui="local-review.agent-accept"]').exists()).toBe(false)
     expect(agentApi.settleLocalAgentSuggestion).not.toHaveBeenCalled()
   })
@@ -423,7 +422,7 @@ describe('GcLocalReview', () => {
     await wrapper.get('[data-ui="local-review.reply-input"]').setValue('A reply')
     await wrapper.get('[data-ui="local-review.reply"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="local-review.comments-refusal"]').text()).toBe(JSON.stringify(refusal))
+    expect(useMessagesStore().items.at(-1)?.text).toBe(JSON.stringify(refusal))
   })
 
   it('preserves text typed while a reply is pending', async () => {
@@ -475,7 +474,7 @@ describe('GcLocalReview', () => {
     expect(wrapper.get('[data-ui="local-review.check-status"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checksNotRun)
     await wrapper.get('[data-ui="local-review.run-checks"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="local-review.checks-refusal"]').text()).toBe(JSON.stringify(refusal))
+    expect(useMessagesStore().items.at(-1)?.text).toBe(JSON.stringify(refusal))
     expect(wrapper.get('[data-ui="local-review.check-status"]').text()).not.toBe(LOCAL_PULL_REQUEST_COPY.checksGreen)
   })
 
@@ -495,12 +494,12 @@ describe('GcLocalReview', () => {
     await flushPromises()
     await wrapper.get('[data-ui="local-review.run-checks"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="local-review.check-status"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checksRed)
+    expect(wrapper.get('[data-ui="local-review.check-status"]').text()).toBe('')
     expect(wrapper.findAll('[data-ui="local-review.checks"] li')).toHaveLength(2)
-    expect(wrapper.get('[data-ui="local-review.checks"]').text()).toContain(LOCAL_PULL_REQUEST_COPY.checkUnavailable)
+    expect(wrapper.get('[data-ui="local-review.checks"]').text()).not.toContain(LOCAL_PULL_REQUEST_COPY.checkUnavailable)
   })
 
-  it('shows check failure reasons and manifest output as plain text', async () => {
+  it('sends check failure reasons and output to the message centre', async () => {
     commands.getLatestLocalCheckRun.mockResolvedValue({ status: 'ok', data: null })
     commands.runLocalChecks.mockResolvedValue({ status: 'ok', data: {
       kind: 'Started', data: { run: {
@@ -521,11 +520,13 @@ describe('GcLocalReview', () => {
     await flushPromises()
     const reports = wrapper.findAll('[data-ui="local-review.checks"] li')
     expect(reports).toHaveLength(3)
-    expect(reports[0]?.get('[data-ui="local-review.check-reason"]').text()).toBe(`${LOCAL_PULL_REQUEST_COPY.checkExitCode}: 1`)
-    expect(reports[0]?.get('[data-ui="local-review.check-output"]').text()).toContain('two/Cargo.toml: unresolved dependency')
-    expect(reports[1]?.get('[data-ui="local-review.check-reason"]').text()).toBe('Cargo cache unavailable')
-    expect(reports[2]?.get('[data-ui="local-review.check-reason"]').text()).toBe('Guest refused launch')
-    expect(reports[2]?.get('[data-ui="local-review.check-output"]').text()).toBe('two: launcher output')
+    expect(wrapper.find('[data-ui="local-review.check-reason"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="local-review.check-output"]').exists()).toBe(false)
+    const entries = useMessagesStore().items
+    expect(entries).toHaveLength(3)
+    expect(entries[0]?.detail).toContain('two/Cargo.toml: unresolved dependency')
+    expect(entries[1]?.detail).toBe('Cargo cache unavailable')
+    expect(entries[2]?.detail).toContain('Guest refused launch')
     expect(wrapper.find('script').exists()).toBe(false)
   })
 
@@ -539,7 +540,7 @@ describe('GcLocalReview', () => {
     await flushPromises()
     await wrapper.get('[data-ui="local-review.run-checks"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="local-review.checks-refusal"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checkVmUnavailable)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(LOCAL_PULL_REQUEST_COPY.checkVmUnavailable)
     expect(wrapper.get('[data-ui="local-review.check-status"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checksNotRun)
   })
 
@@ -553,7 +554,7 @@ describe('GcLocalReview', () => {
     await flushPromises()
     await wrapper.get('[data-ui="local-review.run-checks"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="local-review.checks-refusal"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checkGuestTaskUnsupported)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(LOCAL_PULL_REQUEST_COPY.checkGuestTaskUnsupported)
     expect(wrapper.get('[data-ui="local-review.check-status"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checksNotRun)
   })
 
@@ -575,7 +576,7 @@ describe('GcLocalReview', () => {
       strategy: 'merge',
       target_branch: 'refs/heads/main',
     }))
-    expect(wrapper.get('[data-ui="local-review.merge-refusal"]').text()).toBe(JSON.stringify(refusal))
+    expect(useMessagesStore().items.at(-1)?.text).toBe(JSON.stringify(refusal))
     expect(wrapper.find('[data-ui="local-review.merge-success"]').exists()).toBe(false)
     expect(wrapper.findComponent(GcDestructiveConfirmation).exists()).toBe(true)
   })

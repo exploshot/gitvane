@@ -8,19 +8,16 @@ import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcSubtreeList from '@/components/molecules/GcSubtreeList.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { submoduleCheckoutDetail } from '@/composables/useSubmodules'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import {
   SUBMODULE_CHECKOUT_LABELS,
   SUBMODULE_COPY as copy,
   SUBMODULE_DIRTY_LABELS,
-  SUBMODULE_DIRTY_UNKNOWN_LABELS,
   SUBMODULE_HEAD_LABELS,
   SUBMODULE_HEAD_PIN_LABELS,
   SUBMODULE_INDEX_PIN_LABELS,
-  SUBMODULE_ISSUE_LABELS,
-  SUBMODULE_OPEN_FAILURE_LABELS,
   SUBMODULE_PRESENCE_LABELS,
-  SUBMODULE_REFUSAL_LABELS,
   SUBMODULE_UNINITIALIZED_PRESENCE_KINDS,
   SUBMODULE_URL_SCHEME_LABELS,
 } from '@/constants/submodules'
@@ -41,26 +38,34 @@ const props = defineProps<{
   repoPath?: string | null
   isSubtreePullPending: (prefix: string) => boolean
   actionPending: boolean
-  actionError: IpcError | null
 }>()
 const emit = defineEmits<{
   close: []; retry: []; open: [workdirPath: string]
   init: []; syncUrl: []; update: []; remove: []
   pullSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
 }>()
-
 const entry = computed(() => props.inspection?.entry ?? props.entry)
 const checkout = computed(() => props.inspection === null ? null : props.inspection.checkout)
 const available = computed(() => props.inspection === null ? null : submoduleCheckoutDetail(props.inspection.checkout))
 const dirty = computed(() => available.value?.dirty ?? null)
+const backgroundTasks = useBackgroundTasksStore()
 const matchLabel = (value: boolean | null): string => value === null ? copy.unknownMatch : value ? copy.matches : copy.differs
 const isUninitialized = computed(() => entry.value !== null && SUBMODULE_UNINITIALIZED_PRESENCE_KINDS.has(entry.value.presence.kind))
 const removeConfirmation = ref<{ path: string; repoPath: string | null | undefined } | null>(null)
 
 watch([() => props.path, () => props.repoPath], cancelRemove)
+watch(() => {
+  const value = dirty.value
+  return value?.kind === 'dirty' && value.truncated
+}, truncated => {
+  if (truncated) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repoPath ?? null,
+    subject: copy.dirtyTruncated, identityKey: props.path }, copy.dirtyTruncated)
+}, { immediate: true })
 
 function requestRemove(): void {
   removeConfirmation.value = { path: props.path, repoPath: props.repoPath }
+  backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repoPath ?? null,
+    subject: copy.removeConfirmWarning, identityKey: props.path }, copy.removeConfirmWarning)
 }
 
 function cancelRemove(): void {
@@ -86,10 +91,7 @@ function confirmRemove(): void {
       <button type="button" data-ui="submodule-inspector.close" :aria-label="copy.close" class="shrink-0 rounded-gc-3 px-gc-4 text-tx3 hover:bg-elev hover:text-tx" @click="emit('close')"><GcIcon name="x" aria-hidden="true" /></button>
     </header>
 
-    <p v-if="error" role="alert" data-ui="submodule-inspector.error" class="break-words text-red">
-      {{ error.message }}
-      <button type="button" data-ui="submodule-inspector.retry" class="underline" @click="emit('retry')">{{ copy.retry }}</button>
-    </p>
+    <div v-if="error"><button type="button" data-ui="submodule-inspector.retry" class="underline" @click="emit('retry')">{{ copy.retry }}</button></div>
 
     <dl v-if="entry" data-ui="submodule-inspector.entry" class="grid grid-cols-[max-content_1fr] gap-x-gc-8 gap-y-gc-4">
       <dt class="text-tx3">{{ copy.url }}</dt>
@@ -140,16 +142,13 @@ function confirmRemove(): void {
 
       <dt class="text-tx3">{{ copy.presence }}</dt>
       <dd data-ui="submodule-inspector.presence">
-        {{ SUBMODULE_PRESENCE_LABELS[entry.presence.kind] }}
-        <span v-if="entry.presence.kind === 'refused'" data-ui="submodule-inspector.presence-refusal" class="block text-tx3">{{ SUBMODULE_REFUSAL_LABELS[entry.presence.reason] }}</span>
+        {{ entry.presence.kind === 'refused' ? '' : SUBMODULE_PRESENCE_LABELS[entry.presence.kind] }}
       </dd>
 
       <template v-if="checkout">
         <dt class="text-tx3">{{ copy.checkout }}</dt>
         <dd data-ui="submodule-inspector.checkout">
           {{ SUBMODULE_CHECKOUT_LABELS[checkout.kind] }}
-          <span v-if="checkout.kind === 'refused'" data-ui="submodule-inspector.checkout-refusal" class="block text-tx3">{{ SUBMODULE_REFUSAL_LABELS[checkout.reason] }}</span>
-          <span v-else-if="checkout.kind === 'unreadable'" data-ui="submodule-inspector.checkout-unreadable" class="block text-tx3">{{ SUBMODULE_OPEN_FAILURE_LABELS[checkout.reason] }}</span>
         </dd>
       </template>
 
@@ -179,23 +178,14 @@ function confirmRemove(): void {
           <span v-if="dirty.kind === 'dirty'" data-ui="submodule-inspector.dirty-counts" class="block text-tx3">
             {{ copy.modified(dirty.modified) }} · {{ copy.staged(dirty.staged) }} · {{ copy.untracked(dirty.untracked) }}
           </span>
-          <span v-if="dirty.kind === 'dirty' && dirty.truncated" data-ui="submodule-inspector.dirty-truncated" class="block text-tx3">{{ copy.dirtyTruncated }}</span>
-          <span v-if="dirty.kind === 'unknown'" data-ui="submodule-inspector.dirty-unknown" class="block text-tx3">{{ SUBMODULE_DIRTY_UNKNOWN_LABELS[dirty.reason] }}</span>
         </dd>
       </template>
     </dl>
 
     <p v-else-if="state !== 'loading' && !error" data-ui="submodule-inspector.unknown" class="text-tx3">{{ copy.noSelection }}</p>
 
-    <section v-if="issues.length > 0" data-ui="submodule-inspector.issues" :aria-label="copy.issues">
-      <h3 class="text-tx3">{{ copy.issues }}</h3>
-      <ul>
-        <li v-for="issue in issues" :key="`${issue.path ?? copy.wholeRepositoryIssue}:${issue.reason}`" data-ui="submodule-inspector.issue" class="py-gc-2 text-tx2">{{ SUBMODULE_ISSUE_LABELS[issue.reason] }}</li>
-      </ul>
-    </section>
 
     <section v-if="entry" data-ui="submodule-inspector.actions" class="flex flex-col gap-gc-4">
-      <p v-if="actionError" role="alert" data-ui="submodule-inspector.action-error" class="break-words text-red">{{ actionError.message }}</p>
       <div class="flex flex-wrap gap-gc-4">
         <GcButton v-if="isUninitialized" data-ui="submodule-inspector.action-init" :disabled="actionPending" @click="emit('init')">{{ copy.initSubmodule }}</GcButton>
         <GcButton data-ui="submodule-inspector.action-sync-url" :disabled="actionPending" @click="emit('syncUrl')">{{ copy.syncUrlSubmodule }}</GcButton>
@@ -214,7 +204,6 @@ function confirmRemove(): void {
         :subtree-error="subtreeError"
         :repo-path="repoPath"
         :is-pull-pending="isSubtreePullPending"
-        :action-error="actionError"
         @pull="(...args) => emit('pullSubtree', ...args)"
       />
     </section>
@@ -228,13 +217,11 @@ function confirmRemove(): void {
         class="w-full rounded-gc-4 border border-bd px-gc-8 py-gc-4 text-tx hover:bg-elev focus-visible:outline focus-visible:outline-ac disabled:cursor-default disabled:opacity-40"
         @click="emit('open', available.workdirPath)"
       ><span class="inline-flex items-center gap-gc-4">{{ copy.open }}<GcIcon name="externalLink" aria-hidden="true" size="utility" /></span></button>
-      <p v-else-if="state === 'ready'" data-ui="submodule-inspector.open-unavailable" class="text-tx3">{{ copy.openUnavailable }}</p>
       <small data-ui="submodule-inspector.notice" class="text-tx3">{{ copy.inspecting }}</small>
     </footer>
 
     <GcModal v-if="removeConfirmation !== null" open role="alertdialog" :title="copy.removeConfirmTitle" @close="cancelRemove">
       <p data-ui="submodule-inspector.remove-confirm-body" class="text-gc-13 text-tx">{{ copy.removeConfirmBody(path) }}</p>
-      <p class="text-gc-13 text-red">{{ copy.removeConfirmWarning }}</p>
       <div class="flex gap-gc-8">
         <GcButton autofocus variant="primary" data-ui="submodule-inspector.remove-confirm-cancel" @click="cancelRemove">{{ copy.removeConfirmCancel }}</GcButton>
         <GcButton data-ui="submodule-inspector.remove-confirm-confirm" @click="confirmRemove">{{ copy.removeConfirmConfirm }}</GcButton>

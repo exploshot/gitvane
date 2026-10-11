@@ -20,7 +20,6 @@ import {
   WORKSPACE_TABS_LAYOUT_CLASSES,
   WORKSPACE_TAB_STRIP_CLASSES,
   WORKSPACE_TAB_COPY,
-  WORKSPACE_TAB_ERROR_CLASSES,
   WORKSPACE_TAB_SURFACE_CLASSES,
 } from '@/constants/workspace'
 import { useShellStore } from '@/stores/shell'
@@ -36,7 +35,7 @@ const connections = useRemoteConnectionsStore()
 const { activeView } = storeToRefs(shell)
 const { tabs, activeTabId } = storeToRefs(workspace)
 const navigation = useRepositoryNavigation()
-const { openRepository, opening, error: openError } = useOpenRepository()
+const { openRepository, opening } = useOpenRepository()
 const drag = useWorkspaceTabDrag()
 
 const dashboardRef = ref<HTMLButtonElement | null>(null)
@@ -239,7 +238,6 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
           @click="selectTab(tab.id)"
         >
           <span>{{ tabDisplayLabel(tab) }}</span>
-          <span v-if="!tab.available" class="ml-gc-8 text-tx3">{{ WORKSPACE_TAB_COPY.unavailableLabel }}</span>
         </button>
       </template>
     </GcMenuButton>
@@ -270,15 +268,7 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
     >
       <GcIcon :name="NEW_TAB_ICON" size="branch" />
     </button>
-    <p
-      v-if="openError !== null"
-      role="alert"
-      data-ui="workspace-tab-error"
-      :title="openError"
-      :class="WORKSPACE_TAB_ERROR_CLASSES"
-    >
-      {{ openError }}
-    </p>
+
   </nav>
 </template>
 

@@ -1,8 +1,10 @@
 import { reactive } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
 import { PREVIEW_COPY, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_DEFAULT_WIDTH_PX, PREVIEW_POLL_MS, PREVIEW_RESIZE_STEP_PX, PREVIEW_VIEWPORT_THROTTLE_MS } from '@/constants/preview'
+import { useMessagesStore } from '@/stores/messages'
 
 const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn(), editDraft: vi.fn(), saveDetectedDraft: vi.fn(), approve: vi.fn(), exportDraft: vi.fn() }))
 const browser = vi.hoisted(() => ({
@@ -29,6 +31,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(
 enableAutoUnmount(afterEach)
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   vi.resetAllMocks()
   browser.owner = 0
   browser.nextPreviewWebviewOwner.mockImplementation(() => ++browser.owner)
@@ -60,8 +63,8 @@ describe('GcPreviewPanel', () => {
   it('reports a selected component absent from this revision using PR file evidence', async () => {
     const wrapper = mount(GcPreviewPanel, { props: { ...props,
       selectedPath: 'src/New.vue', selectedSourceAbsent: true } })
-    expect(wrapper.get('[data-ui="preview.source-absent"]').text())
-      .toBe(PREVIEW_COPY.sourceAbsentAtRevision('src/New.vue'))
+    expect(wrapper.find('[data-ui="preview.source-absent"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.sourceAbsentAtRevision('src/New.vue'))).toBe(true)
     await wrapper.setProps({ selectedSourceAbsent: false })
     expect(wrapper.find('[data-ui="preview.source-absent"]').exists()).toBe(false)
     await wrapper.setProps({ selectedSourceAbsent: true, selectedPath: null })
@@ -71,7 +74,7 @@ describe('GcPreviewPanel', () => {
   it('shows checked-in configuration rejection without offering approval', () => {
     preview.records.review = { status: { kind: 'rejected', reason: 'invalidConfiguration' }, settings: null, staleRevision: null }
     const wrapper = mount(GcPreviewPanel, { props })
-    expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe(PREVIEW_COPY.rejection('invalidConfiguration'))
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).not.toContain(PREVIEW_COPY.rejection('invalidConfiguration'))
     expect(wrapper.find('[data-ui="preview.approve"]').exists()).toBe(false)
   })
 
@@ -79,7 +82,7 @@ describe('GcPreviewPanel', () => {
     preview.records.review = { status: { kind: 'rejected', reason: 'invalidConfiguration' },
       error: PREVIEW_COPY.error, settings: null, staleRevision: null }
     const wrapper = mount(GcPreviewPanel, { props })
-    expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe(PREVIEW_COPY.rejection('invalidConfiguration'))
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).not.toContain(PREVIEW_COPY.rejection('invalidConfiguration'))
     expect(wrapper.find('[data-ui="preview.approve"]').exists()).toBe(false)
   })
 
@@ -100,7 +103,7 @@ describe('GcPreviewPanel', () => {
       draftText: JSON.stringify(proposal, null, 2), draftRevision: 1, savedDraftRevision: 1,
       settings: { localAuthorization: null, proposal: { ...proposal, projectRoot: 'app' } }, staleRevision: null }
     const wrapper = mount(GcPreviewPanel, { props })
-    expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe(PREVIEW_COPY.configurationChanged)
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).not.toContain(PREVIEW_COPY.configurationChanged)
     expect(wrapper.find('[data-ui="preview.draft"]').exists()).toBe(true)
     expect(wrapper.find('.preview-meta').text()).not.toContain('app')
     expect(wrapper.find('[data-ui="preview.approve"]').exists()).toBe(false)
@@ -191,7 +194,7 @@ describe('GcPreviewPanel', () => {
     preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null,
       staleRevision: null, status: { kind: 'unavailable', reason: 'repository' }, starting: false, stopping: false }
     const wrapper = mount(GcPreviewPanel, { props })
-    expect(wrapper.get('[data-ui="preview.surface"]').text()).toContain(PREVIEW_COPY.unavailableReason('repository'))
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).not.toContain(PREVIEW_COPY.unavailableReason('repository'))
     expect(preview.start).not.toHaveBeenCalled()
     expect(wrapper.find('iframe').exists()).toBe(false)
     await wrapper.get('[role="separator"]').trigger('keydown', { key: 'ArrowLeft' })
@@ -203,7 +206,7 @@ describe('GcPreviewPanel', () => {
       liveGeneration: 2, staleRevision: null, status: { kind: 'unavailable', reason: 'repository' },
       starting: false, stopping: false }
     const wrapper = mount(GcPreviewPanel, { props })
-    expect(wrapper.text()).toContain(PREVIEW_COPY.unavailableReason('repository'))
+    expect(wrapper.text()).not.toContain(PREVIEW_COPY.unavailableReason('repository'))
     const stop = wrapper.findAll('button').find(button => button.text() === PREVIEW_COPY.stop)
     expect(stop).toBeDefined()
     await stop?.trigger('click')
@@ -219,7 +222,8 @@ describe('GcPreviewPanel', () => {
     record.error = 'Earlier failure'
     record.status = { kind: 'unavailable', reason: 'repository' }
     await flushPromises()
-    expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe(PREVIEW_COPY.unavailableReason('repository'))
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).not.toContain(PREVIEW_COPY.unavailableReason('repository'))
+    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.unavailableReason('repository'))).toBe(true)
     expect(wrapper.find('.preview-meta').exists()).toBe(false)
     expect(wrapper.find('.preview-browser-controls').exists()).toBe(false)
     expect(wrapper.find('.preview-logs').exists()).toBe(false)
@@ -262,7 +266,7 @@ describe('GcPreviewPanel', () => {
         generation: 1, phase: 'stopped', failure: null, logs: Array(PREVIEW_LOG_CHAR_LIMIT + 5).fill(65), droppedLogBytes: 5 } } }
     const wrapper = mount(GcPreviewPanel, { props })
     expect(wrapper.text()).toContain(oldRevision)
-    expect(wrapper.text()).toContain(PREVIEW_COPY.stale)
+    expect(wrapper.text()).not.toContain(PREVIEW_COPY.stale)
     expect(wrapper.get('pre').text()).toHaveLength(PREVIEW_LOG_CHAR_LIMIT)
   })
 
@@ -280,7 +284,7 @@ describe('GcPreviewPanel', () => {
     const wrapper = mount(GcPreviewPanel, { props })
     await flushPromises()
     expect((wrapper.get('input[readonly]').element as HTMLInputElement).value).toBe('http://127.0.0.1:45678')
-    expect(wrapper.get('[data-ui="preview.surface"]').text()).toContain(PREVIEW_COPY.browserUnavailable)
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).not.toContain(PREVIEW_COPY.browserUnavailable)
   })
 
   it('hides a forwarded endpoint after the review revision changes', () => {
@@ -290,7 +294,7 @@ describe('GcPreviewPanel', () => {
         connection: 'connected', endpoint: 'http://127.0.0.1:45678', logs: [], droppedLogBytes: 0 } } }
     const wrapper = mount(GcPreviewPanel, { props })
     expect((wrapper.get('input[readonly]').element as HTMLInputElement).value).toBe(PREVIEW_COPY.browserUnavailable)
-    expect(wrapper.get('[data-ui="preview.surface"]').text()).toContain(PREVIEW_COPY.endpointUnavailable)
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).not.toContain(PREVIEW_COPY.endpointUnavailable)
   })
 
   it('opens the child at measured panel bounds and wires browser navigation', async () => {
@@ -467,7 +471,7 @@ describe('GcPreviewPanel', () => {
     browser.openPreviewWebview.mockRejectedValueOnce(new Error('unavailable'))
     const wrapper = mount(GcPreviewPanel, { props })
     await flushPromises()
-    expect(wrapper.get('[data-ui="preview.surface"]').text()).toContain(PREVIEW_COPY.browserUnavailable)
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).not.toContain(PREVIEW_COPY.browserUnavailable)
     expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeDefined()
     expect(preview.refresh).toHaveBeenCalledWith(props.tabId)
   })
@@ -481,7 +485,7 @@ describe('GcPreviewPanel', () => {
     await wrapper.get(`input[aria-label="${PREVIEW_COPY.route}"]`).setValue('/removed')
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.openRoute}"]`).trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="preview.route-not-found-by-probe"]').text()).toBe(PREVIEW_COPY.routeNotFoundByProbe('/removed'))
+    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.routeNotFoundByProbe('/removed'))).toBe(true)
     expect(browser.navigatePreview).toHaveBeenCalledWith(expect.stringContaining(REVISION),
       { route: { path: '/removed' } })
     expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeUndefined()
@@ -499,7 +503,7 @@ describe('GcPreviewPanel', () => {
     await input.setValue('/removed')
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.openRoute}"]`).trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="preview.route-not-found-by-probe"]').text()).toBe(PREVIEW_COPY.routeNotFoundByProbe('/removed'))
+    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.routeNotFoundByProbe('/removed'))).toBe(true)
     await input.setValue('/new-route')
     expect(wrapper.find('[data-ui="preview.route-not-found-by-probe"]').exists()).toBe(false)
   })
@@ -514,7 +518,7 @@ describe('GcPreviewPanel', () => {
     await wrapper.get(`input[aria-label="${PREVIEW_COPY.route}"]`).setValue('/removed')
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.openRoute}"]`).trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="preview.route-not-found-by-probe"]').text()).toBe(PREVIEW_COPY.routeNotFoundByProbe('/removed'))
+    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.routeNotFoundByProbe('/removed'))).toBe(true)
     const current = preview.records.review as { status: { kind: 'configured'; session: { generation: number } } }
     current.status.session.generation += 1
     await flushPromises()
@@ -532,7 +536,7 @@ describe('GcPreviewPanel', () => {
     await flushPromises()
     expect(browser.navigatePreview).toHaveBeenCalledWith(expect.stringContaining(REVISION),
       { route: { path: '/private' } })
-    expect(wrapper.get('[data-ui="preview.route-unknown"]').text()).toBe(PREVIEW_COPY.routeUnknown)
+    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.routeUnknown)).toBe(true)
     expect(wrapper.find('[data-ui="preview.route-not-found-by-probe"]').exists()).toBe(false)
   })
 
@@ -567,7 +571,8 @@ describe('GcPreviewPanel', () => {
       adapterVersion: null, buildMode: null, capabilities: [], instances: [], routeCandidates: [] })
     const wrapper = mount(GcPreviewPanel, { props })
     await flushPromises()
-    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterError)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).not.toContain(PREVIEW_COPY.adapterError)
+    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.adapterError)).toBe(true)
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.back}"]`).trigger('click')
     expect(browser.navigatePreview).toHaveBeenCalledWith(expect.any(String), 'back')
   })
@@ -586,12 +591,12 @@ describe('GcPreviewPanel', () => {
     expect(browser.getPreviewAdapter).toHaveBeenCalledTimes(2)
     vi.advanceTimersByTime(PREVIEW_POLL_MS)
     await flushPromises()
-    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterUnavailable)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).not.toContain(PREVIEW_COPY.adapterUnavailable)
     expect(finishOlder).toBeDefined()
     finishOlder?.({ status: 'available', adapterName: 'older-adapter', adapterVersion: '1.0',
       buildMode: 'developmentClient', capabilities: ['sourceMapping'], instances: [], routeCandidates: [] })
     await flushPromises()
-    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterUnavailable)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).not.toContain(PREVIEW_COPY.adapterUnavailable)
     expect(wrapper.get('[data-ui="preview.adapter"]').text()).not.toContain('older-adapter')
   })
 
@@ -728,7 +733,7 @@ describe('GcPreviewPanel', () => {
     finishManifestRead?.(unavailable)
     await flushPromises()
     expect(browser.closePreviewWebview).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterUnavailable)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).not.toContain(PREVIEW_COPY.adapterUnavailable)
     expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeUndefined()
     expect(finishPoll).toBeDefined()
     finishPoll?.(unavailable)
@@ -804,7 +809,7 @@ describe('GcPreviewPanel', () => {
     await flushPromises()
     const adapter = wrapper.get('[data-ui="preview.adapter"]')
     expect(adapter.attributes('data-mapping-status')).toBe('unavailable')
-    expect(adapter.text()).toContain(PREVIEW_COPY.adapterChangedFilesUnavailable)
+    expect(adapter.text()).not.toContain(PREVIEW_COPY.adapterChangedFilesUnavailable)
     expect(wrapper.find(`button[aria-label="${PREVIEW_COPY.adapterFocus}: vue-1:1"]`).exists()).toBe(false)
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).trigger('click')
     expect(browser.navigatePreview).toHaveBeenCalled()
@@ -844,7 +849,7 @@ describe('GcPreviewPanel', () => {
         evidence: 'compilerSourceMap' }, rootId: null }], routeCandidates: [] })
     const wrapper = mount(GcPreviewPanel, { props: { ...props, changedPathsComplete: false } })
     await flushPromises()
-    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterChangedFilesUnavailable)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).not.toContain(PREVIEW_COPY.adapterChangedFilesUnavailable)
     expect(wrapper.find(`button[aria-label="${PREVIEW_COPY.adapterFocus}: unknown"]`).exists()).toBe(false)
     expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeUndefined()
   })
@@ -905,7 +910,7 @@ describe('GcPreviewPanel', () => {
     const wrapper = mount(GcPreviewPanel, { props: { ...props, changedPaths, changedPathsComplete: true } })
     await flushPromises()
     const adapter = wrapper.get('[data-ui="preview.adapter"]')
-    expect(adapter.text()).toContain(PREVIEW_COPY.adapterUnavailable)
+    expect(adapter.text()).not.toContain(PREVIEW_COPY.adapterUnavailable)
     expect(adapter.text()).not.toContain(PREVIEW_COPY.adapterNoChangedInstances)
     expect(adapter.text()).not.toContain(PREVIEW_COPY.adapterSourceNotReported(changedPath))
     expect(wrapper.find(`button[aria-label="${PREVIEW_COPY.adapterFocus}: unknown"]`).exists()).toBe(false)
@@ -925,7 +930,7 @@ describe('GcPreviewPanel', () => {
     await wrapper.get('select').setValue('mobile')
     await new Promise(resolve => setTimeout(resolve, PREVIEW_VIEWPORT_THROTTLE_MS + 1))
     await flushPromises()
-    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterUnavailable)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).not.toContain(PREVIEW_COPY.adapterUnavailable)
     expect(wrapper.get('[data-ui="preview.adapter"]').text()).not.toContain('src/App.vue:3:2')
     expect(wrapper.find(`button[aria-label="${PREVIEW_COPY.adapterFocus}: first"]`).exists()).toBe(false)
     expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeDefined()

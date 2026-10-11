@@ -298,7 +298,6 @@ watch(() => props.activeLine, (line) => {
           </GcTooltip>
           <span v-if="!row.gap.loading">{{ row.gap.count > 0 ? `${row.gap.count} ${DIFF_CONTEXT_COPY.unchanged}` : DIFF_CONTEXT_COPY.allShown }}</span>
           <button v-if="row.gap.head.length + row.gap.tail.length > 0" type="button" data-context-less :aria-label="contextControlLabel(DIFF_CONTEXT_COPY.less, filePath, row.gap)" :disabled="preparing || row.gap.loading" @click="emit('lessContext', row.gap.id)">{{ DIFF_CONTEXT_COPY.less }}</button>
-          <span v-if="row.gap.error" role="alert" class="context-error">{{ row.gap.error }}</span>
         </div>
         <div v-else-if="row.kind === 'unified' && row.line" class="diff-line" :class="{ 'selected-line': lineSelection.selected(row.hunk, row.oldIndex), 'review-anchor-line': matchesAnchor(row.line), 'active-line': matchesExpandedLine(row.line) }" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" :data-expanded-line="matchesExpandedLine(row.line) ? '' : undefined">
           <div class="diff-line-row">

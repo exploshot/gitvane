@@ -6,13 +6,13 @@ import GcModal from '@/components/atoms/GcModal.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { MAX_REVIEW_SUMMARY_BYTES, REVIEW_DRAFT_COPY as copy, REVIEW_DRAFT_VERDICT_OPTIONS } from '@/constants/reviewDrafts'
 import type { PendingCommentSummary, SelectableVerdict } from '@/constants/reviewDrafts'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const props = withDefaults(defineProps<{
   open: boolean
   comments: readonly PendingCommentSummary[]
   submitting?: boolean
-  submitError?: string | null
-}>(), { submitting: false, submitError: null })
+}>(), { submitting: false })
 const emit = defineEmits<{ close: []; submit: [verdict: SelectableVerdict, summary: string] }>()
 
 const verdict = ref<SelectableVerdict>('commented')
@@ -28,6 +28,11 @@ const pendingSummaryLabel = computed(() => (
   props.comments.length > 0 ? copy.pendingComments(props.comments.length) : copy.noPendingComments
 ))
 const summaryTooLong = computed(() => new TextEncoder().encode(summary.value).byteLength > MAX_REVIEW_SUMMARY_BYTES)
+const tasks = useBackgroundTasksStore()
+watch(summaryTooLong, invalid => {
+  if (invalid) tasks.recordFailure({ kind: 'component-progress', subject: copy.finishReviewTitle,
+    identityKey: 'summary' }, copy.summaryTooLong, null, true)
+})
 const TRAILING_HIGH_SURROGATE = /[\uD800-\uDBFF]$/u
 
 function updateSummary(event: Event): void {
@@ -58,7 +63,7 @@ function submit(): void {
         <span>{{ copy.summaryLabel }}</span>
         <textarea :value="summary" :maxlength="MAX_REVIEW_SUMMARY_BYTES" rows="4" :placeholder="copy.summaryPlaceholder" :disabled="submitting" @input="updateSummary" />
       </label>
-      <p v-if="summaryTooLong" class="rv-finish-error" role="alert" data-ui="pr-finish-review-modal.summary-error">{{ copy.summaryTooLong }}</p>
+
       <div class="rv-finish-pending">
         <h3>{{ copy.pendingCommentsHeading }}</h3>
         <p class="rv-finish-pending-summary">{{ pendingSummaryLabel }}</p>
@@ -69,7 +74,6 @@ function submit(): void {
           </li>
         </ul>
       </div>
-      <p v-if="submitError" class="rv-finish-error" role="alert">{{ submitError }}</p>
       <div class="rv-finish-actions">
         <GcButton :disabled="submitting" @click="emit('close')">{{ copy.cancel }}</GcButton>
         <GcButton variant="primary" :disabled="submitting || summaryTooLong" @click="submit">{{ submitting ? copy.submitting : copy.submit }}</GcButton>

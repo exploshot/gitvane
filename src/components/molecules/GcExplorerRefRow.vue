@@ -84,7 +84,7 @@ const targetState = useContextTargetState(
 const remoteReview = useRemoteBranchReview(toRef(props, 'branch'))
 const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() => props.branch))
 const {
-  error, notice, warnings, prompt, resetReason, revertReason, mutationReason, remoteDelete, localDelete, branchRemoval, pending,
+  error, notice, prompt, resetReason, revertReason, mutationReason, remoteDelete, localDelete, branchRemoval, pending,
 } = actions
 const {
   state: confirmationState, cancel: cancelConfirmation, confirm: confirmDestructive, selectMainline,
@@ -247,7 +247,6 @@ async function chooseContextAction(action: string): Promise<void> {
 <template>
   <GcContextMenu :actions="contextActions()" :label="branch.name" @open="remoteReview.open(); startPullRequest.check(); targetState.inspect()" @close="remoteReview.close(); startPullRequest.close(); targetState.clear()" @select="chooseContextAction">
     <div data-ui="explorer-ref" :data-ref="branch.fullName" :data-valid-drop="integration.validTarget(branch.fullName)"
-      :title="integration.targetReason(branch.fullName) ?? undefined"
       :draggable="branch.kind === 'localBranch'" class="explorer-ref-row flex h-full min-w-0 items-center px-gc-4"
       :class="[worktrees.length === 1 ? 'single-worktree' : '', integration.validTarget(branch.fullName) ? 'ring-2 ring-teal' : '']"
       @dragstart="startIntegration" @dragend="integration.end()" @dragover="allowIntegration" @drop="dropIntegration">
@@ -371,12 +370,8 @@ async function chooseContextAction(action: string): Promise<void> {
         </div>
       </form>
     </GcModal>
-    <p v-if="error !== null && !outcomeOpen" role="alert" data-ui="branch-action.error" class="text-gc-13 text-red">{{ error }}</p>
     <GcModal v-if="outcomeOpen" open :title="branchCopy.outcomeTitle" @close="actions.dismissOutcome()">
       <div class="flex flex-col gap-gc-8">
-        <p v-if="error !== null" role="alert" data-ui="branch-action.error" class="text-gc-13 text-red">{{ error }}</p>
-        <p v-if="notice !== null" role="status" data-ui="branch-action.notice" class="text-gc-13 text-tx">{{ notice }}</p>
-        <p v-for="warning in warnings" :key="warning" role="status" data-ui="branch-action.warning" class="text-gc-13 text-tx">{{ warning }}</p>
         <GcButton data-ui="branch-action.close" @click="actions.dismissOutcome()">{{ HISTORY_ACTION_COPY.close }}</GcButton>
       </div>
     </GcModal>

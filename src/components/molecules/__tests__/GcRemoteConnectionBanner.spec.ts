@@ -1,11 +1,13 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRemoteConnectionBanner from '@/components/molecules/GcRemoteConnectionBanner.vue'
-import { REMOTE_LOSS_DETAILS_COPY, REMOTE_LOSS_LIMIT_COPY, REMOTE_LOSS_SIDE_COPY } from '@/constants/remoteConnect'
+import { REMOTE_CONNECTION_BANNER_COPY, REMOTE_LOSS_LIMIT_COPY, REMOTE_LOSS_SIDE_COPY } from '@/constants/remoteConnect'
+import { remoteLossDetails } from '@/composables/remoteConnectionPresentation'
+import { useMessagesStore } from '@/stores/messages'
 import type { RemoteConnectionHealth, RemoteConnectionRecord } from '@/stores/remoteConnections'
-import type { RemoteLossCause } from '@/types/generated/bindings'
+import type { RemoteLossCause, RemoteRepositoryEvent } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -32,16 +34,15 @@ function record(health: RemoteConnectionHealth): RemoteConnectionRecord {
 
 function mountBanner(repoPath: string | null, health?: RemoteConnectionHealth) {
   const pinia = createPinia()
+  setActivePinia(pinia)
   const store = useRemoteConnectionsStore(pinia)
   if (health !== undefined) store.$patch({ connections: { [ENDPOINT]: record(health) } })
   const wrapper = mount(GcRemoteConnectionBanner, { props: { repoPath }, global: { plugins: [pinia] } })
-  return { store, wrapper }
+  return { store, wrapper, pinia }
 }
 
 const BANNER_SELECTOR = '[data-ui="remote-connection.banner"]'
 const ACTION_SELECTOR = '[data-ui="remote-connection.connect-again"]'
-const DETAILS_SELECTOR = '[data-ui="remote-connection.loss-details"]'
-const DETAILS_TEXT_SELECTOR = '[data-technical-details]'
 const MINIMUM_SIDES = 4
 const MINIMUM_LIMITS = 5
 
@@ -61,28 +62,28 @@ describe('GcRemoteConnectionBanner', () => {
     expect(mountBanner(ENDPOINT, { status: 'invalidated', kind: 'changed' }).wrapper.find(BANNER_SELECTOR).exists()).toBe(false)
   })
 
-  it('shows a non-blocking status banner on a terminal transport-lost disconnect, without any blocking dialog markup', () => {
+  it('keeps the recovery control without rendering the disconnect text', () => {
     const { wrapper } = mountBanner(ENDPOINT, { status: 'disconnected', reason: 'transportLost', cause: null })
     const banner = wrapper.get(BANNER_SELECTOR)
     expect(banner.attributes('role')).toBe('status')
-    expect(banner.text()).toContain(HOST)
-    expect(banner.text().toLowerCase()).toContain('lost connection')
+    expect(banner.text()).not.toContain(HOST)
+    expect(banner.text().toLowerCase()).not.toContain('lost connection')
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
     expect(wrapper.find('[aria-modal]').exists()).toBe(false)
     expect(wrapper.get(ACTION_SELECTOR).text().length).toBeGreaterThan(0)
   })
 
-  it('shows a distinct message for a deliberate, requested disconnect - still non-blocking', () => {
+  it('keeps the recovery control for a requested disconnect', () => {
     const { wrapper } = mountBanner(ENDPOINT, { status: 'disconnected', reason: 'requested', cause: null })
     const banner = wrapper.get(BANNER_SELECTOR)
     expect(banner.attributes('role')).toBe('status')
-    expect(banner.text()).toContain(`Disconnected from ${HOST}`)
-    expect(banner.text().toLowerCase()).not.toContain('lost connection')
+    expect(banner.text()).not.toContain(HOST)
+    expect(wrapper.get(ACTION_SELECTOR).exists()).toBe(true)
   })
 
-  it('shows reconnecting without offering a duplicate manual connect', () => {
+  it('keeps reconnecting neutral without offering a duplicate manual connect', () => {
     const { wrapper } = mountBanner(ENDPOINT, { status: 'reconnecting' })
-    expect(wrapper.text()).toContain(`Reconnecting to ${HOST}`)
+    expect(wrapper.text()).not.toContain(HOST)
     expect(wrapper.find(ACTION_SELECTOR).exists()).toBe(false)
   })
 
@@ -102,23 +103,13 @@ describe('GcRemoteConnectionBanner', () => {
     expect(navigation.openPath).toHaveBeenCalledWith('remote://16-session_b_1234567-incarnation_67890/grant_12345678901')
   })
 
-  it('hides the technical details disclosure when the loss carries no cause', () => {
-    const { wrapper } = mountBanner(ENDPOINT, { status: 'disconnected', reason: 'transportLost', cause: null })
-    expect(wrapper.find(DETAILS_SELECTOR).exists()).toBe(false)
-  })
-
-  it('renders the loss cause and stderr tail under the Technical details disclosure', () => {
-    const { wrapper } = mountBanner(ENDPOINT, { status: 'disconnected', reason: 'transportLost', cause: LOSS_CAUSE })
-    const details = wrapper.get(DETAILS_SELECTOR)
-    expect(details.get('summary').text()).toBe('Technical details')
-    const text = details.get(DETAILS_TEXT_SELECTOR).text()
-    expect(text).toContain(REMOTE_LOSS_SIDE_COPY.launcherSsh)
-    expect(text).toContain(REMOTE_LOSS_LIMIT_COPY.pongTimeout)
-    expect(text).toContain(`${REMOTE_LOSS_DETAILS_COPY.exitCode}: 255`)
-    expect(text).toContain(REMOTE_LOSS_DETAILS_COPY.launcherStderr)
-    expect(text).toContain(REMOTE_LOSS_DETAILS_COPY.truncated)
-    expect(text).toContain('Connection reset by peer')
-    expect(text).not.toContain(REMOTE_LOSS_DETAILS_COPY.tunnelStderr)
+  it('records a disconnect and its diagnostic in the message centre', () => {
+    const { store, wrapper, pinia } = mountBanner(ENDPOINT, { status: 'connected' })
+    store.applyEvent({ endpoint: ENDPOINT, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+      event: { type: 'disconnected', reason: 'transportLost', cause: LOSS_CAUSE } } as RemoteRepositoryEvent)
+    expect(wrapper.text()).not.toContain('Connection reset by peer')
+    expect(useMessagesStore(pinia).items).toMatchObject([{ identity: { kind: 'remote-disconnect', subject: ENDPOINT },
+      text: REMOTE_CONNECTION_BANNER_COPY.transportLost(HOST), detail: remoteLossDetails(LOSS_CAUSE) }])
   })
 
   it('has copy for every loss side and limit', () => {
@@ -128,13 +119,11 @@ describe('GcRemoteConnectionBanner', () => {
     expect(limits.length).toBeGreaterThanOrEqual(MINIMUM_LIMITS)
     for (const side of sides) {
       const cause = { ...LOSS_CAUSE, side: side as RemoteLossCause['side'] }
-      const { wrapper } = mountBanner(ENDPOINT, { status: 'disconnected', reason: 'transportLost', cause })
-      expect(wrapper.get(DETAILS_TEXT_SELECTOR).text()).toContain(REMOTE_LOSS_SIDE_COPY[cause.side])
+      expect(remoteLossDetails(cause)).toContain(REMOTE_LOSS_SIDE_COPY[cause.side])
     }
     for (const limit of limits) {
       const cause = { ...LOSS_CAUSE, limit: limit as RemoteLossCause['limit'] }
-      const { wrapper } = mountBanner(ENDPOINT, { status: 'disconnected', reason: 'transportLost', cause })
-      expect(wrapper.get(DETAILS_TEXT_SELECTOR).text()).toContain(REMOTE_LOSS_LIMIT_COPY[limit as keyof typeof REMOTE_LOSS_LIMIT_COPY])
+      expect(remoteLossDetails(cause)).toContain(REMOTE_LOSS_LIMIT_COPY[limit as keyof typeof REMOTE_LOSS_LIMIT_COPY])
     }
   })
 })

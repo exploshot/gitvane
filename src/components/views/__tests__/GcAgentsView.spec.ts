@@ -1,5 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
+import { useMessagesStore } from '@/stores/messages'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
@@ -135,12 +136,13 @@ describe('GcAgentsView', () => {
       egressDenials: [{ host: 'api.example.test', port: 443, reason: 'hostNotAllowed',
         count: 4, firstSeenAtMs: 1, lastSeenAtMs: 8 }], egressDenialOverflow: 3,
     })
-    const { wrapper } = mountView()
+    const { wrapper, pinia } = mountView()
     await flushPromises()
-    const section = wrapper.get('[data-ui="agent-workspace.egress-denied"]')
-    expect(section.text()).toContain('api.example.test:443')
-    expect(section.text()).toContain(AGENT_EGRESS_DENIAL_COPY.count(4))
-    expect(section.text()).toContain(AGENT_EGRESS_DENIAL_COPY.overflow(3))
+    const entries = useMessagesStore(pinia).items
+    expect(entries.some(item => item.detail === 'api.example.test:443'
+      && item.text === AGENT_EGRESS_DENIAL_COPY.reasons.hostNotAllowed)).toBe(true)
+    expect(entries.some(item => item.text === AGENT_EGRESS_DENIAL_COPY.overflow(3))).toBe(true)
+    expect(wrapper.find('[data-ui="agent-workspace.egress-denied"]').exists()).toBe(false)
     expect(mocks.readAgentArtifactChunk).not.toHaveBeenCalled()
   })
 
@@ -169,15 +171,15 @@ describe('GcAgentsView', () => {
     const receive = mocks.subscribeAgentRuns.mock.calls[0][2] as (event: ReturnType<typeof agentEvent>) => void
     receive(agentEvent({ state: 'running', revision: 5, sequence: 1 }))
     await flushPromises()
-    expect(first.wrapper.get('[data-ui="agent-workspace.egress-denied"]').text()).toContain(host)
-    expect(first.wrapper.get('[data-ui="agent-workspace.egress-denied"]').text()).toContain(AGENT_EGRESS_DENIAL_COPY.reasons.hostNotAllowed)
+    expect(useMessagesStore(first.pinia).items.some(item => item.detail === host
+      && item.text === AGENT_EGRESS_DENIAL_COPY.reasons.hostNotAllowed)).toBe(true)
     expect(first.wrapper.text()).not.toContain('private')
     expect(first.wrapper.text()).not.toContain('secret')
     first.wrapper.unmount()
     const reopened = mountView()
     await flushPromises()
-    expect(reopened.wrapper.get('[data-ui="agent-workspace.egress-denied"]').text()).toContain(host)
-    expect(reopened.wrapper.get('[data-ui="agent-workspace.egress-denied"]').text()).toContain(AGENT_EGRESS_DENIAL_COPY.reasons.hostNotAllowed)
+    expect(useMessagesStore(reopened.pinia).items.some(item => item.detail === host
+      && item.text === AGENT_EGRESS_DENIAL_COPY.reasons.hostNotAllowed)).toBe(true)
   })
 
   it('shows unavailable egress detail when a recorded artifact is missing', async () => {
@@ -188,9 +190,9 @@ describe('GcAgentsView', () => {
         createdAtMs: 2, expiresAtMs: null }], nextStepSequence: null, nextArtifactId: null,
     })
     mocks.readAgentArtifactChunk.mockRejectedValue(new Error('Artifact missing'))
-    const { wrapper } = mountView()
+    const { wrapper, pinia } = mountView()
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-workspace.egress-denied"]').text()).toContain(AGENT_EGRESS_DENIAL_COPY.unavailable)
+    expect(useMessagesStore(pinia).items.some(item => item.text === AGENT_EGRESS_DENIAL_COPY.unavailable)).toBe(true)
     expect(wrapper.text()).not.toContain('Artifact missing')
   })
 
@@ -208,20 +210,20 @@ describe('GcAgentsView', () => {
     })
     mocks.readAgentArtifactChunk.mockResolvedValue({ artifactId, offset: 0,
       bytes: Array.from(new TextEncoder().encode(payload)), eof: true })
-    const { wrapper } = mountView()
+    const { wrapper, pinia } = mountView()
     await flushPromises()
     expect(mocks.getAgentRunDetail).toHaveBeenCalledWith(agentRun().runId, null, first.nextArtifactId)
-    expect(wrapper.get('[data-ui="agent-workspace.egress-denied"]').text()).toContain(host)
-    expect(wrapper.get('[data-ui="agent-workspace.egress-denied"]').text()).toContain(AGENT_EGRESS_DENIAL_COPY.reasons.hostNotAllowed)
+    expect(useMessagesStore(pinia).items.some(item => item.detail === host
+      && item.text === AGENT_EGRESS_DENIAL_COPY.reasons.hostNotAllowed)).toBe(true)
   })
 
   it('shows unavailable egress detail when a later artifact page cannot be read', async () => {
     const first = firstEgressArtifactPage()
     mocks.getAgentRunDetail.mockResolvedValueOnce(first).mockRejectedValueOnce(new Error('Page unavailable'))
-    const { wrapper } = mountView()
+    const { wrapper, pinia } = mountView()
     await flushPromises()
     expect(mocks.getAgentRunDetail).toHaveBeenCalledWith(agentRun().runId, null, first.nextArtifactId)
-    expect(wrapper.get('[data-ui="agent-workspace.egress-denied"]').text()).toContain(AGENT_EGRESS_DENIAL_COPY.unavailable)
+    expect(useMessagesStore(pinia).items.some(item => item.text === AGENT_EGRESS_DENIAL_COPY.unavailable)).toBe(true)
     expect(wrapper.text()).not.toContain('Page unavailable')
   })
 
@@ -298,14 +300,13 @@ describe('GcAgentsView', () => {
     await flushPromises()
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
     const node = wrapper.get('button.agents-map-node.run')
-    expect(node.text()).toContain(AGENT_MAP_COPY.providerUnavailable)
-    expect(node.text()).toContain(AGENT_MAP_COPY.ticketUnavailable)
+    expect(node.text()).not.toContain(AGENT_MAP_COPY.providerUnavailable)
+    expect(node.text()).not.toContain(AGENT_MAP_COPY.ticketUnavailable)
     expect(node.text()).not.toContain(ORIGIN_DISPLAY_NAME)
     await node.trigger('click')
     await flushPromises()
     const inspector = wrapper.get('.agents-map-inspector')
-    expect(inspector.text()).toContain(`${AGENT_WORKBENCH_COPY.provider}: ${AGENT_WORKBENCH_COPY.unknown}`)
-    expect(inspector.text()).toContain(`${AGENT_WORKBENCH_COPY.ticket}: ${AGENT_WORKBENCH_COPY.unknown}`)
+    expect(inspector.text()).not.toContain(AGENT_WORKBENCH_COPY.unknown)
   })
 
   it('tracks one agent run listing and omits the inline loading note', async () => {
@@ -372,7 +373,7 @@ describe('GcAgentsView', () => {
     busMocks.setAgentBusMailboxMode.mockRejectedValueOnce(new AgentBusApiError({ code: 'agent_bus_grant_denied', message: 'denied' } as ConstructorParameters<typeof AgentBusApiError>[0]))
     await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('refuse')
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeDenied)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeDenied)
     expect((wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').element as HTMLSelectElement).value).toBe('accept')
   })
 
@@ -395,7 +396,7 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(busMocks.listAgentBusHeldDeliveries).toHaveBeenCalledTimes(2)
     expect((wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').element as HTMLSelectElement).value).toBe('accept')
-    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.heldUnavailable)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.heldUnavailable)
     await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('refuse')
     await flushPromises()
     expect(busMocks.setAgentBusMailboxMode).toHaveBeenCalledWith(runId, runId, 'refuse')
@@ -426,7 +427,7 @@ describe('GcAgentsView', () => {
     expect(failHeld).toBeDefined()
     failHeld?.()
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentSession"]').exists()).toBe(false)
     expect(busMocks.setAgentBusMailboxMode).not.toHaveBeenCalled()
@@ -500,7 +501,7 @@ describe('GcAgentsView', () => {
       }))
       await vi.advanceTimersByTimeAsync(AGENT_BUS_MAILBOX_POLL_MS)
       await flushPromises()
-      expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeFailed)
+      expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeFailed)
       await vi.advanceTimersByTimeAsync(AGENT_BUS_MAILBOX_POLL_MS)
       await flushPromises()
       expect(busMocks.getAgentBusMailboxes).toHaveBeenCalledTimes(3)
@@ -526,7 +527,7 @@ describe('GcAgentsView', () => {
     await flushPromises()
     await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('hold')
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
   })
 
@@ -542,7 +543,7 @@ describe('GcAgentsView', () => {
     }))
     await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('hold')
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
   })
 
@@ -564,7 +565,7 @@ describe('GcAgentsView', () => {
     }))
     await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('accept')
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="agent-mailboxes.held.agentRun"]').exists()).toBe(false)
   })
@@ -584,7 +585,7 @@ describe('GcAgentsView', () => {
     busMocks.setAgentBusMailboxMode.mockRejectedValueOnce(new AgentBusApiError({ code, message: 'run unavailable' }))
     await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('hold')
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
   })
 
@@ -634,7 +635,7 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(useAgentRunsStore(pinia).runs[runId]).toBeDefined()
     expect(wrapper.find('[data-ui="agent-mailboxes.panel"]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="agent-runs.unavailable"]').text()).toContain(AGENT_RUN_COPY.unavailable)
+    expect(wrapper.get('[data-ui="agent-runs.unavailable"]').text()).not.toContain(AGENT_RUN_COPY.unavailable)
     expect(busMocks.setAgentBusMailboxMode).not.toHaveBeenCalled()
   })
 
@@ -647,7 +648,7 @@ describe('GcAgentsView', () => {
     await flushPromises()
     await wrapper.get(`[data-ui="agent-workspace.run.${runId}"]`).trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
   })
 
@@ -694,7 +695,7 @@ describe('GcAgentsView', () => {
       steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null })
     const { wrapper } = mountView(AGENT_TEST_REPOSITORY, foreign.runId)
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).not.toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
     expect(wrapper.get('[data-ui="agent-workspace.open-worktree"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-ui="agent-workspace.view-flow"]').attributes('disabled')).toBeDefined()
     expect(wrapper.find(`[data-ui="agent-author.publish.${foreign.runId}"]`).exists()).toBe(false)
@@ -704,10 +705,10 @@ describe('GcAgentsView', () => {
     expect(wrapper.findAll('[data-ui="agent-workspace.map.nodes"] .agents-map-node').length).toBeGreaterThan(0)
     expect(wrapper.find(`[data-node-id="run:${agentRun().runId}"]`).exists()).toBe(true)
     expect(wrapper.find(`[data-node-id="run:${foreign.runId}"]`).exists()).toBe(false)
-    expect(wrapper.get('.agents-map-inspector').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    expect(wrapper.get('.agents-map-inspector').text()).not.toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
     await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
     expect(wrapper.get('.agents-stats').text()).toContain('1')
-    expect(wrapper.get('[data-ui="agent-workspace.metrics.inspector"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.metrics.inspector"]').text()).not.toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
     await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
     expect(wrapper.get('[data-ui="agent-workspace.flows"]').text()).not.toContain(foreign.runId)
   })
@@ -716,8 +717,8 @@ describe('GcAgentsView', () => {
     const unlistedId = '00000000000000000000000000000002'
     const { wrapper } = mountView(AGENT_TEST_REPOSITORY, unlistedId)
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
-    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(AGENT_WORKBENCH_COPY.logUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).not.toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('')
     expect(mocks.getAgentRunDetail).not.toHaveBeenCalledWith(unlistedId, null, null)
   })
 
@@ -736,8 +737,8 @@ describe('GcAgentsView', () => {
     const store = useAgentRunsStore(pinia)
     expect(store.phase).toBe('error')
     expect(store.runs[run.runId]).toBeDefined()
-    expect(wrapper.get('[data-ui="agent-runs.error"]').text()).toContain(AGENT_RUN_COPY.failed)
-    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    expect(wrapper.get('[data-ui="agent-runs.error"]').text()).not.toContain(AGENT_RUN_COPY.failed)
+    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).not.toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
     expect(wrapper.find('[data-ui="agent-history.ready"]').exists()).toBe(false)
     expect(wrapper.find(`[data-ui="agent-author.publish.${run.runId}"]`).exists()).toBe(false)
     expect(wrapper.find(`[data-ui="agent-workspace.run.${run.runId}"]`).exists()).toBe(false)
@@ -745,11 +746,11 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-workspace.open-worktree"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-ui="agent-workspace.view-flow"]').attributes('disabled')).toBeDefined()
     expect(wrapper.find('[data-ui="agent-workspace.ownership.toggle"]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(AGENT_WORKBENCH_COPY.logUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('')
     await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
     expect(wrapper.get('[data-ui="agent-workspace.flows"]').text()).not.toContain(run.runId)
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.map"]').text()).toContain(AGENT_RUN_COPY.unavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.map"]').text()).not.toContain(AGENT_RUN_COPY.unavailable)
   })
 
   it('renders raw log text without template indentation', async () => {
@@ -796,7 +797,8 @@ describe('GcAgentsView', () => {
     await wrapper.get('[data-ui="agent-workspace.log-filter"]').setValue('missing')
     expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('No matching lines.')
     await wrapper.get('[data-ui="agent-workspace.console.commands"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(AGENT_WORKBENCH_COPY.commandsUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('')
+    expect(useMessagesStore().items.some(item => item.text === AGENT_WORKBENCH_COPY.commandsUnavailable)).toBe(true)
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
     expect(wrapper.get('[data-ui="agent-workspace.map.console.lines"]').text()).toBe(log)
     await wrapper.get('[data-ui="agent-workspace.map.log-filter"]').setValue('execution')
@@ -856,7 +858,7 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-workspace.update-partial"]').text()).toBe(AGENT_WORKBENCH_COPY.partialSteps(AGENT_RUN_PAGE_LIMIT))
     expect(wrapper.get('.agents-facts').text()).toContain(AGENT_WORKBENCH_COPY.currentStepLoaded)
     expect(wrapper.get('[data-ui="agent-workspace.log-partial"]').text()).toContain(AGENT_WORKBENCH_COPY.partialArtifacts(AGENT_RUN_PAGE_LIMIT))
-    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(AGENT_WORKBENCH_COPY.logPartial)
+    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('')
     await wrapper.get('[data-ui="agent-workspace.update-more"]').trigger('click')
     await flushPromises()
     expect(mocks.getAgentRunDetail).toHaveBeenLastCalledWith(agentRun().runId, AGENT_RUN_PAGE_LIMIT, lastArtifactId)
@@ -885,7 +887,7 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(wrapper.get('.agents-update').text()).toContain(AGENT_WORKBENCH_COPY.noUpdateLoaded)
     expect(wrapper.get('[data-ui="agent-workspace.log-partial"]').text()).toContain(AGENT_WORKBENCH_COPY.partialArtifacts(1))
-    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(AGENT_WORKBENCH_COPY.logPartial)
+    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('')
     await wrapper.get('[data-ui="agent-workspace.log-more"]').trigger('click')
     await flushPromises()
     expect(mocks.getAgentRunDetail).toHaveBeenLastCalledWith(agentRun().runId, null, firstId)
@@ -899,9 +901,9 @@ describe('GcAgentsView', () => {
       artifacts: [], nextStepSequence: null, nextArtifactId: null })
     const { wrapper } = mountView()
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(AGENT_WORKBENCH_COPY.logUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('')
     await wrapper.get('[data-ui="agent-workspace.console.raw"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(AGENT_WORKBENCH_COPY.logUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('')
     expect(mocks.readAgentArtifactChunk).not.toHaveBeenCalled()
   })
 
@@ -914,7 +916,7 @@ describe('GcAgentsView', () => {
     mocks.readAgentArtifactChunk.mockRejectedValueOnce(new Error('artifact unavailable'))
     const { wrapper } = mountView()
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(AGENT_WORKBENCH_COPY.logUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('')
   })
 
   it('opens and closes the new task modal without dispatching a run', async () => {
@@ -940,7 +942,8 @@ describe('GcAgentsView', () => {
     repository.branches = [{ ...makeBranch('main', commitSha), isHead: true }]
     await flushPromises()
     await wrapper.get('[data-ui="agent-workspace.new-task"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-author.os-sandbox-warning"]').text()).toContain('weaker')
+    expect(wrapper.find('[data-ui="agent-author.os-sandbox-warning"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text.includes('weaker'))).toBe(true)
     await wrapper.get('[data-modal-close]').trigger('click')
     expect(wrapper.text()).toContain(AGENT_WORKBENCH_COPY.osSandboxIsolation)
   })
@@ -1028,11 +1031,11 @@ describe('GcAgentsView', () => {
     expect(section.text()).toContain('Review')
     expect(section.text()).toContain('50%')
     expect(section.text()).toContain('250 ms')
-    expect(section.text()).toContain(AGENT_WORKBENCH_COPY.costUnavailable)
-    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.inputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
-    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.outputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
-    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.cachedInputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
-    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.cacheCreationInputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
+    expect(section.text()).not.toContain(AGENT_WORKBENCH_COPY.costUnavailable)
+    expect(section.text()).not.toContain(`${AGENT_WORKBENCH_COPY.inputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
+    expect(section.text()).not.toContain(`${AGENT_WORKBENCH_COPY.outputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
+    expect(section.text()).not.toContain(`${AGENT_WORKBENCH_COPY.cachedInputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
+    expect(section.text()).not.toContain(`${AGENT_WORKBENCH_COPY.cacheCreationInputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
     expect(section.text()).toContain(`0 / 3 ${AGENT_WORKBENCH_COPY.reportedUsageRuns}`)
     expect(mocks.getAgentRunStats).toHaveBeenCalledWith(AGENT_TEST_REPOSITORY)
   })
@@ -1047,7 +1050,7 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(wrapper.find('[data-ui="agent-workspace.metrics.types"]').exists()).toBe(false)
     expect(wrapper.get('[data-ui="agent-workspace.metrics.types-unavailable"]').text())
-      .toContain(AGENT_WORKBENCH_COPY.statsUnavailable)
+      .not.toContain(AGENT_WORKBENCH_COPY.statsUnavailable)
   })
 
   it('hides loaded metric counts when repository statistics become unavailable', async () => {
@@ -1058,7 +1061,7 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(wrapper.find('.agents-stats').exists()).toBe(false)
     expect(wrapper.get('[data-ui="agent-workspace.metrics.types-unavailable"]').text())
-      .toContain(AGENT_WORKBENCH_COPY.statsUnavailable)
+      .not.toContain(AGENT_WORKBENCH_COPY.statsUnavailable)
     expect(wrapper.find('[data-ui="agent-workspace.metrics.types"]').exists()).toBe(false)
     expect(wrapper.get('.agents-metrics-columns').text()).not.toContain(AGENT_WORKBENCH_COPY.whereWorkRan)
   })
@@ -1125,9 +1128,9 @@ describe('GcAgentsView', () => {
     await flushPromises()
     const section = wrapper.get('[data-ui="agent-workspace.metrics.types"]')
     expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.inputTokens}: 0`)
-    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.outputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
-    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.cachedInputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
-    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.cacheCreationInputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
+    expect(section.text()).not.toContain(`${AGENT_WORKBENCH_COPY.outputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
+    expect(section.text()).not.toContain(`${AGENT_WORKBENCH_COPY.cachedInputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
+    expect(section.text()).not.toContain(`${AGENT_WORKBENCH_COPY.cacheCreationInputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
   })
 
   it('renders the metrics panel content without an inert template element', async () => {
@@ -1260,10 +1263,10 @@ describe('GcAgentsView', () => {
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
     expect(wrapper.findAll('[data-ui="agent-workspace.map.nodes"] .agents-map-node').length).toBeGreaterThan(0)
     expect(wrapper.find(`[data-node-id="run:${first.runId}"]`).exists()).toBe(true)
-    expect(wrapper.get('.agents-map-inspector').text()).toContain(AGENT_WORKSPACE_COPY.unavailable)
+    expect(wrapper.get('.agents-map-inspector').text()).not.toContain(AGENT_WORKSPACE_COPY.unavailable)
     await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
     expect(wrapper.get('.agents-stats').text()).toContain('2')
-    expect(wrapper.get('[data-ui="agent-workspace.metrics.inspector"]').text()).toContain(AGENT_WORKSPACE_COPY.unavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.metrics.inspector"]').text()).not.toContain(AGENT_WORKSPACE_COPY.unavailable)
     await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
     expect(wrapper.get('.agents-flow-list').text()).toContain(first.runId)
     expect(wrapper.get('[data-ui="agent-workspace.flows.state"]').text()).toBe('unavailable')
@@ -1272,7 +1275,7 @@ describe('GcAgentsView', () => {
   it('labels run ticket linkage as unavailable without typed linkage data', async () => {
     const { wrapper } = mountView()
     await flushPromises()
-    expect(wrapper.get('.agents-ticket').text()).toBe('Ticket unavailable')
+    expect(wrapper.get('.agents-ticket').text()).toBe('')
   })
 
   it('opens the selected run execution path and receipts in Flows', async () => {
@@ -1306,7 +1309,7 @@ describe('GcAgentsView', () => {
     await flushPromises()
     await wrapper.get('[data-ui="agent-workspace.open-worktree"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('.agents-detail [role="alert"]').text()).toBe('The worktree could not be opened.')
+    expect(wrapper.find('.agents-detail [role="alert"]').exists()).toBe(false)
   })
 
   it('drops a pending worktree admission failure after selecting another run', async () => {
@@ -1369,7 +1372,8 @@ describe('GcAgentsView', () => {
       base: { kind: 'Commit', data: { oid: 'a'.repeat(40) } },
       head: { kind: 'Commit', data: { oid: 'b'.repeat(40) } },
     })
-    expect(wrapper.text()).toContain(AGENT_RUN_COPY.publishFailed)
+    expect(wrapper.text()).not.toContain(AGENT_RUN_COPY.publishFailed)
+    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.publishFailed)).toBe(true)
   })
 
   it('advances an existing local pull request with the reviewed revision guard', async () => {
@@ -1387,7 +1391,8 @@ describe('GcAgentsView', () => {
       id: 'local-review', expected_revision_oid: 'c'.repeat(40),
       head: { kind: 'Commit', data: { oid: 'd'.repeat(40) } },
     })
-    expect(wrapper.text()).toContain(AGENT_RUN_COPY.publishFailed)
+    expect(wrapper.text()).not.toContain(AGENT_RUN_COPY.publishFailed)
+    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.publishFailed)).toBe(true)
   })
 
   it('opens an existing local pull request without creating it twice', async () => {
@@ -1414,7 +1419,8 @@ describe('GcAgentsView', () => {
     await flushPromises()
     await wrapper.get(`[data-ui="agent-author.publish.${agentRun().runId}"]`).trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain(AGENT_RUN_COPY.publishUnavailable)
+    expect(wrapper.text()).not.toContain(AGENT_RUN_COPY.publishUnavailable)
+    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.publishUnavailable)).toBe(true)
     expect(commands.openLocalPullRequest).not.toHaveBeenCalled()
     expect(commands.createLocalPullRequest).not.toHaveBeenCalled()
   })
@@ -1460,7 +1466,8 @@ describe('GcAgentsView', () => {
     await wrapper.get(`[data-ui="agent-author.publish.${agentRun().runId}"]`).trigger('click')
     await flushPromises()
     expect(open).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain(AGENT_RUN_COPY.publishFailed)
+    expect(wrapper.text()).not.toContain(AGENT_RUN_COPY.publishFailed)
+    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.publishFailed)).toBe(true)
   })
 
   it('does not open an author review after its repository disappears during refresh', async () => {
@@ -1508,7 +1515,8 @@ describe('GcAgentsView', () => {
     })
     const { wrapper } = mountView()
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-runs.unavailable-reason"]').text()).toBe(AGENT_RUN_COPY.sessionUnavailable)
+    expect(wrapper.find('[data-ui="agent-runs.unavailable-reason"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.sessionUnavailable)).toBe(true)
   })
 
   it('shows the durable account wait and reset time with cancel available', async () => {
@@ -1540,13 +1548,13 @@ describe('GcAgentsView', () => {
   it('renders a typed unavailable state for a missing repository', async () => {
     const { wrapper } = mountView(null)
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-runs.unavailable"]').text()).toContain(AGENT_RUN_COPY.unavailable)
+    expect(wrapper.get('[data-ui="agent-runs.unavailable"]').text()).not.toContain(AGENT_RUN_COPY.unavailable)
     expect(wrapper.get('[data-ui="agent-tooling.prompt"]').text()).toBe(AGENT_WORKBENCH_COPY.selectRun)
     expect(wrapper.find('[data-ui="agent-workspace.console.lines"]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="agent-workspace.counts"]').text()).toBe(AGENT_RUN_COPY.unavailable)
-    expect(wrapper.get('[data-ui="agent-bus.unavailable"]').text()).toContain(AGENT_BUS_COPY.unavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.counts"]').text()).toBe('')
+    expect(wrapper.get('[data-ui="agent-bus.unavailable"]').text()).toBe('')
     await wrapper.get('[data-ui="agent-workspace.new-task"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-author.form"]').text()).toContain(AGENT_RUN_COPY.authorUnavailable)
+    expect(wrapper.get('[data-ui="agent-author.form"]').text()).not.toContain(AGENT_RUN_COPY.authorUnavailable)
     expect(mocks.listAgentRuns).not.toHaveBeenCalled()
   })
 
@@ -1554,7 +1562,7 @@ describe('GcAgentsView', () => {
     mocks.listAgentWorktreeOwners.mockResolvedValueOnce({ state: 'repositoryUnavailable', value: { repositoryPath: AGENT_TEST_REPOSITORY } })
     const { wrapper } = mountView()
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-runs.unavailable"]').text()).toContain(AGENT_RUN_COPY.unavailable)
+    expect(wrapper.get('[data-ui="agent-runs.unavailable"]').text()).not.toContain(AGENT_RUN_COPY.unavailable)
     expect(mocks.listAgentRuns).not.toHaveBeenCalled()
   })
 
@@ -1574,7 +1582,7 @@ describe('GcAgentsView', () => {
     const { wrapper } = mountView()
     await flushPromises()
     expect(wrapper.findAll('[data-run-id]')).toHaveLength(1)
-    expect(wrapper.get('[data-ui="agent-runs.worktrees"]').text()).toContain(AGENT_RUN_COPY.worktreeUnavailable)
+    expect(wrapper.get('[data-ui="agent-runs.worktrees"]').text()).not.toContain(AGENT_RUN_COPY.worktreeUnavailable)
   })
 
   it('opens the exact owned run from the worktree chip', async () => {
@@ -1743,7 +1751,7 @@ describe('GcAgentsView', () => {
     await flushPromises()
 
     expect(workspace.activeTabId).toBe(reviewTabId)
-    expect(wrapper.get('[data-ui="agent-workspace.return-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.return-unavailable"]').text()).not.toContain(AGENT_WORKSPACE_COPY.repositoryUnavailable)
     expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToHome)
     await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
     expect(shell.activeView).toBe('home')
@@ -1779,7 +1787,7 @@ describe('GcAgentsView', () => {
 
     expect(workspace.tabFor(originTabId)?.available).toBe(true)
     expect(originState.repoPath).toBe(AGENT_TEST_REPOSITORY)
-    expect(wrapper.get('[data-ui="agent-workspace.return-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.return-unavailable"]').text()).not.toContain(AGENT_WORKSPACE_COPY.repositoryUnavailable)
     expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToHome)
     await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
     expect(shell.activeView).toBe('home')
@@ -1835,19 +1843,19 @@ describe('GcAgentsView', () => {
     await flushPromises()
 
     expect(shell.canGoBack).toBe(true)
-    expect(wrapper.get('[data-ui="agent-runs.unavailable"]').text()).toContain(AGENT_RUN_COPY.unavailable)
+    expect(wrapper.get('[data-ui="agent-runs.unavailable"]').text()).not.toContain(AGENT_RUN_COPY.unavailable)
     expect(wrapper.get('[data-ui="agent-workspace"]').text()).toContain(agentRun().runId)
     expect(wrapper.find('[data-ui="agent-tooling.panel"]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).not.toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
     expect(wrapper.find('[data-ui="agent-history.ready"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="agent-workspace.workbench"]').exists()).toBe(true)
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.map"]').text()).toContain(AGENT_RUN_COPY.unavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.map"]').text()).not.toContain(AGENT_RUN_COPY.unavailable)
     await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.metrics.inspector"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.metrics.inspector"]').text()).not.toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
     await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
     expect(wrapper.get('[data-ui="agent-workspace.flows"]').text()).toContain('Flow library')
-    expect(wrapper.get('[data-ui="agent-workspace.return-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.return-unavailable"]').text()).not.toContain(AGENT_WORKSPACE_COPY.repositoryUnavailable)
     expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToHome)
     await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
     expect(shell.activeView).toBe('home')
@@ -1885,7 +1893,7 @@ describe('GcAgentsView', () => {
     useShellStore(pinia).openAgentRun(otherId)
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-workspace"]').text()).toContain(otherId)
-    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).not.toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
     expect(mocks.getAgentRunDetail).not.toHaveBeenCalledWith(otherId, null, null)
     expect(useShellStore(pinia).agentRunTarget).toBeNull()
   })
@@ -1899,7 +1907,7 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(wrapper.find('[data-ui="agent-runs.unavailable"]').exists()).toBe(true)
     expect(mocks.getAgentRunDetail).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).not.toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
     expect(wrapper.get('[data-ui="agent-workspace.view-flow"]').attributes('disabled')).toBeDefined()
   })
 

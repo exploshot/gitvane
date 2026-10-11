@@ -7,13 +7,12 @@ import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { onTablistKeydown } from '@/composables/useTablistKeyboard'
 import { MARKDOWN_TOOLBAR_ACTIONS, REVIEW_DRAFT_COPY as copy } from '@/constants/reviewDrafts'
 
-const props = withDefaults(defineProps<{ initialBody?: string; savedBody?: string; saving?: boolean; saveLabel?: string; disabled?: boolean; disabledReason?: string | null; inline?: boolean; contextLabel?: string | null; contextPath?: string | null; statusLabel?: string | null }>(), {
+const props = withDefaults(defineProps<{ initialBody?: string; savedBody?: string; saving?: boolean; saveLabel?: string; disabled?: boolean; inline?: boolean; contextLabel?: string | null; contextPath?: string | null; statusLabel?: string | null }>(), {
   initialBody: '',
   savedBody: '',
   saving: false,
   saveLabel: undefined,
   disabled: false,
-  disabledReason: null,
   inline: false,
   contextLabel: null,
   contextPath: null,
@@ -101,7 +100,6 @@ defineExpose({ focus: () => textarea.value?.focus() })
       </div>
       <textarea v-if="inline || mode === 'write'" ref="textarea" :value="body" class="rv-composer-input" :class="{ 'rv-composer-input--inline': inline }" rows="4" :placeholder="copy.placeholder" :disabled="saving || disabled" @input="onBodyInput" />
       <div v-else-if="!inline" class="rv-composer-preview" v-html="preview.length ? preview : `<p>${copy.emptyPreview}</p>`" />
-      <p v-if="disabled && disabledReason" class="rv-composer-error">{{ disabledReason }}</p>
       <footer class="rv-composer-actions">
         <GcButton :disabled="saving" @click="requestCancel">{{ copy.cancel }}</GcButton>
         <span v-if="inline && statusLabel" class="rv-composer-status">{{ statusLabel }}</span>

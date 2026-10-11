@@ -12,6 +12,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands: { openRepository, canon
 const { useOpenRepository } = await import('@/composables/useOpenRepository')
 const { useRepositoryNavigation } = await import('@/composables/useRepositoryNavigation')
 const { useRepositoryStore } = await import('@/stores/repository')
+const { useMessagesStore } = await import('@/stores/messages')
 const { useShellStore } = await import('@/stores/shell')
 const { useWorkspaceStore } = await import('@/stores/workspace')
 
@@ -112,6 +113,8 @@ describe('useOpenRepository', () => {
 
     expect(load).not.toHaveBeenCalled()
     expect(picker.error.value).toBe(REPOSITORY_COPY.grantPathMismatch)
+    expect(useMessagesStore().items).toMatchObject([{ identity: {
+      kind: 'repository-open', subject: '/repositories/expected' }, text: REPOSITORY_COPY.grantPathMismatch }])
   })
 
   it('loads the exact selected local endpoint path and opens the repository view', async () => {

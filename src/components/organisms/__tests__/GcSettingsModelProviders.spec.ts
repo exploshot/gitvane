@@ -1,3 +1,4 @@
+import { useMessagesStore } from '@/stores/messages'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -95,8 +96,7 @@ describe('GcSettingsModelProviders', () => {
     commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Pool unreadable' } })
     const wrapper = panel()
     await flushPromises()
-    expect(wrapper.findAll('[data-model-provider-lane-unavailable]')).toHaveLength(MODEL_PROVIDER_LANES.length)
-    expect(wrapper.get('[data-model-provider-lane-unavailable]').text()).toBe(copy.laneUnavailable)
+    expect(wrapper.text()).not.toContain(copy.laneUnavailable)
     expect(wrapper.findAll('[data-model-provider-lane-retry]')).toHaveLength(MODEL_PROVIDER_LANES.length)
     await wrapper.get('[data-model-provider-lane-retry]').trigger('click')
     await flushPromises()
@@ -148,7 +148,8 @@ describe('GcSettingsModelProviders', () => {
     commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'error', error: { code: 'agent_run', message: 'private detail' } })
     const wrapper = panel()
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toBe(copy.loadFailed)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === copy.loadFailed)).toBe(true)
     expect(wrapper.findAll('[data-model-provider-account]')).toHaveLength(0)
     expect(wrapper.text()).not.toContain('private detail')
     await wrapper.get('[data-model-provider-refresh]').trigger('click')
@@ -215,7 +216,8 @@ describe('GcSettingsModelProviders', () => {
     await wrapper.get('[data-model-provider-label]').setValue('Local model')
     await wrapper.get('[data-model-provider-endpoint]').setValue('http://localhost:11434')
     await wrapper.get('[data-model-provider-add-form]').trigger('submit')
-    expect(wrapper.get('[role="alert"]').text()).toBe(copy.invalidEndpoint)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === copy.invalidEndpoint)).toBe(true)
     expect(commands.addModelProviderAccount).not.toHaveBeenCalled()
   })
 
@@ -247,7 +249,8 @@ describe('GcSettingsModelProviders', () => {
     await wrapper.get('[data-model-provider-confirm-remove]').trigger('click')
     await flushPromises()
     expect(commands.removeModelProviderAccount).toHaveBeenCalledWith(account.id, snapshot.revision)
-    expect(wrapper.get('[role="alert"]').text()).toBe(copy.invalidChange)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === copy.invalidChange)).toBe(true)
     expect(wrapper.text()).not.toContain('private detail')
   })
 })

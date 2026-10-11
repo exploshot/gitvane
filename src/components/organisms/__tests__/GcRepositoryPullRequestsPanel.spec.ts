@@ -20,6 +20,7 @@ import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -230,7 +231,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
     repository.$patch({ loadState: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' } })
     await second.vm.$nextTick()
     expect(second.attributes('data-pr-panel-state')).toBe('unavailable')
-    expect(second.text()).toContain(COPY.repositoryUnavailable)
+    expect(second.text()).not.toContain(COPY.repositoryUnavailable)
     expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(1)
   })
 
@@ -363,7 +364,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.attributes('data-pr-panel-state')).toBe('unavailable')
     expect(wrapper.findComponent(GcPullRequestDashboard).exists()).toBe(false)
-    expect(wrapper.text()).toContain(COPY.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(COPY.repositoryUnavailable)
     expect(cachedProviderMapping(path, JSON.stringify([path, 'tab-1', 1]))).toBeNull()
     expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(1)
   })
@@ -473,7 +474,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
     const second = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
     expect(second.attributes('data-pr-panel-state')).toBe('resolved')
     await vi.waitFor(() => expect(second.attributes('data-pr-panel-state')).toBe('unavailable'))
-    expect(second.text()).toContain(COPY.unavailableHeading)
+    expect(second.text()).not.toContain(COPY.unavailableHeading)
     expect(second.text()).toContain('Repository not found (404)')
   })
 
@@ -522,7 +523,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
     const { wrapper } = mountPanel('/repos/group/project')
 
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('unavailable'))
-    expect(wrapper.text()).toContain(COPY.unavailableHeading)
+    expect(wrapper.text()).not.toContain(COPY.unavailableHeading)
     expect(wrapper.text()).toContain(message)
   })
 
@@ -538,10 +539,11 @@ describe('GcRepositoryPullRequestsPanel', () => {
     const { wrapper, pinia } = mountPanel('/repos/deleted-gitlab')
     await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('notLinked'))
     expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledWith(gitlabAccount.connectionId, gitlabLinked.providerAccountId, gitlabLinked.fullPath, '42')
-    expect(wrapper.text()).toContain(COPY.notLinkedReason.unavailable)
+    expect(wrapper.text()).not.toContain(COPY.notLinkedReason.unavailable)
+    expect(useMessagesStore(pinia).items.some(item => item.text === COPY.notLinkedReason.unavailable)).toBe(true)
     expect(wrapper.text()).not.toContain(COPY.errorHeading)
     expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
-    expect(useToastStore(pinia).items).toHaveLength(0)
+    expect(useToastStore(pinia).items.some(item => item.message === COPY.notLinkedReason.unavailable)).toBe(true)
   })
 
   it('shows unavailable without a failed job or toast when a linked GitLab path is reassigned', async () => {
@@ -556,10 +558,10 @@ describe('GcRepositoryPullRequestsPanel', () => {
     const { wrapper, pinia } = mountPanel('/repos/reassigned-gitlab')
     await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('notLinked'))
     expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledWith(gitlabAccount.connectionId, gitlabLinked.providerAccountId, gitlabLinked.fullPath, '42')
-    expect(wrapper.text()).toContain(COPY.notLinkedReason.unavailable)
+    expect(wrapper.text()).not.toContain(COPY.notLinkedReason.unavailable)
     expect(wrapper.text()).not.toContain(COPY.errorHeading)
     expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
-    expect(useToastStore(pinia).items).toHaveLength(0)
+    expect(useMessagesStore(pinia).items.some(item => item.text === COPY.notLinkedReason.unavailable)).toBe(true)
   })
 
   it('shows unavailable when linked mapping rejects with a typed identity change', async () => {
@@ -569,8 +571,8 @@ describe('GcRepositoryPullRequestsPanel', () => {
     })
     const { wrapper, pinia } = mountPanel('/repos/reassigned')
     await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('notLinked'))
-    expect(wrapper.text()).toContain(COPY.notLinkedReason.unavailable)
-    expect(useToastStore(pinia).items).toHaveLength(0)
+    expect(wrapper.text()).not.toContain(COPY.notLinkedReason.unavailable)
+    expect(useMessagesStore(pinia).items.some(item => item.text === COPY.notLinkedReason.unavailable)).toBe(true)
   })
 
   it('shows unavailable when repository link resolution reports a missing checkout', async () => {
@@ -579,8 +581,8 @@ describe('GcRepositoryPullRequestsPanel', () => {
     } })
     const { wrapper, pinia } = mountPanel('/repos/missing')
     await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('unavailable'))
-    expect(wrapper.text()).toContain(COPY.repositoryUnavailableHeading)
-    expect(wrapper.text()).toContain(COPY.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(COPY.repositoryUnavailableHeading)
+    expect(wrapper.text()).not.toContain(COPY.repositoryUnavailable)
     expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
     expect(useToastStore(pinia).items).toHaveLength(0)
   })
@@ -592,8 +594,9 @@ describe('GcRepositoryPullRequestsPanel', () => {
     const { wrapper } = mountPanel('/repos/group/project')
 
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('unavailable'))
-    expect(wrapper.text()).toContain(COPY.unavailableHeading)
-    expect(wrapper.text()).toContain('repository unavailable')
+    expect(wrapper.text()).not.toContain(COPY.unavailableHeading)
+    expect(wrapper.text()).not.toContain('repository unavailable')
+    expect(useMessagesStore().items.some(item => item.text === 'repository unavailable')).toBe(true)
   })
 
   it('renders an error state when repository link resolution rejects', async () => {
@@ -603,8 +606,9 @@ describe('GcRepositoryPullRequestsPanel', () => {
     const { wrapper } = mountPanel('/repos/group/project')
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('error'))
 
-    expect(wrapper.text()).toContain(COPY.errorHeading)
-    expect(wrapper.text()).toContain(message)
+    expect(wrapper.text()).not.toContain(COPY.errorHeading)
+    expect(wrapper.text()).not.toContain(message)
+    expect(useMessagesStore().items.some(item => item.text === message)).toBe(true)
   })
 
   it.each(['error result', 'IPC rejection'] as const)('renders unavailable when link resolution reports a missing repository by %s', async failure => {
@@ -614,8 +618,8 @@ describe('GcRepositoryPullRequestsPanel', () => {
 
     const { wrapper } = mountPanel('/repos/missing')
     await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('unavailable'))
-    expect(wrapper.text()).toContain(COPY.repositoryUnavailableHeading)
-    expect(wrapper.text()).toContain(COPY.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(COPY.repositoryUnavailableHeading)
+    expect(wrapper.text()).not.toContain(COPY.repositoryUnavailable)
     expect(wrapper.text()).not.toContain(COPY.notLinkedHeading)
     expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
   })
@@ -627,8 +631,8 @@ describe('GcRepositoryPullRequestsPanel', () => {
 
     const { wrapper } = mountPanel('remote://session/grant')
     await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('unavailable'))
-    expect(wrapper.text()).toContain(COPY.remoteSessionUnavailableHeading)
-    expect(wrapper.text()).toContain(COPY.remoteSessionUnavailable)
+    expect(wrapper.text()).not.toContain(COPY.remoteSessionUnavailableHeading)
+    expect(wrapper.text()).not.toContain(COPY.remoteSessionUnavailable)
     expect(wrapper.text()).not.toContain(COPY.repositoryUnavailableHeading)
   })
 
@@ -638,7 +642,8 @@ describe('GcRepositoryPullRequestsPanel', () => {
     } })
     const { wrapper } = mountPanel('remote://session/grant')
     await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('authorization'))
-    expect(wrapper.text()).toContain(REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session)
+    expect(wrapper.text()).not.toContain(REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session)
+    expect(useMessagesStore().items.some(item => item.text === REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session)).toBe(true)
     expect(wrapper.text()).not.toContain(COPY.repositoryUnavailableHeading)
   })
 
@@ -674,7 +679,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
     await wrapper.vm.$nextTick()
 
     expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('unavailable')
-    expect(wrapper.text()).toContain(COPY.repositoryUnavailableHeading)
+    expect(wrapper.text()).not.toContain(COPY.repositoryUnavailableHeading)
     expect(wrapper.text()).toContain(COPY.noRepository)
     expect(bindings.resolveRepositoryProviderLink).not.toHaveBeenCalled()
   })
@@ -684,7 +689,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
 
     const { wrapper } = mountPanel('/repos/unlinked')
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('notLinked'))
-    expect(wrapper.text()).toContain(COPY.notLinkedReason.unconnectedHost)
+    expect(wrapper.text()).not.toContain(COPY.notLinkedReason.unconnectedHost)
   })
 
   it('rechecks a previously unconnected host after an account change event', async () => {
@@ -705,8 +710,8 @@ describe('GcRepositoryPullRequestsPanel', () => {
 
     const { wrapper } = mountPanel('remote://session/grant')
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('unavailable'))
-    expect(wrapper.text()).toContain(COPY.repositoryUnavailableHeading)
-    expect(wrapper.text()).toContain(COPY.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(COPY.repositoryUnavailableHeading)
+    expect(wrapper.text()).not.toContain(COPY.repositoryUnavailable)
     expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
   })
 
@@ -726,7 +731,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
 
     const { wrapper } = mountPanel('/repos/unverified')
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('notLinked'))
-    expect(wrapper.text()).toContain(COPY.notLinkedReason.unverifiedCandidate)
+    expect(wrapper.text()).not.toContain(COPY.notLinkedReason.unverifiedCandidate)
     expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
   })
 
@@ -740,7 +745,8 @@ describe('GcRepositoryPullRequestsPanel', () => {
     const { wrapper } = mountPanel('/repos/group/renamed')
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('resolved'))
     expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledWith(account.connectionId, oldPathLinked.providerAccountId, 'group/old-name', '42')
-    expect(wrapper.findAll('[data-pr-panel-stale-remote]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-pr-panel-stale-remote]')).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.text === COPY.staleRemoteUrl(staleRemoteUrl.remoteFullPath, staleRemoteUrl.currentFullPath))).toBe(true)
   })
 
   it('uses exact providerAccountId matching to resolve the correct account among multiple on the same host', async () => {
@@ -779,7 +785,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
 
     const { wrapper } = mountPanel('/repos/group/project')
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('notLinked'))
-    expect(wrapper.text()).toContain(COPY.notLinkedReason.unconnectedAccount)
+    expect(wrapper.text()).not.toContain(COPY.notLinkedReason.unconnectedAccount)
     expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
   })
 
@@ -793,8 +799,8 @@ describe('GcRepositoryPullRequestsPanel', () => {
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('resolved'))
 
     const hints = wrapper.findAll('[data-pr-panel-stale-remote]')
-    expect(hints).toHaveLength(1)
-    expect(hints[0]?.text()).toBe(COPY.staleRemoteUrl(staleRemoteUrl.remoteFullPath, staleRemoteUrl.currentFullPath))
+    expect(hints).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.text === COPY.staleRemoteUrl(staleRemoteUrl.remoteFullPath, staleRemoteUrl.currentFullPath))).toBe(true)
   })
 
   it('shows no stale hint when the remote path is current', async () => {

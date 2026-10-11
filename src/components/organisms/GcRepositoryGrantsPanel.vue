@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -8,11 +8,17 @@ import { formatGrantedAt, REPOSITORY_GRANTS_COPY as copy } from '@/constants/rep
 import { useRepositoryGrants } from '@/composables/useRepositoryGrants'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import type { RepositoryGrantView } from '@/types/generated/bindings'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
-const { grants, unreadableCount, authorizing, loading, error, revokingIdentity, staleIdentity, load, revoke, authorize } = useRepositoryGrants()
+const { grants, authorizing, loading, error, revokingIdentity, staleIdentity, load, revoke, authorize } = useRepositoryGrants()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value,
   subject: () => copy.loading, failure: () => error.value?.message ?? null })
 const pendingRevoke = ref<RepositoryGrantView | null>(null)
+const backgroundTasks = useBackgroundTasksStore()
+watch(staleIdentity, identity => {
+  if (identity !== null) backgroundTasks.warn({ kind: 'component-progress', subject: copy.loading,
+    identityKey: identity }, copy.staleNotice)
+})
 
 onMounted(load)
 
@@ -37,19 +43,13 @@ async function confirmRevoke(): Promise<void> {
   <section data-ui="repo.grants" class="flex flex-col gap-gc-16">
     <p data-ui="repo.grants.description" class="text-tx2">{{ copy.description }}</p>
 
-    <div v-if="unreadableCount > 0" data-ui="repo.grants.recovery" role="alert" class="text-red">
-      {{ copy.unreadable(unreadableCount) }}
-    </div>
+
     <p class="text-tx2">{{ copy.authorizationHelp }}</p>
     <GcButton data-ui="repo.grants.authorize" :disabled="authorizing || revokingIdentity !== null" @click="authorize">{{ authorizing ? copy.authorizing : copy.authorize }}</GcButton>
 
 
-    <div v-if="error !== null" data-ui="repo.grants.error" role="alert" class="flex items-center gap-gc-8 text-red">
-      <span>{{ copy.loadErrorPrefix }}{{ error.message }}</span>
-      <GcButton data-ui="repo.grants.retry" size="default" variant="secondary" @click="load">{{ copy.retry }}</GcButton>
-    </div>
+    <div v-if="error !== null"><GcButton data-ui="repo.grants.retry" size="default" variant="secondary" @click="load">{{ copy.retry }}</GcButton></div>
 
-    <p v-if="staleIdentity !== null" data-ui="repo.grants.stale-notice" role="status" class="text-tx2">{{ copy.staleNotice }}</p>
 
     <p v-if="!loading && error === null && grants.length === 0" data-ui="repo.grants.empty" class="text-tx2">{{ copy.empty }}</p>
 

@@ -18,6 +18,7 @@ import { REVIEW_CANVAS_ICONS } from '@/constants/reviewAnalysis'
 import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_DIFF_SPLIT_MIN_WIDTH_PX, REVIEW_SCOPED_DIFF_COPY } from '@/constants/reviewDiff'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
+import { useMessagesStore } from '@/stores/messages'
 import type { DiffHunk, DiffLine, ProviderReviewComment, ReviewAnchor } from '@/types/generated/bindings'
 
 defineOptions({ inheritAttrs: false })
@@ -52,6 +53,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ dependencyDetails: [anchor: HTMLElement | null] }>()
 const preferences = useReviewDiffPreferencesStore()
+const messages = useMessagesStore()
 const wholeFileRevealed = ref(false)
 const shellRef = ref<HTMLElement | null>(null)
 const shellWidth = ref(Number.POSITIVE_INFINITY)
@@ -94,14 +96,11 @@ const {
   editingCommentId,
   actionError,
   draftRecord,
-  draftsUnavailable,
   draftsSaving,
-  draftLocked,
   commentActionsDisabled,
   lineKey,
   commentLineLabel,
   commentAffordanceLabel,
-  commentActionTitle,
   commentsFor,
   publishedThreadFor,
   lineHasExpandedContent,
@@ -116,15 +115,13 @@ const {
   cancelEditComment,
   saveEditComment,
 } = lineComments
+watch(actionError, failure => {
+  if (failure) messages.add({ key: `${props.reviewTabId}:${props.path}:${failure}`, severity: 'error',
+    source: draftCopy.addComment, text: failure, detail: props.path })
+})
 
 const commentingEnabled = computed(() => props.reviewTabId !== null && props.baseOid !== null && props.headOid !== null)
 const activeLine = computed(() => commentingPath.value === props.path ? commentingLine.value : null)
-const replyDisabledReason = computed(() => draftsUnavailable.value
-  ? draftRecord.value?.error ?? draftCopy.unavailable
-  : draftCopy.unconfirmedTitle)
-const editDisabledReason = computed(() => draftsUnavailable.value
-  ? draftRecord.value?.error ?? draftCopy.unavailable
-  : draftLocked.value ? draftCopy.unconfirmedTitle : undefined)
 const composerStatusLabel = computed(() => draftsSaving.value
   ? draftCopy.saving
   : draftRecord.value?.syncState === 'saved' ? draftCopy.saved : undefined)
@@ -206,8 +203,6 @@ function publishedResolved(line: DiffLine): boolean {
             class="line-comment-affordance"
             :aria-disabled="commentActionsDisabled ? 'true' : undefined"
             :aria-label="commentAffordanceLabel(path, line)"
-            :aria-description="commentActionsDisabled ? commentActionTitle() : undefined"
-            :title="commentActionTitle()"
             @click="onAffordanceClick(line, $event)"
           >
             <GcIcon
@@ -230,9 +225,7 @@ function publishedResolved(line: DiffLine): boolean {
               :pr-author="prAuthor"
               :resolved="publishedResolved(line)"
               resolve-disabled
-              :resolve-disabled-reason="draftCopy.resolveUnsupported"
               :reply-disabled="commentActionsDisabled"
-              :reply-disabled-reason="replyDisabledReason"
               :replying="replyingKey === lineKey(line)"
               @start-reply="openReply(line)"
               @cancel-reply="closeReply"
@@ -253,7 +246,6 @@ function publishedResolved(line: DiffLine): boolean {
                   :saving="draftsSaving"
                   :save-label="draftCopy.saveDraft"
                   :disabled="commentActionsDisabled"
-                  :disabled-reason="editDisabledReason"
                   @save="body => saveEditComment(comment.id, body)"
                   @cancel="cancelEditComment"
                 />
@@ -293,18 +285,10 @@ function publishedResolved(line: DiffLine): boolean {
               :saving="draftsSaving"
               :save-label="draftCopy.addComment"
               :disabled="commentActionsDisabled"
-              :disabled-reason="commentActionTitle()"
               @save="saveActiveComposerComment"
               @update:body="setComposerBody(path, line, $event)"
               @cancel="discardComposer"
             />
-            <p
-              v-if="actionError && (activeComposerMatches(line) || replyingKey === lineKey(line))"
-              role="alert"
-              class="rv-line-error"
-            >
-              {{ actionError }}
-            </p>
           </div>
         </template>
       </GcVirtualDiff>
@@ -350,6 +334,5 @@ function publishedResolved(line: DiffLine): boolean {
 }
 .rv-line-comment-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rv-line-comments button { text-decoration: underline; }
-.rv-line-error { color: var(--gc-red); }
 .line-comment-affordance { display: inline-flex; align-items: center; justify-content: center; }
 </style>

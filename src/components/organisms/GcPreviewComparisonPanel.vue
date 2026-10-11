@@ -10,6 +10,7 @@ import {
   PREVIEW_COMPARISON_WIDTH_PX, PREVIEW_COPY as copy,
 } from '@/constants/preview'
 import { usePreviewStore } from '@/stores/preview'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { PreviewState } from '@/stores/preview'
 import type { PreviewProposalLayer, ResolutionContext } from '@/types/generated/bindings'
 
@@ -29,6 +30,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ close: [] }>()
 const store = usePreviewStore()
+const backgroundTasks = useBackgroundTasksStore()
 const closeButton = ref<InstanceType<typeof GcButton> | null>(null)
 const pair = ref({ tabId: props.tabId, repositoryPath: props.repositoryPath,
   pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision,
@@ -75,6 +77,18 @@ const stale = computed(() => pair.value.tabId !== props.tabId
   || pair.value.pullRequestId !== props.pullRequestId
   || pair.value.baseRevision !== props.baseRevision
   || pair.value.headRevision !== props.headRevision)
+watch(stale, value => {
+  if (value) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
+    subject: copy.compare, identityKey: `${props.tabId}:stale-pair` }, copy.stalePair)
+})
+watch(stopError, value => {
+  if (value) backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: props.repositoryPath,
+    subject: copy.compare, identityKey: `${props.tabId}:stop` }, copy.stopRequired, null)
+})
+watch(configurationError, value => {
+  if (value) backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: props.repositoryPath,
+    subject: copy.compare, identityKey: `${props.tabId}:copy-configuration` }, value, null)
+})
 const availableMemory = typeof navigator === 'undefined' ? undefined
   : (navigator as Navigator & { deviceMemory?: number }).deviceMemory
 const maxActive = availableMemory !== undefined
@@ -283,8 +297,6 @@ defineExpose({
       </template>
       <GcButton v-if="stale" data-ui="preview.refresh-pair" @click="refreshPair">{{ copy.refreshPair }}</GcButton>
     </div>
-    <p v-if="stale && !repositoryUnavailable" role="status" data-ui="preview.stale-pair">{{ copy.stalePair }}</p>
-    <p v-if="stopError" role="status" data-ui="preview.stop-required">{{ copy.stopRequired }}</p>
     <GcButton v-if="stopError" data-ui="preview.retry-stop" @click="retryStop">{{ copy.retryStop }}</GcButton>
     <p v-if="!repositoryUnavailable && identicalRevisions" data-ui="preview.identical-revisions">{{ copy.sharedSession }}</p>
     <p v-if="!repositoryUnavailable && onDemand && !identicalRevisions" data-ui="preview.on-demand">{{ copy.onDemand }}</p>
@@ -299,7 +311,6 @@ defineExpose({
       <GcButton :disabled="stale || pair.baseRevision === null || view !== 'sideBySide' || repositoryUnavailable" @click="syncRoute">{{ copy.syncRoute }}</GcButton>
     </div>
     <p v-if="!repositoryUnavailable && copiedFrom !== null" data-ui="preview.configuration-source">{{ copy.configurationSource(copiedFrom) }}</p>
-    <p v-if="!repositoryUnavailable && configurationError !== null" role="status" data-ui="preview.configuration-error">{{ configurationError }}</p>
     <div class="comparison-sides" :class="{ 'comparison-sides--single': identicalRevisions || view !== 'sideBySide' }">
       <section v-if="!identicalRevisions" :hidden="view === 'after'" class="comparison-side" :aria-label="copy.before" data-ui="preview.before">
         <p v-if="pair.baseRevision === null" role="status">{{ copy.baseAbsent }}</p>

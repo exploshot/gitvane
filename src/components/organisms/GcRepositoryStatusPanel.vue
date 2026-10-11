@@ -17,12 +17,12 @@ import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { useWorkdirFileOpener } from '@/composables/useWorkdirFileOpener'
 import { useWorkingTreeRows } from '@/composables/useWorkingTreeRows'
-import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
-import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
 import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
@@ -33,8 +33,9 @@ const props = withDefaults(defineProps<{ selectedKey?: string | null; query?: st
 const emit = defineEmits<{ select: [path: string, group: RepositoryStatusGroup]; 'update:query': [query: string] }>()
 
 const store = useRepositoryStore()
+const messages = useMessagesStore()
 const historyPurge = useHistoryPurgeStore()
-const { loadState, ipcContractState, error, repoPath, status, stagingPending, stagingError, stagingBatch } = storeToRefs(store)
+const { loadState, repoPath, status, stagingPending, stagingError, stagingBatch } = storeToRefs(store)
 const ownership = useOwnershipGaps(() => repoPath.value)
 const { valid, rows, clean } = useWorkingTreeRows()
 const { query: fileQuery, filtered } = useFuzzyFileSearch(rows, row => [row.entry.path, row.entry.origPath].filter((path): path is string => typeof path === 'string'))
@@ -47,8 +48,20 @@ const listRef = ref<HTMLElement | null>(null)
 const scrollbarWidth = useScrollbarWidth(listRef)
 const knownClean = computed(() => loadState.value === 'ready' && valid.value && clean.value && stagingError.value === null && !stagingBatch.value.pending)
 const bulkPending = computed(() => stagingBatch.value.pending)
-const bulkFailures = computed(() => stagingBatch.value.failures)
 const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
+watch(() => workdirFileError.value?.message, failure => {
+  if (failure) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: REPOSITORY_STATUS_COPY.heading, text: failure,
+    detail: workdirFileError.value?.code })
+})
+watch(() => [store.error, stagingError.value] as const, ([repositoryFailure, stagingFailure]) => {
+  const seen = new Set<string>()
+  for (const failure of [repositoryFailure, stagingBatch.value.pending ? null : stagingFailure]) {
+    if (failure !== null && !seen.has(failure.message) && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)) {
+      seen.add(failure.message)
+      messages.add({ key: `status-panel:${repoPath.value}:${failure.message}`, severity: 'error', source: REPOSITORY_STATUS_COPY.heading, text: failure.message })
+    }
+  }
+})
 
 const stageableRows = () => filtered.value.filter(row => row.group !== 'staged')
 const unstageableRows = () => filtered.value.filter(row => row.group === 'staged')
@@ -129,12 +142,6 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
     class="flex min-h-0 min-w-0 flex-1 flex-col bg-bg font-sans"
     @keydown="onSelectedFileShortcut"
   >
-    <p v-if="stagingError && status !== null" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ stagingError.message }}</p>
-      <div v-if="bulkFailures.length > 0" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">
-        <p>{{ STAGING_COPY.failureCount(bulkFailures.length) }}</p>
-        <p v-for="failure in bulkFailures" :key="failure.path">{{ STAGING_COPY.failureDetail(failure.path, failure.message) }}</p>
-      </div>
-      <p v-if="workdirFileError" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ workdirFileError.code }}: {{ workdirFileError.message }}</p>
     <template v-if="loadState === 'ready' && valid">
       <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" />
       <GcFileSearch v-if="!knownClean" v-model="fileQuery" :matched="filtered.length" :total="rows.length" />
@@ -189,11 +196,8 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
     <div v-else data-ui="working-tree-notice" class="min-h-0 flex-1 overflow-y-auto">
       <GcEmptyState v-if="loadState === 'idle'" icon="repository" :line="REPOSITORY_STATUS_COPY.idle" />
       <div v-else-if="loadState === 'loading'" />
-      <div v-else-if="loadState === 'error'" role="alert">
-        <GcEmptyState icon="failed" :line="ipcContractState === 'bindings-out-of-date' ? IPC_CONTRACT_COPY.heading : REPOSITORY_COPY.errorHeading" :detail="error?.message ?? SHELL_COPY.ipcFailed" />
-      </div>
+      <template v-else-if="loadState === 'error'"></template>
       <div v-else-if="status === null && stagingError === null" />
-      <GcEmptyState v-else role="alert" icon="failed" :line="REPOSITORY_STATUS_COPY.unavailable" :detail="stagingError?.message ?? SHELL_COPY.invalidDto" />
     </div>
   </section>
 </template>

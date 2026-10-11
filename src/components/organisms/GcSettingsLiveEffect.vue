@@ -24,11 +24,11 @@ const branchLabel = computed(() => repositoryBranchLabel(
   repository.loadState === 'error' || repository.branchLoadError !== null,
   repository.branchesLoaded,
   repository.currentBranch?.name ?? null,
-  { unavailable: SETTINGS_ENGINE_COPY.repositoryUnavailable, loading: SETTINGS_ENGINE_COPY.branchLoading, detached: SETTINGS_ENGINE_COPY.detached },
+  { unavailable: '', loading: SETTINGS_ENGINE_COPY.branchLoading, detached: SETTINGS_ENGINE_COPY.detached },
 ))
 const sessionEffect = computed(() => {
   if (!restoreSessionOnLaunch.value) return SETTINGS_DETAIL_COPY.sessionOffEffect
-  if (savedWorkspaceTabCount.value === null) return SETTINGS_DETAIL_COPY.sessionEffectUnavailable
+  if (savedWorkspaceTabCount.value === null) return ''
   return SETTINGS_DETAIL_COPY.sessionTabsEffect(savedWorkspaceTabCount.value)
 })
 </script>
@@ -38,8 +38,6 @@ const sessionEffect = computed(() => {
     <h2 class="gc-settings-effect-heading">{{ SETTINGS_DETAIL_COPY.liveEffect }}</h2>
     <div class="gc-settings-effect-body">
       <section v-if="!loaded && (section.id === 'general' || section.id === 'appearance')" class="gc-settings-effect-card">
-        <h3>{{ SETTINGS_COPY.unavailableTitle }}</h3>
-        <p class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.settingsUnavailable }}</p>
       </section>
       <section v-else-if="section.id === 'general'" class="gc-settings-effect-card">
         <h3>{{ SETTINGS_DETAIL_COPY.session }}</h3>
@@ -80,7 +78,6 @@ const sessionEffect = computed(() => {
           <p class="gc-settings-effect-value">{{ modelProviders.snapshot.availableCapacity }}</p>
           <p class="gc-settings-description">{{ MODEL_PROVIDER_COPY.coolingCapacity }}: {{ modelProviders.snapshot.coolingCapacity }}</p>
         </template>
-        <p v-else class="gc-settings-description">{{ MODEL_PROVIDER_COPY.poolStatusUnavailable }}</p>
       </section>
       <section v-else-if="section.id === 'keyboard'" class="gc-settings-effect-card">
         <h3>{{ SETTINGS_DETAIL_COPY.shortcuts }}</h3>
@@ -96,7 +93,6 @@ const sessionEffect = computed(() => {
             <dt>{{ SETTINGS_COPY.storeSettingsRows }}</dt><dd>{{ store.appSettingsRows }}</dd>
             <dt>{{ SETTINGS_COPY.storeSessionRows }}</dt><dd>{{ store.workspaceSessionRows }}</dd>
           </dl>
-          <p v-else class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.identityUnavailable }}</p>
           <p class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.storeSnapshot }}</p>
         </section>
         <section class="gc-settings-effect-card">
@@ -110,7 +106,6 @@ const sessionEffect = computed(() => {
           <p class="gc-settings-effect-value">{{ application.name }}</p>
           <p class="font-mono text-tx2">{{ application.version }}</p>
         </template>
-        <p v-else class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.applicationUnavailable }}</p>
       </section>
       <section v-else class="gc-settings-effect-card">
         <h3>{{ SETTINGS_DETAIL_COPY.planned }}</h3>

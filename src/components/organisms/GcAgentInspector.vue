@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import { AGENT_MAP_COPY, AGENT_MAP_LAYOUT, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
+import { AGENT_MAP_COPY, AGENT_MAP_LAYOUT, AGENT_WORKBENCH_COPY } from '@/constants/agentRuns'
 import type { StatusTone } from '@/constants/shell'
 import type { AgentRun, AgentRunDetail, AgentWorktreeOwnership } from '@/types/generated/bindings'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
@@ -42,21 +42,20 @@ const tone = computed<StatusTone>(() => {
 <template>
   <aside class="agents-map-inspector" data-ui="agent-workspace.map.inspector">
     <h4>{{ AGENT_WORKBENCH_COPY.mapInspector }}</h4>
-    <GcEmptyState v-if="runUnavailable" icon="warning" :line="AGENT_WORKSPACE_COPY.selectedRunUnavailable" />
+    <div v-if="runUnavailable" />
     <template v-else-if="run !== null">
-      <GcStatusPill :tone="tone" :label="run.state" />
+      <GcStatusPill :tone="tone" :label="run.state === 'failed' || run.state === 'recoveryBlocked' ? '' : run.state" />
       <h3>{{ run.displayName ?? AGENT_WORKBENCH_COPY.runTitle(AGENT_WORKBENCH_COPY.runKinds[run.kind], run.runId.slice(0, AGENT_MAP_LAYOUT.shortId)) }}</h3>
-      <p>{{ AGENT_WORKBENCH_COPY.provider }}: {{ run.provider ?? AGENT_WORKBENCH_COPY.unknown }} · {{ run.runId }}</p>
-      <p>{{ AGENT_WORKBENCH_COPY.ticket }}: {{ run.ticketRef ?? AGENT_WORKBENCH_COPY.unknown }}</p>
+      <p v-if="run.provider !== null">{{ AGENT_WORKBENCH_COPY.provider }}: {{ run.provider }} · {{ run.runId }}</p>
+      <p v-if="run.ticketRef !== null">{{ AGENT_WORKBENCH_COPY.ticket }}: {{ run.ticketRef }}</p>
       <p v-if="visibleDetail !== null" data-ui="agent-workspace.map.current-step">{{ currentStepLabel }}:
-        {{ latestStep?.kind ?? AGENT_WORKBENCH_COPY.unknown }}</p>
+        {{ latestStep?.kind ?? '' }}</p>
       <h5 v-if="visibleDetail !== null">{{ latestEventLabel }}</h5>
-      <GcEmptyState v-if="historyPhase === 'unavailable' || historyPhase === 'error' || (historyPhase === 'ready' && visibleDetail === null)" icon="warning" :line="AGENT_WORKSPACE_COPY.unavailable" />
+      <div v-if="historyPhase === 'unavailable' || historyPhase === 'error' || (historyPhase === 'ready' && visibleDetail === null)" />
       <p v-else-if="visibleDetail !== null" data-ui="agent-workspace.map.latest-event">{{ latestEventText }}</p>
       <template v-if="visibleDetail !== null">
         <h5>{{ AGENT_MAP_COPY.worktree }}</h5>
         <p v-if="run.worktreePath !== null && worktreeAvailable" :title="visibleRepositoryText(run.worktreePath)">{{ visibleRepositoryText(run.worktreePath) }}</p>
-        <p v-else>{{ AGENT_MAP_COPY.unavailableWorktree }}</p>
       </template>
       <p>{{ AGENT_MAP_COPY.leaseHolder }}: {{ leaseHolder ?? AGENT_MAP_COPY.noLease }}</p>
       <GcButton size="row" @click="emit('openWorkbench')">{{ AGENT_WORKBENCH_COPY.openWorkbench }}</GcButton>

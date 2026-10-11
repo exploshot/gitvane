@@ -1,12 +1,15 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import GcAgentMap from '@/components/organisms/GcAgentMap.vue'
 import { AGENT_MAP_COPY, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import { agentRun } from '@/tests/support/agentRunFixtures'
+import { useMessagesStore } from '@/stores/messages'
 import type { AgentRunDetail } from '@/types/generated/bindings'
 import type { NodeCanvasGraph } from '@/types/nodeCanvas'
 
 enableAutoUnmount(afterEach)
+beforeEach(() => setActivePinia(createPinia()))
 
 const baseProps = {
   phase: 'ready' as const,
@@ -48,8 +51,8 @@ describe('GcAgentMap', () => {
       detail: { run, worktreeAvailability: 'missing', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null,
         egressDenials: [], egressDenialOverflow: 0 } })
     expect(wrapper.get('.agents-map-inspector').text()).toContain(run.runId)
-    expect(wrapper.get('.agents-map-inspector').text()).toContain(`${AGENT_WORKBENCH_COPY.ticket}: ${AGENT_WORKBENCH_COPY.unknown}`)
-    expect(wrapper.get('.agents-map-inspector').text()).toContain(AGENT_MAP_COPY.unavailableWorktree)
+    expect(wrapper.get('.agents-map-inspector').text()).not.toContain(AGENT_WORKBENCH_COPY.unknown)
+    expect(wrapper.get('.agents-map-inspector').text()).not.toContain(AGENT_MAP_COPY.unavailableWorktree)
     await wrapper.get('.agents-map-inspector button').trigger('click')
     expect(wrapper.emitted('openWorkbench')).toHaveLength(1)
     await wrapper.setProps({ runs: [agentRun({ ...run, state: 'failed', revision: run.revision + 1 })] })
@@ -73,7 +76,7 @@ describe('GcAgentMap', () => {
       nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 }
     await wrapper.setProps({ historyPhase: 'ready', detail })
     expect(inspector.get('[data-ui="agent-workspace.map.current-step"]').text()).toContain('admission')
-    expect(inspector.text()).toContain(AGENT_MAP_COPY.unavailableWorktree)
+    expect(inspector.text()).not.toContain(AGENT_MAP_COPY.unavailableWorktree)
 
     await wrapper.setProps({ historyPhase: 'loading' })
     expect(inspector.find('[data-ui="agent-workspace.map.current-step"]').exists()).toBe(false)
@@ -83,7 +86,7 @@ describe('GcAgentMap', () => {
     await wrapper.setProps({ runs: [run, other], selectedRunId: other.runId, selectedRun: other,
       historyPhase: 'ready' })
     expect(inspector.find('[data-ui="agent-workspace.map.current-step"]').exists()).toBe(false)
-    expect(inspector.text()).toContain(AGENT_WORKSPACE_COPY.unavailable)
+    expect(inspector.text()).not.toContain(AGENT_WORKSPACE_COPY.unavailable)
     expect(inspector.text()).not.toContain(AGENT_MAP_COPY.unavailableWorktree)
   })
 
@@ -127,7 +130,8 @@ describe('GcAgentMap', () => {
     await wrapper.get('[data-ui="agent-workspace.map.log-filter"]').setValue('beta')
     expect(wrapper.get('[data-ui="agent-workspace.map.console.lines"]').text()).toBe('beta')
     await wrapper.get('[data-ui="agent-workspace.map.console.commands"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.map.console.lines"]').text()).toBe(AGENT_WORKBENCH_COPY.commandsUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.map.console.lines"]').text()).toBe('')
+    expect(useMessagesStore().items.some(item => item.text === AGENT_WORKBENCH_COPY.commandsUnavailable)).toBe(true)
   })
 
   it('passes the graph through its single canvas slot', () => {

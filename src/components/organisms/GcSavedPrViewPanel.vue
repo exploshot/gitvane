@@ -8,18 +8,18 @@ import GcSavedPrViewRow from '@/components/molecules/GcSavedPrViewRow.vue'
 import GcSavedPrViewEditor from '@/components/organisms/GcSavedPrViewEditor.vue'
 import type { SavedPrViewEntry } from '@/composables/savedPrViewOrder'
 import { useSavedPrViewPanel } from '@/composables/useSavedPrViewPanel'
-import { SAVED_PR_VIEW_COPY, SAVED_PR_VIEW_COUNT_BUDGET } from '@/constants/savedPrViews'
+import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import type { SavedPrViewInput } from '@/types/generated/bindings'
 
 const NAMESPACE = 'saved-pr-views'
 
-const props = withDefaults(defineProps<{ accountId: string | null; accountFailure?: string | null }>(), { accountFailure: null })
+const props = defineProps<{ accountId: string | null }>()
 const store = useSavedPrViewsStore()
 const {
-  providerAccountId, entries, limit, truncated, loadState, loadError, countError,
+  providerAccountId, entries, loadState, loadError,
   selectedViewId, matchCounts, mutationPending,
-  reorderable, countsTruncated, nextSortOrder,
+  reorderable, nextSortOrder,
 } = storeToRefs(store)
 const { listRef, activeIndex, activate, onKeydown, reorder } = useSavedPrViewPanel(() => props.accountId)
 
@@ -93,15 +93,10 @@ async function confirmRemoval(id: string): Promise<void> {
     </GcExplorerSectionHeader>
 
     <div v-show="open" :aria-busy="loadState === 'loading'" :data-ui="`${NAMESPACE}.body`">
-      <p v-if="providerAccountId === null" :data-ui="`${NAMESPACE}.no-account`" :role="accountFailure === null ? undefined : 'status'" class="saved-view-panel-note">
-        {{ accountFailure === null ? SAVED_PR_VIEW_COPY.noAccount : SAVED_PR_VIEW_COPY.accountUnresolved(accountFailure) }}
-      </p>
-      <p v-else-if="loadError !== null" role="alert" :data-ui="`${NAMESPACE}.error`" class="saved-view-panel-note">{{ loadError }}</p>
+      <p v-if="providerAccountId === null" :data-ui="`${NAMESPACE}.no-account`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.noAccount }}</p>
+      <template v-else-if="loadError !== null"></template>
       <p v-else-if="loadState !== 'loading' && entries.length === 0" :data-ui="`${NAMESPACE}.empty`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.empty }}</p>
       <template v-else-if="entries.length > 0">
-        <p v-if="countError !== null" role="alert" :data-ui="`${NAMESPACE}.count-error`" class="saved-view-panel-note">{{ countError }}</p>
-        <p v-if="truncated" role="status" :data-ui="`${NAMESPACE}.truncated`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.truncated(limit) }}</p>
-        <p v-if="countsTruncated" role="status" :data-ui="`${NAMESPACE}.counts-truncated`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.countsTruncated(SAVED_PR_VIEW_COUNT_BUDGET) }}</p>
         <ul
           ref="listRef"
           role="listbox"

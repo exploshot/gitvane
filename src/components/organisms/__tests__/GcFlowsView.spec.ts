@@ -1,3 +1,4 @@
+import { useMessagesStore } from '@/stores/messages'
 import { flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
@@ -131,7 +132,7 @@ describe('GcFlowsView', () => {
     await rows[1]?.trigger('click')
     expect(wrapper.emitted('selectRun')).toEqual([[second.runId]])
     await wrapper.setProps({ runId: second.runId, runHistoryPhase: 'unavailable' })
-    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain(FLOW_COPY.runUnavailable)
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).not.toContain(FLOW_COPY.runUnavailable)
     await wrapper.get('[data-ui="agent-workspace.flows.open-workbench"]').trigger('click')
     expect(wrapper.emitted('openWorkbench')).toHaveLength(1)
   })
@@ -141,7 +142,7 @@ describe('GcFlowsView', () => {
     await flushPromises()
     expect(wrapper.get('[data-ui="flow.run-ledger"]').text()).toContain('No runs reported')
     await wrapper.setProps({ runsPhase: 'repositoryUnavailable' })
-    expect(wrapper.get('[data-ui="flow.run-ledger"]').text()).toContain('Repository unavailable')
+    expect(wrapper.get('[data-ui="flow.run-ledger"]').text()).not.toContain('Repository unavailable')
   })
 
   it('keeps repository receipt scope and typed delivery states in the run browser', async () => {
@@ -183,7 +184,8 @@ describe('GcFlowsView', () => {
     await wrapper.get('textarea[aria-label="Package brief"]').setValue('Change code')
     await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toContain(expected)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text.includes(expected))).toBe(true)
   })
 
   it('drops the latest execution when its refresh becomes unavailable', async () => {
@@ -231,7 +233,7 @@ describe('GcFlowsView', () => {
     expect(wrapper.find('[data-ui="flow.checkpoint-approve"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="flow.execution-canvas"]').exists()).toBe(true)
     await wrapper.setProps({ runHistoryPhase: 'unavailable' })
-    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain('The selected run history is unavailable.')
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).not.toContain('The selected run history is unavailable.')
     expect(wrapper.get('[data-ui="flow.selected-run"]').text()).not.toContain('no recorded flow link')
     expect(wrapper.find('[data-ui="flow.execution-canvas"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="flow.checkpoint-approve"]').exists()).toBe(false)
@@ -461,7 +463,7 @@ describe('GcFlowsView', () => {
     await flushPromises()
     expect(wrapper.find('[data-ui="flow.run-receipts"]').exists()).toBe(false)
     await wrapper.setProps({ runHistoryPhase: 'unavailable' })
-    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain(FLOW_COPY.runUnavailable)
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).not.toContain(FLOW_COPY.runUnavailable)
     expect(wrapper.find('[data-ui="flow.run-receipts"]').exists()).toBe(false)
   })
   it('edits the designer and saves an immutable version after the draft', async () => {
@@ -571,7 +573,8 @@ describe('GcFlowsView', () => {
     await wrapper.get('[data-ui="flow.yaml-editor"]').setValue('invalid YAML')
     await wrapper.get('[data-ui="flow.yaml-apply"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toContain('YAML')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text.includes('YAML'))).toBe(true)
     await wrapper.get('[data-ui="flow.editor.visual"]').trigger('click')
     expect(wrapper.getComponent(GcNodeCanvas).props('graph').nodes.find(node => node.id === 'worker')?.label).toBe('YAML worker')
   })

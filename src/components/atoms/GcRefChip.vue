@@ -35,7 +35,6 @@ function drop(event: DragEvent): void {
   <span
     :draggable="local()"
     :data-integration-target="branch?.fullName"
-    :title="branch === undefined ? undefined : integration?.targetReason(branch.fullName) ?? undefined"
     :data-valid-drop="branch !== undefined && integration?.validTarget(branch.fullName) === true"
     :data-ref-tone="tone"
     :class="[REF_TONES[tone], branch !== undefined && integration?.validTarget(branch.fullName) === true ? 'ring-2 ring-teal' : '']"

@@ -1,3 +1,4 @@
+import { useMessagesStore } from '@/stores/messages'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -87,7 +88,8 @@ describe('message-only amend', () => {
 
     expect(commands.createCommit).not.toHaveBeenCalled()
     expect(commands.amendCommit).not.toHaveBeenCalled()
-    expect(wrapper.get('[role="alert"]').text()).toBe(copy.invalidInput)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === copy.invalidInput)).toBe(true)
   })
 
   it('requires explicit retargeting after HEAD changes while a clean-tree amend is drafted', async () => {
@@ -157,7 +159,8 @@ describe('message-only amend', () => {
     await flushPromises()
 
     expect(commands.amendCommit).toHaveBeenCalledTimes(1)
-    expect(context.wrapper.get('[role="alert"]').text()).toBe('HEAD changed externally')
+    expect(context.wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === 'HEAD changed externally')).toBe(true)
     expect(context.workspace.commitDrafts[context.tab]).toMatchObject({ summary: MESSAGE, amend: true, amendHeadSha: HEAD })
     expect(context.wrapper.emitted('committed')).toBeUndefined()
     expect(context.refresh).not.toHaveBeenCalled()

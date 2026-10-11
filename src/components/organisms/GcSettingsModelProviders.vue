@@ -55,8 +55,7 @@ async function add(profile: AccountProfile): Promise<void> {
 </script>
 
 <template>
-  <p v-if="providers.error" class="gc-settings-description" role="alert">{{ providers.error }}</p>
-  <p v-if="eventError" class="gc-settings-description" role="status">{{ eventError }}</p>
+
   <GcSettingsGroup v-for="lane in MODEL_PROVIDER_LANES" :key="lane.id" :title="lane.label">
     <template v-if="providers.snapshot">
       <GcModelProviderAccount
@@ -78,7 +77,7 @@ async function add(profile: AccountProfile): Promise<void> {
       </div>
     </template>
     <template v-else>
-      <p class="gc-settings-row gc-settings-description" data-model-provider-lane-unavailable>{{ providers.loading ? copy.laneLoading : copy.laneUnavailable }}</p>
+      <p v-if="providers.loading" class="gc-settings-row gc-settings-description" data-model-provider-lane-unavailable>{{ copy.laneLoading }}</p>
       <div v-if="!providers.loading" class="gc-settings-row">
         <button type="button" class="gc-settings-button" :disabled="providers.pending" data-model-provider-lane-retry @click="providers.load()">{{ copy.retry }}</button>
       </div>

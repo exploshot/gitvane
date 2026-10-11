@@ -18,7 +18,6 @@ export const REPOSITORY_GRANTS_COPY = {
   confirmBody: 'GitVane will stop accessing this repository until you choose its folder again to authorize access.',
   confirmCancel: 'Cancel', confirmConfirm: 'Revoke access',
   staleNotice: 'That grant was already gone. The list below is now current.',
-  loadErrorPrefix: 'Repository access: ',
   retry: 'Retry',
   authorize: 'Choose folder to authorize', authorizing: 'Choosing folder…',
   unreadable: (count: number) => `${pluralize(count, 'saved repository access record')} could not be read. Access was not restored from these records. They are preserved for recovery.`,

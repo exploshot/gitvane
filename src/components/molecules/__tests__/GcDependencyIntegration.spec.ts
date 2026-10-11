@@ -26,6 +26,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useShellStore } from '@/stores/shell'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import type { AdvisoryCorpusStatus, DiffLine, AdvisoryFreshness, DependencyAnalysisScope, DependencyInsightReport, DiffFile, ProviderChangedFile } from '@/types/generated/bindings'
 
@@ -542,7 +543,8 @@ describe('dependency integration', () => {
     }, attachTo: document.body })
     await flushPromises()
     expect(wrapper.findAll('[data-dependency-token]')).toHaveLength(0)
-    expect(wrapper.get('[data-dependency-incomplete]').attributes('aria-label')).toBe(COPY.spanUnavailable)
+    expect(wrapper.find('[data-dependency-incomplete]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === COPY.spanUnavailable)).toBe(true)
   })
   it('pr and history views use the same analysis contract', async () => {
     const pr = mount(GcPrDiffViewer, {

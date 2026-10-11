@@ -1,6 +1,8 @@
 import { reactive } from 'vue'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { useMessagesStore } from '@/stores/messages'
 import GcPreviewComparisonPanel from '@/components/organisms/GcPreviewComparisonPanel.vue'
 import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
 import { PREVIEW_COPY } from '@/constants/preview'
@@ -45,6 +47,7 @@ const headId = `review:preview:after:${HEAD}`
 
 enableAutoUnmount(afterEach)
 beforeEach(() => {
+  setActivePinia(createPinia())
   vi.resetAllMocks()
   store.records = reactive({})
   store.stop.mockResolvedValue(true)
@@ -93,7 +96,7 @@ describe('GcPreviewComparisonPanel', () => {
     const wrapper = mount(GcPreviewComparisonPanel, { props })
     await wrapper.get(`[data-ui="${selector}"]`).trigger('click')
     const side = wrapper.get(`[data-ui="preview.${id === baseId ? 'before' : 'after'}"]`)
-    expect(side.text()).toContain(PREVIEW_COPY.unavailableReason('repository'))
+    expect(side.text()).not.toContain(PREVIEW_COPY.unavailableReason('repository'))
     await side.get('button').trigger('click')
     expect(store.open).toHaveBeenCalledWith(id)
   })
@@ -163,7 +166,8 @@ describe('GcPreviewComparisonPanel', () => {
     expect(sides.every(side => side.props('comparisonStale') === true)).toBe(true)
     expect(store.records[headId]).toMatchObject({ status: { kind: 'configured', session: { identity: { revision: HEAD }, generation: 2 } } })
     expect(store.stop).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-ui="preview.stale-pair"]').text()).toBe(PREVIEW_COPY.stalePair)
+    expect(wrapper.find('[data-ui="preview.stale-pair"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.stalePair)).toBe(true)
     await wrapper.get('[data-ui="preview.refresh-pair"]').trigger('click')
     await flushPromises()
     expect(store.stop).not.toHaveBeenCalledWith(baseId)
@@ -432,7 +436,7 @@ describe('GcPreviewComparisonPanel', () => {
     expect(store.stop).toHaveBeenCalledWith(baseId)
     expect(api.savePreviewProposal).not.toHaveBeenCalled()
     expect(api.revokePreviewAuthorization).not.toHaveBeenCalled()
-    expect(wrapper.get('[role="status"]').text()).toBe(PREVIEW_COPY.copyConfigurationFailed)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(PREVIEW_COPY.copyConfigurationFailed)
   })
 
   it('keeps approval after a settled unavailable Before session lookup', async () => {
@@ -482,7 +486,7 @@ describe('GcPreviewComparisonPanel', () => {
     expect(store.stop).toHaveBeenCalledWith(baseId)
     expect(api.savePreviewProposal).not.toHaveBeenCalled()
     expect(api.revokePreviewAuthorization).not.toHaveBeenCalled()
-    expect(wrapper.get('[role="status"]').text()).toBe(PREVIEW_COPY.copyConfigurationFailed)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(PREVIEW_COPY.copyConfigurationFailed)
   })
 
   it('keeps approval when the Before lookup fails during proposal save', async () => {
@@ -504,7 +508,7 @@ describe('GcPreviewComparisonPanel', () => {
     expect(api.savePreviewProposal).toHaveBeenCalledTimes(1)
     expect(api.revokePreviewAuthorization).not.toHaveBeenCalled()
     expect(api.authorizePreviewConfiguration).not.toHaveBeenCalled()
-    expect(wrapper.get('[role="status"]').text()).toBe(PREVIEW_COPY.copyConfigurationFailed)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(PREVIEW_COPY.copyConfigurationFailed)
   })
 
   it('keeps approval when a running Before session cannot be stopped', async () => {
@@ -525,7 +529,7 @@ describe('GcPreviewComparisonPanel', () => {
     expect(api.revokePreviewAuthorization).not.toHaveBeenCalled()
     expect(store.open).not.toHaveBeenCalled()
     expect(wrapper.find('[data-ui="preview.configuration-source"]').exists()).toBe(false)
-    expect(wrapper.get('[role="status"]').text()).toBe(PREVIEW_COPY.copyConfigurationFailed)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(PREVIEW_COPY.copyConfigurationFailed)
   })
 
   it.each([
@@ -615,7 +619,7 @@ describe('GcPreviewComparisonPanel', () => {
     await flushPromises()
     expect(store.open).toHaveBeenCalledWith(baseId, props.repositoryPath, props.pullRequestId, BASE, true)
     expect(wrapper.find('[data-ui="preview.configuration-source"]').exists()).toBe(false)
-    expect(wrapper.get('[role="status"]').text()).toBe(PREVIEW_COPY.copyConfigurationFailed)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(PREVIEW_COPY.copyConfigurationFailed)
   })
 
   it('does not report a copy when the reloaded Before session is unavailable', async () => {
@@ -636,7 +640,7 @@ describe('GcPreviewComparisonPanel', () => {
     await flushPromises()
     expect(api.revokePreviewAuthorization).toHaveBeenCalledWith(identity)
     expect(wrapper.find('[data-ui="preview.configuration-source"]').exists()).toBe(false)
-    expect(wrapper.get('[role="status"]').text()).toBe(PREVIEW_COPY.copyConfigurationFailed)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(PREVIEW_COPY.copyConfigurationFailed)
   })
 
   it('shows matching configuration with different local approval', () => {
@@ -664,7 +668,7 @@ describe('GcPreviewComparisonPanel', () => {
     expect(api.revokePreviewAuthorization).toHaveBeenCalledWith(identity)
     expect(store.open).not.toHaveBeenCalled()
     expect(wrapper.find('[data-ui="preview.configuration-source"]').exists()).toBe(false)
-    expect(wrapper.get('[role="status"]').text()).toBe(PREVIEW_COPY.copyConfigurationFailed)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(PREVIEW_COPY.copyConfigurationFailed)
   })
 
   it('hides the copy action when both proposals match', () => {

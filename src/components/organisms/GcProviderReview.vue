@@ -13,8 +13,9 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { bridgeReviewBusComment } from '@/api/agentBus'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { useAgentBusStore } from '@/stores/agentBus'
+import { useMessagesStore } from '@/stores/messages'
 import { useShellStore } from '@/stores/shell'
-import { PROVIDER_COPY as copy, PROVIDER_TERMINAL_CHECK_STATUSES } from '@/constants/providers'
+import { PROVIDER_COPY as copy, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_TERMINAL_CHECK_STATUSES } from '@/constants/providers'
 import { REVIEW_DIFF_COPY, reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
@@ -39,12 +40,20 @@ const jobLog = computed(() => reviews.jobLogs[props.id] ?? null)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => jobLog.value?.loading === true,
   repoPath: () => props.linkedRepositoryPath ?? null, subject: () => copy.jobLogLoading,
   identityKey: () => props.id, failure: () => jobLog.value?.error ?? null })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => {
+  const state = drafts.records[props.id]?.syncState
+  return state === 'resolving' || state === 'saving'
+}, repoPath: () => props.linkedRepositoryPath ?? null, subject: () => copy.title,
+  identityKey: () => props.id, failure: () => drafts.records[props.id]?.error ?? null })
 const commentGroups = computed(() => groupProviderComments(props.detail.comments.items))
 const agentBus = useAgentBusStore()
+const messages = useMessagesStore()
+watch(() => props.receipt, value => {
+  if (value?.confirmed) messages.add({ key: `review-receipt:${props.id}:${value.detail}`, severity: 'info', source: copy.title,
+    text: `${copy.confirmed} ${value.detail}` })
+})
 const shell = useShellStore()
-const reviewBridgeError = ref<string | null>(null)
 async function openAgentThread(group: { key: string; comments: readonly ProviderReviewComment[] }): Promise<void> {
-  reviewBridgeError.value = null
   const reviewRef = `${props.detail.request.webUrl}#thread=${group.key}`
   try {
     let bridge: BusReviewBridge | null = null
@@ -54,7 +63,8 @@ async function openAgentThread(group: { key: string; comments: readonly Provider
     if (bridge !== null) agentBus.focusBridge(bridge)
     shell.navigate({ view: 'agents', surface: shell.repositorySurface })
   } catch (reason) {
-    reviewBridgeError.value = reason instanceof Error ? reason.message : AGENT_BUS_COPY.reviewBridgeFailed
+    messages.add({ key: `review:bridge:${props.id}`, severity: 'error', source: copy.title,
+      text: reason instanceof Error ? reason.message : AGENT_BUS_COPY.reviewBridgeFailed })
   }
 }
 const finishReviewOpen = ref(false)
@@ -192,28 +202,10 @@ function updateAction(event: Event): void {
           <template #panel><slot name="stack-navigation" /></template>
         </GcMenuButton>
       </div>
-      <p v-if="finishReviewUnavailable" role="alert">{{ finishReviewUnavailable }}</p>
-      <p v-if="isDraftUnavailable" role="alert" :data-ui="drafts.records[id]?.syncState === 'authorization' ? 'review-draft.authorization' : 'review-draft.unavailable'">{{ drafts.records[id]?.error ?? draftCopy.unavailable }}</p>
-      <div v-if="isInterrupted" class="discard-review-confirm" role="alert" :aria-label="draftCopy.interruptedTitle">
-        <p><strong>{{ draftCopy.interruptedTitle }}</strong> {{ draftCopy.interruptedBody }}</p>
-        <p v-if="drafts.records[id]?.error">{{ drafts.records[id]?.error }}</p>
-        <p v-if="drafts.records[id]?.submitError">{{ drafts.records[id]?.submitError }}</p>
-        <div class="discard-review-confirm-actions">
-          <GcButton data-ui="review-draft.discard-interrupted" :disabled="unconfirmedBusy || drafts.records[id]?.submitting || submitting" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton>
-          <GcButton data-ui="review-draft.check-interrupted" :disabled="unconfirmedBusy || drafts.records[id]?.submitting || submitting" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton>
-        </div>
-      </div>
-      <div v-if="isUnconfirmed && !isDraftUnavailable" class="discard-review-confirm" role="alert" :aria-label="draftCopy.unconfirmedTitle">
-        <p><strong>{{ draftCopy.unconfirmedTitle }}</strong> {{ draftCopy.unconfirmedBody }}</p>
-        <p v-if="drafts.records[id]?.error">{{ drafts.records[id]?.error }}</p>
-        <p v-if="drafts.records[id]?.submitError">{{ drafts.records[id]?.submitError }}</p>
-        <div class="discard-review-confirm-actions">
-          <GcButton :disabled="unconfirmedBusy" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton>
-          <GcButton :disabled="unconfirmedBusy" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton>
-          <GcButton :disabled="unconfirmedBusy" @click="reopenDraftSubmission">{{ draftCopy.reopenSubmission }}</GcButton>
-          <GcButton variant="primary" :disabled="unconfirmedBusy" @click="confirmDraftSubmitted">{{ draftCopy.confirmSubmitted }}</GcButton>
-        </div>
-      </div>
+
+      
+      <div v-if="isInterrupted" class="discard-review-confirm"><GcButton data-ui="review-draft.discard-interrupted" :disabled="unconfirmedBusy || drafts.records[id]?.submitting || submitting" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton><GcButton data-ui="review-draft.check-interrupted" :disabled="unconfirmedBusy || drafts.records[id]?.submitting || submitting" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton></div>
+      <div v-if="isUnconfirmed && !isDraftUnavailable" class="discard-review-confirm"><GcButton :disabled="unconfirmedBusy" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton><GcButton :disabled="unconfirmedBusy" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton><GcButton :disabled="unconfirmedBusy" @click="reopenDraftSubmission">{{ draftCopy.reopenSubmission }}</GcButton><GcButton variant="primary" :disabled="unconfirmedBusy" @click="confirmDraftSubmitted">{{ draftCopy.confirmSubmitted }}</GcButton></div>
       <div v-if="confirmingDiscardReview" class="discard-review-confirm" role="alertdialog" :aria-label="draftCopy.discardReviewTitle">
         <p>{{ draftCopy.discardReviewBody }}</p>
         <div class="discard-review-confirm-actions">
@@ -241,12 +233,10 @@ function updateAction(event: Event): void {
         @clear-stack-scope="emit('clearStackScope')" />
     </div>
     <div v-else-if="section === 'comments'" class="review-comments">
-      <p v-if="reviewBridgeError" role="alert">{{ reviewBridgeError }}</p>
       <div v-for="group in commentGroups" :key="group.key">
       <GcPrCommentThread :comments="group.comments.map(toReviewThreadComment)"
         :pr-author="detail.request.author" :resolved="group.comments.some(comment => comment.resolved === true)"
-        resolve-disabled :resolve-disabled-reason="draftCopy.resolveUnsupported"
-        reply-disabled :reply-disabled-reason="draftCopy.replyRequiresDiff" />
+        resolve-disabled reply-disabled />
       <GcButton size="row" :data-ui="`review-bus.open.${group.key}`" @click="openAgentThread(group)">{{ AGENT_BUS_COPY.openReviewThread }}</GcButton>
       </div>
       <GcButton v-if="detail.comments.nextCursor" :disabled="busy" @click="emit('more', 'comments')">{{ copy.more }}</GcButton>
@@ -255,7 +245,7 @@ function updateAction(event: Event): void {
     <div v-else class="review-checks">
       <GcCiInsights :repository="ciRepository" :number="detail.request.number" :repo-path="linkedRepositoryPath ?? null" />
       <article v-for="(check, index) in checks" :key="`${check.id}:${index}`">
-        <strong>{{ check.name }}</strong><span>{{ check.conclusion ?? check.status }}</span>
+        <strong>{{ check.name }}</strong><span>{{ PROVIDER_FAILURE_CHECK_OUTCOMES.has(check.conclusion ?? check.status) ? '' : check.conclusion ?? check.status }}</span>
         <span v-if="check.headOid !== detail.request.headOid">{{ copy.outdated }}</span>
         <GcButton v-if="canOpenJobLog(check, index)"
           size="row" :disabled="jobLog?.loading === true" data-ui="provider-check.open-log" @click="reviews.openJobLog(id, check.id)">{{ copy.openJobLog }}</GcButton>
@@ -263,8 +253,6 @@ function updateAction(event: Event): void {
       </article>
       <section v-if="jobLog !== null" class="review-job-log" data-ui="provider-check.log">
         <GcButton size="row" @click="reviews.closeJobLog(id)">{{ copy.closeJobLog }}</GcButton>
-        <p v-if="jobLog.error" role="alert">{{ jobLog.error }}</p>
-        <p v-if="jobLog.log?.truncated" role="status">{{ copy.jobLogTruncated }}</p>
         <pre v-if="jobLog.log" data-ui="provider-check.log-text">{{ jobLog.log.lines.map(line => line.text).join('\n') }}</pre>
       </section>
       <GcButton v-if="detail.checks.nextCursor" :disabled="busy" @click="emit('more', 'checks')">{{ copy.more }} · {{ copy.checks }}</GcButton>
@@ -280,10 +268,9 @@ function updateAction(event: Event): void {
         <select :value="action" :disabled="submitting" :aria-label="copy.review" @change="updateAction"><option v-for="choice in detail.actions" :key="choice" :value="choice">{{ actionLabels[choice] }}</option></select>
         <GcButton variant="primary" :disabled="!canSubmit" @click="emit('submit')">{{ submitting ? copy.submitting : copy.submit }}</GcButton>
       </div>
-      <p v-if="receipt" role="status" :class="{ 'review-uncertain': !receipt.confirmed }">{{ receipt.confirmed ? copy.confirmed : copy.uncertain }} {{ receipt.detail }}</p>
     </form>
     <GcPrFinishReviewModal :open="finishReviewOpen" :comments="pendingComments"
-      :submitting="drafts.records[id]?.submitting ?? false" :submit-error="drafts.records[id]?.submitError ?? null"
+      :submitting="drafts.records[id]?.submitting ?? false"
       @close="closeFinishReview" @submit="submitFinishReview" />
   </section>
 </template>

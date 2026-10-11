@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { unwrapIpc } from '@/api/ipcResult'
 import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
 import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
@@ -58,7 +59,6 @@ const props = withDefaults(defineProps<{
   selectedStackId?: string | null
   selectedAnchor?: ReviewAnchor | null
   error?: string | null
-  showFailureDetail?: boolean
   recovery?: ReviewAnalysisRecovery | null
   repositoryUnavailable?: boolean
   loading?: boolean
@@ -69,7 +69,6 @@ const props = withDefaults(defineProps<{
   selectedStackId: null,
   selectedAnchor: null,
   error: null,
-  showFailureDetail: true,
   recovery: null,
   repositoryUnavailable: false,
   loading: false,
@@ -118,6 +117,11 @@ const view = useReviewDensity(
 const hotspotResult = ref<FileHotspots | null>(null)
 const ownership = useOwnershipGaps(() => props.repositoryPath)
 const hotspotError = ref<string | null>(null)
+const hotspotLoading = ref(false)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => hotspotLoading.value,
+  repoPath: () => props.repositoryPath ?? null, subject: () => copy.hotspotsUnavailable,
+  failure: () => hotspotError.value ?? (hotspotResult.value?.state === 'unavailable'
+    && ownership.repositoryAvailable.value ? copy.hotspotsUnavailable : null) })
 let hotspotRequest = 0
 watch(() => [props.repositoryPath, props.analysis?.scope.headOid,
   ownership.repositoryAvailable.value, ownership.repositoryRevision.value] as const,
@@ -137,6 +141,7 @@ async ([path, , repositoryAvailable], previous, onCleanup) => {
   const current = (): boolean => request === hotspotRequest
   const since = Math.floor(Date.now() / REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
   async function readHotspots(): Promise<void> {
+    hotspotLoading.value = true
     try {
       const result = unwrapIpc(await commands.getFileHotspots(repositoryPath, since))
       if (!current()) return
@@ -150,6 +155,8 @@ async ([path, , repositoryAvailable], previous, onCleanup) => {
         hotspotResult.value = null
         hotspotError.value = errorMessage(reason, copy.hotspotsUnavailable)
       }
+    } finally {
+      if (current()) hotspotLoading.value = false
     }
   }
   await readHotspots()
@@ -167,10 +174,10 @@ const confidence = computed(() => props.analysis?.confidence === null || props.a
 const needsRepository = computed(() => props.repositoryUnavailable)
 const canLinkRepository = computed(() => props.recovery === 'linkLocalRepository')
 const panelTitle = computed(() => needsRepository.value ? copy.noPlanTitle
-  : props.analysis?.intent ?? (props.error === null ? copy.noPlanTitle : copy.unavailableTitle))
+  : props.analysis?.intent ?? copy.noPlanTitle)
 const emptyDetail = computed(() => {
-  if (needsRepository.value) return props.showFailureDetail ? props.error ?? undefined : undefined
-  return props.error === null ? copy.noPlanBody : copy.unavailableBody
+  if (needsRepository.value || props.error !== null) return undefined
+  return copy.noPlanBody
 })
 const busy = computed(() => props.loading || props.analyzing)
 const actionLabel = computed(() => {
@@ -366,15 +373,13 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
     <div v-if="(analysis === null || needsRepository) && !busy" class="review-analysis-empty">
       <GcEmptyState
         :icon="REVIEW_ANALYSIS_ICONS.noPlan"
-        :line="needsRepository || error === null ? copy.noPlanTitle : copy.unavailableTitle"
+        :line="copy.noPlanTitle"
         :detail="emptyDetail"
       />
       <GcButton v-if="canLinkRepository" variant="primary" @click="emit('linkRepository')">{{ copy.linkLocalRepository }}</GcButton>
     </div>
     <template v-if="analysis !== null && !needsRepository">
-      <p v-if="hotspotResult?.state === 'unavailable' && hotspotError === null" class="review-analysis-unavailable" role="status">{{ copy.hotspotsUnavailable }}</p>
-      <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" />
-      <p v-if="hotspotError !== null" class="review-analysis-error" role="alert">{{ hotspotError }}</p>
+      <GcOwnershipGaps :result="ownership.result.value" />
       <section class="review-analysis-intent">
         <p class="review-analysis-label">{{ copy.intent }}</p>
         <p>{{ analysis.summary }}</p>

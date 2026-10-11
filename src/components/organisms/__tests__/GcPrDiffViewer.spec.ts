@@ -13,6 +13,7 @@ import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
 import type { DiffFile, ProviderChangedFile, ProviderReviewComment, ReviewAnchor, ReviewDraftDto } from '@/types/generated/bindings'
 
@@ -756,7 +757,8 @@ describe('GcPrDiffViewer', () => {
     await flushPromises()
 
     expect(useReviewDraftsStore().records['tab-1']?.draft?.comments ?? []).toHaveLength(0)
-    expect(wrapper.text()).toContain(REVIEW_DRAFT_COPY.anchorUnavailable)
+    expect(wrapper.text()).not.toContain(REVIEW_DRAFT_COPY.anchorUnavailable)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(REVIEW_DRAFT_COPY.anchorUnavailable)
     expect(commands.saveReviewDraft).not.toHaveBeenCalled()
     await useReviewDraftsStore().close('tab-1')
     wrapper.unmount()
@@ -791,7 +793,8 @@ describe('GcPrDiffViewer', () => {
     await flushPromises()
 
     expect(useReviewDraftsStore().records['tab-1']?.draft?.comments ?? []).toHaveLength(0)
-    expect(wrapper.text()).toContain(REVIEW_DRAFT_COPY.anchorCheckFailed)
+    expect(wrapper.text()).not.toContain(REVIEW_DRAFT_COPY.anchorCheckFailed)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(REVIEW_DRAFT_COPY.anchorCheckFailed)
     expect(wrapper.text()).not.toContain(REVIEW_DRAFT_COPY.anchorUnavailable)
     expect(commands.saveReviewDraft).not.toHaveBeenCalled()
     await useReviewDraftsStore().close('tab-1')

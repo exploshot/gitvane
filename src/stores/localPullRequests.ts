@@ -4,6 +4,7 @@ import { markRaw } from 'vue'
 import { errorMessage } from '@/utils/ipcError'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import {
   LOCAL_PULL_REQUEST_COPY,
   LOCAL_PULL_REQUEST_ID_PREFIX,
@@ -17,6 +18,8 @@ import {
   localPullRequestDiffRefusal,
   localPullRequestReadRefusal,
   localReviewThreadRefusal,
+  localCheckReason,
+  localCheckStatusCopy,
 } from '@/constants/localPullRequests'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
@@ -38,6 +41,21 @@ export interface LocalPullRequestIdentity {
 
 function reviewTaskKey(tabId: string, identity: LocalPullRequestIdentity): string {
   return JSON.stringify(['local', tabId, identity.repoPath, identity.localPullRequestId])
+}
+
+function publishCheckFailure(review: LocalReviewState, subject: string, message: string, detail?: string): void {
+  useMessagesStore().add({ key: `local-review:checks:${review.identity.repoPath}:${review.identity.localPullRequestId}:${subject}`,
+    identity: { kind: 'message', subject: JSON.stringify(['local-check', review.identity.repoPath, review.identity.localPullRequestId, subject]) },
+    severity: 'error', source: LOCAL_PULL_REQUEST_COPY.checks, text: message, detail })
+}
+
+function publishCheckRunFailures(review: LocalReviewState, run: LocalCheckRun): void {
+  for (const check of run.checks) {
+    if (check.status.kind === 'Passed') continue
+    const detail = [localCheckReason(check.status), check.output_excerpt].filter(Boolean).join('\n')
+    publishCheckFailure(review, `${run.head_oid}:${check.name}`,
+      LOCAL_PULL_REQUEST_COPY.checkFailure(check.name, localCheckStatusCopy(check.status)), detail)
+  }
 }
 
 function reportCachedLoadFailure(tabId: string, review: LocalReviewState, message: string, retry: () => Promise<unknown>): void {
@@ -497,13 +515,16 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         })
         if (result.status === 'error') {
           review.checksError = result.error.message
+          publishCheckFailure(review, 'load', result.error.message)
           return false
         }
         review.checkRun = result.data === null ? null : markRaw(result.data)
         review.checkVerdict = result.data?.verdict ?? { kind: 'NotRun' }
+        if (result.data !== null) publishCheckRunFailures(review, result.data)
         return true
       } catch (reason: unknown) {
         review.checksError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
+        publishCheckFailure(review, 'load', review.checksError)
         return false
       } finally {
         review.checksLoading = false
@@ -522,6 +543,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         })
         if (result.status === 'error') {
           review.checksError = result.error.message
+          publishCheckFailure(review, 'run', result.error.message)
           return false
         }
         if (result.data.kind === 'Refused') {
@@ -531,13 +553,16 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
             : reason.kind === 'GuestTaskUnsupported'
               ? LOCAL_PULL_REQUEST_COPY.checkGuestTaskUnsupported
               : JSON.stringify(reason)
+          publishCheckFailure(review, 'run', review.checksError)
           return false
         }
         review.checkRun = markRaw(result.data.data.run)
         review.checkVerdict = result.data.data.run.verdict
+        publishCheckRunFailures(review, result.data.data.run)
         return true
       } catch (reason: unknown) {
         review.checksError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
+        publishCheckFailure(review, 'run', review.checksError)
         return false
       } finally {
         review.checksLoading = false

@@ -31,7 +31,7 @@ watch(() => [props.reference.connectionId, props.reference.issueId, props.asset?
 onScopeDispose(() => { generation += 1; revoke() })
 </script>
 <template>
-  <span class="issue-avatar"><img v-if="url" :src="url" alt="" @error="revoke" /><button v-else-if="failed" type="button" class="issue-avatar-retry" :aria-label="ISSUE_ASSET_COPY.retry" :title="ISSUE_ASSET_COPY.failed" @click="load">{{ initials }}</button><span v-else aria-hidden="true">{{ initials }}</span></span>
+  <span class="issue-avatar"><img v-if="url" :src="url" alt="" @error="revoke" /><button v-else-if="failed" type="button" class="issue-avatar-retry" :aria-label="ISSUE_ASSET_COPY.retry" @click="load">{{ initials }}</button><span v-else aria-hidden="true">{{ initials }}</span></span>
 </template>
 <style scoped>
 .issue-avatar { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 100%; height: 100%; overflow: hidden; border-radius: inherit; }

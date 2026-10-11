@@ -1,14 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 
-import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { focusableWithin, trapTab } from '@/composables/useFocusTrap'
 import { CONTEXT_MENU_COPY, CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS, withoutEmptySeparatorGroups } from '@/constants/contextMenu'
 import type { ContextMenuAction, ContextMenuCommand } from '@/constants/contextMenu'
 
 const props = withDefaults(defineProps<{ actions: readonly ContextMenuAction[]; as?: string; label?: string | null }>(), { as: 'div', label: null })
 const menuLabel = computed(() => props.label === null ? CONTEXT_MENU_COPY.label : CONTEXT_MENU_COPY.labelFor(props.label))
-const reasonIdPrefix = `context-menu-reason-${useId()}`
 const visibleActions = computed(() => withoutEmptySeparatorGroups(props.actions))
 const emit = defineEmits<{ select: [id: string]; open: []; close: [] }>()
 
@@ -173,17 +171,11 @@ onBeforeUnmount(() => close())
       >
         <template v-for="action in visibleActions" :key="action.id">
           <div v-if="action.kind === 'separator'" role="separator" class="my-gc-4 border-t border-bd" />
-          <GcTooltip
-            v-else-if="action.kind === 'disabled'"
-            trigger-class="block w-full" :text="action.reason"
-          >
-            <button
-              type="button" role="menuitem" aria-disabled="true" :aria-describedby="`${reasonIdPrefix}-${action.id}`"
+            <button v-else-if="action.kind === 'disabled'"
+              type="button" role="menuitem" aria-disabled="true"
               class="block w-full cursor-not-allowed rounded-gc-4 px-gc-8 py-gc-6 text-left text-gc-12 opacity-dimmed"
               :class="action.destructive ? 'text-red' : 'text-tx'"
             >{{ action.label }}</button>
-            <span :id="`${reasonIdPrefix}-${action.id}`" class="sr-only">{{ action.reason }}</span>
-          </GcTooltip>
           <button
             v-else
             type="button" role="menuitem"

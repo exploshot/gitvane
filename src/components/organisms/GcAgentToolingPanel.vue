@@ -60,7 +60,6 @@ function activate(active: boolean): void {
 <template>
   <section class="flex flex-col gap-gc-12" data-ui="agent-tooling.panel">
     <h2 class="text-gc-14 font-semibold text-tx1">{{ copy.title }}</h2>
-    <p v-if="tooling.error" class="text-gc-12 text-tx3" role="alert" data-ui="agent-tooling.error">{{ agentToolingFailureLabel(tooling.error) }}</p>
     <GcCard class="p-gc-14" data-ui="agent-tooling.scope">
       <label class="flex items-center gap-gc-8 text-gc-12 text-tx2">
         {{ copy.scope }}
@@ -68,9 +67,7 @@ function activate(active: boolean): void {
           class="rounded border border-bd bg-bg text-tx1" @change="changeScope">
           <option v-for="option in AGENT_TOOLING_SCOPE_OPTIONS" :key="option" :value="option">{{ copy.scopeOptions[option] }}</option>
         </select>
-        <span v-else>{{ copy.scopeUnavailable }}</span>
       </label>
-      <p v-if="tooling.scopeError" role="alert">{{ agentToolingFailureLabel(tooling.scopeError) }}</p>
       <GcButton v-if="tooling.scopeError" size="row" @click="tooling.refreshScope()">{{ copy.retry }}</GcButton>
     </GcCard>
     <GcCard class="p-gc-14" data-ui="agent-tooling.grant">
@@ -78,7 +75,6 @@ function activate(active: boolean): void {
         <h3 class="text-gc-13 font-semibold text-tx2">{{ copy.grant }}</h3>
         <GcButton size="row" :disabled="tooling.busy" @click="tooling.refreshPreview()">{{ copy.preview }}</GcButton>
       </div>
-      <p v-if="tooling.previewError" role="alert" data-ui="agent-tooling.preview-error">{{ copy.previewUnavailable }}: {{ agentToolingFailureLabel(tooling.previewError) }}</p>
       <template v-if="tooling.preview">
         <dl class="break-all text-gc-12 text-tx2">
           <dt>{{ copy.role }}</dt><dd>{{ tooling.preview.roleTemplate.role }}</dd>
@@ -109,7 +105,6 @@ function activate(active: boolean): void {
     <GcCard class="p-gc-14" data-ui="agent-tooling.activation">
       <h3 class="text-gc-13 font-semibold text-tx2">{{ copy.activation }}</h3>
       <p class="text-gc-12 text-tx3">{{ copy.activationDetail }}</p>
-      <p v-if="tooling.configurationError" role="alert" data-ui="agent-tooling.configuration-error">{{ agentToolingFailureLabel(tooling.configurationError) }}</p>
       <GcButton v-if="tooling.configurationError" size="row" @click="tooling.refreshConfiguration()">{{ copy.retry }}</GcButton>
       <label class="block text-gc-12 text-tx2">{{ copy.serverId }}
         <select v-model="selectedServerId" :disabled="tooling.busy || (configuredServers.length === 0 && orphanedServers.length === 0)"
@@ -155,7 +150,6 @@ function activate(active: boolean): void {
         <GcButton size="row" :disabled="tooling.busy" @click="tooling.refreshCalls()">{{ copy.auditRefresh }}</GcButton>
       </div>
       <p class="text-gc-12 text-tx3">{{ copy.argumentsHidden }}</p>
-      <p v-if="tooling.auditError" role="alert">{{ copy.auditUnavailable }}: {{ agentToolingFailureLabel(tooling.auditError) }}</p>
       <p v-else-if="tooling.calls.length === 0">{{ copy.auditEmpty }}</p>
       <ol v-else class="divide-y divide-bd">
         <li v-for="call in tooling.calls" :key="call.sequence" class="break-all py-gc-8 text-gc-12 text-tx2">
@@ -169,7 +163,6 @@ function activate(active: boolean): void {
     <GcCard class="p-gc-14" data-ui="agent-tooling.proposals">
       <h3 class="text-gc-13 font-semibold text-tx2">{{ copy.proposal }}</h3>
       <p class="text-gc-12 text-tx3">{{ copy.proposalDetail }}</p>
-      <p class="text-gc-12 text-tx3">{{ copy.proposalUnavailable }}</p>
     </GcCard>
   </section>
 </template>

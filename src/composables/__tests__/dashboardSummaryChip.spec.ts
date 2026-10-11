@@ -40,7 +40,7 @@ describe('attentionChip', () => {
 
   it('captions a partial count with checked and unavailable repositories', () => {
     expect(attentionChip({ ...base, valid: false, unavailable: 3 }))
-      .toEqual({ value: '2', detail: DASHBOARD_SUMMARY_COPY.partialStatus(6, 3) })
+      .toEqual({ value: '2', detail: DASHBOARD_SUMMARY_COPY.partialStatus(6) })
   })
 
   it('shows an unknown value instead of a zero that cannot be trusted', () => {

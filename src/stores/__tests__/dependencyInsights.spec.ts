@@ -2,6 +2,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api/dependencyInsights'
 import { bindCorpusHotLifecycle, useDependencyInsightsStore } from '@/stores/dependencyInsights'
+import { useMessagesStore } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
 import { advisoryCorpusStatus, dependencyInsight, dependencySelection, dependencyComparison, deferred,
   FIRST_SCHEDULER_GENERATION, NEXT_SCHEDULER_GENERATION, scheduledCorpusSnapshot, corpusSyncOutcome, partialCorpusSyncOutcome } from '@/api/__tests__/dependencyInsightsFixtures'
 import { ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT, DEPENDENCY_GENERATION_STEP } from '@/constants/dependencyInsights'
@@ -126,7 +128,17 @@ describe('dependencyInsights store', () => {
     expect(api.getScheduledAdvisoryCorpusStatus).toHaveBeenCalledOnce()
     expect(store.schedulerFailed).toBe(true)
     expect(store.corpus.status).toBe('failed')
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useToastStore().items).toHaveLength(1)
     store.$dispose()
+  })
+  it('routes scheduled saturation to one toast and one footer message', () => {
+    const store = useDependencyInsightsStore()
+    const snapshot = validatedSnapshot(scheduledCorpusSnapshot(null, FIRST_SCHEDULER_GENERATION, 'scheduler saturated'))
+    store.applyScheduledCorpus(snapshot)
+    store.applyScheduledCorpus(snapshot)
+    expect(useMessagesStore().items).toMatchObject([{ text: 'scheduler saturated', count: 1 }])
+    expect(useToastStore().items).toHaveLength(1)
   })
   it('settles an explicit status request after a scheduled failure and rejects stale events', async () => {
     tauri.isTauri.mockReturnValue(true)

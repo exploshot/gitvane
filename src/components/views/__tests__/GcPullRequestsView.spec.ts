@@ -173,7 +173,7 @@ describe('GcPullRequestsView', () => {
     const wrapper = mount(GcPullRequestsView)
     await flushPromises()
 
-    expect(wrapper.text()).toContain(PROVIDER_COPY.accountRestoreFailed)
+    expect(wrapper.text()).not.toContain(PROVIDER_COPY.accountRestoreFailed)
     expect(wrapper.text()).not.toContain(details)
     expect(wrapper.text()).not.toContain(secondDetails)
     const restoreToasts = useToastStore().items.filter((toast) =>

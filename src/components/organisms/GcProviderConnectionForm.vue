@@ -6,11 +6,13 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { PROVIDER_COPY as copy, PROVIDER_ENDPOINTS, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_COUNTDOWN_TICK_MS } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile, ProviderSignInState, ProviderTokenKind } from '@/types/generated/bindings'
 
 const props = defineProps<{ busy: boolean }>()
 const emit = defineEmits<{ connect: [request: ProviderConnectRequest] }>()
 const providers = useProvidersStore()
+const backgroundTasks = useBackgroundTasksStore()
 const kind = ref<ProviderKind>('gitHub')
 const deployment = ref<ProviderDeployment>('cloud')
 const apiOrigin = ref<string>(PROVIDER_ENDPOINTS.gitHub.api)
@@ -28,7 +30,6 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => signingIn.va
   failure: () => providers.error })
 const githubReady = computed(() => providers.signInConfigured('gitHub'))
 const gitlabReady = computed(() => providers.signInConfigured('gitLab'))
-const unavailableProviders = computed(() => providers.availability?.providers.filter((entry) => !entry.configured) ?? [])
 const blocked = computed(() => props.busy || signingIn.value)
 const configured = computed(() => githubReady.value || gitlabReady.value)
 const stateCopy = computed(() => {
@@ -41,11 +42,9 @@ const stateCopy = computed(() => {
     default: return null
   }
 })
-const browserFailed = computed(() => status.value?.failure?.code === 'browserLaunchFailed')
-const accountInUse = computed(() => status.value?.failure?.code === 'accountInUse')
 const expired = computed(() => status.value?.state === 'expired')
 
-const copyState = ref<'idle' | 'copied' | 'failed'>('idle')
+const copyState = ref<'idle' | 'copied'>('idle')
 let copiedForCode: string | null = null
 
 const now = ref(Date.now())
@@ -73,7 +72,8 @@ async function copyUserCode(code: string): Promise<void> {
     await writeText(code)
     if (copiedForCode === code) copyState.value = 'copied'
   } catch {
-    if (copiedForCode === code) copyState.value = 'failed'
+    if (copiedForCode === code) backgroundTasks.recordFailure({ kind: 'component-progress',
+      subject: copy.signInTitle, identityKey: 'copy-sign-in-code' }, copy.signInCopyFailed, null)
   }
 }
 
@@ -150,8 +150,7 @@ function connect(): void {
         <GcButton variant="primary" :disabled="busy || signingIn || !gitlabReady" @click="signIn('gitLab')">{{ copy.signInGitlab }}</GcButton>
       </div>
     </template>
-    <p v-else class="provider-unavailable" role="status">{{ copy.signInUnavailable }} {{ copy.signInUnavailableHelp }}</p>
-    <p v-for="entry in unavailableProviders" :key="entry.kind" class="provider-help">{{ entry.kind === 'gitHub' ? copy.github : copy.gitlab }}: {{ entry.configurationError ?? copy.signInUnavailable }}</p>
+    
     <div v-if="status" class="provider-attempt" role="status">
       <p v-if="stateCopy && !signingIn">{{ stateCopy }}</p>
       <template v-if="status.userCode">
@@ -161,17 +160,13 @@ function connect(): void {
           <GcButton size="row" @click="copyCodeManually">{{ copy.signInCopyCode }}</GcButton>
         </div>
         <p class="provider-help provider-code-status" role="status">
-          {{ copyState === 'copied' ? copy.signInCopied : copyState === 'failed' ? copy.signInCopyFailed : copy.signInCodeHelp }}
+          {{ copyState === 'copied' ? copy.signInCopied : copy.signInCodeHelp }}
         </p>
       </template>
       <div v-if="status.verificationUrl" class="provider-verification-row">
         <p class="provider-verification">{{ copy.signInLink }}: <code>{{ status.verificationUrl }}</code></p>
         <GcButton size="row" @click="providers.openVerificationPage()">{{ copy.signInOpenVerification }}</GcButton>
       </div>
-      <p v-if="providers.verificationOpenError" class="provider-help provider-verification-failed" role="status">{{ providers.verificationOpenError }}</p>
-      <p v-if="browserFailed" class="provider-help">{{ copy.signInBrowserFailed }}</p>
-      <p v-if="accountInUse" class="provider-help provider-account-in-use">{{ copy.signInAccountInUse }}</p>
-      <p v-if="expired" class="provider-help provider-expired">{{ copy.signInExpired }}</p>
       <p v-else-if="remainingSeconds !== null" class="provider-help provider-expires">{{ copy.signInExpires }} {{ remainingSeconds }}{{ copy.signInSeconds }}</p>
       <GcButton v-if="expired" :disabled="busy || signingIn" @click="retrySignIn">{{ copy.signInRetry }}</GcButton>
       <GcButton v-else-if="signingIn" :disabled="busy || providers.signInCancelling" @click="providers.cancelSignIn()">{{ copy.signInCancel }}</GcButton>

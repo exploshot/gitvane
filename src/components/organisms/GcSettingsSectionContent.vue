@@ -46,11 +46,10 @@ function saveFontSize(): void {
 </script>
 
 <template>
-  <GcSettingsGroup v-if="section.comingSoon" :title="SETTINGS_DETAIL_COPY.unavailableGroup">
+  <GcSettingsGroup v-if="section.comingSoon" :title="SETTINGS_COPY.comingSoonTitle">
     <div class="gc-settings-row" aria-disabled="true">
       <div>
         <h4 class="gc-settings-label">{{ SETTINGS_COPY.comingSoonTitle }}</h4>
-        <p class="gc-settings-description">{{ SETTINGS_COPY.unavailableReason }}</p>
       </div>
     </div>
   </GcSettingsGroup>
@@ -108,7 +107,6 @@ function saveFontSize(): void {
         <span class="gc-settings-value">{{ store[field.key] }}</span>
       </div>
     </template>
-    <p v-else class="gc-settings-row gc-settings-description">{{ SETTINGS_DETAIL_COPY.identityUnavailable }} {{ SETTINGS_DETAIL_COPY.identityReason }}</p>
     <div class="gc-settings-row">
       <button type="button" class="gc-settings-button" @click="settings.loadIdentities()">{{ SETTINGS_DETAIL_COPY.refresh }}</button>
     </div>
@@ -118,6 +116,5 @@ function saveFontSize(): void {
       <div class="gc-settings-row"><span class="gc-settings-label">{{ SETTINGS_COPY.aboutName }}</span><span class="gc-settings-value">{{ application.name }}</span></div>
       <div class="gc-settings-row"><span class="gc-settings-label">{{ SETTINGS_COPY.aboutVersion }}</span><span class="gc-settings-value">{{ application.version }}</span></div>
     </template>
-    <p v-else class="gc-settings-row gc-settings-description">{{ SETTINGS_DETAIL_COPY.applicationUnavailable }}</p>
   </GcSettingsGroup>
 </template>

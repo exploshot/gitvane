@@ -1,3 +1,4 @@
+import { useMessagesStore } from '@/stores/messages'
 import { flushPromises, enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -94,7 +95,8 @@ describe('Dashboard central Open repository action', () => {
     expect(openRepository).toHaveBeenCalledTimes(1)
     expect(canonicalizeRepositoryPath).toHaveBeenCalledTimes(0)
     expect(load).toHaveBeenCalledTimes(0)
-    expect(wrapper.get('[role="alert"]').text()).toBe(refusal.message)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === refusal.message)).toBe(true)
   })
 
   it('leaves the dashboard unchanged when the picker is cancelled', async () => {

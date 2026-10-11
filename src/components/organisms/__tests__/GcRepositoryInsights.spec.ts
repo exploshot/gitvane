@@ -1,5 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
+import { useMessagesStore } from '@/stores/messages'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vue'
@@ -127,7 +128,7 @@ describe('repository insights', () => {
       await flushPromises()
       expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(1)
       expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
-      expect(wrapper.find('[data-ui="insights.unavailable"]').text()).toContain('remote session')
+      expect(wrapper.find('[data-ui="insights.unavailable"]').text()).not.toContain('remote session')
       expect(wrapper.find('[data-ui="insights.failure"]').exists()).toBe(false)
     },
   )
@@ -138,7 +139,7 @@ describe('repository insights', () => {
     } })
     const wrapper = mountInsights()
     await flushPromises()
-    expect(wrapper.find('[data-ui="insights.failure"]').text()).toContain('transport: Remote result mismatch')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('transport: Remote result mismatch')
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
   })
 
@@ -148,7 +149,7 @@ describe('repository insights', () => {
     } })
     const wrapper = mountInsights()
     await flushPromises()
-    expect(wrapper.find('[data-ui="insights.failure"]').text()).toContain('repository_not_in_session: Repository access denied')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('repository_not_in_session: Repository access denied')
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
   })
 
@@ -158,7 +159,7 @@ describe('repository insights', () => {
     } })
     const wrapper = mountInsights()
     await flushPromises()
-    expect(wrapper.find('[data-ui="insights.failure"]').text()).toContain('validation: Invalid index request')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('validation: Invalid index request')
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
     expect(commands.getRepositoryActivity).not.toHaveBeenCalled()
   })
@@ -169,7 +170,7 @@ describe('repository insights', () => {
     } })
     const wrapper = mountInsights()
     await flushPromises()
-    expect(wrapper.find('[data-ui="insights.failure"]').text()).toContain('validation: Invalid date range')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('validation: Invalid date range')
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
   })
 
@@ -179,7 +180,7 @@ describe('repository insights', () => {
     } })
     const wrapper = mountInsights()
     await flushPromises()
-    expect(wrapper.find('[data-ui="insights.failure"]').text()).toBe('provider_not_found: Requested item was deleted')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe('provider_not_found: Requested item was deleted')
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
   })
 
@@ -193,7 +194,7 @@ describe('repository insights', () => {
     await flushPromises()
     await vi.advanceTimersByTimeAsync(INSIGHTS_POLL_MS)
     await flushPromises()
-    expect(wrapper.find('[data-ui="insights.failure"]').text()).toContain('validation: Invalid history token')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('validation: Invalid history token')
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
     expect(commands.getCommitIndexProgress).toHaveBeenCalledTimes(1)
   })

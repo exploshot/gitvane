@@ -1,6 +1,7 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, shallowRef } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 
 import { mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import { isDiffContext, useDiffContext } from '@/composables/useDiffContext'
@@ -10,7 +11,7 @@ import type { DiffContext, DiffFile, DiffLine, IpcError, Result } from '@/types/
 const { getDiffContext } = vi.hoisted(() => ({ getDiffContext: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: { getDiffContext } }))
 enableAutoUnmount(afterEach)
-beforeEach(() => { getDiffContext.mockReset() })
+beforeEach(() => { setActivePinia(createPinia()); getDiffContext.mockReset() })
 
 const context: DiffContext = {
   id: 'snapshot-a', target: { kind: 'workdirToIndex' }, oldPathBytes: [102], newPathBytes: [102],

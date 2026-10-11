@@ -13,6 +13,7 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { REPO_SETTINGS_TABS, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { RepoSettingsTab } from '@/constants/repositoryWorkbench'
 import { useRepositoryStore } from '@/stores/repository'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import { commands } from '@/api/ipcCommands'
 import type {
@@ -57,6 +58,7 @@ const emit = defineEmits<{
 }>()
 const { repoPath, displayRepositoryPath, repositoryName, currentBranch, branchesLoaded, branchLoadError, loadState, remoteEntries, remoteEntriesLoaded, remoteEntriesError } = storeToRefs(useRepositoryStore())
 const { accounts, accountsLoading, accountLoadDetails } = storeToRefs(useProvidersStore())
+const backgroundTasks = useBackgroundTasksStore()
 const tab = ref<RepoSettingsTab>('general')
 const structuralMergeEnabled = ref<boolean | null>(null)
 const structuralMergePending = ref(false)
@@ -81,6 +83,8 @@ async function loadStructuralMergeSetting(path: string | null): Promise<void> {
       structuralMergeEnabled.value = null
       structuralMergeError.value = true
       osSandboxError.value = true
+      backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path,
+        subject: copy.settings, identityKey: 'repository-settings-read' }, copy.structuralMergeFailed, null)
     }
   }
 }
@@ -100,7 +104,11 @@ async function toggleOsSandboxAgents(): Promise<void> {
       osSandboxError.value = false
     }
   } catch {
-    if (repoPath.value === path) osSandboxError.value = true
+    if (repoPath.value === path) {
+      osSandboxError.value = true
+      backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path,
+        subject: copy.agents, identityKey: 'os-sandbox-setting' }, copy.osSandboxAgentsFailed, null)
+    }
   } finally {
     osSandboxPending.value = false
   }
@@ -123,6 +131,8 @@ async function toggleStructuralMergeSetting(): Promise<void> {
   } catch {
     if (repoPath.value === path) {
       structuralMergeError.value = true
+      backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path,
+        subject: copy.structuralMerge, identityKey: 'structural-merge-setting' }, copy.structuralMergeFailed, null)
     }
   } finally {
     structuralMergePending.value = false
@@ -146,7 +156,7 @@ const remoteIntegrations = computed(() => remoteEntries.value.map(remote => {
   if (label === null) return { name: remote.name, status: copy.providerUnknown }
   let accountStatus: string
   if (accountsLoading.value) return { name: remote.name, status: label }
-  if (accountLoadDetails.value !== null) accountStatus = copy.providerLoadFailed
+  if (accountLoadDetails.value !== null) accountStatus = label
   else if (matchingAccounts.length === 0) accountStatus = copy.providerNotConnected
   else accountStatus = copy.providerConnected(matchingAccounts.map(account => account.login).join(', '))
   return { name: remote.name, status: `${label} · ${accountStatus}` }
@@ -169,12 +179,12 @@ watch(tab, selected => {
       <p v-else-if="repoPath === null">{{ copy.noRepository }}</p>
       <dl v-else-if="tab === 'general'">
         <dt>{{ copy.path }}</dt><dd>{{ displayRepositoryPath }}</dd>
-        <dt>{{ copy.branch }}</dt><dd>{{ loadState === 'error' || branchLoadError ? copy.repositoryUnavailable : !branchesLoaded ? '' : currentBranch?.name ?? copy.detached }}</dd>
-        <dt>{{ copy.remotes }}</dt><dd>{{ loadState === 'error' || branchLoadError || remoteEntriesError ? copy.repositoryUnavailable : !remoteEntriesLoaded ? '' : remoteEntries.length ? remoteEntries.map(remote => remote.name).join(', ') : copy.noRemotes }}</dd>
-        <dt>{{ copy.structuralMerge }}</dt><dd><button type="button" data-ui="repo.settings.structural-merge" :aria-pressed="structuralMergeEnabled === true" :disabled="structuralMergePending || structuralMergeEnabled === null && !structuralMergeError" @click="toggleStructuralMergeSetting">{{ structuralMergeError ? copy.structuralMergeFailed : structuralMergeEnabled === null ? copy.structuralMergeLoading : structuralMergeEnabled ? copy.structuralMergeEnabled : copy.structuralMergeDisabled }}</button></dd>
+        <dt>{{ copy.branch }}</dt><dd>{{ loadState === 'error' || branchLoadError ? '' : !branchesLoaded ? '' : currentBranch?.name ?? copy.detached }}</dd>
+        <dt>{{ copy.remotes }}</dt><dd>{{ loadState === 'error' || branchLoadError || remoteEntriesError ? '' : !remoteEntriesLoaded ? '' : remoteEntries.length ? remoteEntries.map(remote => remote.name).join(', ') : copy.noRemotes }}</dd>
+        <dt>{{ copy.structuralMerge }}</dt><dd><button type="button" data-ui="repo.settings.structural-merge" :aria-pressed="structuralMergeEnabled === true" :disabled="structuralMergePending || structuralMergeEnabled === null && !structuralMergeError" @click="toggleStructuralMergeSetting">{{ structuralMergeError ? copy.retry : structuralMergeEnabled === null ? copy.structuralMergeLoading : structuralMergeEnabled ? copy.structuralMergeEnabled : copy.structuralMergeDisabled }}</button></dd>
       </dl>
       <template v-else-if="tab === 'integrations'">
-        <p v-if="loadState === 'error' || branchLoadError || remoteEntriesError" role="status">{{ copy.repositoryUnavailable }}</p>
+        <div v-if="loadState === 'error' || branchLoadError || remoteEntriesError" />
         <div v-else-if="!remoteEntriesLoaded" />
         <p v-else-if="remoteIntegrations.length === 0">{{ copy.noRemotes }}</p>
         <dl v-else><template v-for="remote in remoteIntegrations" :key="remote.name"><dt data-ui="repo.settings.integration.name">{{ remote.name }}</dt><dd data-ui="repo.settings.integration.status">{{ remote.status }}</dd></template></dl>
@@ -182,7 +192,7 @@ watch(tab, selected => {
       </template>
       <div v-else-if="tab === 'agents'">
         <p>{{ copy.osSandboxAgentsDescription }}</p>
-        <button type="button" data-ui="repo.settings.os-sandbox-agents" :aria-pressed="osSandboxAgentsEnabled === true" :disabled="osSandboxPending || osSandboxAgentsEnabled === null && !osSandboxError" @click="toggleOsSandboxAgents">{{ osSandboxError ? copy.osSandboxAgentsFailed : osSandboxAgentsEnabled === null ? copy.osSandboxAgentsLoading : osSandboxAgentsEnabled ? copy.osSandboxAgentsEnabled : copy.osSandboxAgentsDisabled }}</button>
+        <button type="button" data-ui="repo.settings.os-sandbox-agents" :aria-pressed="osSandboxAgentsEnabled === true" :disabled="osSandboxPending || osSandboxAgentsEnabled === null && !osSandboxError" @click="toggleOsSandboxAgents">{{ osSandboxError ? copy.retry : osSandboxAgentsEnabled === null ? copy.osSandboxAgentsLoading : osSandboxAgentsEnabled ? copy.osSandboxAgentsEnabled : copy.osSandboxAgentsDisabled }}</button>
       </div>
       <GcRepositorySubmoduleSettings
         v-else-if="tab === 'submodules'"
@@ -202,7 +212,6 @@ watch(tab, selected => {
         @add-subtree="(prefix, remoteUrl, gitRef, squash) => emit('addSubtree', prefix, remoteUrl, gitRef, squash)"
         @reload-submodules="emit('reloadSubmodules')"
       />
-      <p v-else>{{ copy.rulesUnavailable }}</p>
     </div>
   </section>
 </template>

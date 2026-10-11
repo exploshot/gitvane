@@ -7,7 +7,7 @@ import GcAddSubtreeForm from '@/components/molecules/GcAddSubtreeForm.vue'
 import GcSubtreeList from '@/components/molecules/GcSubtreeList.vue'
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
-import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBMODULE_TRUNCATION_LABELS } from '@/constants/submodules'
+import { SUBMODULE_COPY, SUBMODULE_PRESENCE_LABELS } from '@/constants/submodules'
 import type {
   IpcError, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry,
 } from '@/types/generated/bindings'
@@ -90,17 +90,11 @@ watch(() => props.repoPath, closeAddSubtreeModal)
       </header>
       <p v-if="repoPath === null || submoduleState === 'idle'" :data-ui="`${NAMESPACE}.idle`">{{ SUBMODULE_COPY.idle }}</p>
       <div v-else-if="submoduleState === 'loading'" />
-      <p v-else-if="submoduleError" role="alert" :data-ui="`${NAMESPACE}.error`" class="text-red">{{ submoduleError.message }}</p>
-      <template v-else>
+      <template v-else-if="!submoduleError">
         <p v-if="submodules.length === 0 && submoduleIssues.length === 0" :data-ui="`${NAMESPACE}.empty`">{{ SUBMODULE_COPY.empty }}</p>
-        <section v-if="submoduleIssues.length > 0" :data-ui="`${NAMESPACE}.issues`" :aria-label="SUBMODULE_COPY.repositoryIssues">
-          <p>{{ SUBMODULE_COPY.repositoryIssues }}</p>
-          <p v-for="issue in submoduleIssues" :key="`${issue.path}:${issue.reason}`" :data-ui="`${NAMESPACE}.issue`"><span v-if="issue.path !== null">{{ issue.path }} · </span>{{ SUBMODULE_ISSUE_LABELS[issue.reason] }}</p>
-        </section>
         <button v-for="submodule in submodules" :key="submodule.path" type="button" :data-ui="`${NAMESPACE}.submodule`" class="submodule-row" :aria-pressed="submodule.path === selectedSubmodule" @click="emit('selectSubmodule', submodule.path)">
-          {{ submodule.path }} <small>{{ SUBMODULE_PRESENCE_LABELS[submodule.presence.kind] }}</small>
+          {{ submodule.path }} <small>{{ submodule.presence.kind === 'refused' ? '' : SUBMODULE_PRESENCE_LABELS[submodule.presence.kind] }}</small>
         </button>
-        <p v-if="submoduleTruncation" role="status" :data-ui="`${NAMESPACE}.truncated`">{{ SUBMODULE_TRUNCATION_LABELS[submoduleTruncation] }}</p>
       </template>
     </section>
     <section :data-ui="`${NAMESPACE}.detail`" class="submodule-settings-detail">
@@ -110,7 +104,7 @@ watch(() => props.repoPath, closeAddSubtreeModal)
         :state="submoduleInspectState" :error="submoduleInspectError" :issues="submoduleIssuesFor(selectedSubmodule)"
         :openable="submoduleOpenable" :subtrees="subtrees" :subtree-complete="subtreeComplete" :subtree-state="subtreeState" :subtree-error="subtreeError"
         :repo-path="repoPath" :is-subtree-pull-pending="isSubtreePullPending"
-        :action-pending="submoduleActionPending" :action-error="submoduleActionError"
+        :action-pending="submoduleActionPending"
         @close="emit('closeSubmodule')" @retry="emit('retrySubmodule')" @open="path => emit('openSubmodule', path)"
         @init="emit('initSubmodule')" @sync-url="emit('syncSubmoduleUrl')" @update="emit('updateSubmodule')" @remove="emit('removeSubmodule')"
         @pull-subtree="pullSubtree"
@@ -125,7 +119,7 @@ watch(() => props.repoPath, closeAddSubtreeModal)
       <GcSubtreeList
         :namespace="`${NAMESPACE}.subtrees`"
         :subtrees="subtrees" :subtree-complete="subtreeComplete" :subtree-state="subtreeState" :subtree-error="subtreeError"
-        :repo-path="repoPath" :is-pull-pending="isSubtreePullPending" :action-error="submoduleActionError"
+        :repo-path="repoPath" :is-pull-pending="isSubtreePullPending"
         @pull="pullSubtree"
       />
     </section>

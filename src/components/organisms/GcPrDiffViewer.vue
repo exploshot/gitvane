@@ -40,6 +40,7 @@ import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import { useReviewLineComments } from '@/composables/useReviewLineComments'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { useMessagesStore } from '@/stores/messages'
 import type { DiffHunk, DiffLine, ProviderChangedFile, ProviderReviewComment, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
 
 const props = defineProps<{ files: readonly ProviderChangedFile[]; selectedPath?: string | null
@@ -54,6 +55,7 @@ const emit = defineEmits<{ selectedPath: [value: string | null]; clearStackScope
 
 const preferences = useReviewDiffPreferencesStore()
 const reviews = useReviewTabsStore()
+const messages = useMessagesStore()
 const { mode } = storeToRefs(preferences)
 
 const lineComposer = ref<{ focus: () => void } | null>(null)
@@ -71,14 +73,11 @@ const {
   editingCommentId,
   actionError,
   draftRecord,
-  draftsUnavailable,
   draftsSaving,
-  draftLocked,
   commentActionsDisabled,
   lineKey,
   commentLineLabel,
   commentAffordanceLabel,
-  commentActionTitle,
   commentsFor,
   publishedThreadFor,
   lineHasExpandedContent,
@@ -93,6 +92,10 @@ const {
   cancelEditComment,
   saveEditComment,
 } = lineComments
+watch(actionError, failure => {
+  if (failure) messages.add({ key: `${props.reviewTabId}:${props.selectedPath}:${failure}`, severity: 'error',
+    source: draftCopy.addComment, text: failure, detail: props.selectedPath ?? undefined })
+})
 useBackgroundStatusTask({ kind: 'component-progress',
   status: () => ({ state: draftsSaving.value, error: draftRecord.value?.error ?? null }),
   repoPath: () => props.linkedRepositoryPath ?? null, subject: () => draftCopy.saving,
@@ -431,14 +434,7 @@ function downloadPatch(): void {
       </div>
       <div class="ml-auto flex items-center gap-gc-8">
         <span
-          v-if="draftsUnavailable"
-          class="text-gc-11 text-tx3"
-          role="status"
-        >
-          {{ draftRecord?.error ?? draftCopy.unavailable }}
-        </span>
-        <span
-          v-else-if="draftRecord?.syncState === 'saved'"
+          v-if="draftRecord?.syncState === 'saved'"
           class="text-gc-11 text-tx3"
           role="status"
         >
@@ -636,8 +632,6 @@ function downloadPatch(): void {
                         class="line-comment-affordance"
                         :aria-disabled="commentActionsDisabled ? 'true' : undefined"
                         :aria-label="commentAffordanceLabel(selectedFile.path, line)"
-                        :aria-description="commentActionsDisabled ? commentActionTitle() : undefined"
-                        :title="commentActionTitle()"
                         @click="openComposer(line, $event)"
                       >
                         {{ REVIEW_DIFF_COPY.addCommentGlyph }}
@@ -657,9 +651,7 @@ function downloadPatch(): void {
                           :pr-author="prAuthor ?? ''"
                           :resolved="publishedThreadFor(selectedFile.path, line).some(comment => comment.resolved === true)"
                           resolve-disabled
-                          :resolve-disabled-reason="draftCopy.resolveUnsupported"
                           :reply-disabled="commentActionsDisabled"
-                          :reply-disabled-reason="draftsUnavailable ? (draftRecord?.error ?? draftCopy.unavailable) : draftCopy.unconfirmedTitle"
                           :replying="replyingKey === lineKey(line)"
                           @start-reply="openReply(line)"
                           @cancel-reply="closeReply"
@@ -680,7 +672,6 @@ function downloadPatch(): void {
                               :saving="draftsSaving"
                               :save-label="draftCopy.saveDraft"
                               :disabled="commentActionsDisabled"
-                              :disabled-reason="draftsUnavailable ? (draftRecord?.error ?? draftCopy.unavailable) : (draftLocked ? draftCopy.unconfirmedTitle : undefined)"
                               @save="body => saveEditComment(comment.id, body)"
                               @cancel="cancelEditComment"
                             />
@@ -720,18 +711,10 @@ function downloadPatch(): void {
                           :saving="draftsSaving"
                           :save-label="draftCopy.addComment"
                           :disabled="commentActionsDisabled"
-                          :disabled-reason="commentActionTitle()"
                           @save="saveActiveLineComment"
                           @update:body="setComposerBody(selectedFile.path, line, $event)"
                           @cancel="discardComposer"
                         />
-                        <p
-                          v-if="actionError && (activeComposerMatches(line) || replyingKey === lineKey(line))"
-                          role="alert"
-                          class="rv-line-error"
-                        >
-                          {{ actionError }}
-                        </p>
                       </div>
                     </template>
                   </GcDiffHunk>
@@ -802,7 +785,6 @@ function downloadPatch(): void {
 .rv-line-comment-pending { font-size: var(--gc-size-10); padding: var(--gc-size-1) var(--gc-size-6); border-radius: var(--gc-size-14); background: var(--gc-ac); color: var(--gc-bg); }
 .rv-line-comment-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rv-line-comments button { text-decoration: underline; }
-.rv-line-error { color: var(--gc-red); }
 @media (max-width: 760px) {
   .diff-layout { grid-template-columns: 1fr; grid-template-rows: minmax(var(--gc-size-96), 25%) minmax(0, 1fr); }
   .diff-toolbar > div:last-child { width: 100%; margin-left: 0; }

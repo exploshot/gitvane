@@ -29,6 +29,7 @@ import { diffTargetKey } from '@/composables/useDiffTarget'
 import type { DiffFileSummary, DiffTarget } from '@/types/generated/bindings'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 
 const props = defineProps<{
   repoPath: string
@@ -49,9 +50,9 @@ const props = defineProps<{
 }>()
 const historyPurge = useHistoryPurgeStore()
 const repository = useRepositoryStore()
+const messages = useMessagesStore()
 const emit = defineEmits<{ select: [path: string, comparison: WorkingComparison]; 'update:query': [query: string]; prioritize: [paths: readonly string[]]; mutateFile: [path: string, verb: 'stage' | 'unstage']; ignoreFile: [path: string] }>()
 const bulkPending = computed(() => props.stagingBatch?.pending === true)
-const bulkFailures = computed(() => props.stagingBatch?.failures ?? [])
 const query = computed({ get: () => props.query, set: value => emit('update:query', value) })
 const comparisons: WorkingComparison[] = ['workdirToIndex', 'indexToHead']
 const groupId = `working-changes-${useId()}`
@@ -68,6 +69,10 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => peerLoading.
   identityKey: () => peerComparison.value, failure: () => peerError.value })
 const activeSettled = computed(() => props.loadedFor?.repoPath === props.repoPath && props.loadedFor.target === diffTargetKey(props.target))
 const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
+watch(() => workdirFileError.value?.message, failure => {
+  if (failure) messages.add({ key: `${props.repoPath}:${failure}`, severity: 'error', source: copy.changes, text: failure,
+    detail: workdirFileError.value?.code })
+})
 const peerCounts = useDiffFileStats()
 const peerViewport = computed(() => peerComparison.value === 'workdirToIndex' ? unstagedViewport.value : stagedViewport.value)
 const viewport = useDiffStatsViewport(peerViewport, peerCounts.prioritize)
@@ -218,11 +223,6 @@ onScopeDispose(() => { generation += 1 })
 <template>
   <div class="working-changes-lists" data-working-changes-lists @keydown="onSelectedFileShortcut">
     <GcFileSearch v-model="query" :matched="matched" :total="total" />
-    <div v-if="bulkFailures.length > 0" role="alert" class="changes-bulk-failures">
-      <p>{{ STAGING_COPY.failureCount(bulkFailures.length) }}</p>
-      <p v-for="failure in bulkFailures" :key="failure.path">{{ STAGING_COPY.failureDetail(failure.path, failure.message) }}</p>
-    </div>
-    <p v-if="workdirFileError" role="alert" class="changes-error">{{ workdirFileError.code }}: {{ workdirFileError.message }}</p>
     <section v-for="group in groups" :key="group.comparison" class="changes-group" :class="{ collapsed: !expanded[group.comparison] }" :data-comparison="group.comparison">
       <div class="changes-heading">
         <button type="button" class="changes-disclosure" :aria-expanded="expanded[group.comparison]" :aria-controls="`${groupId}-${group.comparison}`" :aria-busy="group.loading" @click="expanded[group.comparison] = !expanded[group.comparison]">
@@ -244,7 +244,6 @@ onScopeDispose(() => { generation += 1 })
                 :class="group.comparison === 'workdirToIndex' ? 'changes-file-action-stage' : 'changes-file-action-unstage'"
                 :disabled="stagingEnabled !== true || bulkPending || group.updating?.has(row.path) === true"
                 :aria-label="group.comparison === 'workdirToIndex' ? STAGING_COPY.stageFile(row.path) : STAGING_COPY.unstageFile(row.path)"
-                :title="stagingEnabled === true ? undefined : CONTEXT_MENU_COPY.unavailable.historyReadOnly"
                 :data-staging-verb="group.comparison === 'workdirToIndex' ? 'stage' : 'unstage'"
                 @click="chooseFileAction(group.comparison === 'workdirToIndex' ? 'stage' : 'unstage', row.path, group.comparison)"
               >{{ group.comparison === 'workdirToIndex' ? STAGING_COPY.stageGlyph : STAGING_COPY.unstageGlyph }}</button>
@@ -253,17 +252,13 @@ onScopeDispose(() => { generation += 1 })
         </div>
         <p v-if="!group.loading && group.rows.length === 0 && group.error === null" class="changes-message" data-changes-empty>{{ query.trim() ? FILE_SEARCH_COPY.empty : group.empty }}</p>
       </div>
-      <div v-if="group.error" class="changes-error" role="alert">
-        <span>{{ group.error }}</span>
-        <button type="button" @click="loadPeer">{{ copy.retry }}</button>
-      </div>
+      <div v-if="group.error" class="changes-error"><button type="button" @click="loadPeer">{{ copy.retry }}</button></div>
     </section>
   </div>
 </template>
 
 <style scoped>
 .working-changes-lists { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
-.changes-bulk-failures { flex: none; padding: var(--gc-size-5) var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); color: var(--gc-red); font-size: var(--gc-size-11); }
 .changes-group { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .changes-group.collapsed { flex: none; }
 .changes-heading { display: flex; align-items: center; flex: none; gap: var(--gc-size-6); height: var(--gc-size-32); padding: 0 var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-panel); color: var(--gc-tx2); font-size: var(--gc-size-12); text-align: left; }

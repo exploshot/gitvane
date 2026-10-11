@@ -6,6 +6,7 @@ import { MAX_LINE_NUMBER } from '@/constants/diff'
 import { DIFF_CONTEXT, DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import type { DiffContextDirection, DiffContextGap } from '@/constants/diffContext'
 import { commands } from '@/api/ipcCommands'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { DiffContext, DiffFile, DiffLine } from '@/types/generated/bindings'
 
 function lineNumber(value: unknown): value is number {
@@ -79,6 +80,7 @@ export function useDiffContext(
 ) {
   const gaps = shallowRef<readonly DiffContextGap[]>([])
   const unavailableReason = shallowRef<string | null>(null)
+  const backgroundTasks = useBackgroundTasksStore()
   let original: readonly DiffContextGap[] = []
   let generation = 0
   const requests = new Map<number, { cancelled: boolean }>()
@@ -103,12 +105,25 @@ export function useDiffContext(
     const next = file.value
     if (next === null || next === undefined || repoPath.value === null || next.binary || next.hunks.length === 0) return
     if (next.context === null || next.context === undefined) {
-      unavailableReason.value = next.contextUnavailableReason ?? DIFF_CONTEXT_COPY.unavailable
+      const message = next.contextUnavailableReason ?? DIFF_CONTEXT_COPY.unavailable
+      unavailableReason.value = message
+      backgroundTasks.warn({ kind: 'component-progress', repoPath: repoPath.value,
+        subject: DIFF_CONTEXT_COPY.unavailable, identityKey: next.newPath ?? next.oldPath }, message)
       return
     }
-    if (!isDiffContext(next.context)) { unavailableReason.value = DIFF_CONTEXT_COPY.invalidSnapshot; return }
+    if (!isDiffContext(next.context)) {
+      unavailableReason.value = DIFF_CONTEXT_COPY.invalidSnapshot
+      backgroundTasks.warn({ kind: 'component-progress', repoPath: repoPath.value,
+        subject: DIFF_CONTEXT_COPY.unavailable, identityKey: next.newPath ?? next.oldPath }, DIFF_CONTEXT_COPY.invalidSnapshot)
+      return
+    }
     const initial = initialGaps(next, next.context)
-    if (initial === null) { unavailableReason.value = DIFF_CONTEXT_COPY.invalidSnapshot; return }
+    if (initial === null) {
+      unavailableReason.value = DIFF_CONTEXT_COPY.invalidSnapshot
+      backgroundTasks.warn({ kind: 'component-progress', repoPath: repoPath.value,
+        subject: DIFF_CONTEXT_COPY.unavailable, identityKey: next.newPath ?? next.oldPath }, DIFF_CONTEXT_COPY.invalidSnapshot)
+      return
+    }
     original = initial
     gaps.value = initial
   }, { immediate: true, flush: 'sync' })

@@ -1,11 +1,14 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcCommitHash from '@/components/molecules/GcCommitHash.vue'
 import { COMMIT_HASH_COPY } from '@/constants/commitHash'
+import { useMessagesStore } from '@/stores/messages'
 import { childCommit, rootCommit } from './repositoryFixtures'
 
 enableAutoUnmount(afterEach)
+beforeEach(() => { setActivePinia(createPinia()) })
 afterEach(() => { vi.unstubAllGlobals() })
 
 function mockClipboard(writeText = vi.fn().mockResolvedValue(undefined)) {
@@ -53,7 +56,8 @@ describe('GcCommitHash', () => {
     const wrapper = mount(GcCommitHash, { props: { sha: childCommit.sha } })
     await wrapper.get('[data-ui="commit-hash.copy"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[role="status"]').text()).toBe(COMMIT_HASH_COPY.failed)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(COMMIT_HASH_COPY.failed)
     await wrapper.get('[data-ui="commit-hash.copy"]').trigger('click')
     await flushPromises()
     expect(writeText).toHaveBeenCalledTimes(2)
@@ -70,6 +74,6 @@ describe('GcCommitHash', () => {
     await flushPromises()
     expect(writeText).toHaveBeenCalledOnce()
     expect(writeText).toHaveBeenCalledWith(childCommit.sha)
-    expect(wrapper.get('[role="status"]').text()).toBe('')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
   })
 })

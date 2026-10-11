@@ -2,11 +2,10 @@
 import { computed } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcTechnicalDetails from '@/components/molecules/GcTechnicalDetails.vue'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
-import { remoteConnectionBannerVisible, remoteLossDetails } from '@/composables/remoteConnectionPresentation'
+import { remoteConnectionBannerVisible } from '@/composables/remoteConnectionPresentation'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
-import { REMOTE_CONNECTION_BANNER_COPY, WORKSPACE_TAB_REMOTE_FALLBACK_HOST } from '@/constants/remoteConnect'
+import { REMOTE_CONNECTION_BANNER_COPY } from '@/constants/remoteConnect'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 
@@ -20,21 +19,6 @@ const repositoryUnavailable = computed(() => props.unavailableReason !== null &&
   && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(props.unavailableReason))
 const visible = computed(() => record.value !== null
   && (repositoryUnavailable.value || remoteConnectionBannerVisible(record.value.health)))
-const host = computed(() => record.value?.host ?? WORKSPACE_TAB_REMOTE_FALLBACK_HOST)
-const message = computed(() => {
-  const health = record.value?.health
-  if (health === undefined) return ''
-  if (health.status === 'reconnecting') return REMOTE_CONNECTION_BANNER_COPY.reconnecting(host.value)
-  if (health.status === 'disconnected') return REMOTE_CONNECTION_BANNER_COPY[health.reason](host.value)
-  if (repositoryUnavailable.value) return REMOTE_CONNECTION_BANNER_COPY.repositoryUnavailable(host.value)
-  return ''
-})
-
-const lossDetails = computed(() => {
-  const health = record.value?.health
-  return health?.status === 'disconnected' && health.cause !== null ? remoteLossDetails(health.cause) : null
-})
-
 async function connectAgain(): Promise<void> {
   const current = record.value
   if (current === null || connections.connecting) return
@@ -52,7 +36,6 @@ async function connectAgain(): Promise<void> {
     class="remote-connection-banner"
   >
     <GcIcon name="remote" size="control" />
-    <span class="min-w-0 flex-1 truncate">{{ message }}</span>
     <button
       v-if="record?.health.status === 'disconnected' || repositoryUnavailable"
       type="button"
@@ -63,12 +46,6 @@ async function connectAgain(): Promise<void> {
     >
       {{ connections.connecting ? REMOTE_CONNECTION_BANNER_COPY.connectAgainPending : REMOTE_CONNECTION_BANNER_COPY.connectAgain }}
     </button>
-    <GcTechnicalDetails
-      v-if="lossDetails !== null"
-      :text="lossDetails"
-      class="remote-connection-loss-details"
-      data-ui="remote-connection.loss-details"
-    />
   </div>
 </template>
 
@@ -84,7 +61,6 @@ async function connectAgain(): Promise<void> {
   color: var(--gc-red);
   border-bottom: var(--gc-size-1) solid var(--gc-bd);
 }
-.remote-connection-loss-details { flex: 0 0 100%; }
 .remote-connection-connect-again {
   flex: none;
   border-radius: var(--gc-size-4);

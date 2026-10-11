@@ -234,6 +234,8 @@ export function useRepositoryCommands() {
       if (requestEpoch === epoch) {
         pushOutcome.value = data
         pushWarnings.value = warnings
+        warnings.forEach((warning, index) => tasks.warn({ kind: 'push', repoPath,
+          subject: remoteName, identityKey: JSON.stringify([branchName, index]) }, warning))
       }
       return true
     }).then(success => {

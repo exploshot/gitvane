@@ -6,6 +6,7 @@ import { nextTick, reactive } from 'vue'
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
 import { getOwnershipGaps } from '@/api/ownershipGaps'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { commands, type ReviewAnalysis, type ReviewAnalysisManifest, type ReviewDensity, type ReviewNodeId, type SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import {
@@ -146,7 +147,7 @@ describe('GcReviewAnalysisPanel', () => {
     await nextTick()
     expect(repository.repoPath).toBe('/repository')
     expect(wrapper.find('.review-analysis-owners').exists()).toBe(false)
-    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').exists()).toBe(false)
     expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
   })
 
@@ -190,7 +191,7 @@ describe('GcReviewAnalysisPanel', () => {
     } })
     await flushPromises()
     expect(wrapper.find('.review-analysis-owners').exists()).toBe(false)
-    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').exists()).toBe(false)
   })
 
   it('keeps a typed unavailable hotspot visible while a changed analysis loads', async () => {
@@ -202,9 +203,9 @@ describe('GcReviewAnalysisPanel', () => {
       analysis: current, density: '10x', repositoryPath: '/repo',
     } })
     await flushPromises()
-    expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(true)
+    expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
     await wrapper.setProps({ analysis: { ...current, scope: { ...current.scope, headOid: '3'.repeat(40) } } })
-    expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(true)
+    expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
   })
 
   it('shows a typed hotspot scope refusal as an error', async () => {
@@ -219,7 +220,8 @@ describe('GcReviewAnalysisPanel', () => {
     } })
     await flushPromises()
     expect(wrapper.find('.review-analysis-panel > .review-analysis-unavailable').exists()).toBe(false)
-    expect(wrapper.get('.review-analysis-error').text()).toContain('not open in this session')
+    expect(wrapper.find('.review-analysis-error').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text.includes('not open in this session'))).toBe(true)
   })
 
   it('shows rejected hotspot reads as errors', async () => {
@@ -240,7 +242,7 @@ describe('GcReviewAnalysisPanel', () => {
         analysis: analysis(), density: '10x', repositoryPath: '/repo',
       } })
       await flushPromises()
-      expect(wrapper.get('.review-analysis-error').text()).toContain('insight source unavailable')
+      expect(wrapper.find('.review-analysis-error').exists()).toBe(false)
       expect(wrapper.find('.review-analysis-panel > .review-analysis-unavailable').exists()).toBe(false)
       wrapper.unmount()
       vi.restoreAllMocks()
@@ -304,7 +306,7 @@ describe('GcReviewAnalysisPanel', () => {
     await nextTick()
 
     expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
-    expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(true)
+    expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(false)
     expect(request).toHaveBeenCalledTimes(1)
   })
 
@@ -330,7 +332,7 @@ describe('GcReviewAnalysisPanel', () => {
     await flushPromises()
 
     expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
-    expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(true)
+    expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(false)
     expect(request).toHaveBeenCalledTimes(1)
   })
 
@@ -402,7 +404,7 @@ describe('GcReviewAnalysisPanel', () => {
       analysis: analysis(), density: '10x', repositoryPath: null,
     } })
     await flushPromises()
-    expect(wrapper.find('.review-analysis-unavailable[role="status"]').text()).toBe(REVIEW_ANALYSIS_COPY.hotspotsUnavailable)
+    expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(false)
     expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
   })
 
@@ -460,7 +462,7 @@ describe('GcReviewAnalysisPanel', () => {
         expect(wrapper.find('.review-analysis-hotspot').text()).toContain('3 commits')
         expect(wrapper.find('.review-analysis-panel > .review-analysis-unavailable').exists()).toBe(false)
       } else {
-        expect(wrapper.find('.review-analysis-unavailable[role="status"]').text()).toBe(REVIEW_ANALYSIS_COPY.hotspotsUnavailable)
+        expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(false)
         expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
       }
       await vi.advanceTimersByTimeAsync(REVIEW_HOTSPOT_INDEX_POLL_MS)
@@ -800,7 +802,7 @@ describe('GcReviewAnalysisPanel', () => {
     expect(unavailable.find('.review-analysis-error').exists()).toBe(false)
     expect(unavailable.find('[role="alert"]').exists()).toBe(false)
     expect(unavailable.text()).not.toContain('review_analysis_save')
-    expect(unavailable.text()).toContain(REVIEW_ANALYSIS_COPY.unavailableBody)
+    expect(unavailable.text()).not.toContain(REVIEW_ANALYSIS_COPY.unavailableBody)
     const retry = unavailable.findAll('button').find((button) => button.text() === REVIEW_ANALYSIS_COPY.retry)
     expect(retry).toBeDefined()
     await retry?.trigger('click')

@@ -15,7 +15,6 @@ export const AGENT_BUS_COPY = {
   unavailable: 'Agent messaging unavailable',
   unavailableDetail: 'The agent bus has no registered GUI mailbox for this session.',
   loading: 'Loading messages…',
-  failed: 'Messages could not be loaded.',
   empty: 'No messages yet.',
   more: 'Load more messages',
   selectThread: 'Select a conversation.',

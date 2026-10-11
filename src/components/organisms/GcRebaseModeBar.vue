@@ -63,7 +63,7 @@ onMounted(() => {
     <strong>{{ copy.rebaseMode }}</strong>
     <span aria-hidden="true" class="mode-dot">·</span>
     <template v-if="replacement !== null">
-      <span role="alert" data-ui="repo.mode.replace-prompt" class="mode-summary">{{ copy.replaceDraft(replacement.upstreamOid.slice(0, DETAIL_SHA_LENGTH)) }}</span>
+      
       <GcButton size="row" data-ui="repo.mode.keep-draft" @click="keepDraft">{{ copy.keepDraft }}</GcButton>
       <GcButton size="row" variant="primary" data-ui="repo.mode.replace-draft" :disabled="!replaceable" @click="replaceDraft">{{ copy.replace }}</GcButton>
     </template>

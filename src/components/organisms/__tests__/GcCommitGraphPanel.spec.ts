@@ -15,6 +15,7 @@ import type { EmittedCommitAction } from '@/constants/commitActions'
 import { FIRST_MAINLINE_PARENT_INDEX, HISTORY_ACTION_COPY, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
 import { useRebaseStore } from '@/stores/rebase'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { ConsequenceBlocker, OperationConsequence, RebasePlan, RepositoryStatus, StatusEntry } from '@/types/generated/bindings'
 
@@ -606,10 +607,10 @@ describe('graph commit actions', () => {
   })
 
   it('refuses to pin a row that carries no ref', async () => {
-    const { wrapper, act } = await ready()
+    const { act } = await ready()
     act(COMMIT_ACTION_IDS.pin, childCommit.sha, null)
     await nextTick()
-    expect(wrapper.get('[data-ui="commit-action.error"]').text()).toBe(COMMIT_ACTION_COPY.refusals.pinWithoutRef)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(COMMIT_ACTION_COPY.refusals.pinWithoutRef)
   })
 
   it('creates a branch from the prompt the create-branch entry opens', async () => {
@@ -684,7 +685,7 @@ describe('graph commit actions', () => {
     expect(commands.createTag).toHaveBeenCalledWith(REPO_PATH, {
       tagName: 'v1.0.0', targetOid: childCommit.sha, annotation: { message: 'Release one' },
     })
-    expect(wrapper.get('[data-ui="commit-action.error"]').text()).toBe(message)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(message)
   })
 
   it('ignores a commit action addressed to a stale repository scope', async () => {

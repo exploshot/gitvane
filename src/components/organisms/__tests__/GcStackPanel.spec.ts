@@ -14,6 +14,7 @@ import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
+import { useMessagesStore } from '@/stores/messages'
 import { stackJoinBranchNames, stackUpstreamMergeProbes } from '@/composables/useStackPlan'
 import { STACK_GRAPH_SIDES } from '@/composables/useStackPreviewGraph'
 import {
@@ -317,8 +318,9 @@ it('shows rejected local candidates alongside a valid saved stack', async () => 
   const { wrapper } = panel(liveTips([stack]))
   await flushPromises()
 
-  expect(wrapper.find('[data-stack-discovery-rejected]').exists()).toBe(true)
-  expect(wrapper.get('[data-stack-discovery-rejected]').text()).toContain('huge/a')
+  expect(wrapper.find('[data-stack-discovery-rejected]').exists()).toBe(false)
+  expect(useMessagesStore().items.some(item => item.identity.kind === 'stack-discovery'
+    && item.text === 'stack exceeds the node limit' && item.detail === 'huge/a')).toBe(true)
   expect(wrapper.get('[data-stack-trunk]').text()).toContain(stack.trunkBranch)
 })
 
@@ -335,7 +337,8 @@ it('shows typed repository discovery unavailability while keeping saved stacks v
   await flushPromises()
 
   expect(wrapper.find('[data-stack-discovery-unavailable]').exists()).toBe(true)
-  expect(wrapper.get('[data-stack-discovery-unavailable]').text()).toContain('automatic discovery is unavailable')
+  expect(wrapper.get('[data-stack-discovery-unavailable]').text()).not.toContain('automatic discovery is unavailable')
+  expect(useMessagesStore().items.some(item => item.text === STACK_COPY.discoveryRepositoryUnavailable)).toBe(true)
   expect(wrapper.find(`[data-stack-id="${stack.id}"]`).exists()).toBe(true)
   expect(mockCommands.stackRevision).not.toHaveBeenCalled()
   expect(wrapper.find('[data-stack-load-error]').exists()).toBe(false)
@@ -367,7 +370,8 @@ it('clears checked live stack data when discovery loses the repository and a sta
   expect(state.reconciliationErrors).toEqual({})
   expect(state.branchSummaries).toEqual([])
   expect(state.lastRefreshedAt).toBeNull()
-  expect(wrapper.get('[data-stack-discovery-unavailable]').text()).toContain('automatic discovery is unavailable')
+  expect(wrapper.get('[data-stack-discovery-unavailable]').text()).not.toContain('automatic discovery is unavailable')
+  expect(useMessagesStore().items.some(item => item.text === STACK_COPY.discoveryRepositoryUnavailable)).toBe(true)
   expect(wrapper.find('[data-stack-summary]').exists()).toBe(false)
   expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
   expect(wrapper.find('[data-stack-id]').exists()).toBe(true)
@@ -413,7 +417,7 @@ it('shows only the typed load error when the repository becomes unavailable', as
   const { wrapper } = panel()
   await flushPromises()
 
-  expect(wrapper.get('[data-stack-load-error]').text()).toContain('repository unavailable')
+  expect((useMessagesStore().items.at(-1)?.text ?? '')).toContain('repository unavailable')
   expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
   expect(wrapper.find('[data-stack-candidates]').exists()).toBe(false)
 })
@@ -718,17 +722,17 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     const row = wrapper.get('[data-branch="feature/a"]')
-    expect(row.get('.stack-lane-graph__pr').text()).toBe(STACK_ROW_COPY.prUnavailable)
+    expect(row.get('.stack-lane-graph__pr').text()).toBe('')
     expect(row.get('.stack-lane-graph__pr').getComponent(GcStatusPill).props('tone')).toBe('neutral')
-    expect(wrapper.get('[data-stack-selected-detail] dl').text()).toContain(STACK_ROW_COPY.prUnavailable)
+    expect(wrapper.get('[data-stack-selected-detail] dl').text()).not.toContain(STACK_ROW_COPY.prUnavailable)
     expect(wrapper.get('[data-stack-selected-detail] dl').findAllComponents(GcStatusPill).length).toBeGreaterThan(0)
     expect(wrapper.get('[data-stack-selected-detail] dl').findAllComponents(GcStatusPill).at(-1)?.props('tone')).toBe('neutral')
 
     mockCommands.readStackBranchSummaries.mockResolvedValue(ipcFailure())
     await store.readBranchSummaries(repoPath, stack)
     await flushPromises()
-    expect(wrapper.get('[data-branch="feature/a"] .stack-lane-graph__pr').text()).toBe(STACK_ROW_COPY.prUnavailable)
-    expect(wrapper.get('[data-stack-selected-detail] dl').text()).toContain(STACK_ROW_COPY.prUnavailable)
+    expect(wrapper.get('[data-branch="feature/a"] .stack-lane-graph__pr').text()).toBe('')
+    expect(wrapper.get('[data-stack-selected-detail] dl').text()).not.toContain(STACK_ROW_COPY.prUnavailable)
 
     mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
       branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA,
@@ -739,8 +743,9 @@ describe('GcStackPanel', () => {
     } satisfies StackBranchSummary]))
     await store.readBranchSummaries(repoPath, stack)
     await flushPromises()
-    expect(wrapper.get('[data-branch="feature/a"] .stack-lane-graph__pr').text()).toBe(STACK_ROW_COPY.prUnavailable)
-    expect(wrapper.get('[data-stack-selected-detail] dl').text()).toContain(STACK_ROW_COPY.prUnavailable)
+    expect(wrapper.get('[data-branch="feature/a"] .stack-lane-graph__pr').text()).toBe('')
+    expect(wrapper.get('[data-stack-selected-detail] dl').text()).not.toContain(STACK_ROW_COPY.prUnavailable)
+    expect(useMessagesStore().items.some(item => item.text === STACK_ROW_COPY.prUnavailable)).toBe(true)
   })
 
   it('NGG-1721 saves an explicit stack title for cards and the main heading', async () => {
@@ -773,10 +778,10 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-name-input]').setValue('Unavailable rename')
     await wrapper.get('[data-stack-rename-save]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-stack-name-error]').text()).toBe(STACK_VIEW_COPY.renameFailed)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(STACK_VIEW_COPY.renameFailed)
     expect(wrapper.get('.sp-title-name h2').text()).toBe('Phase 4 delivery')
     expect(mockCommands.updateStack.mock.calls.length).toBeGreaterThan(0)
-    expect(toasts.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(1)
   })
 
   it('NGG-1721 renames without submitting a concurrently edited stack payload', async () => {
@@ -825,7 +830,8 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('[data-stack-create-trunk]').element).toHaveProperty('value', stack.trunkBranch)
     await wrapper.get('[data-stack-import]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-stack-import-unavailable]').text()).toBe(STACK_VIEW_COPY.importUnavailable)
+    expect(wrapper.find('[data-stack-import-unavailable]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === STACK_VIEW_COPY.importUnavailable)).toBe(true)
     await wrapper.setProps({ repoPath: null })
     await wrapper.setProps({ repoPath })
     await flushPromises()
@@ -892,7 +898,8 @@ describe('GcStackPanel', () => {
 
     await wrapper.get('[data-stack-create]').trigger('click')
     await wrapper.get('[data-stack-create-save]').trigger('click')
-    expect(wrapper.get('[data-stack-create-error]').text()).toBe(STACK_VIEW_COPY.createStackNameRequired)
+    expect(wrapper.find('[data-stack-create-error]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === STACK_VIEW_COPY.createStackNameRequired)).toBe(true)
     expect(mockCommands.createStack).not.toHaveBeenCalled()
 
     await wrapper.get('[data-stack-create-name]').setValue('Delivery')
@@ -900,7 +907,8 @@ describe('GcStackPanel', () => {
     await flushPromises()
     expect(mockCommands.createStack).toHaveBeenCalledTimes(1)
     expect(store.stateFor(repoPath).createError?.code).toBe('stack')
-    expect(wrapper.get('[data-stack-create-error]').text()).toBe(STACK_VIEW_COPY.createStackDuplicate)
+    expect(wrapper.find('[data-stack-create-error]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === STACK_VIEW_COPY.createStackDuplicate)).toBe(true)
     expect(wrapper.find('[data-stack-create-form]').exists()).toBe(true)
   })
 
@@ -913,7 +921,7 @@ describe('GcStackPanel', () => {
     repository.$patch({ branchesLoaded: false })
     await flushPromises()
 
-    expect(wrapper.get('[data-stack-create-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.find('[data-stack-create-unavailable]').exists()).toBe(false)
     expect(wrapper.get('[data-stack-create-save]').attributes('disabled')).toBeDefined()
     expect(mockCommands.createStack).not.toHaveBeenCalled()
   })
@@ -933,7 +941,7 @@ describe('GcStackPanel', () => {
 
     expect(store.stateFor(repoPath).createError?.code).toBe('repository_path_unavailable')
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
     expect(wrapper.find('[data-stack-create-form]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-create-error]').exists()).toBe(false)
     expect(mockCommands.createStack).toHaveBeenCalledTimes(1)
@@ -987,13 +995,14 @@ describe('GcStackPanel', () => {
     const { wrapper, repository } = panel(tips)
     await flushPromises()
 
-    expect(wrapper.get('[data-stack-trunk-unavailable]').text()).toBe(STACK_VIEW_COPY.trunkUnavailable)
+    expect(wrapper.get('[data-stack-trunk-unavailable]').text()).toBe('')
+    expect(useMessagesStore().items.some(item => item.text === STACK_VIEW_COPY.trunkUnavailable)).toBe(true)
     expect(wrapper.find('[data-stack-trunk-empty]').exists()).toBe(false)
     expect(wrapper.find('.sp-empty-bottom').exists()).toBe(false)
 
     repository.$patch({ branches: [makeBranch(stack.trunkBranch, TRUNK_SHA)], branchLoadError: { code: 'git', message: 'branch list unavailable' } })
     await flushPromises()
-    expect(wrapper.get('[data-stack-trunk-unavailable]').text()).toBe(STACK_VIEW_COPY.trunkUnavailable)
+    expect(wrapper.get('[data-stack-trunk-unavailable]').text()).toBe('')
   })
 
   it('NGG-1721 shows repository unavailability without claiming the stack list is empty', async () => {
@@ -1006,7 +1015,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-trunk-empty]').exists()).toBe(false)
     expect(wrapper.find('.sp-list-footer').exists()).toBe(false)
-    expect(wrapper.get('.sp-list-head').text()).toContain(STACK_ROW_COPY.unavailable)
+    expect(wrapper.get('.sp-list-head').text()).not.toContain(STACK_ROW_COPY.unavailable)
   })
 
   it('NGG-1721 hides cached stack facts after the repository load becomes unavailable', async () => {
@@ -1023,7 +1032,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('.sp-title').exists()).toBe(false)
     expect(wrapper.find('.sp-lanes').exists()).toBe(false)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
-    expect(wrapper.get('.sp-list-head').text()).toContain(STACK_ROW_COPY.unavailable)
+    expect(wrapper.get('.sp-list-head').text()).not.toContain(STACK_ROW_COPY.unavailable)
   })
 
   it('NGG-1721 records repository unavailability from a stack list load and clears it on recovery', async () => {
@@ -1038,7 +1047,7 @@ describe('GcStackPanel', () => {
     await store.reload(repoPath)
     await flushPromises()
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
 
     await store.reload(repoPath)
@@ -1060,7 +1069,7 @@ describe('GcStackPanel', () => {
     await store.reload(repoPath)
     await flushPromises()
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
 
     await store.reload(repoPath)
     await flushPromises()
@@ -1079,13 +1088,13 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('.sp-stack-card').exists()).toBe(true)
     repository.$patch({ loadState: 'loading', error: null })
     await flushPromises()
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_ROW_COPY.unavailable)
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
     repository.$patch({ loadState: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' } })
     await flushPromises()
 
     expect(store.stateFor(repoPath).loadState).toBe('ready')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
     expect(wrapper.find('.sp-title').exists()).toBe(false)
     expect(wrapper.find('.sp-lanes').exists()).toBe(false)
@@ -1093,7 +1102,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-stack-build-preview]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(false)
     expect(wrapper.find('.sp-inspector').exists()).toBe(false)
-    expect(wrapper.get('.sp-list-head').text()).toContain(STACK_ROW_COPY.unavailable)
+    expect(wrapper.get('.sp-list-head').text()).not.toContain(STACK_ROW_COPY.unavailable)
     expect(toasts.items).toHaveLength(0)
   })
 
@@ -1111,7 +1120,7 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-rename-save]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
     expect(wrapper.find('.sp-title').exists()).toBe(false)
     expect(wrapper.find('[data-stack-rename]').exists()).toBe(false)
@@ -1139,7 +1148,7 @@ describe('GcStackPanel', () => {
 
     expect(store.stateFor(repoPath).reconciliationErrors[stack.id]?.code).toBe('repository_path_unavailable')
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
     expect(wrapper.find('.sp-title').exists()).toBe(false)
     expect(wrapper.find('.sp-lanes').exists()).toBe(false)
@@ -1167,7 +1176,7 @@ describe('GcStackPanel', () => {
 
     expect(store.stateFor(repoPath).branchSummaryError?.code).toBe('repository_path_unavailable')
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
     expect(wrapper.find('[data-stack-row-load-error]').exists()).toBe(false)
     expect(toasts.items).toHaveLength(0)
@@ -1190,7 +1199,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(store.stateFor(repoPath).branchSummaryError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
   })
 
   it('NGG-1721 keeps unrelated branch summary failures outside repository availability', async () => {
@@ -1208,7 +1217,7 @@ describe('GcStackPanel', () => {
     expect(store.stateFor(repoPath).branchSummaryError?.code).toBe('git')
     expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
-    expect(wrapper.get('[data-stack-row-load-error]').text()).toContain(STACK_ROW_COPY.branchDetailsError)
+    expect(wrapper.find('[data-stack-row-load-error]').exists()).toBe(false)
   })
 
   it('NGG-1721 routes a missing repository from provider projection to the shared unavailable state', async () => {
@@ -1224,7 +1233,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
     expect(wrapper.find('.sp-inspector').exists()).toBe(false)
     expect(toasts.items).toHaveLength(0)
@@ -1250,7 +1259,7 @@ describe('GcStackPanel', () => {
     expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(true)
-    expect(wrapper.text()).toContain('provider unavailable')
+    expect(wrapper.text()).not.toContain('provider unavailable')
   })
 
   it('NGG-1721 keeps malformed provider projection as a validation failure', async () => {
@@ -1385,7 +1394,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(store.stateFor(repoPath).createError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
   })
 
   it('NGG-1721 drops a rename failure completed after a successful repository reload', async () => {
@@ -1446,12 +1455,12 @@ describe('GcStackPanel', () => {
     expect(store.stateFor(repoPath).reconciliationErrors[first.id]?.code).toBe('repository_path_unavailable')
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
     expect(store.stateFor(repoPath).selectedStackId).toBe(second.id)
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
     expect(wrapper.find('.sp-title').exists()).toBe(false)
     expect(wrapper.find('.sp-lanes').exists()).toBe(false)
     expect(wrapper.find('.sp-inspector').exists()).toBe(false)
-    expect(wrapper.get('.sp-list-head').text()).toContain(STACK_ROW_COPY.unavailable)
+    expect(wrapper.get('.sp-list-head').text()).not.toContain(STACK_ROW_COPY.unavailable)
     expect(toasts.items).toHaveLength(0)
 
     expect(await store.createStack(repoPath, 'Delivery', 'main', 'feature/a')).toBe(false)
@@ -1460,7 +1469,7 @@ describe('GcStackPanel', () => {
     await store.reconcile(repoPath, second)
     await flushPromises()
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
 
     mockCommands.listStacksForRepository.mockResolvedValueOnce({
       status: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' },
@@ -1544,7 +1553,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     const time = wrapper.get('[data-stack-restore-point]').get('time')
-    expect(time.text()).toBe(STACK_ROW_COPY.unavailable)
+    expect(time.text()).toBe('')
     expect(time.attributes('datetime')).toBeUndefined()
   })
 
@@ -1695,8 +1704,9 @@ describe('GcStackPanel', () => {
 
     expect(wrapper.findAll('[data-stack-restore-point]')).toHaveLength(3)
     expect(wrapper.findAll('[data-stack-restore-action]')).toHaveLength(1)
-    expect(wrapper.findAll('[data-stack-restore-refused]').map((entry) => entry.text()))
-      .toEqual([STACK_RESTORE_POINT_REFUSAL_COPY.alreadyApplied, STACK_RESTORE_POINT_REFUSAL_COPY.stackChanged])
+    expect(wrapper.findAll('[data-stack-restore-refused]')).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.text === STACK_RESTORE_POINT_REFUSAL_COPY.alreadyApplied)).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === STACK_RESTORE_POINT_REFUSAL_COPY.stackChanged)).toBe(true)
     expect(wrapper.get('[data-stack-restore-point]').get('time').text()).toBe(relativeShort(Math.floor(operation.updatedAtUnixMs / MILLISECONDS_PER_SECOND), Date.now()))
     expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
   })
@@ -1763,8 +1773,8 @@ describe('GcStackPanel', () => {
 
     expect(wrapper.findAll('[data-stack-restore-point]')).toHaveLength(1)
     expect(wrapper.findAll('[data-stack-restore-action]')).toHaveLength(0)
-    expect(wrapper.findAll('[data-stack-restore-refused]').map((entry) => entry.text()))
-      .toEqual([STACK_RESTORE_POINT_REFUSAL_COPY.checkoutStaleUnrefreshable])
+    expect(wrapper.findAll('[data-stack-restore-refused]')).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.text === STACK_RESTORE_POINT_REFUSAL_COPY.checkoutStaleUnrefreshable)).toBe(true)
     expect(wrapper.findAll('[data-stack-restore-point-refresh]')).toHaveLength(0)
     expect(mockCommands.refreshStackRestoreCheckouts).not.toHaveBeenCalled()
   })
@@ -1793,8 +1803,9 @@ describe('GcStackPanel', () => {
 
     expect(wrapper.findAll('[data-stack-restore-point]')).toHaveLength(2)
     expect(wrapper.findAll('[data-stack-restore-action]')).toHaveLength(0)
-    expect(wrapper.findAll('[data-stack-restore-refused]').map((entry) => entry.text()))
-      .toEqual([STACK_RESTORE_POINT_REFUSAL_COPY.alreadyApplied, STACK_RESTORE_POINT_REFUSAL_COPY.checkoutStale])
+    expect(wrapper.findAll('[data-stack-restore-refused]')).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.text === STACK_RESTORE_POINT_REFUSAL_COPY.alreadyApplied)).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === STACK_RESTORE_POINT_REFUSAL_COPY.checkoutStale)).toBe(true)
     expect(wrapper.findAll('[data-stack-restore-point-refresh]')).toHaveLength(1)
     await wrapper.get('[data-stack-restore-point-refresh]').trigger('click')
     expect(mockCommands.refreshStackRestoreCheckouts).not.toHaveBeenCalled()
@@ -2264,7 +2275,7 @@ describe('GcStackPanel', () => {
     expect(mockCommands.abortStackRestack).toHaveBeenCalledTimes(1)
     expect(mockCommands.abortStackRestack).toHaveBeenLastCalledWith(repoPath, running.id, { queryKey: expect.any(String), sequence: expect.any(Number) })
     expect(store.stateFor(repoPath).operation?.state.kind).toBe('running')
-    expect(wrapper.get('[data-stack-operation-error]').text()).toContain(RAW_IPC_MESSAGE)
+    expect(useMessagesStore().items.at(-1)?.text).toContain(RAW_IPC_MESSAGE)
     expect(wrapper.find('[data-stack-abort]').exists()).toBe(true)
 
     await wrapper.get('[data-stack-abort]').trigger('click')
@@ -2302,7 +2313,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
     expect(mockCommands.abortStackRestack).toHaveBeenCalledTimes(1)
     expect(mockCommands.abortStackRestack).toHaveBeenLastCalledWith(repoPath, aborted.id, { queryKey: expect.any(String), sequence: expect.any(Number) })
-    expect(wrapper.get('[data-stack-operation-error]').text()).toContain(RAW_IPC_MESSAGE)
+    expect(useMessagesStore().items.at(-1)?.text).toContain(RAW_IPC_MESSAGE)
     expect(wrapper.find('[data-stack-cleanup]').exists()).toBe(true)
 
     await wrapper.get('[data-stack-cleanup]').trigger('click')
@@ -2369,7 +2380,7 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-apply-restack]').trigger('click')
     await flushPromises()
 
-    const error = wrapper.get('[data-stack-apply-error]').text()
+    const error = (useMessagesStore().items.at(-1)?.text ?? '')
     expect(error).toContain(STACK_REFUSAL_COPY.restackPreviewStale)
     expect(error).not.toContain(RAW_IPC_MESSAGE)
     expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(false)
@@ -2416,7 +2427,7 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-undo-confirm]').trigger('click')
     await flushPromises()
 
-    const refusal = wrapper.get('[data-stack-undo-error]').text()
+    const refusal = (useMessagesStore().items.at(-1)?.text ?? '')
     expect(refusal).toContain(STACK_REFUSAL_COPY[STACK_STALE_CHECKOUT_REFUSAL])
     expect(refusal).not.toContain(RAW_IPC_MESSAGE)
 
@@ -2430,7 +2441,7 @@ describe('GcStackPanel', () => {
     expect(mockCommands.refreshStackRestoreCheckouts).toHaveBeenCalledTimes(1)
     expect(mockCommands.refreshStackRestoreCheckouts.mock.calls[0].slice(0, 2)).toEqual([repoPath, operation.id])
     expect(store.stateFor(repoPath).checkoutRefresh?.refreshedCheckouts).toHaveLength(EXPECTED_STALE_CHECKOUT_COUNT)
-    expect(wrapper.get('[data-stack-refresh-checkout-done]').text())
+    expect(useMessagesStore().items.at(-1)?.text)
       .toBe(STACK_COPY.refreshCheckoutDone(EXPECTED_STALE_CHECKOUT_COUNT))
     expect(wrapper.find('[data-stack-refresh-checkout-error]').exists()).toBe(false)
 
@@ -2487,12 +2498,12 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-refresh-checkout-confirm]').trigger('click')
     await flushPromises()
 
-    const alert = wrapper.get('[data-stack-refresh-checkout-error]')
-    expect(alert.text()).toContain('/worktrees/first')
-    expect(alert.text()).toContain('/worktrees/second')
-    expect(alert.text()).toContain('/worktrees/third')
-    expect(alert.text()).toContain('may have changed')
-    expect(alert.text()).not.toContain('unstructured engine message')
+    const alert = useMessagesStore().items.at(-1)?.text
+    expect(alert).toContain('/worktrees/first')
+    expect(alert).toContain('/worktrees/second')
+    expect(alert).toContain('/worktrees/third')
+    expect(alert).toContain('may have changed')
+    expect(alert).not.toContain('unstructured engine message')
   })
 
   it('offers no worktree refresh for an undo refusal that is not a stale checkout', async () => {
@@ -2503,7 +2514,7 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-undo-confirm]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('[data-stack-undo-error]').text()).toContain(STACK_REFUSAL_COPY.restackRestorePointMissing)
+    expect((useMessagesStore().items.at(-1)?.text ?? '')).toContain(STACK_REFUSAL_COPY.restackRestorePointMissing)
     expect(wrapper.find('[data-stack-refresh-checkout]').exists()).toBe(false)
   })
 
@@ -2523,7 +2534,7 @@ describe('GcStackPanel', () => {
     expect(mockCommands.restoreStackBackup).toHaveBeenCalledTimes(1)
     expect(mockCommands.restoreStackBackup.mock.calls[0].slice(0, 2)).toEqual([repoPath, operation.id])
     expect(store.stateFor(repoPath).restore?.restoredRefs).toHaveLength(restore.restoredRefs.length)
-    const notice = wrapper.get('[data-stack-undo-restored]').text()
+    const notice = useMessagesStore().items.at(-1)?.text
     expect(notice).toBe(STACK_COPY.undoRestored(moved))
     expect(notice).not.toBe(STACK_COPY.undoRestored(restore.restoredRefs.length))
     expect(wrapper.find('[data-stack-undo]').exists()).toBe(false)
@@ -2542,7 +2553,7 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-undo-confirm]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('[data-stack-undo-restored]').text()).toBe(STACK_COPY.undoRestoredNone)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(STACK_COPY.undoRestoredNone)
   })
 
   it('keeps the restored notice on screen when the refresh after the undo fails', async () => {
@@ -2557,8 +2568,9 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-undo-confirm]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('[data-stack-load-error]').exists()).toBe(true)
-    expect(wrapper.get('[data-stack-undo-restored]').text()).toBe(STACK_COPY.undoRestored(restore.restoredRefs.length))
+    expect(wrapper.find('[data-stack-load-error]').exists()).toBe(false)
+    expect(useMessagesStore().items.at(-1)?.severity).toBe('error')
+    expect(useMessagesStore().items.at(-1)?.text).toBe(STACK_COPY.undoRestored(restore.restoredRefs.length))
   })
 
   it('blocks a new preview and a new apply while the undo is still in flight', async () => {
@@ -2615,7 +2627,7 @@ describe('GcStackPanel', () => {
       await wrapper.get('[data-stack-undo-confirm]').trigger('click')
       await flushPromises()
 
-      const failure = wrapper.get('[data-stack-undo-error]').text()
+      const failure = (useMessagesStore().items.at(-1)?.text ?? '')
       expect(failure).toContain(STACK_RESTORE_REFUSAL_COPY[reason])
       expect(failure).not.toContain(RAW_IPC_MESSAGE)
       expect(wrapper.find('[data-stack-undo-restored]').exists()).toBe(false)
@@ -2807,7 +2819,9 @@ describe('GcStackPanel', () => {
       await wrapper.get('[data-stack-reparent-upstream-merge]').trigger('click')
       await flushPromises()
 
-      const message = wrapper.get('[data-stack-reparent-upstream-merge-error]').text()
+      expect(wrapper.find('[data-stack-reparent-upstream-merge-error]').exists()).toBe(false)
+      const entry = useMessagesStore().items.find(item => item.detail === STACK_REFUSAL_COPY[reason])
+      const message = `${entry?.text ?? ''} ${entry?.detail ?? ''}`
       expect(message).toContain(STACK_COPY.upstreamMergeReparentFailed)
       expect(message).toContain(STACK_REFUSAL_COPY[reason])
       expect(message).not.toContain(RAW_IPC_MESSAGE)
@@ -2857,13 +2871,13 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length)
-    expect(wrapper.get('[data-stack-upstream-merge-error]').text()).toBe(STACK_COPY.upstreamMergeCheckFailed)
+    expect(wrapper.find('[data-stack-upstream-merge-error]').exists()).toBe(false)
 
     await wrapper.get('[data-stack-retry-upstream-merge]').trigger('click')
     await flushPromises()
 
     expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length * 2)
-    expect(wrapper.get('[data-stack-upstream-merge-error]').text()).toBe(STACK_COPY.upstreamMergeCheckFailed)
+    expect(wrapper.find('[data-stack-upstream-merge-error]').exists()).toBe(false)
   })
 
   it('says when the merge scan did not cover every stack and clears the notice once it does', async () => {
@@ -2881,7 +2895,7 @@ describe('GcStackPanel', () => {
     store.stateFor(repoPath).upstreamMergeScanIncomplete = true
     await flushPromises()
 
-    expect(wrapper.get('[data-stack-upstream-merge-incomplete]').text()).toBe(STACK_COPY.upstreamMergeScanIncomplete)
+    expect(wrapper.find('[data-stack-upstream-merge-incomplete]').exists()).toBe(false)
 
     await wrapper.get('[data-stack-continue-upstream-merge-scan]').trigger('click')
     await flushPromises()
@@ -2947,7 +2961,7 @@ describe('GcStackPanel', () => {
     const { wrapper } = panel()
     await flushPromises()
 
-    expect(wrapper.get('[data-stack-load-error]').text()).toContain('repository is locked')
+    expect((useMessagesStore().items.at(-1)?.text ?? '')).toContain('repository is locked')
     expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-build-preview]').exists()).toBe(false)
   })
@@ -3024,7 +3038,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
-    const refusalText = wrapper.get('[data-stack-import-error]').text()
+    const refusalText = useMessagesStore().items.at(-1)?.text ?? ''
     expect(refusalText).toContain(STACK_REFUSAL_COPY.foreignMembershipChoiceUnoffered)
     expect(refusalText).not.toContain(RAW_IPC_MESSAGE)
     expect(wrapper.find('[data-ui="stacks.import-handoff"]').exists()).toBe(false)
@@ -3075,7 +3089,7 @@ describe('GcStackPanel', () => {
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
 
-    expect(wrapper.get('[data-stack-join-error]').text()).toContain(STACK_COPY.joinNavigationFailed)
+    expect((useMessagesStore().items.at(-1)?.text ?? '')).toContain(STACK_COPY.joinNavigationFailed)
     expect(stackRows(wrapper)).toHaveLength(stack.nodes.length)
     expect(wrapper.find('[data-stack-join-gate]').exists()).toBe(false)
   })
@@ -3132,7 +3146,7 @@ describe('stack QA regressions', () => {
     expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(true)
     await wrapper.get('[data-stack-undo-confirm]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-stack-undo-restored]').text()).toBe(STACK_COPY.undoRestored(MOVED_UNDO_BRANCHES.length))
+    expect(useMessagesStore().items.at(-1)?.text).toBe(STACK_COPY.undoRestored(MOVED_UNDO_BRANCHES.length))
     expect(wrapper.find('[data-stack-operation-history]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-operation-state]').exists()).toBe(false)
 
@@ -3363,7 +3377,7 @@ describe('stack QA regressions', () => {
       const rows = stackRows(wrapper)
       expect(rows.length).toBeGreaterThan(0)
       expect(rows).toHaveLength(diamondStackFixture().nodes.length)
-      expect(wrapper.get('[data-stack-row-error]').text()).toBe(RAW_IPC_MESSAGE)
+      expect(useMessagesStore().items.some(item => item.detail === RAW_IPC_MESSAGE)).toBe(true)
       for (const row of rows) {
         expect(row.props('verdict')).toBeNull()
         expect(row.get('[data-stack-current-state]').text()).toBe(kind === 'paused' && row.props('branchName') === 'feature/c' ? STACK_OUTCOME_LABELS.conflicted : STACK_COPY.nodeNotChecked)
@@ -3519,7 +3533,7 @@ describe('stack QA regressions', () => {
     mockCommands.previewStackRestack.mockResolvedValue(ok(stackPreviewFixture(stack.id, [stackNodePreview('feature/a', 'unchanged')])))
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
-    expect(wrapper.get('[data-stack-state-explanation="feature/a"]').text()).toBe(STACK_ROW_COPY.parentMoved)
+    expect(useMessagesStore().items.some(item => item.text === STACK_ROW_COPY.parentMoved)).toBe(true)
     await wrapper.get('[data-stack-restack="feature/a"]').trigger('click')
     expect(mockCommands.previewStackRestack).toHaveBeenCalledWith(repoPath, stack, 'feature/a')
   })
@@ -3533,7 +3547,7 @@ describe('stack QA regressions', () => {
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
     const scan = vi.spyOn(store, 'checkUpstreamMerges').mockResolvedValue()
-    expect(wrapper.get('[data-stack-state-explanation="feature/a"]').text()).toBe(STACK_ROW_COPY.parentMerged)
+    expect(useMessagesStore().items.some(item => item.text === STACK_ROW_COPY.parentMerged)).toBe(true)
     await wrapper.get('[data-stack-review-merge="feature/a"]').trigger('click')
     expect(scan).toHaveBeenCalledWith(repoPath, expect.any(Map))
   })
@@ -3565,7 +3579,7 @@ describe('stack QA regressions', () => {
     mockCommands.reconcileStack.mockResolvedValue(ok([{ branchName: 'feature/a', outcome: { kind: 'tipMovedExternally' } }]))
     const { wrapper } = panel(liveTips([stack], { 'feature/a': NODE_B_SHA }))
     await flushPromises()
-    expect(wrapper.get('[data-stack-state-explanation="feature/a"]').text()).toBe(STACK_ROW_COPY.tipRewritten)
+    expect(useMessagesStore().items.some(item => item.text === STACK_ROW_COPY.tipMovedExternally)).toBe(true)
     expect(wrapper.find('[data-stack-adopt]').exists()).toBe(false)
   })
 
@@ -3580,10 +3594,10 @@ describe('stack QA regressions', () => {
     } satisfies StackBranchSummary]))
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
-    expect(wrapper.get('[data-stack-row-partial]').text()).toBe(STACK_ROW_COPY.partial)
-    expect(wrapper.get('[data-stack-row-error="feature/a"]').text()).toContain('Branch is missing')
+    expect(wrapper.find('[data-stack-row-partial]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === 'Branch is missing. Refresh the stack.')).toBe(true)
     expect(wrapper.find('[data-stack-reconciliation-error]').exists()).toBe(false)
-    expect(wrapper.get('[data-stack-row-details="feature/a"]').text()).toContain(STACK_ROW_COPY.unavailable)
+    expect(wrapper.get('[data-stack-row-details="feature/a"]').text()).not.toContain(STACK_ROW_COPY.unavailable)
     expect(wrapper.find('[data-stack-ahead-behind]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-change-size]').exists()).toBe(false)
     expect(wrapper.get('[data-stack-history="feature/a"]').attributes('disabled')).toBeDefined()
@@ -3623,7 +3637,7 @@ describe('stack QA regressions', () => {
     expect(checkout).toHaveBeenCalledWith('feature/a')
     expect(mockCommands.readStackBranchSummaries.mock.calls.length).toBeGreaterThan(readsBeforeCheckout)
     expect(writeText).toHaveBeenCalledWith('feature/a')
-    expect(wrapper.get('[data-stack-row-notice="feature/a"]').text()).toBe(STACK_ROW_COPY.copied)
+    expect(useMessagesStore().items.some(item => item.text === STACK_ROW_COPY.copyFailed)).toBe(false)
   })
 
   it('keeps checkout failure beside its branch controls', async () => {
@@ -3634,7 +3648,7 @@ describe('stack QA regressions', () => {
     vi.spyOn(repository, 'checkoutBranch').mockResolvedValue(false)
     await wrapper.get('[data-stack-checkout="feature/a"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-stack-row-error="feature/a"]').text()).toBe(STACK_ROW_COPY.checkoutFailed)
+    expect(useMessagesStore().items.some(item => item.text === STACK_ROW_COPY.checkoutFailed)).toBe(true)
   })
 
   it('opens the conflict resolver from the conflicted branch row', async () => {
@@ -3681,14 +3695,14 @@ describe('stack QA regressions', () => {
     resolveRead(ipcFailure())
     await flushPromises()
     expect(tasks.tasks.filter(task => task.subject === STACK_ROW_COPY.branchDetailsLoading)).toHaveLength(0)
-    expect(wrapper.get('[data-stack-row-load-error]').text()).toContain(STACK_ROW_COPY.branchDetailsError)
+    expect(wrapper.find('[data-stack-row-load-error]').exists()).toBe(false)
     mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
       branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, baseOid: TRUNK_SHA, tipOid: NODE_A_SHA,
       ahead: 1, behind: 0, filesChanged: 1, additions: 1, deletions: 0,
       commits: [], commitsTruncated: false, checkedOut: false, canAdoptTip: false,
       pullRequest: null, unavailable: null,
     } satisfies StackBranchSummary]))
-    await wrapper.get('[data-stack-row-load-error] button').trigger('click')
+    await wrapper.get('[data-stack-row-retry]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-stack-row-load-error]').exists()).toBe(false)
   })

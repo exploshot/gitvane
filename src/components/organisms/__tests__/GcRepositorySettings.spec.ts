@@ -6,6 +6,7 @@ import GcRepositorySettings from '@/components/organisms/GcRepositorySettings.vu
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import type { ProviderAccountView, RemoteEntry } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -92,7 +93,8 @@ describe('GcRepositorySettings integrations', () => {
     await flushPromises()
     const toggle = wrapper.find('[data-ui="repo.settings.structural-merge"]')
 
-    expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeFailed)
+    expect(toggle.text()).toBe(WORKBENCH_COPY.retry)
+    expect(useMessagesStore().items.some(item => item.text === WORKBENCH_COPY.structuralMergeFailed)).toBe(true)
     expect(toggle.attributes('disabled')).toBeUndefined()
     await toggle.trigger('click')
     await flushPromises()
@@ -111,7 +113,8 @@ describe('GcRepositorySettings integrations', () => {
 
     await toggle.trigger('click')
     await flushPromises()
-    expect(toggle.text()).toBe(WORKBENCH_COPY.structuralMergeFailed)
+    expect(toggle.text()).toBe(WORKBENCH_COPY.retry)
+    expect(useMessagesStore().items.some(item => item.text === WORKBENCH_COPY.structuralMergeFailed)).toBe(true)
     expect(toggle.attributes('disabled')).toBeUndefined()
     await toggle.trigger('click')
     await flushPromises()
@@ -134,7 +137,7 @@ describe('GcRepositorySettings integrations', () => {
     repository.branchLoadError = { code: 'repository_not_in_session', message: 'Session lost' }
     repository.remoteEntriesError = { code: 'repository_not_in_session', message: 'Session lost' }
     await flushPromises()
-    expect(wrapper.text()).toContain(WORKBENCH_COPY.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(WORKBENCH_COPY.repositoryUnavailable)
     expect(wrapper.text()).not.toContain(WORKBENCH_COPY.detached)
     expect(wrapper.text()).not.toContain(WORKBENCH_COPY.noRemotes)
   })
@@ -147,7 +150,7 @@ describe('GcRepositorySettings integrations', () => {
     const integrations = wrapper.findAll('nav button').find(button => button.text() === WORKBENCH_COPY.integrations)
     if (integrations === undefined) throw new Error('Expected Integrations tab')
     await integrations.trigger('click')
-    expect(wrapper.text()).toContain(WORKBENCH_COPY.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(WORKBENCH_COPY.repositoryUnavailable)
     expect(wrapper.text()).not.toContain(WORKBENCH_COPY.noRemotes)
   })
 

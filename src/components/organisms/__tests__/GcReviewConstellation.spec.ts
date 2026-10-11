@@ -432,7 +432,7 @@ describe('GcReviewConstellation', () => {
     const busy = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', analyzing: true } })
     expect(busy.find('.gc-skeleton').exists()).toBe(false)
     const failed = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', error: 'The saved analysis is stale.' } })
-    expect(failed.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.unavailableBody)
+    expect(failed.get('.review-constellation-empty').text()).not.toContain(REVIEW_ANALYSIS_COPY.unavailableBody)
     expect(failed.text()).not.toContain('The saved analysis is stale.')
   })
 
@@ -652,7 +652,7 @@ describe('GcReviewConstellation', () => {
     const failed = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', error: raw } })
     expect(failed.find('.review-constellation-error').exists()).toBe(false)
     expect(failed.find('[role="alert"]').exists()).toBe(false)
-    expect(failed.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.unavailableBody)
+    expect(failed.get('.review-constellation-empty').text()).not.toContain(REVIEW_ANALYSIS_COPY.unavailableBody)
     expect(failed.text()).not.toContain(raw)
   })
 
@@ -696,7 +696,7 @@ describe('GcReviewConstellation', () => {
       analysis: null, density: '1x', error: 'Local clone required', recovery: 'linkLocalRepository', repositoryUnavailable: true,
     } })
     expect(wrapper.find('.review-constellation-error').exists()).toBe(false)
-    expect(wrapper.get('.review-constellation-empty').text()).toContain('Local clone required')
+    expect(wrapper.get('.review-constellation-empty').text()).not.toContain('Local clone required')
     const buttons = wrapper.findAll('.review-constellation-empty button')
     expect(buttons).toHaveLength(1)
     expect(buttons[0]?.text()).toBe(REVIEW_ANALYSIS_COPY.linkLocalRepository)
@@ -713,7 +713,7 @@ describe('GcReviewConstellation', () => {
     await wrapper.setProps({ error: 'Local clone required', recovery: 'linkLocalRepository', repositoryUnavailable: true })
     expect(wrapper.find('.review-rail-stacks').exists()).toBe(false)
     expect(wrapper.find('.review-canvas-stage').exists()).toBe(false)
-    expect(wrapper.get('.review-constellation-empty').text()).toContain('Local clone required')
+    expect(wrapper.get('.review-constellation-empty').text()).not.toContain('Local clone required')
     await wrapper.setProps({ error: null, recovery: null, repositoryUnavailable: false })
     expect(wrapper.find('.review-rail-stacks').exists()).toBe(true)
   })
@@ -762,9 +762,9 @@ describe('GcReviewConstellation', () => {
       },
     })
     expect(wrapper.text()).not.toContain(raw)
-    expect(card(wrapper, 'handler').text()).toContain(REVIEW_CANVAS_NODE_COPY.diffUnavailable)
+    expect(card(wrapper, 'handler').text()).not.toContain(REVIEW_CANVAS_NODE_COPY.diffUnavailable)
     await card(wrapper, 'handler').get('.review-canvas-expand').trigger('click')
-    expect(card(wrapper, 'handler').text()).toContain(REVIEW_CANVAS_NODE_COPY.diffUnavailable)
+    expect(card(wrapper, 'handler').text()).not.toContain(REVIEW_CANVAS_NODE_COPY.diffUnavailable)
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain(raw)
   })

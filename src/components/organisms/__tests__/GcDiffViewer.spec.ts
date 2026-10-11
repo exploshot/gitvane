@@ -8,6 +8,7 @@ import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
+import { useMessagesStore } from '@/stores/messages'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
@@ -139,8 +140,8 @@ describe('GcDiffViewer', () => {
     store.repoPath = '/repo'
     await store.loadDiff()
     expect(listDiffFiles).toHaveBeenCalledTimes(1)
-    expect(wrapper.get('[role="alert"]').text()).toContain(error.code)
-    expect(wrapper.get('[role="alert"]').text()).toContain(error.message)
+    expect(useMessagesStore().items.at(-1)?.text).toContain(error.message)
+    expect(wrapper.text()).not.toContain(error.message)
     expect(wrapper.find('[data-diff-empty]').exists()).toBe(false)
   })
 

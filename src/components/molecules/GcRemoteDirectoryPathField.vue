@@ -208,9 +208,6 @@ defineExpose({ focus })
         {{ copy.pickerLoading }}
       </p>
 
-      <p v-else-if="browser.state.value === 'error'" role="alert" data-ui="remote-connect.directory-error" class="text-gc-11_5 text-red">
-        {{ copy.pickerFailurePrefix }} {{ browser.errorMessage.value }}
-      </p>
 
       <template v-else>
         <p v-if="visibleEntries.length === 0" data-ui="remote-connect.directory-empty" class="text-gc-11_5 text-tx3">
@@ -235,9 +232,6 @@ defineExpose({ focus })
             </span>
           </li>
         </ul>
-        <p v-if="browser.listing.value?.truncated === true" role="status" data-ui="remote-connect.directory-truncated" class="text-gc-10_5 text-tx3">
-          {{ copy.pickerTruncated }}
-        </p>
       </template>
       <p class="text-gc-10_5 text-tx3">{{ copy.pickerHiddenEntriesHint }}</p>
     </div>

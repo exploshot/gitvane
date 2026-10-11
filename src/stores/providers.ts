@@ -3,9 +3,11 @@ import { defineStore } from 'pinia'
 import { invalidateProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { errorMessage } from '@/utils/ipcError'
 import {
-  PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL,
+  PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_CAPABILITY_LABELS, PROVIDER_COPY, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL,
 } from '@/constants/providers'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
+import { PR_INBOX_COPY } from '@/constants/pullRequestInbox'
 import { commands } from '@/api/ipcCommands'
 import type {
   ProviderAccountView, ProviderConnectRequest, ProviderAccountUnavailable,
@@ -29,7 +31,6 @@ interface ProviderState {
   signInGeneration: number
   signInStarting: number | null
   signInCancelling: boolean
-  verificationOpenError: string | null
 }
 
 function active(state: ProviderSignInState): boolean {
@@ -55,7 +56,6 @@ export const useProvidersStore = defineStore('providers', {
     unavailable: [], error: null, accountLoadDetails: null,
     busy: false, connecting: false,
     availability: null, signIn: null, signInGeneration: 0, signInStarting: null, signInCancelling: false,
-    verificationOpenError: null,
   }),
   getters: {
     signingIn(state): boolean {
@@ -86,9 +86,28 @@ export const useProvidersStore = defineStore('providers', {
         const previousAccounts = JSON.stringify(this.accounts)
         const hadLoadedAccounts = this.accountsLoaded
         this.accounts = result.data.accounts
+        for (const account of result.data.accounts) for (const capability of account.compatibility.unavailableCapabilities) useMessagesStore().add({
+          key: `provider-account:${account.connectionId}:${capability}`,
+          identity: { kind: 'provider-account', subject: `${account.connectionId}:capability:${capability}` },
+          severity: 'warning', source: PROVIDER_COPY.operationFailed,
+          text: `${PROVIDER_COPY.unavailableCapabilities}${PROVIDER_CAPABILITY_LABELS[capability]}`,
+          detail: account.connectionId,
+        })
+        for (const account of result.data.accounts) if (account.kind === 'gitLab') useMessagesStore().add({
+          key: `provider-account:${account.connectionId}:gitlab-verdict`,
+          identity: { kind: 'provider-account', subject: `${account.connectionId}:gitlab-verdict` },
+          severity: 'warning', source: PR_INBOX_COPY.tabs,
+          text: PR_INBOX_COPY.gitLabVerdictUnavailable,
+        })
         if (hadLoadedAccounts && previousAccounts !== JSON.stringify(this.accounts)) invalidateProviderMapping()
         this.accountsLoaded = true
         this.unavailable = result.data.unavailable
+        for (const account of result.data.unavailable) useMessagesStore().add({
+          key: `provider-account:${account.connectionId}`,
+          identity: { kind: 'provider-account', subject: account.connectionId },
+          severity: 'warning', source: PROVIDER_COPY.operationFailed,
+          text: PROVIDER_COPY.operationFailed, detail: account.detail,
+        })
         this.accountLoadDetails = null
         this.error = null
         toasts.remove(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
@@ -136,9 +155,27 @@ export const useProvidersStore = defineStore('providers', {
     async loadOAuthAvailability(): Promise<void> {
       try {
         const result = await commands.getProviderOauthAvailability()
-        if (result.status === 'error') { this.error = result.error.message; return }
+        if (result.status === 'error') {
+          this.error = result.error.message
+          useMessagesStore().add({ key: 'provider-account:oauth-availability',
+            identity: { kind: 'provider-account', subject: 'oauth-availability' },
+            severity: 'error', source: PROVIDER_COPY.signInTitle,
+            text: result.error.message, detail: result.error.detail ?? undefined })
+          return
+        }
         this.availability = result.data
-      } catch (reason: unknown) { this.error = errorMessage(reason, PROVIDER_COPY.operationFailed) }
+        for (const provider of result.data.providers) if (provider.configurationError !== null) useMessagesStore().add({
+          key: `provider-account:oauth-availability:${provider.kind}`,
+          identity: { kind: 'provider-account', subject: `oauth-availability:${provider.kind}` },
+          severity: 'warning', source: PROVIDER_COPY.signInTitle,
+          text: provider.configurationError,
+        })
+      } catch (reason: unknown) {
+        this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
+        useMessagesStore().add({ key: 'provider-account:oauth-availability',
+          identity: { kind: 'provider-account', subject: 'oauth-availability' },
+          severity: 'error', source: PROVIDER_COPY.signInTitle, text: this.error })
+      }
     },
     async startSignIn(kind: ProviderKind, scopeProfile: ProviderScopeProfile): Promise<void> {
       if (this.signingIn || this.connecting) return
@@ -146,7 +183,6 @@ export const useProvidersStore = defineStore('providers', {
       this.signInStarting = generation
       this.error = null
       this.signIn = null
-      this.verificationOpenError = null
       try {
         const result = await commands.beginProviderSignIn({ kind, scopeProfile })
         if (generation !== this.signInGeneration) {
@@ -223,12 +259,20 @@ export const useProvidersStore = defineStore('providers', {
     async openVerificationPage(): Promise<void> {
       const current = this.signIn
       if (current === null) return
-      this.verificationOpenError = null
       try {
         const result = await commands.openProviderSignInVerification(current.attemptId)
-        if (result.status === 'error') { this.verificationOpenError = result.error.message; return }
+        if (result.status === 'error') {
+          useMessagesStore().add({ key: `provider-verification:${current.attemptId}`,
+            identity: { kind: 'provider-account', subject: `verification:${current.attemptId}` },
+            severity: 'error', source: PROVIDER_COPY.signInTitle,
+            text: result.error.message, detail: result.error.detail ?? undefined })
+          return
+        }
       } catch (reason: unknown) {
-        this.verificationOpenError = errorMessage(reason, PROVIDER_COPY.operationFailed)
+        useMessagesStore().add({ key: `provider-verification:${current.attemptId}`,
+          identity: { kind: 'provider-account', subject: `verification:${current.attemptId}` },
+          severity: 'error', source: PROVIDER_COPY.signInTitle,
+          text: errorMessage(reason, PROVIDER_COPY.operationFailed) })
       }
     },
     async disconnect(connectionId: string): Promise<void> {

@@ -1,29 +1,22 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { commands, type CouplingRelation } from '@/types/generated/bindings'
+import { ref, watch } from 'vue'
+import { commands } from '@/types/generated/bindings'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { COUPLING_COPY } from '@/constants/repositoryCoupling'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { errorMessage } from '@/utils/ipcError'
 
 const props = defineProps<{ repoPath: string | null; paths: string[]; context: 'review' | 'commit' }>()
 const state = ref<'idle' | 'loading' | 'ready' | 'unavailable' | 'error'>('idle')
 const failure = ref<string | null>(null)
-const warnings = ref<CouplingRelation[]>([])
-const observedPaths = ref<string[]>([])
-const unobservedPaths = ref<string[]>([])
-const displayState = computed(() => {
-  if (state.value !== 'ready' || unobservedPaths.value.length === 0) return state.value
-  return observedPaths.value.length > 0 ? 'partial' : 'unobserved'
-})
+const tasks = useBackgroundTasksStore()
 let generation = 0
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value === 'loading',
-  repoPath: () => props.repoPath, subject: () => COUPLING_COPY.working })
+  repoPath: () => props.repoPath, subject: () => COUPLING_COPY.working,
+  failure: () => failure.value })
 
 watch(() => [props.repoPath, JSON.stringify(props.paths)] as const, async ([repoPath], previous) => {
   const request = ++generation
-  warnings.value = []
-  observedPaths.value = []
-  unobservedPaths.value = []
   if (repoPath === null) { state.value = 'unavailable'; return }
   if (previous?.[0] !== repoPath) { state.value = 'idle'; failure.value = null }
   if (props.paths.length === 0) return
@@ -40,12 +33,16 @@ watch(() => [props.repoPath, JSON.stringify(props.paths)] as const, async ([repo
     if (report.status === 'unavailable'
       || !props.paths.every(path => report.observedPaths.includes(path) || report.unobservedPaths.includes(path))) {
       state.value = 'unavailable'
+      tasks.warn({ kind: 'component-progress', repoPath, subject: COUPLING_COPY.working }, COUPLING_COPY.unavailable)
       return
     }
     failure.value = null
-    warnings.value = report.missing
-    observedPaths.value = report.observedPaths
-    unobservedPaths.value = report.unobservedPaths
+    for (const warning of report.missing) tasks.warn({ kind: 'component-progress', repoPath,
+      subject: COUPLING_COPY.working, identityKey: JSON.stringify([warning.path, warning.companion]) },
+      props.context === 'review' ? COUPLING_COPY.reviewWarning(warning.path, warning.companion)
+        : COUPLING_COPY.commitWarning(warning.path, warning.companion))
+    for (const path of report.unobservedPaths) tasks.warn({ kind: 'component-progress', repoPath,
+      subject: COUPLING_COPY.working, identityKey: path }, COUPLING_COPY.unobservedPath(path))
     state.value = 'ready'
   } catch (reason: unknown) {
     if (request === generation) { state.value = 'error'; failure.value = errorMessage(reason, COUPLING_COPY.unavailable) }
@@ -53,18 +50,4 @@ watch(() => [props.repoPath, JSON.stringify(props.paths)] as const, async ([repo
 }, { immediate: true })
 </script>
 
-<template>
-  <section v-if="state === 'ready' && (warnings.length > 0 || unobservedPaths.length > 0) || state === 'unavailable' || state === 'error'"
-    data-ui="coupling" :data-state="displayState" :aria-label="COUPLING_COPY.working">
-    <p v-if="state === 'unavailable'">{{ COUPLING_COPY.unavailable }}</p>
-    <p v-if="state === 'error'" role="alert">{{ failure }}</p>
-    <ul v-if="warnings.length > 0">
-      <li v-for="warning in warnings" :key="`${warning.path}\u0000${warning.companion}`">
-        {{ context === 'review'
-          ? COUPLING_COPY.reviewWarning(warning.path, warning.companion)
-          : COUPLING_COPY.commitWarning(warning.path, warning.companion) }}
-      </li>
-    </ul>
-    <p v-for="path in unobservedPaths" :key="path">{{ COUPLING_COPY.unobservedPath(path) }}</p>
-  </section>
-</template>
+<template></template>

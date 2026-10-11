@@ -35,6 +35,7 @@ import {
   SUBTREE_PULL_ACTION_KEY_PREFIX,
 } from '@/constants/submodules'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
 import type {
   IpcError,
@@ -234,6 +235,18 @@ export function useSubmodules() {
   const pendingActionPaths = shallowRef<ReadonlySet<string>>(new Set())
   const actionError = ref<IpcError | null>(null)
   const uncancelledJobs = shallowRef<JobId[]>([])
+  watch(subtreeError, error => {
+    const path = repository.repoPath
+    if (error !== null && path !== null) useMessagesStore().add({ key: `subtree-list:${path}`,
+      identity: { kind: 'submodule-inspection', subject: `${path}:subtree-list` },
+      severity: 'error', source: SUBMODULE_COPY.subtreesHeading, text: error.message })
+  })
+  watch(subtreeComplete, complete => {
+    const path = repository.repoPath
+    if (!complete && path !== null) useMessagesStore().add({ key: `subtree-incomplete:${path}`,
+      identity: { kind: 'submodule-inspection', subject: `${path}:subtree-incomplete` },
+      severity: 'warning', source: SUBMODULE_COPY.subtreesHeading, text: SUBMODULE_COPY.subtreesIncomplete })
+  })
 
   const listQueryKey = `${SUBMODULE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
   const inspectQueryKey = `${SUBMODULE_INSPECT_JOB_PREFIX}${crypto.randomUUID()}`
@@ -380,7 +393,25 @@ export function useSubmodules() {
       }
       entries.value = result.data.entries
       issues.value = result.data.issues
+      for (const issue of result.data.issues) useMessagesStore().add({
+        key: `submodule-issue:${path}:${issue.path ?? ''}:${issue.reason}`,
+        identity: { kind: 'submodule-inspection', subject: `${path}:issue:${issue.path ?? ''}:${issue.reason}` },
+        severity: 'warning', source: SUBMODULE_COPY.heading, text: SUBMODULE_ISSUE_LABELS[issue.reason],
+        detail: issue.path ?? undefined,
+      })
+      for (const entry of result.data.entries) if (entry.presence.kind === 'refused') useMessagesStore().add({
+        key: `submodule-presence:${path}:${entry.path}`,
+        identity: { kind: 'submodule-inspection', subject: `${path}:presence:${entry.path}` },
+        severity: 'warning', source: SUBMODULE_COPY.heading, text: SUBMODULE_REFUSAL_LABELS[entry.presence.reason],
+        detail: entry.path,
+      })
       truncation.value = result.data.truncation
+      if (result.data.truncation !== null) useMessagesStore().add({
+        key: `submodule-truncation:${path}`,
+        identity: { kind: 'submodule-inspection', subject: `${path}:truncation` },
+        severity: 'warning', source: SUBMODULE_COPY.heading,
+        text: SUBMODULE_TRUNCATION_LABELS[result.data.truncation],
+      })
       if (listError.value === null) listState.value = 'ready'
       if (selectedPath.value !== null && !result.data.entries.some(entry => entry.path === selectedPath.value)) clearInspection()
     } catch (reason: unknown) {
@@ -438,6 +469,16 @@ export function useSubmodules() {
         return
       }
       inspection.value = result.data
+      const checkout = result.data.checkout
+      const reason = checkout.kind === 'refused' ? SUBMODULE_REFUSAL_LABELS[checkout.reason]
+        : checkout.kind === 'unreadable' ? SUBMODULE_OPEN_FAILURE_LABELS[checkout.reason]
+          : checkout.kind === 'available' && checkout.dirty.kind === 'unknown'
+            ? SUBMODULE_DIRTY_UNKNOWN_LABELS[checkout.dirty.reason] : null
+      if (reason !== null) useMessagesStore().add({
+        key: `submodule-checkout:${repoPath}:${path}`,
+        identity: { kind: 'submodule-inspection', subject: `${repoPath}:checkout:${path}` },
+        severity: 'warning', source: SUBMODULE_COPY.heading, text: reason, detail: path,
+      })
       inspectState.value = 'ready'
     } catch (reason: unknown) {
       if (!current()) return

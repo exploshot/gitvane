@@ -16,7 +16,6 @@ const pattern = ref('')
 const path = ref('')
 const hits = ref<HistorySearchHit[]>([])
 const state = ref<'idle' | 'running' | 'ready' | 'unavailable' | 'invalid'>('idle')
-const truncated = ref(false)
 let generation = 0
 let activeJob: JobId | null = null
 let timer: ReturnType<typeof setInterval> | null = null
@@ -45,7 +44,6 @@ watch(() => [props.repoPath, props.available] as const, () => {
   generation += 1
   clear()
   hits.value = []
-  truncated.value = false
   state.value = props.repoPath === null || !props.available ? 'unavailable' : 'idle'
 }, { immediate: true })
 onBeforeUnmount(() => { generation += 1; clear() })
@@ -66,8 +64,10 @@ async function submit(): Promise<void> {
   const input = pattern.value
   if (input.length === 0 || new TextEncoder().encode(input).length > HISTORY_SEARCH_MAX_PATTERN_BYTES) {
     hits.value = []
-    truncated.value = false
-    state.value = 'invalid'; return
+    state.value = 'invalid'
+    tasks.recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
+      subject: copy.search, identityKey: HISTORY_SEARCH_JOB_KEY }, copy.invalid, null)
+    return
   }
   generation += 1
   clear()
@@ -76,7 +76,6 @@ async function submit(): Promise<void> {
   const searchMode = mode.value
   const searchPath = path.value.length === 0 ? null : path.value
   hits.value = []
-  truncated.value = false
   state.value = 'running'
   try {
     const job = await issueJobId(HISTORY_SEARCH_JOB_KEY)
@@ -94,7 +93,8 @@ async function submit(): Promise<void> {
       return
     }
     hits.value = result.data.hits
-    truncated.value = result.data.truncated
+    if (result.data.truncated) tasks.warn({ kind: 'history-search', repoPath,
+      subject: copy.search, identityKey: HISTORY_SEARCH_JOB_KEY }, copy.truncated)
     state.value = 'ready'
     tasks.settle(task)
     taskId = null
@@ -120,10 +120,7 @@ async function submit(): Promise<void> {
       <input v-model="path" data-ui="history-search.path" :aria-label="copy.path" :placeholder="copy.path">
       <button type="submit" data-ui="history-search.submit" :disabled="!available || repoPath === null || state === 'running'">{{ copy.search }}</button>
     </form>
-    <p v-if="state === 'unavailable'" role="status">{{ copy.unavailable }}</p>
-    <p v-else-if="state === 'invalid'" role="status">{{ copy.invalid }}</p>
     <p v-else-if="state === 'ready' && hits.length === 0" role="status">{{ copy.empty }}</p>
-    <p v-if="truncated" role="status">{{ copy.truncated }}</p>
     <ol v-if="hits.length > 0" class="max-h-40 overflow-y-auto">
       <li v-for="hit in hits" :key="hit.sha"><button type="button" :data-history-hit="hit.sha" @click="emit('reveal', hit.sha)"><code>{{ hit.sha.slice(0, HISTORY_SEARCH_SHORT_SHA_CHARS) }}</code> {{ hit.summary }}</button></li>
     </ol>

@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 
 import { BRANCH_HEALTH_COPY as copy, BRANCH_HEALTH_LOCAL_REF_PREFIX, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_DAYS, MIN_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import { useRepositoryStore } from '@/stores/repository'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { commands } from '@/types/generated/bindings'
 import type { BranchHygieneEntry, BranchHygieneReport } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
@@ -10,6 +11,7 @@ import { errorMessage } from '@/utils/ipcError'
 const props = defineProps<{ repoPath: string | null; active: boolean }>()
 const emit = defineEmits<{ openGraph: [sha: string] }>()
 const repository = useRepositoryStore()
+const backgroundTasks = useBackgroundTasksStore()
 const localBranches = computed(() => repository.branches.filter(branch => branch.kind === 'localBranch'))
 const selectedBase = ref('')
 const baseRef = computed(() => (localBranches.value.some(branch => branch.fullName === selectedBase.value) ? selectedBase.value : '')
@@ -18,7 +20,6 @@ const baseRef = computed(() => (localBranches.value.some(branch => branch.fullNa
 const staleAfterDays = ref(DEFAULT_STALE_AFTER_DAYS)
 const report = ref<BranchHygieneReport | null>(null)
 const state = ref<'idle' | 'loading' | 'ready' | 'unavailable'>('idle')
-const failure = ref<string | null>(null)
 const selected = ref(new Set<string>())
 const confirming = ref(false)
 const deleting = ref(false)
@@ -64,7 +65,6 @@ async function load(): Promise<void> {
   selected.value = new Set()
   confirming.value = false
   report.value = null
-  failure.value = null
   const path = props.repoPath
   const base = baseRef.value
   const days = staleAfterDays.value
@@ -78,15 +78,28 @@ async function load(): Promise<void> {
     const result = await commands.classifyBranchHygiene(path, base, days)
     if (id !== requestId) return
     if (result.status === 'error' || result.data.health === null || result.data.health === undefined) {
-      failure.value = result.status === 'error' ? result.error.message : copy.unavailable
+      backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path, subject: copy.heading,
+        identityKey: base }, result.status === 'error' ? result.error.message : copy.unavailable, null)
       state.value = 'unavailable'
       return
     }
     report.value = result.data
     state.value = 'ready'
+    for (const row of result.data.health.rows) {
+      const reason = row.reason === 'unknown' || row.reason === 'stale' || row.reason === 'diverged'
+        ? copy.reason[row.reason] : row.stale ? copy.reason.stale : null
+      const protectedReason = row.protected
+        ? result.data.entries.find(entry => entry.branchName === row.branchName)?.worktrees.length
+          ? copy.worktreeProtected : copy.protected : null
+      if (reason !== null || protectedReason !== null) {
+        backgroundTasks.warn({ kind: 'component-progress', repoPath: path, subject: copy.heading,
+          identityKey: row.branchName }, [reason, protectedReason].filter(Boolean).join(' · '))
+      }
+    }
   } catch (reason) {
     if (id !== requestId) return
-    failure.value = errorMessage(reason, copy.unavailable)
+    backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path, subject: copy.heading,
+      identityKey: base }, errorMessage(reason, copy.unavailable), null)
     state.value = 'unavailable'
   }
 }
@@ -106,9 +119,7 @@ async function deleteSelected(): Promise<void> {
   const candidates = selectedEntries.value
   confirming.value = false
   deleting.value = true
-  failure.value = null
   try {
-    let mutationFailure: string | null = null
     for (const entry of candidates) {
       if (props.repoPath !== path) return
       if (entry.tipOid === null || !canDelete(entry, current.baseRefName)) return
@@ -116,15 +127,16 @@ async function deleteSelected(): Promise<void> {
         branchName: entry.branchName, observedTipOid: entry.tipOid, observedVerdict: entry.verdict,
       })
       if (result.status === 'error') {
-        mutationFailure = result.error.message
+        backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path, subject: copy.cleanup,
+          identityKey: entry.branchName }, result.error.message, null)
         break
       }
     }
     await repository.refreshRepository()
     await load()
-    failure.value = mutationFailure
   } catch (reason) {
-    failure.value = errorMessage(reason, copy.mutationFailed)
+    backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path, subject: copy.cleanup,
+      identityKey: baseRef.value }, errorMessage(reason, copy.mutationFailed), null)
   } finally {
     deleting.value = false
   }
@@ -146,7 +158,7 @@ async function deleteSelected(): Promise<void> {
       <button type="button" class="gc-settings-button" :disabled="deleting" @click="load">{{ copy.retry }}</button>
     </header>
     <p v-if="state === 'loading'" role="status">{{ copy.loading }}</p>
-    <p v-else-if="state === 'unavailable'" role="status">{{ failure ?? copy.unavailable }}</p>
+    <div v-else-if="state === 'unavailable'" />
     <p v-else-if="state === 'ready' && rows.length === 0" role="status">{{ copy.empty }}</p>
     <template v-else-if="state === 'ready'">
       <h3 class="text-gc-14 font-semibold">{{ copy.cleanup }}</h3>
@@ -158,7 +170,6 @@ async function deleteSelected(): Promise<void> {
           <div class="min-w-0">
             <button type="button" class="text-ac hover:underline" :aria-label="copy.openGraph(row.branchName)"
               :disabled="row.tipOid === null" @click="openGraph(row.tipOid)">{{ row.branchName }}</button>
-            <p class="text-tx3">{{ copy.reason[row.reason] }}<span v-if="row.protected"> · {{ entries.get(row.branchName)?.worktrees.length ? copy.worktreeProtected : copy.protected }}</span><span v-if="row.merged"> · {{ copy.merged }}</span><span v-if="row.stale"> · {{ copy.stale }}</span></p>
           </div>
           <span>{{ row.ageDays === null ? copy.unknown : copy.days(row.ageDays) }}</span>
           <span>{{ row.ahead ?? copy.unknown }}</span>
@@ -174,7 +185,6 @@ async function deleteSelected(): Promise<void> {
           <button type="button" class="gc-settings-button" @click="confirming = false">{{ copy.cancel }}</button>
         </template>
       </div>
-      <p v-if="failure" role="alert">{{ failure }}</p>
     </template>
   </section>
 </template>

@@ -34,7 +34,7 @@ const diffContextKey = computed(() => JSON.stringify([props.contextKey ?? props.
 const emit = defineEmits<{ close: []; focus: []; retry: [] }>()
 const mode = ref<DiffMode>('unified')
 const context = useDiffContext(toRef(props, 'file'), computed(() => props.repoPath ?? null))
-const { gaps, hasExpanded, unavailableReason } = context
+const { gaps, hasExpanded } = context
 defineSlots<{ actions(props: { hunk: DiffHunk; selection: HunkSelection | null; selectedCount: number }): unknown }>()
 
 const editorId = useId()
@@ -137,7 +137,6 @@ function onInput(event: Event): void {
           v-if="editable !== true"
           class="read-only"
           data-ui="repo.diff.read-only"
-          :title="SOURCE_EDIT_COPY.readOnlyReason"
         >
           {{ SOURCE_EDIT_COPY.readOnly }}
         </span>
@@ -169,12 +168,6 @@ function onInput(event: Event): void {
         </button>
       </div>
     </div>
-    <p
-      v-if="!loading && !error && unavailableReason"
-      class="context-unavailable"
-    >
-      {{ unavailableReason }}
-    </p>
     <GcDiffComparisonLabels v-if="mode === 'split' && editorPhase === 'closed'" :target="target ?? file?.context?.target ?? null" />
     <section
       v-if="editorPhase !== 'closed'"
@@ -189,23 +182,8 @@ function onInput(event: Event): void {
         {{ SOURCE_EDIT_COPY.label }} — {{ path }}
       </label>
       <div v-if="loading" />
-      <p
-        v-else-if="error"
-        role="alert"
-        data-ui="repo.diff.error"
-        class="editor-error"
-      >
-        {{ error.message }}
-        <button type="button" data-ui="repo.diff.retry" class="ml-gc-8 underline" @click="emit('retry')">{{ copy.retry }}</button>
-      </p>
-      <p
-        v-if="editorError"
-        class="editor-error"
-        role="alert"
-        data-ui="repo.diff.editor-error"
-      >
-        {{ editorError }}
-      </p>
+      <div v-else-if="error"><button type="button" data-ui="repo.diff.retry" class="ml-gc-8 underline" @click="emit('retry')">{{ copy.retry }}</button></div>
+
       <textarea
         v-if="editorPhase !== 'unavailable' && editorPhase !== 'loading'"
         :id="editorId"
@@ -237,7 +215,6 @@ function onInput(event: Event): void {
           v-if="stale"
           data-ui="repo.diff.editor-reload"
           :disabled="editorBlocked"
-          :title="SOURCE_EDIT_COPY.reloadReason"
           @click="editor.reload"
         >
           {{ SOURCE_EDIT_COPY.reload }}
@@ -264,15 +241,7 @@ function onInput(event: Event): void {
       class="code-scroll"
     >
       <div v-if="loading" />
-      <p
-        v-else-if="error"
-        role="alert"
-        data-ui="repo.diff.error"
-        class="p-gc-12 text-red"
-      >
-        {{ error.message }}
-        <button type="button" data-ui="repo.diff.retry" class="ml-gc-8 underline" @click="emit('retry')">{{ copy.retry }}</button>
-      </p>
+      <div v-else-if="error"><button type="button" data-ui="repo.diff.retry" class="ml-gc-8 underline" @click="emit('retry')">{{ copy.retry }}</button></div>
       <p
         v-else
         class="p-gc-12 text-tx3"

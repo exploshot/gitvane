@@ -5,13 +5,22 @@ import {
   AgentRunApiError, cancelAgentRun, getAgentRun, getAgentRunDetail, getAgentRunReplay, listAgentRuns,
   listAgentWorktreeOwners, pauseAgentRun, resumeAgentRun, subscribeAgentRuns,
 } from '@/api/agentRuns'
-import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_PAGE_LIMIT, agentRunGroup } from '@/constants/agentRuns'
+import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_PAGE_LIMIT, agentRunGroup, agentRunUnavailableReason } from '@/constants/agentRuns'
+import { useMessagesStore } from '@/stores/messages'
 import { isRepositoryUnavailableCode, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import type { AgentRunGroup } from '@/constants/agentRuns'
 import type { AgentRun, AgentRunEvent, AgentWorktreeOwnership } from '@/types/generated/bindings'
 
 export type AgentRunsPhase = 'idle' | 'loading' | 'ready' | 'repositoryUnavailable' | 'authorization' | 'error'
 export type AgentRunAction = 'pause' | 'resume' | 'checkInbox' | 'cancel'
+
+function publishRunFailure(run: AgentRun): void {
+  const message = agentRunUnavailableReason(run.failure)
+  if (message === null) return
+  useMessagesStore().add({ key: `agent-run:${run.runId}`,
+    identity: { kind: 'agent-run', subject: run.runId }, severity: 'error',
+    source: AGENT_RUN_COPY.failed, text: message })
+}
 
 export const useAgentRunsStore = defineStore('agentRuns', () => {
   const repositoryPath = ref<string | null>(null)
@@ -79,7 +88,10 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     do {
       const page = await listAgentRuns(path, cursor, AGENT_RUN_PAGE_LIMIT)
       if (!current(path, epoch)) return
-      for (const run of page.rows) collected[run.runId] = run
+      for (const run of page.rows) {
+        collected[run.runId] = run
+        publishRunFailure(run)
+      }
       cursor = page.nextCursor
       if (cursor !== null) {
         if (cursors.has(cursor)) throw new Error(AGENT_RUN_COPY.failed)
@@ -123,13 +135,17 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       if (!current(path, epoch)) return
       if (run.runId !== event.runId) throw new Error(AGENT_RUN_COPY.failed)
       runs.value[event.runId] = run
+      publishRunFailure(run)
     } else if (event.revision >= known.revision) {
       if (event.state === 'failed' || event.state === 'recoveryBlocked' || known.failure !== null) {
         const revised = (await getAgentRunDetail(event.runId)).run
         if (!current(path, epoch)) return
         if (revised.runId !== event.runId || revised.revision < event.revision) throw new Error(AGENT_RUN_COPY.failed)
         const latest = runs.value[event.runId]
-        if (latest === undefined || revised.revision >= latest.revision) runs.value[event.runId] = revised
+        if (latest === undefined || revised.revision >= latest.revision) {
+          runs.value[event.runId] = revised
+          publishRunFailure(revised)
+        }
       } else {
         runs.value[event.runId] = { ...known, state: event.state, revision: event.revision }
       }
@@ -225,7 +241,10 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       if (!current(path, epoch)) return
       if (updated.runId !== run.runId) throw new Error(AGENT_RUN_COPY.failed)
       const currentRun = runs.value[updated.runId]
-      if (currentRun === undefined || updated.revision >= currentRun.revision) runs.value[updated.runId] = updated
+      if (currentRun === undefined || updated.revision >= currentRun.revision) {
+        runs.value[updated.runId] = updated
+        publishRunFailure(updated)
+      }
       await loadOwners(path, epoch)
     } catch (reason) {
       if (action === 'cancel' && reason instanceof AgentRunApiError
@@ -236,6 +255,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
           const known = runs.value[run.runId]
           if (current(path, epoch) && (known === undefined || updated.revision >= known.revision)) {
             runs.value[run.runId] = updated
+            publishRunFailure(updated)
           }
         } catch (refreshError) { fail(refreshError, path, epoch) }
       } else fail(reason, path, epoch)

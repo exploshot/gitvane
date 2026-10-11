@@ -14,9 +14,7 @@ const props = defineProps<{
   resolved: boolean
   replying?: boolean
   resolveDisabled?: boolean
-  resolveDisabledReason?: string
   replyDisabled?: boolean
-  replyDisabledReason?: string
 }>()
 const emit = defineEmits<{ resolve: []; reopen: []; reply: [body: string]; startReply: []; cancelReply: [] }>()
 
@@ -47,7 +45,7 @@ const statusLabel = computed(() => (props.resolved ? copy.resolved : copy.open))
   <div class="rv-thread" data-ui="pr-comment-thread">
     <div class="rv-thread-header">
       <span class="rv-thread-status" :class="{ resolved }">{{ statusLabel }}</span>
-      <GcButton size="row" :disabled="resolveDisabled" :title="resolveDisabled ? resolveDisabledReason : undefined" @click="toggleResolved">{{ resolved ? copy.reopen : copy.resolve }}</GcButton>
+      <GcButton size="row" :disabled="resolveDisabled" @click="toggleResolved">{{ resolved ? copy.reopen : copy.resolve }}</GcButton>
     </div>
     <article v-for="comment in comments" :key="comment.id" class="rv-thread-comment">
       <header>
@@ -57,8 +55,8 @@ const statusLabel = computed(() => (props.resolved ? copy.resolved : copy.open))
       </header>
       <div class="rv-thread-body" v-html="rendered(comment.body)" />
     </article>
-    <GcPrCommentComposer v-if="replying" :save-label="copy.reply" :disabled="replyDisabled" :disabled-reason="replyDisabledReason" @save="submitReply" @cancel="emit('cancelReply')" />
-    <GcButton v-else size="row" class="rv-thread-reply-trigger" :disabled="replyDisabled" :title="replyDisabled ? replyDisabledReason : undefined" @click="emit('startReply')">{{ copy.reply }}</GcButton>
+    <GcPrCommentComposer v-if="replying" :save-label="copy.reply" :disabled="replyDisabled" @save="submitReply" @cancel="emit('cancelReply')" />
+    <GcButton v-else size="row" class="rv-thread-reply-trigger" :disabled="replyDisabled" @click="emit('startReply')">{{ copy.reply }}</GcButton>
   </div>
 </template>
 

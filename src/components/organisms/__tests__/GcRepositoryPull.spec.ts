@@ -1,3 +1,4 @@
+import { useMessagesStore } from '@/stores/messages'
 import { flushPromises, mount, enableAutoUnmount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -57,7 +58,8 @@ it('shows a rebase conflict error after the GUI pull aborts', async () => {
   await flushPromises()
 
   expect(mocks.pullBranch).toHaveBeenCalledWith('/repo', { policy: 'rebase' }, expect.objectContaining({ sequence: 1 }))
-  expect(wrapper.get('[role="alert"]').text()).toBe(message)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  expect(useMessagesStore().items.some(item => item.text === message)).toBe(true)
   expect(wrapper.text()).toContain(REPOSITORY_COMMAND_COPY.rebaseHint)
   expect(wrapper.text()).not.toContain(PULL_STATUS_COPY.paused)
   expect(refresh).not.toHaveBeenCalled()

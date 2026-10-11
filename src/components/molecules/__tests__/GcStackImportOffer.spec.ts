@@ -7,6 +7,7 @@ import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import type { ForeignStackProbeResult } from '@/composables/useStackPlan'
 import { STACK_COPY } from '@/constants/stacks'
 import { ipcForeignStackSource, useStacksStore } from '@/stores/stacks'
+import { useMessagesStore } from '@/stores/messages'
 import { diamondStackFixture, graphiteImportPreviewFixture, GRAPHITE_TOOL, partiallyRetainedImportPreviewFixture } from '@/tests/support/stackFixtures'
 import type { IpcError } from '@/types/generated/bindings'
 
@@ -66,8 +67,7 @@ describe('foreign stack import offer priority', () => {
     const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
 
     expect(wrapper.get('[data-ui="stacks.import-handoff"]').text()).toContain(STACK_COPY.importHandoff('gh-stack'))
-    expect(wrapper.get('[data-stack-import-detection-error]').text()).toContain(STACK_COPY.importDetectionFailed)
-    expect(wrapper.get('[data-stack-import-detection-error]').text()).toContain('detection unavailable')
+    expect(wrapper.find('[data-stack-import-detection-error]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-import-error]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-confirm-import]').exists()).toBe(false)
     await wrapper.get('[data-stack-retry-import-detection]').trigger('click')
@@ -125,9 +125,9 @@ describe('foreign stack import offer priority', () => {
         expect(state.pendingImports).toEqual([])
         expect(state.importDetectionBusy).toBe(false)
         expect(wrapper.find('[data-ui="stacks.import-offer"]').exists()).toBe(latestResult === 'offer')
-        expect(wrapper.find('[data-stack-import-detection-error]').exists()).toBe(latestResult === 'error')
+        expect(wrapper.find('[data-stack-import-detection-error]').exists()).toBe(false)
         if (latestResult === 'error') {
-          expect(wrapper.get('[data-stack-import-detection-error]').text()).toContain(latestError.message)
+          expect(wrapper.text()).not.toContain(latestError.message)
           expect(wrapper.get<HTMLButtonElement>('[data-stack-retry-import-detection]').element.disabled).toBe(false)
         }
       },
@@ -196,9 +196,10 @@ describe('foreign stack import offer priority', () => {
         [REPO_PATH, 'ghStack'], [REPO_PATH, GRAPHITE_TOOL], [REPO_PATH, 'gitButler'],
       ])
       expect(state.importDetection).toEqual({ kind: 'importable', tool: GRAPHITE_TOOL, preview })
-      expect(wrapper.get('[data-stack-import-detection-error]').text()).toContain(
+      expect(wrapper.find('[data-stack-import-detection-error]').exists()).toBe(false)
+      expect(useMessagesStore().items.some(item => item.text.includes(
         failureKind === 'malformed' ? STACK_COPY.ipcFailed : failure.message,
-      )
+      ))).toBe(true)
       expect(wrapper.find('[data-ui="stacks.import-offer"]').exists()).toBe(true)
       expect(wrapper.find('[data-ui="stacks.import-handoff"]').exists()).toBe(false)
       await wrapper.get('[data-stack-open-import-preview]').trigger('click')
@@ -322,10 +323,8 @@ describe('foreign stack import offer priority', () => {
       [excludedChild],
     )
     expect(wrapper.findAll('[data-stack-import-node]')).toHaveLength(preview.stacks[0]!.nodes.length)
-    expect(wrapper.findAll('[data-stack-import-unimportable]')).toHaveLength(preview.unimportable.length)
-    expect(wrapper.get('[data-stack-import-unowned]').findAll('[data-stack-import-unimportable]')
-      .map((item) => item.attributes('data-stack-import-unimportable')))
-      .toEqual(unowned.map((item) => item.branchName))
+    expect(wrapper.findAll('[data-stack-import-unimportable]')).toHaveLength(0)
+    expect(wrapper.find('[data-stack-import-unowned]').exists()).toBe(false)
     expect(wrapper.get(`[data-stack-edge-child="${excludedChild.branchName}"]`)
       .attributes('data-stack-edge-parent')).toBe(excludedChild.parentBranch)
   })

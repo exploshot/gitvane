@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { PR_DASHBOARD_COPY, PR_SEARCH_DEBOUNCE_MS } from '@/constants/pullRequestDashboard'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
@@ -241,13 +242,14 @@ describe('GcPullRequestDashboard', () => {
     await store.loadPage(0)
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-ui="pull-request.sync-indicator"]').classes()).toContain('bg-amber')
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Stale since')
+    expect(document.querySelector('[role="tooltip"]')?.textContent).not.toContain('Stale since')
 
     api.listCachedPullRequests.mockResolvedValueOnce(page({ freshness: { kind: 'offline' } }))
     await store.loadPage(0)
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-ui="pull-request.sync-indicator"]').classes()).toContain('bg-amber')
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(PR_DASHBOARD_COPY.offline)
+    expect(document.querySelector('[role="tooltip"]')?.textContent).not.toContain(PR_DASHBOARD_COPY.offline)
+    expect(useMessagesStore().items.some(item => item.text === PR_DASHBOARD_COPY.offline)).toBe(true)
   })
 
   it('marks offline cached pull requests as unavailable while retaining their rows', async () => {
@@ -262,8 +264,8 @@ describe('GcPullRequestDashboard', () => {
     expect(wrapper.get('[data-ui="pull-request.sync-indicator"]').classes()).toContain('bg-amber')
     await wrapper.get('[data-ui="pull-request.sync"]').trigger('focusin')
     await flushPromises()
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(PR_DASHBOARD_COPY.offline)
-    expect(document.querySelector('[role="tooltip"]')?.textContent).not.toContain(PR_DASHBOARD_COPY.notSynced)
+    expect(document.querySelector('[role="tooltip"]')?.textContent).not.toContain(PR_DASHBOARD_COPY.offline)
+    expect(useMessagesStore().items.some(item => item.text === PR_DASHBOARD_COPY.offline)).toBe(true)
   })
 
   it('marks unsupported sync on the button and retains the empty state', async () => {
@@ -275,7 +277,8 @@ describe('GcPullRequestDashboard', () => {
     await store.refresh()
     await wrapper.vm.$nextTick()
 
-    expect(wrapper.text()).toContain(PR_DASHBOARD_COPY.syncUnsupported)
+    expect(wrapper.text()).not.toContain(PR_DASHBOARD_COPY.syncUnsupported)
+    expect(useMessagesStore().items.some(item => item.text === PR_DASHBOARD_COPY.syncUnsupported)).toBe(true)
     expect(wrapper.get('[data-ui="pull-request.sync-indicator"]').classes()).toContain('bg-red')
   })
 
@@ -292,7 +295,7 @@ describe('GcPullRequestDashboard', () => {
     expect(wrapper.get('[data-ui="pull-request.sync-indicator"]').classes()).toContain('bg-red')
     await wrapper.get('[data-ui="pull-request.sync"]').trigger('focusin')
     await flushPromises()
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(PR_DASHBOARD_COPY.syncError)
+    expect(document.querySelector('[role="tooltip"]')?.textContent).not.toContain(PR_DASHBOARD_COPY.syncError)
     expect(wrapper.text()).not.toContain(PR_DASHBOARD_COPY.syncError)
     expect(wrapper.text()).not.toContain('No network connection.')
     expect(wrapper.find('[data-pr-id]').exists()).toBe(true)

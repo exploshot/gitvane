@@ -117,7 +117,6 @@ export const REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY = {
   description: 'Every host you have approved GitVane to deploy its remote daemon to. Revoke a host to require approval again before GitVane deploys to it.',
   loading: 'Loading remote deployment approvals…',
   empty: 'No hosts are approved for remote deployment yet.',
-  loadErrorPrefix: 'Remote deployment approvals: ',
   retry: 'Retry',
   unreadable: (count: number) => `${pluralize(count, 'saved approval record')} could not be read and ${pluralNoun(count, 'is', 'are')} not shown here.`,
   granted: 'Approved',

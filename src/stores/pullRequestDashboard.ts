@@ -13,6 +13,8 @@ import {
   DEFAULT_PR_FILTER,
   DEFAULT_PR_SORT,
   PR_DASHBOARD_COPY,
+  PR_STALE_REASON_COPY,
+  PR_SYNC_STATUS_COPY,
   PR_LIST_WINDOW_LIMIT,
   PR_PAGE_SIZE,
   PR_SEARCH_MAX_PAGES,
@@ -33,7 +35,6 @@ import type {
 type PrListLoadState = 'idle' | 'loading' | 'ready' | 'error'
 type PrSyncState = 'idle' | 'syncing' | 'error'
 const PR_LIST_ERROR_TOAST_KEY = 'pull-request-list-error'
-const PR_SYNC_ERROR_TOAST_KEY = 'pull-request-sync-error'
 
 interface RepositorySyncSchedule {
   connectionId: string
@@ -266,12 +267,15 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       this.listError = null
       try {
         if (this.activeView !== null) {
-          const response = await listSavedPrViewMatches(this.activeView.accountId, this.activeView.filter)
+          const activeView = this.activeView
+          const response = await listSavedPrViewMatches(activeView.accountId, activeView.filter)
           if (generation !== this.generation) return
           this.items = response.rows.map(row => row.pullRequest)
           this.viewRows = response.rows
           this.freshness = null
           this.truncated = response.truncated
+          if (response.truncated) useBackgroundTasksStore().warn({ kind: 'pr-sync',
+            subject: PR_DASHBOARD_COPY.loading, identityKey: activeView.accountId }, PR_DASHBOARD_COPY.truncated)
           this.hasMore = false
           this.page = 0
           this.loadState = 'ready'
@@ -285,6 +289,14 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
         const wasRateLimited = this.freshness?.kind === 'stale' && this.freshness.reason === 'rateLimited'
         this.items = page === 0 ? response.items : [...this.items, ...response.items]
         this.freshness = response.freshness
+        if (page === 0 && response.freshness.kind === 'stale') {
+          useBackgroundTasksStore().warn({ kind: 'pr-sync', repoPath: this.repoPath,
+            subject: repository.fullPath, identityKey: repositoryKey(repository) },
+          PR_DASHBOARD_COPY.staleUnknown(PR_STALE_REASON_COPY[response.freshness.reason]))
+        } else if (page === 0 && response.freshness.kind === 'offline') {
+          useBackgroundTasksStore().warn({ kind: 'pr-sync', repoPath: this.repoPath,
+            subject: repository.fullPath, identityKey: repositoryKey(repository) }, PR_DASHBOARD_COPY.offline)
+        }
         const schedule = this.syncSchedules[repositoryKey(repository)]
         if (page === 0 && schedule === undefined) {
           const fetchedAt = fetchedAtMs(response.freshness)
@@ -306,6 +318,8 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
           schedule.nextDueAt = schedule.backoffUntil
         }
         this.truncated = response.truncated
+        if (response.truncated) useBackgroundTasksStore().warn({ kind: 'pr-sync',
+          subject: PR_DASHBOARD_COPY.loading, identityKey: repository.remoteId }, PR_DASHBOARD_COPY.truncated)
         this.hasMore = response.returned === response.limit && (page + 1) * response.limit <= PR_LIST_WINDOW_LIMIT
         this.page = page
         this.loadState = 'ready'
@@ -436,6 +450,10 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
             await Promise.all([this.reload(), useSavedPrViewsStore().refreshMatchCounts()])
           }
           const failed = summary.kind === 'synced' && summary.status === 'failed'
+          if (summary.kind === 'unsupported') useBackgroundTasksStore().warn({ kind: 'pr-sync', repoPath,
+            subject: repository.fullPath, identityKey: key }, PR_DASHBOARD_COPY.syncUnsupported)
+          else if (summary.kind === 'synced' && summary.status === 'partial') useBackgroundTasksStore().warn({ kind: 'pr-sync', repoPath,
+            subject: repository.fullPath, identityKey: key }, PR_SYNC_STATUS_COPY.partial)
           const rateLimited = current && this.freshness?.kind === 'stale' && this.freshness.reason === 'rateLimited'
           if (failed || rateLimited) {
             schedule.backoffUntil = Date.now() + Math.max(PR_AUTO_SYNC.failureBackoffMs, this.pollIntervalMs(repository.connectionId))
@@ -451,9 +469,6 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
           schedule.nextDueAt = schedule.backoffUntil
           if (this.repository === null || repositoryKey(this.repository) !== key) return
           this.syncError = mappedSyncFailure(reason)
-          if (!automatic) {
-            useToastStore().show({ key: PR_SYNC_ERROR_TOAST_KEY, kind: 'error', message: this.syncError })
-          }
           if (!automatic) await this.reload()
         } finally {
           if (this.repository !== null && repositoryKey(this.repository) === key) {

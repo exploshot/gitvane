@@ -1,12 +1,10 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-
 import { REPOSITORY_COPY } from '@/constants/copy'
-import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { useRepositoryStore } from '@/stores/repository'
 
 const store = useRepositoryStore()
-const { loadState, ipcContractState, error, branchLoadError, graphLoadError, commitGraph } = storeToRefs(store)
+const { loadState, ipcContractState, branchLoadError, graphLoadError, commitGraph } = storeToRefs(store)
 function retry(): void {
   if (store.repoPath !== null) void store.loadRepository(store.repoPath)
 }
@@ -18,13 +16,7 @@ function retry(): void {
       {{ REPOSITORY_COPY.idle }}
     </div>
     <div v-else-if="loadState === 'loading'" class="flex flex-1" />
-    <div v-else-if="ipcContractState === 'bindings-out-of-date' || graphLoadError !== null || loadState === 'error' && branchLoadError === null" role="alert" class="flex flex-1 items-center justify-center text-red">
-      <div class="max-w-full px-gc-8 text-center">
-        <p class="font-medium">{{ ipcContractState === 'bindings-out-of-date' ? IPC_CONTRACT_COPY.heading : graphLoadError === null ? REPOSITORY_COPY.errorHeading : REPOSITORY_COPY.graphErrorHeading }}</p>
-        <p class="mt-gc-4 break-words text-gc-11_5 text-red">{{ ipcContractState === 'bindings-out-of-date' ? IPC_CONTRACT_COPY.recovery : (graphLoadError ?? error)?.message }}</p>
-        <button v-if="store.repoPath !== null && ipcContractState === 'current'" data-ui="graph.retry" class="mt-gc-6 underline" @click="retry">{{ REPOSITORY_COPY.retry }}</button>
-      </div>
-    </div>
+    <div v-else-if="ipcContractState === 'bindings-out-of-date' || graphLoadError !== null || loadState === 'error' && branchLoadError === null"><button v-if="store.repoPath !== null && ipcContractState === 'current'" data-ui="graph.retry" class="mt-gc-6 underline" @click="retry">{{ REPOSITORY_COPY.retry }}</button></div>
     <div v-else-if="commitGraph.length === 0" class="flex flex-1 items-center justify-center text-gc-12_5 text-tx3">
       {{ REPOSITORY_COPY.emptyGraph }}
     </div>

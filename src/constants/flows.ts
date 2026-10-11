@@ -1,5 +1,11 @@
 import type { FlowNodeType } from '@/types/generated/bindings'
 
+export const FLOW_FAILURE_STATES = new Set(['failed', 'failure', 'unavailable', 'error', 'rejected', 'interrupted', 'exhausted', 'needs_attention'])
+
+export function visibleFlowState(value: string | null | undefined): string {
+  return value === null || value === undefined || FLOW_FAILURE_STATES.has(value) ? '' : value
+}
+
 export const FLOW_CANVAS = {
   nodeWidth: 168,
   nodeHeight: 92,

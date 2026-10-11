@@ -32,7 +32,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { NormalizedPullRequest } from '@/types/generated/bindings'
 
 const store = usePullRequestDashboardStore()
-const { displayItems, selectedIndex, emptyState, repository, viewRows, truncated, hasMore, syncState, filter } = storeToRefs(store)
+const { displayItems, selectedIndex, emptyState, repository, viewRows, hasMore, syncState, filter } = storeToRefs(store)
 const settings = useSettingsStore()
 const now = useClock()
 const previewId = ref<string | null>(null)
@@ -64,7 +64,7 @@ function authorLabel(author: string | null): string {
 }
 
 function activityLabel(updatedAt: number | null): string {
-  return updatedAt === null ? PR_DASHBOARD_COPY.activityUnavailable : PR_DASHBOARD_COPY.updated(relativeShort(updatedAt, now.value))
+  return updatedAt === null ? '' : PR_DASHBOARD_COPY.updated(relativeShort(updatedAt, now.value))
 }
 
 function checksLabel(pr: NormalizedPullRequest): string {
@@ -73,7 +73,7 @@ function checksLabel(pr: NormalizedPullRequest): string {
   if (display.ciSuccessCount !== null && display.ciFailureCount !== null && display.ciPendingCount !== null) {
     return PR_DASHBOARD_COPY.checksSummary(display.ciSuccessCount, display.ciFailureCount, display.ciPendingCount)
   }
-  return PR_DASHBOARD_COPY.checksUnavailable
+  return ''
 }
 
 function selectPreview(index: number): void {
@@ -126,19 +126,17 @@ function onKeydown(event: KeyboardEvent): void {
 
 <template>
   <div class="pr-list" data-ui="pull-request-list">
-    <GcEmptyState v-if="emptyState === 'syncUnsupported'" icon="warning" :line="PR_DASHBOARD_COPY.syncUnsupported" :detail="PR_DASHBOARD_COPY.syncUnsupportedDetail" />
-    <GcEmptyState v-else-if="emptyState === 'offline'" icon="warning" :line="PR_DASHBOARD_COPY.offline" :detail="PR_DASHBOARD_COPY.offlineDetail" />
-    <GcEmptyState v-else-if="emptyState === 'syncError'" icon="failed" :line="repository === null ? PR_DASHBOARD_COPY.syncError : PR_DASHBOARD_COPY.syncErrorFor(repository.fullPath)" :detail="PR_DASHBOARD_COPY.syncErrorDetail">
+    <div v-if="emptyState === 'syncUnsupported' || emptyState === 'offline'" />
+    <div v-else-if="emptyState === 'syncError'">
       <GcButton class="mt-gc-8" data-ui="pull-request-list.retry-sync" :disabled="syncState === 'syncing'" @click="store.refresh()">{{ PR_DASHBOARD_COPY.retrySync }}</GcButton>
-    </GcEmptyState>
-    <GcEmptyState v-else-if="emptyState === 'listError'" icon="failed" :line="PR_DASHBOARD_COPY.listError" :detail="PR_DASHBOARD_COPY.listErrorDetail" />
+    </div>
+    <div v-else-if="emptyState === 'listError'" />
     <div v-else-if="emptyState === 'loading'" />
     <GcEmptyState v-else-if="emptyState === 'noOpenPrs'" icon="pullRequests" :line="PR_DASHBOARD_COPY.noOpenPrs" :detail="PR_DASHBOARD_COPY.noOpenPrsDetail(filterLabel)">
       <GcButton v-if="filter !== 'all'" class="mt-gc-8" data-ui="pull-request-list.show-all" @click="store.setFilter('all')">{{ PR_DASHBOARD_COPY.showAllStates }}</GcButton>
     </GcEmptyState>
     <GcEmptyState v-else-if="emptyState === 'filteredOut'" icon="search" :line="PR_DASHBOARD_COPY.filteredOut" :detail="PR_DASHBOARD_COPY.filteredOutDetail" />
     <template v-else>
-      <p v-if="truncated" role="status" class="border-b border-bd px-gc-14 py-gc-8 text-gc-10_5 text-tx3">{{ PR_DASHBOARD_COPY.truncated }}</p>
       <div class="flex min-h-0 min-w-0 flex-1 max-md:flex-col">
       <div
         ref="containerRef"
@@ -175,7 +173,6 @@ function onKeydown(event: KeyboardEvent): void {
               <span class="max-w-gc-96 truncate text-tx2">{{ authorLabel(pr.author) }}</span>
               <span class="shrink-0">{{ activityLabel(pr.providerUpdatedAt) }}</span>
               <GcStatusPill v-if="pr.reviewDecision !== null" :tone="PR_REVIEW_DECISION_TONE[pr.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[pr.reviewDecision]" />
-              <span v-else class="truncate">{{ PR_DASHBOARD_COPY.reviewUnavailable }}</span>
               <span class="truncate">{{ checksLabel(pr) }}</span>
               <!-- see NGG-228: missing comment counts stay unavailable -->
               <GcStatusPill v-if="pr.display.draft === true" tone="draft" :label="PR_DASHBOARD_COPY.draft" />
@@ -192,7 +189,6 @@ function onKeydown(event: KeyboardEvent): void {
               </span>
               <span v-for="label in pr.labels ?? []" :key="label" class="max-w-gc-96 truncate rounded-gc-20 bg-elev2 px-gc-7 py-gc-2 text-tx2">{{ label }}</span>
               <span v-if="pr.display.description !== null" class="min-w-0 truncate">{{ pr.display.description }}</span>
-              <span v-else class="min-w-0 truncate">{{ PR_DASHBOARD_COPY.detailsUnavailable }}</span>
             </span>
           </button>
         </div>
@@ -205,10 +201,9 @@ function onKeydown(event: KeyboardEvent): void {
         <div class="flex flex-col gap-gc-14 p-gc-14 text-gc-11_5">
           <div class="flex flex-wrap items-center gap-gc-6"><GcStatusPill :tone="PR_STATE_TONE[selectedPreview.state]" :label="PR_STATE_COPY[selectedPreview.state]" /><span>{{ activityLabel(selectedPreview.providerUpdatedAt) }}</span></div>
           <p>{{ authorLabel(selectedPreview.author) }}</p>
-          <section><h3 class="mb-gc-4 font-semibold">{{ PR_DASHBOARD_COPY.description }}</h3><p class="text-tx3">{{ selectedPreview.display.description ?? PR_DASHBOARD_COPY.descriptionUnavailable }}</p></section>
+          <section><h3 class="mb-gc-4 font-semibold">{{ PR_DASHBOARD_COPY.description }}</h3><p class="text-tx3">{{ selectedPreview.display.description ?? '' }}</p></section>
           <section><h3 class="mb-gc-4 font-semibold">{{ PR_DASHBOARD_COPY.checks }}</h3><p class="text-tx3">{{ checksLabel(selectedPreview) }}</p></section>
-          <section><h3 class="mb-gc-4 font-semibold">{{ PR_DASHBOARD_COPY.reviewers }}</h3><p class="text-tx3">{{ selectedPreview.display.reviewers === null ? PR_DASHBOARD_COPY.reviewerUnavailable : selectedPreview.display.reviewers.map(reviewer => reviewer.login).join(', ') || PR_DASHBOARD_COPY.noReviewers }}</p><GcStatusPill v-if="selectedPreview.reviewDecision !== null" class="mt-gc-6" :tone="PR_REVIEW_DECISION_TONE[selectedPreview.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[selectedPreview.reviewDecision]" /></section>
-          <p class="text-tx3">{{ PR_DASHBOARD_COPY.detailsUnavailable }}</p>
+          <section><h3 class="mb-gc-4 font-semibold">{{ PR_DASHBOARD_COPY.reviewers }}</h3><p class="text-tx3">{{ selectedPreview.display.reviewers === null ? '' : selectedPreview.display.reviewers.map(reviewer => reviewer.login).join(', ') || PR_DASHBOARD_COPY.noReviewers }}</p><GcStatusPill v-if="selectedPreview.reviewDecision !== null" class="mt-gc-6" :tone="PR_REVIEW_DECISION_TONE[selectedPreview.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[selectedPreview.reviewDecision]" /></section>
           <GcButton data-ui="pull-request-preview.open-review" @click="openReview(selectedPreview)">{{ PR_DASHBOARD_COPY.openReview }}</GcButton>
         </div>
       </aside>

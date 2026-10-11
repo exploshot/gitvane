@@ -11,6 +11,7 @@ import { REVIEW_RECOVERY_COPY } from '@/constants/reviewAnalysis'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import type { ReviewAnalysisRecovery } from '@/stores/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
+import { useMessagesStore } from '@/stores/messages'
 import type { DiffFile, ReviewNodeId } from '@/types/generated/bindings'
 
 interface PaneOverrides {
@@ -79,7 +80,7 @@ describe('GcReviewDetailPane', () => {
     wrapper.unmount()
   })
 
-  it('shows an alert when pane settings cannot be saved', async () => {
+  it('records a message when pane settings cannot be saved', async () => {
     vi.stubGlobal('localStorage', {
       getItem: vi.fn(() => null),
       setItem: vi.fn(() => { throw new Error('blocked') }),
@@ -88,7 +89,8 @@ describe('GcReviewDetailPane', () => {
 
     await wrapper.get(`[aria-label="${REVIEW_DETAIL_PANE_COPY.collapse}"]`).trigger('click')
 
-    expect(wrapper.get('[role="alert"]').text()).toBe(REVIEW_DETAIL_PANE_COPY.persistenceFailed)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === REVIEW_DETAIL_PANE_COPY.persistenceFailed)).toBe(true)
     wrapper.unmount()
   })
 
@@ -118,11 +120,8 @@ describe('GcReviewDetailPane', () => {
 
   it('offers retry and the sync recovery when the diff failed', async () => {
     const wrapper = mountPane({ error: 'anchorDiffMissing', recovery: 'syncAndRetry' })
-    const alert = wrapper.get('[role="alert"]')
-    expect(alert.text()).toContain(REVIEW_DETAIL_PANE_COPY.errorTitle)
-    expect(alert.text()).toContain('anchorDiffMissing')
-
-    const buttons = wrapper.findAll('[role="alert"] button')
+    expect(wrapper.text()).not.toContain('anchorDiffMissing')
+    const buttons = wrapper.findAll('.review-detail-pane-body button')
     expect(buttons).toHaveLength(2)
     const recover = buttons.find((button) => button.text() === REVIEW_RECOVERY_COPY.syncAndRetry)
     const retry = buttons.find((button) => button.text() === REVIEW_DETAIL_PANE_COPY.retry)
@@ -137,7 +136,7 @@ describe('GcReviewDetailPane', () => {
 
   it('withholds the sync recovery when the store offers none', () => {
     const wrapper = mountPane({ error: 'anchorScopeMismatch' })
-    const buttons = wrapper.findAll('[role="alert"] button')
+    const buttons = wrapper.findAll('.review-detail-pane-body button')
     expect(buttons).toHaveLength(1)
     expect(buttons[0]?.text()).toBe(REVIEW_DETAIL_PANE_COPY.retry)
     wrapper.unmount()
@@ -162,7 +161,7 @@ describe('GcReviewDetailPane', () => {
     const wrapper = mountPane({ diff: added })
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.text()).toContain(REVIEW_DETAIL_PANE_COPY.added)
-    expect(wrapper.text()).toContain(REVIEW_DETAIL_PANE_COPY.contextUnavailable('The file is new in this change.'))
+    expect(wrapper.text()).not.toContain(REVIEW_DETAIL_PANE_COPY.contextUnavailable('The file is new in this change.'))
     expect(wrapper.findComponent(GcReviewCommentableDiff).exists()).toBe(true)
     wrapper.unmount()
   })

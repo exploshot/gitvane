@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { commands } from '@/api/ipcCommands'
@@ -16,6 +16,7 @@ import {
   remoteCloneErrorMessage,
 } from '@/constants/remoteClone'
 import { useLocalCloneStore } from '@/stores/localClone'
+import { useMessagesStore } from '@/stores/messages'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { CloneTab } from '@/constants/clone'
@@ -26,6 +27,10 @@ const clones = useRemoteCloneStore()
 const localClones = useLocalCloneStore()
 const connections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
+const messages = useMessagesStore()
+watch(() => localClones.listenerError, failure => {
+  if (failure) messages.add({ key: 'clone:local-listener', severity: 'error', source: CLONE_MODAL_COPY.title, text: failure })
+})
 
 const open = ref(false)
 const tab = ref<CloneTab>('local')
@@ -34,8 +39,6 @@ const destination = ref('')
 const jobId = ref<string | null>(null)
 const localJobId = ref<string | null>(null)
 const openingLocal = ref(false)
-const localOpenError = ref<string | null>(null)
-const browseError = ref<string | null>(null)
 const browsing = ref(false)
 let dialogGeneration = 0
 
@@ -51,6 +54,20 @@ const job = computed(() => (jobId.value === null ? null : clones.jobFor(jobId.va
 const localJob = computed(() => (localJobId.value === null ? null : localClones.jobFor(localJobId.value)))
 const cancelError = computed(() => (jobId.value === null ? null : clones.cancelErrorFor(jobId.value)))
 const localCancelError = computed(() => (localJobId.value === null ? null : localClones.cancelErrorFor(localJobId.value)))
+watch(() => localClones.startError, error => {
+  if (error !== null) messages.add({ key: 'clone:local-start', severity: 'error', source: CLONE_MODAL_COPY.title,
+    text: remoteCloneErrorMessage(error.remoteClone?.code, error.message) })
+})
+watch(() => clones.startError, error => {
+  if (error !== null) messages.add({ key: 'clone:remote-start', severity: 'error', source: CLONE_MODAL_COPY.title,
+    text: remoteCloneErrorMessage(error.remoteClone?.code, error.message) })
+})
+watch(localCancelError, error => {
+  if (error !== null) messages.add({ key: 'clone:local-cancel', severity: 'error', source: CLONE_MODAL_COPY.title, text: error.message })
+})
+watch(cancelError, error => {
+  if (error !== null) messages.add({ key: 'clone:remote-cancel', severity: 'error', source: CLONE_MODAL_COPY.title, text: error.message })
+})
 const urlValid = computed(() => isCloneUrlCandidate(url.value))
 const destinationValid = computed(() => isCloneDestinationCandidate(destination.value))
 const localDirectoryName = computed(() => localCloneDirectoryName(url.value))
@@ -66,8 +83,6 @@ function resetForm(): void {
   localJobId.value = null
   clones.startError = null
   localClones.startError = null
-  localOpenError.value = null
-  browseError.value = null
 }
 
 function show(): void {
@@ -96,12 +111,11 @@ async function browseLocalDestination(): Promise<void> {
   if (browsing.value || localDirectoryName.value === null) return
   const requestGeneration = dialogGeneration
   browsing.value = true
-  browseError.value = null
   try {
     const result = await commands.pickCloneDestination()
     if (requestGeneration !== dialogGeneration || tab.value !== 'local') return
     if (result.status === 'error') {
-      browseError.value = result.error.message
+      messages.add({ key: 'clone:browse', severity: 'error', source: CLONE_MODAL_COPY.title, text: result.error.message })
       return
     }
     if (result.data !== null) {
@@ -110,7 +124,8 @@ async function browseLocalDestination(): Promise<void> {
     }
   } catch (reason: unknown) {
     if (requestGeneration === dialogGeneration && tab.value === 'local') {
-      browseError.value = errorMessage(reason, CLONE_MODAL_COPY.browseFailed)
+      messages.add({ key: 'clone:browse', severity: 'error', source: CLONE_MODAL_COPY.title,
+        text: errorMessage(reason, CLONE_MODAL_COPY.browseFailed) })
     }
   } finally {
     browsing.value = false
@@ -146,15 +161,16 @@ async function openLocal(): Promise<void> {
   if (localJob.value?.status !== 'succeeded' || openingLocal.value) return
   const requestGeneration = dialogGeneration
   openingLocal.value = true
-  localOpenError.value = null
   try {
     const opened = await navigation.openPath(localJob.value.destination)
     if (requestGeneration !== dialogGeneration) return
-    if (opened.status === 'unavailable') localOpenError.value = opened.error?.message ?? LOCAL_CLONE_COPY.openFailed
+    if (opened.status === 'unavailable') messages.add({ key: 'clone:local-open', severity: 'error',
+      source: CLONE_MODAL_COPY.title, text: opened.error?.message ?? LOCAL_CLONE_COPY.openFailed })
     else close()
   } catch (reason: unknown) {
     if (requestGeneration === dialogGeneration) {
-      localOpenError.value = errorMessage(reason, LOCAL_CLONE_COPY.openFailed)
+      messages.add({ key: 'clone:local-open', severity: 'error', source: CLONE_MODAL_COPY.title,
+        text: errorMessage(reason, LOCAL_CLONE_COPY.openFailed) })
     }
   } finally {
     openingLocal.value = false
@@ -185,9 +201,6 @@ defineExpose({ show, close, reopenOnRemoteTab })
       </div>
 
       <div v-if="tab === 'local'" role="tabpanel" data-ui="clone-modal.panel-local" class="flex flex-col gap-gc-16">
-        <p v-if="localClones.listenerError !== null" role="alert" data-ui="clone-modal.local-listener-error" class="text-gc-12 text-red">
-          {{ localClones.listenerError }}
-        </p>
         <template v-if="localJob === null">
           <label class="flex flex-col gap-gc-4 text-gc-11_5 text-tx2" :for="urlInputId">
             {{ CLONE_MODAL_COPY.sourceUrlLabel }}
@@ -209,14 +222,8 @@ defineExpose({ show, close, reopenOnRemoteTab })
             </div>
           </div>
 
-          <p v-if="url.length > 0 && !urlValid" role="alert" data-ui="clone-modal.local-url-invalid" class="text-gc-12 text-red">{{ remoteCopy.urlInvalid }}</p>
-          <p v-if="destination.length > 0 && !destinationValid" role="alert" data-ui="clone-modal.local-destination-invalid" class="text-gc-12 text-red">
-            {{ LOCAL_CLONE_COPY.destinationInvalid }}
-          </p>
-          <p v-if="browseError !== null" role="alert" data-ui="clone-modal.local-browse-error" class="text-gc-12 text-red">{{ browseError }}</p>
-          <p v-if="localClones.startError !== null" role="alert" data-ui="clone-modal.local-start-error" class="text-gc-12 text-red">
-            {{ remoteCloneErrorMessage(localClones.startError.remoteClone?.code, localClones.startError.message) }}
-          </p>
+
+          
 
           <div class="flex gap-gc-8">
             <GcButton data-ui="clone-modal.close" variant="secondary" @click="close">{{ remoteCopy.close }}</GcButton>
@@ -232,8 +239,6 @@ defineExpose({ show, close, reopenOnRemoteTab })
 
         <template v-else>
           <GcCloneProgress :job="localJob" :failure-copy="LOCAL_CLONE_FAILURE_COPY" @cancel="cancelLocal" />
-          <p v-if="localCancelError !== null" role="alert" data-ui="clone-modal.local-cancel-error" class="text-gc-12 text-red">{{ localCancelError.message }}</p>
-          <p v-if="localOpenError !== null" role="alert" data-ui="clone-modal.local-open-error" class="text-gc-12 text-red">{{ localOpenError }}</p>
           <div class="flex gap-gc-8">
             <GcButton data-ui="clone-modal.close" variant="secondary" @click="close">{{ remoteCopy.close }}</GcButton>
             <GcButton
@@ -271,13 +276,8 @@ defineExpose({ show, close, reopenOnRemoteTab })
             >
           </label>
 
-          <p v-if="url.length > 0 && !urlValid" role="alert" data-ui="clone-modal.remote-url-invalid" class="text-gc-12 text-red">{{ remoteCopy.urlInvalid }}</p>
-          <p v-if="destination.length > 0 && !destinationValid" role="alert" data-ui="clone-modal.remote-destination-invalid" class="text-gc-12 text-red">
-            {{ remoteCopy.destinationInvalid }}
-          </p>
-          <p v-if="clones.startError !== null" role="alert" data-ui="clone-modal.remote-start-error" class="text-gc-12 text-red">
-            {{ remoteCloneErrorMessage(clones.startError.remoteClone?.code, clones.startError.message) }}
-          </p>
+
+          
 
           <div class="flex gap-gc-8">
             <GcButton data-ui="clone-modal.close" variant="secondary" @click="close">{{ remoteCopy.close }}</GcButton>
@@ -293,7 +293,6 @@ defineExpose({ show, close, reopenOnRemoteTab })
 
         <template v-else>
           <GcCloneProgress :job="job" :failure-copy="REMOTE_CLONE_FAILURE_COPY" @cancel="cancelRemote" />
-          <p v-if="cancelError !== null" role="alert" data-ui="clone-modal.remote-cancel-error" class="text-gc-12 text-red">{{ cancelError.message }}</p>
           <div class="flex gap-gc-8">
             <GcButton data-ui="clone-modal.close" variant="secondary" @click="close">{{ remoteCopy.close }}</GcButton>
           </div>

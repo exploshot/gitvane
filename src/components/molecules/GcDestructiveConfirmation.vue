@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useId } from 'vue'
+import { computed, useId, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -16,6 +16,7 @@ import {
 } from '@/constants/destructiveConfirmation'
 import type { ConfirmationOperation, MainlineCandidate } from '@/constants/destructiveConfirmation'
 import type { IpcError, OperationConsequence } from '@/types/generated/bindings'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const props = defineProps<{
   operation: ConfirmationOperation
@@ -25,6 +26,7 @@ const props = defineProps<{
   error: IpcError | null
   pending: boolean
 }>()
+const backgroundTasks = useBackgroundTasksStore()
 const emit = defineEmits<{ cancel: []; 'update:selectedMainlineIndex': [index: number]; confirm: [] }>()
 
 const mainlineName = `gc-destructive-mainline-${useId()}`
@@ -45,14 +47,25 @@ const blockers = computed(() => props.consequence === null ? [] : props.conseque
 const truncated = computed(() => props.consequence !== null && props.consequence.truncated)
 const showMainlinePicker = computed(() => props.mainlineCandidates.length >= MAINLINE_PICKER_MINIMUM)
 const confirmDisabled = computed(() => props.pending || (!['deleteRemoteBranch', 'deleteLocalBranch', 'mergeLocalPullRequest'].includes(props.operation.kind) && (props.consequence === null || props.consequence.blockers.length > 0)))
+watch([() => props.operation, () => props.consequence], () => {
+  backgroundTasks.warn({ kind: 'component-progress', subject: title.value,
+    identityKey: props.operation.kind }, DESTRUCTIVE_CONFIRMATION_COPY.warning)
+  if (props.operation.kind === 'deleteLocalBranch' && !props.operation.merged) backgroundTasks.warn({
+    kind: 'component-progress', subject: title.value, identityKey: props.operation.branchName,
+  }, LOCAL_DELETE_COPY.unmerged(props.operation.branchName))
+  if (truncated.value) backgroundTasks.warn({ kind: 'component-progress', subject: title.value,
+    identityKey: 'truncated' }, DESTRUCTIVE_CONFIRMATION_COPY.truncated)
+  for (const [index, blocker] of blockers.value.entries()) backgroundTasks.warn({
+    kind: 'component-progress', subject: title.value, identityKey: JSON.stringify([props.operation.kind, index]),
+  }, blocker)
+}, { immediate: true })
 </script>
 
 <template>
   <GcModal open role="alertdialog" :title="title" @close="emit('cancel')">
     <div class="flex flex-col gap-gc-8">
       <p data-ui="destructive-confirmation.description" class="text-gc-13 text-tx">{{ description }}</p>
-      <p data-ui="destructive-confirmation.warning" class="text-gc-13 text-red">{{ DESTRUCTIVE_CONFIRMATION_COPY.warning }}</p>
-      <p v-if="operation.kind === 'deleteLocalBranch' && !operation.merged" data-ui="branch-action.unmerged-warning" class="text-gc-13 text-red">{{ LOCAL_DELETE_COPY.unmerged(operation.branchName) }}</p>
+      
       <p v-if="pending" role="status" data-ui="destructive-confirmation.pending" class="text-gc-11 text-tx2">{{ DESTRUCTIVE_CONFIRMATION_COPY.pending }}</p>
 
       <fieldset v-if="showMainlinePicker" data-ui="destructive-confirmation.mainline" class="flex flex-col gap-gc-4">
@@ -77,16 +90,7 @@ const confirmDisabled = computed(() => props.pending || (!['deleteRemoteBranch',
         </ul>
       </section>
 
-      <p v-if="truncated" data-ui="destructive-confirmation.truncated" class="text-gc-11 text-tx2">{{ DESTRUCTIVE_CONFIRMATION_COPY.truncated }}</p>
 
-      <section v-if="blockers.length > 0" data-ui="destructive-confirmation.blockers" class="flex flex-col gap-gc-4">
-        <h3 class="text-gc-13 text-red">{{ DESTRUCTIVE_CONFIRMATION_COPY.blockersHeading }}</h3>
-        <ul class="flex flex-col gap-gc-2">
-          <li v-for="(blocker, index) in blockers" :key="index" data-ui="destructive-confirmation.blocker" class="text-gc-11 text-tx">{{ blocker }}</li>
-        </ul>
-      </section>
-
-      <p v-if="error !== null" role="alert" data-ui="destructive-confirmation.error" class="text-gc-13 text-red">{{ error.message }}</p>
 
       <div class="flex gap-gc-8">
         <GcButton autofocus variant="primary" data-ui="destructive-confirmation.cancel" @click="emit('cancel')">{{ DESTRUCTIVE_CONFIRMATION_COPY.cancel }}</GcButton>

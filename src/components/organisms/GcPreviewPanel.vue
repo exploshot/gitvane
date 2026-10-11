@@ -9,6 +9,7 @@ import {
   PREVIEW_ADAPTER_PROTOCOL_VERSION,
 } from '@/constants/preview'
 import { usePreviewStore } from '@/stores/preview'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { PreviewAdapterSnapshot, PreviewBounds, PreviewNavigation } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
@@ -29,6 +30,7 @@ const props = withDefaults(defineProps<{
 }>(), { browserVisible: true, startAllowed: true })
 const emit = defineEmits<{ close: []; resize: [width: number]; viewportChange: [viewport: 'desktop' | 'tablet' | 'mobile'] }>()
 const store = usePreviewStore()
+const backgroundTasks = useBackgroundTasksStore()
 const state = computed(() => store.records[props.tabId] ?? null)
 const session = computed(() => {
   const current = state.value
@@ -96,19 +98,16 @@ const selectedSourceAbsentPath = computed(() => props.selectedSourceAbsent === t
 const status = computed(() => {
   const current = state.value
   if (current === null || current.status.kind === 'loading') return ''
-  if (current.status.kind === 'conflict') return copy.configurationChanged
-  if (current.status.kind === 'authorization') return copy.repositoryAuthorization
-  if (current.status.kind === 'unavailable') return copy.unavailableReason(current.status.reason)
-  if (current.status.kind === 'rejected') return copy.rejection(current.status.reason)
-  if (current.error != null) return current.error
+  if (current.status.kind === 'conflict' || current.status.kind === 'authorization'
+    || current.status.kind === 'unavailable' || current.status.kind === 'rejected' || current.error != null) return ''
   if (current.status.kind === 'none') return copy.noConfiguration
-  if (session.value?.phase === 'failed') return copy.failure(session.value.failure ?? 'unknown')
+  if (session.value?.phase === 'failed') return ''
   if (session.value?.phase === 'stopped') return copy.stopped
   if (active.value && endpoint.value !== null) return copy.running
-  if (active.value) return copy.endpointUnavailable
+  if (active.value) return ''
   if (current.settings === null) return copy.noConfiguration
   if (current.settings.localAuthorization === null) return copy.authorization
-  if (!current.settings.proposal.capabilities.browser) return copy.unsupported
+  if (!current.settings.proposal.capabilities.browser) return ''
   return copy.noSession
 })
 let poll: ReturnType<typeof setInterval> | undefined
@@ -164,15 +163,54 @@ const changedMappingStatus = computed<'available' | 'unsupported' | 'unavailable
   return mappedInstances.value.length > 0 ? 'available' : 'unsupported'
 })
 const adapterMessage = computed(() => {
-  if (visibleAdapter.value === null) return copy.adapterUnavailable
+  if (visibleAdapter.value === null) return ''
   switch (visibleAdapter.value.status) {
     case 'available': return copy.adapterReady(visibleAdapter.value.adapterName ?? '', visibleAdapter.value.adapterVersion ?? '')
-    case 'unsupported': return copy.adapterUnsupported
-    case 'error': return copy.adapterError
-    case 'unavailable': return copy.adapterUnavailable
+    case 'unsupported': return ''
+    case 'error': return ''
+    case 'unavailable': return ''
     default: return copy.adapterAbsent
   }
 })
+watch(visibleRouteResult, result => {
+  if (result === null || result.availability === 'available') return
+  backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
+    subject: copy.route, identityKey: JSON.stringify([props.tabId, result.route]), detail: result.route },
+  result.availability === 'notFoundByProbe' ? copy.routeNotFoundByProbe(result.route)
+    : result.availability === 'unknown' ? copy.routeUnknown : copy.routeUnavailable)
+})
+watch(browserUnavailable, unavailable => {
+  if (unavailable) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
+    subject: copy.title, identityKey: `${props.tabId}:browser` }, copy.browserUnavailable)
+})
+watch(visibleAdapter, snapshot => {
+  if (snapshot?.status !== 'error' && snapshot?.status !== 'unavailable' && snapshot?.status !== 'unsupported') return
+  backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
+    subject: copy.adapter, identityKey: `${props.tabId}:adapter` },
+  snapshot.status === 'error' ? copy.adapterError : snapshot.status === 'unsupported' ? copy.adapterUnsupported : copy.adapterUnavailable)
+})
+watch(() => {
+  const snapshot = visibleAdapter.value
+  return snapshot?.status === 'available' && (changedFilesUnavailable.value
+    || snapshot.adapterName === 'svelte' && svelteChangedPaths.value === null
+    || snapshot.adapterName !== 'svelte' && props.changedPaths === null)
+}, unavailable => {
+  if (unavailable) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
+    subject: copy.title, identityKey: 'changed-files' }, copy.adapterChangedFilesUnavailable)
+}, { immediate: true })
+watch(() => visibleAdapter.value?.adapterName === 'svelte' && state.value?.settings?.proposal.projectRoot == null,
+  unavailable => {
+    if (unavailable) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
+      subject: copy.title, identityKey: 'project-root' }, copy.adapterUnavailable)
+  }, { immediate: true })
+watch(selectedSourceAbsentPath, path => {
+  if (path !== null) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
+    subject: copy.adapter, identityKey: JSON.stringify([props.tabId, path]), detail: path }, copy.sourceAbsentAtRevision(path))
+}, { immediate: true })
+watch(stale, unavailable => {
+  if (unavailable) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
+    subject: copy.title, identityKey: `${props.tabId}:stale` }, copy.stale)
+}, { immediate: true })
 const unreportedSveltePaths = computed(() => {
   const paths = svelteChangedPaths.value
   if (paths === null) return []
@@ -500,7 +538,6 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
     <div v-if="!repositoryUnavailable" class="preview-meta">
       <p>{{ copy.revision }} <code>{{ revision }}</code></p>
       <p v-if="session || state?.staleRevision">{{ copy.sessionRevision }} <code>{{ session?.identity.revision ?? state?.staleRevision }}</code></p>
-      <p v-if="stale">{{ copy.stale }}</p>
       <p v-else-if="state?.identity">{{ copy.current }}</p>
       <template v-if="state?.status.kind !== 'conflict'">
         <p v-if="state?.settings?.localAuthorization">{{ copy.configuration }} <code>{{ state.settings.localAuthorization.proposalSha256 }}</code></p>
@@ -552,16 +589,11 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       </label>
       <GcButton :disabled="!browserReady" :aria-label="copy.openRoute" @click="navigateRoute">{{ copy.openRoute }}</GcButton>
     </div>
-    <p v-if="!repositoryUnavailable && visibleRouteResult?.availability === 'notFoundByProbe'" role="status" data-ui="preview.route-not-found-by-probe">{{ copy.routeNotFoundByProbe(visibleRouteResult.route) }}</p>
-    <p v-else-if="!repositoryUnavailable && visibleRouteResult?.availability === 'unknown'" role="status" data-ui="preview.route-unknown">{{ copy.routeUnknown }}</p>
-    <p v-else-if="!repositoryUnavailable && visibleRouteResult?.availability === 'unavailable'" role="status" data-ui="preview.route-unavailable">{{ copy.routeUnavailable }}</p>
     <div ref="surface" class="preview-surface" role="status" data-ui="preview.surface">
       <p v-if="status && (!browserReady || repositoryUnavailable)">{{ status }}</p>
-      <p v-if="active && endpoint !== null && browserUnavailable">{{ copy.browserUnavailable }}</p>
     </div>
     <section v-if="!repositoryUnavailable" class="preview-adapter" :aria-label="copy.adapter" :data-mapping-status="changedMappingStatus" data-ui="preview.adapter">
       <h3>{{ copy.adapter }}</h3>
-      <p v-if="selectedSourceAbsentPath !== null" role="status" data-ui="preview.source-absent">{{ copy.sourceAbsentAtRevision(selectedSourceAbsentPath) }}</p>
       <p>{{ copy.adapterProtocol(PREVIEW_ADAPTER_PROTOCOL_VERSION) }}</p>
       <p>{{ adapterMessage }}</p>
       <p v-if="visibleAdapter?.adapterName && visibleAdapter.adapterVersion && visibleAdapter.status !== 'available'">{{ copy.adapterReady(visibleAdapter.adapterName, visibleAdapter.adapterVersion) }}</p>
@@ -569,8 +601,6 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <p v-if="visibleAdapter?.buildMode === 'productionNoMetadata'">{{ copy.adapterProduction }}</p>
       <template v-if="visibleAdapter?.status === 'available'">
         <p v-if="!visibleAdapter.capabilities.includes('focus')">{{ copy.adapterNoFocus }}</p>
-        <p v-if="changedFilesUnavailable || (visibleAdapter.adapterName === 'svelte' && svelteChangedPaths === null) || (visibleAdapter.adapterName !== 'svelte' && changedPaths === null)">{{ copy.adapterChangedFilesUnavailable }}</p>
-        <p v-else-if="visibleAdapter.adapterName === 'svelte' && state?.settings?.proposal.projectRoot == null">{{ copy.adapterUnavailable }}</p>
         <p v-else-if="mappedInstances.length === 0" data-state="unsupported">{{ visibleAdapter.adapterName === 'svelte' && visibleAdapter.instances.length > 0 ? copy.adapterNoChangedInstances : visibleAdapter.adapterName === 'vue' && changedPaths !== undefined ? copy.adapterNoChangedInstances : props.selectedPath ? copy.adapterSourceUnsupported : copy.adapterEmpty }}</p>
         <ul v-else>
           <li v-for="instance in mappedInstances" :key="instance.instanceId">

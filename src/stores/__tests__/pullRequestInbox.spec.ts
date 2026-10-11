@@ -260,7 +260,7 @@ describe('pull request inbox store', () => {
     expect(store.statusRefreshError).toBe(PR_INBOX_COPY.operationFailed)
     expect(store.error).toBeNull()
     expect(toastStore.items.find(toast => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.id).toBe(toastId)
-    expect(toastStore.sequence).toBe(toastId)
+    expect(toastStore.items.find(toast => toast.key === 'pr-inbox-status-refresh')?.message).toBe(PR_INBOX_COPY.operationFailed)
   })
 
   it('discards account status returned after a newer full load', async () => {
@@ -308,7 +308,7 @@ describe('pull request inbox store', () => {
     mockCommands.sweepPullRequestInbox.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Sweep rejected' } })
     const store = usePullRequestInboxStore()
     await store.sweep()
-    expect(useToastStore().items.find(toast => toast.key === PR_INBOX_SYNC_ERROR_TOAST_KEY)?.message).toBe(PR_INBOX_COPY.operationFailed)
+    expect(useToastStore().items.find(toast => toast.key === PR_INBOX_SYNC_ERROR_TOAST_KEY)?.message).toBe(PR_INBOX_COPY.syncFailed(PR_INBOX_COPY.operationFailed))
     await store.sweep()
     expect(useToastStore().items.filter(toast => toast.key === PR_INBOX_SYNC_ERROR_TOAST_KEY)).toHaveLength(1)
     mockCommands.sweepPullRequestInbox.mockResolvedValue(ok({ accounts: [], changed: false }))

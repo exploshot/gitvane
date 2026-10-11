@@ -51,7 +51,7 @@ import { REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import { SUBMODULE_COPY, SUBMODULE_PRESENCE_LABELS } from '@/constants/submodules'
 import { STASH_COPY } from '@/constants/stash'
-import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
+import { WORKTREE_COPY } from '@/constants/worktrees'
 import { RELEASE_COPY } from '@/constants/releases'
 import { AGENT_RUN_COPY } from '@/constants/agentRuns'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
@@ -62,6 +62,7 @@ import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegrat
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import type { StashLoadState } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useMessagesStore } from '@/stores/messages'
 import type { AgentRunId, BranchRef, DiffFile, IpcError, StashEntry, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
@@ -83,7 +84,6 @@ const props = withDefaults(defineProps<{
   subtreeState?: SubmoduleLoadState
   subtreeError?: IpcError | null
   isSubtreePullPending?: (prefix: string) => boolean
-  subtreeActionError?: IpcError | null
   isAddSubtreePending?: boolean
   stashes?: StashEntry[]
   stashState?: StashLoadState
@@ -98,7 +98,7 @@ const props = withDefaults(defineProps<{
   submodules: () => [], submoduleState: 'idle', submoduleError: null,
   submoduleIssues: () => [], submoduleTruncation: null, selectedSubmodule: null,
   subtrees: () => [], subtreeComplete: true, subtreeState: 'idle', subtreeError: null,
-  isSubtreePullPending: () => false, subtreeActionError: null, isAddSubtreePending: false,
+  isSubtreePullPending: () => false, isAddSubtreePending: false,
   stashes: () => [], stashState: 'idle', stashError: null,
   isStashActionPending: () => false, stashActionError: null, isSaveStashPending: false, stashSaveDialogOpen: false,
 })
@@ -138,7 +138,7 @@ const SECTION_LABELS: Record<ExplorerSectionId, string> = {
   subtrees: SUBMODULE_COPY.subtreesHeading,
 }
 const SECTIONS_WITH_ACTIONS: readonly ExplorerSectionId[] = ['stashes', 'worktrees', 'submodules', 'subtrees']
-const NOTE_ROLES: Record<ExplorerNoteTone, 'status' | 'alert' | undefined> = { muted: undefined, status: 'status', failure: 'status', alert: 'alert', warning: 'alert' }
+const NOTE_ROLES: Record<ExplorerNoteTone, 'status' | undefined> = { muted: undefined, status: 'status', failure: undefined, alert: undefined, warning: undefined }
 const NOTE_TONES: Record<ExplorerNoteTone, string> = { muted: 'text-tx3', status: 'text-tx2', failure: 'text-red', alert: 'text-red', warning: 'text-amber' }
 const STICKY_TREE_ITEM: ExplorerTreeItemAttrs = { tabindex: -1 }
 const NOTE_ACTIONS: Record<ExplorerNoteAction, { ui: string; label: string }> = {
@@ -204,7 +204,7 @@ async function openOwnerRun(worktreePath: string, expectedRunId: AgentRunId | un
   }
 }
 const { entries: prViewEntries, loadState: prViewLoadState } = storeToRefs(useSavedPrViewsStore())
-const { accountId: prViewAccountId, failure: prViewAccountFailure } = useRepositoryProviderAccount(() => repoPath.value)
+const { accountId: prViewAccountId } = useRepositoryProviderAccount(() => repoPath.value)
 const { query: explorerQuery, head, branches, divergence, filteredTags, remotes, workingChanges, trees, treesForBranch } = useExplorer()
 const scrollBody = ref<HTMLElement | null>(null)
 const treeScrollTop = ref(0)
@@ -291,10 +291,6 @@ function worktreeBranch(name: string | null): BranchRef | null {
 function worktreeValid(name: string | null): boolean {
   const branch = worktreeBranch(name)
   return branch !== null && integration.validTarget(branch.fullName)
-}
-function worktreeReason(name: string | null): string | null {
-  const branch = worktreeBranch(name)
-  return branch === null ? null : integration.targetReason(branch.fullName)
 }
 function startWorktreeDrag(event: DragEvent, name: string | null): void {
   const branch = worktreeBranch(name)
@@ -400,8 +396,31 @@ const { rows, messages } = useExplorerTreeRows({
   subtreeComplete: () => props.subtreeComplete,
   subtreeState: () => props.subtreeState,
   subtreeError: () => props.subtreeError,
-  subtreeActionError: () => props.subtreeActionError,
 })
+const messageStore = useMessagesStore()
+watch(comparisonError, failure => {
+  if (failure) messageStore.add({ key: `${repoPath.value}:${comparisonPath.value}:${failure}`, severity: 'error', source: WORKTREE_COPY.heading, text: failure })
+})
+const transientMessages = computed(() => messages.value.filter(entry => entry.tone === 'alert' || entry.tone === 'warning'))
+let seenMessages = new Set<string>()
+watch(() => JSON.stringify(transientMessages.value.map(entry => [entry.key, entry.text, entry.detail, repoPath.value])), () => {
+  const current = new Set<string>()
+  for (const entry of transientMessages.value) {
+    const signature = JSON.stringify([repoPath.value, entry.key, entry.text, entry.detail])
+    current.add(signature)
+    if (seenMessages.has(signature) || repoPath.value === null) continue
+    messageStore.add({
+      key: `${repoPath.value}:${entry.detail ?? entry.text}`,
+      severity: entry.tone === 'warning' ? 'warning' : 'error',
+      source: EXPLORER_COPY.references,
+      text: entry.text,
+      ...(entry.detail === null ? {} : { detail: entry.detail }),
+      ...(entry.action === null ? {} : { action: { label: NOTE_ACTIONS[entry.action].label,
+        run: async () => { if (entry.action !== null) runNoteAction(entry.action) } } }),
+    })
+  }
+  seenMessages = current
+}, { immediate: true })
 const headerIndices = computed(() => rows.value.flatMap((row, index) => row.kind === 'section' ? [index] : []))
 const virtualizer = useFixedRowVirtualizer(rows, EXPLORER_REF_ROW_HEIGHT_PX, EXPLORER_LIST_OVERSCAN_ROWS, { clampScroll: false })
 const { containerRef: scrollElement, visibleItems: visibleRows, range, totalHeightPx } = virtualizer
@@ -529,7 +548,7 @@ watch(() => [props.collapsed, pendingSectionReveal.value] as const, async ([coll
 }, { flush: 'post' })
 
 const headTarget = computed(() => head.value?.targetSha ?? (status.value?.detached === true ? status.value.headSha : null))
-const headLabel = computed(() => loadState.value === 'error' || branchLoadError.value !== null ? EXPLORER_COPY.repositoryUnavailable
+const headLabel = computed(() => loadState.value === 'error' || branchLoadError.value !== null ? null
   : head.value?.name ?? (status.value?.detached === true ? REPOSITORY_COPY.detachedHead : null))
 const headStatus = computed(() => workingChanges.value === null ? EXPLORER_COPY.countUnknown
   : workingChanges.value === 0 ? SHELL_COPY.clean : SHELL_COPY.changes(workingChanges.value))
@@ -735,8 +754,8 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
       >
     </div>
 
-    <div v-if="messages.length > 0" v-show="!collapsed" data-ui="explorer-messages" class="flex shrink-0 flex-col gap-gc-4 border-b border-bd px-gc-12 py-gc-6 text-gc-11">
-      <div v-for="entry in messages" :key="entry.key" :data-ui="entry.ui" :role="NOTE_ROLES[entry.tone]" class="flex min-w-0 items-start gap-gc-6 break-words" :class="NOTE_TONES[entry.tone]">
+    <div v-if="messages.some(entry => entry.tone === 'status')" v-show="!collapsed" data-ui="explorer-messages" class="flex shrink-0 flex-col gap-gc-4 border-b border-bd px-gc-12 py-gc-6 text-gc-11">
+      <div v-for="entry in messages.filter(entry => entry.tone === 'status')" :key="entry.key" :data-ui="entry.ui" :role="NOTE_ROLES[entry.tone]" class="flex min-w-0 items-start gap-gc-6 break-words" :class="NOTE_TONES[entry.tone]">
         <p class="min-w-0 flex-1">{{ entry.text }}<template v-if="entry.detail !== null"> <span class="font-mono">{{ entry.detail }}</span></template></p>
         <button v-if="entry.action !== null" type="button" :data-ui="NOTE_ACTIONS[entry.action].ui" class="shrink-0 underline" @click="runNoteAction(entry.action)">{{ NOTE_ACTIONS[entry.action].label }}</button>
       </div>
@@ -812,7 +831,6 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
 
             <GcContextMenu v-else-if="row.kind === 'worktree'" class="h-full" :label="row.tree.row.worktree.path" :actions="worktreeContextActions(row.tree)" @select="chooseWorktreeAction($event, row.tree.row)">
               <div data-ui="explorer-worktree" class="flex h-full min-w-0 items-center gap-gc-2 px-gc-4"
-                :title="row.tree.row.worktree.unavailableReason != null ? WORKTREE_UNAVAILABLE_REASON_COPY[row.tree.row.worktree.unavailableReason] : worktreeReason(row.tree.row.worktree.branchName) ?? undefined"
                 :draggable="row.tree.row.worktree.unavailableReason == null && worktreeBranch(row.tree.row.worktree.branchName) !== null"
                 :data-valid-drop="worktreeValid(row.tree.row.worktree.branchName)"
                 :class="worktreeValid(row.tree.row.worktree.branchName) ? 'ring-2 ring-teal' : ''"
@@ -831,10 +849,9 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
                   data-tree-focus
                   @click="emit('inspectWorktree', row.tree.row.worktree.path)"
                 />
-                <span v-else class="min-w-0 truncate text-red">{{ WORKTREE_COPY.unavailable }}</span>
+                <span v-else class="min-w-0 truncate" />
                 <span data-ui="explorer-worktree-path" :title="visibleRepositoryText(row.tree.row.worktree.path)" class="explorer-worktree-path text-gc-10 text-tx3">{{ visibleRepositoryText(row.tree.row.worktree.path) }}</span>
                 <GcExplorerWorktreeBadge v-if="row.tree.row.worktree.unavailableReason == null" :path="row.tree.row.worktree.path" :dirty-count="row.tree.dirtyCount" :missing="row.tree.missing"
-                  :error="row.tree.row.error?.message"
                   :unloaded="row.tree.row.state === null && row.tree.row.error === null" @inspect="emit('inspectWorktree', $event)" />
                 <GcButton v-if="agentRunOwners[row.tree.row.worktree.path]" size="row"
                   :data-ui="`explorer-agent-run.${agentRunOwners[row.tree.row.worktree.path]}`"
@@ -855,7 +872,7 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
                 data-tree-focus
                 @click="emit('inspectSubmodule', row.entry.path)"
               >
-                <span class="truncate">{{ SUBMODULE_PRESENCE_LABELS[row.entry.presence.kind] }}</span>
+                <span class="truncate">{{ row.entry.presence.kind === 'refused' ? '' : SUBMODULE_PRESENCE_LABELS[row.entry.presence.kind] }}</span>
               </GcExplorerAction>
             </div>
 
@@ -873,13 +890,13 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
                 @click="void openWorktreeInNewTab(row.endpoint)" />
             </div>
 
-            <div v-else :data-ui="row.ui ?? undefined" :role="NOTE_ROLES[row.tone]" :title="row.text"
+            <div v-else-if="row.tone === 'muted' || row.tone === 'status'" :data-ui="row.ui ?? undefined" :role="NOTE_ROLES[row.tone]" :title="row.text"
               class="flex h-full min-w-0 items-center px-gc-12 text-gc-11" :class="NOTE_TONES[row.tone]">
               <span class="min-w-0 truncate">{{ row.text }}</span>
             </div>
           </div>
         </div>
-        <GcSavedPrViewPanel v-model:open="prViewsOpen" :account-id="prViewAccountId" :account-failure="prViewAccountFailure" />
+        <GcSavedPrViewPanel v-model:open="prViewsOpen" :account-id="prViewAccountId" />
       </div>
     </div>
     <div v-if="!collapsed && overflowCue.moreBelow.value" aria-hidden="true" data-ui="explorer-overflow-cue" class="pointer-events-none relative h-0 shrink-0">
@@ -913,7 +930,7 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
     </GcModal>
     <GcReleaseView :open="releaseOpen" :repo-path="repoPath" :tags="tags.map(tag => tag.name)" @close="releaseOpen = false" />
     <GcSubtreeDialogs ref="subtreeDialogs" :repo-path="repoPath" :subtrees="subtrees" :subtree-state="subtreeState"
-      :is-pull-pending="isSubtreePullPending" :action-error="subtreeActionError" :is-add-pending="isAddSubtreePending"
+      :is-pull-pending="isSubtreePullPending" :is-add-pending="isAddSubtreePending"
       @pull="(prefix, remoteUrl, gitRef, squash) => emit('pullSubtree', prefix, remoteUrl, gitRef, squash)"
       @add="(prefix, remoteUrl, gitRef, squash) => emit('addSubtree', prefix, remoteUrl, gitRef, squash)" />
     <Teleport to="body">
@@ -934,7 +951,6 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
             </datalist>
             <button type="submit" :disabled="comparisonLoading" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-gc-12">{{ WORKTREE_COPY.compareLoad }}</button>
           </form>
-          <p v-if="comparisonError" role="alert" class="p-gc-12 text-gc-12 text-red">{{ comparisonError }}</p>
           <p v-if="comparisonLoaded && !comparisonLoading && !comparisonError && comparisonFiles.length === 0" class="p-gc-12 text-gc-12 text-tx3">{{ WORKTREE_COPY.compareEmpty }}</p>
           <template v-if="comparisonFiles.length > 0">
             <label class="flex items-center gap-gc-8 border-b border-bd p-gc-12 text-gc-12">

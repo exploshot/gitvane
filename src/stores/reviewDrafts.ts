@@ -8,6 +8,7 @@ import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorConte
 import { parseProviderPatch } from '@/composables/useProviderPatch'
 import { reportReviewRepositoryGrantRecoveries } from '@/composables/reportReviewRepositoryGrantRecoveries'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
 import { IpcApiError } from '@/api/ipcResult'
 import type {
@@ -48,6 +49,15 @@ export interface ReviewDraftTabState {
   saveGeneration: number
   draftGeneration: number
   sessionDraft: ReviewSessionDraft | null
+}
+
+function publishSubmitFailure(id: string, record: ReviewDraftTabState): void {
+  const message = record.submitError ?? record.error
+  if (message === null) return
+  useMessagesStore().add({ key: `review-draft-submit:${id}`,
+    identity: { kind: 'review-draft-submit', subject: id }, severity: 'error',
+    source: REVIEW_DRAFT_COPY.finishReviewTitle, text: message,
+    detail: record.receipt?.confirmed === false ? record.receipt.detail : undefined })
 }
 
 export interface ReviewSessionComment {
@@ -664,16 +674,19 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       if (record === undefined || record.submitting) return false
       if ((record.sessionDraft?.comments.length ?? 0) > 0) {
         record.submitError = REVIEW_DRAFT_COPY.sessionSubmitUnavailable
+        publishSubmitFailure(id, record)
         return false
       }
       const draft = record.draft
       if (draft === undefined || draft === null) {
         record.submitError = record.error ?? REVIEW_DRAFT_COPY.unavailable
+        publishSubmitFailure(id, record)
         return false
       }
       const repository = resolveProviderRepository(record.context)
       if (repository === null) {
         record.submitError = REVIEW_DRAFT_COPY.unavailable
+        publishSubmitFailure(id, record)
         return false
       }
       record.submitting = true
@@ -726,7 +739,10 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           record.receipt = { confirmed: false, receiptId: null, detail: REVIEW_DRAFT_COPY.submitUncertain }
         }
         return false
-      } finally { record.submitting = false }
+      } finally {
+        record.submitting = false
+        if (this.records[id] === record) publishSubmitFailure(id, record)
+      }
     },
     // see NGG-232, NGG-348
     async reopenDraft(id: string): Promise<boolean> {
@@ -762,6 +778,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const repository = resolveProviderRepository(record.context)
       if (repository === null) {
         record.submitError = REVIEW_DRAFT_COPY.unavailable
+        publishSubmitFailure(id, record)
         return false
       }
       try {
@@ -810,6 +827,8 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           record.submitError = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed)
         }
         return false
+      } finally {
+        if (this.records[id] === record) publishSubmitFailure(id, record)
       }
     },
     async confirmSubmission(id: string): Promise<boolean> {

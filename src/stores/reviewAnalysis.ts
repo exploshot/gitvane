@@ -5,6 +5,8 @@ import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_R
 import { errorMessage } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
+import { MESSAGE_COPY } from '@/constants/messages'
 import {
   analyzePullRequest,
   getReviewAnalysisManifest,
@@ -261,7 +263,7 @@ function failureToastKey(review: WorkspaceReview): string {
 }
 
 function failureToast(reason: unknown, key: string): void {
-  useToastStore().show({ key, kind: 'error', message: reviewAnalysisMessage(reason).message })
+  useMessagesStore().add({ key, severity: 'error', source: MESSAGE_COPY.operationSource, text: reviewAnalysisMessage(reason).message })
 }
 
 type FailureToastUpdate =
@@ -274,15 +276,19 @@ function failureSource(kind: (typeof REVIEW_FAILURE_SOURCE)[keyof typeof REVIEW_
   return JSON.stringify([kind, id])
 }
 
-function syncFailure(record: ReviewAnalysisRecord): void {
+function currentFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureState | undefined {
   const failures = Object.values(record.failures)
   const repositoryFailure = failures.find(failure => failure.repositoryUnavailable)
-  const current = repositoryFailure ?? failures.at(-1)
+  return repositoryFailure ?? failures.at(-1)
+}
+
+function syncFailure(record: ReviewAnalysisRecord): void {
+  const current = currentFailure(record)
   record.error = current?.message ?? null
   record.errorDetails = current?.details ?? null
   record.recovery = current?.recovery ?? null
   record.repositoryRefusal = current?.repositoryRefusal ?? null
-  record.repositoryUnavailable = repositoryFailure !== undefined
+  record.repositoryUnavailable = current?.repositoryUnavailable === true
 }
 
 function clearFailure(record: ReviewAnalysisRecord, source: string): boolean {
@@ -587,12 +593,15 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         && !Object.values(this.active.pageLoading).some(Boolean)
         && Object.keys(this.active.pageTaskIds).length === 0
         && (this.active.error !== null || Object.keys(this.active.pageErrors).length > 0)
-        && toasts.items.some(item => item.id === toastId)
-      toastId = toasts.show({
+        && useMessagesStore().items.some(item => item.id === toastId)
+      const detail = record.error === null ? record.pageErrorDetails[failedPages[0]!] : record.errorDetails ?? undefined
+      toastId = useMessagesStore().add({
         key: activeToastKey,
-        kind: 'error',
-        message,
-        ...(record.repositoryRefusal === null ? {} : { details: record.errorDetails ?? undefined }),
+        identity: { kind: 'review-analysis', subject: activeToastKey },
+        severity: 'error',
+        source: MESSAGE_COPY.operationSource,
+        text: message,
+        detail,
         action: {
           label: REVIEW_ANALYSIS_COPY.retry,
           disabled: () => !canRetry(),
@@ -637,7 +646,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             if (message !== null) tasks.fail(taskId, message, {
               available: () => this.activeReview !== null && sameReview(this.activeReview, review),
               run: () => { void this.retryTrackedAnalysis(review, headOid) },
-            })
+            }, !this.reviewViewMounted)
             else tasks.settle(taskId)
           }
         } finally {
@@ -952,7 +961,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (current()) {
           const reportedMessage = reviewAnalysisMessage(reason).message
           record.pageErrors[ordinal] = reportedMessage
-          const message = errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed)
           record.pageErrorDetails[ordinal] = errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed)
           const recovery = pageRecovery(reason)
           record.pageRecoveries[ordinal] = recovery
@@ -960,11 +968,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)))
           }
           this.updateFailureToast({ kind: 'failure', review, headOid: manifest.scope.headOid })
-          tasks.fail(taskId, message, recovery === 'retry' ? {
+          tasks.fail(taskId, reportedMessage, recovery === 'retry' ? {
             available: () => this.activeScopeKey === scopeKey && this.records[scopeKey] === record
               && record.manifest?.generation === manifest.generation,
             run: () => { void this.requestPage(ordinal, true) },
-          } : null)
+          } : null, !this.reviewViewMounted)
         }
       } finally {
         if (record.pageTaskIds[ordinal] === taskId) {

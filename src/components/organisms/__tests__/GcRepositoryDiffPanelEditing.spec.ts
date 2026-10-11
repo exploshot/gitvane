@@ -7,6 +7,7 @@ import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.
 import { SOURCE_EDIT, SOURCE_EDIT_COPY, SOURCE_UNAVAILABLE_COPY } from '@/constants/sourceEdit'
 import { draftKey, readDraft, resetWorkingFileDrafts } from '@/stores/workingFileDrafts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import type { IpcError, WorkingFileVersion } from '@/types/generated/bindings'
 
 const { getDiffContext, readWorkingFile } = vi.hoisted(() => ({ getDiffContext: vi.fn(), readWorkingFile: vi.fn() }))
@@ -96,7 +97,8 @@ describe('working file editing in the diff panel', () => {
     expect(fail).toHaveBeenCalledWith(taskId, 'File unavailable', null)
     expect(settle).not.toHaveBeenCalledWith(taskId)
     expect(tasks.failures.some(failure => failure.message === 'File unavailable')).toBe(true)
-    expect(wrapper.get(ERROR).text()).toContain('File unavailable')
+    expect(wrapper.find(ERROR).exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === 'File unavailable')).toBe(true)
   })
 
   it('marks a non-editable comparison read-only and offers no edit action', () => {

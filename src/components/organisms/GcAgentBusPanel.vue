@@ -40,13 +40,9 @@ function releaseHeld(entry: BusConversationEntry): void {
 <template>
   <GcCard class="p-gc-14" data-ui="agent-bus.panel">
     <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_BUS_COPY.title }}</h2>
-    <GcEmptyState v-if="bus.phase === 'unavailable'" icon="warning" :line="AGENT_BUS_COPY.unavailable" :detail="AGENT_BUS_COPY.unavailableDetail" data-ui="agent-bus.unavailable" />
+    <div v-if="bus.phase === 'unavailable'" data-ui="agent-bus.unavailable" />
     <div v-else-if="bus.phase === 'loading'" />
-    <div v-else-if="bus.phase === 'error'" role="alert" data-ui="agent-bus.error">
-      <p>{{ AGENT_BUS_COPY.failed }}</p>
-      <p v-if="bus.error">{{ bus.error }}</p>
-      <GcButton @click="bus.open(principalId)">{{ AGENT_BUS_COPY.retry }}</GcButton>
-    </div>
+    <div v-else-if="bus.phase === 'error'"><GcButton @click="bus.open(principalId)">{{ AGENT_BUS_COPY.retry }}</GcButton></div>
     <template v-else-if="bus.phase === 'ready'">
       <label class="block text-gc-12 text-tx2">
         {{ AGENT_BUS_COPY.mailbox }}
@@ -80,7 +76,6 @@ function releaseHeld(entry: BusConversationEntry): void {
                 <ul v-if="item.receipts.length > 0" :aria-label="AGENT_BUS_COPY.receipt">
                   <li v-for="receipt in item.receipts" :key="receipt.id" data-ui="agent-bus.receipt">
                     {{ receipt.recipient }} · {{ AGENT_BUS_COPY.deliveryState[receipt.state] }}
-                    <span v-if="receipt.refusalReason"> · {{ receipt.refusalReason }}</span>
                   </li>
                 </ul>
               </li>

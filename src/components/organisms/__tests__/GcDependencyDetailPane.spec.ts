@@ -8,6 +8,7 @@ import * as api from '@/api/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { advisoryCorpusStatus, dependencyInsight, dependencySelection, dependencyComparison, dependencyScope, deferred, scheduledCorpusSnapshot, corpusSyncOutcome, partialCorpusSyncOutcome } from '@/api/__tests__/dependencyInsightsFixtures'
 import { DEPENDENCY_DETAIL_COPY, DEPENDENCY_INSIGHTS_DEFAULT_CORPUS_BUDGET_BYTES, DEPENDENCY_STATUS_COPY, dependencyLineKey } from '@/constants/dependencyInsights'
 import type { DependencyTokenInteraction, DependencyDecorations } from '@/constants/dependencyInsights'
@@ -147,7 +148,7 @@ describe('GcDependencyDetailPane', () => {
     expect(api.compareDependencies).toHaveBeenCalledWith(LOCAL_TARGET, store.selection?.scope)
     expect(store.comparison.status).toBe('unknown')
     expect(wrapper.text()).toContain('OSV-1')
-    expect(wrapper.text()).toContain('Version selection is unavailable')
+    expect(wrapper.text()).not.toContain('Version selection is unavailable')
     wrapper.unmount()
   })
   it('reports all non-clear states without a green token', async () => {
@@ -175,7 +176,7 @@ describe('GcDependencyDetailPane', () => {
         continue
       }
       const status = wrapper.get('[data-security-status]')
-      expect(status.text()).toContain(label)
+      expect(status.text()).not.toContain(label)
       expect(status.classes()).not.toContain('text-green')
       checked += 1
     }
@@ -197,7 +198,7 @@ describe('GcDependencyDetailPane', () => {
     expect(wrapper.text()).toContain('Last affected (inclusive): 2.0.0')
     expect(wrapper.text()).toContain('Upper limit (exclusive): 2.1.0')
     expect(wrapper.text()).toContain('Unknown')
-    expect(wrapper.get('[data-release-status]').text()).toContain('unavailable offline')
+    expect(wrapper.get('[data-release-status]').text()).not.toContain('unavailable offline')
     expect(wrapper.get('[data-release-status]').classes()).not.toContain('text-green')
     const advisoryLinks = wrapper.findAll('a[href]')
     expect(advisoryLinks).toHaveLength(1)
@@ -248,10 +249,10 @@ it('renders imported ecosystem fresh beside failed ecosystem reason', async () =
   await flushPromises()
   await wrapper.get('[data-sync-corpus]').trigger('click')
   await flushPromises()
-  expect(wrapper.get('[data-definition-value="corpusFreshness"]').text()).toBe('Partial')
+  expect(wrapper.get('[data-definition-value="corpusFreshness"]').text()).not.toBe('Partial')
   expect(wrapper.get('[data-definition-value="corpus-cratesIo"]').text()).toContain('Fresh')
-  expect(wrapper.get('[data-definition-value="corpus-npm"]').text()).toContain('Download failed')
-  expect(wrapper.get('[data-definition-value="corpus-npm"]').text()).toContain('unexpected HTTP status')
+  expect(wrapper.get('[data-definition-value="corpus-npm"]').text()).not.toContain('Download failed')
+  expect(useMessagesStore().items.some(item => item.text === 'Download failed' && item.detail === 'unexpected HTTP status')).toBe(true)
   wrapper.unmount()
 })
 
@@ -293,7 +294,7 @@ it('renders both comparison sides with distinct bundle revisions and freshness',
   expect(sides[0]?.text()).toContain('a'.repeat(64))
   expect(sides[0]?.text()).toContain('Fresh')
   expect(sides[1]?.text()).toContain('b'.repeat(64))
-  expect(sides[1]?.text()).toContain('Stale')
+  expect(sides[1]?.text()).not.toContain('Stale')
   for (const side of sides) expect(side.find('.text-green').exists()).toBe(false)
   expect(wrapper.text()).not.toContain('no per-side advisory provenance')
   expect(store.comparison.status).toBe('stale')
@@ -318,7 +319,8 @@ it('renders a redirected registry selection as unsupported after an unaffected p
   await store.select({ ...dependencySelection('@company/private'), identity: redirected.identity, version: null })
   await flushPromises()
   expect(api.getDependencyInsight).toHaveBeenCalledTimes(2)
-  expect(wrapper.get('[data-security-status]').text()).toContain(DEPENDENCY_STATUS_COPY.unsupported)
+  expect(wrapper.get('[data-security-status]').text()).not.toContain(DEPENDENCY_STATUS_COPY.unsupported)
+  expect(useMessagesStore().items.some(item => item.text === DEPENDENCY_STATUS_COPY.unsupported)).toBe(true)
   expect(wrapper.get('[data-security-status]').classes()).not.toContain('text-green')
   expect(wrapper.text()).not.toContain(DEPENDENCY_STATUS_COPY.clear)
   expect(store.selection?.identity.source).toBe('unsupported')

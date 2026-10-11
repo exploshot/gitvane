@@ -1,3 +1,4 @@
+import { useMessagesStore } from '@/stores/messages'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -128,12 +129,9 @@ describe('GcRebasePanel', () => {
     expect(session.recoveries).toEqual([recovery])
     expect(session.unavailableRecoveries).toEqual([unavailable])
     expect(wrapper.findAll('[data-rebase-recovery]')).toHaveLength(1)
-    expect(wrapper.findAll('[data-rebase-recovery-unavailable]')).toHaveLength(1)
-    const corrupt = wrapper.get('[data-rebase-recovery-unavailable]')
-    expect(corrupt.text()).toContain(REBASE_RECOVERY_UNAVAILABLE_REASONS.sessionUnreadable)
-    expect(corrupt.text()).toContain(unavailable.sequencerPath)
-    expect(corrupt.text()).toContain(unavailable.detail)
-    expect(corrupt.find('button').exists()).toBe(false)
+    expect(wrapper.findAll('[data-rebase-recovery-unavailable]')).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.text === REBASE_RECOVERY_UNAVAILABLE_REASONS.sessionUnreadable
+      && item.detail === unavailable.detail)).toBe(true)
     expect(session.recovery).toBeNull()
     expect(wrapper.find('[data-rebase-abort]').exists()).toBe(false)
     await wrapper.get('[data-rebase-recovery] button').trigger('click')
@@ -171,7 +169,8 @@ describe('GcRebasePanel', () => {
     expect(commands.listRebaseRecoveries).toHaveBeenCalledWith(path)
     await wrapper.get('[data-rebase-abort]').trigger('click')
     expect(commands.abortRebase).not.toHaveBeenCalled()
-    expect(wrapper.get('[role="alertdialog"]').text()).toContain(REBASE_COPY.abortWarning)
+    expect(wrapper.get('[role="alertdialog"]').text()).not.toContain(REBASE_COPY.abortWarning)
+    expect(useMessagesStore().items.some(item => item.text === REBASE_COPY.abortWarning)).toBe(true)
     const aborted = { ...recovery, phase: 'aborted', canContinue: false, canAbort: false, detail: 'Edits retained' }
     commands.abortRebase.mockResolvedValue({ status: 'ok', data: aborted })
     commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: aborted }] } })
@@ -283,8 +282,9 @@ describe('GcRebasePanel', () => {
       status: 'error', error: { code: 'rebase', message: 'Resolve retained conflicts' },
     })
     await wrapper.get('[role="status"] button').trigger('click')
-    await vi.waitFor(() => expect(wrapper.get('[role="alert"]').text()).toContain('Resolve retained conflicts'))
-    expect(wrapper.get('[role="alert"]').text()).toContain('rebase')
+    await vi.waitFor(() => expect(useMessagesStore().items.some(item => item.text.includes('Resolve retained conflicts'))).toBe(true))
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text.includes('rebase'))).toBe(true)
     expect(commands.continueRebasePlan).toHaveBeenCalledWith(path, paused.pause)
     repository.repoPath = '/another'
     await nextTick()
@@ -306,10 +306,9 @@ describe('GcRebasePanel', () => {
     session.headOid = 'head'
     await store.buildPlan(path)
     await flushPromises()
-    const alert = wrapper.get('[role="alert"]')
-    expect(alert.text()).toContain(REBASE_COPY.rangeContainsMerge)
-    expect(alert.text()).toContain(mergeMessage)
-    expect(alert.text()).not.toContain(REBASE_RANGE_CONTAINS_MERGE_CODE)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(mergeMessage)
+    expect(useMessagesStore().items.some(item => item.text.includes(mergeMessage))).toBe(true)
   })
 
   it('disables plan preparation and execution until recovery discovery settles', async () => {

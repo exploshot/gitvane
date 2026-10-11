@@ -6,10 +6,9 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import {
   ADVISORY_CONFIGURATION_ACTIONS_LABEL, ADVISORY_CONFIGURATION_CLASSES, ADVISORY_CONFIGURATION_COPY,
   ADVISORY_CONFIGURATION_ICONS, advisoryConfigurationState, DEPENDENCY_ACTION_CLASSES,
-  DEPENDENCY_CORPUS_FAILURE_COPY,
   DEPENDENCY_DETAIL_COPY as COPY, DEPENDENCY_DETAIL_ICONS, DEPENDENCY_RELEASE_COPY, DEPENDENCY_INTEGRATION_COPY,
   DEPENDENCY_SECTION_HEADING_CLASSES, DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY,
-  dependencyAdvisoryLinks, dependencyDefinitionSections, dependencyFailureReason, dependencyFetchedAt,
+  dependencyAdvisoryLinks, dependencyDefinitionSections, dependencyFetchedAt,
 } from '@/constants/dependencyInsights'
 import type { DefinitionEntry } from '@/constants/definitionList'
 import type { AdvisoryBundleProvenance } from '@/types/generated/bindings'
@@ -86,7 +85,7 @@ const corpusEntries = computed<DefinitionEntry[]>(() => {
   if (data === null) return []
   return [
     { id: 'corpusFreshness', label: COPY.freshness,
-      value: store.corpusSyncFailures.length > 0 ? COPY.partial : COPY[data.provenance.freshness] },
+      value: store.corpusSyncFailures.length > 0 || data.provenance.freshness !== 'fresh' ? '' : COPY.fresh },
     { id: 'corpusRecords', label: COPY.records, value: `${data.recordCount}` },
     { id: 'corpusBytes', label: COPY.corpusBytes, value: `${data.occupiedBytes} / ${data.budgetBytes}` },
     { id: 'corpusRevision', label: COPY.revision, value: data.provenance.bundleRevisionSha256 ?? COPY.unknown, monospace: true },
@@ -95,9 +94,8 @@ const corpusEntries = computed<DefinitionEntry[]>(() => {
       ? store.corpusEcosystems.map((row) => {
         const failure = store.corpusSyncFailures.find(item => item.ecosystem === row.ecosystem)
         return { id: `corpus-${row.ecosystem}`, label: row.ecosystem,
-          value: failure === undefined
-            ? `${COPY[row.status.provenance.freshness]} · ${row.status.recordCount} ${COPY.records}`
-            : `${DEPENDENCY_CORPUS_FAILURE_COPY[failure.reason]}: ${failure.message}` }
+          value: failure === undefined && row.status.provenance.freshness === 'fresh'
+            ? `${COPY.fresh} · ${row.status.recordCount} ${COPY.records}` : '' }
       })
       : data.countsByEcosystem.map((row) => ({ id: `corpus-${row.ecosystem}`, label: row.ecosystem, value: `${row.count}` }))),
   ]
@@ -107,7 +105,7 @@ function evidenceEntries(bundle: AdvisoryBundleProvenance): DefinitionEntry[] {
     { id: 'evidenceSource', label: `${bundle.ecosystem} — ${COPY.source}`, value: COPY.osvBulkExport },
     { id: 'evidenceRevision', label: COPY.revision, value: bundle.provenance.bundleRevisionSha256 ?? COPY.unknown, monospace: true },
     { id: 'evidenceFetched', label: COPY.fetched, value: dependencyFetchedAt(bundle.provenance.fetchedAtMillis) },
-    { id: 'evidenceFreshness', label: COPY.freshness, value: COPY[bundle.provenance.freshness] },
+    { id: 'evidenceFreshness', label: COPY.freshness, value: bundle.provenance.freshness === 'fresh' ? COPY.fresh : '' },
   ]
 }
 function syncCorpus(): void {
@@ -174,29 +172,9 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         class="flex items-start gap-gc-6 leading-gc-description"
       >
         <GcIcon :name="DEPENDENCY_DETAIL_ICONS[security]" />
-        {{ DEPENDENCY_STATUS_COPY[security] }}
+        {{ security === 'clear' ? DEPENDENCY_STATUS_COPY.clear : '' }}
       </p>
-      <p
-        v-if="insight?.unsupportedReason"
-        data-unsupported-reason
-        class="leading-gc-description text-tx3"
-      >
-        {{ insight.unsupportedReason }}
-      </p>
-      <p
-        v-if="dependencyFailureReason(insight) !== null"
-        data-failure-reason
-        class="leading-gc-description text-tx3"
-      >
-        {{ dependencyFailureReason(insight) }}
-      </p>
-      <p
-        v-if="store.detail.message !== null"
-        role="alert"
-        class="leading-gc-description text-tx3"
-      >
-        {{ store.detail.message }}
-      </p>
+
     </section>
     <section
       data-advisory-configuration
@@ -204,11 +182,11 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
       :class="ADVISORY_CONFIGURATION_CLASSES[advisoryState]"
       class="grid gap-gc-8 rounded-gc-8 border border-dashed p-gc-12"
     >
-      <p class="flex items-start gap-gc-6 font-semibold leading-gc-description">
+      <p v-if="advisoryState !== 'failed'" class="flex items-start gap-gc-6 font-semibold leading-gc-description">
         <GcIcon :name="ADVISORY_CONFIGURATION_ICONS[advisoryState]" />
         {{ advisoryCopy.title }}
       </p>
-      <p class="leading-gc-description text-tx3">
+      <p v-if="advisoryState !== 'failed'" class="leading-gc-description text-tx3">
         {{ advisoryCopy.body }}
       </p>
       <div
@@ -269,7 +247,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         <template #lead>
           <p class="flex items-start gap-gc-6 leading-gc-description">
             <GcIcon :name="insight?.releases.state === 'offline' ? 'remote' : 'tag'" />
-            {{ COPY.releases }}: {{ DEPENDENCY_RELEASE_COPY[insight?.releases.state ?? 'unknown'] }}
+            {{ COPY.releases }}: {{ DEPENDENCY_RELEASE_COPY[insight?.releases.state === 'known' ? 'known' : 'unknown'] }}
           </p>
         </template>
         <template #footer>
@@ -371,9 +349,6 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
       <h3 :class="DEPENDENCY_SECTION_HEADING_CLASSES">
         {{ COPY.comparison }}
       </h3>
-      <p class="leading-gc-description">
-        {{ COPY.comparisonUnavailable }}
-      </p>
       <div class="flex flex-wrap items-center gap-gc-8">
         <button
           type="button"
@@ -391,11 +366,11 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
           class="flex items-center gap-gc-6"
         >
           <GcIcon :name="DEPENDENCY_DETAIL_ICONS[store.comparison.status]" />
-          {{ DEPENDENCY_STATUS_COPY[store.comparison.status] }}
+          {{ store.comparison.status === 'clear' ? DEPENDENCY_STATUS_COPY.clear : '' }}
         </p>
       </div>
       <p class="leading-gc-description">
-        {{ store.comparison.message ?? COPY.noComparison }}
+        {{ COPY.noComparison }}
       </p>
       <section
         v-for="side in comparisonEvidence"
@@ -446,7 +421,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
           class="flex items-center gap-gc-6"
         >
           <GcIcon :name="DEPENDENCY_DETAIL_ICONS[store.corpus.status]" />
-          {{ DEPENDENCY_STATUS_COPY[store.corpus.status] }}
+          {{ store.corpus.status === 'clear' ? DEPENDENCY_STATUS_COPY.clear : '' }}
         </p>
       </div>
       <GcDefinitionList
@@ -454,12 +429,6 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         section-id="corpus"
         :entries="corpusEntries"
       />
-      <p
-        v-if="store.corpus.message !== null"
-        class="leading-gc-description"
-      >
-        {{ store.corpus.message }}
-      </p>
     </section>
   </section>
 </template>

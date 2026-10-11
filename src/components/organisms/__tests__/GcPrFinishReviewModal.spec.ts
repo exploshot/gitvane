@@ -1,8 +1,12 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPrFinishReviewModal from '@/components/organisms/GcPrFinishReviewModal.vue'
 import { MAX_REVIEW_SUMMARY_BYTES, REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
+import { useMessagesStore } from '@/stores/messages'
+
+beforeEach(() => setActivePinia(createPinia()))
 
 describe('GcPrFinishReviewModal', () => {
   it('rejects summaries over the UTF-8 byte limit and permits the boundary', async () => {
@@ -14,7 +18,8 @@ describe('GcPrFinishReviewModal', () => {
     const submit = () => wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.submit)!
 
     await summary.setValue('é'.repeat(MAX_REVIEW_SUMMARY_BYTES / 2 + 1))
-    expect(wrapper.get('[data-ui="pr-finish-review-modal.summary-error"]').text()).toBe(REVIEW_DRAFT_COPY.summaryTooLong)
+    expect(wrapper.find('[data-ui="pr-finish-review-modal.summary-error"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === REVIEW_DRAFT_COPY.summaryTooLong)).toBe(true)
     expect(submit().attributes('disabled')).toBeDefined()
     await submit().trigger('click')
     expect(wrapper.emitted('submit')).toBeUndefined()

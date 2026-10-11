@@ -49,16 +49,19 @@ import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
 import { INDEX_COPY } from '@/constants/indexedHistory'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRebaseStore } from '@/stores/rebase'
 import { useShellStore } from '@/stores/shell'
-import { commitRange, commitSelectionGesture, type CommitRangeResult, type CommitSelectionGesture } from '@/utils/commitSelection'
+import { commitRange, commitSelectionGesture, type CommitSelectionGesture } from '@/utils/commitSelection'
 
 const props = withDefaults(defineProps<{ now: number; query?: string; selectedWorktree?: string | null; revealTarget?: GraphRevealTarget | null; compareSha?: string | null; selectionShas?: ReadonlySet<string> }>(), { query: '', selectedWorktree: null, revealTarget: null, compareSha: null, selectionShas: () => new Set<string>() })
 const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string]; reveal: [sha: string]; toggleSelection: [sha: string]; selectRange: [selection: { end: string; shas: readonly string[] }]; rangeUnavailable: [] }>()
 const selectionShas = computed(() => props.selectionShas)
 const store = useRepositoryStore()
+const backgroundTasks = useBackgroundTasksStore()
 const workspace = useWorkspaceStore()
 const rebase = useRebaseStore()
 const shell = useShellStore()
@@ -66,14 +69,13 @@ const remoteConnections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
 const modes = useRepositoryModes()
 let selectionGesture: CommitSelectionGesture = 'replace'
-const selectionUnavailable = ref<Extract<CommitRangeResult, { status: 'unresolved' }>['reason'] | null>(null)
 let selectionEpoch = 0
 const indexedGraph = ref<InstanceType<typeof GcIndexedCommitGraph> | null>(null)
 const refOperationPending = ref(false)
 const refOperationError = ref<string | null>(null)
 let refScopeEpoch = 0
 const refContextKey = computed(() => JSON.stringify([store.activeTabId, store.repoPath, store.loadGeneration]))
-watch(refContextKey, () => { selectionEpoch += 1; selectionUnavailable.value = null })
+watch(refContextKey, () => { selectionEpoch += 1 })
 const reorderReady = ref<HistoryReorderReady | null>(null)
 const reorderPreflightReason = ref<string>(HISTORY_REORDER_COPY.checking)
 const reorderSubmitting = ref(false)
@@ -144,6 +146,13 @@ const refActionPending = computed(() => refOperationPending.value || store.branc
   || store.worktreeMutationPending || Object.values(store.stagingPending).some(Boolean))
 const refActionError = computed(() => refOperationError.value ?? store.branchCheckoutError?.message ?? null)
 const commits = useCommitActions(computed(() => store.repoPath), async () => { await store.refreshRepository() })
+const messages = useMessagesStore()
+watch(commits.notice, notice => {
+  if (notice !== null) messages.add({ key: `commit-action:${notice}`, severity: 'info', source: COMMIT_ACTION_COPY.outcomeTitle, text: notice })
+})
+watch(() => commits.error.value, failure => {
+  if (failure) messages.add({ key: `${store.repoPath}:${failure}`, severity: 'error', source: COMMIT_ACTION_COPY.failed, text: failure })
+})
 const confirmation = useDestructiveConfirmation(computed(() => store.repoPath ?? ''))
 const prompt = ref<CommitActionPrompt | null>(null)
 const promptCopy = computed(() => prompt.value === null ? null : COMMIT_ACTION_COPY.prompts[prompt.value.kind])
@@ -375,7 +384,6 @@ async function onSelect(sha: string): Promise<void> {
   const epoch = ++selectionEpoch
   const gesture = selectionGesture
   selectionGesture = 'replace'
-  selectionUnavailable.value = null
   const anchor = store.selectedSha
   if (gesture !== 'replace' && anchor !== null && anchor !== sha) {
     if (gesture === 'range') {
@@ -387,7 +395,8 @@ async function onSelect(sha: string): Promise<void> {
       if (result.status === 'resolved') emit('selectRange', { end: sha, shas: result.shas })
       else {
         emit('rangeUnavailable')
-        selectionUnavailable.value = result.reason
+        backgroundTasks.warn({ kind: 'component-progress', repoPath: store.repoPath,
+          subject: INDEX_COPY.rangeUnavailable, identityKey: JSON.stringify([anchor, sha]) }, INDEX_COPY.rangeUnavailable)
       }
     }
     else {
@@ -421,12 +430,6 @@ async function onSelect(sha: string): Promise<void> {
       <div v-if="query.trim() && pages.error.value !== null" class="flex shrink-0 justify-center border-t border-bd p-gc-8">
         <GcButton data-ui="history-pages.retry" :disabled="pages.busy.value" @click="pages.loadMore()">{{ INDEX_COPY.retry }}</GcButton>
       </div>
-      <p v-if="selectionUnavailable !== null" role="status" data-ui="history-selection.unavailable" :data-reason="selectionUnavailable" class="border-t border-bd p-gc-8 text-gc-12 text-tx3">{{ INDEX_COPY.rangeUnavailable }}</p>
-    </div>
-    <div v-if="commits.error.value !== null || commits.notice.value !== null" class="flex shrink-0 items-center gap-gc-8 border-t border-bd px-gc-8 py-gc-4 text-gc-12">
-      <span v-if="commits.error.value !== null" role="alert" data-ui="commit-action.error" class="text-red">{{ commits.error.value }}</span>
-      <span v-else role="status" data-ui="commit-action.notice" class="text-tx2">{{ commits.notice.value }}</span>
-      <GcButton data-ui="commit-action.dismiss" @click="commits.dismiss()">{{ HISTORY_ACTION_COPY.close }}</GcButton>
     </div>
     <GcModal v-if="promptCopy !== null" open :title="promptCopy.title" @close="prompt = null">
       <div class="flex flex-col gap-gc-8">
@@ -439,7 +442,7 @@ async function onSelect(sha: string): Promise<void> {
           {{ promptCopy?.annotationField }}
           <textarea :value="prompt?.annotation" data-ui="commit-prompt.annotation" rows="3" class="w-full rounded border border-bd bg-bg px-gc-6 py-gc-4 text-gc-13 text-tx" @input="setPromptAnnotation" />
         </label>
-        <p v-if="commits.error.value !== null" data-ui="commit-prompt.error" class="text-gc-12 text-red">{{ commits.error.value }}</p>
+        
         <div class="flex gap-gc-8">
           <GcButton data-ui="commit-prompt.cancel" @click="prompt = null">{{ HISTORY_ACTION_COPY.cancel }}</GcButton>
           <GcButton variant="primary" data-ui="commit-prompt.submit" :disabled="commits.pending.value" @click="submitPrompt">{{ promptCopy?.submit }}</GcButton>

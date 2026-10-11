@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { savedPrViewDraftToQuery, savedPrViewQueryToDraft, savedPrViewRejectedToDraft } from '@/composables/savedPrViewFilter'
 import { useDebouncedFn } from '@/composables/useDebouncedFn'
 import type { SavedPrViewDraftClause } from '@/composables/savedPrViewFilter'
@@ -21,7 +22,6 @@ import {
 import type { SavedPrViewClauseField } from '@/constants/savedPrViews'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { savedPrViewErrorMessage } from '@/utils/savedPrViewError'
-import { useToastStore } from '@/stores/toasts'
 import type { PrQuery, SavedPrViewInput, SavedPrViewMatchPreview } from '@/types/generated/bindings'
 
 const props = defineProps<{
@@ -48,6 +48,9 @@ const rejectedClauses = ref<string[]>([])
 const preview = ref<SavedPrViewMatchPreview | null>(null)
 const previewing = ref(false)
 const previewError = ref<string | null>(null)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => previewing.value,
+  subject: () => SAVED_PR_VIEW_COPY.previewPending, identityKey: () => props.savedId ?? props.namespace,
+  failure: () => previewError.value })
 let previewGeneration = 0
 
 function defaultClause(): SavedPrViewDraftClause {
@@ -75,7 +78,7 @@ const submittable = computed(() => name.value.trim().length > 0 && query.value !
 const previewLabel = computed<string>(() => {
   if (query.value === null) return SAVED_PR_VIEW_COPY.previewEmpty
   if (previewing.value) return SAVED_PR_VIEW_COPY.previewPending
-  if (previewError.value !== null) return previewError.value
+  if (previewError.value !== null) return SAVED_PR_VIEW_COPY.previewEmpty
   const matched = preview.value
   if (matched === null) return SAVED_PR_VIEW_COPY.previewEmpty
   return matched.truncated
@@ -93,7 +96,6 @@ const debouncedPreview = useDebouncedFn((next: PrQuery, generation: number) => {
     preview.value = null
     const message = savedPrViewErrorMessage(reason, SAVED_PR_VIEW_COPY.previewFailed)
     previewError.value = message
-    useToastStore().show({ key: 'saved-pr-view-preview-error', kind: 'error', message })
     previewing.value = false
   })
 }, SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
@@ -297,8 +299,7 @@ function submit(): void {
         <GcButton :data-ui="`${namespace}.add-clause`" @click="addClause">{{ SAVED_PR_VIEW_COPY.addCondition }}</GcButton>
       </fieldset>
 
-      <p :role="previewError === null ? 'status' : 'alert'" :data-ui="`${namespace}.preview`" class="saved-view-editor-preview">{{ previewLabel }}</p>
-      <p v-if="previewError !== null" role="alert" :data-ui="`${namespace}.preview-error`" class="saved-view-editor-note">{{ previewError }}</p>
+      <p role="status" :data-ui="`${namespace}.preview`" class="saved-view-editor-preview">{{ previewLabel }}</p>
 
       <div class="saved-view-editor-actions">
         <GcButton :data-ui="`${namespace}.cancel`" @click="emit('close')">{{ SAVED_PR_VIEW_COPY.cancel }}</GcButton>

@@ -7,6 +7,8 @@ import GcModal from '@/components/atoms/GcModal.vue'
 import GcBranchIntegrationDialog from '@/components/organisms/GcBranchIntegrationDialog.vue'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
+import { useMessagesStore } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import type { BranchRef } from '@/types/generated/bindings'
@@ -71,7 +73,7 @@ describe('branch integration recovery', () => {
 
     expect(commands.listBranchIntegrationSessions).not.toHaveBeenCalled()
     expect(integration.recoveryUnavailable).toBe('remoteRepository')
-    expect(integration.recoveryError).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
     expect(integration.sessions).toEqual([])
 
     useRepositoryStore().$patch({ repoPath: '/repo' })
@@ -99,7 +101,7 @@ describe('branch integration recovery', () => {
     expect(integration.recoveryUnavailable).toBe('remoteRepository')
     expect(integration.sessions).toEqual([])
     expect(integration.mergeRequest).not.toEqual(request)
-    expect(integration.recoveryError).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('discards a pending moved commit page after switching repositories', async () => {
@@ -157,7 +159,9 @@ describe('branch integration recovery', () => {
     const dialog = mountDialog()
     await integration.recover('/repo')
     expect(commands.listBranchIntegrationSessions).toHaveBeenCalledTimes(1)
-    expect(integration.recoveryError).toContain(message)
+    expect(useMessagesStore().items.find(item => item.detail === message)?.text).toBe(BRANCH_INTEGRATION_COPY.recoveryFailed)
+    expect(useMessagesStore().items.find(item => item.detail === message)?.source).toBe(BRANCH_INTEGRATION_COPY.recoveryFailed)
+    expect(useToastStore().items).toHaveLength(1)
     expect(integration.error).toBeNull()
     expect(dialog.getComponent(GcModal).props('open')).toBe(false)
   })
@@ -196,7 +200,7 @@ describe('branch integration recovery', () => {
     expect(integration.sessions).toHaveLength(2)
     expect(integration.selectSession(0)).toBeNull()
     expect(integration.mergeWorktreePath).toBe('/repo')
-    expect(integration.recoveryError).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it.each(['continue', 'abort'] as const)('keeps the second rebase conflict current after session selection before %s', async action => {
@@ -319,7 +323,7 @@ describe('branch integration copy', () => {
     expect(heading.text()).toBe(label)
     expect(list.attributes('aria-labelledby')).toBe(heading.attributes('id'))
     if (operation === 'rebase') {
-      expect(dialog.get('[data-integration-result]').text()).toBe('Rebase completed on feature; 2 commits replayed.')
+      expect(useMessagesStore().items.at(-1)?.text).toBe('Rebase completed on feature; 2 commits replayed.')
     }
 
     await dialog.get('[data-integration-undo-action]').trigger('click')
@@ -342,7 +346,8 @@ describe('branch integration copy', () => {
 
     const expected = 'Fast-forward is not possible: main is not a strict ancestor of feature.'
     expect(integration.error).toBe(expected)
-    expect(dialog.get('[role="alert"]').text()).toBe(expected)
+    expect(dialog.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === expected)).toBe(true)
     expect(commands.integrateBranches).not.toHaveBeenCalled()
     expect(useRepositoryStore().refreshRepository).not.toHaveBeenCalled()
     expect(integration.pending).toBe(false)
@@ -626,14 +631,14 @@ describe('branch integration drag and drop', () => {
     await targetChip.trigger('drop', { dataTransfer: dragTransfer() })
     await flushPromises()
     expect(commands.integrateBranches).toHaveBeenCalledWith('/repo', expect.objectContaining({ operation: 'fastForward' }))
-    expect(dialog.get('[data-integration-result]').text()).toContain('2 commits integrated')
+    expect(useMessagesStore().items.at(-1)?.text).toContain('2 commits integrated')
     expect(dialog.get('[data-integration-undo]').text()).toContain(`${main.fullName}@{1}`)
     expect(dialog.get('[data-integration-moved-commits]').text()).toContain(feature)
     expect(useBranchIntegrationStore().choice).toBeNull()
     await dialog.get('[data-integration-undo-action]').trigger('click')
     await flushPromises()
     expect(commands.undoBranchIntegration).toHaveBeenCalledWith('/repo', main.fullName, feature, base)
-    expect(dialog.get('[data-integration-undone]').text()).toContain(main.name)
+    expect(useMessagesStore().items.at(-1)?.text).toContain(main.name)
   })
   it('highlights only rebase-ready targets when the menu is off and rebase is the default', async () => {
     useSettingsStore().settings.branchIntegration = { defaultOperation: 'rebase', showChoiceMenu: false }

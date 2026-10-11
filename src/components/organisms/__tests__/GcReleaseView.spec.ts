@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcReleaseView from '@/components/organisms/GcReleaseView.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import { RELEASE_COPY, RELEASE_EXPORT_FILENAME } from '@/constants/releases'
+import { useMessagesStore } from '@/stores/messages'
 
 const commands = vi.hoisted(() => ({ getChangelog: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -97,7 +98,8 @@ describe('GcReleaseView', () => {
     const wrapper = mountView()
     await wrapper.get('[data-ui="release-load"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="release-unavailable"]').text()).toBe(RELEASE_COPY.unavailable)
+    expect(wrapper.find('[data-ui="release-unavailable"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === RELEASE_COPY.unavailable)).toBe(true)
     expect(wrapper.find('[data-ui="release-group"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="release-copy"]').exists()).toBe(false)
   })
@@ -107,7 +109,8 @@ describe('GcReleaseView', () => {
     const wrapper = mountView()
     await wrapper.get('[data-ui="release-load"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="release-unavailable"]').text()).toBe(RELEASE_COPY.unavailable)
+    expect(wrapper.find('[data-ui="release-unavailable"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === RELEASE_COPY.unavailable)).toBe(true)
     expect(wrapper.find('[data-ui="release-group"]').exists()).toBe(false)
   })
 
@@ -131,7 +134,7 @@ describe('GcReleaseView', () => {
 
   it('shows unavailable when the repository path is missing', () => {
     const wrapper = mountView(null)
-    expect(wrapper.get('[data-ui="release-unavailable"]').text()).toBe(RELEASE_COPY.unavailable)
+    expect(wrapper.find('[data-ui="release-unavailable"]').exists()).toBe(false)
     expect(wrapper.get('[data-ui="release-load"]').attributes('disabled')).toBeDefined()
     expect(commands.getChangelog).not.toHaveBeenCalled()
   })

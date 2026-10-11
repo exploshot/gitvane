@@ -7,6 +7,7 @@ import { isValidSubtreePrefix, useSubmodules, validateAddSubtreeInput } from '@/
 import {
   SUBMODULE_CANCELLATION_REASON,
   SUBMODULE_COPY,
+  SUBMODULE_ISSUE_LABELS,
   SUBMODULE_INSPECT_JOB_PREFIX,
   SUBMODULE_LIST_JOB_PREFIX,
   SUBTREE_ADD_ACTION_KEY,
@@ -14,6 +15,7 @@ import {
   SUBTREE_PULL_ACTION_KEY_PREFIX,
 } from '@/constants/submodules'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { available, entry, inspection, listing, subtreeEntry, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
 import type { IpcError, Result, SubmoduleInspection, SubmoduleListing, SubtreeEntry, SubtreeListing } from '@/types/generated/bindings'
 
@@ -94,6 +96,8 @@ describe('submodule listing', () => {
     expect(submodules.entries.value[0].path).toBe(PATH)
     expect(submodules.truncation.value).toBe('entryBudgetExhausted')
     expect(submodules.issuesFor(null)).toHaveLength(1)
+    expect(useMessagesStore().items.some(item => item.identity.kind === 'submodule-inspection'
+      && item.text === SUBMODULE_ISSUE_LABELS.headUnreadable)).toBe(true)
     expect(submodules.listState.value).toBe('ready')
     expect(submodules.listError.value).toBeNull()
     expect(inspectSubmodule).not.toHaveBeenCalled()
@@ -430,6 +434,8 @@ describe('subtree listing', () => {
     await submodules.reload()
     expect(submodules.subtreeState.value).toBe('ready')
     expect(submodules.subtreeComplete.value).toBe(false)
+    await nextTick()
+    expect(useMessagesStore().items.some(item => item.text === SUBMODULE_COPY.subtreesIncomplete)).toBe(true)
     expect(submodules.subtrees.value).toEqual([])
 
     listSubtrees.mockResolvedValueOnce({ status: 'ok', data: { entries: [] } })
@@ -457,6 +463,8 @@ describe('subtree listing', () => {
     await submodules.reload()
     expect(submodules.subtreeState.value).toBe('error')
     expect(submodules.subtreeError.value?.message).toBe('Subtree scan failed')
+    await nextTick()
+    expect(useMessagesStore().items.some(item => item.text === 'Subtree scan failed')).toBe(true)
     expect(submodules.subtrees.value).toEqual([])
   })
 

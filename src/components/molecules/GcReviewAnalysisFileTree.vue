@@ -123,8 +123,7 @@ function toggle(nodeId: ReviewNodeId): void {
         <GcReviewPriorityBadge :priority="file.reviewPriority" />
       </div>
     </header>
-    <p v-if="showSections && unavailable" class="review-analysis-unavailable" role="status">{{ unavailable }}</p>
-    <div v-else-if="showSections && expanded" class="review-analysis-sections">
+    <div v-if="showSections && expanded && !unavailable" class="review-analysis-sections">
       <p class="review-analysis-file-explanation">{{ file.explanation }}</p>
       <ol v-if="orderedSections.length" class="review-analysis-section-list">
         <li

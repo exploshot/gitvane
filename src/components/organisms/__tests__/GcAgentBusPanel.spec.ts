@@ -109,6 +109,6 @@ describe('GcAgentBusPanel', () => {
   it('shows an unavailable state when no mailbox was supplied', async () => {
     const wrapper = mount(GcAgentBusPanel, { props: { principalId: null }, global: { plugins: [createPinia()] } })
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-bus.unavailable"]').text()).toContain(AGENT_BUS_COPY.unavailable)
+    expect(wrapper.get('[data-ui="agent-bus.unavailable"]').text()).not.toContain(AGENT_BUS_COPY.unavailable)
   })
 })

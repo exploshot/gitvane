@@ -1,12 +1,15 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 
 import GcFeedbackButton from '@/components/organisms/GcFeedbackButton.vue'
+import { useMessagesStore } from '@/stores/messages'
 
 const { getFeedbackKinds, submitFeedback } = vi.hoisted(() => ({ getFeedbackKinds: vi.fn(), submitFeedback: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: { getFeedbackKinds, submitFeedback } }))
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   getFeedbackKinds.mockReset().mockResolvedValue({ status: 'ok', data: [{ id: 'kind-1', name: 'Question' }] })
   submitFeedback.mockReset()
 })
@@ -32,7 +35,7 @@ describe('native feedback form', () => {
       description: 'Steps entered by the user.',
       kindId: 'kind-1',
     })
-    expect(wrapper.get('[role="status"]').text()).toContain('QA-1')
+    expect(useMessagesStore().items.at(-1)?.text).toContain('QA-1')
     expect(wrapper.find('form').exists()).toBe(false)
     wrapper.unmount()
   })
@@ -48,7 +51,8 @@ describe('native feedback form', () => {
     await wrapper.get('textarea').setValue('Steps entered by the user.')
     expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
     await emailInput.setValue('not-an-email')
-    expect(wrapper.get('[role="alert"]').text()).toContain('valid email')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text.includes('valid email'))).toBe(true)
     expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
     expect(submitFeedback).not.toHaveBeenCalled()
     await emailInput.setValue('qa@example.test')
@@ -87,7 +91,7 @@ describe('native feedback form', () => {
     await flushPromises()
     expect(submitFeedback).toHaveBeenCalledTimes(1)
     expect(wrapper.get('textarea').element.value).toBe('Keep these reproduction steps')
-    expect(wrapper.get('[role="alert"]').text()).toContain('Check your email')
+    expect(useMessagesStore().items.at(-1)?.text).toContain('Check your email')
     wrapper.unmount()
   })
 
@@ -112,7 +116,7 @@ describe('native feedback form', () => {
     const wrapper = mount(GcFeedbackButton, { global: { stubs: { teleport: true } } })
     await wrapper.get('[data-ui="feedback.open"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toContain('browser verification')
+    expect(useMessagesStore().items.at(-1)?.text).toContain('browser verification')
     expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
     expect(submitFeedback).not.toHaveBeenCalled()
     wrapper.unmount()

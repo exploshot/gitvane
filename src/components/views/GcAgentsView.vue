@@ -71,6 +71,18 @@ const returnAvailable = computed(() => {
     || !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.refreshError.code)
 })
 const returnUnavailable = computed(() => hadRepository && !returnAvailable.value)
+watch(returnUnavailable, unavailable => {
+  if (unavailable) backgroundTasks.warn({ kind: 'agentRuns', repoPath: repository.repoPath,
+    subject: AGENT_WORKSPACE_COPY.title, identityKey: 'return' }, AGENT_WORKSPACE_COPY.repositoryUnavailable)
+}, { immediate: true })
+watch(() => [agentRuns.phase, agentRuns.error] as const, ([phase, failure]) => {
+  if (phase === 'error' && failure !== null) backgroundTasks.recordFailure({ kind: 'agentRuns',
+    repoPath: repository.repoPath, subject: AGENT_RUN_COPY.title, identityKey: 'load' }, failure, null)
+  if (phase === 'repositoryUnavailable') backgroundTasks.warn({ kind: 'agentRuns',
+    repoPath: repository.repoPath, subject: AGENT_RUN_COPY.title, identityKey: 'load' }, AGENT_RUN_COPY.unavailable)
+  if (phase === 'authorization') backgroundTasks.warn({ kind: 'agentRuns',
+    repoPath: repository.repoPath, subject: AGENT_RUN_COPY.title, identityKey: 'load' }, AGENT_RUN_COPY.authorization)
+}, { immediate: true })
 const viewElement = ref<HTMLElement | null>(null)
 defineProps<{ busPrincipalId: BusPrincipalId | null }>()
 const selectedRunId = ref<AgentRunId | null>(shell.agentRunTarget)
@@ -113,7 +125,7 @@ const agentCostFormatter = new Intl.NumberFormat(undefined, {
 })
 
 function agentCost(costMicrosUsd: number | null): string {
-  return costMicrosUsd === null ? AGENT_WORKBENCH_COPY.costUnavailable
+  return costMicrosUsd === null ? ''
     : agentCostFormatter.format(costMicrosUsd / AGENT_STATS_USD_MICROS)
 }
 const selectedRun = computed(() => agentRuns.phase !== 'ready' || selectedRunId.value === null || repository.repoPath === null
@@ -121,17 +133,19 @@ const selectedRun = computed(() => agentRuns.phase !== 'ready' || selectedRunId.
 const selectedRunUnavailable = computed(() => selectedRunId.value !== null
   && agentRuns.phase !== 'loading' && selectedRun.value === null)
 const detail = computed(() => history.value.phase === 'ready' && selectedRun.value !== null ? history.value.detail : null)
-type EgressReason = keyof typeof AGENT_EGRESS_DENIAL_COPY.reasons
-const egressDenials = ref<{ host: string; reason: EgressReason; count: number; port: number | null }[]>([])
-const egressOverflow = ref(0)
-const egressUnavailable = ref(false)
 let egressGeneration = 0
 const partialHistory = computed(() => detail.value !== null
   && (detail.value.nextStepSequence !== null || detail.value.nextArtifactId !== null))
 const recordedLog = ref<{ phase: 'loading' | 'ready' | 'unavailable'; text: string }>({ phase: 'loading', text: '' })
+watch([selectedRunId, () => recordedLog.value.phase, partialHistory], ([runId, phase, partial]) => {
+  if (runId === null) return
+  if (phase === 'unavailable') backgroundTasks.recordFailure({ kind: 'agentRuns', repoPath: repository.repoPath,
+    subject: AGENT_WORKBENCH_COPY.source, identityKey: `${runId}:log` }, AGENT_WORKBENCH_COPY.logUnavailable, null)
+  if (partial) backgroundTasks.warn({ kind: 'agentRuns', repoPath: repository.repoPath,
+    subject: AGENT_WORKBENCH_COPY.source, identityKey: `${runId}:partial` }, AGENT_WORKBENCH_COPY.logPartial)
+})
 let logGeneration = 0
 const completedSteps = computed(() => detail.value?.steps.filter(step => step.state === 'succeeded').length ?? 0)
-const failedSteps = computed(() => detail.value?.steps.filter(step => step.state === 'failed').length ?? 0)
 const artifactBytes = computed(() => detail.value?.artifacts.reduce((total, artifact) => total + artifact.sizeBytes, 0) ?? 0)
 const runList = computed(() => agentRuns.phase === 'ready'
   ? Object.values(agentRuns.runs).sort((a, b) => b.createdAtMs - a.createdAtMs) : [])
@@ -146,7 +160,7 @@ const queuedCount = computed(() => agentRuns.groupedRuns.queued.length)
 const attentionCount = computed(() => agentRuns.groupedRuns.waiting.length + agentRuns.groupedRuns.blocked.length + agentRuns.groupedRuns.failed.length)
 function isolationLabel(isolation: AgentRun['actualIsolation']): string {
   return isolation === 'osSandbox' ? AGENT_WORKBENCH_COPY.osSandboxIsolation
-    : isolation ?? AGENT_WORKBENCH_COPY.unknown
+    : isolation ?? ''
 }
 const currentStep = computed(() => detail.value?.steps.at(-1) ?? null)
 const latestUpdateText = computed(() => {
@@ -195,9 +209,12 @@ const instructions = ref('')
 const authorTitle = ref('')
 const authorPending = ref(false)
 const osSandboxOptIn = ref(false)
+watch(osSandboxOptIn, enabled => {
+  if (enabled) backgroundTasks.warn({ kind: 'component-progress', repoPath: repository.repoPath,
+    subject: AGENT_RUN_COPY.publishTitle, identityKey: 'os-sandbox' }, AGENT_RUN_COPY.osSandboxFallbackWarning)
+})
 const publishPending = ref<AgentRunId | null>(null)
 const authorMessage = ref<string | null>(null)
-const authorError = ref<string | null>(null)
 
 async function loadOsSandboxOptIn(path: string): Promise<void> {
   try {
@@ -216,7 +233,6 @@ watch(() => repository.repoPath, path => {
   if (!firstRepository && path !== null) selectRun(null)
   firstRepository = false
   worktreeOpenError.value = null
-  authorError.value = null
   authorMessage.value = null
   instructions.value = ''
   authorTitle.value = ''
@@ -236,6 +252,8 @@ watch([surface, () => repository.repoPath, () => agentRuns.phase, () => agentRun
       } catch {
         if (generation === runStatsGeneration && repository.repoPath === path) {
           runStatsFailed.value = true
+          backgroundTasks.recordFailure({ kind: 'agentRuns', repoPath: path,
+            subject: AGENT_WORKBENCH_COPY.typeStatistics, identityKey: AGENT_WORKBENCH_COPY.typeStatistics }, AGENT_WORKBENCH_COPY.statsFailed, null)
         }
       }
     }, { outcome: () => TASK_SETTLED })
@@ -257,12 +275,17 @@ onBeforeUnmount(() => { logGeneration += 1; egressGeneration += 1; runStatsGener
 
 async function loadEgressDenials(value: AgentRunDetail | null): Promise<void> {
   const generation = ++egressGeneration
-  egressDenials.value = []
-  egressOverflow.value = 0
-  egressUnavailable.value = false
   if (value === null) return
-  egressDenials.value = value.egressDenials ?? []
-  egressOverflow.value = value.egressDenialOverflow ?? 0
+  const runId = value.run.runId
+  for (const denial of value.egressDenials ?? []) {
+    backgroundTasks.warn({ kind: 'agentRuns', repoPath: repository.repoPath, subject: AGENT_EGRESS_DENIAL_COPY.title,
+      identityKey: `${runId}:${denial.host}:${denial.port}:${denial.reason}`,
+      detail: `${denial.host}${denial.port === null ? '' : `:${denial.port}`}` },
+    AGENT_EGRESS_DENIAL_COPY.reasons[denial.reason])
+  }
+  if ((value.egressDenialOverflow ?? 0) > 0) backgroundTasks.warn({ kind: 'agentRuns', repoPath: repository.repoPath,
+    subject: AGENT_EGRESS_DENIAL_COPY.title, identityKey: `${runId}:overflow` },
+  AGENT_EGRESS_DENIAL_COPY.overflow(value.egressDenialOverflow ?? 0))
   let page = value
   let afterStepSequence = page.nextStepSequence ?? page.steps.at(-1)?.sequence ?? null
   while (true) {
@@ -281,10 +304,13 @@ async function loadEgressDenials(value: AgentRunDetail | null): Promise<void> {
           throw new RangeError(AGENT_EGRESS_DENIAL_COPY.unavailable)
         }
         if (generation !== egressGeneration) return
-        egressDenials.value.push({ host, reason: reason as EgressReason, count: 1, port: null })
+        backgroundTasks.warn({ kind: 'agentRuns', repoPath: repository.repoPath,
+          subject: AGENT_EGRESS_DENIAL_COPY.title, identityKey: `${runId}:${host}:artifact:${reason}`,
+          detail: host }, AGENT_EGRESS_DENIAL_COPY.reasons[reason as keyof typeof AGENT_EGRESS_DENIAL_COPY.reasons])
       } catch {
         if (generation !== egressGeneration) return
-        egressUnavailable.value = true
+        backgroundTasks.warn({ kind: 'agentRuns', repoPath: repository.repoPath,
+          subject: AGENT_EGRESS_DENIAL_COPY.title, identityKey: `${runId}:unavailable` }, AGENT_EGRESS_DENIAL_COPY.unavailable)
       }
     }
     const cursor = page.nextArtifactId
@@ -298,7 +324,8 @@ async function loadEgressDenials(value: AgentRunDetail | null): Promise<void> {
       afterStepSequence = page.nextStepSequence ?? afterStepSequence
     } catch {
       if (generation !== egressGeneration) return
-      egressUnavailable.value = true
+      backgroundTasks.warn({ kind: 'agentRuns', repoPath: repository.repoPath,
+        subject: AGENT_EGRESS_DENIAL_COPY.title, identityKey: `${runId}:unavailable` }, AGENT_EGRESS_DENIAL_COPY.unavailable)
       return
     }
   }
@@ -434,15 +461,16 @@ async function startAuthor(): Promise<void> {
   const title = authorTitle.value.trim()
   if (path === null || branch === undefined || title.length === 0 || instructions.value.trim().length === 0 || authorPending.value) return
   if (new TextEncoder().encode(title).length > LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH) {
-    authorError.value = AGENT_RUN_COPY.authorTitleTooLong
+    backgroundTasks.recordFailure({ kind: 'agentRuns', repoPath: path,
+      subject: AGENT_RUN_COPY.authorTitle, identityKey: 'title' }, AGENT_RUN_COPY.authorTitleTooLong, null)
     return
   }
   if (new TextEncoder().encode(task).length > AGENT_AUTHOR_INSTRUCTIONS_MAX_BYTES) {
-    authorError.value = AGENT_RUN_COPY.authorInstructionsTooLong
+    backgroundTasks.recordFailure({ kind: 'agentRuns', repoPath: path,
+      subject: AGENT_RUN_COPY.authorTitle, identityKey: 'instructions' }, AGENT_RUN_COPY.authorInstructionsTooLong, null)
     return
   }
   authorPending.value = true
-  authorError.value = null
   authorMessage.value = null
   try {
     await startAgentRun({
@@ -461,7 +489,8 @@ async function startAuthor(): Promise<void> {
     authorMessage.value = AGENT_RUN_COPY.authorStarted
     taskModalOpen.value = false
   } catch {
-    authorError.value = AGENT_RUN_COPY.authorFailed
+    backgroundTasks.recordFailure({ kind: 'agentRuns', repoPath: path,
+      subject: AGENT_RUN_COPY.authorTitle, identityKey: 'start' }, AGENT_RUN_COPY.authorFailed, null)
   } finally {
     authorPending.value = false
   }
@@ -471,18 +500,19 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
   const path = repository.repoPath
   if (path === null || publishPending.value !== null) return
   publishPending.value = runId
-  authorError.value = null
   authorMessage.value = null
   try {
     const artifact = await getAgentAuthorArtifact(runId)
     if (repository.repoPath !== path) return
     if (artifact.kind === 'Unavailable') {
-      authorMessage.value = AGENT_RUN_COPY.publishUnavailable
+      backgroundTasks.warn({ kind: 'agentRuns', repoPath: path,
+        subject: AGENT_RUN_COPY.authorTitle, identityKey: `publish:${runId}` }, AGENT_RUN_COPY.publishUnavailable)
       return
     }
     const existing = await commands.openLocalPullRequest({ repository_path: path, id: artifact.data.id })
     if (existing.status === 'error' || existing.data.kind === 'Refused') {
-      authorError.value = AGENT_RUN_COPY.publishFailed
+      backgroundTasks.recordFailure({ kind: 'agentRuns', repoPath: path,
+        subject: AGENT_RUN_COPY.authorTitle, identityKey: `publish:${runId}` }, AGENT_RUN_COPY.publishFailed, null)
       return
     }
     const current = existing.data.kind === 'Found' ? existing.data.data.record : null
@@ -525,7 +555,8 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
       }
     }
     if (result.status === 'error' || result.data.kind === 'Refused') {
-      authorError.value = AGENT_RUN_COPY.publishFailed
+      backgroundTasks.recordFailure({ kind: 'agentRuns', repoPath: path,
+        subject: AGENT_RUN_COPY.authorTitle, identityKey: `publish:${runId}` }, AGENT_RUN_COPY.publishFailed, null)
       return
     }
     if (repository.repoPath !== path) return
@@ -536,7 +567,8 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
     shell.navigate({ view: 'review', surface: shell.repositorySurface })
     authorMessage.value = AGENT_RUN_COPY.publishSucceeded
   } catch {
-    authorError.value = AGENT_RUN_COPY.publishFailed
+    backgroundTasks.recordFailure({ kind: 'agentRuns', repoPath: path,
+      subject: AGENT_RUN_COPY.authorTitle, identityKey: `publish:${runId}` }, AGENT_RUN_COPY.publishFailed, null)
   } finally {
     publishPending.value = null
   }
@@ -563,9 +595,9 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
           </h2>
           <span
             class="agents-repository"
-            :title="repository.repoPath ?? AGENT_RUN_COPY.unavailable"
+            :title="repository.repoPath ?? undefined"
           >
-            {{ repository.repoPath === null ? AGENT_RUN_COPY.unavailable : visibleRepositoryText(repository.repoPath) }}
+            {{ repository.repoPath === null ? '' : visibleRepositoryText(repository.repoPath) }}
           </span>
           <span class="agents-context">
             / {{ AGENT_WORKSPACE_COPY.title }}
@@ -577,7 +609,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             class="agents-counts"
             data-ui="agent-workspace.counts"
           >
-            {{ agentRuns.phase === 'ready' ? `${runningCount} ${AGENT_WORKBENCH_COPY.runningCount} · ${queuedCount} ${AGENT_WORKBENCH_COPY.queuedCount}` : agentRuns.phase === 'authorization' ? AGENT_RUN_COPY.authorization : AGENT_RUN_COPY.unavailable }}
+            {{ agentRuns.phase === 'ready' ? `${runningCount} ${AGENT_WORKBENCH_COPY.runningCount} · ${queuedCount} ${AGENT_WORKBENCH_COPY.queuedCount}` : '' }}
           </span>
           <GcButton
             v-if="selectedRunId !== null"
@@ -601,7 +633,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
         data-ui="agent-workspace.return-unavailable"
         role="status"
         icon="warning"
-        :line="AGENT_WORKSPACE_COPY.repositoryUnavailable"
+        :line="''"
       />
       <nav
         class="agents-nav"
@@ -645,20 +677,8 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
               >
             </div>
             <div class="agents-rail-list">
-              <GcEmptyState
-                v-if="agentRuns.phase === 'repositoryUnavailable'"
-                data-ui="agent-runs.unavailable"
-                icon="warning"
-                :line="AGENT_RUN_COPY.unavailable"
-                :detail="AGENT_RUN_COPY.unavailableDetail"
-              />
-              <GcEmptyState
-                v-else-if="agentRuns.phase === 'authorization'"
-                data-ui="agent-runs.authorization"
-                icon="warning"
-                :line="AGENT_RUN_COPY.authorization"
-                :detail="agentRuns.error ?? AGENT_RUN_COPY.authorization"
-              />
+              <div v-if="agentRuns.phase === 'repositoryUnavailable'" data-ui="agent-runs.unavailable" />
+              <div v-else-if="agentRuns.phase === 'authorization'" data-ui="agent-runs.authorization" />
               <div
                 v-else-if="agentRuns.phase === 'loading'"
                 data-ui="agent-runs.loading"
@@ -668,9 +688,6 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 class="agents-rail-state"
                 data-ui="agent-runs.error"
               >
-                <p>
-                  {{ AGENT_RUN_COPY.failed }}
-                </p>
                 <GcButton
                   size="row"
                   @click="retryAgentRuns"
@@ -700,7 +717,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                   :data-group="group"
                 >
                   <h4>
-                    {{ ['waiting', 'failed', 'blocked'].includes(group) ? `${AGENT_WORKBENCH_COPY.attention} · ${AGENT_RUN_COPY.groups[group]}` : AGENT_RUN_COPY.groups[group] }}
+                    {{ group === 'failed' || group === 'blocked' ? '' : AGENT_RUN_COPY.groups[group] }}
                     <span>
                       {{ matchingRuns.filter(run => agentRuns.groupedRuns[group].some(row => row.runId === run.runId)).length }}
                     </span>
@@ -731,7 +748,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                         class="agents-state"
                         :data-state="run.state"
                       >
-                        {{ run.state }}
+                        {{ run.state === 'failed' || run.state === 'recoveryBlocked' ? '' : run.state }}
                       </span>
                       <span>
                         {{ run.worktreePath === null ? AGENT_WORKSPACE_COPY.noWorktree : visibleRepositoryText(run.worktreePath) }}
@@ -773,9 +790,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                     <span
                       v-if="row.availability === 'unavailable' || row.worktree.unavailableReason"
                       class="agents-muted"
-                    >
-                      {{ AGENT_RUN_COPY.worktreeUnavailable }}
-                    </span>
+                    />
                     <GcButton
                       v-else-if="row.owner && agentRuns.runs[row.owner.runId]"
                       size="row"
@@ -818,7 +833,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                     class="agents-state"
                     :data-state="selectedRun.state"
                   >
-                    {{ selectedRun.state }}
+                    {{ selectedRun.state === 'failed' || selectedRun.state === 'recoveryBlocked' ? '' : selectedRun.state }}
                   </span>
                 </div>
                 <div
@@ -830,7 +845,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                       {{ AGENT_WORKBENCH_COPY.provider }}
                     </small>
                     <strong>
-                      {{ selectedRun.provider ?? AGENT_WORKBENCH_COPY.unknown }}
+                      {{ selectedRun.provider ?? '' }}
                     </strong>
                   </div>
                   <div>
@@ -843,24 +858,16 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                   </div>
                   <div>
                     <small>
-                      {{ AGENT_WORKBENCH_COPY.autopilot }}
-                    </small>
-                    <strong>
-                      {{ AGENT_WORKBENCH_COPY.unknown }}
-                    </strong>
-                  </div>
-                  <div>
-                    <small>
                       {{ partialHistory ? AGENT_WORKBENCH_COPY.currentStepLoaded : AGENT_WORKBENCH_COPY.currentStep }}
                     </small>
                     <strong>
-                      {{ currentStep?.kind ?? AGENT_WORKBENCH_COPY.unknown }}
+                      {{ currentStep?.kind ?? '' }}
                     </strong>
                   </div>
                 </div>
                 <div class="agents-detail-actions">
                   <span class="agents-ticket">
-                    {{ selectedRun?.ticketRef ?? AGENT_WORKBENCH_COPY.ticketUnavailable }}
+                    {{ selectedRun?.ticketRef ?? '' }}
                   </span>
                   <GcButton
                     size="row"
@@ -888,12 +895,6 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                     {{ AGENT_RUN_COPY.publish }}
                   </GcButton>
                 </div>
-                <p
-                  v-if="worktreeOpenError"
-                  role="alert"
-                >
-                  {{ worktreeOpenError }}
-                </p>
                 <ul v-if="selectedRun">
                   <GcAgentRunRow
                     :run="selectedRun"
@@ -929,36 +930,19 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                   v-if="selectedRunUnavailable"
                   data-ui="agent-workspace.run-unavailable"
                   icon="warning"
-                  :line="AGENT_WORKSPACE_COPY.selectedRunUnavailable"
+                  :line="''"
                 />
                 <GcEmptyState
                   v-else-if="history.phase === 'loading' || selectedRun === null"
                   icon="spinner"
                   :line="AGENT_WORKSPACE_COPY.loading"
                 />
-                <GcEmptyState
-                  v-else-if="history.phase === 'unavailable'"
-                  icon="warning"
-                  :line="AGENT_WORKSPACE_COPY.unavailable"
-                />
-                <GcEmptyState
-                  v-else-if="history.phase === 'error'"
-                  icon="warning"
-                  :line="AGENT_WORKSPACE_COPY.failed"
-                />
+                <div v-else-if="history.phase === 'unavailable' || history.phase === 'error'" />
                 <template v-else-if="detail">
                   <div
                     v-show="detailTab === 'overview'"
                     class="agents-overview"
                   >
-                    <section v-if="egressDenials.length > 0 || egressOverflow > 0 || egressUnavailable" data-ui="agent-workspace.egress-denied">
-                      <h4>{{ AGENT_EGRESS_DENIAL_COPY.title }}</h4>
-                      <p v-for="(denial, index) in egressDenials" :key="index">
-                        {{ denial.host }}<template v-if="denial.port !== null">:{{ denial.port }}</template> · {{ AGENT_EGRESS_DENIAL_COPY.reasons[denial.reason] }} · {{ AGENT_EGRESS_DENIAL_COPY.count(denial.count) }}
-                      </p>
-                      <p v-if="egressOverflow > 0">{{ AGENT_EGRESS_DENIAL_COPY.overflow(egressOverflow) }}</p>
-                      <p v-if="egressUnavailable">{{ AGENT_EGRESS_DENIAL_COPY.unavailable }}</p>
-                    </section>
                     <div class="agents-update">
                       <strong>
                         {{ AGENT_WORKBENCH_COPY.latestUpdate }}
@@ -1010,7 +994,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                           {{ step.kind }}
                         </strong>
                         <span>
-                          {{ step.state }}
+                          {{ step.state === 'failed' ? '' : step.state }}
                         </span>
                       </li>
                     </ol>
@@ -1038,7 +1022,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                           {{ step.sequence }} · {{ step.kind }}
                         </strong>
                         <span>
-                          {{ step.runState }} · {{ step.state }}
+                          {{ step.runState === 'failed' || step.runState === 'recoveryBlocked' ? '' : step.runState }} · {{ step.state === 'failed' ? '' : step.state }}
                         </span>
                       </li>
                     </ol>
@@ -1082,7 +1066,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             </div>
             <GcAgentWorkerConsole v-if="selectedRunId !== null" :key="selectedRunId" context="workbench"
               :run-id="selectedRunId" :history-phase="history.phase" :log="recordedLog"
-              :partial="partialHistory" :artifact-count="detail?.artifacts.length ?? 0"
+              :partial="partialHistory"
               :loading-more="historyPanel?.loadingMore === true" :run-unavailable="selectedRunUnavailable"
               @load-more="loadMoreHistory" />
           </GcIsland>
@@ -1124,11 +1108,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
               </p>
             </div>
           </div>
-          <GcEmptyState
-            v-if="agentRuns.phase !== 'ready'"
-            icon="warning"
-            :line="AGENT_RUN_COPY.unavailable"
-          />
+          <div v-if="agentRuns.phase !== 'ready'" />
           <div
             v-else-if="runStats?.state !== 'repositoryUnavailable'"
             class="agents-stats"
@@ -1189,10 +1169,10 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 <span>{{ AGENT_WORKBENCH_COPY.averageDuration }}:
                   {{ entry.measuredDurationCount === 0 ? AGENT_WORKBENCH_COPY.unknown : `${Math.round(entry.totalDurationMs / entry.measuredDurationCount)} ${AGENT_WORKSPACE_COPY.milliseconds}` }}
                 </span>
-                <span>{{ AGENT_WORKBENCH_COPY.inputTokens }}: {{ entry.inputTokens ?? AGENT_WORKBENCH_COPY.tokensUnavailable }}</span>
-                <span>{{ AGENT_WORKBENCH_COPY.outputTokens }}: {{ entry.outputTokens ?? AGENT_WORKBENCH_COPY.tokensUnavailable }}</span>
-                <span>{{ AGENT_WORKBENCH_COPY.cachedInputTokens }}: {{ entry.cachedInputTokens ?? AGENT_WORKBENCH_COPY.tokensUnavailable }}</span>
-                <span>{{ AGENT_WORKBENCH_COPY.cacheCreationInputTokens }}: {{ entry.cacheCreationInputTokens ?? AGENT_WORKBENCH_COPY.tokensUnavailable }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.inputTokens }}: {{ entry.inputTokens ?? '' }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.outputTokens }}: {{ entry.outputTokens ?? '' }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.cachedInputTokens }}: {{ entry.cachedInputTokens ?? '' }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.cacheCreationInputTokens }}: {{ entry.cacheCreationInputTokens ?? '' }}</span>
                 <span>{{ entry.measuredUsageCount }} / {{ entry.runCount }} {{ AGENT_WORKBENCH_COPY.reportedUsageRuns }}</span>
                 <span>{{ AGENT_WORKBENCH_COPY.reportedCost }}:
                   {{ agentCost(entry.costMicrosUsd) }}
@@ -1205,16 +1185,12 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
               v-else-if="runStats?.state === 'repositoryUnavailable'"
               class="agents-metric-card"
               data-ui="agent-workspace.metrics.types-unavailable"
-            >
-              {{ AGENT_WORKBENCH_COPY.statsUnavailable }}
-            </GcCard>
+            />
             <GcCard
               v-else-if="runStatsFailed"
               class="agents-metric-card"
               data-ui="agent-workspace.metrics.types-error"
-            >
-              {{ AGENT_WORKBENCH_COPY.statsFailed }}
-            </GcCard>
+            />
             <GcCard v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card">
               <h4>
                 {{ AGENT_WORKBENCH_COPY.whereWorkRan }}
@@ -1282,7 +1258,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                   {{ AGENT_WORKSPACE_COPY.lifecycle }}
                 </dt>
                 <dd>
-                  {{ detail.run.state }}
+                  {{ detail.run.state === 'failed' || detail.run.state === 'recoveryBlocked' ? '' : detail.run.state }}
                 </dd>
               </div>
               <div>
@@ -1299,14 +1275,6 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 </dt>
                 <dd>
                   {{ completedSteps }}
-                </dd>
-              </div>
-              <div>
-                <dt>
-                  {{ AGENT_WORKSPACE_COPY.failedSteps }}
-                </dt>
-                <dd>
-                  {{ failedSteps }}
                 </dd>
               </div>
               <div>
@@ -1344,16 +1312,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             data-ui="agent-workspace.metrics.inspector"
           >
             <h4>{{ selectedRunId }}</h4>
-            <GcEmptyState
-              v-if="selectedRunUnavailable || history.phase === 'unavailable'"
-              icon="warning"
-              :line="selectedRunUnavailable ? AGENT_WORKSPACE_COPY.selectedRunUnavailable : AGENT_WORKSPACE_COPY.unavailable"
-            />
-            <GcEmptyState
-              v-else-if="history.phase === 'error'"
-              icon="warning"
-              :line="AGENT_WORKSPACE_COPY.failed"
-            />
+            <div v-if="selectedRunUnavailable || history.phase === 'unavailable' || history.phase === 'error'" />
             <GcEmptyState v-else icon="spinner" :line="AGENT_WORKSPACE_COPY.loading" />
           </GcCard>
         </div>
@@ -1375,13 +1334,6 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
       >
         {{ authorMessage }}
       </p>
-      <p
-        v-if="authorError && !taskModalOpen"
-        class="agents-feedback"
-        role="alert"
-      >
-        {{ authorError }}
-      </p>
     </section>
     <GcModal
       :open="taskModalOpen"
@@ -1399,12 +1351,8 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
           v-if="agentRuns.phase !== 'ready' || repository.repoPath === null || !repository.localBranches.some(branch => branch.isHead)"
           role="status"
         >
-          {{ AGENT_RUN_COPY.authorUnavailable }}
         </p>
         <template v-else>
-          <p v-if="osSandboxOptIn" data-ui="agent-author.os-sandbox-warning">
-            {{ AGENT_RUN_COPY.osSandboxFallbackWarning }}
-          </p>
           <label>
             {{ AGENT_RUN_COPY.publishTitle }}
             <input
@@ -1429,12 +1377,6 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             {{ AGENT_RUN_COPY.authorStart }}
           </GcButton>
         </template>
-        <p
-          v-if="authorError"
-          role="alert"
-        >
-          {{ authorError }}
-        </p>
       </div>
     </GcModal>
   </div>

@@ -247,7 +247,5 @@ function mergedPreview(resolution: ConflictResolution): string | null {
         <GcButton data-stack-conflict-agent-reject :disabled="busy" @click="reject">{{ copy.reject }}</GcButton>
       </div>
     </template>
-    <p v-if="error" role="alert" data-stack-conflict-agent-error>{{ error }}</p>
-    <p v-if="notice" role="status" data-stack-conflict-agent-notice>{{ notice }}</p>
   </section>
 </template>

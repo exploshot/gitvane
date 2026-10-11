@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentBusApiError } from '@/api/agentBus'
 import { AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus'
 import { useAgentBusStore } from '@/stores/agentBus'
+import { useMessagesStore } from '@/stores/messages'
 
 const mocks = vi.hoisted(() => ({
   listBusInbox: vi.fn(), listRecentBusInbox: vi.fn(), sendBusMessage: vi.fn(),
@@ -65,6 +66,16 @@ beforeEach(() => {
 })
 
 describe('agent bus store', () => {
+  it('publishes a refused delivery once with its backend reason', async () => {
+    const refused = { ...outgoing, receipts: [{ ...outgoing.receipts[0]!, state: 'refused', refusalReason: 'recipient declined' }] }
+    mocks.listBusInbox.mockResolvedValue({ rows: [refused], nextSeq: 2, hasMore: false })
+    mocks.listRecentBusInbox.mockResolvedValue({ rows: [refused], nextSeq: 2, hasMore: false })
+    const bus = useAgentBusStore()
+    await bus.open(principal)
+    await vi.waitFor(() => expect(useMessagesStore().items).toMatchObject([{
+      identity: { kind: 'agent-bus-delivery', subject: 'sent-delivery' }, text: 'recipient declined',
+    }]))
+  })
   it('keeps a missing GUI principal in a typed unavailable state', async () => {
     const bus = useAgentBusStore()
     await bus.open(null)

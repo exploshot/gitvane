@@ -1,3 +1,5 @@
+import { useMessagesStore } from '@/stores/messages'
+import { createPinia, setActivePinia } from 'pinia'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
@@ -16,7 +18,7 @@ const { previewDestructiveOperation } = vi.hoisted(() => ({ previewDestructiveOp
 vi.mock('@/types/generated/bindings', () => ({ commands: { previewDestructiveOperation } }))
 
 enableAutoUnmount(afterEach)
-beforeEach(() => { previewDestructiveOperation.mockReset() })
+beforeEach(() => { previewDestructiveOperation.mockReset(); setActivePinia(createPinia()) })
 afterEach(() => { document.body.innerHTML = '' })
 
 const BINDINGS_PATH = 'src/types/generated/bindings.ts'
@@ -100,7 +102,8 @@ describe('GcDestructiveConfirmation', () => {
   it('requires confirmation and warns when a local branch is unmerged', async () => {
     const wrapper = mountConfirmation({ kind: 'deleteLocalBranch', branchName: BRANCH_NAME, merged: false })
     expect(wrapper.get('[data-ui="destructive-confirmation.description"]').text()).toBe(LOCAL_DELETE_COPY.description(BRANCH_NAME))
-    expect(wrapper.get('[data-ui="branch-action.unmerged-warning"]').text()).toBe(LOCAL_DELETE_COPY.unmerged(BRANCH_NAME))
+    expect(wrapper.find('[data-ui="branch-action.unmerged-warning"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === LOCAL_DELETE_COPY.unmerged(BRANCH_NAME))).toBe(true)
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     expect(wrapper.emitted('confirm')).toHaveLength(1)
   })
@@ -128,7 +131,8 @@ describe('GcDestructiveConfirmation', () => {
       const wrapper = mountConfirmation(OPERATIONS[kind], { consequence })
       const text = wrapper.text()
       expect(text).toContain(DESTRUCTIVE_CONFIRMATION_COPY.titles[kind])
-      expect(text).toContain(DESTRUCTIVE_CONFIRMATION_COPY.warning)
+      expect(text).not.toContain(DESTRUCTIVE_CONFIRMATION_COPY.warning)
+      expect(useMessagesStore().items.some(item => item.text === DESTRUCTIVE_CONFIRMATION_COPY.warning)).toBe(true)
       const populated = [
         ['discardedCommits', consequence.discardedCommits.length],
         ['deletedRefs', consequence.deletedRefs.length],
@@ -162,10 +166,9 @@ describe('GcDestructiveConfirmation', () => {
       consequence: makeConsequence(OPERATIONS.removeWorktreeWithBranch, { removedWorktreePaths: [WORKTREE_PATH], blockers: [...blockers] }),
     })
     expect(blockers.length).toBeGreaterThanOrEqual(MINIMUM_VARIANTS)
-    expect(wrapper.findAll('[data-ui="destructive-confirmation.blocker"]')).toHaveLength(blockers.length)
-    expect(wrapper.get('[data-ui="destructive-confirmation.blockers"]').text()).toContain(DESTRUCTIVE_CONFIRMATION_COPY.blockersHeading)
-    expect(wrapper.text()).toContain(DESTRUCTIVE_CONFIRMATION_COPY.blockers.branchUnmerged(BRANCH_NAME))
-    expect(wrapper.text()).toContain(DESTRUCTIVE_CONFIRMATION_COPY.blockers.branchCheckedOutElsewhere(WORKTREE_PATH))
+    expect(wrapper.findAll('[data-ui="destructive-confirmation.blocker"]')).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.text === DESTRUCTIVE_CONFIRMATION_COPY.blockers.branchUnmerged(BRANCH_NAME))).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === DESTRUCTIVE_CONFIRMATION_COPY.blockers.branchCheckedOutElsewhere(WORKTREE_PATH))).toBe(true)
     expect(wrapper.get('[data-ui="destructive-confirmation.confirm"]').attributes('disabled')).toBeDefined()
   })
 
@@ -196,8 +199,10 @@ describe('GcDestructiveConfirmation', () => {
       consequence: makeConsequence(OPERATIONS.resetHard, { discardedCommits: [childCommit], truncated: true }),
       error: { code: 'reset_refused', message: 'the branch moved' },
     })
-    expect(wrapper.get('[data-ui="destructive-confirmation.truncated"]').text()).toBe(DESTRUCTIVE_CONFIRMATION_COPY.truncated)
-    expect(wrapper.get('[role="alert"]').text()).toBe('the branch moved')
+    expect(wrapper.find('[data-ui="destructive-confirmation.truncated"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === DESTRUCTIVE_CONFIRMATION_COPY.truncated)).toBe(true)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === 'the branch moved')).toBe(true)
 
     const complete = mountConfirmation(OPERATIONS.resetHard, { consequence: CONSEQUENCES.resetHard })
     expect(complete.find('[data-ui="destructive-confirmation.truncated"]').exists()).toBe(false)

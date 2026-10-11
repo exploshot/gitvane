@@ -17,12 +17,17 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 
 defineProps<{ fixedTarget?: boolean }>()
 
 const store = useRepositoryStore()
-const { repoPath, branches, diffTarget, diffFiles, diffFileSummaries, workingDiffPath: selectedPath, diffLoadState, diffError, stagingPending, stagingError, discardConfirmation } = storeToRefs(store)
+const messages = useMessagesStore()
+const { repoPath, branches, diffTarget, diffFiles, diffFileSummaries, workingDiffPath: selectedPath, diffLoadState, diffError, stagingPending, discardConfirmation } = storeToRefs(store)
+watch(() => diffError.value?.message, failure => {
+  if (failure) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: DIFF_COPY.heading, text: failure })
+})
 const availableRefs = computed(() => repoPath.value === null ? [] : branches.value)
 const selectedRefs = reactive({ oldSha: '', newSha: '' })
 watch([() => store.activeTabId, repoPath], () => {
@@ -43,7 +48,7 @@ const dependencyContext = computed<DependencyDiffContext | null>(() => {
   }
 })
 const context = useDiffContext(selectedFile, repoPath)
-const { gaps, unavailableReason, hasExpanded } = context
+const { gaps, hasExpanded } = context
 const diffContextKey = computed(() => JSON.stringify([repoPath.value, diffTarget.value, selectedPath.value]))
 
 function selectFile(event: Event): void {
@@ -119,19 +124,15 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
         </template>
         <GcButton :disabled="repoPath === null" @click="store.loadDiff()">{{ DIFF_COPY.load }}</GcButton>
       </form>
-      <p v-if="stagingError" role="alert" class="p-gc-12 text-gc-13 text-red">{{ stagingError.code }}: {{ stagingError.message }}</p>
       <GcDiscardConfirmation v-if="discardConfirmation" :confirmation="discardConfirmation" @cancel="store.cancelDiscard()" @confirm="store.confirmDiscard()" />
       <div class="min-h-0 min-w-0 flex-1 overflow-y-auto p-gc-12">
         <p v-if="repoPath === null" role="status" data-ui="diff.unavailable" class="text-gc-13 text-tx3">{{ DIFF_COPY.noRepository }}</p>
         <p v-else-if="diffLoadState === 'idle'" class="text-gc-13 text-tx3">{{ DIFF_COPY.idle }}</p>
-        <div v-else-if="diffLoadState === 'error' && diffFileSummaries.length === 0" role="alert" class="text-gc-13 text-red">
-          <p>{{ DIFF_COPY.error }}</p>
-          <p v-if="diffError">{{ diffError.code }}: {{ diffError.message }}</p>
-        </div>
+        <template v-else-if="diffLoadState === 'error' && diffFileSummaries.length === 0"></template>
         <div v-else-if="diffLoadState === 'loading' && diffFileSummaries.length === 0" />
         <p v-else-if="diffFileSummaries.length === 0" data-diff-empty class="text-gc-13 text-tx3">{{ DIFF_COPY.empty }}</p>
         <div v-else class="flex min-w-0 flex-col gap-gc-12">
-          <p v-if="diffLoadState === 'error' && diffError" role="alert" class="text-gc-13 text-red">{{ diffError.code }}: {{ diffError.message }}</p>
+
           <label class="flex min-w-0 items-center gap-gc-8 text-gc-12">
             {{ DIFF_VIEWPORT_COPY.file }}
             <select data-diff-file-select :value="selectedPath" class="min-w-0 flex-1 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx" @change="selectFile">
@@ -141,7 +142,6 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
           </label>
           <article v-if="selectedFile" class="relative min-w-0 overflow-hidden rounded-gc-6 border border-bd">
             <GcDiffFileHeader :file="selectedFile" />
-            <p v-if="unavailableReason" class="p-gc-6 text-gc-11 text-tx3">{{ unavailableReason }}</p>
             <button v-if="hasExpanded" class="p-gc-6 text-gc-11 text-tx2" @click="context.showLessAll">{{ DIFF_CONTEXT_COPY.less }}</button>
             <p v-if="selectedFile.binary" data-diff-binary class="p-gc-12 text-gc-13 text-tx3">{{ DIFF_COPY.binary }}</p>
             <p v-else-if="selectedFile.hunks.length === 0" class="p-gc-12 text-gc-13 text-tx3">{{ DIFF_COPY.noHunks }}</p>

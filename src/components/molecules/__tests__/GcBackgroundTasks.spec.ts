@@ -5,8 +5,8 @@ import { nextTick } from 'vue'
 
 import GcBackgroundTasks from '@/components/molecules/GcBackgroundTasks.vue'
 import { BACKGROUND_TASK_ANNOUNCE_MS, BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
-import { MIN_HIT_TARGET_CLASSES } from '@/constants/shell'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 
 const TRIGGER = '[data-ui="background-tasks.trigger"]'
 const PANEL = '[data-ui="background-tasks.panel"]'
@@ -20,8 +20,9 @@ afterEach(() => { vi.useRealTimers() })
 function setup() {
   const pinia = createPinia()
   const tasks = useBackgroundTasksStore(pinia)
+  const messages = useMessagesStore(pinia)
   const wrapper = mount(GcBackgroundTasks, { global: { plugins: [pinia] }, attachTo: document.body })
-  return { tasks, wrapper }
+  return { tasks, messages, wrapper }
 }
 
 function panel(): HTMLElement | null {
@@ -196,79 +197,15 @@ describe('GcBackgroundTasks', () => {
     expect(panel()?.querySelectorAll('[data-ui="background-tasks.task"]')).toHaveLength(0)
   })
 
-  it('records PR task failures with their identity and retry action', async () => {
-    const { tasks, wrapper } = setup()
+  it('records a task failure and its retry in the message centre', async () => {
+    const { tasks, messages, wrapper } = setup()
     const retry = vi.fn()
     tasks.fail(tasks.begin({ kind: 'pr-load', subject: 'group/project#14' }), 'Provider unavailable', retryAlways(retry))
     await nextTick()
-    await wrapper.get(TRIGGER).trigger('click')
-    await nextTick()
-
-    expect(panel()?.textContent).toContain('group/project#14')
-    expect(panel()?.querySelector('[data-ui="background-tasks.failure-message"]')?.textContent).toBe('Provider unavailable')
-    panel()?.querySelector<HTMLButtonElement>('[data-ui="background-tasks.retry"]')?.click()
-    await nextTick()
+    expect(wrapper.find(TRIGGER).exists()).toBe(false)
+    expect(messages.items).toMatchObject([{ text: 'Provider unavailable', identity: { kind: 'pr-load' } }])
+    await messages.act(messages.items[0]!.id)
     expect(retry).toHaveBeenCalledOnce()
-  })
-
-  it('lists a failed task with its error text and retries it from the popover', async () => {
-    const { tasks, wrapper } = setup()
-    const retry = vi.fn()
-    tasks.fail(tasks.begin({ kind: 'fetch', repoPath: '/repo', subject: 'origin' }), 'Could not resolve host', retryAlways(retry))
-    await nextTick()
-    expect(wrapper.get('[data-ui="background-tasks.failed"]').text()).toBe(BACKGROUND_TASK_COPY.failureCount(1))
-    await wrapper.get(TRIGGER).trigger('click')
-    await nextTick()
-    const failures = panel()?.querySelectorAll('[data-ui="background-tasks.failure"]') ?? []
-    expect(failures).toHaveLength(1)
-    expect(failures[0]?.querySelector('[data-ui="background-tasks.failure-label"]')?.textContent).toBe(BACKGROUND_TASK_COPY.failed('fetch', 'origin'))
-    expect(failures[0]?.querySelector('[data-ui="background-tasks.failure-message"]')?.textContent).toBe('Could not resolve host')
-    failures[0]?.querySelector<HTMLButtonElement>('[data-ui="background-tasks.retry"]')?.click()
-    await nextTick()
-    expect(retry).toHaveBeenCalledOnce()
-    expect(tasks.failures).toHaveLength(0)
-    expect(panel()?.querySelectorAll('[data-ui="background-tasks.failure"]')).toHaveLength(0)
-    expect(document.activeElement).toBe(panel())
-  })
-
-  it('NGG-1671 attributes failure actions and announcement to their repository', async () => {
-    const { tasks, wrapper } = setup()
-    tasks.fail(tasks.begin({ kind: 'fetch', repoPath: '/work/fxc', subject: 'origin' }), 'Could not resolve host', retryAlways(vi.fn()))
-    await nextTick()
-    await wrapper.get(TRIGGER).trigger('click')
-    await nextTick()
-    const attributed = BACKGROUND_TASK_COPY.inRepository(BACKGROUND_TASK_COPY.failed('fetch', 'origin'), 'fxc')
-    const retryButtons = panel()?.querySelectorAll('[data-ui="background-tasks.retry"]') ?? []
-    const dismissButtons = panel()?.querySelectorAll('[data-ui="background-tasks.dismiss"]') ?? []
-    expect(retryButtons).toHaveLength(1)
-    expect(retryButtons[0]?.getAttribute('aria-label')).toBe(BACKGROUND_TASK_COPY.retryTask(attributed))
-    expect(dismissButtons).toHaveLength(1)
-    expect(dismissButtons[0]?.getAttribute('aria-label')).toBe(BACKGROUND_TASK_COPY.dismissTask(attributed))
-  })
-
-  it('NGG-1676 gives the failure dismiss button a 24 px hit target', async () => {
-    const { tasks, wrapper } = setup()
-    tasks.recordFailure({ kind: 'refresh', repoPath: '/repo' }, 'Automatic refresh failed.', retryAlways(vi.fn()))
-    await nextTick()
-    await wrapper.get(TRIGGER).trigger('click')
-    await nextTick()
-    const dismissButtons = Array.from(panel()?.querySelectorAll<HTMLButtonElement>('[data-ui="background-tasks.dismiss"]') ?? [])
-    expect(dismissButtons).toHaveLength(tasks.failures.length)
-    expect(dismissButtons.length).toBeGreaterThan(0)
-    for (const button of dismissButtons) expect(Array.from(button.classList)).toEqual(expect.arrayContaining(MIN_HIT_TARGET_CLASSES.split(' ')))
-  })
-
-  it('dismisses a failure without retrying it', async () => {
-    const { tasks, wrapper } = setup()
-    const retry = vi.fn()
-    tasks.recordFailure({ kind: 'refresh', repoPath: '/repo' }, 'Automatic refresh failed.', retryAlways(retry))
-    await nextTick()
-    await wrapper.get(TRIGGER).trigger('click')
-    await nextTick()
-    panel()?.querySelector<HTMLButtonElement>('[data-ui="background-tasks.dismiss"]')?.click()
-    await nextTick()
-    expect(retry).not.toHaveBeenCalled()
-    expect(tasks.failures).toHaveLength(0)
   })
 
   it('announces status changes through the live region at most once per throttle window', async () => {
@@ -291,19 +228,14 @@ describe('GcBackgroundTasks', () => {
     expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('fetch', 'origin'))
   })
 
-  it('disables Retry for a failure that cannot be retried from the current repository', async () => {
-    const { tasks, wrapper } = setup()
+  it('disables a message action when its retry is unavailable', async () => {
+    const { tasks, messages, wrapper } = setup()
     const run = vi.fn()
     tasks.recordFailure({ kind: 'fetch', repoPath: '/elsewhere', subject: 'origin' }, 'offline', { available: () => false, run })
     await nextTick()
-    await wrapper.get(TRIGGER).trigger('click')
-    await nextTick()
-    const retry = panel()?.querySelector<HTMLButtonElement>('[data-ui="background-tasks.retry"]')
-    expect(retry?.disabled).toBe(true)
-    expect(retry?.title).toBe(BACKGROUND_TASK_COPY.retryElsewhere)
-    retry?.click()
-    await nextTick()
+    expect(wrapper.find(TRIGGER).exists()).toBe(false)
+    expect(messages.items[0]?.action?.disabled?.()).toBe(true)
+    await messages.act(messages.items[0]!.id)
     expect(run).not.toHaveBeenCalled()
-    expect(tasks.failures).toHaveLength(1)
   })
 })

@@ -7,6 +7,7 @@ import type { ForeignStackDetection, StackForeignStackSource } from '@/composabl
 import { stackUpstreamMergeProbes } from '@/composables/useStackPlan'
 import { STACK_COPY, STACK_NODE_VERDICT_LABELS, STACK_REFUSAL_COPY, STACK_UPSTREAM_MERGE_SCAN_LIMIT } from '@/constants/stacks'
 import { isStaleCheckoutRefusal, stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
+import { useMessagesStore } from '@/stores/messages'
 import {
   branchTipsFixture,
   diamondPreviewAllVerdicts,
@@ -699,6 +700,8 @@ describe('useStacksStore', () => {
 
     expect(await store.confirmSubmission(repoPath, renderedPreview)).toBe(true)
     expect(store.stateFor(repoPath).submissionReceipt).toEqual(receipt)
+    expect(useMessagesStore().items).toMatchObject([{ identity: { kind: 'stack-submission' },
+      text: STACK_COPY.submissionRejected, detail: JSON.stringify(receipt.outcome) }])
   })
 
   it('applyRestack never previews or confirms a submission', async () => {

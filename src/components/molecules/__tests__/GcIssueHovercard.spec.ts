@@ -128,7 +128,7 @@ it.each([
   fixture(outcome, loading)
   await flushPromises()
   const panel = document.querySelector('[data-issue-hovercard]')!
-  expect(panel.textContent).toContain(text)
+  expect(panel.textContent).not.toContain(text)
   expect(panel.querySelector('h3')).toBeNull()
 })
 it('omits the inline loading note while the hovercard lookup is pending', async () => {

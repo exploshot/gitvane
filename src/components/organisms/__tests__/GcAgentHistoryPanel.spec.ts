@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import GcAgentHistoryPanel from '@/components/organisms/GcAgentHistoryPanel.vue'
 import { AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_POOL_OBSERVABILITY_REFRESH_MS, AGENT_RUN_COPY } from '@/constants/agentRuns'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { AGENT_TEST_RUN_ID, agentRun } from '@/tests/support/agentRunFixtures'
 import type { ModelPoolObservability } from '@/types/generated/bindings'
 
@@ -94,8 +95,8 @@ describe('GcAgentHistoryPanel', () => {
     expect(accounts).toHaveLength(3)
     expect(accounts[0].text()).toContain(ACCOUNT_IDS[0])
     expect(accounts[0].text()).toContain(`${AGENT_RUN_COPY.poolLeases}: 1`)
-    expect(accounts[0].text()).toContain(`${AGENT_RUN_COPY.poolRateFailures}: 1`)
-    expect(accounts[1].text()).toContain(`${AGENT_RUN_COPY.poolSpendCapFailures}: 1`)
+    expect(accounts[0].text()).not.toContain(`${AGENT_RUN_COPY.poolRateFailures}: 1`)
+    expect(accounts[1].text()).not.toContain(`${AGENT_RUN_COPY.poolSpendCapFailures}: 1`)
     expect(accounts[0].text()).toContain(new Date(RESET_AT_MS).toLocaleString('en'))
     const samples = reopened.findAll('[data-ui="agent-history.pool-capacity"] li')
     expect(samples).toHaveLength(2)
@@ -166,7 +167,7 @@ describe('GcAgentHistoryPanel', () => {
     expect(wrapper.findAll('[data-ui="agent-history.pool-capacity"] li')[2].text()).toContain(`${AGENT_RUN_COPY.poolEligible}: 4`)
     await vi.advanceTimersByTimeAsync(AGENT_POOL_OBSERVABILITY_REFRESH_MS)
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-history.pool-unavailable"]').text()).toContain(AGENT_RUN_COPY.poolUnavailable)
+    expect(wrapper.get('[data-ui="agent-history.pool-unavailable"]').text()).not.toContain(AGENT_RUN_COPY.poolUnavailable)
     expect(wrapper.find('[data-ui="agent-history.pool-ready"]').exists()).toBe(false)
     wrapper.unmount()
     await vi.advanceTimersByTimeAsync(AGENT_POOL_OBSERVABILITY_REFRESH_MS)
@@ -179,7 +180,7 @@ describe('GcAgentHistoryPanel', () => {
     const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-history.steps"]').text()).toContain('admission')
-    expect(wrapper.get('[data-ui="agent-history.pool-unavailable"]').text()).toContain(AGENT_RUN_COPY.poolUnavailable)
+    expect(wrapper.get('[data-ui="agent-history.pool-unavailable"]').text()).not.toContain(AGENT_RUN_COPY.poolUnavailable)
     expect(wrapper.text()).not.toContain('private backend detail')
     await wrapper.get('[data-ui="agent-history.pool-unavailable"] button').trigger('click')
     await flushPromises()
@@ -256,7 +257,7 @@ describe('GcAgentHistoryPanel', () => {
     const tasks = useBackgroundTasksStore()
     const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-history.error"]').text()).toContain(AGENT_RUN_COPY.historyFailed)
+    expect(wrapper.get('[data-ui="agent-history.error"]').text()).not.toContain(AGENT_RUN_COPY.historyFailed)
     expect(tasks.failures.filter(failure => failure.subject === AGENT_RUN_COPY.historyLoading)).toHaveLength(1)
     expect(tasks.failures.find(failure => failure.subject === AGENT_RUN_COPY.historyLoading)?.message).toBe('History load failed')
   })
@@ -265,7 +266,8 @@ describe('GcAgentHistoryPanel', () => {
     const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-history.steps"]').text()).toContain('admission')
-    expect(wrapper.get('[data-ui="agent-history.worktree-removed"]').text()).toBe(AGENT_RUN_COPY.worktreeRemoved)
+    expect(wrapper.find('[data-ui="agent-history.worktree-removed"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.worktreeRemoved)).toBe(true)
     expect(mocks.getAgentRunDetail).toHaveBeenCalledWith(AGENT_TEST_RUN_ID, null, null)
   })
 
@@ -273,8 +275,8 @@ describe('GcAgentHistoryPanel', () => {
     mocks.getAgentRunDetail.mockRejectedValueOnce({ ipcError: { code: 'agent_run_not_found' } })
     const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-history.panel"]').text()).toContain(AGENT_RUN_COPY.historyUnavailable)
-    expect(wrapper.get('[data-ui="agent-history.pool-unavailable"]').text()).toContain(AGENT_RUN_COPY.poolUnavailable)
+    expect(wrapper.get('[data-ui="agent-history.panel"]').text()).not.toContain(AGENT_RUN_COPY.historyUnavailable)
+    expect(wrapper.get('[data-ui="agent-history.pool-unavailable"]').text()).not.toContain(AGENT_RUN_COPY.poolUnavailable)
     expect(wrapper.find('[data-ui="agent-history.steps"]').exists()).toBe(false)
   })
 
@@ -285,7 +287,8 @@ describe('GcAgentHistoryPanel', () => {
     })
     const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-history.worktree-missing"]').text()).toBe(AGENT_RUN_COPY.worktreeMissing)
+    expect(wrapper.find('[data-ui="agent-history.worktree-missing"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.worktreeMissing)).toBe(true)
     expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain(AGENT_TEST_RUN_ID)
   })
 
@@ -303,6 +306,6 @@ describe('GcAgentHistoryPanel', () => {
     await wrapper.get('[data-ui="agent-history.artifacts"] button').trigger('click')
     await flushPromises()
     expect(mocks.readAgentArtifactChunk).toHaveBeenCalledWith('a'.repeat(32), 0, AGENT_HISTORY_CHUNK_MAX_BYTES)
-    expect(wrapper.get('[data-ui="agent-history.download-error"]').text()).toBe(AGENT_RUN_COPY.downloadFailed)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(AGENT_RUN_COPY.downloadFailed)
   })
 })

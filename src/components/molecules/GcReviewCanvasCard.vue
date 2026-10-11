@@ -116,7 +116,7 @@ function openFullDetail(event: MouseEvent): void {
       </div>
     </div>
     <div v-if="density !== '0.1x' && !expanded" class="review-canvas-preview" data-review-canvas-no-pan :aria-busy="!diffError && previewPending">
-      <p v-if="diffError" class="review-canvas-preview-empty">{{ REVIEW_CANVAS_NODE_COPY.diffUnavailable }}</p>
+      <div v-if="diffError" class="review-canvas-preview-empty" />
       <div v-else-if="previewPending" class="review-canvas-preview-pending" aria-hidden="true">
         <span v-for="line in REVIEW_CANVAS_CARD_PREVIEW_LINES" :key="line" class="review-canvas-preview-skeleton-line" />
       </div>

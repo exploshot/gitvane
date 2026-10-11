@@ -1,10 +1,11 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import {
   AgentBusApiError, listBusInbox, listRecentBusInbox, sendBusMessage,
   getBusMailboxMode, releaseHeldBusDelivery, setBusMailboxMode, subscribeBusChanges,
 } from '@/api/agentBus'
-import { AGENT_BUS_FOCUS_PAGE_BUDGET, AGENT_BUS_INITIAL_SEQUENCE, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_PROBE_LIMIT, AGENT_BUS_UNAVAILABLE_CODES } from '@/constants/agentBus'
+import { AGENT_BUS_COPY, AGENT_BUS_FOCUS_PAGE_BUDGET, AGENT_BUS_INITIAL_SEQUENCE, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_PROBE_LIMIT, AGENT_BUS_UNAVAILABLE_CODES } from '@/constants/agentBus'
+import { useMessagesStore } from '@/stores/messages'
 import { isRepositoryUnavailableCode } from '@/constants/repositoryRefresh'
 import type {
   BusConversationEntry, BusMessageKind, BusPrincipalId, BusReviewBridge, BusThreadId, MailboxMode,
@@ -53,6 +54,20 @@ export const useAgentBusStore = defineStore('agentBus', () => {
     return [...grouped.entries()].map(([id, messages]) => ({ id, messages }))
   })
   const selectedConversation = computed(() => rows.value.filter(row => row.message.threadId === selectedThreadId.value))
+  const reportedRefusals = new Map<string, string>()
+  watch(rows, entries => {
+    for (const entry of entries) {
+      for (const receipt of entry.receipts) {
+        if (receipt.refusalReason === null) continue
+        const id = String(receipt.id)
+        if (reportedRefusals.get(id) === receipt.refusalReason) continue
+        reportedRefusals.set(id, receipt.refusalReason)
+        useMessagesStore().add({ key: `agent-bus-delivery:${receipt.id}`,
+          identity: { kind: 'agent-bus-delivery', subject: id }, severity: 'error',
+          source: AGENT_BUS_COPY.title, text: receipt.refusalReason })
+      }
+    }
+  })
   let generation = 0
   let unsubscribe: (() => Promise<void>) | null = null
   let pageRequest: Promise<void> | null = null
@@ -80,6 +95,7 @@ export const useAgentBusStore = defineStore('agentBus', () => {
 
   function stop(): void {
     generation += 1
+    reportedRefusals.clear()
     const old = unsubscribe
     unsubscribe = null
     if (old !== null) void old().catch(reason => { console.error(reason) })

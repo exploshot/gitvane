@@ -84,7 +84,6 @@ export const PR_INBOX_COPY = {
   teamRefreshed: (teams: number) => `Team membership refreshed (${pluralize(teams, 'team')}).`,
   teamRefreshFailed: 'Team membership could not be refreshed. Team-routed review requests may be missing.',
   teamUnavailable: 'Team membership is unavailable. Team-routed review requests may be missing.',
-  gitLabVerdictUnavailable: 'GitLab per-reviewer review verdicts are not yet synced.',
   failed: (reason: string) => `Some pull requests could not be refreshed: ${reason}.`,
   accountTruncated: 'An account returned more pull requests than one sync covers.',
   unknownAuthor: 'Unknown author',

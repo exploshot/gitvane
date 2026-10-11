@@ -8,7 +8,6 @@ import {
 } from '@/constants/providers'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
-import { PR_INBOX_COPY } from '@/constants/pullRequestInbox'
 import { commands } from '@/api/ipcCommands'
 import type {
   ProviderAccountView, ProviderConnectRequest, ProviderAccountUnavailable,
@@ -100,8 +99,8 @@ export const useProvidersStore = defineStore('providers', {
         for (const account of result.data.accounts) if (account.kind === 'gitLab') useMessagesStore().add({
           key: `provider-account:${account.connectionId}:gitlab-verdict`,
           identity: { kind: 'provider-account', subject: `${account.connectionId}:gitlab-verdict` },
-          severity: 'warning', source: PR_INBOX_COPY.tabs,
-          text: PR_INBOX_COPY.gitLabVerdictUnavailable,
+          severity: 'warning', source: PROVIDER_COPY.gitLabVerdictSource,
+          text: PROVIDER_COPY.gitLabVerdictUnavailable,
         })
         if (hadLoadedAccounts && previousAccounts !== JSON.stringify(this.accounts)) invalidateProviderMapping()
         this.accountsLoaded = true

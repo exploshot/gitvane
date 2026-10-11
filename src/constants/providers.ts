@@ -1,6 +1,8 @@
 import type { ProviderCapability, ProviderCompatibilityVerdict } from '@/types/generated/bindings'
 
 export const PROVIDER_COPY = {
+  gitLabVerdictSource: 'Pull request inbox',
+  gitLabVerdictUnavailable: 'GitLab per-reviewer review verdicts are not yet synced.',
   accountMenu: 'Connected Git host account',
   accountMenuFor: (login: string) => `Connected Git host account: ${login}`,
   manageAccounts: 'Manage Git host accounts',

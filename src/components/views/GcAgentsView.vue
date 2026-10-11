@@ -6,6 +6,7 @@ import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcAgentRunRow from '@/components/molecules/GcAgentRunRow.vue'
 import GcAgentToolingPanel from '@/components/organisms/GcAgentToolingPanel.vue'
@@ -152,30 +153,30 @@ const {
                   v-if="selectedRun"
                   class="agents-facts"
                 >
-                  <div>
+                  <GcSurface padding="md">
                     <small>
                       {{ AGENT_WORKBENCH_COPY.provider }}
                     </small>
                     <strong>
                       {{ selectedRun.provider ?? '' }}
                     </strong>
-                  </div>
-                  <div>
+                  </GcSurface>
+                  <GcSurface padding="md">
                     <small>
                       {{ AGENT_WORKBENCH_COPY.role }}
                     </small>
                     <strong>
                       {{ AGENT_WORKBENCH_COPY.runKinds[selectedRun.kind] }}
                     </strong>
-                  </div>
-                  <div>
+                  </GcSurface>
+                  <GcSurface padding="md">
                     <small>
                       {{ partialHistory ? AGENT_WORKBENCH_COPY.currentStepLoaded : AGENT_WORKBENCH_COPY.currentStep }}
                     </small>
                     <strong>
                       {{ currentStep?.kind ?? '' }}
                     </strong>
-                  </div>
+                  </GcSurface>
                 </div>
                 <div class="agents-detail-actions">
                   <span class="agents-ticket">
@@ -505,8 +506,7 @@ const {
 .agents-detail-name { flex: 1; min-width: 0; }
 .agents-detail-name p { color: var(--gc-tx3); }
 .agents-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gc-size-8); margin: var(--gc-size-16) 0; }
-.agents-facts > div, .agents-stats > *, .agents-metric-card { padding: var(--gc-size-12); background: var(--gc-elev); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); }
-.agents-facts small, .agents-stats small { display: block; color: var(--gc-tx3); margin-bottom: var(--gc-size-4); }
+.agents-facts small { display: block; color: var(--gc-tx3); margin-bottom: var(--gc-size-4); }
 .agents-facts strong { display: block; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agents-detail-actions { display: flex; align-items: center; gap: var(--gc-size-8); flex-wrap: wrap; margin-bottom: var(--gc-size-8); }
 .agents-ticket { color: var(--gc-tx3); }
@@ -543,12 +543,6 @@ const {
 .agents-map-inspector { width: var(--gc-size-260); padding: var(--gc-size-16); border-left: var(--gc-size-1) solid var(--gc-bd); overflow: auto; }
 .agents-map-inspector h3 { margin: var(--gc-size-12) 0; }
 .agents-map-inspector p { overflow-wrap: anywhere; color: var(--gc-tx3); margin: var(--gc-size-8) 0; }
-.agents-page { height: 100%; overflow: auto; display: grid; align-content: start; gap: var(--gc-island-gap); }
-.agents-page > .agents-panel-head { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-island-radius); background: var(--gc-island-background); }
-.agents-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gc-island-gap); }
-.agents-stats > * { display: grid; gap: var(--gc-size-6); }
-.agents-stats strong { font-size: calc(var(--gc-size-18) + var(--gc-ui-font-offset)); }
-.agents-metrics-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gc-island-gap); }
 .agents-metric-throughput { grid-column: 1 / -1; }
 .agents-meter-row { display: grid; grid-template-columns: 1fr auto; gap: var(--gc-size-4); margin: var(--gc-size-8) 0; }
 .agents-meter { width: 100%; height: var(--gc-size-4); background: var(--gc-bd); border-radius: var(--gc-size-4); align-self: end; }
@@ -561,5 +555,5 @@ const {
 .agents-task-modal label { display: grid; gap: var(--gc-size-4); }
 .agents-task-modal textarea { min-height: var(--gc-size-140); }
 .agents-feedback { color: var(--gc-tx2); }
-@media (max-width: 900px) { .agents-rail { flex-basis: var(--gc-size-210); } .agents-header { align-items: flex-start; flex-direction: column; } .agents-facts, .agents-stats, .agents-metric-values { grid-template-columns: repeat(2, minmax(0, 1fr)); } .agents-metrics-columns { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .agents-rail { flex-basis: var(--gc-size-210); } .agents-header { align-items: flex-start; flex-direction: column; } .agents-facts, .agents-metric-values { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

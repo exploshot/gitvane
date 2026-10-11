@@ -158,7 +158,7 @@ onBeforeUnmount(() => {
     <GcPopover :open="open" :anchor="trigger?.getElement()" :label="copy.heading" @element="panel = $event" @close="close(true)"
         :id="panelId" :aria-labelledby="headingId"
         data-ui="background-tasks.panel"
-        class="fixed w-gc-392 overflow-auto rounded-gc-6 border border-bd bg-panel p-gc-8 text-gc-12 text-tx shadow-lg focus:outline-none"
+        class="fixed w-gc-392 overflow-auto p-gc-8 text-gc-12 text-tx focus:outline-none"
         :style="{
           bottom: `${panelBottom}px`,
           left: `${panelLeft}px`,

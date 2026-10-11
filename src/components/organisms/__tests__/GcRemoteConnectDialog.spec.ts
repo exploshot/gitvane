@@ -386,6 +386,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     await wrapper.get('[data-ui="remote-connect.host-option"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-ui="remote-connect.selected-host"]').text()).toContain('box')
+    expect(wrapper.get('[data-ui="remote-connect.selected-host"]').classes()).toContain('gc-surface--padding-md')
     expect(wrapper.find('[data-ui="remote-connect.host"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="remote-connect.user"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="remote-connect.port"]').exists()).toBe(false)

@@ -106,11 +106,11 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
         <fieldset :disabled="session.busy || !!session.execution?.pause || session.executionFailed || loadState !== 'ready'" class="flex flex-col gap-gc-8">
           <label class="flex flex-col gap-gc-4 text-gc-12 text-tx2">
             {{ REBASE_COPY.upstream }}
-            <GcTextInput v-model="session.upstreamOid" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" />
+            <GcTextInput v-model="session.upstreamOid" surface="raised" class="p-gc-6 text-tx" />
           </label>
           <label class="flex flex-col gap-gc-4 text-gc-12 text-tx2">
             {{ REBASE_COPY.head }}
-            <GcTextInput v-model="session.headOid" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" />
+            <GcTextInput v-model="session.headOid" surface="raised" class="p-gc-6 text-tx" />
           </label>
           <GcButton :disabled="recoveriesLoading || !session.upstreamOid.trim() || !session.headOid.trim()" @click="rebase.buildPlan(repoPath)">{{ REBASE_COPY.build }}</GcButton>
         </fieldset>

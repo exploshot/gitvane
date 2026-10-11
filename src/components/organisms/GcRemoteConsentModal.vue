@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed, ref, watch } from 'vue'
 
@@ -110,7 +111,7 @@ async function onApprove(): Promise<void> {
 
         <section data-ui="remote-consent.artifacts" class="flex flex-col gap-gc-8">
           <GcSectionHeader variant="eyebrow" as="h3" :title="copy.artifactsHeading" />
-          <div v-for="artifact in request.artifacts" :key="artifact.target" data-ui="remote-consent.artifact" class="flex flex-col gap-gc-2 rounded-gc-6 border border-bd bg-elev p-gc-8">
+          <GcSurface v-for="artifact in request.artifacts" :key="artifact.target" data-ui="remote-consent.artifact" padding="sm" class="flex flex-col gap-gc-2">
             <dl class="grid grid-cols-[auto_1fr] gap-x-gc-8 gap-y-gc-2 text-gc-12_5">
               <dt class="text-tx3">{{ copy.artifactTarget }}</dt><dd data-ui="remote-consent.artifact-target" class="text-tx">{{ artifact.target }}</dd>
               <dt class="text-tx3">{{ copy.artifactVersion }}</dt><dd data-ui="remote-consent.artifact-version" class="text-tx">{{ artifact.binaryVersion }}</dd>
@@ -129,18 +130,18 @@ async function onApprove(): Promise<void> {
               </dd>
               <dt class="text-tx3">{{ copy.artifactSize }}</dt><dd class="text-tx">{{ artifact.byteLength.toLocaleString(UI_LOCALE) }} {{ copy.bytesSuffix }}</dd>
             </dl>
-          </div>
+          </GcSurface>
         </section>
 
         <section v-if="request.resources.length > 0" data-ui="remote-consent.resources" class="flex flex-col gap-gc-8">
           <GcSectionHeader variant="eyebrow" as="h3" :title="copy.resourcesHeading" />
-          <div v-for="resource in request.resources" :key="resource.path" data-ui="remote-consent.resource" class="rounded-gc-6 border border-bd bg-elev p-gc-8">
+          <GcSurface v-for="resource in request.resources" :key="resource.path" data-ui="remote-consent.resource" padding="sm">
             <dl class="grid grid-cols-[auto_1fr] gap-x-gc-8 gap-y-gc-2 text-gc-12_5">
               <dt class="text-tx3">{{ copy.resourcePath }}</dt><dd class="break-all font-mono text-tx">{{ resource.path }}</dd>
               <dt class="text-tx3">{{ copy.artifactDigest }}</dt><dd :title="resource.sha256" class="truncate font-mono text-tx">{{ truncatedSha256(resource.sha256) }}</dd>
               <dt class="text-tx3">{{ copy.artifactSize }}</dt><dd class="text-tx">{{ resource.byteLength.toLocaleString(UI_LOCALE) }} {{ copy.bytesSuffix }}</dd>
             </dl>
-          </div>
+          </GcSurface>
         </section>
 
         <section data-ui="remote-consent.cleanup" class="flex flex-col gap-gc-4">

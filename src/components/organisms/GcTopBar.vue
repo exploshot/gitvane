@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import { ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
@@ -54,7 +55,7 @@ function reopenCloneOnRemoteTab(): void {
     <GcWorkspaceTabs />
     <div data-tauri-drag-region :class="TOPBAR_DRAG_REGION_CLASSES" />
     <GcGlobalSearch class="shrink-0" />
-    <div role="group" :aria-label="SHELL_COPY.openRepositoryGroup" data-ui="repo-source.group" class="inline-flex h-gc-32 shrink-0 divide-x divide-bd overflow-hidden rounded-gc-7 border border-bd bg-elev">
+    <GcSurface role="group" :aria-label="SHELL_COPY.openRepositoryGroup" data-ui="repo-source.group" class="inline-flex h-gc-32 shrink-0 divide-x divide-bd overflow-hidden">
       <GcButton ref="openButton" data-ui="repo-source.open" :data-open-result="openResult" variant="toolbar" size="toolbar" :disabled="opening" @click="() => openRepository()">
         <GcIcon name="folder" size="control" />
         {{ SHELL_COPY.open }}
@@ -79,7 +80,7 @@ function reopenCloneOnRemoteTab(): void {
           </div>
         </template>
       </GcMenuButton>
-    </div>
+    </GcSurface>
     <GcRemoteConnectDialog ref="remoteConnectDialog" :show-trigger="false" @return-to-clone="reopenCloneOnRemoteTab" />
     <GcCloneModal ref="cloneModal" @connect-remote="openRemoteConnect" />
     <GcWindowControls @failure="reportWindowFailure" />

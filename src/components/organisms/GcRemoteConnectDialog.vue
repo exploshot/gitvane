@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -236,20 +237,20 @@ defineExpose({ show, close })
       <section v-if="step === 'list'" class="flex min-w-0 flex-col gap-gc-8" :aria-labelledby="hostsHeadingId" data-ui="remote-connect.list-step">
         <GcSectionHeader :id="hostsHeadingId" variant="eyebrow" as="h3" :title="copy.hostsHeading" />
 
-        <p v-if="sshHosts.state.value === 'loading'" role="status" data-ui="remote-connect.hosts-loading" class="rounded-gc-6 border border-bd bg-elev p-gc-10 text-gc-12 text-tx2">
+        <GcSurface v-if="sshHosts.state.value === 'loading'" as="p" padding="md" role="status" data-ui="remote-connect.hosts-loading" class="text-gc-12 text-tx2">
           {{ copy.hostsLoading }}
-        </p>
+        </GcSurface>
 
         <div v-else-if="sshHosts.state.value === 'error'"><GcButton size="text" variant="accent" type="button" data-ui="remote-connect.hosts-retry" class="self-start" @click="sshHosts.load">{{ copy.retry }}</GcButton></div>
 
         <template v-else>
-          <GcEmptyState v-if="sshHosts.hosts.value.length === 0" data-ui="remote-connect.hosts-empty" icon="remote" :line="copy.hostsEmpty" class="rounded-gc-6 border border-bd bg-elev" />
+          <GcSurface v-if="sshHosts.hosts.value.length === 0" data-ui="remote-connect.hosts-empty"><GcEmptyState icon="remote" :line="copy.hostsEmpty" /></GcSurface>
           <template v-else>
             <label v-if="sshHosts.hosts.value.length >= SSH_HOST_FILTER_MIN_COUNT" class="flex flex-col gap-gc-4 text-gc-11_5 text-tx2">
               {{ copy.hostSearchLabel }}
               <GcTextInput
                 ref="searchInput" v-model.trim="query" type="search" data-ui="remote-connect.host-search"
-                :placeholder="copy.hostSearchPlaceholder" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
+                :placeholder="copy.hostSearchPlaceholder" surface="raised" class="p-gc-6 text-tx"
               />
             </label>
             <div
@@ -280,7 +281,7 @@ defineExpose({ show, close })
       </section>
 
       <section v-else-if="step === 'details'" class="flex min-w-0 flex-col gap-gc-12" :aria-labelledby="detailsHeadingId" data-ui="remote-connect.details-step">
-        <div class="flex min-w-0 items-center justify-between gap-gc-8 rounded-gc-6 border border-bd bg-elev p-gc-10" data-ui="remote-connect.selected-host">
+        <GcSurface padding="md" class="flex items-center justify-between gap-gc-8" data-ui="remote-connect.selected-host">
           <div class="flex min-w-0 items-center gap-gc-8">
             <GcIcon name="remote" size="control" />
             <div class="flex min-w-0 flex-col">
@@ -289,11 +290,11 @@ defineExpose({ show, close })
             </div>
           </div>
           <GcButton size="textXs" variant="accent" type="button" data-ui="remote-connect.change-host" class="shrink-0" @click="backToHosts">{{ copy.changeHost }}</GcButton>
-        </div>
+        </GcSurface>
 
         <GcSectionHeader :id="detailsHeadingId" variant="eyebrow" as="h3" :title="copy.repositoryDetailsHeading" />
         <form class="flex min-w-0 flex-col gap-gc-12" data-ui="remote-connect.form" @submit.prevent="submit">
-          <GcEmptyState v-if="emptyCatalog" role="status" data-ui="remote-connect.catalog-empty" icon="folder" :line="copy.catalogEmpty" class="rounded-gc-6 border border-bd bg-elev" />
+          <GcSurface v-if="emptyCatalog" role="status" data-ui="remote-connect.catalog-empty"><GcEmptyState icon="folder" :line="copy.catalogEmpty" /></GcSurface>
           <label class="flex flex-col gap-gc-4">{{ copy.path }}
             <GcRemoteDirectoryPathField
               ref="pathField" v-model="path" :disabled="connections.connecting" :invalid="invalid('path')"
@@ -306,7 +307,7 @@ defineExpose({ show, close })
               :value="label" type="text" required :placeholder="copy.labelPlaceholder" :disabled="connections.connecting"
               @input="onLabelInput"
               data-ui="remote-connect.label" :aria-invalid="invalid('label')"
-              class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
+              surface="raised" class="p-gc-6 text-tx"
             />
           </label>
 
@@ -330,26 +331,26 @@ defineExpose({ show, close })
           <GcButton size="textXs" variant="accent" type="button" data-ui="remote-connect.back-to-hosts"  @click="backToHosts">{{ copy.backToHosts }}</GcButton>
         </div>
         <form class="flex min-w-0 flex-col gap-gc-12" data-ui="remote-connect.form" @submit.prevent="submit">
-          <GcEmptyState v-if="emptyCatalog" role="status" data-ui="remote-connect.catalog-empty" icon="folder" :line="copy.catalogEmpty" class="rounded-gc-6 border border-bd bg-elev" />
+          <GcSurface v-if="emptyCatalog" role="status" data-ui="remote-connect.catalog-empty"><GcEmptyState icon="folder" :line="copy.catalogEmpty" /></GcSurface>
           <label class="flex flex-col gap-gc-4">{{ copy.host }}
             <GcTextInput
               ref="manualHostInput" v-model.trim="manualHost" type="text" required :placeholder="copy.hostPlaceholder" :disabled="connections.connecting"
               data-ui="remote-connect.host" :aria-invalid="invalid('host')"
-              class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
+              surface="raised" class="p-gc-6 text-tx"
             />
           </label>
           <label class="flex flex-col gap-gc-4">{{ copy.user }}
             <GcTextInput
               v-model.trim="manualUser" type="text" :placeholder="copy.userPlaceholder" :disabled="connections.connecting"
               data-ui="remote-connect.user" :aria-invalid="invalid('user')"
-              class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
+              surface="raised" class="p-gc-6 text-tx"
             />
           </label>
           <label class="flex flex-col gap-gc-4">{{ copy.port }}
             <GcTextInput
               v-model.number="manualPort" type="number" :min="REMOTE_CONNECT_PORT.min" :max="REMOTE_CONNECT_PORT.max" :placeholder="copy.portPlaceholder" :disabled="connections.connecting"
               data-ui="remote-connect.port" :aria-invalid="invalid('port')"
-              class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
+              surface="raised" class="p-gc-6 text-tx"
             />
           </label>
           <label class="flex flex-col gap-gc-4">{{ copy.path }}
@@ -364,7 +365,7 @@ defineExpose({ show, close })
               :value="label" type="text" required :placeholder="copy.labelPlaceholder" :disabled="connections.connecting"
               @input="onLabelInput"
               data-ui="remote-connect.label" :aria-invalid="invalid('label')"
-              class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
+              surface="raised" class="p-gc-6 text-tx"
             />
           </label>
 

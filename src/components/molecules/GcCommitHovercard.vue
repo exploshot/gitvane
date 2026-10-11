@@ -58,7 +58,7 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
 <template>
   <GcPopover :label="copy.label" :aria-label="copy.label" :anchor="anchor" :focus-on-open="focusOnOpen" @element="panel = $event" @close="emit('dismiss')"
       :id="commitHovercardId(commit.sha)" data-commit-hovercard
-      class="rounded-gc-8 border border-bd bg-panel text-gc-12 text-tx shadow-2xl focus-visible:outline focus-visible:outline-ac"
+      class="text-gc-12 text-tx focus-visible:outline focus-visible:outline-ac"
       :style="{ position: 'fixed', zIndex: ISSUE_HOVER.layer, left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${maximumHeight}px`, overflow: 'auto', overflowWrap: 'anywhere', visibility: ready ? 'visible' : 'hidden' }"
       @mouseenter="emit('enter')" @focusin="emit('enter')" @mouseleave="emit('leave', $event)" @focusout="emit('leave', $event)">
       <header class="border-b border-bd px-gc-14 py-gc-10">

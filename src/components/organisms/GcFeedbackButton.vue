@@ -90,11 +90,11 @@ async function submit(): Promise<void> {
       <p class="text-gc-12 text-tx2">{{ copy.privacy }}</p>
       <label class="flex items-center gap-gc-6"><GcCheckbox v-model="anonymous" :label="copy.anonymous" :disabled="sending" data-ui="feedback.anonymous" />{{ copy.anonymous }}</label>
       <p v-if="anonymous" class="text-gc-12 text-tx2">{{ copy.anonymousHint }}</p>
-      <label v-else class="flex flex-col gap-gc-4">{{ copy.email }}<GcTextInput v-model="email" type="email" required :maxlength="limits.email" :disabled="sending" autocomplete="email" data-ui="feedback.email" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" /></label>
+      <label v-else class="flex flex-col gap-gc-4">{{ copy.email }}<GcTextInput v-model="email" type="email" required :maxlength="limits.email" :disabled="sending" autocomplete="email" data-ui="feedback.email" surface="raised" class="p-gc-6 text-tx" /></label>
 
-      <label class="flex flex-col gap-gc-4">{{ copy.summary }}<GcTextInput v-model="summary" required :maxlength="limits.summary" :disabled="sending" data-ui="feedback.summary" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" /></label>
-      <label class="flex flex-col gap-gc-4">{{ copy.description }}<GcTextarea v-model="description" :maxlength="limits.description" :disabled="sending" rows="6" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" /></label>
-      <label class="flex flex-col gap-gc-4">{{ copy.type }}<GcSelect v-model="kindId" required :disabled="sending || loading" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"><option v-for="kind in kinds" :key="kind.id" :value="kind.id">{{ kind.name }}</option></GcSelect></label>
+      <label class="flex flex-col gap-gc-4">{{ copy.summary }}<GcTextInput v-model="summary" required :maxlength="limits.summary" :disabled="sending" data-ui="feedback.summary" surface="raised" class="p-gc-6 text-tx" /></label>
+      <label class="flex flex-col gap-gc-4">{{ copy.description }}<GcTextarea v-model="description" :maxlength="limits.description" :disabled="sending" rows="6" surface="raised" class="p-gc-6 text-tx" /></label>
+      <label class="flex flex-col gap-gc-4">{{ copy.type }}<GcSelect v-model="kindId" required :disabled="sending || loading" surface="raised" class="p-gc-6 text-tx"><option v-for="kind in kinds" :key="kind.id" :value="kind.id">{{ kind.name }}</option></GcSelect></label>
       <p v-if="loading" role="status">{{ copy.loading }}</p>
 
       <GcButton size="text" variant="accent" v-if="kinds.length === 0 && !loading" type="button"  @click="load">{{ copy.retry }}</GcButton>

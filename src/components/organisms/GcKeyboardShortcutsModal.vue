@@ -49,7 +49,7 @@ function close(): void {
       <GcTextInput
         v-model="query" type="search" data-ui="keyboard-shortcuts.filter" :aria-label="copy.filterLabel"
         :placeholder="copy.filterPlaceholder" autocomplete="off" spellcheck="false"
-        class="w-full rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-gc-12_5 text-tx outline-none focus:border-ac"
+        surface="raised" class="w-full px-gc-8 py-gc-6 text-gc-12_5 text-tx outline-none focus:border-ac"
       />
       <GcEmptyState v-if="groups.length === 0" icon="keyboard" :line="copy.noMatches" role="status" data-ui="keyboard-shortcuts.empty" />
       <section v-for="entry in groups" :key="entry.group" data-ui="keyboard-shortcuts.group" class="flex flex-col gap-gc-6">

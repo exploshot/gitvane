@@ -283,6 +283,7 @@ describe('GcHistoryPurgeWizard', () => {
 
   it('shows the rotation notice at every step and requires a preview', async () => {
     const { wrapper, store } = mountWizard()
+    expect(wrapper.get('[data-ui="history-purge.rotation"]').classes()).toContain('gc-surface')
     expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).not.toContain(HISTORY_PURGE_COPY.rotation)
     expect(useMessagesStore().items.some(item => item.text === HISTORY_PURGE_COPY.rotation)).toBe(true)
     expect(wrapper.find('[data-ui="history-purge.preview"]').exists()).toBe(true)

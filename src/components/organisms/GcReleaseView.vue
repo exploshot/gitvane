@@ -146,12 +146,12 @@ function exportMarkdown(): void {
     <div data-ui="release-view" class="flex w-gc-420 max-w-full flex-col gap-gc-12">
       <form class="flex flex-wrap items-end gap-gc-8" @submit.prevent="load">
         <label class="flex flex-1 flex-col gap-gc-4">{{ RELEASE_COPY.from }}
-          <GcSelect v-model="fromRef" data-ui="release-from" class="rounded-gc-4 border border-bd bg-elev p-gc-6">
+          <GcSelect v-model="fromRef" data-ui="release-from" surface="raised" class="p-gc-6">
             <option v-for="tag in tagNames" :key="tag" :value="tag">{{ tag }}</option>
           </GcSelect>
         </label>
         <label class="flex flex-1 flex-col gap-gc-4">{{ RELEASE_COPY.to }}
-          <GcSelect v-model="toRef" data-ui="release-to" class="rounded-gc-4 border border-bd bg-elev p-gc-6">
+          <GcSelect v-model="toRef" data-ui="release-to" surface="raised" class="p-gc-6">
             <option v-for="tag in tagNames" :key="tag" :value="tag">{{ tag }}</option>
           </GcSelect>
         </label>

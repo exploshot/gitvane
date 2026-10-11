@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 const emit = defineEmits<{ 'update:modelValue': [value: string]; 'update:checked': [value: boolean] }>()
-const props = withDefaults(defineProps<{ modelValue?: string | number; value?: string | number; checked?: boolean; modelModifiers?: { trim?: boolean; number?: boolean }; label?: string; variant?: 'default' | 'settings'; mono?: boolean; invalid?: boolean }>(), { variant: 'default' })
+const props = withDefaults(defineProps<{ modelValue?: string | number; value?: string | number; checked?: boolean; modelModifiers?: { trim?: boolean; number?: boolean }; label?: string; variant?: 'default' | 'settings'; surface?: 'raised' | 'sunken'; mono?: boolean; invalid?: boolean }>(), { variant: 'default' })
 const element = ref<HTMLInputElement | null>(null)
 defineExpose({ focus: () => element.value?.focus(), getElement: () => element.value })
 </script>
 
 <template>
-  <input ref="element" :value="props.modelValue ?? props.value" :checked="props.checked" :aria-label="label" :aria-invalid="invalid || undefined" :class="{ 'gc-text-input-settings': variant === 'settings', 'gc-text-input-mono': mono }"
+  <input ref="element" :value="props.modelValue ?? props.value" :checked="props.checked" :aria-label="label" :aria-invalid="invalid || undefined" :class="{ 'gc-text-input-settings': variant === 'settings', 'gc-text-input-mono': mono, 'gc-text-input-surface': surface, 'gc-text-input-sunken': surface === 'sunken' }"
     @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
     @change="emit('update:checked', ($event.target as HTMLInputElement).checked)">
 </template>
@@ -17,4 +17,6 @@ defineExpose({ focus: () => element.value?.focus(), getElement: () => element.va
 .gc-text-input-settings:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-2); }
 .gc-text-input-settings:disabled { opacity: var(--gc-dimmed); cursor: not-allowed; }
 .gc-text-input-mono { font-family: var(--gc-font-mono); }
+.gc-text-input-surface { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-elev); }
+.gc-text-input-sunken { background: var(--gc-bg); }
 </style>

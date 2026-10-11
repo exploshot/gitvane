@@ -99,6 +99,8 @@ describe('GcPullRequestInbox', () => {
     await toggle.trigger('click')
     expect(toggle.attributes('aria-expanded')).toBe('true')
     expect(wrapper.get('[data-ui="pr-inbox.filter"]').isVisible()).toBe(true)
+    expect(wrapper.get('[data-ui="pr-inbox.filter"]').classes()).toContain('gc-island')
+    expect(wrapper.get('[data-ui="pr-inbox.filter-title"]').classes()).toContain('gc-text-input-surface')
   })
 
   it('publishes one message and one toast for a failed inbox load', async () => {

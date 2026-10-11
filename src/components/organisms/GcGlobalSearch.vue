@@ -90,7 +90,7 @@ defineExpose({ show, close })
           :aria-controls="hasResults ? listboxId : undefined" :aria-activedescendant="activeOptionId"
           :aria-label="commandMode ? GLOBAL_SEARCH_COPY.commandTitle : GLOBAL_SEARCH_COPY.title"
           :placeholder="commandMode ? GLOBAL_SEARCH_COPY.commandPlaceholder : SHELL_COPY.search"
-          class="rounded-gc-6 border border-bd bg-elev px-gc-9 py-gc-8 text-gc-13 text-tx focus-visible:outline-ac"
+          surface="raised" class="px-gc-9 py-gc-8 text-gc-13 text-tx focus-visible:outline-ac"
           @keydown="onListKeydown"
         />
         <p v-if="!commandMode" data-ui="global-search.command-hint" class="px-gc-4 text-gc-11 text-tx3">

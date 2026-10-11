@@ -480,6 +480,9 @@ fn repository_activity_groups_calendar_punch_volume_and_largest_without_contribu
         "snapshot".into(),
         2,
         true,
+        true,
+        2,
+        true,
         &query,
         &days,
         None,
@@ -502,6 +505,9 @@ fn repository_activity_groups_calendar_punch_volume_and_largest_without_contribu
     let week = ActivityQuery { grouping: ActivityGrouping::Week, ..query };
     let grouped = workspace_runtime::repository_insights::summarize(
         "snapshot".into(),
+        2,
+        true,
+        true,
         2,
         true,
         &week,
@@ -568,6 +574,9 @@ fn cases() -> Vec<(ReadOperation, ReadResult)> {
                 snapshot: "snapshot".into(),
                 indexed_count: 2,
                 is_complete: true,
+                counts_complete: true,
+                line_indexed_count: 2,
+                lines_complete: true,
                 calendar: vec![ActivityDay { day: 0, commits: 2, additions: 0, deletions: 0 }],
                 punch_card: (0..7)
                     .flat_map(|weekday| {

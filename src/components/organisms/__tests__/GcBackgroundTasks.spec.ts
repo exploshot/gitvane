@@ -2,6 +2,8 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
+import { isTauri } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 
 import GcBackgroundTasks from '@/components/organisms/GcBackgroundTasks.vue'
 import { BACKGROUND_TASK_ANNOUNCE_MS, BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
@@ -12,6 +14,13 @@ const TRIGGER = '[data-ui="background-tasks.trigger"]'
 const PANEL = '[data-ui="background-tasks.panel"]'
 const ANNOUNCEMENT = '[data-ui="background-tasks.announcement"]'
 const TIMER_BOUNDARY_MS = 1
+
+vi.mock('@tauri-apps/api/core', async importOriginal => ({
+  ...await importOriginal<typeof import('@tauri-apps/api/core')>(), isTauri: vi.fn(() => false),
+}))
+vi.mock('@tauri-apps/api/event', async importOriginal => ({
+  ...await importOriginal<typeof import('@tauri-apps/api/event')>(), listen: vi.fn(),
+}))
 
 enableAutoUnmount(afterEach)
 beforeEach(() => { vi.useFakeTimers() })
@@ -30,6 +39,34 @@ function panel(): HTMLElement | null {
 }
 
 describe('GcBackgroundTasks', () => {
+  it('tracks history indexing from backend events after the Insights page closes', async () => {
+    vi.mocked(isTauri).mockReturnValue(true)
+    let publish: ((event: { payload: unknown }) => void) | undefined
+    const stop = vi.fn()
+    vi.mocked(listen).mockImplementation(async (_name, handler) => {
+      publish = handler as (event: { payload: unknown }) => void
+      return stop
+    })
+    const { tasks, messages, wrapper } = setup()
+    await Promise.resolve()
+    const progress = { repoPath: '/repo', snapshot: 'one', totalCount: 100,
+      activityIndexedCount: 100, lineIndexedCount: 20, activityComplete: false,
+      activityCancelled: false, activityFailure: null }
+    publish?.({ payload: progress })
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.progress).toEqual({ completed: 120, total: 200 })
+    publish?.({ payload: { ...progress, snapshot: 'two', activityIndexedCount: 0,
+      lineIndexedCount: 0 } })
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.identityKey).toBe('two')
+    publish?.({ payload: { ...progress, snapshot: 'two', activityFailure: 'diff failed' } })
+    expect(tasks.tasks).toHaveLength(0)
+    expect(messages.items[0]?.text).toBe('diff failed')
+    wrapper.unmount()
+    expect(stop).toHaveBeenCalledOnce()
+    vi.mocked(isTauri).mockReturnValue(false)
+  })
+
   it('shows repository pull request sync in the background jobs view', async () => {
     const { tasks, wrapper } = setup()
     tasks.begin({ phase: 'running', kind: 'pr-sync', repoPath: '/repo', subject: 'group/project' })

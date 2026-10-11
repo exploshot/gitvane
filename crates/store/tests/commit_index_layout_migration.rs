@@ -1,13 +1,18 @@
 use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition, TableHandle};
 
 const V13: u32 = 13;
-const CURRENT_SCHEMA_VERSION: u32 = 20;
+const CURRENT_SCHEMA_VERSION: u32 = 21;
+const V20: u32 = 20;
 const V14: u32 = 14;
 const V15: u32 = 15;
 const V16: u32 = 16;
 const V19: u32 = 19;
 const AGENT_STATS_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("agent_run_stats_cache_v2");
+const ACTIVITY_META_TABLE: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("repository_activity_meta_v1");
+const ACTIVITY_LINE_META_TABLE: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("repository_activity_line_meta_v1");
 const BRANCH_HEALTH_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("branch_health_cache_v1");
 const COUPLING_CACHE_ENTRY_LIMIT: usize = 32;
@@ -22,6 +27,40 @@ const AFFECTED_TABLES: [&str; 7] = [
     "commit_index_pin_layout_v1",
     "commit_index_pin_coverage_v1",
 ];
+
+#[test]
+fn v20_cache_adds_line_metadata_without_dropping_count_metadata() {
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join(GUI_CACHE_FILE);
+    let db = Database::create(&path).expect("database");
+    let write = db.begin_write().expect("write");
+    write
+        .open_table(store::META_TABLE)
+        .expect("schema metadata")
+        .insert(store::SCHEMA_VERSION_KEY, V20)
+        .expect("version");
+    write
+        .open_table(ACTIVITY_META_TABLE)
+        .expect("activity metadata")
+        .insert(b"repo".as_slice(), b"cached".as_slice())
+        .expect("count record");
+    write.commit().expect("commit");
+    drop(db);
+
+    let upgraded = store::open_or_create(&path).expect("upgrade");
+    assert_eq!(schema_version(&upgraded), CURRENT_SCHEMA_VERSION);
+    let read = upgraded.begin_read().expect("read");
+    let counts = read.open_table(ACTIVITY_META_TABLE).expect("count table");
+    assert_eq!(counts.len().expect("count rows"), 1);
+    assert_eq!(
+        counts.get(b"repo".as_slice()).expect("count row").expect("saved row").value(),
+        b"cached"
+    );
+    assert_eq!(
+        read.open_table(ACTIVITY_LINE_META_TABLE).expect("line table").len().expect("line rows"),
+        0
+    );
+}
 
 #[test]
 fn v16_cache_migrates_to_ownership_gaps_table() {

@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { isTauri } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { storeToRefs } from 'pinia'
-import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -15,7 +17,7 @@ import {
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { CONTEXT_MENU_GEOMETRY } from '@/constants/contextMenu'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import type { BackgroundTask } from '@/stores/backgroundTasks'
+import type { BackgroundTask, BackgroundTaskId } from '@/stores/backgroundTasks'
 
 const store = useBackgroundTasksStore()
 const { running, queued } = storeToRefs(store)
@@ -31,6 +33,79 @@ const announcement = ref('')
 let tick: ReturnType<typeof setInterval> | undefined
 let announceTimer: ReturnType<typeof setTimeout> | undefined
 let lastAnnouncedAt: number | null = null
+let stopHistoryProgress: (() => void) | null = null
+let historyMounted = true
+const historyTasks = new Map<string, { id: BackgroundTaskId; repoPath: string }>()
+const HISTORY_PROGRESS_EVENT = 'history-index-progress'
+
+interface HistoryProgress {
+  repoPath: string
+  snapshot: string
+  totalCount: number | null
+  activityIndexedCount: number
+  lineIndexedCount: number
+  activityComplete: boolean
+  activityCancelled: boolean
+  activityFailure: string | null
+}
+
+function historyProgress(value: unknown): value is HistoryProgress {
+  if (typeof value !== 'object' || value === null) return false
+  const event = value as Partial<HistoryProgress>
+  const count = (number: unknown): number is number => typeof number === 'number' && Number.isSafeInteger(number) && number >= 0
+  return typeof event.repoPath === 'string' && event.repoPath.length > 0
+    && typeof event.snapshot === 'string' && event.snapshot.length > 0
+    && (event.totalCount === null || count(event.totalCount))
+    && count(event.activityIndexedCount) && count(event.lineIndexedCount)
+    && typeof event.activityComplete === 'boolean'
+    && typeof event.activityCancelled === 'boolean'
+    && (event.activityFailure === null || typeof event.activityFailure === 'string')
+    && (event.totalCount === null || count(event.totalCount)
+      && count(event.activityIndexedCount) && count(event.lineIndexedCount)
+      && event.activityIndexedCount <= event.totalCount && event.lineIndexedCount <= event.totalCount)
+}
+
+function handleHistoryProgress(value: unknown): void {
+  if (!historyProgress(value)) return
+  const key = JSON.stringify([value.repoPath, value.snapshot])
+  for (const [other, task] of historyTasks) {
+    if (task.repoPath !== value.repoPath || other === key) continue
+    store.abandon(task.id)
+    historyTasks.delete(other)
+  }
+  const existing = historyTasks.get(key)
+  if (value.activityComplete || value.activityCancelled || value.activityFailure !== null) {
+    if (existing !== undefined) {
+      if (value.activityComplete) store.settle(existing.id)
+      else if (value.activityCancelled) store.abandon(existing.id)
+      else if (value.activityFailure !== null) store.fail(existing.id, value.activityFailure, null)
+      historyTasks.delete(key)
+    } else if (value.activityFailure !== null) {
+      store.recordFailure({ kind: 'indexing', repoPath: value.repoPath }, value.activityFailure, null)
+    }
+    return
+  }
+  const id = existing?.id ?? store.begin({ kind: 'indexing', phase: 'running',
+    repoPath: value.repoPath, identityKey: value.snapshot })
+  if (existing === undefined) historyTasks.set(key, { id, repoPath: value.repoPath })
+  const total = value.totalCount === null ? null : value.totalCount * 2
+  const completed = value.totalCount !== null && value.activityIndexedCount === value.totalCount
+    ? value.totalCount + value.lineIndexedCount : value.activityIndexedCount
+  store.report(id, completed, total)
+}
+
+onMounted(() => {
+  if (!isTauri()) return
+  void listen<unknown>(HISTORY_PROGRESS_EVENT, event => { handleHistoryProgress(event.payload) })
+    .then(stop => {
+      if (historyMounted) stopHistoryProgress = stop
+      else stop()
+    })
+    .catch(error => {
+      store.recordFailure({ kind: 'indexing' },
+        String(error), null)
+    })
+})
 
 const current = computed(() => running.value[0] ?? queued.value[0] ?? null)
 const others = computed(() => Math.max(0, running.value.length + queued.value.length - 1))
@@ -114,6 +189,10 @@ function onPanelKeydown(event: KeyboardEvent): void {
 }
 
 onBeforeUnmount(() => {
+  historyMounted = false
+  stopHistoryProgress?.()
+  for (const task of historyTasks.values()) store.abandon(task.id)
+  historyTasks.clear()
   removeListeners()
   if (announceTimer !== undefined) clearTimeout(announceTimer)
 })

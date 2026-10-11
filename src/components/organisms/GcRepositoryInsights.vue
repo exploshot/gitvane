@@ -13,7 +13,6 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcInsightsBarChart from '@/components/molecules/GcInsightsBarChart.vue'
 import GcInsightsChartFrame from '@/components/molecules/GcInsightsChartFrame.vue'
 import { calendarCellSize, presetRange, punchOpacity, punchRadius, useInsightsWidth } from '@/composables/insightsChart'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { REMOTE_SESSION_ERROR_CODES, REPOSITORY_GONE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import {
   INSIGHTS_COPY as copy, INSIGHTS_DAY_MS, INSIGHTS_DEFAULT_DAYS, INSIGHTS_HEAT_CLASSES,
@@ -57,6 +56,7 @@ const selected = ref<ActivitySelection | null>(null)
 const matching = shallowRef<ActivityCommit[]>([])
 const hasMore = ref(false)
 const loading = ref(false)
+const hasError = ref(false)
 const calendarHost = ref<HTMLElement | null>(null)
 const calendarWidth = useInsightsWidth(calendarHost)
 const punchHost = ref<HTMLElement | null>(null)
@@ -66,10 +66,6 @@ const snapshot = ref<string | null>(null)
 let generation = 0
 let requestSerial = 0
 let timer: ReturnType<typeof setTimeout> | null = null
-
-useBackgroundStatusTask({ kind: 'component-progress', active: () => activity.value?.state !== 'unavailable'
-  && (loading.value || refreshing.value || activity.value?.state === 'building' || !indexComplete.value && snapshot.value !== null),
-  repoPath: () => props.repoPath, subject: () => copy.loading })
 
 const available = computed(() => activity.value?.state === 'ready' ? activity.value : null)
 const visibleLargest = computed(() => largestExpanded.value ? available.value?.largest ?? []
@@ -170,6 +166,7 @@ function calendarRow(day: number): number {
 }
 function unavailable(reason: 'repository' | 'remoteSession' = 'repository'): void {
   clearTimer()
+  hasError.value = false
   activity.value = { state: 'unavailable', reason }
   loading.value = false
   refreshing.value = false
@@ -181,6 +178,7 @@ function unavailable(reason: 'repository' | 'remoteSession' = 'repository'): voi
 }
 function failed(error: InsightFailure): void {
   clearTimer()
+  hasError.value = true
   messages.add({ key: `repository-insights:${props.repoPath ?? 'none'}`, severity: 'error', source: copy.heading,
     text: `${error.code}: ${error.message}` })
   activity.value = null
@@ -221,6 +219,7 @@ async function load(owner: number, append = false): Promise<void> {
     const result = await commands.getRepositoryActivity(repo, token, request)
     if (!isCurrent()) return
     if (result.status === 'error') { handleError(result.error); return }
+    hasError.value = false
     if (result.data.state === 'ready') {
       if (displayFromDay.value !== request.fromDay || displayThroughDay.value !== request.throughDay
         || displayGrouping.value !== request.grouping) largestExpanded.value = false
@@ -230,6 +229,7 @@ async function load(owner: number, append = false): Promise<void> {
       displayGrouping.value = request.grouping
       refreshing.value = false
     } else if (result.data.state === 'building') {
+      if (activity.value?.state !== 'ready') activity.value = result.data
       refreshing.value = true
       schedule(owner, token)
     } else {
@@ -253,7 +253,8 @@ function schedule(owner: number, token: string): void {
 }
 function shouldPoll(): boolean {
   return activity.value?.state !== 'unavailable'
-    && (!indexComplete.value || refreshing.value || activity.value?.state === 'building')
+    && (!indexComplete.value || refreshing.value || activity.value?.state === 'building'
+      || activity.value?.state === 'ready' && !activity.value.isComplete)
 }
 async function poll(owner: number, token: string): Promise<void> {
   const repo = props.repoPath
@@ -278,6 +279,7 @@ async function poll(owner: number, token: string): Promise<void> {
 async function start(repo: string | null): Promise<void> {
   const owner = ++generation
   clearTimer()
+  hasError.value = false
   activity.value = null
   refreshing.value = false
   snapshot.value = null
@@ -352,9 +354,10 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
         </template>
       </GcToolbar>
     </header>
-    <p v-if="available !== null && (loading || refreshing || !available.isComplete)" class="insights-refresh-status" role="status">{{ copy.refreshing }}</p>
+    <p v-if="available !== null && (loading || refreshing || !available.isComplete)" class="insights-refresh-status" role="status">{{ !available.countsComplete ? copy.buildingCounts : !available.linesComplete ? copy.buildingLines : copy.refreshing }}</p>
     <GcEmptyState v-if="activity?.state === 'unavailable'" data-ui="insights.unavailable" icon="warning" layout="stage"
       :line="activity.reason === 'remoteSession' ? copy.remoteSessionUnavailable : copy.unavailable" />
+    <div v-else-if="hasError" />
     <div v-else-if="available === null && (loading || activity?.state === 'building')" data-ui="insights.loading" class="insights-skeleton" :aria-label="copy.loadingState">
       <span v-for="index in INSIGHTS_DATE_PRESETS" :key="index" class="animate-pulse motion-reduce:animate-none" />
     </div>
@@ -362,8 +365,8 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
     <template v-else>
       <div class="insights-stats">
         <div><span>{{ copy.totalCommits }}</span><strong>{{ number.format(totals.commits) }}</strong></div>
-        <div><span>{{ copy.totalAdditions }}</span><strong class="text-green">+{{ number.format(totals.additions) }}</strong></div>
-        <div><span>{{ copy.totalDeletions }}</span><strong class="text-red">−{{ number.format(totals.deletions) }}</strong></div>
+        <div><span>{{ copy.totalAdditions }}</span><strong v-if="available.linesComplete" class="text-green">+{{ number.format(totals.additions) }}</strong><span v-else>{{ copy.buildingLines }}</span></div>
+        <div><span>{{ copy.totalDeletions }}</span><strong v-if="available.linesComplete" class="text-red">−{{ number.format(totals.deletions) }}</strong><span v-else>{{ copy.buildingLines }}</span></div>
         <div><span>{{ copy.activeDays }}</span><strong>{{ number.format(totals.activeDays) }}</strong></div>
       </div>
       <div class="insights-grid">
@@ -408,13 +411,15 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
           <template #controls><GcToolbar :label="copy.volume" density="compact"><template #start><GcTabs v-model="grouping" :label="copy.volume" :tabs="groupingTabs" size="compact" /></template></GcToolbar></template>
           <GcInsightsBarChart :rows="chartRows" mode="volume" :label="copy.volume" @select="chooseVolume" />
         </GcInsightsChartFrame>
-        <GcInsightsChartFrame :title="copy.churn" :subtitle="copy.churnSummary(number.format(totals.additions), number.format(totals.deletions))">
-          <GcInsightsBarChart :rows="chartRows" mode="churn" :label="copy.churn" @select="chooseVolume" />
+        <GcInsightsChartFrame :title="copy.churn" :subtitle="available.linesComplete ? copy.churnSummary(number.format(totals.additions), number.format(totals.deletions)) : undefined">
+          <p v-if="!available.linesComplete" role="status">{{ copy.buildingLines }}</p>
+          <GcInsightsBarChart v-else :rows="chartRows" mode="churn" :label="copy.churn" @select="chooseVolume" />
           <template #controls><span class="insights-churn-legend"><span class="text-green">● {{ copy.additions }}</span><span class="text-red">● {{ copy.deletions }}</span></span></template>
         </GcInsightsChartFrame>
       <section :aria-label="copy.largest" class="insights-card">
         <GcSectionHeader variant="panel" as="h3" :title="copy.largest" class="mb-gc-10" />
-        <GcEmptyState v-if="available.largest.length === 0" icon="clock" :line="copy.empty" />
+        <p v-if="!available.linesComplete" role="status">{{ copy.buildingLines }}</p>
+        <GcEmptyState v-else-if="available.largest.length === 0" icon="clock" :line="copy.empty" />
         <ul v-else class="insights-largest-list">
           <li v-for="commit in visibleLargest" :key="commit.sha">
             <GcListRow density="compact" :title="commit.summary" @click="emit('openCommit', commit.sha)">
@@ -425,7 +430,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
             </GcListRow>
           </li>
         </ul>
-        <GcButton v-if="!largestExpanded && available.largest.length > INSIGHTS_LARGEST_INITIAL_LIMIT" data-ui="insights.largest.more"
+        <GcButton v-if="available.linesComplete && !largestExpanded && available.largest.length > INSIGHTS_LARGEST_INITIAL_LIMIT" data-ui="insights.largest.more"
           size="compact" type="button" class="mt-gc-10" @click="largestExpanded = true">{{ copy.showMore }}</GcButton>
       </section>
       <section v-if="selected !== null" data-ui="insights.matches" :aria-label="copy.matches" class="insights-card">

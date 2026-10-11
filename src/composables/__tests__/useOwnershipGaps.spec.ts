@@ -123,12 +123,12 @@ describe('linked review repository ownership without a repository tab', () => {
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('indexBuilding')
     send('history-index-progress', {
-      repoPath: OTHER_REPO, snapshot: 'other', indexedCount: 1, isComplete: true, totalCount: 1,
+      repoPath: OTHER_REPO, snapshot: 'other', indexedCount: 1, isComplete: true, activityComplete: true, totalCount: 1,
     })
     await flushPromises()
     expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
     send('history-index-progress', {
-      repoPath: REPO, snapshot: 'ready', indexedCount: 1, isComplete: true, totalCount: 1,
+      repoPath: REPO, snapshot: 'ready', indexedCount: 1, isComplete: true, activityComplete: true, totalCount: 1,
     })
     await flushPromises()
     expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
@@ -610,7 +610,7 @@ describe('linked review repository ownership without a repository tab', () => {
       .toBe(REVIEW_ANALYSIS_COPY.ownersNotLive(REVIEW_ANALYSIS_COPY.ownersWatchReason.budget))
     expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
     send('history-index-progress', {
-      repoPath: REPO, snapshot: 'ready', indexedCount: 1, isComplete: true, totalCount: 1,
+      repoPath: REPO, snapshot: 'ready', indexedCount: 1, isComplete: true, activityComplete: true, totalCount: 1,
     })
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('available')
@@ -632,7 +632,7 @@ describe('linked review repository ownership without a repository tab', () => {
       .toBe(REVIEW_ANALYSIS_COPY.ownersNotLive(REVIEW_ANALYSIS_COPY.ownersWatchReason.unavailable))
     expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
     send('history-index-progress', {
-      repoPath: REPO, snapshot: 'ready', indexedCount: 1, isComplete: true, totalCount: 1,
+      repoPath: REPO, snapshot: 'ready', indexedCount: 1, isComplete: true, activityComplete: true, totalCount: 1,
     })
     await flushPromises()
     expect(wrapper.get('.review-analysis-owners-not-live').text())

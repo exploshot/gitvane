@@ -124,6 +124,10 @@ fn commit_churn_skips_merges_and_diffs_root_against_empty_tree() {
     let db = store::open_in_memory().unwrap();
     store::begin_repository_activity(&db, "repo", "head", 0).unwrap();
     store::append_repository_activity(&db, "repo", "head", 0, activity.len(), &activity).unwrap();
+    store::begin_repository_activity_lines(&db, "repo", "head", activity.len() as u64).unwrap();
+    store::append_repository_activity_lines(&db, "repo", "head", 0, &activity).unwrap();
+    store::finish_repository_activity_lines(&db, "repo", "head", activity.len() as u64, || Ok(()))
+        .unwrap();
     let (_, days) =
         store::get_repository_activity_days(&db, "repo", "head", 0, 0).unwrap().unwrap();
     assert_eq!(days.len(), 1);

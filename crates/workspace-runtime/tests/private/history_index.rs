@@ -8,7 +8,10 @@ const UNRELATED_RETIREMENT_WAIT: Duration = Duration::from_millis(100);
 
 #[tokio::test]
 async fn complete_history_exposes_partial_activity_during_backfill() {
-    use shared_types::repository_insights::{ActivityGrouping, ActivityQuery, RepositoryActivity};
+    use shared_types::repository_insights::{
+        ActivityCommit, ActivityGrouping, ActivityQuery, RepositoryActivity,
+    };
+    use shared_types::{CommitNode, GraphLayoutRow, Signature};
 
     const SNAPSHOT: &str = "activity-backfill-snapshot";
     const STORE_KEY: &str = "activity-backfill-key";
@@ -28,6 +31,24 @@ async fn complete_history_exposes_partial_activity_during_backfill() {
     .expect("history admission");
     let database = Arc::new(store::open_in_memory().expect("store"));
     store::begin_commit_index(&database, STORE_KEY, SNAPSHOT).expect("begin index");
+    let sha = format!("{:040x}", 1);
+    let author = Signature {
+        name: "Author".into(),
+        email: "author@example.test".into(),
+        timestamp: 86_400,
+        offset_minutes: 0,
+    };
+    let node = CommitNode {
+        sha: sha.clone(),
+        parents: Vec::new(),
+        author: author.clone(),
+        committer: author,
+        summary: "cached only".into(),
+        body: None,
+    };
+    let layout = GraphLayoutRow { sha: sha.clone(), row: 0, lane: 0, edges: Vec::new() };
+    store::append_indexed_commits(&database, STORE_KEY, SNAPSHOT, 0, &[node], &[layout], &[])
+        .expect("cached index node");
     let completed =
         store::finish_commit_index(&database, STORE_KEY, SNAPSHOT).expect("complete index");
     assert!(completed.is_complete);
@@ -64,8 +85,8 @@ async fn complete_history_exposes_partial_activity_during_backfill() {
         },
     );
     let query = ActivityQuery {
-        from_day: 0,
-        through_day: 0,
+        from_day: 1,
+        through_day: 1,
         grouping: ActivityGrouping::Day,
         selection: None,
     };
@@ -74,12 +95,48 @@ async fn complete_history_exposes_partial_activity_during_backfill() {
         RepositoryActivity::Building
     ));
     store::begin_repository_activity(&database, STORE_KEY, SNAPSHOT, 0).expect("begin backfill");
+    let commit = ActivityCommit {
+        sha: sha.clone(),
+        summary: "cached only".into(),
+        author: "Author".into(),
+        timestamp: 86_400,
+        additions: 0,
+        deletions: 0,
+    };
+    store::append_repository_activity(
+        &database,
+        STORE_KEY,
+        SNAPSHOT,
+        0,
+        1,
+        std::slice::from_ref(&commit),
+    )
+    .expect("cached day");
     assert!(matches!(
         service.activity(&admission, SNAPSHOT, &query).expect("backfill in progress"),
         RepositoryActivity::Ready { .. }
     ));
-    store::finish_repository_activity(&database, STORE_KEY, SNAPSHOT, 0, &HashSet::new())
+    let membership = HashSet::from([sha]);
+    assert_eq!(membership.len(), 1);
+    store::finish_repository_activity(&database, STORE_KEY, SNAPSHOT, 1, &membership)
         .expect("finish backfill");
+    let RepositoryActivity::Ready {
+        counts_complete, lines_complete, is_complete, calendar, ..
+    } = service.activity(&admission, SNAPSHOT, &query).expect("counts without diff work")
+    else {
+        panic!("expected count cache");
+    };
+    assert!(counts_complete);
+    assert!(!lines_complete);
+    assert!(!is_complete);
+    assert_eq!(calendar.len(), 1);
+    assert_eq!(calendar[0].commits, 1);
+    store::begin_repository_activity_lines(&database, STORE_KEY, SNAPSHOT, 1)
+        .expect("begin line backfill");
+    store::append_repository_activity_lines(&database, STORE_KEY, SNAPSHOT, 0, &[commit])
+        .expect("cached lines");
+    store::finish_repository_activity_lines(&database, STORE_KEY, SNAPSHOT, 1, || Ok(()))
+        .expect("finish line backfill");
     assert!(matches!(
         service.activity(&admission, SNAPSHOT, &query).expect("activity ready"),
         RepositoryActivity::Ready { is_complete: true, .. }

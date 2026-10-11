@@ -78,9 +78,11 @@ fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
         store::get_repository_activity_days(&db, "repo", "first", 1, 1)
             .expect("partial read")
             .expect("partial cache");
-    assert_eq!(partial_coverage, 1);
+    assert_eq!(partial_coverage.indexed_count, 1);
+    assert!(!partial_coverage.counts_complete);
+    assert!(!partial_coverage.lines_complete);
     assert_eq!(partial_days.len(), 1);
-    assert_eq!(partial_days[0].additions, commits[0].additions);
+    assert_eq!(partial_days[0].additions, 0);
     assert_eq!(
         store::append_repository_activity(&db, "repo", "first", 1, 1, &commits[1..])
             .expect("second append"),
@@ -92,13 +94,23 @@ fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
     assert_eq!(members.len(), commits.len());
     store::finish_repository_activity(&db, "repo", "first", 2, &members).expect("complete");
     assert_eq!(
+        store::begin_repository_activity_lines(&db, "repo", "first", 2).expect("begin lines"),
+        (0, false)
+    );
+    store::append_repository_activity_lines(&db, "repo", "first", 0, &commits)
+        .expect("append lines");
+    store::finish_repository_activity_lines(&db, "repo", "first", 2, || Ok(()))
+        .expect("finish lines");
+    assert_eq!(
         store::begin_repository_activity(&db, "repo", "first", 2).expect("resume"),
         (2, true)
     );
     let (coverage, days) = store::get_repository_activity_days(&db, "repo", "first", 1, 1)
         .expect("read")
         .expect("cache");
-    assert_eq!(coverage, 2);
+    assert_eq!(coverage.indexed_count, 2);
+    assert!(coverage.counts_complete);
+    assert!(coverage.lines_complete);
     assert_eq!(days.len(), 1);
     assert_eq!(days[0].commits, 2);
     assert_eq!(days[0].hours[1], 1);
@@ -144,6 +156,11 @@ fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
     assert_eq!(retained.len(), 1);
     store::finish_repository_activity(&db, "repo", "second", 1, &retained)
         .expect("reconcile rewrite");
+    store::begin_repository_activity_lines(&db, "repo", "second", 1).expect("begin second lines");
+    store::append_repository_activity_lines(&db, "repo", "second", 0, &commits[1..])
+        .expect("append second lines");
+    store::finish_repository_activity_lines(&db, "repo", "second", 1, || Ok(()))
+        .expect("finish second lines");
     let (_, rebuilt) = store::get_repository_activity_days(&db, "repo", "second", 1, 1)
         .expect("new read")
         .expect("new cache");
@@ -192,12 +209,97 @@ fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
     assert_eq!(members.len(), 2);
     store::finish_repository_activity(&db, "repo", "third", 2, &members)
         .expect("incremental completion");
+    store::begin_repository_activity_lines(&db, "repo", "third", 2).expect("begin third lines");
+    store::append_repository_activity_lines(&db, "repo", "third", 0, &commits[1..])
+        .expect("append retained lines");
+    store::append_repository_activity_lines(&db, "repo", "third", 1, std::slice::from_ref(&third))
+        .expect("append new lines");
+    store::finish_repository_activity_lines(&db, "repo", "third", 2, || Ok(()))
+        .expect("finish third lines");
     let (coverage, advanced) = store::get_repository_activity_days(&db, "repo", "third", 1, 2)
         .expect("advanced read")
         .expect("advanced cache");
-    assert_eq!(coverage, 2);
+    assert_eq!(coverage.indexed_count, 2);
     assert_eq!(advanced.len(), 2);
     assert_eq!(advanced[0].commits + advanced[1].commits, 2);
+}
+
+#[test]
+fn line_cache_upgrade_preserves_complete_commit_counts_without_diff_work() {
+    use bincode::Options;
+    use redb::TableDefinition;
+    use serde::Serialize;
+    use sha2::{Digest, Sha256};
+    use shared_types::repository_insights::ActivityCommit;
+
+    #[derive(Serialize)]
+    struct LegacyMeta {
+        snapshot: String,
+        indexed_count: u64,
+        cached_count: u64,
+        ready: bool,
+    }
+
+    const REPOSITORY: &str = "legacy-repo";
+    const SNAPSHOT: &str = "snapshot";
+    const META: TableDefinition<&[u8], &[u8]> = TableDefinition::new("repository_activity_meta_v1");
+    let db = store::open_in_memory().expect("store");
+    let commit = ActivityCommit {
+        sha: format!("{:040x}", 1),
+        summary: "one".into(),
+        author: "Author".into(),
+        timestamp: 86_400,
+        additions: 7,
+        deletions: 3,
+    };
+    store::begin_repository_activity(&db, REPOSITORY, SNAPSHOT, 0).expect("begin counts");
+    store::append_repository_activity(
+        &db,
+        REPOSITORY,
+        SNAPSHOT,
+        0,
+        1,
+        std::slice::from_ref(&commit),
+    )
+    .expect("append counts");
+    let members = std::collections::HashSet::from([commit.sha.clone()]);
+    assert_eq!(members.len(), 1);
+    store::finish_repository_activity(&db, REPOSITORY, SNAPSHOT, 1, &members)
+        .expect("finish counts");
+    let repository_key: [u8; 32] = Sha256::digest(REPOSITORY.as_bytes()).into();
+    let legacy = LegacyMeta {
+        snapshot: format!("non_merge_lines_v2:{SNAPSHOT}"),
+        indexed_count: 1,
+        cached_count: 1,
+        ready: true,
+    };
+    let bytes = bincode::DefaultOptions::new()
+        .with_fixint_encoding()
+        .serialize(&legacy)
+        .expect("encode legacy metadata");
+    let write = db.begin_write().expect("write");
+    write
+        .open_table(META)
+        .expect("metadata")
+        .insert(repository_key.as_slice(), bytes.as_slice())
+        .expect("legacy record");
+    write.commit().expect("commit legacy metadata");
+    assert_eq!(
+        store::begin_repository_activity(&db, REPOSITORY, SNAPSHOT, 1).expect("resume counts"),
+        (1, true)
+    );
+    let (coverage, days) = store::get_repository_activity_days(&db, REPOSITORY, SNAPSHOT, 1, 1)
+        .expect("read counts")
+        .expect("count cache");
+    assert_eq!(days.len(), 1);
+    assert_eq!(coverage.indexed_count, 1);
+    assert!(coverage.counts_complete);
+    assert_eq!(coverage.line_indexed_count, 0);
+    assert!(!coverage.lines_complete);
+    assert_eq!(days[0].commits, 1);
+    assert_eq!(days[0].hours[0], 1);
+    assert_eq!(days[0].additions, 0);
+    assert_eq!(days[0].deletions, 0);
 }
 
 #[test]

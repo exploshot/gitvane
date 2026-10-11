@@ -25,6 +25,7 @@ const MAX_ENTRIES: usize = 16;
 const MAX_PIN_LAYOUT_WORKERS: usize = 16;
 const PIN_LAYOUT_WORKER_CAPACITY: &str = "pinned layout worker capacity reached";
 const BATCH_SIZE: usize = 256;
+const LINE_BATCH_SIZE: u32 = 1_024;
 const GRANT_CHECK_INTERVAL: usize = 1_024;
 const INDEX_STOPPED: &str = "history indexing was cancelled";
 const PIN_WORKER_PANICKED: &str = "pinned layout worker panicked";
@@ -43,6 +44,11 @@ pub struct IndexProgress {
     pub indexed_count: u64,
     pub is_complete: bool,
     pub total_count: Option<u64>,
+    pub activity_indexed_count: u64,
+    pub line_indexed_count: u64,
+    pub activity_complete: bool,
+    pub activity_cancelled: bool,
+    pub activity_failure: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -345,6 +351,19 @@ fn ensure_live(cancel: &AtomicBool) -> Result<()> {
     Ok(())
 }
 
+fn report_activity_progress(context: &JobContext, completed: u64, population: u64) -> Result<()> {
+    let total =
+        population.checked_mul(2).ok_or_else(|| invalid("activity progress total overflow"))?;
+    context.report(
+        u32::try_from(completed)
+            .map_err(|_| invalid("activity progress exceeds supported range"))?,
+        Some(
+            u32::try_from(total)
+                .map_err(|_| invalid("activity progress total exceeds supported range"))?,
+        ),
+    )
+}
+
 struct PinLayoutJob {
     db: Arc<store::StoreHandle>,
     entries: Arc<Mutex<HashMap<LiveKey, Entry>>>,
@@ -625,6 +644,12 @@ fn index_snapshot(
     })?;
     let (mut activity_coverage, activity_ready) =
         store::begin_repository_activity(&db, &worker_key, &token, initialized.indexed_count)?;
+    let (mut line_coverage, lines_ready) = store::begin_repository_activity_lines(
+        &db,
+        &worker_key,
+        &token,
+        initialized.indexed_count,
+    )?;
     let preferred_coverage = match preferred_pin.as_deref() {
         Some(pin) => store::get_pinned_layout_coverage(&db, &worker_key, &token, pin)?,
         None => initialized.indexed_count,
@@ -633,11 +658,25 @@ fn index_snapshot(
         && preferred_coverage == initialized.indexed_count
         && activity_coverage == initialized.indexed_count
         && activity_ready
+        && lines_ready
     {
+        progress(IndexProgress {
+            repo_path: event_repo.clone(),
+            snapshot: token.clone(),
+            indexed_count: initialized.indexed_count,
+            is_complete: true,
+            total_count: Some(initialized.indexed_count),
+            activity_indexed_count: activity_coverage,
+            line_indexed_count: line_coverage,
+            activity_complete: true,
+            activity_cancelled: false,
+            activity_failure: None,
+        })?;
         reclaim_history_tail(&db, &worker_key, &token, admission, context, &cancel)?;
         return Ok(());
     }
     let resumed = initialized.indexed_count;
+    let initial_activity_coverage = activity_coverage;
     let mut layout = git_engine::IncrementalGraphLayout::default();
     let mut pinned_layout =
         preferred_pin.as_deref().map(|pin| git_engine::IncrementalGraphLayout::with_pin(Some(pin)));
@@ -663,6 +702,11 @@ fn index_snapshot(
                 indexed_count: resumed,
                 is_complete: false,
                 total_count: Some(population),
+                activity_indexed_count: initial_activity_coverage,
+                line_indexed_count: line_coverage,
+                activity_complete: false,
+                activity_cancelled: false,
+                activity_failure: None,
             })?;
             Ok(())
         },
@@ -713,25 +757,15 @@ fn index_snapshot(
                     .filter(|(_, missing)| *missing)
                     .map(|(node, _)| node.clone())
                     .collect::<Vec<_>>();
-                let churn = if unseen.is_empty() {
-                    Vec::new()
-                } else {
-                    git_engine::commit_churn(&snapshot, &unseen, || {
-                        context.checkpoint()?;
-                        admission.checkpoint()?;
-                        ensure_live(&cancel)
-                    })?
-                };
                 let activity = unseen
                     .iter()
-                    .zip(churn)
-                    .map(|(node, (additions, deletions))| ActivityCommit {
+                    .map(|node| ActivityCommit {
                         sha: node.sha.clone(),
                         summary: node.summary.clone(),
                         author: node.author.name.clone(),
                         timestamp: node.committer.timestamp,
-                        additions,
-                        deletions,
+                        additions: 0,
+                        deletions: 0,
                     })
                     .collect::<Vec<_>>();
                 activity_coverage = store::append_repository_activity(
@@ -742,6 +776,10 @@ fn index_snapshot(
                     fresh.len(),
                     &activity,
                 )?;
+            }
+            let known_total = total.load(Ordering::Acquire);
+            if known_total != UNKNOWN_TOTAL {
+                report_activity_progress(context, activity_coverage, known_total)?;
             }
             if let (Some(pin), Some((pin_rows, pin_edges))) = (preferred_pin.as_deref(), pinned)
                 && end > preferred_coverage
@@ -777,15 +815,26 @@ fn index_snapshot(
                     &edges,
                 )?;
             }
-            if let Some(status) = indexed {
-                progress(IndexProgress {
-                    repo_path: event_repo.clone(),
-                    snapshot: status.snapshot,
-                    indexed_count: status.indexed_count,
-                    is_complete: status.is_complete,
-                    total_count: Some(total.load(Ordering::Acquire)),
-                })?;
-            }
+            let status = match indexed {
+                Some(status) => status,
+                None => CommitIndexStatus {
+                    snapshot: token.clone(),
+                    indexed_count: resumed,
+                    is_complete: initialized.is_complete,
+                },
+            };
+            progress(IndexProgress {
+                repo_path: event_repo.clone(),
+                snapshot: status.snapshot,
+                indexed_count: status.indexed_count,
+                is_complete: status.is_complete,
+                total_count: Some(total.load(Ordering::Acquire)),
+                activity_indexed_count: activity_coverage,
+                line_indexed_count: line_coverage,
+                activity_complete: false,
+                activity_cancelled: false,
+                activity_failure: None,
+            })?;
             admission.checkpoint()?;
             context.checkpoint()?;
             Ok(())
@@ -806,11 +855,81 @@ fn index_snapshot(
         .cloned()
         .ok_or_else(|| invalid("history membership was not captured"))?;
     store::finish_repository_activity(&db, &worker_key, &token, streamed_count, &membership)?;
+    report_activity_progress(context, streamed_count, streamed_count)?;
+    let (resumed_lines, lines_ready) =
+        store::begin_repository_activity_lines(&db, &worker_key, &token, streamed_count)?;
+    line_coverage = resumed_lines;
+    if !lines_ready {
+        while line_coverage < streamed_count {
+            context.checkpoint()?;
+            admission.checkpoint()?;
+            ensure_live(&cancel)?;
+            let range =
+                store::get_commit_range(&db, &worker_key, &token, line_coverage, LINE_BATCH_SIZE)?;
+            if range.nodes.is_empty() || range.indexed_count != streamed_count {
+                return Err(invalid("activity line range is incomplete"));
+            }
+            let churn = git_engine::commit_churn(&snapshot, &range.nodes, || {
+                context.checkpoint()?;
+                admission.checkpoint()?;
+                ensure_live(&cancel)
+            })?;
+            let commits = range
+                .nodes
+                .iter()
+                .zip(churn)
+                .map(|(node, (additions, deletions))| ActivityCommit {
+                    sha: node.sha.clone(),
+                    summary: node.summary.clone(),
+                    author: node.author.name.clone(),
+                    timestamp: node.committer.timestamp,
+                    additions,
+                    deletions,
+                })
+                .collect::<Vec<_>>();
+            for stored in commits.chunks(BATCH_SIZE) {
+                context.checkpoint()?;
+                admission.checkpoint()?;
+                ensure_live(&cancel)?;
+                line_coverage = store::append_repository_activity_lines(
+                    &db,
+                    &worker_key,
+                    &token,
+                    line_coverage,
+                    stored,
+                )?;
+                let completed = streamed_count
+                    .checked_add(line_coverage)
+                    .ok_or_else(|| invalid("activity line progress overflow"))?;
+                report_activity_progress(context, completed, streamed_count)?;
+                progress(IndexProgress {
+                    repo_path: event_repo.clone(),
+                    snapshot: token.clone(),
+                    indexed_count: streamed_count,
+                    is_complete: initialized.is_complete,
+                    total_count: Some(streamed_count),
+                    activity_indexed_count: streamed_count,
+                    line_indexed_count: line_coverage,
+                    activity_complete: false,
+                    activity_cancelled: false,
+                    activity_failure: None,
+                })?;
+            }
+        }
+        store::finish_repository_activity_lines(&db, &worker_key, &token, streamed_count, || {
+            context.checkpoint()?;
+            admission.checkpoint()?;
+            ensure_live(&cancel)
+        })?;
+    }
     let status = if initialized.is_complete {
         initialized
     } else {
         store::finish_commit_index(&db, &worker_key, &token)?
     };
+    let finished_units =
+        streamed_count.checked_mul(2).ok_or_else(|| invalid("activity progress overflow"))?;
+    report_activity_progress(context, finished_units, streamed_count)?;
     admission.checkpoint()?;
     context.checkpoint()?;
     progress(IndexProgress {
@@ -819,6 +938,11 @@ fn index_snapshot(
         indexed_count: status.indexed_count,
         is_complete: status.is_complete,
         total_count: Some(status.indexed_count),
+        activity_indexed_count: streamed_count,
+        line_indexed_count: streamed_count,
+        activity_complete: true,
+        activity_cancelled: false,
+        activity_failure: None,
     })?;
     reclaim_history_tail(&db, &worker_key, &token, admission, context, &cancel)?;
     Ok(())
@@ -1275,7 +1399,13 @@ impl HistoryIndexService {
             let runtime = self.runtime.clone();
             let db = Arc::clone(&self.db);
             let progress = Arc::clone(&self.progress);
+            let terminal_progress = Arc::clone(&progress);
             let event_repo = entry.repo.clone();
+            let terminal_repo = event_repo.clone();
+            let terminal_token = token.clone();
+            let terminal_total = Arc::clone(&total);
+            let terminal_indexed = status.indexed_count;
+            let terminal_complete = status.is_complete;
             let worker_membership = Arc::clone(&membership);
             let worker_entries = Arc::clone(&self.entries);
             let worker_guard = Arc::clone(&pin_guard);
@@ -1325,6 +1455,24 @@ impl HistoryIndexService {
                         Err(_) => Some(invalid("history worker panicked")),
                     };
                     if let Some(error) = error {
+                        let cancelled = worker_cancel.load(Ordering::Acquire);
+                        let total_count = terminal_total.load(Ordering::Acquire);
+                        let terminal = IndexProgress {
+                            repo_path: terminal_repo,
+                            snapshot: terminal_token,
+                            indexed_count: terminal_indexed,
+                            is_complete: terminal_complete,
+                            total_count: (total_count != UNKNOWN_TOTAL).then_some(total_count),
+                            activity_indexed_count: 0,
+                            line_indexed_count: 0,
+                            activity_complete: false,
+                            activity_cancelled: cancelled,
+                            activity_failure: (!cancelled).then(|| error.to_string()),
+                        };
+                        let error = match terminal_progress(terminal) {
+                            Ok(()) => error,
+                            Err(report_error) => invalid(format!("{error}; {report_error}")),
+                        };
                         worker_cancel.store(true, Ordering::Release);
                         match failure.lock() {
                             Ok(mut slot) => *slot = Some(error),
@@ -1507,7 +1655,7 @@ impl HistoryIndexService {
                 RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::Cache }
             });
         };
-        if coverage > status.indexed_count {
+        if coverage.indexed_count > status.indexed_count {
             return Ok(if building {
                 RepositoryActivity::Building
             } else {
@@ -1536,8 +1684,15 @@ impl HistoryIndexService {
         }
         crate::repository_insights::summarize(
             status.snapshot,
-            coverage,
-            status.is_complete && coverage == status.indexed_count,
+            coverage.indexed_count,
+            status.is_complete
+                && coverage.counts_complete
+                && coverage.lines_complete
+                && coverage.indexed_count == status.indexed_count
+                && coverage.line_indexed_count == coverage.indexed_count,
+            coverage.counts_complete && coverage.indexed_count == status.indexed_count,
+            coverage.line_indexed_count,
+            coverage.lines_complete && coverage.line_indexed_count == coverage.indexed_count,
             query,
             &days,
             matches,

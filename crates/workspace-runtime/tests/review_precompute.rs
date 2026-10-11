@@ -9,14 +9,18 @@ use std::time::Duration;
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
 use shared_types::team_membership::PrTeamMembershipStatus;
 use shared_types::{
-    JobId, ReviewAnalysisManifest, ReviewAnalysisScope, ReviewOrderRuleTable,
-    ReviewRepositoryPhase, ReviewRepositoryProgress,
+    JobId, REVIEW_ANALYSIS_SCHEMA_VERSION, REVIEW_ORDER_RULE_TABLE_VERSION, ReviewAnalysis,
+    ReviewAnalysisInventory, ReviewAnalysisManifest, ReviewAnalysisScope, ReviewChangeKind,
+    ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
+    ReviewLineUnavailableReason, ReviewNodeRanking, ReviewOrderRuleTable, ReviewPriority,
+    ReviewRepositoryPhase, ReviewRepositoryProgress, ReviewStack, ReviewStackCohesion,
+    ReviewStackTree, ReviewTree,
     provider::{ProviderKind, ProviderRepository},
 };
 use store::{
     CommitOid, CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord,
-    PullRequestRecord, PullRequestState, PullRequestSyncScope, RecordId, SqlStore,
-    StoredDeployment, StoredProviderKind,
+    PullRequestRecord, PullRequestState, PullRequestSyncScope, RecordId, ReviewComparisonCapture,
+    ReviewPublicationSelector, SqlStore, StoredDeployment, StoredProviderKind,
 };
 use tokio::sync::{Notify, Semaphore, mpsc};
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler, SchedulerLimits};
@@ -1103,6 +1107,9 @@ async fn concurrent_shutdown_drains_all_wake_when_running_jobs_finish() {
 }
 
 const REVIEW_HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const REVIEW_BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const REVIEW_CAPTURE_DIGEST: &str =
+    "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
 const STALE_REVIEW_HEAD_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const REVIEW_REMOTE_ID: &str = "fixture-repository";
 const REVIEW_PULL_REQUEST_NUMBER: i32 = 1;
@@ -1238,6 +1245,142 @@ async fn interactive_analysis_finishes_for_closed_and_merged_pull_requests() {
         .expect("interactive analysis succeeds");
         queue.shutdown_and_drain().await.expect("drain queue");
     }
+}
+
+#[tokio::test]
+async fn interactive_closed_pull_request_analysis_publishes_and_reads_back() {
+    let fixture = ReviewSyncFixture::new(PullRequestState::Closed).await;
+    fixture.assert_one_row(PullRequestState::Closed).await;
+    let scope = ReviewAnalysisScope {
+        provider_kind: ProviderKind::GitHub,
+        provider_account_id: fixture.scope.provider_account_id.as_str().to_owned(),
+        provider_repository_id: fixture.scope.provider_repository_id.as_str().to_owned(),
+        pull_request_id: fixture.key.clone(),
+        base_oid: REVIEW_BASE_OID.to_owned(),
+        head_oid: REVIEW_HEAD_OID.to_owned(),
+    };
+    let file = ReviewFile {
+        id: "closed-file".to_owned(),
+        path: "src/closed.rs".to_owned(),
+        previous_path: None,
+        review_priority: ReviewPriority::Skim,
+        change_kind: ReviewChangeKind::Runtime,
+        explanation: "Closed review file".to_owned(),
+        ranking: ReviewNodeRanking::unmeasured(0, &ReviewOrderRuleTable::default()),
+        line_coverage: ReviewFileLineCoverage::Unavailable {
+            reason: ReviewLineUnavailableReason::ProviderTooLarge,
+        },
+        section_tree: None,
+    };
+    let analysis = ReviewAnalysis {
+        schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_owned(),
+        order_rule_version: REVIEW_ORDER_RULE_TABLE_VERSION,
+        order_rule_digest: fixture.digest.clone(),
+        scope: scope.clone(),
+        intent: "Review closed pull request".to_owned(),
+        summary: "Closed review is available".to_owned(),
+        confidence: None,
+        relations: Vec::new(),
+        relations_truncated: false,
+        stacks: vec![ReviewStack {
+            id: "closed-stack".to_owned(),
+            title: "Closed".to_owned(),
+            explanation: "Closed review".to_owned(),
+            cohesion: ReviewStackCohesion::PathAffinity { shared_prefix: "src".to_owned() },
+            file_ids: vec![file.id.clone()],
+        }],
+        files: vec![file.clone()],
+        file_tree: vec![ReviewStackTree {
+            stack_id: "closed-stack".to_owned(),
+            tree: ReviewTree { branches: Vec::new() },
+        }],
+    };
+    let inventory = ReviewAnalysisInventory {
+        scope: scope.clone(),
+        completeness: ReviewInventoryCompleteness::Complete,
+        files: vec![ReviewInventoryFile {
+            id: file.id.clone(),
+            path: file.path.clone(),
+            previous_path: None,
+            line_coverage: file.line_coverage,
+        }],
+    };
+    let capture = ReviewComparisonCapture {
+        target_provider_repository_id: scope.provider_repository_id.clone(),
+        target_ref: "main".to_owned(),
+        target_tip_oid: REVIEW_BASE_OID.to_owned(),
+        head_oid: scope.head_oid.clone(),
+        effective_base_oid: scope.base_oid.clone(),
+        reconciliation_digest: REVIEW_CAPTURE_DIGEST.to_owned(),
+        candidate_metadata: "{}".to_owned(),
+        captured_at: REVIEW_FETCHED_AT,
+    };
+    let selector = ReviewPublicationSelector {
+        provider_account_id: scope.provider_account_id.clone(),
+        provider_repository_id: scope.provider_repository_id.clone(),
+        pull_request_id: scope.pull_request_id.clone(),
+    };
+    let store = Arc::new(fixture.store);
+    let work_store = Arc::clone(&store);
+    let queue = ReviewPrecomputeQueue::default();
+    let mut status = queue
+        .enqueue_current_with_subscription(
+            &store,
+            scope.provider_account_id.clone(),
+            fixture.key,
+            scope.head_oid.clone(),
+            fixture.digest,
+            move |_, cancellation| async move {
+                cancellation.checkpoint()?;
+                let baseline = work_store.snapshot_review_publication(selector).await?;
+                work_store
+                    .publish_review_analysis(
+                        baseline,
+                        analysis,
+                        inventory,
+                        capture,
+                        REVIEW_FETCHED_AT,
+                    )
+                    .await
+            },
+        )
+        .await
+        .expect("interactive closed analysis admitted");
+    tokio::time::timeout(TEST_DEADLINE, async {
+        loop {
+            if let ReviewPrecomputeStatus::Finished(result) = status.borrow_and_update().clone() {
+                break result;
+            }
+            status.changed().await.expect("status remains open");
+        }
+    })
+    .await
+    .expect("interactive analysis settles")
+    .expect("interactive analysis publishes");
+    let current = store
+        .current_review_analysis_scope(ReviewPublicationSelector {
+            provider_account_id: scope.provider_account_id.clone(),
+            provider_repository_id: scope.provider_repository_id.clone(),
+            pull_request_id: scope.pull_request_id.clone(),
+        })
+        .await
+        .expect("closed scope lookup");
+    assert_eq!(current, Some(scope.clone()));
+    let manifest = store
+        .get_review_analysis_manifest(scope.clone())
+        .await
+        .expect("closed manifest lookup")
+        .expect("closed manifest exists");
+    assert!(manifest.complete);
+    assert_eq!(manifest.scope, scope);
+    let page = store
+        .get_review_analysis_page(manifest.scope, 0)
+        .await
+        .expect("closed page lookup")
+        .expect("closed page exists");
+    assert_eq!(page.files.len(), 1);
+    assert_eq!(page.files[0].id, file.id);
+    queue.shutdown_and_drain().await.expect("drain queue");
 }
 
 #[tokio::test]

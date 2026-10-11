@@ -933,12 +933,6 @@ pub fn upsert_pull_request(
                 reconciliation.head_changed || metadata_change.base_changed,
                 record.fetched_at,
             )?;
-            review_analysis::invalidate_review_comparison_for_closed_pull_request(
-                connection,
-                &record.id,
-                metadata_change.closed_changed,
-                record.fetched_at,
-            )?;
             PullRequestRepository::recompute_stack_membership(
                 connection,
                 &record.provider_repository_id,

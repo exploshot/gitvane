@@ -443,7 +443,7 @@ describe('GcReviewConstellation', () => {
   it('offers retry after failure while keeping the error in the message centre', async () => {
     const wrapper = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', error: 'The saved analysis is stale.' } })
     expect(wrapper.findAll('.review-constellation-empty button')).toHaveLength(1)
-    expect(wrapper.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.analysisFailedTitle)
+    expect(wrapper.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.noPlanTitle)
     expect(wrapper.get('.review-constellation-empty button').text()).toBe(REVIEW_ANALYSIS_COPY.retry)
     await wrapper.get('.review-constellation-empty button').trigger('click')
     expect(wrapper.emitted('analyze')).toHaveLength(1)

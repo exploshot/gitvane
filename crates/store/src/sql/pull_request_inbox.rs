@@ -612,12 +612,6 @@ fn apply_item(
             reconciliation.head_changed || metadata_change.base_changed,
             observed_at,
         )?;
-        review_analysis::invalidate_review_comparison_for_closed_pull_request(
-            conn,
-            &record.id,
-            metadata_change.closed_changed,
-            observed_at,
-        )?;
         if let Some(reviewers) = &observation.reviewers {
             PullRequestReviewerRepository::replace_for_pull_request(conn, &record.id, reviewers)?;
         }

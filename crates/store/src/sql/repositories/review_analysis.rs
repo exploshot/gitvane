@@ -36,7 +36,7 @@ use crate::sql::tables::{
     REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SECTIONS_TABLE,
     REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
 };
-use crate::sql::types::{CommitOid, PullRequestState, RecordId, StoredProviderKind};
+use crate::sql::types::{CommitOid, RecordId, StoredProviderKind};
 
 const REPLACE_OPERATION: &str = "review_analysis_replace_comparison";
 const SAVE_OPERATION: &str = "review_analysis_save";
@@ -60,7 +60,6 @@ const PUBLICATION_EPOCH_OVERFLOW: &str = "review publication lifetime epoch over
 const PROJECTION_GENERATION_OVERFLOW: &str = "review publication projection generation overflowed";
 const INVALID_CAPTURE: &str = "review analysis comparison capture is invalid";
 const INVALID_PROVENANCE: &str = "review analysis provenance is invalid";
-const INELIGIBLE_PULL_REQUEST: &str = "review analysis pull request is not open";
 const RETENTION_DAYS: i64 = 90;
 const INVALID_RETENTION_DAYS: i64 = 7;
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -327,7 +326,6 @@ struct OwnedScope {
     base_oid: CommitOid,
     head_oid: CommitOid,
     registered_base_oid: Option<CommitOid>,
-    pull_request_state: PullRequestState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -337,7 +335,6 @@ struct OwnedPullRequest {
     pull_request_id: RecordId,
     head_oid: CommitOid,
     registered_base_oid: Option<CommitOid>,
-    pull_request_state: PullRequestState,
     provider_kind: StoredProviderKind,
 }
 
@@ -644,7 +641,6 @@ fn resolve_publication_selector(
         pull_request_id,
         head_oid: pull_request.head_oid,
         registered_base_oid: pull_request.base_oid,
-        pull_request_state: pull_request.state,
         provider_kind: account.provider_kind,
     })
 }
@@ -671,7 +667,6 @@ fn resolve_scope(
         base_oid,
         head_oid,
         registered_base_oid: owned.registered_base_oid,
-        pull_request_state: owned.pull_request_state,
     })
 }
 
@@ -797,9 +792,6 @@ pub(crate) fn snapshot_review_publication(
     selector: &ReviewPublicationSelector,
 ) -> Result<ReviewPublicationBaseline> {
     let owned = resolve_publication_selector(connection, selector)?;
-    if owned.pull_request_state != PullRequestState::Open {
-        return Err(invalid(INELIGIBLE_PULL_REQUEST));
-    }
     let state = publication_state(connection, &owned.pull_request_id)?;
     Ok(ReviewPublicationBaseline {
         selector: selector.clone(),
@@ -923,21 +915,6 @@ pub(crate) fn invalidate_review_comparison_for_head_change(
     observed_at: i64,
 ) -> Result<()> {
     if !head_changed {
-        return Ok(());
-    }
-    let state = publication_state(connection, pull_request_id)?;
-    invalidate_for_pull_request(connection, pull_request_id, observed_at)?;
-    prune(connection, pull_request_id, observed_at)?;
-    advance_publication_generation(connection, &state, state.projection_generation)
-}
-
-pub(crate) fn invalidate_review_comparison_for_closed_pull_request(
-    connection: &mut SqliteConnection,
-    pull_request_id: &RecordId,
-    closed_changed: bool,
-    observed_at: i64,
-) -> Result<()> {
-    if !closed_changed {
         return Ok(());
     }
     let state = publication_state(connection, pull_request_id)?;
@@ -1340,9 +1317,6 @@ pub(crate) fn publish_review_analysis(
         return Err(invalid("review analysis inventory scope does not match analysis"));
     }
     let owned = resolve_scope(connection, &analysis.scope)?;
-    if owned.pull_request_state != PullRequestState::Open {
-        return Err(invalid(INELIGIBLE_PULL_REQUEST));
-    }
     let state = publication_state(connection, &owned.pull_request_id)?;
     if !baseline_matches(baseline, &owned, &state) {
         return Err(invalid(STALE_COMPARISON));
@@ -1364,9 +1338,6 @@ pub(crate) fn begin_review_analysis_publication(
         return Err(invalid("review analysis publication input is invalid"));
     }
     let owned = resolve_scope(connection, &analysis.scope)?;
-    if owned.pull_request_state != PullRequestState::Open {
-        return Err(invalid(INELIGIBLE_PULL_REQUEST));
-    }
     let state = publication_state(connection, &owned.pull_request_id)?;
     if !baseline_matches(baseline, &owned, &state) {
         return Err(invalid(STALE_COMPARISON));
@@ -2127,9 +2098,6 @@ pub(crate) fn current_review_analysis_scope(
     selector: &ReviewPublicationSelector,
 ) -> Result<Option<ReviewAnalysisScope>> {
     let owned = resolve_publication_selector(connection, selector)?;
-    if owned.pull_request_state != PullRequestState::Open {
-        return Ok(None);
-    }
     let comparison: Option<DbComparison> = pull_request_review_comparison::table
         .find(&owned.pull_request_id)
         .select(DbComparison::as_select())

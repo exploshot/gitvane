@@ -37,7 +37,6 @@ pub struct HeadReconciliation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PullRequestMetadataChange {
     pub inserted: bool,
-    pub closed_changed: bool,
     pub base_changed: bool,
     pub previous_repository_id: Option<RecordId>,
 }
@@ -348,10 +347,6 @@ impl PullRequestRepository {
         }
         let change = PullRequestMetadataChange {
             inserted: previous.is_none(),
-            closed_changed: previous
-                .as_ref()
-                .is_some_and(|stored| stored.state == PullRequestState::Open)
-                && record.state != PullRequestState::Open,
             base_changed: previous
                 .as_ref()
                 .is_some_and(|stored| stored.base_oid.as_ref() != record.base_oid.as_ref()),

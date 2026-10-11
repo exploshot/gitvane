@@ -5,7 +5,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import { useFocusTrap } from '@/composables/useFocusTrap'
 import { MODAL_COPY } from '@/constants/modal'
 
-const props = withDefaults(defineProps<{ open: boolean, title: string, role?: 'dialog' | 'alertdialog' }>(), { role: 'dialog' })
+const props = withDefaults(defineProps<{ open: boolean, title: string, role?: 'dialog' | 'alertdialog', closeLabel?: string }>(), { role: 'dialog' })
 const emit = defineEmits<{ close: [] }>()
 const dialog = ref<HTMLElement | null>(null)
 const titleId = `gc-modal-title-${useId()}`
@@ -40,7 +40,7 @@ function onScrim(event: MouseEvent): void {
       >
         <header class="gc-modal-header">
           <h2 :id="titleId">{{ title }}</h2>
-          <button type="button" data-modal-close :aria-label="MODAL_COPY.close" @click="close">
+          <button type="button" data-modal-close :aria-label="closeLabel ?? MODAL_COPY.close" @click="close">
             <GcIcon name="close" size="tiny" />
           </button>
         </header>

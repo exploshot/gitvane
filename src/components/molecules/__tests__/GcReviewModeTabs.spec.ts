@@ -64,9 +64,9 @@ describe('GcReviewModeTabs', () => {
   })
 
   it('hints at the constellation only once a plan exists or is being prepared', () => {
-    expect(tabs().find('.review-mode-hint').exists()).toBe(false)
+    expect(tabs().find('.gc-tabs__hint').exists()).toBe(false)
     const ready = tabs({ planReady: true })
-    expect(ready.findAll('.review-mode-hint')).toHaveLength(1)
+    expect(ready.findAll('.gc-tabs__hint')).toHaveLength(1)
     expect(ready.get('[data-review-mode="constellation"]').text()).toContain(REVIEW_MODE_TABS_COPY.offer)
     expect(ready.get('[data-review-mode="files"]').text()).toBe(REVIEW_MODE_COPY.files)
     const working = tabs({ planReady: true, working: true })

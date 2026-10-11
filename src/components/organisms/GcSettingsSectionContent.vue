@@ -12,7 +12,7 @@ import GcSettingsAgents from '@/components/organisms/GcSettingsAgents.vue'
 import GcSettingsSandboxing from '@/components/organisms/GcSettingsSandboxing.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
-import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
+import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import GcSettingsToggle from '@/components/atoms/GcSettingsToggle.vue'
 import GcDependencySettings from '@/components/molecules/GcDependencySettings.vue'
 import { DEPENDENCY_SETTINGS_SECTION } from '@/constants/dependencyInsights'
@@ -62,10 +62,10 @@ function saveFontSize(): void {
   </GcSettingsGroup>
   <GcSettingsGroup v-else-if="section.id === 'appearance'" :title="SETTINGS_DETAIL_COPY.preferences">
     <GcSettingsRow :label="SETTINGS_COPY.densityLabel" :description="SETTINGS_COPY.densityHint">
-      <GcSettingsSegmented :model-value="density" :label="SETTINGS_COPY.densityLabel" :options="DENSITY_OPTIONS" :disabled="busy || !loaded" @update:model-value="settings.setDensity($event)" />
+      <GcSegmentedControl :model-value="density" :label="SETTINGS_COPY.densityLabel" :options="DENSITY_OPTIONS" :disabled="busy || !loaded" @update:model-value="settings.setDensity($event)" />
     </GcSettingsRow>
     <GcSettingsRow :label="SETTINGS_COPY.themeLabel" :description="SETTINGS_COPY.themeHint">
-      <GcSettingsSegmented :model-value="theme" :label="SETTINGS_COPY.themeLabel" :options="THEME_OPTIONS" :disabled="busy || !loaded" @update:model-value="settings.setTheme($event)" />
+      <GcSegmentedControl :model-value="theme" :label="SETTINGS_COPY.themeLabel" :options="THEME_OPTIONS" :disabled="busy || !loaded" @update:model-value="settings.setTheme($event)" />
     </GcSettingsRow>
     <GcSettingsRow :label="SETTINGS_COPY.accentLabel" :description="SETTINGS_COPY.accentHint">
       <div class="gc-settings-accent-options" role="group" :aria-label="SETTINGS_COPY.accentLabel">
@@ -77,7 +77,7 @@ function saveFontSize(): void {
       <span class="gc-settings-value">{{ previewFontSizePx }} px</span>
     </GcSettingsRow>
     <GcSettingsRow :label="SETTINGS_COPY.contentWidthLabel" :description="SETTINGS_COPY.contentWidthHint">
-      <GcSettingsSegmented :model-value="contentWidth" :label="SETTINGS_COPY.contentWidthLabel" :options="CONTENT_WIDTH_OPTIONS" :disabled="busy || !loaded" @update:model-value="settings.setContentWidth($event)" />
+      <GcSegmentedControl :model-value="contentWidth" :label="SETTINGS_COPY.contentWidthLabel" :options="CONTENT_WIDTH_OPTIONS" :disabled="busy || !loaded" @update:model-value="settings.setContentWidth($event)" />
     </GcSettingsRow>
     <div class="gc-settings-row">
       <div class="gc-settings-preview" data-settings-appearance-preview>

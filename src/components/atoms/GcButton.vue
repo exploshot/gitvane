@@ -11,7 +11,7 @@ withDefaults(defineProps<{
 
 const button = ref<HTMLButtonElement | null>(null)
 
-defineExpose({ focus: () => button.value?.focus() })
+defineExpose({ focus: () => button.value?.focus(), getElement: () => button.value })
 </script>
 
 <template>

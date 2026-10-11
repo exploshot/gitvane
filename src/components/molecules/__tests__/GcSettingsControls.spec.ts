@@ -2,13 +2,13 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
-import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
+import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 
 const options = [{ value: 'comfortable', label: 'Comfortable' }, { value: 'compact', label: 'Compact' }] as const
 
 describe('Settings control molecules', () => {
   it('changes segmented values without submitting an enclosing form and exposes selection', async () => {
-    const wrapper = mount(GcSettingsSegmented, { props: { modelValue: 'comfortable', label: 'Density', options } })
+    const wrapper = mount(GcSegmentedControl, { props: { modelValue: 'comfortable', label: 'Density', options } })
     const buttons = wrapper.findAll('button')
     expect(buttons).toHaveLength(options.length)
     expect(buttons.length).toBeGreaterThan(0)

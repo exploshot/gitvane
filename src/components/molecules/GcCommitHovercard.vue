@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
+import GcPopover from '@/components/molecules/GcPopover.vue'
 import type { BranchRef, CommitNode, Signature } from '@/types/generated/bindings'
 import { hovercardPosition } from '@/composables/hovercardPosition'
 import { relativeLong } from '@/composables/useRelativeTime'
@@ -54,14 +56,14 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
 </script>
 
 <template>
-  <Teleport to="body">
-    <section :id="commitHovercardId(commit.sha)" ref="panel" role="dialog" :aria-label="copy.label" tabindex="-1" data-commit-hovercard
+  <GcPopover :label="copy.label" :aria-label="copy.label" :anchor="anchor" :focus-on-open="focusOnOpen" @element="panel = $event" @close="emit('dismiss')"
+      :id="commitHovercardId(commit.sha)" data-commit-hovercard
       class="rounded-gc-8 border border-bd bg-panel text-gc-12 text-tx shadow-2xl focus-visible:outline focus-visible:outline-ac"
       :style="{ position: 'fixed', zIndex: ISSUE_HOVER.layer, left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${maximumHeight}px`, overflow: 'auto', overflowWrap: 'anywhere', visibility: ready ? 'visible' : 'hidden' }"
       @mouseenter="emit('enter')" @focusin="emit('enter')" @mouseleave="emit('leave', $event)" @focusout="emit('leave', $event)">
       <header class="border-b border-bd px-gc-14 py-gc-10">
         <h3 class="text-gc-14 font-semibold leading-relaxed">{{ commit.summary }}</h3>
-        <button v-if="issueId" type="button" data-commit-issue class="mt-gc-6 inline-flex rounded-gc-3 bg-acbg px-gc-6 py-gc-2 text-gc-11 text-ac2 hover:outline hover:outline-ac focus-visible:outline focus-visible:outline-ac" :aria-label="`${copy.linkedIssue}: ${issueId}`" @click="emit('openIssue')">{{ issueId }}</button>
+        <GcButton v-if="issueId" size="content" variant="ghost" type="button" data-commit-issue class="mt-gc-6 inline-flex rounded-gc-3 bg-acbg px-gc-6 py-gc-2 text-gc-11 text-ac2 hover:outline hover:outline-ac focus-visible:outline focus-visible:outline-ac" :aria-label="`${copy.linkedIssue}: ${issueId}`" @click="emit('openIssue')">{{ issueId }}</GcButton>
       </header>
       <div class="space-y-gc-12 p-gc-14">
         <p v-if="body.trim()" data-commit-body class="overflow-y-auto whitespace-pre-wrap text-gc-11 leading-relaxed text-tx2" :style="{ maxHeight: `${COMMIT_HOVER.bodyMaxHeightPx}px` }">{{ body }}</p>
@@ -74,6 +76,5 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
           <div v-if="refs.length" class="col-span-2 space-y-gc-4"><dt class="text-gc-10 text-tx3">{{ copy.refs }}</dt><dd class="flex flex-wrap gap-gc-5"><GcRefChip v-for="branch in refs" :key="branch.fullName" :label="refLabel(branch)" :tone="refTone(branch)" /></dd></div>
         </dl>
       </div>
-    </section>
-  </Teleport>
+  </GcPopover>
 </template>

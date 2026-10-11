@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import GcIssueTrackerAvatar from '@/components/atoms/GcIssueTrackerAvatar.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import GcIssueFields from '@/components/molecules/GcIssueFields.vue'
+import GcPopover from '@/components/molecules/GcPopover.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { IssueSource } from '@/types/generated/bindings'
@@ -57,15 +59,15 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
 </script>
 
 <template>
-  <Teleport to="body">
-    <section :id="id" ref="panel" role="dialog" :aria-label="copy.label" :aria-busy="loading" tabindex="-1" data-issue-hovercard
+  <GcPopover :label="copy.label" :aria-label="copy.label" :anchor="target.anchor" @element="panel = $event" @close="emit('close')"
+      :id="id" :aria-busy="loading" data-issue-hovercard
       class="rounded-gc-8 border border-bd bg-panel text-gc-12 text-tx shadow-2xl focus-visible:outline focus-visible:outline-ac"
       :style="{ position: 'fixed', zIndex: ISSUE_HOVER.layer, left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${maximumHeight}px`, overflow: 'auto', overflowWrap: 'anywhere', visibility: ready ? 'visible' : 'hidden' }"
       @mouseenter="emit('enter')" @focusin="emit('enter')" @mouseleave="emit('leave', $event)" @focusout="emit('leave', $event)">
       <header class="flex items-center gap-gc-8 border-b border-bd px-gc-14 py-gc-10">
         <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-gc-6 bg-acbg font-semibold text-ac2" aria-hidden="true"><GcIssueTrackerAvatar :reference="issueReference" :asset="issue?.project.icon ?? null" :label="issue?.project.key ?? target.reference.issueId" /></span>
         <div class="min-w-0 flex-1"><strong class="text-ac2">{{ target.reference.issueId }}</strong><p v-if="issue" class="truncate text-gc-11 text-tx3">{{ issue.project.name }}</p></div>
-        <button type="button" :aria-label="copy.close" class="rounded-gc-3 px-gc-6 py-gc-4 text-tx3 hover:bg-elev" @click="emit('close')"><GcIcon name="x" aria-hidden="true" /></button>
+        <GcButton size="content" variant="ghost" type="button" :aria-label="copy.close" class="rounded-gc-3 px-gc-6 py-gc-4 text-tx3 hover:bg-elev" @click="emit('close')"><GcIcon name="x" aria-hidden="true" /></GcButton>
       </header>
       <div v-if="issue && !loading" class="space-y-gc-12 p-gc-14">
         <h3 class="text-gc-14 font-semibold leading-relaxed">{{ issue.summary }}</h3>
@@ -74,7 +76,7 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
         <div v-if="issue.details?.customFields?.length"><p class="text-gc-10 text-tx3">{{ REPOSITORY_ISSUES_COPY.customFields }}</p><dl><div v-for="field in issue.details?.customFields ?? []" :key="field.name"><dt>{{ field.name }}</dt><dd>{{ field.values.join(', ') }}</dd></div></dl></div>
         <div v-if="issue.details?.comments"><p class="text-gc-10 text-tx3">{{ copy.comments }}</p><p v-if="(issue.details?.comments?.length ?? 0) === 0">{{ REPOSITORY_ISSUES_COPY.emptyComments }}</p><ul v-else><li v-for="(comment, index) in issue.details?.comments ?? []" :key="index"><strong>{{ comment.author ?? REPOSITORY_ISSUES_COPY.unknownAuthor }}</strong> · {{ age(comment.createdAtMillis) }}<div v-html="renderSafeMarkdown(comment.body)" /></li></ul></div>
         <div v-if="issue.details?.linkedPullRequests?.length"><p class="text-gc-10 text-tx3">{{ copy.linkedPullRequests }}</p><ul><li v-for="link in issue.details?.linkedPullRequests ?? []" :key="link.id">{{ sourceName(link.source) }} · {{ link.title }}</li></ul></div>
-        <button type="button" data-ui="issue-hover.open" class="rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev" @click="emit('open', issueReference)"><span class="inline-flex items-center gap-gc-4">{{ copy.open }}<GcIcon name="externalLink" aria-hidden="true" size="utility" /></span></button>
+        <GcButton size="content" variant="ghost" type="button" data-ui="issue-hover.open" class="rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev" @click="emit('open', issueReference)"><span class="inline-flex items-center gap-gc-4">{{ copy.open }}<GcIcon name="externalLink" aria-hidden="true" size="utility" /></span></GcButton>
       </div>
       <div v-else-if="providerIssue && !loading" class="space-y-gc-12 p-gc-14">
         <h3 class="text-gc-14 font-semibold">{{ providerIssue.title }}</h3>
@@ -85,20 +87,19 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
         <div v-if="providerIssue.details?.customFields?.length"><p class="text-gc-10 text-tx3">{{ REPOSITORY_ISSUES_COPY.customFields }}</p><dl><div v-for="field in providerIssue.details?.customFields ?? []" :key="field.name"><dt>{{ field.name }}</dt><dd>{{ field.values.join(', ') }}</dd></div></dl></div>
         <div v-if="providerIssue.details?.linkedIssues?.length"><p class="text-gc-10 text-tx3">{{ copy.linkedIssues }}</p><ul><li v-for="link in providerIssue.details?.linkedIssues ?? []" :key="link.id">{{ sourceName(link.source) }} · {{ link.title }}</li></ul></div>
         <div v-if="providerIssue.details?.linkedPullRequests?.length"><p class="text-gc-10 text-tx3">{{ copy.linkedPullRequests }}</p><ul><li v-for="link in providerIssue.details?.linkedPullRequests ?? []" :key="link.id">{{ sourceName(link.source) }} · {{ link.title }}</li></ul></div>
-        <button type="button" data-ui="issue-hover.open" @click="emit('open', target.reference)">{{ copy.open }}</button>
+        <GcButton size="content" variant="ghost" type="button" data-ui="issue-hover.open" @click="emit('open', target.reference)">{{ copy.open }}</GcButton>
       </div>
       <div v-else-if="outcome?.kind === 'providerLink' && !loading" class="p-gc-14">
-        <button type="button" data-ui="issue-hover.open" @click="emit('open', target.reference)">{{ copy.open }}</button>
+        <GcButton size="content" variant="ghost" type="button" data-ui="issue-hover.open" @click="emit('open', target.reference)">{{ copy.open }}</GcButton>
       </div>
       <div v-else-if="outcome?.kind === 'sourcePicker' && !loading" class="space-y-gc-8 p-gc-14">
         <p>{{ copy.chooseSource }}</p>
-        <button v-for="source in outcome.sources" :key="source.issue.connectionId" type="button" data-ui="issue-hover.open"
+        <GcButton size="content" variant="ghost" v-for="source in outcome.sources" :key="source.issue.connectionId" type="button" data-ui="issue-hover.open"
           class="block rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev"
-          @click="emit('open', { connectionId: source.issue.connectionId, issueId: source.issue.issueId })">{{ source.label }} · {{ source.issue.summary }}</button>
+          @click="emit('open', { connectionId: source.issue.connectionId, issueId: source.issue.issueId })">{{ source.label }} · {{ source.issue.summary }}</GcButton>
       </div>
       <div v-else class="p-gc-14 text-tx2"><div v-if="loading" class="issue-skeleton" aria-hidden="true"><span /><span /><span /></div></div>
-    </section>
-  </Teleport>
+  </GcPopover>
 </template>
 
 <style scoped>

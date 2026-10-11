@@ -11,7 +11,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcReviewAnalysisFileTree from '@/components/organisms/GcReviewAnalysisFileTree.vue'
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import GcReviewStackRail from '@/components/organisms/GcReviewStackRail.vue'
-import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
+import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import type { ReviewAnalysisRecovery, ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import { expansionNodeKey, useReviewDensity, type ReviewFoldGroup } from '@/composables/useReviewDensity'
 import {
@@ -351,7 +351,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
         <p class="review-analysis-kicker">{{ copy.title }}</p>
         <h2>{{ panelTitle }}</h2>
       </div>
-      <GcSettingsSegmented
+      <GcSegmentedControl
         v-if="!needsRepository"
         :label="copy.density"
         :model-value="density"

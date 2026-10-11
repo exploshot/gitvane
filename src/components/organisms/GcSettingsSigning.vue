@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
-import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
+import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import GcSettingsToggle from '@/components/atoms/GcSettingsToggle.vue'
 import GcSettingsTextInput from '@/components/atoms/GcSettingsTextInput.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
@@ -36,7 +36,7 @@ function show(value: { value: string | null; level: string | null }): string {
   <GcSettingsGroup :title="copy.group">
     <template v-if="signing.value">
       <GcSettingsRow :label="copy.format">
-        <GcSettingsSegmented :model-value="signing.value.global.format" :label="copy.format" :options="SIGNING_FORMAT_OPTIONS"
+        <GcSegmentedControl :model-value="signing.value.global.format" :label="copy.format" :options="SIGNING_FORMAT_OPTIONS"
           :disabled="signing.saving" @update:model-value="save(SIGNING_KEYS.format, $event)" />
       </GcSettingsRow>
       <GcSettingsRow :label="copy.key" :description="copy.keyHint">

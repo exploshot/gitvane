@@ -3,7 +3,7 @@ import { computed, onMounted } from 'vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
-import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
+import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import GcNumericSetting from '@/components/molecules/GcNumericSetting.vue'
 import { AGENT_NETWORK_OPTIONS, NUMERIC_SETTING_COPY, SANDBOX_FALLBACK_REASONS, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SANDBOX_MAX_MEMORY_BYTES, SANDBOX_MAX_OUTPUT_BYTES, SANDBOX_MAX_RUNTIME_SECONDS, SANDBOX_MIN_CPU, SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MIN_OUTPUT_BYTES, SANDBOX_MIN_RUNTIME_SECONDS, SANDBOX_SETTINGS_COPY as copy, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
@@ -51,7 +51,7 @@ function invalid(): void {
   </GcSettingsGroup>
   <GcSettingsGroup :title="copy.networkGroup">
     <GcSettingsRow :label="copy.network" :description="copy.networkHint">
-      <GcSettingsSegmented :label="copy.network" :model-value="settings.settings.sandboxing.networkPolicy" :options="AGENT_NETWORK_OPTIONS" :disabled="!ready || settings.agentStatus?.effectiveBackend !== 'microVm'" @update:model-value="settings.setAgentNetworkPolicy($event)" />
+      <GcSegmentedControl :label="copy.network" :model-value="settings.settings.sandboxing.networkPolicy" :options="AGENT_NETWORK_OPTIONS" :disabled="!ready || settings.agentStatus?.effectiveBackend !== 'microVm'" @update:model-value="settings.setAgentNetworkPolicy($event)" />
     </GcSettingsRow>
   </GcSettingsGroup>
   <GcSettingsGroup :title="copy.limitsGroup">

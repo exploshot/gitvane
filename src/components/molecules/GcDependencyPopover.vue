@@ -3,6 +3,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import GcDefinitionList from '@/components/atoms/GcDefinitionList.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcPopover from '@/components/molecules/GcPopover.vue'
 import type { DependencyIdentity, DependencyInsight } from '@/types/generated/bindings'
 import type { DependencyPopoverFailure, DependencyPopoverTarget } from '@/composables/useDependencyPopover'
 import type { CanvasRect } from '@/composables/useCanvasViewport'
@@ -103,14 +104,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Teleport to="body">
-    <section
+  <GcPopover :label="`${copy.label}: ${target.identity.name}`" :aria-label="`${copy.label}: ${target.identity.name}`"
+    :anchor="target.anchor" @element="panel = $event" @close="emit('dismiss')"
       :id="id"
-      ref="panel"
-      role="dialog"
-      :aria-label="`${copy.label}: ${target.identity.name}`"
       :aria-busy="loading"
-      tabindex="-1"
       data-dependency-popover
       class="rounded-gc-8 border border-bd bg-panel text-gc-12 text-tx shadow-2xl focus-visible:outline focus-visible:outline-ac"
       :style="{ position: 'fixed', zIndex: DEPENDENCY_POPOVER.layer, left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${maximumHeight}px`, overflow: 'auto', overflowWrap: 'anywhere', visibility: ready ? 'visible' : 'hidden' }"
@@ -260,6 +257,5 @@ onBeforeUnmount(() => {
           {{ copy.details }}
         </GcButton>
       </div>
-    </section>
-  </Teleport>
+  </GcPopover>
 </template>

@@ -5,7 +5,7 @@ import type { ComponentPublicInstance } from 'vue'
 
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
-import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
+import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import type { CanvasRect } from '@/composables/useCanvasViewport'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcPrCommentComposer from '@/components/molecules/GcPrCommentComposer.vue'
@@ -155,7 +155,7 @@ function publishedResolved(line: DiffLine): boolean {
     ref="shellRef"
     class="review-commentable-diff-shell"
   >
-    <GcSettingsSegmented
+    <GcSegmentedControl
       v-if="splitFits"
       :label="REVIEW_DIFF_COPY.viewMode"
       :model-value="preferences.mode"

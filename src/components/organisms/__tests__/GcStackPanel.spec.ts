@@ -10,7 +10,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
+import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
@@ -607,7 +607,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('.sp-lanes').findAll('[role="columnheader"]').length).toBeGreaterThan(0)
     expect(wrapper.get('.sp-lanes [role="columnheader"]:first-child').text()).not.toBe('#')
     expect(wrapper.find('.sp-lanes .stack-lane-graph__legend').exists()).toBe(false)
-    const segments = wrapper.findComponent(GcSettingsSegmented).findAll('button')
+    const segments = wrapper.findComponent(GcSegmentedControl).findAll('button')
     expect(segments.length).toBeGreaterThan(0)
     await segments[0]!.trigger('click')
     expect(segments[0]!.attributes('aria-pressed')).toBe('true')

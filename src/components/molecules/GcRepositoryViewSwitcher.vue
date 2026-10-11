@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-import GcIcon from '@/components/atoms/GcIcon.vue'
-import { onManualTablistKeydown } from '@/composables/useTablistKeyboard'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import { COMPARE_VIEW_TAB, CONFLICTS_VIEW_TAB, REPOSITORY_HEADER_COPY as copy, REPOSITORY_VIEW_TABS } from '@/constants/repositoryHeader'
 import type { RepositoryViewTab } from '@/constants/repositoryHeader'
 import type { RepositorySurface } from '@/constants/repositoryView'
@@ -20,31 +19,17 @@ const contextual = computed<RepositoryViewTab[]>(() => [
   ...(props.compare ? [COMPARE_VIEW_TAB] : []),
 ])
 const tabs = computed(() => [...REPOSITORY_VIEW_TABS, ...contextual.value])
-const focusable = computed(() => tabs.value.some(tab => tab.id === props.surface) ? props.surface : REPOSITORY_VIEW_TABS[0]?.id)
+const tabOptions = computed(() => tabs.value.map(tab => ({ id: tab.id, label: tab.label, icon: tab.icon, title: tab.title,
+  iconDataUi: 'repo.view-switcher.icon', attributes: { 'data-repository-surface': tab.id },
+  warning: tab.id === CONFLICTS_VIEW_TAB.id,
+  count: tab.id === CONFLICTS_VIEW_TAB.id ? props.conflictCount : null, countDataUi: 'repo.view-switcher.count' })))
 </script>
 
 <template>
-  <div role="tablist" :aria-label="copy.views" data-ui="repo.view-switcher" class="view-switcher" @keydown="onManualTablistKeydown">
-    <template v-for="tab in tabs" :key="tab.id">
-      <span v-if="tab === contextual[0]" aria-hidden="true" class="view-divider" />
-      <button type="button" role="tab" :data-repository-surface="tab.id" :aria-selected="tab.id === surface"
-        :tabindex="tab.id === focusable ? 0 : -1" :title="tab.title" :class="{ conflict: tab.id === CONFLICTS_VIEW_TAB.id }"
-        @click="emit('select', tab.id)">
-        <GcIcon :name="tab.icon" size="tiny" data-ui="repo.view-switcher.icon" />
-        <span>{{ tab.label }}</span>
-        <span v-if="tab.id === CONFLICTS_VIEW_TAB.id && conflictCount !== null" data-ui="repo.view-switcher.count" class="view-count">{{ conflictCount }}</span>
-      </button>
-    </template>
-  </div>
+  <GcTabs class="view-switcher" data-ui="repo.view-switcher" :label="copy.views" :tabs="tabOptions"
+    :model-value="surface" size="compact" activation="manual" @update:model-value="emit('select', $event)" />
 </template>
 
 <style scoped>
-.view-switcher { display: flex; flex: none; align-items: stretch; gap: var(--gc-size-2); height: var(--gc-size-28); padding: var(--gc-size-2); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-bg); font-size: var(--gc-size-11); white-space: nowrap; }
-.view-switcher button { display: inline-flex; align-items: center; gap: var(--gc-size-4); height: 100%; padding: 0 var(--gc-size-10); border-radius: var(--gc-size-4); color: var(--gc-tx2); }
-.view-switcher button:hover { background: var(--gc-elev); color: var(--gc-tx); }
-.view-switcher button[aria-selected=true] { background: var(--gc-acbg); color: var(--gc-ac2); font-weight: 600; }
-.view-switcher button:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: calc(-1 * var(--gc-size-2)); }
-.view-switcher button.conflict { color: var(--gc-amber); }
-.view-divider { align-self: center; width: var(--gc-size-1); height: var(--gc-size-14); margin: 0 var(--gc-size-2); background: var(--gc-bd); }
-.view-count { padding: 0 var(--gc-size-4); border-radius: var(--gc-size-3); background: var(--gc-elev2); font-weight: 600; }
+.view-switcher { white-space: nowrap; }
 </style>

@@ -123,6 +123,20 @@ afterEach(() => {
 })
 
 describe('GcPrDiffViewer', () => {
+  it('groups labeled file actions with the labeled file and hunk arrows', () => {
+    const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts' } })
+    const toolbar = wrapper.get('.diff-toolbar')
+    const fileGroup = toolbar.get(`[role="group"][aria-label="${REVIEW_DIFF_COPY.files}"]`)
+    const hunkGroup = toolbar.get(`[role="group"][aria-label="${REVIEW_DIFF_COPY.hunks}"]`)
+    expect(fileGroup.get(`[aria-label="${REVIEW_DIFF_COPY.previousFile}"]`).attributes('aria-describedby')).toBeDefined()
+    expect(fileGroup.get(`[aria-label="${REVIEW_DIFF_COPY.nextFile}"]`).attributes('aria-describedby')).toBeDefined()
+    expect(hunkGroup.get(`[aria-label="${REVIEW_DIFF_COPY.previousHunk}"]`).attributes('aria-describedby')).toBeDefined()
+    expect(hunkGroup.get(`[aria-label="${REVIEW_DIFF_COPY.nextHunk}"]`).attributes('aria-describedby')).toBeDefined()
+    expect(fileGroup.get(`[aria-label="${REVIEW_DIFF_COPY.fileActions}"]`).exists()).toBe(true)
+    expect(toolbar.findAll('[data-ui="menu-button.trigger"]')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
   it('fails the draft saving task when persistence rejects the save', async () => {
     seedDraftRecord('tab-1')
     const drafts = useReviewDraftsStore()

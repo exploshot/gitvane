@@ -1,14 +1,12 @@
 import { useMessagesStore } from '@/stores/messages'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { h } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
-import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
@@ -191,8 +189,8 @@ describe('GcProviderReview finish review wiring', () => {
       global: { stubs: { teleport: true } },
     })
 
-    const finishButton = wrapper.findAll('button').find(button => button.text().startsWith(draftCopy.finishReview))!
-    await finishButton.trigger('click')
+    wrapper.vm.focusReview()
+    await wrapper.vm.$nextTick()
     const modal = wrapper.get('[data-ui="pr-finish-review-modal"]')
     expect(modal.text()).toContain(draftCopy.pendingComments(1))
 
@@ -207,14 +205,12 @@ describe('GcProviderReview finish review wiring', () => {
 })
 
 describe('GcProviderReview single submit surface (NGG-232 M6)', () => {
-  it('places local stack navigation in the compact overflow group beside review submission', async () => {
+  it('leaves header actions and stack navigation to the workspace', () => {
     const wrapper = mount(GcProviderReview, {
       props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
-      slots: { 'stack-navigation': () => h('button', { type: 'button' }, 'Choose local stack') },
     })
-    expect(wrapper.findAll('button').some(button => button.text() === 'Choose local stack')).toBe(false)
-    await wrapper.get(`[aria-label="${REVIEW_DIFF_COPY.stackActions}"]`).trigger('click')
-    expect(document.body.textContent).toContain('Choose local stack')
+    expect(wrapper.find('.review-actions-bar').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="review.action"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -225,16 +221,17 @@ describe('GcProviderReview single submit surface (NGG-232 M6)', () => {
     })
 
     expect(wrapper.find('form.review-submit').exists()).toBe(false)
-    const reviewButton = wrapper.findAll('button').find(button => button.text() === copy.review)!
-    await reviewButton.trigger('click')
+    wrapper.vm.focusReview()
+    await wrapper.vm.$nextTick()
     expect(wrapper.find('form.review-submit').exists()).toBe(true)
     expect(wrapper.get('textarea').element.value).toBe('Preserved draft')
     expect(document.activeElement).toBe(wrapper.get('textarea').element)
+    const textarea = wrapper.get('textarea').element
     const cancelButton = wrapper.findAll('button').find(button => button.text() === draftCopy.cancel)!
     await cancelButton.trigger('click')
     await wrapper.vm.$nextTick()
     expect(wrapper.find('form.review-submit').exists()).toBe(false)
-    expect(document.activeElement).toBe(reviewButton.element)
+    expect(document.activeElement).not.toBe(textarea)
     expect(wrapper.findAll('button').find(button => button.text() === draftCopy.finishReview)).toBeUndefined()
     expect(wrapper.findAll('button').find(button => button.text() === draftCopy.discardReview)).toBeUndefined()
     wrapper.unmount()
@@ -252,14 +249,17 @@ describe('GcProviderReview single submit surface (NGG-232 M6)', () => {
     wrapper.unmount()
   })
 
-  it('shows only the finish-review modal trigger once the tab workspace registers a reviewDrafts record', () => {
+  it('opens the finish-review modal from the workspace action', async () => {
     seedRecord()
     const wrapper = mount(GcProviderReview, {
       props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
+      global: { stubs: { teleport: true } },
     })
 
     expect(wrapper.find('form.review-submit').exists()).toBe(false)
-    expect(wrapper.findAll('button').find(button => button.text() === draftCopy.finishReview)).toBeDefined()
+    wrapper.vm.focusReview()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-ui="pr-finish-review-modal"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -270,15 +270,14 @@ describe('GcProviderReview single submit surface (NGG-232 M6)', () => {
     })
     expect(wrapper.findAll('button').find(button => button.text() === draftCopy.discardReview)).toBeUndefined()
 
-    const finishButton = wrapper.findAll('button').find(button => button.text() === draftCopy.finishReview)!
-    await finishButton.trigger('click')
-    const discardButton = wrapper.findAll('button').find(button => button.text() === draftCopy.discardReview)!
-    expect(discardButton).toBeDefined()
+    wrapper.vm.focusReview()
+    await wrapper.vm.$nextTick()
     const draftId = useReviewDraftsStore().records['tab-1']?.draft?.id
     expect(draftId).toBeDefined()
 
     commands.discardReviewDraft.mockResolvedValue({ status: 'ok', data: null })
-    await discardButton.trigger('click')
+    wrapper.vm.requestDiscardReview()
+    await wrapper.vm.$nextTick()
     const confirmButton = wrapper.get('.discard-review-confirm').findAll('button').find(button => button.text() === draftCopy.discardReviewConfirm)!
     await confirmButton.trigger('click')
     await Promise.resolve()
@@ -296,8 +295,8 @@ describe('GcProviderReview finish review guard (NGG-232 m8)', () => {
       props: { id: 'tab-1', detail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
     })
 
-    const finishButton = wrapper.findAll('button').find(button => button.text() === draftCopy.finishReview)!
-    await finishButton.trigger('click')
+    wrapper.vm.focusReview()
+    await wrapper.vm.$nextTick()
 
     expect(wrapper.find('[data-ui="pr-finish-review-modal"]').exists()).toBe(false)
     expect(useReviewDraftsStore().records['tab-1']?.draft).toBeNull()
@@ -315,8 +314,8 @@ describe('GcProviderReview finish review guard (NGG-232 m8)', () => {
       props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
     })
 
-    const finishButton = wrapper.findAll('button').find(button => button.text().startsWith(draftCopy.finishReview))!
-    await finishButton.trigger('click')
+    wrapper.vm.focusReview()
+    await wrapper.vm.$nextTick()
 
     expect(wrapper.find('[data-ui="pr-finish-review-modal"]').exists()).toBe(false)
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
@@ -335,8 +334,8 @@ describe('GcProviderReview finish review guard (NGG-232 m8)', () => {
       props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
     })
 
-    const finishButton = wrapper.findAll('button').find(button => button.text().startsWith(draftCopy.finishReview))!
-    await finishButton.trigger('click')
+    wrapper.vm.focusReview()
+    await wrapper.vm.$nextTick()
 
     expect(wrapper.find('[data-ui="pr-finish-review-modal"]').exists()).toBe(false)
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
@@ -360,9 +359,7 @@ describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () =>
     expect(wrapper.find('[data-ui="review-draft.discard-interrupted"]').exists()).toBe(false)
     const buttons = wrapper.findAll('button')
     expect(buttons.length).toBeGreaterThan(0)
-    const finish = buttons.find(button => button.text().startsWith(draftCopy.finishReview))
-    expect(finish).toBeDefined()
-    expect(finish?.attributes('disabled')).toBeDefined()
+    expect(buttons.some(button => button.text().startsWith(draftCopy.finishReview))).toBe(false)
     wrapper.unmount()
   })
 
@@ -461,9 +458,7 @@ describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () =>
     expect(wrapper.find(`[aria-label="${draftCopy.unconfirmedTitle}"]`).exists()).toBe(false)
     const buttons = wrapper.findAll('button')
     expect(buttons.length).toBeGreaterThan(0)
-    const finish = buttons.find(button => button.text().startsWith(draftCopy.finishReview))
-    expect(finish).toBeDefined()
-    expect(finish?.attributes('disabled')).toBeDefined()
+    expect(buttons.some(button => button.text().startsWith(draftCopy.finishReview))).toBe(false)
     wrapper.unmount()
   })
 
@@ -547,9 +542,8 @@ describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () =>
     })
 
     const banner = wrapper.get('.discard-review-confirm')
-    expect(banner.text()).not.toContain(draftCopy.unconfirmedTitle)
-    const finishButton = wrapper.findAll('button').find(button => button.text().startsWith(draftCopy.finishReview))!
-    expect(finishButton.attributes('disabled')).toBeDefined()
+    expect(banner.text()).toContain(draftCopy.unconfirmedBody)
+    expect(wrapper.find('.review-actions-bar').exists()).toBe(false)
 
     const reopenButton = banner.findAll('button').find(button => button.text() === draftCopy.reopenSubmission)!
     await reopenButton.trigger('click')

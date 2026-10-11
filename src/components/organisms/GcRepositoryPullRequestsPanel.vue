@@ -14,6 +14,7 @@ import {
 } from '@/composables/providerRepositoryMappingCache'
 import type { ProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import { resolveRepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
@@ -171,6 +172,7 @@ async function load(repoPath: string | null): Promise<void> {
   }
 }
 
+useCredentialStoreFocusRetry(() => state.value.kind === 'credentialStoreUnavailable', () => load(props.repoPath))
 watch(() => [props.repoPath, repository.repoPath, repository.loadState, repository.refreshState,
   repository.refreshError?.code, repository.activeTabId, repository.loadGeneration, remoteSignature()] as const,
 ([repoPath]) => { void load(repoPath) }, { immediate: true, flush: 'post' })

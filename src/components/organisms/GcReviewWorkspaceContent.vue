@@ -15,6 +15,7 @@ import GcReviewShortcutSheet from '@/components/organisms/GcReviewShortcutSheet.
 import GcPreviewComparisonPanel from '@/components/organisms/GcPreviewComparisonPanel.vue'
 import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
 import { retryCredentialStore } from '@/api/credentialStore'
+import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
@@ -83,6 +84,9 @@ const drafts = useReviewDraftsStore()
 const analysis = useReviewAnalysisStore()
 const providerCredentialUnavailable = computed(() => providers.accountLoadCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
   || providers.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE))
+useCredentialStoreFocusRetry(() => props.providerTab !== null
+  && (analysis.active.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE || providerCredentialUnavailable.value),
+() => { emit('loadAnalysis') })
 const draft = computed(() => reviews.draft(props.tab?.id ?? ''))
 const showAnalysis = computed(() => analysis.active.analysis !== null)
 const localAnalysisMode = computed(() => analysis.selectedAnchor !== null)

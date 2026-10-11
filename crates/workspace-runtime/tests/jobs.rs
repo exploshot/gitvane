@@ -808,7 +808,7 @@ async fn interactive_admission_is_prompt_and_background_admission_is_bounded() {
 #[tokio::test]
 async fn background_admission_reserves_capacity_for_interactive_work() {
     let scheduler =
-        GitScheduler::new(SchedulerLimits { admitted: 4, records: 8, result_bytes: 1024 }).unwrap();
+        GitScheduler::new(SchedulerLimits { admitted: 2, records: 8, result_bytes: 1024 }).unwrap();
     let (first, first_started, release_first) = hold_read(
         scheduler.clone(),
         GitOperationKind::BackgroundRead,
@@ -816,13 +816,6 @@ async fn background_admission_reserves_capacity_for_interactive_work() {
         "background-a",
     );
     tokio::time::timeout(DEADLINE, first_started).await.unwrap().unwrap();
-    let (second, second_started, release_second) = hold_read(
-        scheduler.clone(),
-        GitOperationKind::BackgroundRead,
-        "background-b",
-        "background-b",
-    );
-    tokio::time::timeout(DEADLINE, second_started).await.unwrap().unwrap();
     let background_scheduler = scheduler.clone();
     let queued = job("background-waiting");
     let queued_id = queued.clone();
@@ -839,15 +832,16 @@ async fn background_admission_reserves_capacity_for_interactive_work() {
     })
     .await
     .unwrap();
-    tokio::time::timeout(DEADLINE, scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(scheduler.admitted_count(), 2);
+    tokio::time::timeout(
+        INTERACTIVE_READ_BUDGET,
+        scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(scheduler.admitted_count(), 1);
     release_first.send(()).unwrap();
-    release_second.send(()).unwrap();
     first.await.unwrap().unwrap();
-    second.await.unwrap().unwrap();
     tokio::time::timeout(DEADLINE, waiting).await.unwrap().unwrap().unwrap();
     assert_eq!(scheduler.admitted_count(), 0);
 }

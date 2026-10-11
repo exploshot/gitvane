@@ -60,7 +60,7 @@ const BACKGROUND_SLOT_FLOOR: usize = 1;
 const BACKGROUND_SLOT_CAP: usize = 8;
 const BACKGROUND_SLOT_DIVISOR: usize = 4;
 pub const INTERACTIVE_READ_BUDGET: std::time::Duration = std::time::Duration::from_millis(100);
-const BACKGROUND_ADMISSION_CAPACITY: usize = 128;
+pub const INTERACTIVE_ADMISSION_RESERVE: usize = 1;
 const MUTATION_CAPACITY: usize = 4;
 const MUTATION_REPOSITORY_CAPACITY: usize = 1;
 const ADMISSION_CAPACITY: usize = 128;
@@ -156,6 +156,7 @@ type SlotAcquisition =
 struct RecordState {
     slot_acquisition: Option<SlotAcquisition>,
     acquired_slots: Vec<OwnedSemaphorePermit>,
+    admission_queued: bool,
     admission: Option<AdmissionLease>,
     progress: JobProgress,
     cancellation: Option<JobCancellationReason>,
@@ -340,7 +341,9 @@ impl GitScheduler {
                 submitted_jobs: AtomicUsize::new(0),
                 mutations_drained: Notify::new(),
                 admission: Arc::new(Semaphore::new(limits.admitted)),
-                background_admission: Arc::new(Semaphore::new(BACKGROUND_ADMISSION_CAPACITY)),
+                background_admission: Arc::new(Semaphore::new(
+                    limits.admitted.saturating_sub(INTERACTIVE_ADMISSION_RESERVE).max(1),
+                )),
                 admission_changed: Arc::new(Notify::new()),
                 reads: Arc::new(Semaphore::new(interactive)),
                 interactive_capacity: interactive,
@@ -400,6 +403,10 @@ impl GitScheduler {
 
     pub fn interactive_read_capacity(&self) -> usize {
         self.inner.interactive_capacity
+    }
+
+    pub fn background_read_capacity(&self) -> usize {
+        self.inner.background_capacity
     }
 
     pub fn admitted_count(&self) -> usize {
@@ -614,13 +621,13 @@ impl GitScheduler {
             false,
         )?;
         let _guard = AsyncReadGuard(Arc::clone(&record), Arc::clone(&self.inner));
-        acquire_admission(&self.inner, &record).await?;
         let slot = if kind.lane() == JobLane::Background {
             &self.inner.background
         } else {
             &self.inner.reads
         };
         acquire(Arc::clone(slot), &record).await?;
+        acquire_admission(&self.inner, &record).await?;
         let context = JobContext { record: Arc::clone(&record) };
         let _permits = {
             let mut state = lock(&record.state)?;
@@ -697,7 +704,6 @@ impl GitScheduler {
             inner: Arc::clone(&self.inner),
             started: false,
         };
-        acquire_admission(&self.inner, &record).await?;
         if let Some(slot) = mutation_slot {
             acquire(slot, &record).await?;
         }
@@ -722,6 +728,7 @@ impl GitScheduler {
             (_, GitOperationKind::BackgroundRead) => &self.inner.background,
         };
         acquire(Arc::clone(slots), &record).await?;
+        acquire_admission(&self.inner, &record).await?;
         let permits = {
             let mut state = lock(&record.state)?;
             if let Some(reason) = state.cancellation {
@@ -889,6 +896,7 @@ impl GitScheduler {
             submitted_at,
             state: Mutex::new(RecordState {
                 admission: None,
+                admission_queued: false,
                 slot_acquisition: None,
                 acquired_slots: Vec::new(),
                 progress: JobProgress {
@@ -907,11 +915,6 @@ impl GitScheduler {
         }
         state.records.insert(job, Arc::clone(&record));
         self.inner.submitted_jobs.fetch_add(1, Ordering::AcqRel);
-        match lane {
-            JobLane::Interactive => state.interactive_waiters.push_back(Arc::clone(&record)),
-            JobLane::Background => state.background_waiters.push_back(Arc::clone(&record)),
-        }
-        self.inner.admission_changed.notify_waiters();
         state.read_slots.retain(|_, slot| slot.strong_count() > 0);
         let read_class = match (lane, kind) {
             (JobLane::Interactive, GitOperationKind::Read) => Some(ReadClass::Ordinary),
@@ -1140,7 +1143,7 @@ impl Drop for QueuedGuard {
     }
 }
 
-async fn acquire_admission(inner: &Inner, record: &Record) -> Result<(), Error> {
+async fn acquire_admission(inner: &Inner, record: &Arc<Record>) -> Result<(), Error> {
     loop {
         let notified = inner.admission_changed.notified();
         tokio::pin!(notified);
@@ -1158,11 +1161,19 @@ async fn acquire_admission(inner: &Inner, record: &Record) -> Result<(), Error> 
         if registry.closed {
             return Err(ipc(CLOSED));
         }
+        if !state.admission_queued {
+            match record.lane {
+                JobLane::Interactive => registry.interactive_waiters.push_back(Arc::clone(record)),
+                JobLane::Background => registry.background_waiters.push_back(Arc::clone(record)),
+            }
+            state.admission_queued = true;
+            inner.admission_changed.notify_waiters();
+        }
         let first = match record.lane {
             JobLane::Interactive => registry.interactive_waiters.front(),
             JobLane::Background => registry.background_waiters.front(),
         }
-        .is_some_and(|waiting| std::ptr::eq(Arc::as_ptr(waiting), record));
+        .is_some_and(|waiting| Arc::ptr_eq(waiting, record));
         if first {
             let background = if record.lane == JobLane::Background {
                 match Arc::clone(&inner.background_admission).try_acquire_owned() {
@@ -1197,6 +1208,7 @@ async fn acquire_admission(inner: &Inner, record: &Record) -> Result<(), Error> 
                     waiters
                         .pop_front()
                         .ok_or_else(|| invalid("admission queue is inconsistent"))?;
+                    state.admission_queued = false;
                     state.admission = Some(AdmissionLease {
                         shared: Some(shared),
                         background,

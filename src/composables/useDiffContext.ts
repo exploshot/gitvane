@@ -128,13 +128,14 @@ export function useDiffContext(
     const request = { cancelled: false }
     requests.set(id, request)
     const current = () => currentGeneration === generation && requests.get(id) === request && !request.cancelled
-    const job = ephemeralJobId(DIFF_CONTEXT_JOB_PREFIX)
-    replace(id, item => ({ ...item, loading: true, job, error: null }))
     const count = Math.min(DIFF_CONTEXT.linesPerRequest, gap.count)
     const offset = direction === 'up' ? gap.count - count : 0
     const oldStart = gap.oldStart + offset
     const newStart = gap.newStart + offset
     try {
+      const job = await ephemeralJobId(DIFF_CONTEXT_JOB_PREFIX, [path, context, oldStart, newStart, count])
+      if (!current()) return
+      replace(id, item => ({ ...item, loading: true, job, error: null }))
       const result = await commands.getDiffContext(path, { context, oldStart, newStart, count }, job)
       if (!current() || isSuperseded(result)) return
       if (result.status === 'error') { replace(id, item => ({ ...item, error: failure(result.error) })); return }

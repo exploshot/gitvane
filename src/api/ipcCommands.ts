@@ -64,7 +64,8 @@ export function commandsForOwner(owner: object): typeof generatedCommands {
       if (typeof command !== 'function') return command
       return (...args: unknown[]) => {
         const job = typeof property === 'string' && JOB_READ_COMMANDS.has(property) ? readJob(args) : null
-        const key = job === null ? null : JSON.stringify([property, args.slice(0, -1), job.queryKey])
+        const key = job === null ? null : property === 'getDiffFile'
+          ? 'getDiffFile' : JSON.stringify([property, job.queryKey])
         const previous = key === null ? undefined : ownedReads.get(key)
         if (previous !== undefined) {
           previous.supersede()

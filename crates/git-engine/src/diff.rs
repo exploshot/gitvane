@@ -29,7 +29,7 @@ const RENAME_PARTNER_CANDIDATE_LIMIT: usize = 64;
 fn live_rename_candidates(
     repo: &Repository,
     target: &DiffTarget,
-    selected: Delta,
+    selected: DiffDelta<'_>,
     path: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
@@ -37,27 +37,57 @@ fn live_rename_candidates(
     options.include_untracked(true).recurse_untracked_dirs(true);
     let statuses =
         repo.statuses(Some(&mut options)).map_err(|err| git_err("rename_status", err))?;
-    let wanted = match (target, selected) {
+    let wanted = match (target, selected.status()) {
         (DiffTarget::WorkdirToIndex, Delta::Added | Delta::Untracked) => Status::WT_DELETED,
         (DiffTarget::WorkdirToIndex, Delta::Deleted) => Status::WT_NEW,
         (DiffTarget::IndexToHead, Delta::Added) => Status::INDEX_DELETED,
         (DiffTarget::IndexToHead, Delta::Deleted) => Status::INDEX_NEW,
         _ => return Ok(Vec::new()),
     };
+    let selected_id = match selected.status() {
+        Delta::Added | Delta::Untracked => selected.new_file().id(),
+        _ => selected.old_file().id(),
+    };
+    let selected_path = std::path::Path::new(path);
+    let selected_parts: Vec<_> = selected_path.components().collect();
     let mut candidates = Vec::new();
     for entry in statuses.iter() {
         checkpoint()?;
         if entry.status().contains(wanted) {
             let candidate = crate::path_identity::encode(entry.path_bytes());
             if candidate != path {
-                candidates.push(candidate);
-                if candidates.len() == RENAME_PARTNER_CANDIDATE_LIMIT {
-                    break;
-                }
+                let candidate_id = if wanted == Status::WT_DELETED {
+                    entry.index_to_workdir().map(|delta| delta.old_file().id())
+                } else if wanted == Status::WT_NEW {
+                    entry.index_to_workdir().map(|delta| delta.new_file().id())
+                } else if wanted == Status::INDEX_DELETED {
+                    entry.head_to_index().map(|delta| delta.old_file().id())
+                } else {
+                    entry.head_to_index().map(|delta| delta.new_file().id())
+                };
+                let candidate_path = std::path::Path::new(&candidate);
+                let candidate_parts: Vec<_> = candidate_path.components().collect();
+                let common = selected_parts
+                    .iter()
+                    .zip(&candidate_parts)
+                    .take_while(|(left, right)| left == right)
+                    .count();
+                let rank = (
+                    selected_id.is_zero()
+                        || candidate_id.is_none_or(|id| id.is_zero() || id != selected_id),
+                    selected_path.file_name() != candidate_path.file_name(),
+                    selected_path.extension().is_none()
+                        || selected_path.extension() != candidate_path.extension(),
+                    selected_parts.len() + candidate_parts.len() - 2 * common,
+                );
+                candidates.push((rank, candidate));
             }
         }
     }
-    Ok(candidates)
+    candidates.sort_by(|(left_rank, left_path), (right_rank, right_path)| {
+        left_rank.cmp(right_rank).then_with(|| left_path.cmp(right_path))
+    });
+    Ok(candidates.into_iter().take(RENAME_PARTNER_CANDIDATE_LIMIT).map(|(_, path)| path).collect())
 }
 
 fn workdir_rename_candidates(
@@ -784,13 +814,7 @@ fn get_diff_path_validated(
             {
                 if let Some(index) = selected_delta_index(&diff, Some(path))? {
                     let delta = diff.get_delta(index).ok_or_else(missing_diff_file)?;
-                    paths.extend(live_rename_candidates(
-                        &repo,
-                        target,
-                        delta.status(),
-                        path,
-                        checkpoint,
-                    )?);
+                    paths.extend(live_rename_candidates(&repo, target, delta, path, checkpoint)?);
                 }
             } else {
                 let stamp = match target {

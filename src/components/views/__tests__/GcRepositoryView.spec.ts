@@ -692,7 +692,7 @@ describe('GcRepositoryView', () => {
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', oid, parentOid, untrackedParentOid)
     await nextTick()
     expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
-    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', { kind: 'treeToTree', oldSha: parentOid, newSha: oid })
+    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', { kind: 'treeToTree', oldSha: parentOid, newSha: oid }, expect.objectContaining({ queryKey: expect.any(String) }))
     expect(store.diffLoadState).toBe('loading')
     if (change === 'stash') {
       await wrapper.get('[data-repository-surface="graph"]').trigger('click')
@@ -772,7 +772,7 @@ describe('GcRepositoryView', () => {
     expect(store.diffFileSummaries).toHaveLength(1)
     expect(wrapper.find('.inspection-summary').exists()).toBe(false)
     expect(wrapper.get('.repo-inspector').text()).not.toContain('Open worktree')
-    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', { kind: 'workdirToIndex' })
+    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', { kind: 'workdirToIndex' }, expect.objectContaining({ queryKey: expect.any(String) }))
   })
 
   it('fuzzy-filters changed files without unloading the selected diff and clears on Escape', async () => {
@@ -1468,9 +1468,9 @@ describe('repository view tab round trips', () => {
 
     expect(commands.getWorktreeViewState).toHaveBeenCalledWith('/repo-a')
     expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
-    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo-a', { kind: target })
+    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo-a', { kind: target }, expect.objectContaining({ queryKey: expect.any(String) }))
     expect(commands.getDiffFile).toHaveBeenCalledTimes(1)
-    expect(commands.getDiffFile).toHaveBeenCalledWith('/repo-a', { kind: target }, expectedPath)
+    expect(commands.getDiffFile).toHaveBeenCalledWith('/repo-a', { kind: target }, expectedPath, expect.objectContaining({ queryKey: expect.any(String) }))
     expect(store.workingDiffPath).toBe(expectedPath)
     expect(store.diffLoadState).toBe(failed ? 'error' : 'ready')
     if (failed) expect(store.diffError?.message).toContain('Hydration failed')
@@ -1714,8 +1714,8 @@ describe('repository view tab round trips', () => {
     const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
-    expect(commands.listDiffFiles).toHaveBeenCalledWith('/linked', { kind: 'indexToHead' })
-    expect(commands.getDiffFile).toHaveBeenCalledWith('/linked', { kind: 'indexToHead' }, 'retained.ts')
+    expect(commands.listDiffFiles).toHaveBeenCalledWith('/linked', { kind: 'indexToHead' }, expect.objectContaining({ queryKey: expect.any(String) }))
+    expect(commands.getDiffFile).toHaveBeenCalledWith('/linked', { kind: 'indexToHead' }, 'retained.ts', expect.objectContaining({ queryKey: expect.any(String) }))
     expect(wrapper.getComponent(GcRepositoryDiffPanel).props('path')).toBe('retained.ts')
     expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/linked')
     expect(wrapper.getComponent(GcCommitGraphPanel).props('query')).toBe('saved query')
@@ -2105,7 +2105,7 @@ describe('remote worktree inspection and submodule coherence', () => {
     await flushPromises()
     expect(wrapper.get('.inspection-summary p').text()).toBe('/linked/\\u202Eevil')
     expect(commands.getWorktreeStates).toHaveBeenCalledWith('/repo', [path], 'interactive')
-    expect(commands.listDiffFiles).toHaveBeenCalledWith(path, expect.anything())
+    expect(commands.listDiffFiles).toHaveBeenCalledWith(path, expect.anything(), expect.objectContaining({ queryKey: expect.any(String) }))
   })
 
   it('passes resolved endpoint to downstream diff panel and working changes list, preserving physical labels', async () => {

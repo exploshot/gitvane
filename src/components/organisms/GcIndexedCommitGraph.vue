@@ -114,7 +114,7 @@ watch([insightsEnabled, history.snapshot, history.isComplete, history.error, his
     return
   }
   insightsState.value = 'loading'
-  const job = ephemeralJobId(GRAPH_DATE_MAP_JOB_PREFIX)
+  const job = await ephemeralJobId(GRAPH_DATE_MAP_JOB_PREFIX, [repository, snapshot])
   const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.loading, job })
   try {
     const outcome = await graphInsightsIpc.dateMap(repository, snapshot, job)
@@ -158,7 +158,7 @@ async function applyDateBrush(): Promise<void> {
   const bounds = graphDateBounds(map, dateFromBin.value, dateToBin.value)
   if (bounds === null) return
   const generation = ++insightsGeneration
-  const job = ephemeralJobId(GRAPH_DATE_SELECTION_JOB_PREFIX)
+  const job = await ephemeralJobId(GRAPH_DATE_SELECTION_JOB_PREFIX, [repository, snapshot, bounds[0], bounds[1]])
   const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.brushing, job })
   try {
     const outcome = await graphInsightsIpc.dateSelection(repository, snapshot, bounds[0], bounds[1], job)
@@ -499,7 +499,7 @@ watch([first, visibleCount, heatMetric, heatValues, insightsState, history.snaps
   const metric = heatMetric.value
   const generation = insightsGeneration
   const timer = setTimeout(async () => {
-    const job = ephemeralJobId(GRAPH_HEAT_RANGE_JOB_PREFIX)
+    const job = await ephemeralJobId(GRAPH_HEAT_RANGE_JOB_PREFIX, [repository, snapshot, start, count, metric])
     const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.overlay, job })
     try {
       const outcome = await graphInsightsIpc.heatRange(repository, snapshot, start, count, metric, job)

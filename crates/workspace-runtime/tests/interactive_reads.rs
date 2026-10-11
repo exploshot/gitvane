@@ -247,7 +247,7 @@ async fn cancelled_public_job_waiting_for_admission_never_reads_repository() {
 }
 
 #[tokio::test]
-async fn interactive_status_and_diff_reads_meet_budget_with_background_lane_occupied() {
+async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background_lane() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("repository");
     fixture(&path);
@@ -263,19 +263,39 @@ async fn interactive_status_and_diff_reads_meet_budget_with_background_lane_occu
     for operation in operations.clone() {
         read(Arc::clone(&scope), &scheduler, path.clone(), operation).await;
     }
-    let (entered, started) = tokio::sync::oneshot::channel();
-    let (release, waiting) = mpsc::channel();
+    let background_capacity = scheduler.background_read_capacity();
+    assert!(background_capacity > 0);
+    let mut background = Vec::new();
+    let mut releases = Vec::new();
+    for index in 0..background_capacity {
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (release, waiting) = mpsc::channel();
+        let background_scheduler = scheduler.clone();
+        background.push(tokio::spawn(async move {
+            background_scheduler
+                .run(GitOperationKind::BackgroundRead, None, None, move |_| {
+                    entered.send(()).unwrap();
+                    waiting.recv().unwrap();
+                    Ok(index)
+                })
+                .await
+        }));
+        releases.push(release);
+        started.await.unwrap();
+    }
+    let backlog_job = JobId { query_key: "background-backlog".to_owned(), sequence: 1 };
     let background_scheduler = scheduler.clone();
-    let background = tokio::spawn(async move {
+    let backlog_id = backlog_job.clone();
+    let backlog = tokio::spawn(async move {
         background_scheduler
-            .run(GitOperationKind::BackgroundRead, None, None, move |_| {
-                entered.send(()).unwrap();
-                waiting.recv().unwrap();
-                Ok(())
-            })
+            .run(GitOperationKind::BackgroundRead, None, Some(backlog_id), |_| Ok(()))
             .await
     });
-    started.await.unwrap();
+    tokio::time::timeout(READ_DEADLINE, async {
+        while !matches!(scheduler.poll(&backlog_job), Ok(progress) if progress.phase == JobPhase::Queued) {
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
     let timed = [
         ReadOperation::Status {},
         ReadOperation::DiffFile {
@@ -331,8 +351,13 @@ async fn interactive_status_and_diff_reads_meet_budget_with_background_lane_occu
         deleted_elapsed <= INTERACTIVE_READ_BUDGET,
         "deleted-file diff took {deleted_elapsed:?}"
     );
-    release.send(()).unwrap();
-    background.await.unwrap().unwrap();
+    for release in releases {
+        release.send(()).unwrap();
+    }
+    for held in background {
+        held.await.unwrap().unwrap();
+    }
+    backlog.await.unwrap().unwrap();
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
 
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
@@ -66,6 +67,7 @@ describe('repository diff slice', () => {
     const tasks = useBackgroundTasksStore()
     store.repoPath = '/repo'
     const request = store.loadDiff()
+    await flushPromises()
     expect(tasks.tasks.filter(task => task.kind === 'diff')).toHaveLength(1)
     pending.resolve({ status: 'ok', data: [] })
     await request
@@ -84,6 +86,7 @@ describe('repository diff slice', () => {
     store.commitGraph = [childCommit]
     store.selectedSha = childCommit.sha
     const request = store.loadCommitDiff()
+    await flushPromises()
     const diffTasks = () => tasks.tasks.filter(task => task.kind === 'diff')
     expect(diffTasks()).toHaveLength(1)
     const taskId = diffTasks()[0]?.id
@@ -97,18 +100,20 @@ describe('repository diff slice', () => {
     expect(taskId).toBeDefined()
   })
 
-  it.each(['success', 'error', 'rejection'] as const)('releases stale %s before admitting the newer request', async (outcome) => {
+  it.each(['success', 'error', 'rejection'] as const)('starts a newer request before stale %s settles', async (outcome) => {
     const older = deferred()
     const newer = deferred()
     listDiffFiles.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise)
     const store = useRepositoryStore()
     store.repoPath = '/repo'
     const oldRequest = store.loadDiff()
+    await flushPromises()
     store.setDiffTarget({ kind: 'indexToHead' })
     const newRequest = store.loadDiff()
+    await flushPromises()
     const currentFile = { ...diffFile, newPath: 'current.ts' }
     newer.resolve({ status: 'ok', data: [currentFile] })
-    expect(listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(listDiffFiles).toHaveBeenCalledTimes(2)
     if (outcome === 'success') older.resolve({ status: 'ok', data: [diffFile] })
     else if (outcome === 'error') older.resolve({ status: 'error', error: { code: 'diff', message: 'stale' } })
     else older.reject(new Error('stale transport'))
@@ -127,6 +132,7 @@ describe('repository diff slice', () => {
     const store = useRepositoryStore()
     store.repoPath = '/old'
     const request = store.loadDiff()
+    await flushPromises()
     await store.loadRepository('/new')
     pending.resolve({ status: 'ok', data: [diffFile] })
     await request
@@ -142,6 +148,7 @@ describe('repository diff slice', () => {
     const store = useRepositoryStore()
     store.repoPath = '/repo'
     const request = store.loadDiff()
+    await flushPromises()
     store.setDiffTarget({ kind: 'treeToTree', oldSha: 'old', newSha: 'new' })
     pending.resolve({ status: 'ok', data: [diffFile] })
     await request

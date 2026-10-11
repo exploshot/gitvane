@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const getRepositoryStatus = vi.hoisted(() => vi.fn())
 const listDiffFiles = vi.hoisted(() => vi.fn())
+const getDiffFile = vi.hoisted(() => vi.fn())
 const cancelJob = vi.hoisted(() => vi.fn())
 
 vi.mock('@/types/generated/bindings', () => ({
-  commands: { getRepositoryStatus, listDiffFiles, cancelJob },
+  commands: { getRepositoryStatus, listDiffFiles, getDiffFile, cancelJob },
 }))
 
 import { commands, commandsForOwner } from '@/api/ipcCommands'
@@ -14,6 +15,7 @@ import { isSuperseded } from '@/utils/superseded'
 beforeEach(() => {
   getRepositoryStatus.mockReset()
   listDiffFiles.mockReset()
+  getDiffFile.mockReset()
   cancelJob.mockReset()
   cancelJob.mockResolvedValue({ status: 'ok', data: {} })
 })
@@ -50,6 +52,39 @@ describe('JobId read dispatch', () => {
     expect(getRepositoryStatus).toHaveBeenCalledTimes(2)
     expect(listDiffFiles).toHaveBeenCalledTimes(2)
     expect(cancelJob).not.toHaveBeenCalled()
+  })
+
+  it('starts a new diff file immediately and supersedes the previous selection for one owner', async () => {
+    let resolveFirst!: (value: unknown) => void
+    getDiffFile.mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
+      .mockResolvedValueOnce({ status: 'ok', data: { newPath: 'b.ts' } })
+    const owner = commandsForOwner({})
+    const firstJob = { queryKey: 'diff-a', sequence: 1 }
+    const secondJob = { queryKey: 'diff-b', sequence: 2 }
+    const first = owner.getDiffFile('/repo', { kind: 'workdirToIndex' }, 'a.ts', firstJob)
+    const second = owner.getDiffFile('/repo', { kind: 'workdirToIndex' }, 'b.ts', secondJob)
+    expect(getDiffFile).toHaveBeenCalledTimes(2)
+    expect(cancelJob).toHaveBeenCalledWith({ job: firstJob, reason: 'requestedByUser' })
+    expect(isSuperseded(await first)).toBe(true)
+    await expect(second).resolves.toEqual({ status: 'ok', data: { newPath: 'b.ts' } })
+    resolveFirst({ status: 'ok', data: { newPath: 'a.ts' } })
+  })
+
+  it('cancels the prior JobId for an identical diff summary request', async () => {
+    let resolveFirst!: (value: unknown) => void
+    listDiffFiles.mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
+      .mockResolvedValueOnce({ status: 'ok', data: [] })
+    const owner = commandsForOwner({})
+    const target = { kind: 'workdirToIndex' } as const
+    const firstJob = { queryKey: 'diff-summary', sequence: 1 }
+    const secondJob = { queryKey: 'diff-summary', sequence: 2 }
+    const first = owner.listDiffFiles('/repo', target, firstJob)
+    const second = owner.listDiffFiles('/repo', target, secondJob)
+    expect(listDiffFiles).toHaveBeenCalledTimes(2)
+    expect(cancelJob).toHaveBeenCalledWith({ job: firstJob, reason: 'requestedByUser' })
+    expect(isSuperseded(await first)).toBe(true)
+    await expect(second).resolves.toEqual({ status: 'ok', data: [] })
+    resolveFirst({ status: 'ok', data: [] })
   })
 
   it('keeps different owners and query keys separate', async () => {

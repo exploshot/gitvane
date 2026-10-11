@@ -204,13 +204,13 @@ export function useRepositoryCommands() {
     if (!deletableBranches.value.some(branch => branch.name === branchName)) return invalid()
     return execute(path => commands.deleteBranch(path, { branchName, expectedTipOid: null }), data => data === null)
   }
-  function fetch(remoteName: string, prune: boolean, downloadTags: boolean): Promise<boolean> {
+  async function fetch(remoteName: string, prune: boolean, downloadTags: boolean): Promise<boolean> {
     const remote = remotes.value.find(item => item.name === remoteName)
     if (remote === undefined) return invalid()
     const requestEpoch = epoch
     const repoPath = repository.repoPath
     fetchOutcome.value = null
-    const job = ephemeralJobId(FETCH_JOB_PREFIX)
+    const job = await ephemeralJobId(FETCH_JOB_PREFIX, [repoPath, remoteName, prune, downloadTags])
     return execute(tracked({ kind: 'fetch', subject: remoteName, job },
       path => commands.fetchRemote(path, { remoteName, refspecs: [`+refs/heads/*:refs/remotes/${remoteName}/*`], prune, downloadTags }, job),
       () => { void fetch(remoteName, prune, downloadTags) }), data => {
@@ -222,7 +222,7 @@ export function useRepositoryCommands() {
       return success
     })
   }
-  function push(remoteName: string): Promise<boolean> {
+  async function push(remoteName: string): Promise<boolean> {
     const branchName = repository.currentBranch?.name
     const remote = remotes.value.find(item => item.name === remoteName)
     if (branchName === undefined || remote === undefined) return invalid()
@@ -230,7 +230,7 @@ export function useRepositoryCommands() {
     const repoPath = repository.repoPath
     pushOutcome.value = null
     pushWarnings.value = []
-    const job = ephemeralJobId(PUSH_JOB_PREFIX)
+    const job = await ephemeralJobId(PUSH_JOB_PREFIX, [repoPath, remoteName, branchName])
     return execute(tracked({ kind: 'push', subject: remoteName, job },
       path => commands.pushBranch(path, { remoteName, branchName, force: false }, job),
       () => { void push(remoteName) }), data => {

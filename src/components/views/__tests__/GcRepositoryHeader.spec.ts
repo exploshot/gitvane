@@ -391,7 +391,7 @@ describe('merged repository header', () => {
     await flushPromises()
     expect(shell.repositorySurface).toBe('compare')
     expect(repository.diffTarget).toEqual({ kind: 'treeToTree', oldSha: rootCommit.sha, newSha: HEAD_SHA })
-    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', { kind: 'treeToTree', oldSha: rootCommit.sha, newSha: HEAD_SHA })
+    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', { kind: 'treeToTree', oldSha: rootCommit.sha, newSha: HEAD_SHA }, expect.objectContaining({ queryKey: expect.any(String) }))
   })
 
   it('labels a multi-commit range comparison by its endpoints', async () => {

@@ -29,8 +29,8 @@ export function fetchDiffFiles(repoPath: string, target: DiffTarget, job: JobId 
   return (owner === undefined ? commands : commandsForOwner(owner)).listDiffFiles(repoPath, target, job)
 }
 
-export function fetchDiffFile(repoPath: string, target: DiffTarget, path: string, job: JobId | null = null): Promise<Result<DiffFile, IpcError>> {
-  return commands.getDiffFile(repoPath, target, path, job)
+export function fetchDiffFile(repoPath: string, target: DiffTarget, path: string, job: JobId | null = null, owner?: object): Promise<Result<DiffFile, IpcError>> {
+  return (owner === undefined ? commands : commandsForOwner(owner)).getDiffFile(repoPath, target, path, job)
 }
 
 export function fetchSubmodules(repoPath: string, job: JobId, owner?: object): Promise<Result<SubmoduleListing, IpcError>> {

@@ -230,8 +230,8 @@ describe('NGG-80 staging', () => {
     expect(mutationCount).toBeGreaterThan(0)
     expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(mutationCount)
     expect(commands.listDiffFiles).toHaveBeenCalledTimes(mutationCount)
-    expect(commands.getRepositoryStatus).toHaveBeenLastCalledWith('/repo')
-    expect(commands.listDiffFiles).toHaveBeenLastCalledWith('/repo', { kind: 'workdirToIndex' })
+    expect(commands.getRepositoryStatus).toHaveBeenLastCalledWith('/repo', expect.objectContaining({ queryKey: expect.any(String) }))
+    expect(commands.listDiffFiles).toHaveBeenLastCalledWith('/repo', { kind: 'workdirToIndex' }, expect.objectContaining({ queryKey: expect.any(String) }))
   })
 
   it('second click during a pending mutation does not issue another call', async () => {

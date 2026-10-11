@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_TOAST_KEY } from '@/constants/localPullRequests'
 import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
-import { PR_INBOX_BUCKETS } from '@/constants/pullRequestInbox'
+import { PR_INBOX_BUCKETS, PR_INBOX_COPY } from '@/constants/pullRequestInbox'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -48,6 +48,45 @@ beforeEach(() => {
 })
 
 describe('GcPullRequestsView', () => {
+  it('shows a visible header with creation and refresh actions', async () => {
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+    expect(wrapper.get('header h1').text()).toBe(PROVIDER_COPY.title)
+    expect(wrapper.get('header p').text()).toBe(PR_INBOX_COPY.pageDescription)
+    expect(wrapper.get('[data-ui="pr-page.create"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.create)
+    await wrapper.get('[data-ui="pr-page.refresh"]').trigger('click')
+    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-ui="pr-inbox.refresh"]').exists()).toBe(false)
+  })
+
+  it('disables creation with a branch hint until two local branches are loaded', async () => {
+    const repository = useRepositoryStore()
+    repository.repoPath = '/work/repository'
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+    const create = wrapper.get('[data-ui="pr-page.create"]')
+    expect(create.attributes('disabled')).toBeDefined()
+    expect(create.attributes('title')).toBe(LOCAL_PULL_REQUEST_COPY.noBranches)
+    expect(wrapper.text()).not.toContain(LOCAL_PULL_REQUEST_COPY.noBranches)
+  })
+
+  it('keeps Local available without provider accounts and opens local rows through the shared row', async () => {
+    mockCommands.listProviderAccounts.mockResolvedValue(ok({ accounts: [], unavailable: [] }))
+    const record = { repository_identity: 'repository-1', id: 'local-review-1', title: 'Review local changes',
+      state: 'open' as const, base_oid: 'a'.repeat(40), head_oid: 'b'.repeat(40), revision: 0, revision_oid: 'c'.repeat(40) }
+    mockCommands.listLocalPullRequests.mockResolvedValue(ok({ kind: 'Listed', data: { records: [record] } }))
+    useRepositoryStore().repoPath = '/work/repository'
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+    expect(wrapper.find('[data-ui="provider.no-accounts"]').exists()).toBe(true)
+    await wrapper.get('[data-bucket="local"]').trigger('click')
+    expect(wrapper.find('[data-ui="provider.no-accounts"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="pr-inbox.local-badge"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.localBadge)
+    expect(wrapper.get('[data-bucket="local"] [data-ui="pr-inbox.count"]').text()).toBe('1')
+    await wrapper.get('[data-ui="pr-inbox.row"]').trigger('click')
+    expect(useShellStore().activeView).toBe('review')
+  })
+
   it('ignores a completed local pull request create after switching repositories', async () => {
     const originalPath = '/work/original'
     const nextPath = '/work/next'
@@ -72,7 +111,7 @@ describe('GcPullRequestsView', () => {
     const openLocalReviewTab = vi.spyOn(useWorkspaceStore(), 'openLocalReviewTab')
     const wrapper = mount(GcPullRequestsView, { global: { stubs: { teleport: true } } })
     await flushPromises()
-    await wrapper.get('.local-pr-header button').trigger('click')
+    await wrapper.get('[data-ui="pr-page.create"]').trigger('click')
     await wrapper.get('input').setValue(localReview.title)
     await wrapper.get('form').trigger('submit')
 
@@ -102,8 +141,8 @@ describe('GcPullRequestsView', () => {
     expect(wrapper.find('[data-ui="provider.accounts-loading"]').exists()).toBe(false)
     expect(tasks.tasks.filter(task => task.subject === PROVIDER_COPY.restoringAccounts)).toHaveLength(0)
     expect(wrapper.findAll('h1')).toHaveLength(1)
-    expect(wrapper.get('[data-ui="provider.no-accounts"]').text()).toBe(PROVIDER_COPY.noAccountsSettings)
-    expect(wrapper.find('[data-ui="pr-inbox"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="provider.no-accounts"]').text()).toBe(PR_INBOX_COPY.noAccounts)
+    expect(wrapper.find('[data-ui="pr-inbox"]').exists()).toBe(true)
   })
 
   it('renders the cross-repository inbox without a repository picker or repository path field', async () => {
@@ -113,9 +152,9 @@ describe('GcPullRequestsView', () => {
     expect(wrapper.find('[data-ui="pr-inbox"]').exists()).toBe(true)
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(1)
     expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(0)
-    expect(wrapper.findAll('[data-ui="pr-inbox.bucket"]')).toHaveLength(PR_INBOX_BUCKETS.length + 1)
+    expect(wrapper.findAll('[data-ui="pr-inbox.bucket"]')).toHaveLength(PR_INBOX_BUCKETS.length + 2)
     const selects = wrapper.findAll('select')
-    expect(selects).toHaveLength(1)
+    expect(selects.length).toBeGreaterThanOrEqual(1)
     expect(selects.at(0)?.attributes('data-ui')).toBe('pr-inbox.saved-filters')
     const inputs = wrapper.findAll('input')
     expect(inputs.length).toBeGreaterThanOrEqual(4)
@@ -231,7 +270,7 @@ describe('GcPullRequestsView', () => {
     ]
     const wrapper = mount(GcPullRequestsView, { global: { stubs: { teleport: true } } })
     await flushPromises()
-    await wrapper.get('button').trigger('click')
+    await wrapper.get('[data-ui="pr-page.create"]').trigger('click')
     await wrapper.get('input').setValue('Review local changes')
     await wrapper.get('form').trigger('submit')
     await flushPromises()

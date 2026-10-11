@@ -57,6 +57,9 @@ export function providerFailureCopy(failure: PrInboxProviderFailure): string {
 }
 
 export const PR_INBOX_COPY = {
+  pageDescription: 'Review local changes and pull requests from connected providers.',
+  localScope: 'Local',
+  noAccounts: 'Connect a GitHub or GitLab account in Settings → Git host accounts to load provider pull requests.',
   tabs: 'Pull request inbox',
   allBuckets: 'All pull requests',
   draft: 'Draft',

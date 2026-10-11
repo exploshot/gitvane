@@ -6,11 +6,12 @@ import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 
 describe('GcLocalPullRequests', () => {
-  it('compiles and renders the empty repository branch', () => {
+  it('opens the creation form in a modal', () => {
     const pinia = createPinia()
     setActivePinia(pinia)
-    const wrapper = mount(GcLocalPullRequests, { global: { plugins: [pinia] } })
-    expect(wrapper.text()).toContain(LOCAL_PULL_REQUEST_COPY.noRepository)
+    const wrapper = mount(GcLocalPullRequests, { props: { open: true }, global: { plugins: [pinia], stubs: { teleport: true } } })
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain(LOCAL_PULL_REQUEST_COPY.createTitle)
     wrapper.unmount()
   })
 })

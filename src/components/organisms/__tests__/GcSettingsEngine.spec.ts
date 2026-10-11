@@ -130,7 +130,7 @@ describe('GcSettingsEngine', () => {
     expect(mocks.fetchRemote).toHaveBeenCalledTimes(1)
     expect(mocks.fetchRemote).toHaveBeenCalledWith('/repo', {
       remoteName: origin.name, refspecs: ['+refs/heads/*:refs/remotes/origin/*'], prune: true, downloadTags: true,
-    })
+    }, expect.objectContaining({ queryKey: expect.stringMatching(/^fetch:/), sequence: 1 }))
     const updates = wrapper.findAll(updateSelector)
     expect(updates).toHaveLength(2)
     expect(updates[0].text()).toContain('refs/remotes/origin/main')
@@ -160,7 +160,8 @@ describe('GcSettingsEngine', () => {
     await wrapper.get('[data-settings-engine-push]').trigger('click')
     await flushPromises()
     expect(mocks.pushBranch).toHaveBeenCalledTimes(1)
-    expect(mocks.pushBranch).toHaveBeenCalledWith('/repo', { remoteName: origin.name, branchName: 'main', force: false })
+    expect(mocks.pushBranch).toHaveBeenCalledWith('/repo', { remoteName: origin.name, branchName: 'main', force: false },
+      expect.objectContaining({ queryKey: expect.stringMatching(/^push:/), sequence: 1 }))
     expect(wrapper.get('[data-settings-engine-local-oid]').text()).toBe(pushed)
     expect(wrapper.get('[data-settings-engine-advertised-oid]').text()).toBe(SETTINGS_ENGINE_COPY.advertisedUnknown)
     expect(wrapper.text()).not.toContain('null')

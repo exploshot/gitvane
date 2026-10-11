@@ -5,6 +5,7 @@ import { IpcApiError } from '@/api/ipcResult'
 import { PREVIEW_COPY } from '@/constants/preview'
 import { REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { IpcError, PreviewConfigurationSource, PreviewIdentity, PreviewProposal, PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewUnavailable, ResolutionContext } from '@/types/generated/bindings'
 
 export interface PreviewState {
@@ -181,7 +182,7 @@ export const usePreviewStore = defineStore('preview', () => {
     if (repositoryPath === null) { state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: 'repository' } }); return }
     if (pullRequestId === null) { state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: 'pullRequest' } }); return }
     const tasks = useBackgroundTasksStore()
-    const taskId = tasks.begin({ kind: 'preview', repoPath: repositoryPath, identityKey: key, detail: PREVIEW_COPY.loading })
+    const taskId = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'preview', repoPath: repositoryPath, identityKey: key, detail: PREVIEW_COPY.loading })
     try {
       const resolved = await resolvePreviewIdentity(repositoryPath, pullRequestId, revision)
       if (!current(tabId, state)) return
@@ -446,7 +447,7 @@ export const usePreviewStore = defineStore('preview', () => {
     state.startBaselineGeneration = state.status.session?.generation ?? null
     ++state.sessionLookupGeneration
     const tasks = useBackgroundTasksStore()
-    const taskId = tasks.begin({ kind: 'preview', repoPath: repositoryPath, identityKey: state.key,
+    const taskId = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'preview', repoPath: repositoryPath, identityKey: state.key,
       cancel: () => { state.cancelRequested = true } })
     try {
       const result = await startPreview({ repositoryPath, identity })

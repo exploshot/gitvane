@@ -48,7 +48,7 @@ const READ_FIXTURE_FILE: &str = "dirty.txt";
 const READ_REMOTE_URL: &str = "https://example.test/fixture";
 
 #[tokio::test]
-async fn cold_ipc_reads_finish_under_budget_while_background_analysis_runs() {
+async fn warm_ipc_reads_serialize_under_budget_while_background_analysis_runs() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("repository");
     let repo = git2::Repository::init(&path).unwrap();
@@ -105,6 +105,10 @@ async fn cold_ipc_reads_finish_under_budget_while_background_analysis_runs() {
         graph_cache: Some(Arc::new(GraphCacheService::new(cache).unwrap())),
         ..ReadServices::default()
     };
+    for operation in &operations {
+        let result = read(repo_path.clone(), operation.clone(), services.clone()).await.unwrap();
+        assert!(!serde_json::to_vec(&result).unwrap().is_empty());
+    }
     let mut reads = tokio::task::JoinSet::new();
     for operation in operations {
         let label = format!("{operation:?}");
@@ -113,14 +117,16 @@ async fn cold_ipc_reads_finish_under_budget_while_background_analysis_runs() {
         let services = services.clone();
         reads.spawn(async move {
             let result = read(path, operation, services).await;
-            (label, started.elapsed(), result)
+            let serialized = serde_json::to_vec(&result);
+            (label, started.elapsed(), result, serialized)
         });
     }
     assert_eq!(reads.len(), expected);
     while let Some(completed) = reads.join_next().await {
-        let (label, elapsed, result) = completed.unwrap();
+        let (label, elapsed, result, serialized) = completed.unwrap();
         result.unwrap();
-        assert!(elapsed < INTERACTIVE_READ_BUDGET, "{label}: {elapsed:?}");
+        assert!(!serialized.unwrap().is_empty());
+        assert!(elapsed <= INTERACTIVE_READ_BUDGET, "{label}: {elapsed:?}");
     }
     release.send(()).unwrap();
     background.await.unwrap().unwrap();

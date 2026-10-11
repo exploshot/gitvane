@@ -26,6 +26,7 @@ import type { RepositoryProviderLink } from '@/composables/repositoryProviderLin
 import { ISSUE_OPEN_IN_PROVIDER_SHORTCUT, ISSUE_START_WORK_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_RELATION_SOURCE_IDS, ISSUE_ROW_HEIGHT_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
 import { useProvidersStore } from '@/stores/providers'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
@@ -379,7 +380,7 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
   const assigned = filter.value === ISSUE_FILTER_IDS.assigned
   trackerLoading.value = true
   trackerError.value = null
-  const taskId = background.begin({ kind: 'issues', repoPath: path, subject: copy.youtrack, identityKey: path })
+  const taskId = background.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'issues', repoPath: path, subject: copy.youtrack, identityKey: path })
   let failed = false
   let unavailable = false
   if (!more) {
@@ -545,7 +546,7 @@ async function loadPage(pageCursor: string | null, owner = generation, navigatio
   loadError.value = null
   try {
     const result = await background.track(
-      { kind: 'issues', repoPath: path, subject: target.fullPath, identityKey: path },
+      { phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'issues', repoPath: path, subject: target.fullPath, identityKey: path },
       () => commands.listProviderIssues(target, pageCursor, requestedState),
       {
         outcome: response => owner !== generation || requestId !== providerRequest || path !== props.repoPath

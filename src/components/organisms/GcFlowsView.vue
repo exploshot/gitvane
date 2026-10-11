@@ -27,6 +27,7 @@ import type {
 } from '@/types/generated/bindings'
 import type { NodeCanvasGraph, NodeCanvasNode, NodeCanvasState } from '@/types/nodeCanvas'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 
 type FlowTab = 'overview' | 'designer' | 'runs' | 'simulations' | 'versions'
 type FlowNode = FlowDefinition['nodes'][number]
@@ -391,7 +392,7 @@ function startExecution(): void {
   checkpointPending.value = true
   operationError.value = null
   executionPoll = setInterval(() => { void refreshExecutions(flow.summary.id) }, FLOW_EXECUTION_POLL_MS)
-  void backgroundTasks.track({ kind: 'flows', repoPath: repositoryPath, subject: flow.summary.name },
+  void backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'flows', repoPath: repositoryPath, subject: flow.summary.name },
     () => startFlowExecution(flow.summary.id, version, {
       repositoryPath, targetBranch, title, brief, plan: plan.length > 0 ? plan : null,
     })).then(execution => {
@@ -413,7 +414,7 @@ function actOnCheckpoint(action: 'approve' | 'reject' | 'stop', nodeId: string):
   executionPoll = setInterval(() => { void refreshExecutions(execution.flowId) }, FLOW_EXECUTION_POLL_MS)
   const run = action === 'approve' ? approveFlowExecution
     : action === 'reject' ? rejectFlowExecution : stopFlowExecution
-  void backgroundTasks.track({ kind: 'flows', repoPath: execution.package.repositoryPath, subject: execution.definition.name },
+  void backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'flows', repoPath: execution.package.repositoryPath, subject: execution.definition.name },
     () => run(execution.id, execution.revision)).then(updated => {
       if (executionList.value.phase === 'available') {
         executionList.value = {

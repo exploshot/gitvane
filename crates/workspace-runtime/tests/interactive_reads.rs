@@ -17,7 +17,7 @@ const FIXTURE_FILE: &str = "dirty.txt";
 const REMOTE_URL: &str = "https://example.test/fixture";
 const READ_DEADLINE: Duration = Duration::from_secs(10);
 const EXECUTING_DIFF_BYTES: usize = 64 * 1024 * 1024;
-const ANONYMOUS_JOB_KEY: &str = "gitvane:anonymous";
+const EXECUTION_START_SETTLE: Duration = Duration::from_millis(5);
 const INTERACTIVE_OPERATION_COUNT: usize = 4;
 const SLOW_JOB_TEST_CHILD: &str = "GITVANE_SLOW_ADMISSION_TEST_CHILD";
 const SLOW_JOB_QUERY_KEY: &str = "admission-slow-status";
@@ -68,6 +68,26 @@ async fn read(
     .unwrap()
 }
 
+async fn read_with_job(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    path: PathBuf,
+    operation: ReadOperation,
+    job: JobId,
+) -> ReadResult {
+    execute_read(
+        scope,
+        scheduler,
+        ReadServices::default(),
+        path,
+        operation,
+        Some(job),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn identical_interactive_refreshes_share_one_execution() {
     let root = tempfile::tempdir().unwrap();
@@ -82,6 +102,83 @@ async fn identical_interactive_refreshes_share_one_execution() {
     assert!(matches!(first, ReadResult::Status(_)));
     assert!(matches!(second, ReadResult::Status(_)));
     assert_eq!(scheduler.submitted_job_count(), 2);
+}
+
+#[tokio::test]
+async fn distinct_job_ids_join_a_queued_read_and_receive_the_same_result() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repository");
+    fixture(&path);
+    let scope = scope(&path);
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let capacity = scheduler.interactive_read_capacity();
+    let mut holders = Vec::new();
+    let mut releases = Vec::new();
+    for _ in 0..capacity {
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (release, waiting) = mpsc::channel();
+        let held = scheduler.clone();
+        holders.push(tokio::spawn(async move {
+            held.run(GitOperationKind::Read, None, None, move |_| {
+                entered.send(()).unwrap();
+                waiting.recv().unwrap();
+                Ok(())
+            })
+            .await
+        }));
+        releases.push(release);
+        started.await.unwrap();
+    }
+    assert_eq!(holders.len(), capacity);
+    let first_id = JobId { query_key: "queued-shared-read".to_owned(), sequence: 1 };
+    let second_id = JobId { query_key: "queued-shared-read".to_owned(), sequence: 2 };
+    let first = {
+        let scope = Arc::clone(&scope);
+        let scheduler = scheduler.clone();
+        let path = path.clone();
+        let job = first_id.clone();
+        tokio::spawn(async move {
+            read_with_job(scope, &scheduler, path, ReadOperation::Status {}, job).await
+        })
+    };
+    tokio::time::timeout(READ_DEADLINE, async {
+        while scheduler.submitted_job_count() == capacity {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let second = {
+        let scheduler = scheduler.clone();
+        let path = path.clone();
+        let job = second_id.clone();
+        tokio::spawn(async move {
+            read_with_job(scope, &scheduler, path, ReadOperation::Status {}, job).await
+        })
+    };
+    tokio::time::timeout(READ_DEADLINE, async {
+        while !matches!(scheduler.poll(&second_id), Ok(progress) if progress.phase == JobPhase::Queued) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(scheduler.submitted_job_count(), capacity + 1);
+    for release in releases {
+        release.send(()).unwrap();
+    }
+    for holder in holders {
+        holder.await.unwrap().unwrap();
+    }
+    let first_result = first.await.unwrap();
+    let second_result = second.await.unwrap();
+    assert_eq!(
+        serde_json::to_value(first_result).unwrap(),
+        serde_json::to_value(second_result).unwrap()
+    );
+    assert_eq!(scheduler.submitted_job_count(), capacity + 2);
+    assert_eq!(scheduler.poll(&first_id).unwrap().phase, JobPhase::Succeeded);
+    assert_eq!(scheduler.poll(&second_id).unwrap().phase, JobPhase::Succeeded);
 }
 
 #[tokio::test]
@@ -389,16 +486,18 @@ async fn a_read_issued_after_an_edit_does_not_join_an_executing_diff() {
     let first_scope = Arc::clone(&scope);
     let first_path = path.clone();
     let first_scheduler = scheduler.clone();
+    let running = JobId { query_key: "editing-diff-first".to_owned(), sequence: 1 };
+    let first_job = running.clone();
     let first = tokio::spawn(async move {
-        read(
+        read_with_job(
             first_scope,
             &first_scheduler,
             first_path,
             ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
+            first_job,
         )
         .await
     });
-    let running = JobId { query_key: ANONYMOUS_JOB_KEY.to_owned(), sequence: 2 };
     tokio::time::timeout(READ_DEADLINE, async {
         loop {
             if matches!(scheduler.poll(&running), Ok(progress) if progress.phase == JobPhase::Running)
@@ -424,6 +523,58 @@ async fn a_read_issued_after_an_edit_does_not_join_an_executing_diff() {
     assert!(current.is_empty());
     assert_eq!(scheduler.submitted_job_count(), 4);
     first.await.unwrap();
+}
+
+#[tokio::test]
+async fn identical_read_issued_after_execution_starts_runs_again() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repository");
+    fixture(&path);
+    std::fs::write(path.join(FIXTURE_FILE), vec![b'x'; EXECUTING_DIFF_BYTES]).unwrap();
+    let scope = scope(&path);
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let first_id = JobId { query_key: "executing-shared-read".to_owned(), sequence: 1 };
+    let second_id = JobId { query_key: "executing-shared-read".to_owned(), sequence: 2 };
+    let first = {
+        let scope = Arc::clone(&scope);
+        let scheduler = scheduler.clone();
+        let path = path.clone();
+        let job = first_id.clone();
+        tokio::spawn(async move {
+            read_with_job(
+                scope,
+                &scheduler,
+                path,
+                ReadOperation::DiffFiles {
+                    target: DiffTarget::WorkdirToIndex,
+                    tracked_only: false,
+                },
+                job,
+            )
+            .await
+        })
+    };
+    tokio::time::timeout(READ_DEADLINE, async {
+        while !matches!(scheduler.poll(&first_id), Ok(progress) if progress.phase == JobPhase::Running) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!first.is_finished());
+    tokio::time::sleep(EXECUTION_START_SETTLE).await;
+    let second = read_with_job(
+        scope,
+        &scheduler,
+        path,
+        ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
+        second_id.clone(),
+    )
+    .await;
+    assert!(matches!(second, ReadResult::DiffFiles(_)));
+    assert!(matches!(first.await.unwrap(), ReadResult::DiffFiles(_)));
+    assert_eq!(scheduler.submitted_job_count(), 4);
+    assert_eq!(scheduler.poll(&second_id).unwrap().phase, JobPhase::Succeeded);
 }
 
 #[tokio::test]

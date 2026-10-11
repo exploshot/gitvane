@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { WORKER_COPY, WORKER_LIMITS, WORKER_SUCCESS_EXIT_CODE, workerOutcomeLabel } from '@/constants/remoteWorkers'
 import { isWorkerLaunch, isWorkerOutput, isWorkerProfiles, sameWorkerOrigin, workerBytes } from '@/composables/remoteWorkerEvents'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
@@ -198,7 +199,7 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
         const insertedRun = this.runs[endpoint]
         if (insertedRun === undefined) throw new Error(WORKER_COPY.invalid)
         this.abandonTask(endpoint)
-        this.taskIds[endpoint] = useBackgroundTasksStore().begin({ kind: 'component-progress', repoPath: worktreePath,
+        this.taskIds[endpoint] = useBackgroundTasksStore().begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'component-progress', repoPath: worktreePath,
           subject: WORKER_COPY.running, identityKey: endpoint })
         this.finishTask(endpoint, insertedRun)
         this.refreshLeases(endpoint)

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { PROVIDER_COPY, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
 import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { providerReviewTaskKey, useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
@@ -228,7 +229,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       record.filesPageError = null
       const tasks = useBackgroundTasksStore()
       const identityKey = record.identityKey ?? taskIdentity(record.context)
-      const taskId = tasks.begin({ kind: 'pr-load', subject: taskSubject(record.context), identityKey })
+      const taskId = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'pr-load', subject: taskSubject(record.context), identityKey })
       record.loadTaskId = taskId
       try {
         const result = await commands.getProviderReview(repository(record.context), record.context.number)
@@ -268,7 +269,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             const message = diagnostic.slice('Files:'.length).trim()
             record.filesPageError = message
             diagnostics.splice(diagnostics.indexOf(diagnostic), 1)
-            const fileTask = tasks.begin({ kind: 'pr-files', subject: taskSubject(record.context), identityKey })
+            const fileTask = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'pr-files', subject: taskSubject(record.context), identityKey })
             tasks.report(fileTask, 0, result.data.request.changedFiles)
             tasks.fail(fileTask, message, retryAlways(() => { void this.load(id, 'pr-files') }))
             useToastStore().show({ key: `provider-review-files:${identityKey}`, kind: 'error', message: REVIEW_TAB_COPY.refreshFailed,
@@ -280,11 +281,11 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           const section = separator < 0 ? '' : diagnostic.slice(0, separator)
           const kind = diagnosticTaskKind(section)
           const message = separator < 0 ? diagnostic : diagnostic.slice(separator + 1).trim()
-          const diagnosticTask = tasks.begin({ kind, subject: taskSubject(record.context), identityKey })
+          const diagnosticTask = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind, subject: taskSubject(record.context), identityKey })
           tasks.fail(diagnosticTask, message, retryAlways(() => { void this.load(id, kind) }))
         }
         if (retryKind !== undefined && !reportedKinds.includes(retryKind)) {
-          const resolvedTask = tasks.begin({ kind: retryKind, subject: taskSubject(record.context), identityKey })
+          const resolvedTask = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: retryKind, subject: taskSubject(record.context), identityKey })
           tasks.settle(resolvedTask)
         }
         record.detail.diagnostics = []
@@ -324,7 +325,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const generation = record.generation
       const tasks = useBackgroundTasksStore()
       const taskKind = section === 'comments' ? 'pr-comments' : section === 'files' ? null : 'pr-checks'
-      const pageTaskId = taskKind === null ? null : tasks.begin({ kind: taskKind, subject: taskSubject(record.context),
+      const pageTaskId = taskKind === null ? null : tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: taskKind, subject: taskSubject(record.context),
         identityKey: record.identityKey ?? taskIdentity(record.context) })
       if (pageTaskId !== null) tasks.report(pageTaskId, detail[section].items.length, null)
       if (section === 'files') record.filesPaging = true
@@ -376,7 +377,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       record.filesPageError = null
       const tasks = useBackgroundTasksStore()
       const total = record.detail?.request.changedFiles ?? null
-      const taskId = tasks.begin({ kind: 'pr-files', subject: taskSubject(record.context),
+      const taskId = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'pr-files', subject: taskSubject(record.context),
         identityKey: record.identityKey ?? taskIdentity(record.context) })
       record.filesTaskId = taskId
       tasks.report(taskId, record.detail?.files.items.length ?? 0, total)

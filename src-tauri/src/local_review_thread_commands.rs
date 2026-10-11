@@ -1,17 +1,18 @@
 use shared_errors::Error;
 use shared_types::{
-    ListLocalReviewThreadsRequest, LocalCommitOid, LocalPullRequestId, LocalPullRequestProjection,
-    LocalPullRequestRecord, LocalPullRequestRevisionOid, LocalPullRequestState,
-    LocalRepositoryIdentity, LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewComment,
-    LocalReviewProjectionFailure, LocalReviewThread, LocalReviewThreadListOutcome,
-    LocalReviewThreadListing, LocalReviewThreadMutation, LocalReviewThreadMutationOutcome,
-    LocalReviewThreadRefusal, ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest,
+    JobId, ListLocalReviewThreadsRequest, LocalCommitOid, LocalPullRequestId,
+    LocalPullRequestProjection, LocalPullRequestRecord, LocalPullRequestRevisionOid,
+    LocalPullRequestState, LocalRepositoryIdentity, LocalReviewAnchorOutcome, LocalReviewAuthor,
+    LocalReviewComment, LocalReviewProjectionFailure, LocalReviewThread,
+    LocalReviewThreadListOutcome, LocalReviewThreadListing, LocalReviewThreadMutation,
+    LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal, ReplyLocalReviewThreadRequest,
+    ResolveLocalReviewThreadRequest,
 };
 use tauri::Window;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
-    GitOperationKind, run_custom_repository_mutation, run_repository_identity_operation,
+    GitOperationKind, run_custom_repository_mutation, run_repository_identity_job_operation,
 };
 use crate::local_command_support::{
     CLOCK_UNREPRESENTABLE, repository_identity, repository_path_str, store, unix_timestamp_secs,
@@ -280,9 +281,10 @@ pub async fn resolve_local_review_thread(
 #[specta::specta]
 pub async fn list_local_review_threads(
     request: ListLocalReviewThreadsRequest,
+    job: JobId,
 ) -> Result<LocalReviewThreadListOutcome, IpcError> {
     let repo_path = request.repository_path.clone();
-    run_repository_identity_operation(repo_path, GitOperationKind::Read, move |path| {
+    run_repository_identity_job_operation(repo_path, GitOperationKind::Read, job, move |path| {
         list_local_review_threads_impl(path, request)
     })
     .await

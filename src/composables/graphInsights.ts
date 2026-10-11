@@ -1,6 +1,6 @@
 import { commands } from '@/types/generated/bindings'
 import { unwrapIpc } from '@/api/ipcResult'
-import type { GraphDateMap, GraphDateMapOutcome, GraphDateSelection, GraphDateSelectionOutcome, GraphHeatMetric, GraphHeatRangeOutcome } from '@/types/generated/bindings'
+import type { GraphDateMap, GraphDateMapOutcome, GraphDateSelection, GraphDateSelectionOutcome, GraphHeatMetric, GraphHeatRangeOutcome, JobId } from '@/types/generated/bindings'
 import { GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 
 export type { GraphHeatMetric, GraphHeatRangeOutcome, GraphDateMap, GraphDateSelection } from '@/types/generated/bindings'
@@ -36,10 +36,10 @@ export function graphDateWindow(selection: GraphDateSelection | null): { first: 
 }
 
 export const graphInsightsIpc = {
-  dateMap: async (repoPath: string, snapshot: string): Promise<GraphDateMapOutcome> =>
-    unwrapIpc(await commands.getGraphDateMap(repoPath, snapshot)),
-  dateSelection: async (repoPath: string, snapshot: string, fromTimestamp: number, toTimestamp: number): Promise<GraphDateSelectionOutcome> =>
-    unwrapIpc(await commands.getGraphDateSelection(repoPath, { snapshot, fromTimestamp, toTimestamp })),
-  heatRange: async (repoPath: string, snapshot: string, start: number, count: number, metric: GraphHeatMetric): Promise<GraphHeatRangeOutcome> =>
-    unwrapIpc(await commands.getGraphHeatRange(repoPath, { snapshot, start, count, metric })),
+  dateMap: async (repoPath: string, snapshot: string, job: JobId): Promise<GraphDateMapOutcome> =>
+    unwrapIpc(await commands.getGraphDateMap(repoPath, snapshot, job)),
+  dateSelection: async (repoPath: string, snapshot: string, fromTimestamp: number, toTimestamp: number, job: JobId): Promise<GraphDateSelectionOutcome> =>
+    unwrapIpc(await commands.getGraphDateSelection(repoPath, { snapshot, fromTimestamp, toTimestamp }, job)),
+  heatRange: async (repoPath: string, snapshot: string, start: number, count: number, metric: GraphHeatMetric, job: JobId): Promise<GraphHeatRangeOutcome> =>
+    unwrapIpc(await commands.getGraphHeatRange(repoPath, { snapshot, start, count, metric }, job)),
 }

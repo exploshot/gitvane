@@ -1,4 +1,4 @@
-import type { DiffLine } from '@/types/generated/bindings'
+import type { DiffLine, JobId } from '@/types/generated/bindings'
 
 export type DiffContextDirection = 'up' | 'down'
 
@@ -10,6 +10,7 @@ export interface DiffContextGap {
   head: readonly DiffLine[]
   tail: readonly DiffLine[]
   loading: boolean
+  job?: JobId | null
   error: string | null
   allowUp: boolean
   allowDown: boolean

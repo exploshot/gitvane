@@ -6,7 +6,10 @@ import { MAX_LINE_NUMBER } from '@/constants/diff'
 import { DIFF_CONTEXT, DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import type { DiffContextDirection, DiffContextGap } from '@/constants/diffContext'
 import { commands } from '@/api/ipcCommands'
+import { ephemeralJobId } from '@/utils/jobId'
 import type { DiffContext, DiffFile, DiffLine } from '@/types/generated/bindings'
+
+const DIFF_CONTEXT_JOB_PREFIX = 'diff-context:'
 
 function lineNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_LINE_NUMBER
@@ -124,13 +127,14 @@ export function useDiffContext(
     const request = { cancelled: false }
     requests.set(id, request)
     const current = () => currentGeneration === generation && requests.get(id) === request && !request.cancelled
-    replace(id, item => ({ ...item, loading: true, error: null }))
+    const job = ephemeralJobId(DIFF_CONTEXT_JOB_PREFIX)
+    replace(id, item => ({ ...item, loading: true, job, error: null }))
     const count = Math.min(DIFF_CONTEXT.linesPerRequest, gap.count)
     const offset = direction === 'up' ? gap.count - count : 0
     const oldStart = gap.oldStart + offset
     const newStart = gap.newStart + offset
     try {
-      const result = await commands.getDiffContext(path, { context, oldStart, newStart, count })
+      const result = await commands.getDiffContext(path, { context, oldStart, newStart, count }, job)
       if (!current()) return
       if (result.status === 'error') { replace(id, item => ({ ...item, error: failure(result.error) })); return }
       if (result.status !== 'ok' || !contextLines(result.data, oldStart, newStart, count)) {
@@ -147,7 +151,7 @@ export function useDiffContext(
     } finally {
       if (currentGeneration === generation && requests.get(id) === request) {
         requests.delete(id)
-        replace(id, item => ({ ...item, loading: false }))
+        replace(id, item => ({ ...item, loading: false, job: null }))
       }
     }
   }

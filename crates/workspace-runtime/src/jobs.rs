@@ -113,6 +113,7 @@ struct State {
     sequence_order: VecDeque<String>,
     sequence_ledger: Option<JobSequenceLedger>,
     records: HashMap<JobId, Arc<Record>>,
+    read_aliases: HashMap<JobId, (JobId, PathBuf)>,
     order: VecDeque<JobId>,
     interactive_waiters: VecDeque<Arc<Record>>,
     background_waiters: VecDeque<Arc<Record>>,
@@ -355,6 +356,7 @@ impl GitScheduler {
                     sequence_order: VecDeque::new(),
                     sequence_ledger: None,
                     records: HashMap::new(),
+                    read_aliases: HashMap::new(),
                     order: VecDeque::new(),
                     interactive_waiters: VecDeque::new(),
                     background_waiters: VecDeque::new(),
@@ -369,8 +371,24 @@ impl GitScheduler {
     }
 
     pub fn poll(&self, job: &JobId) -> Result<JobProgress, Error> {
+        let pending_alias = {
+            let state = lock(&self.inner.state)?;
+            state
+                .read_aliases
+                .get(job)
+                .is_some_and(|(primary, _)| !state.records.contains_key(primary))
+        };
+        if pending_alias {
+            return Ok(JobProgress {
+                job: job.clone(),
+                phase: JobPhase::Queued,
+                completed_units: 0,
+                total_units: None,
+            });
+        }
         let record = self.record(job)?;
-        let progress = lock(&record.state)?.progress.clone();
+        let mut progress = lock(&record.state)?.progress.clone();
+        progress.job = job.clone();
         Ok(progress)
     }
 
@@ -380,7 +398,9 @@ impl GitScheduler {
         repository: &Path,
     ) -> Result<JobProgress, Error> {
         let record = self.record_for_repository(job, repository)?;
-        Ok(lock(&record.state)?.progress.clone())
+        let mut progress = lock(&record.state)?.progress.clone();
+        progress.job = job.clone();
+        Ok(progress)
     }
 
     pub fn retained_sequence_count(&self) -> Result<usize, Error> {
@@ -389,6 +409,10 @@ impl GitScheduler {
 
     pub fn submitted_job_count(&self) -> usize {
         self.inner.submitted_jobs.load(Ordering::Acquire)
+    }
+
+    pub fn registry_identity(&self) -> usize {
+        Arc::as_ptr(&self.inner) as usize
     }
 
     pub fn interactive_read_capacity(&self) -> usize {
@@ -412,15 +436,51 @@ impl GitScheduler {
 
     fn record(&self, job: &JobId) -> Result<Arc<Record>, Error> {
         validate_job(job)?;
-        lock(&self.inner.state)?.records.get(job).cloned().ok_or_else(|| Error::JobNotFound {
+        let state = lock(&self.inner.state)?;
+        let primary = match state.read_aliases.get(job) {
+            Some((primary, _)) => primary,
+            None => job,
+        };
+        state.records.get(primary).cloned().ok_or_else(|| Error::JobNotFound {
             query_key: job.query_key.clone(),
             sequence: job.sequence,
         })
     }
 
+    pub fn join_read_flight(
+        &self,
+        primary: &JobId,
+        joined: JobId,
+        repository: PathBuf,
+    ) -> Result<(), Error> {
+        validate_job(&joined)?;
+        if joined.query_key == ANONYMOUS_QUERY {
+            return Err(invalid("job query key is reserved"));
+        }
+        let mut state = lock(&self.inner.state)?;
+        if state.closed {
+            return Err(ipc(CLOSED));
+        }
+        if state.records.contains_key(&joined) || state.read_aliases.contains_key(&joined) {
+            return Err(invalid("job identity has already been submitted"));
+        }
+        state.read_aliases.insert(joined, (primary.clone(), repository));
+        Ok(())
+    }
+
+    pub fn discard_unregistered_read_aliases(&self, primary: &JobId) -> Result<(), Error> {
+        let mut state = lock(&self.inner.state)?;
+        if !state.records.contains_key(primary) {
+            state.read_aliases.retain(|_, (target, _)| target != primary);
+        }
+        Ok(())
+    }
+
     fn record_for_repository(&self, job: &JobId, repository: &Path) -> Result<Arc<Record>, Error> {
         let record = self.record(job)?;
-        if record.repository.as_deref() != Some(repository) {
+        let alias_repository =
+            lock(&self.inner.state)?.read_aliases.get(job).map(|(_, path)| path.clone());
+        if alias_repository.as_deref().or(record.repository.as_deref()) != Some(repository) {
             return Err(Error::JobNotFound {
                 query_key: job.query_key.clone(),
                 sequence: job.sequence,
@@ -450,7 +510,7 @@ impl GitScheduler {
         let record = self.record_for_repository(&request.job, repository)?;
         request_cancellation(&record, request.reason, RunningMutationPolicy::Interrupt)?;
         self.inner.admission_changed.notify_waiters();
-        Ok(lock(&record.state)?.progress.clone())
+        self.poll(&request.job)
     }
 
     pub fn supersede_reads(&self, job: &JobId) -> Result<(), Error> {
@@ -544,6 +604,7 @@ impl GitScheduler {
             repository,
             job,
             Instant::now(),
+            false,
             operation,
         )
         .await
@@ -561,16 +622,18 @@ impl GitScheduler {
         T: Serialize + Send + 'static,
         F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
     {
-        self.run_read_in_lane_started(kind, lane, repository, job, Instant::now(), operation).await
+        self.run_read_in_lane_started(kind, lane, repository, job, Instant::now(), false, operation)
+            .await
     }
 
-    pub async fn run_read_in_lane_started<T, F>(
+    pub(crate) async fn run_read_in_lane_started<T, F>(
         &self,
         kind: GitOperationKind,
         lane: JobLane,
         repository: Option<PathBuf>,
         job: Option<JobId>,
         submitted_at: Instant,
+        internal: bool,
         operation: F,
     ) -> Result<T, Error>
     where
@@ -592,6 +655,7 @@ impl GitScheduler {
             repository,
             job,
             submitted_at,
+            internal,
             operation,
         )
         .await
@@ -615,6 +679,7 @@ impl GitScheduler {
             None,
             Some(job),
             Instant::now(),
+            false,
         )?;
         let _guard = AsyncReadGuard(Arc::clone(&record), Arc::clone(&self.inner));
         acquire_admission(&self.inner, &record).await?;
@@ -670,6 +735,7 @@ impl GitScheduler {
             repository,
             job,
             Instant::now(),
+            false,
             operation,
         )
         .await
@@ -683,6 +749,7 @@ impl GitScheduler {
         repository: Option<PathBuf>,
         job: Option<JobId>,
         submitted_at: Instant,
+        internal: bool,
         operation: F,
     ) -> Result<T, Error>
     where
@@ -692,7 +759,7 @@ impl GitScheduler {
         let runtime =
             tokio::runtime::Handle::try_current().map_err(|_| ipc(RUNTIME_UNAVAILABLE))?;
         let RegisteredJob { record, mutation_slot, repository_slot, read_slot } =
-            self.register(kind, lane, interruption, repository, job, submitted_at)?;
+            self.register(kind, lane, interruption, repository, job, submitted_at, internal)?;
         let mut guard = QueuedGuard {
             record: Arc::clone(&record),
             inner: Arc::clone(&self.inner),
@@ -780,12 +847,13 @@ impl GitScheduler {
         repository: Option<PathBuf>,
         job: Option<JobId>,
         submitted_at: Instant,
+        internal: bool,
     ) -> Result<RegisteredJob, Error> {
         let mut state = lock(&self.inner.state)?;
         if state.closed {
             return Err(ipc(CLOSED));
         }
-        let explicit = job.is_some();
+        let explicit = job.is_some() && !internal;
         let job = match job {
             Some(job) => {
                 validate_job(&job)?;
@@ -802,7 +870,7 @@ impl GitScheduler {
                 JobId { query_key: ANONYMOUS_QUERY.to_string(), sequence: state.anonymous_sequence }
             }
         };
-        if state.records.contains_key(&job) {
+        if state.records.contains_key(&job) || state.read_aliases.contains_key(&job) {
             return Err(invalid("job identity has already been submitted"));
         }
         if explicit {
@@ -874,6 +942,11 @@ impl GitScheduler {
                 .put(&job.query_key, job.sequence)?;
             for (id, old) in &state.records {
                 if id.query_key == job.query_key {
+                    if !old.kind.is_mutation()
+                        && !matches!(lock(&old.state)?.progress.phase, JobPhase::Queued)
+                    {
+                        continue;
+                    }
                     request_cancellation(
                         old,
                         JobCancellationReason::SupersededByNewerRequest,
@@ -887,6 +960,7 @@ impl GitScheduler {
         for id in removable {
             state.order.retain(|ordered| ordered != &id);
             state.records.remove(&id).ok_or_else(|| invalid("job registry is inconsistent"))?;
+            state.read_aliases.retain(|_, (primary, _)| primary != &id);
         }
         if explicit
             && !state.latest_sequences.contains(&job.query_key)

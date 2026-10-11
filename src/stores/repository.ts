@@ -30,6 +30,7 @@ import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import type { TabId } from '@/stores/workspace'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
 import { useToastStore } from '@/stores/toasts'
 import { SCHEDULER_SATURATED_TOAST_KEY, TOAST_COPY } from '@/constants/toasts'
@@ -1157,7 +1158,7 @@ export const useRepositoryStore = defineStore('repository', {
       }
       tab.state.stagingBatch = { pending: true, progress: { verb, current: 0, total: targets.length }, failures: [] }
       const tasks = useBackgroundTasksStore()
-      const task = tasks.begin({ kind: 'component-progress', repoPath,
+      const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'component-progress', repoPath,
         subject: verb === 'stage' ? STAGING_COPY.staging : STAGING_COPY.unstaging })
       try {
         for (const [index, path] of targets.entries()) {
@@ -2051,7 +2052,7 @@ export const useRepositoryStore = defineStore('repository', {
       const tasks = useBackgroundTasksStore()
       const previous = entries.get(scope)
       if (previous !== undefined) tasks.abandon(previous.task)
-      const task = tasks.begin({ kind: 'repository-load', repoPath })
+      const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'repository-load', repoPath })
       const result = this.performRepositoryLoad(repoPath, scope, task).then((): RepositoryLoadResult => {
         const loaded = this.resolveTab(scope)
         if (entries.get(scope)?.result !== result || loaded?.state.repoPath !== repoPath) {

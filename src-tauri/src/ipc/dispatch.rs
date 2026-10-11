@@ -180,7 +180,7 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce() -> shared_errors::Result<T> + Send + 'static,
 {
-    repository_operation_on(scheduler()?, repo_path, kind, move |_| operation()).await
+    repository_operation_on(scheduler()?, repo_path, kind, None, move |_| operation()).await
 }
 
 // see NGG-344: the admitted common dir is the repository identity a caller
@@ -194,12 +194,38 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce(PathBuf) -> shared_errors::Result<T> + Send + 'static,
 {
-    repository_operation_on(scheduler()?, repo_path, kind, operation).await
+    repository_operation_on(scheduler()?, repo_path, kind, None, operation).await
+}
+
+pub async fn run_repository_identity_job_operation<T, F>(
+    repo_path: String,
+    kind: GitOperationKind,
+    job: JobId,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(PathBuf) -> shared_errors::Result<T> + Send + 'static,
+{
+    repository_operation_on(scheduler()?, repo_path, kind, Some(job), operation).await
 }
 
 pub async fn run_repository_workdir_operation<T, F>(
     repo_path: String,
     kind: GitOperationKind,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(PathBuf) -> shared_errors::Result<T> + Send + 'static,
+{
+    run_repository_workdir_job_operation(repo_path, kind, None, operation).await
+}
+
+pub async fn run_repository_workdir_job_operation<T, F>(
+    repo_path: String,
+    kind: GitOperationKind,
+    job: Option<JobId>,
     operation: F,
 ) -> Result<T, IpcError>
 where
@@ -215,7 +241,7 @@ where
     let AdmissionIdentity { common, admission, .. } =
         identity_on(scheduler()?, repo_path, admission_kind).await?;
     scheduler()?
-        .run(kind, Some(common), None, move |_| {
+        .run(kind, Some(common), job, move |_| {
             log_scope_result(
                 admission.local(),
                 repository_scope().validate_repository_admission(&admission),
@@ -229,6 +255,7 @@ async fn repository_operation_on<T, F>(
     scheduler: &GitScheduler,
     repo_path: String,
     kind: GitOperationKind,
+    job: Option<JobId>,
     operation: F,
 ) -> Result<T, IpcError>
 where
@@ -245,7 +272,7 @@ where
         identity_on(scheduler, repo_path, admission_kind).await?;
     let repository_identity = identity.clone();
     scheduler
-        .run(kind, Some(identity), None, move |_| {
+        .run(kind, Some(identity), job, move |_| {
             log_scope_result(
                 admission.local(),
                 repository_scope().validate_repository_admission(&admission),
@@ -359,11 +386,24 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce(HistoryAdmission) -> shared_errors::Result<T> + Send + 'static,
 {
+    run_history_query_job(repo_path, kind, None, operation).await
+}
+
+pub(crate) async fn run_history_query_job<T, F>(
+    repo_path: String,
+    kind: GitOperationKind,
+    job: Option<JobId>,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(HistoryAdmission) -> shared_errors::Result<T> + Send + 'static,
+{
     require_read_kind(kind)?;
     let admitted = HistoryAdmission(Arc::new(identity_on(scheduler()?, repo_path, kind).await?));
     let retained = HistoryAdmission(Arc::clone(&admitted.0));
     scheduler()?
-        .run(kind, Some(admitted.0.common.clone()), None, move |context| {
+        .run(kind, Some(admitted.0.common.clone()), job, move |context| {
             context.checkpoint()?;
             retained.checkpoint()?;
             let result = operation(admitted)?;

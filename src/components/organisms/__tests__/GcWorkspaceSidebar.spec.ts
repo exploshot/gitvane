@@ -1360,7 +1360,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(commands.listRemotes).toHaveBeenCalledWith(REPO_PATH)
     expect(commands.fetchRemote).toHaveBeenCalledWith(REPO_PATH, expect.objectContaining({
       remoteName: 'origin', prune: EXPLORER_FETCH_PRUNE, downloadTags: EXPLORER_FETCH_DOWNLOAD_TAGS,
-    }))
+    }), expect.objectContaining({ queryKey: expect.stringMatching(/^fetch:/), sequence: 1 }))
   })
 
 })

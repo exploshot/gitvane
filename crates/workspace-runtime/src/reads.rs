@@ -765,6 +765,7 @@ pub struct LaneReadRequest {
 }
 
 const SUPERSEDED_INFLIGHT_SEQUENCE: u32 = 0;
+const INFLIGHT_JOB_PREFIX: &str = "gitvane:read-flight:";
 
 #[derive(Clone, Copy)]
 struct WatchEpoch {
@@ -846,13 +847,32 @@ pub(crate) fn watch_changed(path: &str) -> Result<(), Error> {
 }
 
 type InflightRead = watch::Receiver<Option<Result<ReadResult, Error>>>;
-type InflightKey = (usize, PathBuf, String, JobLane, String, Option<u64>);
+type InflightKey = (usize, usize, PathBuf, String, JobLane, String, Option<u64>);
 
 struct InflightEntry {
     receiver: InflightRead,
     cancel: watch::Sender<bool>,
     waiters: AtomicUsize,
     joinable: AtomicBool,
+    key: InflightKey,
+    primary: JobId,
+    internal: bool,
+}
+
+impl InflightEntry {
+    fn close(&self) -> Result<(), Error> {
+        let flights = INFLIGHT_READS.get().ok_or_else(|| Error::Ipc {
+            detail: "in-flight read registry is unavailable".to_owned(),
+        })?;
+        let mut flights = flights.lock().map_err(|_| Error::Ipc {
+            detail: "in-flight read registry is unavailable".to_owned(),
+        })?;
+        self.joinable.store(false, Ordering::Release);
+        if flights.get(&self.key).is_some_and(|entry| std::ptr::eq(entry.as_ref(), self)) {
+            flights.remove(&self.key);
+        }
+        Ok(())
+    }
 }
 
 static INFLIGHT_READS: OnceLock<Mutex<HashMap<InflightKey, Arc<InflightEntry>>>> = OnceLock::new();
@@ -898,8 +918,7 @@ pub async fn execute_read_in_lane(
     request: LaneReadRequest,
 ) -> Result<ReadResult, Error> {
     let issued_at = Instant::now();
-    if request.job.is_some()
-        || request.lane != JobLane::Interactive
+    if request.lane != JobLane::Interactive
         || !matches!(
             &request.operation,
             ReadOperation::Status {}
@@ -921,6 +940,7 @@ pub async fn execute_read_in_lane(
     let revision = current_watch_revision(&path)?;
     let key = (
         Arc::as_ptr(&scope) as usize,
+        scheduler.registry_identity(),
         path.clone(),
         operation,
         request.lane,
@@ -935,6 +955,11 @@ pub async fn execute_read_in_lane(
         if let Some(entry) =
             flights.get(&key).filter(|entry| entry.joinable.load(Ordering::Acquire))
         {
+            if let Some(job) = &request.job {
+                if job != &entry.primary {
+                    scheduler.join_read_flight(&entry.primary, job.clone(), path.clone())?;
+                }
+            }
             entry.waiters.fetch_add(1, Ordering::AcqRel);
             (Arc::clone(entry), None)
         } else {
@@ -945,7 +970,8 @@ pub async fn execute_read_in_lane(
                         && candidate.2 == key.2
                         && candidate.3 == key.3
                         && candidate.4 == key.4
-                        && candidate.5 != key.5
+                        && candidate.5 == key.5
+                        && candidate.6 != key.6
                     {
                         entry.cancel.send_replace(true);
                     }
@@ -953,11 +979,24 @@ pub async fn execute_read_in_lane(
             }
             let (sender, receiver) = watch::channel(None);
             let (cancel, cancelled) = watch::channel(false);
+            let (primary, internal) = match &request.job {
+                Some(job) => (job.clone(), false),
+                None => {
+                    let sequence = crate::jobs::issue_job_sequence()?;
+                    (
+                        JobId { query_key: format!("{INFLIGHT_JOB_PREFIX}{sequence}"), sequence },
+                        true,
+                    )
+                }
+            };
             let entry = Arc::new(InflightEntry {
                 receiver,
                 cancel,
                 waiters: AtomicUsize::new(1),
                 joinable: AtomicBool::new(true),
+                key: key.clone(),
+                primary,
+                internal,
             });
             flights.insert(key.clone(), Arc::clone(&entry));
             (entry, Some((sender, cancelled)))
@@ -968,11 +1007,13 @@ pub async fn execute_read_in_lane(
         let scheduler = scheduler.clone();
         let worker_entry = Arc::clone(&entry);
         tokio::spawn(async move {
+            let mut request = request;
+            request.job = Some(worker_entry.primary.clone());
             let result = tokio::select! {
                 changed = cancelled.changed() => {
                     match changed {
                         Ok(()) => Err(Error::JobCancelled {
-                            query_key: key.2.clone(),
+                            query_key: key.3.clone(),
                             sequence: SUPERSEDED_INFLIGHT_SEQUENCE,
                             reason: format!("{:?}", JobCancellationReason::SupersededByNewerRequest),
                         }),
@@ -984,6 +1025,9 @@ pub async fn execute_read_in_lane(
                 result = execute_read_in_lane_inner(scope, &scheduler, services, path, request, Some(worker_entry.clone()), issued_at) => result,
             };
             sender.send_replace(Some(result));
+            if let Err(error) = scheduler.discard_unregistered_read_aliases(&worker_entry.primary) {
+                eprintln!("{error}");
+            }
             if let Some(flights) = INFLIGHT_READS.get() {
                 match flights.lock() {
                     Ok(mut flights) => {
@@ -1022,9 +1066,6 @@ async fn execute_read_in_lane_inner(
     let admission_scope = Arc::clone(&scope);
     let admitted = scheduler
         .run_read_in_lane(admission_kind(operation.kind()), lane, None, None, move |_| {
-            if let Some(flight) = &flight {
-                flight.joinable.store(false, Ordering::Release);
-            }
             let admission = admission_scope.admit(&path)?;
             Ok(AdmittedRepository {
                 canonical: admission.canonical().to_path_buf(),
@@ -1035,6 +1076,7 @@ async fn execute_read_in_lane_inner(
     let common = admitted.admission.common().to_path_buf();
     let authority =
         ReadAuthority::new(scope, Arc::clone(&admitted.admission), HistoryOwner::in_process());
+    let internal = flight.as_ref().is_some_and(|entry| entry.internal);
     scheduler
         .run_read_in_lane_started(
             operation.kind(),
@@ -1042,7 +1084,11 @@ async fn execute_read_in_lane_inner(
             Some(common),
             job,
             issued_at,
+            internal,
             move |context| {
+                if let Some(flight) = &flight {
+                    flight.close()?;
+                }
                 authority.scope.validate_repository_admission(&authority.admission)?;
                 context.checkpoint()?;
                 let path = authority.canonical_path()?;

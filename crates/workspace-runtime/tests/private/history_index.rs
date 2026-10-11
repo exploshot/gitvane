@@ -1831,7 +1831,7 @@ mod dispatch {
     }
     pub fn scheduler() -> GitScheduler {
         static SCHEDULER: std::sync::OnceLock<GitScheduler> = std::sync::OnceLock::new();
-        SCHEDULER.get_or_init(GitScheduler::default).clone()
+        SCHEDULER.get_or_init(|| GitScheduler::new(Default::default()).expect("scheduler")).clone()
     }
     pub fn grant_repository_identity(
         identity: shared_types::RepositoryIdentity,

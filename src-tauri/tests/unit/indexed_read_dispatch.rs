@@ -90,12 +90,14 @@ async fn indexed_wrapper_admission_and_populated_reads_bypass_two_held_ordinary_
             &scheduler,
             path.clone(),
             GitOperationKind::IndexedRead,
+            None,
             move |_| store::get_commit_range(&range_db, REPO_KEY, SNAPSHOT, 0, 1),
         );
         let progress = repository_operation_on(
             &scheduler,
             path.clone(),
             GitOperationKind::IndexedRead,
+            None,
             move |_| store::get_commit_index_status(&progress_db, REPO_KEY),
         );
         tokio::join!(range, progress)
@@ -125,9 +127,13 @@ async fn indexed_wrapper_refuses_revoked_repository_before_executing() {
     let (_root, path, identity, _db) = fixture();
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     assert_eq!(
-        repository_operation_on(&scheduler, path.clone(), GitOperationKind::IndexedRead, |_| Ok(
-            23_u32
-        ),)
+        repository_operation_on(
+            &scheduler,
+            path.clone(),
+            GitOperationKind::IndexedRead,
+            None,
+            |_| Ok(23_u32),
+        )
         .await
         .unwrap(),
         23
@@ -136,7 +142,7 @@ async fn indexed_wrapper_refuses_revoked_repository_before_executing() {
     let called = Arc::new(AtomicBool::new(false));
     let executed = Arc::clone(&called);
     let result =
-        repository_operation_on(&scheduler, path, GitOperationKind::IndexedRead, move |_| {
+        repository_operation_on(&scheduler, path, GitOperationKind::IndexedRead, None, move |_| {
             executed.store(true, Ordering::SeqCst);
             Ok(23_u32)
         })

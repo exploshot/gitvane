@@ -779,16 +779,16 @@ pub async fn begin_login(
             return Err(error);
         }
     };
-    if created {
-        if let Err(error) = mutate(
+    if created
+        && let Err(error) = mutate(
             Arc::clone(&store),
             profile_root,
             revision,
             AccountRegistryMutation::Add(profile.clone()),
-        ) {
-            remove_incomplete_profile(&store, &profile, &directory)?;
-            return Err(error);
-        }
+        )
+    {
+        remove_incomplete_profile(&store, &profile, &directory)?;
+        return Err(error);
     }
     let status = ModelProviderLoginStatus {
         account_id: Some(account_id.clone()),
@@ -931,12 +931,10 @@ async fn run_login(
                             let job = jobs.get_mut(account_id).ok_or_else(login_error)?;
                             job.status.terminal_fallback = true;
                         }
-                        if !opened {
-                            if let Some(url) = printed_login_url(&captured) {
-                                opened = true;
-                                tokio::task::spawn_blocking(move || open::that(url)).await
-                                    .map_err(|_| login_error())?.map_err(|_| login_error())?;
-                            }
+                        if !opened && let Some(url) = printed_login_url(&captured) {
+                            opened = true;
+                            tokio::task::spawn_blocking(move || open::that(url)).await
+                                .map_err(|_| login_error())?.map_err(|_| login_error())?;
                         }
                     }
                 } else {

@@ -4,6 +4,7 @@ import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
@@ -18,12 +19,14 @@ import {
   INSIGHTS_COPY as copy, INSIGHTS_DAY_MS, INSIGHTS_DEFAULT_DAYS, INSIGHTS_HEAT_CLASSES,
   INSIGHTS_HISTORY_DAYS, INSIGHTS_HOURS, INSIGHTS_POLL_MS, INSIGHTS_SELECTION_LIMIT,
   INSIGHTS_WEEKDAYS, INSIGHTS_EPOCH_WEEKDAY_OFFSET, INSIGHTS_CALENDAR_DAYS,
-  INSIGHTS_GROUPINGS, INSIGHTS_DATE_CHARS,
+  INSIGHTS_GROUPINGS, INSIGHTS_DATE_CHARS, INSIGHTS_LARGEST_INITIAL_LIMIT,
   INSIGHTS_DATE_PRESETS, INSIGHTS_PUNCH_HOUR_LABEL_STEP, INSIGHTS_PUNCH_LABEL_WIDTH,
   INSIGHTS_CHART_MIN_WIDTH, INSIGHTS_DIAMETER_FACTOR, INSIGHTS_CALENDAR_MAX_CELL,
   INSIGHTS_CALENDAR_SIDE_BY_SIDE_MAX_WEEKS, INSIGHTS_CALENDAR_GAP, INSIGHTS_CALENDAR_LABEL_WIDTH,
 } from '@/constants/repositoryInsights'
 import { useMessagesStore } from '@/stores/messages'
+import { UI_LOCALE } from '@/constants/locale'
+import { relativeShort } from '@/composables/useRelativeTime'
 import { commands } from '@/types/generated/bindings'
 import type {
   ActivityCommit, ActivityGrouping, ActivityQuery, ActivitySelection, IpcError, RepositoryActivity,
@@ -34,8 +37,8 @@ const emit = defineEmits<{ openCommit: [sha: string] }>()
 type InsightFailure = { code: string; message: string }
 
 const messages = useMessagesStore()
-const number = new Intl.NumberFormat()
-const month = new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' })
+const number = new Intl.NumberFormat(UI_LOCALE)
+const month = new Intl.DateTimeFormat(UI_LOCALE, { month: 'short', timeZone: 'UTC' })
 const today = Math.floor(Date.now() / INSIGHTS_DAY_MS)
 const earliest = today - INSIGHTS_HISTORY_DAYS + 1
 const fromDay = ref(today - INSIGHTS_DEFAULT_DAYS + 1)
@@ -45,6 +48,11 @@ const presetTabs = INSIGHTS_DATE_PRESETS.map(id => ({ id, label: id === 0 ? copy
 const groupingTabs = INSIGHTS_GROUPINGS.map(id => ({ id, label: copy[id] }))
 const selectedPreset = computed(() => INSIGHTS_DATE_PRESETS.find(days => fromDay.value === presetRange(days, today, earliest).from && throughDay.value === today) ?? null)
 const activity = shallowRef<RepositoryActivity | null>(null)
+const displayFromDay = ref(fromDay.value)
+const displayThroughDay = ref(throughDay.value)
+const displayGrouping = ref<ActivityGrouping>(grouping.value)
+const refreshing = ref(false)
+const largestExpanded = ref(false)
 const selected = ref<ActivitySelection | null>(null)
 const matching = shallowRef<ActivityCommit[]>([])
 const hasMore = ref(false)
@@ -60,13 +68,15 @@ let requestSerial = 0
 let timer: ReturnType<typeof setTimeout> | null = null
 
 useBackgroundStatusTask({ kind: 'component-progress', active: () => activity.value?.state !== 'unavailable'
-  && (loading.value || activity.value?.state === 'building' || !indexComplete.value && snapshot.value !== null),
+  && (loading.value || refreshing.value || activity.value?.state === 'building' || !indexComplete.value && snapshot.value !== null),
   repoPath: () => props.repoPath, subject: () => copy.loading })
 
 const available = computed(() => activity.value?.state === 'ready' ? activity.value : null)
+const visibleLargest = computed(() => largestExpanded.value ? available.value?.largest ?? []
+  : available.value?.largest.slice(0, INSIGHTS_LARGEST_INITIAL_LIMIT) ?? [])
 const calendarCounts = computed(() => new Map(available.value?.calendar.map(day => [day.day, day.commits]) ?? []))
-const calendarStart = computed(() => Math.max(fromDay.value, throughDay.value - INSIGHTS_CALENDAR_DAYS + 1))
-const calendarDays = computed(() => Array.from({ length: throughDay.value - calendarStart.value + 1 }, (_, index) => {
+const calendarStart = computed(() => Math.max(displayFromDay.value, displayThroughDay.value - INSIGHTS_CALENDAR_DAYS + 1))
+const calendarDays = computed(() => Array.from({ length: displayThroughDay.value - calendarStart.value + 1 }, (_, index) => {
   const day = calendarStart.value + index
   return { day, commits: calendarCounts.value.get(day) ?? 0 }
 }))
@@ -81,7 +91,7 @@ const chartRows = computed(() => {
   if (rows.length === 0) return []
   const byPeriod = new Map(rows.map(row => [periodStart(row.startDay), row]))
   const result: typeof rows = []
-  for (let day = periodStart(fromDay.value); day <= throughDay.value; day = nextPeriod(day)) {
+  for (let day = periodStart(displayFromDay.value); day <= displayThroughDay.value; day = nextPeriod(day)) {
     const row = byPeriod.get(day)
     result.push(row ?? { startDay: day, commits: 0, additions: 0, deletions: 0 })
   }
@@ -89,14 +99,14 @@ const chartRows = computed(() => {
 })
 const calendarOffset = computed(() => (calendarStart.value + INSIGHTS_EPOCH_WEEKDAY_OFFSET) % INSIGHTS_WEEKDAYS.length)
 const calendarColumns = computed(() => Math.ceil((calendarOffset.value + calendarDays.value.length) / INSIGHTS_WEEKDAYS.length))
-const calendarRangeWeeks = computed(() => Math.ceil((throughDay.value - fromDay.value + 1) / INSIGHTS_WEEKDAYS.length))
+const calendarRangeWeeks = computed(() => Math.ceil((displayThroughDay.value - displayFromDay.value + 1) / INSIGHTS_WEEKDAYS.length))
 const compactCalendar = computed(() => calendarRangeWeeks.value <= INSIGHTS_CALENDAR_SIDE_BY_SIDE_MAX_WEEKS)
 const calendarCell = computed(() => compactCalendar.value ? INSIGHTS_CALENDAR_MAX_CELL : calendarCellSize(calendarWidth.value, calendarColumns.value))
 const calendarGridWidth = computed(() => INSIGHTS_CALENDAR_LABEL_WIDTH + INSIGHTS_CALENDAR_GAP
   + calendarColumns.value * calendarCell.value + (calendarColumns.value - 1) * INSIGHTS_CALENDAR_GAP)
 const calendarCells = computed(() => Array.from({ length: calendarColumns.value * INSIGHTS_WEEKDAYS.length }, (_, index) => {
   const day = calendarStart.value - calendarOffset.value + index
-  const inRange = day >= calendarStart.value && day <= throughDay.value
+  const inRange = day >= calendarStart.value && day <= displayThroughDay.value
   return { day, inRange, commits: inRange ? calendarCounts.value.get(day) ?? 0 : 0 }
 }))
 const monthLabels = computed(() => {
@@ -117,14 +127,14 @@ const punchRows = computed(() => INSIGHTS_WEEKDAYS.map((weekday, index) => ({
 })))
 
 function periodStart(day: number): number {
-  if (grouping.value === 'day') return day
-  if (grouping.value === 'week') return day - (day + INSIGHTS_EPOCH_WEEKDAY_OFFSET) % INSIGHTS_WEEKDAYS.length
+  if (displayGrouping.value === 'day') return day
+  if (displayGrouping.value === 'week') return day - (day + INSIGHTS_EPOCH_WEEKDAY_OFFSET) % INSIGHTS_WEEKDAYS.length
   const value = new Date(day * INSIGHTS_DAY_MS)
   return Math.floor(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), 1) / INSIGHTS_DAY_MS)
 }
 function nextPeriod(day: number): number {
-  if (grouping.value === 'day') return day + 1
-  if (grouping.value === 'week') return day + INSIGHTS_WEEKDAYS.length
+  if (displayGrouping.value === 'day') return day + 1
+  if (displayGrouping.value === 'week') return day + INSIGHTS_WEEKDAYS.length
   const value = new Date(day * INSIGHTS_DAY_MS)
   return Math.floor(Date.UTC(value.getUTCFullYear(), value.getUTCMonth() + 1, 1) / INSIGHTS_DAY_MS)
 }
@@ -162,6 +172,7 @@ function unavailable(reason: 'repository' | 'remoteSession' = 'repository'): voi
   clearTimer()
   activity.value = { state: 'unavailable', reason }
   loading.value = false
+  refreshing.value = false
   snapshot.value = null
   indexComplete.value = true
   selected.value = null
@@ -174,6 +185,7 @@ function failed(error: InsightFailure): void {
     text: `${error.code}: ${error.message}` })
   activity.value = null
   loading.value = false
+  refreshing.value = false
   snapshot.value = null
   indexComplete.value = true
   selected.value = null
@@ -209,9 +221,22 @@ async function load(owner: number, append = false): Promise<void> {
     const result = await commands.getRepositoryActivity(repo, token, request)
     if (!isCurrent()) return
     if (result.status === 'error') { handleError(result.error); return }
-    activity.value = result.data
-    if (result.data.state === 'unavailable') clearTimer()
-    if (result.data.state === 'building') schedule(owner, token)
+    if (result.data.state === 'ready') {
+      if (displayFromDay.value !== request.fromDay || displayThroughDay.value !== request.throughDay
+        || displayGrouping.value !== request.grouping) largestExpanded.value = false
+      activity.value = result.data
+      displayFromDay.value = request.fromDay
+      displayThroughDay.value = request.throughDay
+      displayGrouping.value = request.grouping
+      refreshing.value = false
+    } else if (result.data.state === 'building') {
+      refreshing.value = true
+      schedule(owner, token)
+    } else {
+      activity.value = result.data
+      refreshing.value = false
+      clearTimer()
+    }
     if (result.data.state === 'ready' && request.selection !== null && result.data.matches !== null) {
       matching.value = append ? [...matching.value, ...result.data.matches.commits] : result.data.matches.commits
       hasMore.value = result.data.matches.hasMore
@@ -228,7 +253,7 @@ function schedule(owner: number, token: string): void {
 }
 function shouldPoll(): boolean {
   return activity.value?.state !== 'unavailable'
-    && (!indexComplete.value || activity.value?.state === 'building')
+    && (!indexComplete.value || refreshing.value || activity.value?.state === 'building')
 }
 async function poll(owner: number, token: string): Promise<void> {
   const repo = props.repoPath
@@ -254,6 +279,7 @@ async function start(repo: string | null): Promise<void> {
   const owner = ++generation
   clearTimer()
   activity.value = null
+  refreshing.value = false
   snapshot.value = null
   indexComplete.value = false
   selected.value = null
@@ -301,7 +327,6 @@ watch(() => props.repoPath, repo => { void start(repo) }, { immediate: true })
 watch([fromDay, throughDay, grouping], () => {
   if (snapshot.value === null) return
   if (activity.value?.state === 'unavailable') { void load(generation); return }
-  activity.value = null
   selected.value = null
   matching.value = []
   hasMore.value = false
@@ -327,6 +352,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
         </template>
       </GcToolbar>
     </header>
+    <p v-if="available !== null && (loading || refreshing || !available.isComplete)" class="insights-refresh-status" role="status">{{ copy.refreshing }}</p>
     <GcEmptyState v-if="activity?.state === 'unavailable'" data-ui="insights.unavailable" icon="warning" layout="stage"
       :line="activity.reason === 'remoteSession' ? copy.remoteSessionUnavailable : copy.unavailable" />
     <div v-else-if="available === null && (loading || activity?.state === 'building')" data-ui="insights.loading" class="insights-skeleton" :aria-label="copy.loadingState">
@@ -342,7 +368,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
       </div>
       <div class="insights-grid">
         <div class="insights-calendar-row" :class="{ 'insights-calendar-row--compact': compactCalendar }">
-        <GcInsightsChartFrame class="insights-paired-card" :title="copy.calendar" :subtitle="calendarStart > fromDay ? copy.calendarWindow : undefined">
+        <GcInsightsChartFrame class="insights-paired-card" :title="copy.calendar" :subtitle="calendarStart > displayFromDay ? copy.calendarWindow : undefined">
           <GcEmptyState v-if="!hasCalendarActivity" icon="clock" :line="copy.noActivity" layout="stage" />
           <div v-else ref="calendarHost" class="insights-calendar-host">
             <div class="insights-calendar-content" :style="{ width: `${calendarGridWidth}px` }">
@@ -354,8 +380,8 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
                   :class="heat(day.commits, calendarPeak)" :disabled="day.commits === 0"
                   :style="{ gridColumn: calendarColumn(day.day), gridRow: calendarRow(day.day) }"
                   :aria-hidden="!day.inRange || undefined"
-                  :aria-label="day.inRange ? copy.dayCell(date(day.day), day.commits) : undefined"
-                  :title="day.inRange ? copy.dayCell(date(day.day), day.commits) : undefined"
+                  :aria-label="day.inRange ? copy.dayCell(date(day.day), number.format(day.commits)) : undefined"
+                  :title="day.inRange ? copy.dayCell(date(day.day), number.format(day.commits)) : undefined"
                   @click="choose(day.day, day.day)" />
               </div>
             </div>
@@ -370,12 +396,12 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
           </tr></thead><tbody><tr v-for="row in punchRows" :key="row.weekday"><th scope="row">{{ row.weekday }}</th>
             <td v-for="cell in row.cells" :key="cell.hour"><GcButton unstyled type="button" class="insights-punch-cell"
               :style="{ width: `${punchDotRadius(cell.commits) * INSIGHTS_DIAMETER_FACTOR}px`, height: `${punchDotRadius(cell.commits) * INSIGHTS_DIAMETER_FACTOR}px`, opacity: punchOpacity(cell.commits, punchPeak) }"
-              :disabled="cell.commits === 0" :aria-label="copy.punchCell(row.weekday, cell.hour, cell.commits)"
-              :title="copy.punchCell(row.weekday, cell.hour, cell.commits)" @click="choose(fromDay, throughDay, cell.weekday, cell.hour)" /></td>
+              :disabled="cell.commits === 0" :aria-label="copy.punchCell(row.weekday, cell.hour, number.format(cell.commits))"
+              :title="copy.punchCell(row.weekday, cell.hour, number.format(cell.commits))" @click="choose(displayFromDay, displayThroughDay, cell.weekday, cell.hour)" /></td>
           </tr></tbody></table></div>
-          <template #legend><span :aria-label="copy.punchLegend(0)">0</span><span v-for="(level, index) in INSIGHTS_HEAT_CLASSES" :key="index" class="insights-legend-dot"
+          <template #legend><span :aria-label="copy.punchLegend(number.format(0))">{{ number.format(0) }}</span><span v-for="(level, index) in INSIGHTS_HEAT_CLASSES" :key="index" class="insights-legend-dot"
             :style="{ width: `${punchRadius(index + 1, INSIGHTS_HEAT_CLASSES.length) * INSIGHTS_DIAMETER_FACTOR}px`, height: `${punchRadius(index + 1, INSIGHTS_HEAT_CLASSES.length) * INSIGHTS_DIAMETER_FACTOR}px`, opacity: punchOpacity(index + 1, INSIGHTS_HEAT_CLASSES.length) }"
-            :title="copy.punchLegend(Math.round((index + 1) / INSIGHTS_HEAT_CLASSES.length * punchPeak))" /><span :aria-label="copy.punchLegend(punchPeak)">{{ number.format(punchPeak) }}</span></template>
+            :title="copy.punchLegend(number.format(Math.round((index + 1) / INSIGHTS_HEAT_CLASSES.length * punchPeak)))" /><span :aria-label="copy.punchLegend(number.format(punchPeak))">{{ number.format(punchPeak) }}</span></template>
         </GcInsightsChartFrame>
         </div>
         <GcInsightsChartFrame :title="copy.volume" :subtitle="copy.volumeSummary(number.format(totals.commits))">
@@ -384,19 +410,23 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
         </GcInsightsChartFrame>
         <GcInsightsChartFrame :title="copy.churn" :subtitle="copy.churnSummary(number.format(totals.additions), number.format(totals.deletions))">
           <GcInsightsBarChart :rows="chartRows" mode="churn" :label="copy.churn" @select="chooseVolume" />
-          <template #legend><span class="text-green">● {{ copy.additions }}</span><span class="text-red">● {{ copy.deletions }}</span></template>
+          <template #controls><span class="insights-churn-legend"><span class="text-green">● {{ copy.additions }}</span><span class="text-red">● {{ copy.deletions }}</span></span></template>
         </GcInsightsChartFrame>
       <section :aria-label="copy.largest" class="insights-card">
         <GcSectionHeader variant="panel" as="h3" :title="copy.largest" class="mb-gc-10" />
         <GcEmptyState v-if="available.largest.length === 0" icon="clock" :line="copy.empty" />
-        <ul v-else class="space-y-gc-4">
-          <li v-for="commit in available.largest" :key="commit.sha">
-            <GcButton unstyled type="button" class="w-full text-left hover:text-ac" @click="emit('openCommit', commit.sha)">
-              <span class="font-mono"><GcOidToken :oid="commit.sha" mode="short" /></span> {{ commit.summary }}
-              <span class="text-tx3"> · +{{ commit.additions }} −{{ commit.deletions }}</span>
-            </GcButton>
+        <ul v-else class="insights-largest-list">
+          <li v-for="commit in visibleLargest" :key="commit.sha">
+            <GcListRow density="compact" :title="commit.summary" @click="emit('openCommit', commit.sha)">
+              <template #leading><GcOidToken :oid="commit.sha" mode="short" /></template>
+              <template #title><span class="insights-commit-subject" :title="commit.summary">{{ commit.summary }}</span></template>
+              <template #subtitle>{{ commit.author }} · {{ relativeShort(commit.timestamp, Date.now()) }}</template>
+              <template #meta><span class="insights-line-count text-green">+{{ number.format(commit.additions) }}</span><span class="insights-line-count text-red">−{{ number.format(commit.deletions) }}</span></template>
+            </GcListRow>
           </li>
         </ul>
+        <GcButton v-if="!largestExpanded && available.largest.length > INSIGHTS_LARGEST_INITIAL_LIMIT" data-ui="insights.largest.more"
+          size="compact" type="button" class="mt-gc-10" @click="largestExpanded = true">{{ copy.showMore }}</GcButton>
       </section>
       <section v-if="selected !== null" data-ui="insights.matches" :aria-label="copy.matches" class="insights-card">
         <GcSectionHeader variant="panel" as="h3" :title="copy.matches" class="mb-gc-10" />
@@ -454,6 +484,11 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
 .insights-punch th:first-child { width: var(--gc-size-28); }
 .insights-punch td { height: var(--gc-size-28); text-align: center; }
 .insights-punch-cell { display: block; margin: auto; padding: 0; border: 0; border-radius: 50%; background: var(--gc-green); }
+.insights-refresh-status { color: var(--gc-tx3); font-size: var(--gc-size-11); }
+.insights-churn-legend { display: flex; gap: var(--gc-size-10); color: var(--gc-tx3); font-size: var(--gc-size-11); }
+.insights-largest-list { display: grid; gap: var(--gc-size-2); }
+.insights-commit-subject { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.insights-line-count { display: inline-block; min-width: var(--gc-size-90); text-align: right; font-variant-numeric: tabular-nums; }
 .insights-skeleton { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gc-size-14); }
 .insights-skeleton span { min-height: var(--gc-size-120); border-radius: var(--gc-size-8); background: var(--gc-elev2); }
 @media (min-width: 48rem) { .insights-calendar-row--compact { grid-template-columns: max-content minmax(0, 1fr); } .insights-calendar-row--compact .insights-paired-card { display: flex; flex-direction: column; justify-content: center; } .insights-calendar-row--compact .insights-calendar-host { width: max-content; max-width: 100%; } }

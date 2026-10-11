@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 const UNRELATED_RETIREMENT_WAIT: Duration = Duration::from_millis(100);
 
 #[tokio::test]
-async fn complete_history_reports_activity_building_until_cache_is_ready() {
+async fn complete_history_exposes_partial_activity_during_backfill() {
     use shared_types::repository_insights::{ActivityGrouping, ActivityQuery, RepositoryActivity};
 
     const SNAPSHOT: &str = "activity-backfill-snapshot";
@@ -76,7 +76,7 @@ async fn complete_history_reports_activity_building_until_cache_is_ready() {
     store::begin_repository_activity(&database, STORE_KEY, SNAPSHOT, 0).expect("begin backfill");
     assert!(matches!(
         service.activity(&admission, SNAPSHOT, &query).expect("backfill in progress"),
-        RepositoryActivity::Building
+        RepositoryActivity::Ready { .. }
     ));
     store::finish_repository_activity(&database, STORE_KEY, SNAPSHOT, 0, &HashSet::new())
         .expect("finish backfill");

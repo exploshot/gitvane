@@ -50,6 +50,7 @@ fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
         ActivityCommit {
             sha: format!("{:040x}", 1),
             summary: "one".into(),
+            author: "Author".into(),
             timestamp: DAY + 3_600,
             additions: 4,
             deletions: 2,
@@ -57,6 +58,7 @@ fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
         ActivityCommit {
             sha: format!("{:040x}", 2),
             summary: "two".into(),
+            author: "Author".into(),
             timestamp: DAY + 7_200,
             additions: 9,
             deletions: 1,
@@ -72,6 +74,13 @@ fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
             .expect("first append"),
         1
     );
+    let (partial_coverage, partial_days) =
+        store::get_repository_activity_days(&db, "repo", "first", 1, 1)
+            .expect("partial read")
+            .expect("partial cache");
+    assert_eq!(partial_coverage, 1);
+    assert_eq!(partial_days.len(), 1);
+    assert_eq!(partial_days[0].additions, commits[0].additions);
     assert_eq!(
         store::append_repository_activity(&db, "repo", "first", 1, 1, &commits[1..])
             .expect("second append"),
@@ -148,6 +157,7 @@ fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
     let third = ActivityCommit {
         sha: format!("{:040x}", 3),
         summary: "third".into(),
+        author: "Author".into(),
         timestamp: 2 * DAY + 10_800,
         additions: 5,
         deletions: 0,
@@ -462,6 +472,7 @@ fn digest_and_cache_capacity_are_bounded_without_changing_durable_schema() {
         let activity = shared_types::repository_insights::ActivityCommit {
             sha: commit.sha.clone(),
             summary: commit.summary.clone(),
+            author: "Author".into(),
             timestamp: commit.committer.timestamp,
             additions: 1,
             deletions: 0,

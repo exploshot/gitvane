@@ -728,6 +728,7 @@ fn index_snapshot(
                     .map(|(node, (additions, deletions))| ActivityCommit {
                         sha: node.sha.clone(),
                         summary: node.summary.clone(),
+                        author: node.author.name.clone(),
                         timestamp: node.committer.timestamp,
                         additions,
                         deletions,

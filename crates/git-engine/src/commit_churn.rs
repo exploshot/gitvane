@@ -8,6 +8,12 @@ use crate::repository::{git_err, open_captured_repository};
 const OPERATION: &str = "commit_churn";
 const COUNT_OVERFLOW: &str = "commit churn exceeds the supported range";
 
+pub enum LineStatisticsPolicy {
+    NonMergeCommits,
+}
+
+pub const LINE_STATISTICS_POLICY: LineStatisticsPolicy = LineStatisticsPolicy::NonMergeCommits;
+
 pub fn commit_churn<C>(
     snapshot: &CommitHistorySnapshot,
     nodes: &[CommitNode],
@@ -23,6 +29,12 @@ where
         checkpoint()?;
         let oid = Oid::from_str(&node.sha).map_err(|error| git_err(OPERATION, error))?;
         let commit = repository.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
+        if matches!(LINE_STATISTICS_POLICY, LineStatisticsPolicy::NonMergeCommits)
+            && commit.parent_count() > 1
+        {
+            churn.push((0, 0));
+            continue;
+        }
         let tree = commit.tree().map_err(|error| git_err(OPERATION, error))?;
         let previous = if commit.parent_count() == 0 {
             None

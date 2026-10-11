@@ -18,7 +18,7 @@ enableAutoUnmount(afterEach)
 
 const today = Math.floor(Date.now() / INSIGHTS_DAY_MS)
 const sha = 'a'.repeat(40)
-const commit = { sha, summary: 'A repository commit',
+const commit = { sha, summary: 'A repository commit', author: 'Author',
   timestamp: today * INSIGHTS_DAY_MS / (INSIGHTS_SECONDS_PER_MINUTE * INSIGHTS_MINUTES_PER_HOUR),
   additions: 7, deletions: 2 }
 
@@ -278,7 +278,7 @@ describe('repository insights', () => {
     }))
   })
 
-  it('shows totals, date presets, axes, legends, and explicit author unavailability', async () => {
+  it('shows totals, date presets, axes, legends, and commit authors', async () => {
     const wrapper = mountInsights()
     await flushPromises()
     expect(wrapper.find('.insights-stats').text()).toContain('Total commits1')
@@ -288,11 +288,74 @@ describe('repository insights', () => {
     expect(wrapper.findAll('.insights-legend-dot')).toHaveLength(5)
     expect(wrapper.findAll('.insights-y-axis')).toHaveLength(2)
     expect(wrapper.findAll('.insights-x-axis')).toHaveLength(2)
+    expect(wrapper.get('.insights-largest-list').text()).toContain('Author')
     await wrapper.get('.insights-presets button:first-child').trigger('click')
     await flushPromises()
     expect(commands.getRepositoryActivity).toHaveBeenLastCalledWith('/repo', 'snapshot', expect.objectContaining({
       fromDay: today - 29, throughDay: today,
     }))
+  })
+
+  it('keeps the previous range visible while a new range waits for activity', async () => {
+    const wrapper = mountInsights()
+    await flushPromises()
+    await wrapper.get('.insights-presets button:first-child').trigger('click')
+    await flushPromises()
+    let resolveRange: (value: unknown) => void = () => {}
+    commands.getRepositoryActivity.mockReturnValueOnce(new Promise(resolve => { resolveRange = resolve }))
+    await wrapper.get('.insights-presets button:nth-child(2)').trigger('click')
+    expect(wrapper.find('[data-ui="insights.loading"]').exists()).toBe(false)
+    expect(wrapper.get('.insights-stats').text()).toContain('Total commits1')
+    expect(wrapper.get('[role="status"]').text()).toContain('Updating the selected range')
+    expect(wrapper.findAll('.insights-presets [aria-selected="true"]')).toHaveLength(1)
+    resolveRange({ status: 'ok', data: activity() })
+    await flushPromises()
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+  })
+
+  it('limits largest commits and formats line counts in English', async () => {
+    const largest = Array.from({ length: 12 }, (_, index) => ({
+      ...commit, sha: index.toString(16).padStart(sha.length, '0'),
+      additions: 1_500_000 + index, deletions: 2_000 + index,
+    }))
+    commands.getRepositoryActivity.mockResolvedValue({ status: 'ok', data: { ...activity(), largest } })
+    const wrapper = mountInsights()
+    await flushPromises()
+    expect(wrapper.findAll('.insights-largest-list li')).toHaveLength(10)
+    expect(wrapper.get('.insights-largest-list').text()).toContain('1,500,000')
+    expect(wrapper.get('.insights-largest-list').text()).toContain('2,000')
+    await wrapper.get('[data-ui="insights.largest.more"]').trigger('click')
+    expect(wrapper.findAll('.insights-largest-list li')).toHaveLength(12)
+    await wrapper.get('.insights-largest-list button').trigger('click')
+    expect(wrapper.emitted('openCommit')).toEqual([[largest[0]?.sha]])
+  })
+
+  it('places deletions below the shared axis and the legend in the heading', async () => {
+    const wrapper = mountInsights()
+    await flushPromises()
+    const churn = wrapper.get('section[aria-label="Lines added and deleted"]')
+    expect(churn.get('.insights-frame-heading .insights-churn-legend').text()).toContain('deleted')
+    const zero = Number(churn.get('.insights-zero-line').attributes('y1'))
+    const added = churn.get('.insights-additions-bar')
+    const deleted = churn.get('.insights-deletions-bar')
+    expect(Number(added.attributes('y'))).toBeLessThan(zero)
+    expect(Number(deleted.attributes('y'))).toBe(zero)
+    expect(Number(deleted.attributes('height'))).toBeGreaterThan(0)
+  })
+
+  it('uses English grouping for totals, chart axes, and tooltips', async () => {
+    commands.getRepositoryActivity.mockResolvedValue({ status: 'ok', data: {
+      ...activity(),
+      calendar: [{ day: today, commits: 1, additions: 1_500_000, deletions: 2_000 }],
+      volume: [{ startDay: today, commits: 1, additions: 1_500_000, deletions: 2_000 }],
+    } })
+    const wrapper = mountInsights()
+    await flushPromises()
+    expect(wrapper.get('.insights-stats').text()).toContain('1,500,000')
+    const churn = wrapper.get('section[aria-label="Lines added and deleted"]')
+    expect(churn.get('.insights-y-axis').text()).toContain('1,500,000')
+    await churn.get('svg').trigger('mousemove')
+    expect(churn.get('.insights-tooltip').text()).toContain('1,500,000')
   })
 
   it('pairs short calendars with commit times and spans long ranges across the row', async () => {

@@ -74,7 +74,12 @@ export function barGeometry(index: number, count: number, width: number, series:
 }
 
 export function chartY(value: number, maximum: number): number {
-  return INSIGHTS_CHART_BOTTOM - value / maximum * (INSIGHTS_CHART_BOTTOM - INSIGHTS_CHART_TOP)
+    return INSIGHTS_CHART_BOTTOM - value / maximum * (INSIGHTS_CHART_BOTTOM - INSIGHTS_CHART_TOP)
+}
+
+export function divergingY(value: number, maximum: number): number {
+  const middle = (INSIGHTS_CHART_TOP + INSIGHTS_CHART_BOTTOM) / 2
+  return middle - value / maximum * (INSIGHTS_CHART_BOTTOM - INSIGHTS_CHART_TOP) / 2
 }
 
 export function tooltipPercent(index: number, count: number, width: number): number {

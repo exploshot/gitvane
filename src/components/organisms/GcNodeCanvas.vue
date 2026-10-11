@@ -10,9 +10,10 @@ import GcFlowNodeContent from '@/components/molecules/GcFlowNodeContent.vue'
 import GcCanvasEdgePath from '@/components/atoms/GcCanvasEdgePath.vue'
 import GcCanvasPort from '@/components/atoms/GcCanvasPort.vue'
 import { useCanvasViewport } from '@/composables/useCanvasViewport'
+import { CANVAS_ARROW, CANVAS_MINIMAP, CANVAS_OVERLAY_INSET } from '@/constants/canvas'
 import { FLOW_CANVAS, FLOW_COPY, FLOW_GROUPS, FLOW_NODE_TYPES } from '@/constants/flows'
 import type { NodeCanvasGraph, NodeCanvasNode } from '@/types/nodeCanvas'
-import { flowPortOffset, flowRoutePath, routeFlow } from '@/composables/flowLayout'
+import { flowNodeHeight, flowPortOffset, flowRoutePath, routeFlow } from '@/composables/flowLayout'
 
 const props = defineProps<{
   graph: NodeCanvasGraph
@@ -48,6 +49,7 @@ const creatorSource = ref<{ from: string; port: string } | null>(null)
 const wire = ref<{ from: string; port: string; x: number; y: number } | null>(null)
 const box = ref<{ x: number; y: number; width: number; height: number } | null>(null)
 const previews = ref<Record<string, { x: number; y: number }>>({})
+const minimapOpen = ref(false)
 let gesture: {
   kind: 'node' | 'box'
   x: number
@@ -79,17 +81,23 @@ const routes = computed(() => new Map(routed.value.routes.map(route => [route.id
 const sceneWidth = computed(() => routed.value.width)
 const sceneHeight = computed(() => routed.value.height)
 const canvasViewport = useCanvasViewport(() => ({ width: sceneWidth.value, height: sceneHeight.value }),
-  event => props.mode === 'view' || event.altKey, FLOW_CANVAS.minZoom)
+  event => props.mode === 'view' || event.altKey, FLOW_CANVAS.minZoom, () => ({
+    left: FLOW_CANVAS.fitPadding, top: FLOW_CANVAS.fitPadding,
+    right: FLOW_CANVAS.fitPadding + (minimapOpen.value ? CANVAS_MINIMAP.width + CANVAS_OVERLAY_INSET : 0),
+    bottom: FLOW_CANVAS.fitPadding + (minimapOpen.value ? CANVAS_MINIMAP.height + CANVAS_OVERLAY_INSET : 0),
+  }), () => routed.value.bounds, () => canvasViewport.interactionRevision.value === fittedRevision)
 const minimapNodes = computed(() => props.graph.nodes.map(node => ({ id: node.id, ...position(node),
-  width: FLOW_CANVAS.nodeWidth, height: FLOW_CANVAS.nodeHeight, priority: 'primary' as const })))
-const minimapVisible = computed(() => sceneWidth.value > canvasViewport.visibleRect.value.width
-  || sceneHeight.value > canvasViewport.visibleRect.value.height)
+  width: FLOW_CANVAS.nodeWidth, height: flowNodeHeight(node), priority: 'primary' as const })))
+const graphSignature = computed(() => JSON.stringify({
+  nodes: props.graph.nodes.map(node => [node.id, node.x, node.y, node.outputs.length]),
+  edges: props.graph.edges.map(edge => [edge.id, edge.from, edge.to, edge.port, edge.label]),
+}))
+let fittedRevision = canvasViewport.interactionRevision.value
 onMounted(() => { const element = canvasHost.value?.element; if (element) canvasViewport.attach(element) })
 watch(() => [canvasViewport.hostSize.value.width, canvasViewport.hostSize.value.height], ([width, height]) => {
-  if (width > 0 && height > 0) fit()
+  if (width > 0 && height > 0 && canvasViewport.interactionRevision.value === fittedRevision) fit()
 })
-watch(() => [props.graph.nodes.map(node => `${node.id}:${node.x}:${node.y}`).join('|'),
-  props.graph.edges.map(edge => `${edge.id}:${edge.from}:${edge.to}:${edge.label}`).join('|')], () => void nextTick(() => {
+watch(graphSignature, () => void nextTick(() => {
   const rect = canvasViewport.visibleRect.value
   if (rect.width > 0 && rect.height > 0) fit()
 }), { immediate: true })
@@ -110,7 +118,7 @@ function position(node: NodeCanvasNode): { x: number; y: number } {
 }
 
 function portY(node: NodeCanvasNode, index: number): number {
-  return position(node).y + FLOW_CANVAS.nodeHeight / 2
+  return position(node).y + flowNodeHeight(node) / 2
     + flowPortOffset(node, index)
 }
 
@@ -228,7 +236,7 @@ function endPointer(event: PointerEvent): void {
       node.x < area.x + area.width
       && node.x + FLOW_CANVAS.nodeWidth > area.x
       && node.y < area.y + area.height
-      && node.y + FLOW_CANVAS.nodeHeight > area.y).map(node => node.id)
+      && node.y + flowNodeHeight(node) > area.y).map(node => node.id)
     selectedIds.value = selection
     emit('selection', selection)
     emit('select', selection.at(-1) ?? null)
@@ -342,7 +350,14 @@ function keydown(event: KeyboardEvent): void {
   }
 }
 
-function fit(): void { canvasViewport.fitToView() }
+function fit(): void {
+  canvasViewport.fitToView()
+  fittedRevision = canvasViewport.interactionRevision.value
+}
+function toggleMinimap(): void {
+  minimapOpen.value = !minimapOpen.value
+  fit()
+}
 function changeZoom(direction: -1 | 1): void {
   const factor = direction < 0 ? 1 / FLOW_CANVAS.zoomFactor : FLOW_CANVAS.zoomFactor
   const bounds = canvasHost.value?.element?.getBoundingClientRect()
@@ -370,6 +385,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
   >
     <div class="node-canvas-stage" :style="{ transform: `translate(${canvasViewport.offset.value.x}px, ${canvasViewport.offset.value.y}px) scale(${canvasViewport.zoom.value})`, width: `${sceneWidth}px`, height: `${sceneHeight}px` }">
       <svg class="node-canvas-wires" :width="sceneWidth" :height="sceneHeight" @pointerdown="startBackground">
+        <defs><marker id="flow-canvas-arrow" :viewBox="CANVAS_ARROW.viewBox" :refX="CANVAS_ARROW.refX" :refY="CANVAS_ARROW.refY" :markerWidth="CANVAS_ARROW.size" :markerHeight="CANVAS_ARROW.size" orient="auto-start-reverse"><path :d="CANVAS_ARROW.path" class="node-canvas-arrow" /></marker></defs>
         <template v-for="edge in graph.edges" :key="edge.id">
           <template v-if="nodes.get(edge.from) && nodes.get(edge.to)">
             <path
@@ -381,6 +397,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
             />
             <GcCanvasEdgePath
               :d="edgePath(edge.id)"
+              marker-end="url(#flow-canvas-arrow)"
               class="node-canvas-wire"
               :class="{ taken: edge.taken, selected: selectedEdge === edge.id, invalid: invalidEdge(edge.id) }"
             />
@@ -398,7 +415,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
         :key="node.id"
         class="node-canvas-card"
         :class="[node.state, { selected: selectedIds.includes(node.id), invalid: node.problems.length > 0 }]"
-        :style="{ left: `${position(node).x}px`, top: `${position(node).y}px` }"
+        :style="{ left: `${position(node).x}px`, top: `${position(node).y}px`, height: `${flowNodeHeight(node)}px` }"
         :data-node="node.id"
         @click.stop="selectNode($event, node.id)"
         @dblclick.stop="focusNode(node.id)"
@@ -410,6 +427,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
           v-if="mode === 'edit' && node.input"
           type="button"
           class="node-canvas-port input"
+          :style="{ top: `${FLOW_CANVAS.nodeOutputTop}px` }"
           :aria-label="`${node.label} ${FLOW_COPY.portInput}`"
           :data-input-id="node.id"
           @pointerup.stop="finishWire($event, node.id)"
@@ -421,7 +439,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
             :key="output.id"
             type="button"
             class="node-canvas-port output"
-            :style="{ top: `${FLOW_CANVAS.nodeHeight / 2 + flowPortOffset(node, index)}px` }"
+            :style="{ top: `${flowNodeHeight(node) / 2 + flowPortOffset(node, index)}px` }"
             :aria-label="`${node.label} ${output.label}`"
             :data-output="output.id"
             @pointerdown.stop="startWire($event, node.id, output.id)"
@@ -431,7 +449,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
           ><span>{{ output.label }}</span></GcCanvasPort>
         </template>
         <span v-for="(output, index) in mode === 'view' ? node.outputs : []" :key="output.id"
-          class="node-canvas-output-label" :style="{ top: `${FLOW_CANVAS.nodeHeight / 2 + flowPortOffset(node, index)}px` }">{{ output.label }}</span>
+          class="node-canvas-output-label" :style="{ top: `${flowNodeHeight(node) / 2 + flowPortOffset(node, index)}px` }">{{ output.label }}</span>
       </article>
       <div
         v-if="box && mode === 'edit'"
@@ -450,8 +468,9 @@ function centerFromMinimap(point: { x: number; y: number }): void {
     <GcCanvasControls class="node-canvas-tools" :zoom-percent="Math.round(canvasViewport.zoom.value * FLOW_CANVAS.percent)"
       :add-node="mode === 'edit'" :add-node-label="FLOW_COPY.creator"
       :auto-layout="mode === 'edit'" :auto-layout-label="FLOW_COPY.autoLayout"
-      @zoom-out="changeZoom(-1)" @zoom-in="changeZoom(1)" @fit="fit" @layout="emit('layout')" @add-node="openCreator()" />
-    <GcCanvasMinimap v-if="minimapVisible && mode === 'view'" class="node-canvas-minimap"
+      :minimap="mode === 'view' && graph.nodes.length > 0" :minimap-open="minimapOpen"
+      @zoom-out="changeZoom(-1)" @zoom-in="changeZoom(1)" @fit="fit" @layout="emit('layout')" @add-node="openCreator()" @toggle-minimap="toggleMinimap" />
+    <GcCanvasMinimap v-if="minimapOpen && mode === 'view'" class="node-canvas-minimap"
       :nodes="minimapNodes" :content-width="sceneWidth" :content-height="sceneHeight"
       :visible-rect="canvasViewport.visibleRect.value" @center="centerFromMinimap" />
     <div v-if="creatorOpen && mode === 'edit'" class="node-canvas-creator" data-ui="flow.node-creator">
@@ -483,6 +502,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
 .node-canvas-wire.taken { stroke: var(--gc-ac); stroke-width: var(--gc-size-3); }
 .node-canvas-wire.selected, .node-canvas-wire.draft { stroke: var(--gc-ac2); }
 .node-canvas-wire.invalid { stroke: var(--gc-red); }
+.node-canvas-arrow { fill: var(--gc-bd); }
 .node-canvas-wire-hit { fill: none; stroke: transparent; stroke-width: var(--gc-size-24); cursor: pointer; }
 .node-canvas-card { position: absolute; display: grid; grid-template-columns: var(--gc-size-28) 1fr; grid-template-rows: 1fr 1fr; column-gap: var(--gc-size-8); align-items: center; width: var(--flow-node-width); height: var(--flow-node-height); padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); box-shadow: 0 var(--gc-size-2) var(--gc-size-8) var(--gc-shadow); cursor: pointer; }
 .node-canvas-card.selected { border-color: var(--gc-ac); box-shadow: 0 0 0 var(--gc-size-2) var(--gc-acbg); }
@@ -495,7 +515,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
 .node-canvas-port.output { right: calc(-1 * var(--flow-port-size) / 2); }
 .node-canvas-port.output span { position: absolute; right: calc(100% + var(--gc-size-8)); padding: var(--gc-size-2) var(--gc-size-4); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx2); font-size: var(--gc-size-10); white-space: nowrap; }
 .node-canvas-output-label { position: absolute; right: var(--gc-size-12); transform: translateY(-50%); padding: var(--gc-size-2) var(--gc-size-4); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx2); font-size: var(--gc-size-10); white-space: nowrap; pointer-events: none; }
-.node-canvas-minimap { position: absolute; right: var(--gc-size-12); bottom: var(--gc-size-12); }
+.node-canvas-minimap { position: absolute; right: var(--gc-size-12); bottom: var(--gc-size-12); z-index: 2; }
 .node-canvas-tools { position: absolute; left: var(--gc-size-12); bottom: var(--gc-size-12); }
 .node-canvas-creator { position: absolute; left: var(--gc-size-12); bottom: var(--gc-size-56); width: var(--gc-size-260); max-height: 60%; overflow: auto; padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); box-shadow: 0 var(--gc-size-4) var(--gc-size-16) var(--gc-shadow); }
 .node-canvas-creator input { width: 100%; padding: var(--gc-size-6); border: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-panel); }

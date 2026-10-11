@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
+import { flowNodeHeight } from '@/composables/flowLayout'
 import type { NodeCanvasGraph } from '@/types/nodeCanvas'
 
 function graph(): NodeCanvasGraph {
@@ -121,6 +122,8 @@ describe('GcNodeCanvas', () => {
     const wrapper = mount(GcNodeCanvas, { props: { graph: graph(), mode: 'view', selectedId: null } })
     expect(wrapper.find('.node-canvas-port').exists()).toBe(false)
     expect(wrapper.findAll('.node-canvas-output-label')).toHaveLength(3)
+    expect(wrapper.get('[data-node="worker"]').attributes('style')).toContain(`height: ${flowNodeHeight(graph().nodes[1]!)}px`)
+    expect(wrapper.get('[data-node="worker"] .node-canvas-footer').exists()).toBe(true)
     expect(wrapper.find('.node-canvas-wire-label').exists()).toBe(false)
     expect(wrapper.find('[data-ui="flow.add-node"]').exists()).toBe(false)
     expect(wrapper.find('[aria-label="Auto layout"]').exists()).toBe(false)
@@ -153,7 +156,11 @@ describe('GcNodeCanvas', () => {
     const fitted = wrapper.get('.node-canvas-stage').attributes('style')
     expect(fitted).not.toContain('scale(1)')
     await wrapper.get('[aria-label="Zoom in"]').trigger('click')
-    expect(wrapper.get('.node-canvas-stage').attributes('style')).not.toBe(fitted)
+    const interacted = wrapper.get('.node-canvas-stage').attributes('style')
+    expect(interacted).not.toBe(fitted)
+    observer!.callback([{ target: host, contentRect: { width: 900, height: 400 } } as ResizeObserverEntry], {} as ResizeObserver)
+    await nextTick()
+    expect(wrapper.get('.node-canvas-stage').attributes('style')).toBe(interacted)
     await wrapper.setProps({ graph: { ...data, nodes: data.nodes.map(node => ({ ...node, x: node.x + 300 })) } })
     await nextTick()
     expect(wrapper.get('.node-canvas-stage').attributes('style')).not.toBe(fitted)

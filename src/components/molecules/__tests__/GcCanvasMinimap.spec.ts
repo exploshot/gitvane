@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcCanvasMinimap from '@/components/molecules/GcCanvasMinimap.vue'
+import GcCanvasControls from '@/components/molecules/GcCanvasControls.vue'
 import type { ReviewCanvasMinimapNode } from '@/composables/useReviewConstellationLayout'
-import { REVIEW_CANVAS_ARIA } from '@/constants/reviewAnalysis'
-import { CANVAS_MINIMAP } from '@/constants/canvas'
+import { CANVAS_ARIA, CANVAS_MINIMAP } from '@/constants/canvas'
 import { pointerEvent } from '@/tests/support/pointerEvents'
 
 const CONTENT_WIDTH_PX = 1800
@@ -78,7 +78,7 @@ describe('GcCanvasMinimap', () => {
 
   it('asks the canvas to centre on the pressed point in layout coordinates', async () => {
     const wrapper = minimap()
-    const surface = wrapper.get('.review-canvas-minimap-surface')
+    const surface = wrapper.get('.canvas-minimap-surface')
     const capture = vi.fn()
     Object.defineProperty(surface.element, 'setPointerCapture', { value: capture, configurable: true })
     surface.element.dispatchEvent(pointerEvent('pointerdown', { pointerId: POINTER_ID, clientX: PRESS_X, clientY: PRESS_Y, buttons: 1 }))
@@ -90,14 +90,15 @@ describe('GcCanvasMinimap', () => {
     expect(wrapper.emitted('center')).toHaveLength(1)
   })
 
-  it('hides the surface behind the toggle without unmounting the canvas overview', async () => {
-    const wrapper = minimap()
-    const toggle = wrapper.get(`[aria-label="${REVIEW_CANVAS_ARIA.minimapToggle}"]`)
-    expect(toggle.attributes('aria-expanded')).toBe('true')
-    expect(wrapper.get('.review-canvas-minimap-surface').attributes('style') ?? '').not.toContain('display: none')
-    await toggle.trigger('click')
+  it('places the minimap toggle in the shared controls', async () => {
+    const wrapper = mount(GcCanvasControls, { props: { zoomPercent: 100, minimap: true, minimapOpen: false } })
+    const toggle = wrapper.get(`[aria-label="${CANVAS_ARIA.minimapToggle}"]`)
     expect(toggle.attributes('aria-expanded')).toBe('false')
-    expect(wrapper.get('.review-canvas-minimap-surface').attributes('style')).toContain('display: none')
+    await toggle.trigger('click')
+    expect(wrapper.emitted('toggleMinimap')).toHaveLength(1)
+    await wrapper.setProps({ minimapOpen: true })
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(minimap().find('button').exists()).toBe(false)
   })
 
   it('draws nothing when the canvas has no measured content', () => {

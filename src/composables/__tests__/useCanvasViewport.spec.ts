@@ -9,10 +9,13 @@ import {
   REVIEW_CANVAS_ZOOM_STEP,
 } from '@/constants/reviewCanvas'
 import {
+  calculateCanvasFit,
   isCanvasPanStart,
   canvasRectIntersects,
   useCanvasViewport,
 } from '@/composables/useCanvasViewport'
+import { CANVAS_MINIMAP, CANVAS_OVERLAY_INSET } from '@/constants/canvas'
+import { FLOW_CANVAS } from '@/constants/flows'
 import { pointerEvent } from '@/tests/support/pointerEvents'
 
 class RecordingResizeObserver {
@@ -24,6 +27,40 @@ class RecordingResizeObserver {
 }
 
 let instances: RecordingResizeObserver[] = []
+
+describe('canvas fit math', () => {
+  it('fits both axes with constant padding and reserves an expanded minimap', () => {
+    const content = { width: 1976, height: 520 }
+    const host = { width: 900, height: 440 }
+    const padding = FLOW_CANVAS.fitPadding
+    const collapsed = calculateCanvasFit(content, host,
+      { left: padding, right: padding, top: padding, bottom: padding }, FLOW_CANVAS.minZoom)
+    const expanded = calculateCanvasFit(content, host, {
+      left: padding, right: padding + CANVAS_MINIMAP.width + CANVAS_OVERLAY_INSET,
+      top: padding, bottom: padding + CANVAS_MINIMAP.height + CANVAS_OVERLAY_INSET,
+    }, FLOW_CANVAS.minZoom)
+    expect(collapsed.zoom).toBeGreaterThan(expanded.zoom)
+    expect(collapsed.offset.x).toBeGreaterThanOrEqual(padding)
+    expect(collapsed.offset.x + content.width * collapsed.zoom).toBeLessThanOrEqual(host.width - padding)
+    expect(expanded.offset.x + content.width * expanded.zoom)
+      .toBeLessThanOrEqual(host.width - padding - CANVAS_MINIMAP.width - CANVAS_OVERLAY_INSET)
+    expect(expanded.offset.y + content.height * expanded.zoom)
+      .toBeLessThanOrEqual(host.height - padding - CANVAS_MINIMAP.height - CANVAS_OVERLAY_INSET)
+  })
+
+  it('clamps fit zoom to configured bounds', () => {
+    const insets = { left: 0, right: 0, top: 0, bottom: 0 }
+    expect(calculateCanvasFit({ width: 10000, height: 10000 }, { width: 100, height: 100 }, insets, 0.35).zoom).toBe(0.35)
+    expect(calculateCanvasFit({ width: 10, height: 10 }, { width: 1000, height: 1000 }, insets, 0.35, 2).zoom).toBe(2)
+  })
+
+  it('centers an off-origin content rectangle', () => {
+    const fit = calculateCanvasFit({ left: 400, top: 100, width: 800, height: 400 },
+      { width: 1000, height: 600 }, { left: 40, right: 40, top: 40, bottom: 40 })
+    expect(fit.offset.x + 400 * fit.zoom).toBeCloseTo((1000 - 800 * fit.zoom) / 2)
+    expect(fit.offset.y + 100 * fit.zoom).toBeCloseTo((600 - 400 * fit.zoom) / 2)
+  })
+})
 
 function resize(target: Element, width: number, height: number): void {
   const matching = instances.filter((observer) => observer.targets.has(target))

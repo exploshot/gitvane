@@ -27,7 +27,7 @@ const emptyDetail = computed(() => availableExecutions.value.length ? undefined
 </script>
 
 <template>
-  <GcFlowTabFrame :title="FLOW_COPY.execution">
+  <GcFlowTabFrame :title="FLOW_COPY.execution" :inspector="availableExecutions.length > 0">
     <template #toolbar><GcSegmentedControl v-model="runFilter" :label="FLOW_COPY.filterStatus" :options="filterOptions" /></template>
     <template #actions><GcButton data-ui="flow.refresh-executions" :disabled="!record" @click="record && refreshExecutions(record.summary.id)">{{ FLOW_COPY.refresh }}</GcButton></template>
     <template #main>

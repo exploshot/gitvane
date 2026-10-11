@@ -2,7 +2,7 @@
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import { FLOW_INSPECTOR_WIDTH_PX } from '@/constants/flows'
 
-defineProps<{ title: string }>()
+withDefaults(defineProps<{ title: string; inspector?: boolean }>(), { inspector: true })
 </script>
 
 <template>
@@ -10,7 +10,7 @@ defineProps<{ title: string }>()
     <GcWorkspaceToolbar class="flow-tab-toolbar"><div class="flow-tab-toolbar-left"><slot name="toolbar" /></div><div class="flow-tab-toolbar-actions"><slot name="actions" /></div></GcWorkspaceToolbar>
     <div class="flow-tab-body">
       <main class="flow-tab-main"><slot name="main" /></main>
-      <aside class="flow-tab-inspector"><header class="flow-tab-inspector-header"><h3>{{ title }}</h3><div class="flow-tab-inspector-actions"><slot name="inspector-actions" /></div></header><div class="flow-tab-inspector-content"><slot name="inspector" /></div></aside>
+      <aside v-if="inspector" class="flow-tab-inspector"><header class="flow-tab-inspector-header"><h3>{{ title }}</h3><div class="flow-tab-inspector-actions"><slot name="inspector-actions" /></div></header><div class="flow-tab-inspector-content"><slot name="inspector" /></div></aside>
     </div>
   </section>
 </template>

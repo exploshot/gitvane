@@ -166,7 +166,7 @@ describe('GcFlowsView', () => {
       const frame = wrapper.get('[data-ui="flow.tab-frame"]')
       expect(frame.findAll('[data-ui="workspace.toolbar"]')).toHaveLength(1)
       expect(frame.findAll('.flow-tab-main')).toHaveLength(1)
-      expect(frame.findAll('.flow-tab-inspector')).toHaveLength(1)
+      expect(frame.findAll('.flow-tab-inspector')).toHaveLength(item === 'runs' ? 0 : 1)
     }
     await wrapper.get('[data-ui="flow.tab.overview"]').trigger('click')
     const frame = wrapper.get('[data-ui="flow.tab-frame"]')
@@ -195,7 +195,7 @@ describe('GcFlowsView', () => {
     expect(wrapper.get('[data-ui="flow.simulate"]').classes()).toContain('bg-elev')
   })
 
-  it('leaves the Runs inspector blank when there are no executions', async () => {
+  it('gives an empty Runs stage the full width', async () => {
     const wrapper = mount(GcFlowsView)
     await flushPromises()
     await wrapper.get('[data-flow="example"] button').trigger('click')
@@ -203,7 +203,7 @@ describe('GcFlowsView', () => {
     await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
     expect(wrapper.get('.flow-tab-main').text()).toContain(FLOW_COPY.noExecution)
     expect(wrapper.get('.flow-tab-main').text()).toContain(FLOW_COPY.saveVersionFirst)
-    expect(wrapper.get('.flow-tab-inspector-content').text()).toBe('')
+    expect(wrapper.find('.flow-tab-inspector').exists()).toBe(false)
     expect(wrapper.get('[data-ui="flow.run"]').attributes('disabled')).toBeDefined()
     expect(wrapper.find('[data-ui="flow.empty-run"]').exists()).toBe(false)
   })

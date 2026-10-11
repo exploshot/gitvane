@@ -832,7 +832,9 @@ pub fn get_repository_activity_days(
         )
         .map_err(failure)?
         .map(|record| {
-            record.map_err(failure).and_then(|(_, value)| decode(value.value(), MAX_DAY_BYTES))
+            record
+                .map_err(failure)
+                .and_then(|(_, value)| decode::<ActivityCachedDay>(value.value(), MAX_DAY_BYTES))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let (line_indexed_count, lines_complete) = line_status(&read, &repository_key, snapshot)?;

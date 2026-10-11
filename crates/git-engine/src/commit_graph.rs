@@ -495,7 +495,10 @@ fn snapshot_from_repo(
     seed_filter: Option<GraphSeedFilter>,
 ) -> Result<CommitGraphRefSnapshot, Error> {
     let head_ref_name = match repo.find_reference(HEAD_REF_NAME) {
-        Ok(head) => head.symbolic_target().map(str::to_owned),
+        Ok(head) => head
+            .symbolic_target()
+            .map_err(|error| git_err(REFERENCE_NAME_OPERATION, error))?
+            .map(str::to_owned),
         Err(error) if error.code() == git2::ErrorCode::NotFound => None,
         Err(error) => return Err(git_err(REFERENCE_NAME_OPERATION, error)),
     };

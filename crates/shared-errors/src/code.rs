@@ -369,7 +369,6 @@ define_error_codes! {
     Error::Store { .. } => "store", Internal,
     Error::RecordNotFound { .. } => "record_not_found", NotFound,
     Error::Migration { .. } => "migration", Internal,
-    Error::PeerDatabaseOlder { .. } => "peer_database_older", Refused,
     Error::PeerDatabaseNewer { .. } => "peer_database_newer", Refused,
     Error::Agent { .. } => "agent", Internal,
     Error::Ipc { .. } => "ipc", Internal,

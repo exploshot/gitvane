@@ -392,11 +392,6 @@ pub enum Error {
     Migration { version_found: u32, version_expected: u32 },
 
     #[error(
-        "database schema is older than this gv (found version {version_found}, expected {version_expected}); the GitVane app will migrate it on its next start, or set GITVANE_DATA_DIR to use a separate data directory"
-    )]
-    PeerDatabaseOlder { version_found: u32, version_expected: u32 },
-
-    #[error(
         "gv is older than the database schema (found version {version_found}, expected {version_expected})"
     )]
     PeerDatabaseNewer { version_found: u32, version_expected: u32 },

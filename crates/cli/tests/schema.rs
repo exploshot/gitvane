@@ -19,7 +19,6 @@ fn schema_lists_every_exit_class_and_error_code_without_a_repository() {
     assert_eq!(errors.len(), shared_errors::ERROR_CODES.len() + 1);
     assert!(errors.len() >= 88);
     assert!(errors.iter().any(|code| code == "incomplete_outcome"));
-    assert!(errors.iter().any(|code| code == "peer_database_older"));
     assert!(errors.iter().any(|code| code == "peer_database_newer"));
     let commands = reply["result"]["commands"].as_array().unwrap();
     assert!(!commands.is_empty());

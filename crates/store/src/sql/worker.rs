@@ -40,7 +40,7 @@ use crate::sql::durable_records;
 use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::local_checks;
-use crate::sql::migrate::{apply_migrations, require_current_migrations};
+use crate::sql::migrate::{apply_migrations, apply_peer_migrations};
 use crate::sql::open::{
     GuiOwnerLock, ReviewSubmissionLock, acquire_gui_owner_lock, acquire_review_submission_lock,
     open_migrated, restrict_sidecars, sidecar_path, sql_database_path, with_migration_lock,
@@ -126,13 +126,6 @@ struct WorkerState {
     gui_owner_lock: Option<GuiOwnerLock>,
     path: PathBuf,
     closed: bool,
-    schema_policy: SchemaPolicy,
-}
-
-#[derive(Clone, Copy)]
-enum SchemaPolicy {
-    Migrate,
-    RequireCurrent,
 }
 
 impl WorkerState {
@@ -167,10 +160,7 @@ impl WorkerState {
 
     fn reopen(&mut self) -> Result<()> {
         let mut connection = establish(&self.path)?;
-        match self.schema_policy {
-            SchemaPolicy::Migrate => apply_migrations(&mut connection)?,
-            SchemaPolicy::RequireCurrent => require_current_migrations(&mut connection)?,
-        }
+        apply_migrations(&mut connection)?;
         restrict_sidecars(&self.path)?;
         self.connection = Some(connection);
         self.closed = false;
@@ -375,7 +365,7 @@ fn panic_detail(payload: Box<dyn Any + Send>) -> String {
 
 fn restore_database(state: &mut WorkerState, source: &Path) -> Result<()> {
     state.connection()?;
-    if matches!(state.schema_policy, SchemaPolicy::RequireCurrent) {
+    if state.gui_owner_lock.is_none() {
         return Err(sql_failure(
             RESTORE_OPERATION,
             SQL_DATABASE_SUBJECT,
@@ -414,7 +404,7 @@ pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
         Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) => true,
         Err(error) => return Err(error),
     };
-    let mut sql_store = start_store(connection, path, SchemaPolicy::Migrate, Some(gui_owner_lock))?;
+    let mut sql_store = start_store(connection, path, Some(gui_owner_lock))?;
     if deferred_recovery {
         sql_store.recovery_watcher = Some(start_recovery_watcher(&sql_store)?);
     }
@@ -526,11 +516,11 @@ pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
         restrict_existing_sqlite_file(&path)?;
         let mut connection = establish(&path)?;
         restrict_sidecars(&path)?;
-        require_current_migrations(&mut connection)?;
+        apply_peer_migrations(&mut connection)?;
         restrict_sidecars(&path)?;
         Ok(connection)
     })?;
-    start_store(connection, path, SchemaPolicy::RequireCurrent, None)
+    start_store(connection, path, None)
 }
 
 pub fn open_cli_bus_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
@@ -553,9 +543,8 @@ fn create_peer_database(path: &Path) -> Result<SqliteConnection> {
     drop(connection);
     restrict_sidecars(&stage_path)?;
     stage.publish_as(path)?;
-    let mut connection = establish(path)?;
+    let connection = establish(path)?;
     restrict_sidecars(path)?;
-    require_current_migrations(&mut connection)?;
     Ok(connection)
 }
 
@@ -571,11 +560,11 @@ fn open_app_connection(app_data_dir: &Path) -> Result<(SqliteConnection, PathBuf
 fn start_store(
     connection: SqliteConnection,
     path: PathBuf,
-    schema_policy: SchemaPolicy,
     gui_owner_lock: Option<GuiOwnerLock>,
 ) -> Result<SqlStore> {
     let (sender, receiver) = mpsc::channel::<Job>(SQL_WORKER_QUEUE_CAPACITY as usize);
     let (bus_receipt_changes, _) = watch::channel(0);
+    let bus_enabled = gui_owner_lock.is_some();
     let worker = spawn_worker(
         receiver,
         WorkerState {
@@ -583,7 +572,6 @@ fn start_store(
             gui_owner_lock,
             path: path.clone(),
             closed: false,
-            schema_policy,
         },
     )?;
     Ok(SqlStore {
@@ -591,7 +579,7 @@ fn start_store(
         sender: Some(sender),
         worker: Some(worker),
         recovery_watcher: None,
-        bus_enabled: matches!(schema_policy, SchemaPolicy::Migrate),
+        bus_enabled,
         queued: Arc::new(AtomicU32::new(0)),
         review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
         bus_receipt_changes,

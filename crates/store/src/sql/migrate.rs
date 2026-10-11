@@ -56,41 +56,29 @@ pub(crate) fn apply_migrations(connection: &mut SqliteConnection) -> Result<()> 
     ProviderAccountRepository::verify_host_conformance(connection)
 }
 
-pub(crate) fn require_current_migrations(connection: &mut SqliteConnection) -> Result<()> {
-    let embedded = embedded_migration_count()?;
-    if !migration_table_present(connection)? {
-        if user_table_count(connection)? > 0 {
-            return Err(Error::Migration { version_found: 0, version_expected: embedded });
+pub(crate) fn apply_peer_migrations(connection: &mut SqliteConnection) -> Result<()> {
+    if migration_table_present(connection)? {
+        let applied = connection
+            .applied_migrations()
+            .map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
+        let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
+            .map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
+        if applied
+            .iter()
+            .any(|version| !embedded.iter().any(|migration| &migration.name().version() == version))
+        {
+            return Err(Error::PeerDatabaseNewer {
+                version_found: u32::try_from(applied.len())
+                    .map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?,
+                version_expected: u32::try_from(embedded.len())
+                    .map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?,
+            });
         }
-        return Err(Error::PeerDatabaseOlder { version_found: 0, version_expected: embedded });
+        if applied.len() == embedded.len() {
+            return ProviderAccountRepository::verify_host_conformance(connection);
+        }
     }
-
-    let applied = applied_migration_count(connection)?;
-    if applied < embedded {
-        return Err(Error::PeerDatabaseOlder {
-            version_found: applied,
-            version_expected: embedded,
-        });
-    }
-    if applied > embedded {
-        return Err(Error::PeerDatabaseNewer {
-            version_found: applied,
-            version_expected: embedded,
-        });
-    }
-
-    let pending = connection
-        .pending_migrations(MIGRATIONS)
-        .map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
-    if !pending.is_empty() {
-        return Err(sql_failure(
-            VERSION_OPERATION,
-            SQL_DATABASE_SUBJECT,
-            MIGRATION_VERSIONS_MISMATCH.to_string(),
-        ));
-    }
-
-    ProviderAccountRepository::verify_host_conformance(connection)
+    apply_migrations(connection)
 }
 
 pub(crate) fn ensure_restorable(connection: &mut SqliteConnection) -> Result<()> {

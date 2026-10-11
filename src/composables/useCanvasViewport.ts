@@ -30,18 +30,20 @@ export interface CanvasFit { zoom: number; offset: CanvasPoint }
 
 export function calculateCanvasFit(
   content: CanvasContentSize | CanvasRect, host: CanvasContentSize, insets: CanvasFitInsets,
-  minimumZoom = Number.EPSILON, maximumZoom = REVIEW_CANVAS_ZOOM_MAX,
+  minimumZoom = Number.EPSILON, maximumZoom = REVIEW_CANVAS_ZOOM_MAX, anchorX?: number,
 ): CanvasFit {
   if (host.width <= 0 || host.height <= 0 || content.width <= 0 || content.height <= 0) {
     return { zoom: 1, offset: { x: 0, y: 0 } }
   }
   const width = Math.max(0, host.width - insets.left - insets.right)
   const height = Math.max(0, host.height - insets.top - insets.bottom)
-  const zoom = Math.min(maximumZoom, Math.max(minimumZoom, Math.min(width / content.width, height / content.height)))
+  const naturalZoom = Math.min(width / content.width, height / content.height)
+  const zoom = Math.min(maximumZoom, Math.max(minimumZoom, naturalZoom))
   const left = 'left' in content ? content.left : 0
   const top = 'top' in content ? content.top : 0
   return { zoom, offset: {
-    x: insets.left + (width - content.width * zoom) / 2 - left * zoom,
+    x: naturalZoom < minimumZoom ? insets.left - (anchorX ?? left) * zoom
+      : insets.left + (width - content.width * zoom) / 2 - left * zoom,
     y: insets.top + (height - content.height * zoom) / 2 - top * zoom,
   } }
 }
@@ -87,9 +89,9 @@ function clampZoom(value: number, minimum = REVIEW_CANVAS_ZOOM_MIN): number {
   return Math.min(REVIEW_CANVAS_ZOOM_MAX, Math.max(minimum, value))
 }
 
-function clampAxis(value: number, scaledContentSize: number, viewportSize: number): number {
+function clampAxis(value: number, scaledContentSize: number, viewportSize: number, maximum = 0): number {
   if (scaledContentSize <= viewportSize) return (viewportSize - scaledContentSize) / 2
-  return Math.min(0, Math.max(viewportSize - scaledContentSize, value))
+  return Math.min(maximum, Math.max(viewportSize - scaledContentSize, value))
 }
 
 function enclosingCard(target: EventTarget | null): HTMLElement | null {
@@ -140,7 +142,8 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
     left: REVIEW_CANVAS_FIT_PADDING_PX, right: REVIEW_CANVAS_FIT_PADDING_PX,
     top: REVIEW_CANVAS_FIT_PADDING_PX, bottom: REVIEW_CANVAS_FIT_PADDING_PX,
   }), fitBounds: () => CanvasContentSize | CanvasRect = contentSize,
-  shouldClampOnResize: () => boolean = () => true): CanvasViewport {
+  shouldClampOnResize: () => boolean = () => true,
+  fitAnchorX: () => number | undefined = () => undefined): CanvasViewport {
   const offset = ref<CanvasPoint>({ x: 0, y: 0 })
   const zoom = ref(1)
   const isPanning = ref(false)
@@ -167,8 +170,10 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
 
   function clampOffset(point: CanvasPoint, zoomValue: number = zoom.value): CanvasPoint {
     const size = contentSize()
+    const anchorX = fitAnchorX()
     return {
-      x: clampAxis(point.x, size.width * zoomValue, elementWidth.value),
+      x: clampAxis(point.x, size.width * zoomValue, elementWidth.value,
+        anchorX === undefined ? 0 : fitInsets().left - anchorX * zoomValue),
       y: clampAxis(point.y, size.height * zoomValue, elementHeight.value),
     }
   }
@@ -214,7 +219,8 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
 
   function fitToView(): void {
     markInteraction()
-    const fit = calculateCanvasFit(fitBounds(), hostSize.value, fitInsets(), minimumFitZoom)
+    const fit = calculateCanvasFit(fitBounds(), hostSize.value, fitInsets(), minimumFitZoom,
+      REVIEW_CANVAS_ZOOM_MAX, fitAnchorX())
     zoom.value = fit.zoom
     offset.value = fit.offset
   }

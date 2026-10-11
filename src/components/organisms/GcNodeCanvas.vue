@@ -13,7 +13,7 @@ import { useCanvasViewport } from '@/composables/useCanvasViewport'
 import { CANVAS_ARROW, CANVAS_MINIMAP, CANVAS_OVERLAY_INSET } from '@/constants/canvas'
 import { FLOW_CANVAS, FLOW_COPY, FLOW_GROUPS, FLOW_NODE_TYPES } from '@/constants/flows'
 import type { NodeCanvasGraph, NodeCanvasNode } from '@/types/nodeCanvas'
-import { flowNodeHeight, flowPortOffset, flowRoutePath, routeFlow } from '@/composables/flowLayout'
+import { flowEntryNode, flowNodeHeight, flowPortOffset, flowRoutePath, routeFlow } from '@/composables/flowLayout'
 
 const props = defineProps<{
   graph: NodeCanvasGraph
@@ -80,12 +80,28 @@ const routed = computed(() => routeFlow({ nodes: props.graph.nodes.map(node => (
 const routes = computed(() => new Map(routed.value.routes.map(route => [route.id, route])))
 const sceneWidth = computed(() => routed.value.width)
 const sceneHeight = computed(() => routed.value.height)
+const needsReadableAnchor = computed(() => {
+  const host = canvasViewport.hostSize.value
+  const bounds = routed.value.bounds
+  return host.width > 0 && host.height > 0 && bounds.width > 0 && bounds.height > 0
+    && Math.min((host.width - FLOW_CANVAS.fitPadding * 2) / bounds.width,
+      (host.height - FLOW_CANVAS.fitPadding * 2) / bounds.height) < FLOW_CANVAS.minZoom
+})
+const minimapFits = computed(() => {
+  const host = canvasViewport.hostSize.value
+  const bounds = routed.value.bounds
+  return host.width > 0 && host.height > 0 && bounds.width > 0 && bounds.height > 0
+    && Math.min((host.width - FLOW_CANVAS.fitPadding * 2 - CANVAS_MINIMAP.width - CANVAS_OVERLAY_INSET) / bounds.width,
+      (host.height - FLOW_CANVAS.fitPadding * 2 - CANVAS_MINIMAP.height - CANVAS_OVERLAY_INSET) / bounds.height)
+      >= FLOW_CANVAS.minZoom
+})
 const canvasViewport = useCanvasViewport(() => ({ width: sceneWidth.value, height: sceneHeight.value }),
   event => props.mode === 'view' || event.altKey, FLOW_CANVAS.minZoom, () => ({
     left: FLOW_CANVAS.fitPadding, top: FLOW_CANVAS.fitPadding,
-    right: FLOW_CANVAS.fitPadding + (minimapOpen.value ? CANVAS_MINIMAP.width + CANVAS_OVERLAY_INSET : 0),
-    bottom: FLOW_CANVAS.fitPadding + (minimapOpen.value ? CANVAS_MINIMAP.height + CANVAS_OVERLAY_INSET : 0),
-  }), () => routed.value.bounds, () => canvasViewport.interactionRevision.value === fittedRevision)
+    right: FLOW_CANVAS.fitPadding + (minimapOpen.value && minimapFits.value ? CANVAS_MINIMAP.width + CANVAS_OVERLAY_INSET : 0),
+    bottom: FLOW_CANVAS.fitPadding + (minimapOpen.value && minimapFits.value ? CANVAS_MINIMAP.height + CANVAS_OVERLAY_INSET : 0),
+  }), () => routed.value.bounds, () => canvasViewport.interactionRevision.value === fittedRevision,
+  () => { const entry = flowEntryNode(props.graph); return entry === undefined ? undefined : position(entry).x })
 const minimapNodes = computed(() => props.graph.nodes.map(node => ({ id: node.id, ...position(node),
   width: FLOW_CANVAS.nodeWidth, height: flowNodeHeight(node), priority: 'primary' as const })))
 const graphSignature = computed(() => JSON.stringify({
@@ -93,6 +109,7 @@ const graphSignature = computed(() => JSON.stringify({
   edges: props.graph.edges.map(edge => [edge.id, edge.from, edge.to, edge.port, edge.label]),
 }))
 let fittedRevision = canvasViewport.interactionRevision.value
+let minimapDismissed = false
 onMounted(() => { const element = canvasHost.value?.element; if (element) canvasViewport.attach(element) })
 watch(() => [canvasViewport.hostSize.value.width, canvasViewport.hostSize.value.height], ([width, height]) => {
   if (width > 0 && height > 0 && canvasViewport.interactionRevision.value === fittedRevision) fit()
@@ -351,11 +368,13 @@ function keydown(event: KeyboardEvent): void {
 }
 
 function fit(): void {
+  if (needsReadableAnchor.value && !minimapDismissed) minimapOpen.value = true
   canvasViewport.fitToView()
   fittedRevision = canvasViewport.interactionRevision.value
 }
 function toggleMinimap(): void {
   minimapOpen.value = !minimapOpen.value
+  minimapDismissed = !minimapOpen.value
   fit()
 }
 function changeZoom(direction: -1 | 1): void {
@@ -471,9 +490,9 @@ function centerFromMinimap(point: { x: number; y: number }): void {
     <GcCanvasControls class="node-canvas-tools" :zoom-percent="Math.round(canvasViewport.zoom.value * FLOW_CANVAS.percent)"
       :add-node="mode === 'edit'" :add-node-label="FLOW_COPY.creator"
       :auto-layout="mode === 'edit'" :auto-layout-label="FLOW_COPY.autoLayout"
-      :minimap="mode === 'view' && graph.nodes.length > 0" :minimap-open="minimapOpen"
+      :minimap="graph.nodes.length > 0" :minimap-open="minimapOpen"
       @zoom-out="changeZoom(-1)" @zoom-in="changeZoom(1)" @fit="fit" @layout="emit('layout')" @add-node="openCreator()" @toggle-minimap="toggleMinimap" />
-    <GcCanvasMinimap v-if="minimapOpen && mode === 'view'" class="node-canvas-minimap"
+    <GcCanvasMinimap v-if="minimapOpen" class="node-canvas-minimap"
       :nodes="minimapNodes" :content-width="sceneWidth" :content-height="sceneHeight"
       :visible-rect="canvasViewport.visibleRect.value" @center="centerFromMinimap" />
     <div v-if="creatorOpen && mode === 'edit'" class="node-canvas-creator" data-ui="flow.node-creator">

@@ -186,6 +186,41 @@ describe('GcFlowsView', () => {
     expect(wrapper.find('.flows-overview-grid').exists()).toBe(false)
   })
 
+  it('remembers each tab panel independently while leaving the toggle available', async () => {
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    const overviewToggle = wrapper.get('[data-ui="flow.inspector-toggle"]')
+    expect(overviewToggle.attributes('aria-expanded')).toBe('true')
+    await overviewToggle.trigger('click')
+    expect(wrapper.get('.flow-tab-inspector').classes()).toContain('collapsed')
+    expect(wrapper.find('.flow-tab-inspector-content').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="flow.inspector-toggle"]').attributes('aria-expanded')).toBe('false')
+    await wrapper.get('[data-ui="flow.tab.designer"]').trigger('click')
+    expect(wrapper.get('.flow-tab-inspector').classes()).not.toContain('collapsed')
+    await wrapper.get('[data-ui="flow.tab.overview"]').trigger('click')
+    expect(wrapper.get('.flow-tab-inspector').classes()).toContain('collapsed')
+    await wrapper.get('[data-ui="flow.inspector-toggle"]').trigger('click')
+    expect(wrapper.get('.flow-tab-inspector-content').text()).toContain(FLOW_COPY.flowDetails)
+  })
+
+  it('shows Overview node states only when execution history contains a run', async () => {
+    const withoutRun = mount(GcFlowsView)
+    await flushPromises()
+    await withoutRun.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(withoutRun.find('.node-canvas-state').exists()).toBe(false)
+    withoutRun.unmount()
+    mocks.listFlowExecutions.mockResolvedValue([executionFixture()])
+    const withRun = mount(GcFlowsView)
+    await flushPromises()
+    await withRun.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(withRun.get('[data-node="start"] .node-canvas-state').text()).toBe('done')
+    expect(withRun.get('[data-node="worker"] .node-canvas-state').text()).toBe('waiting')
+  })
+
   it('keeps one primary action across the header and each tab toolbar', async () => {
     const saved = fixture()
     saved.versions = [{ number: 1, definition: saved.draft }]

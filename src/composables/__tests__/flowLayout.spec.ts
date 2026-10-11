@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { FLOW_CANVAS, FLOW_COPY } from '@/constants/flows'
 import { CANVAS_EDGE_LABEL } from '@/constants/canvas'
 import { calculateCanvasFit } from '@/composables/useCanvasViewport'
-import { flowNodeHeight, layoutFlow } from '@/composables/flowLayout'
+import { flowNodeHeight, flowRoutePath, layoutFlow } from '@/composables/flowLayout'
 import type { NodeCanvasGraph } from '@/types/nodeCanvas'
 
 const TYPES: Record<string, string> = { package: 'package.received', plan: 'agents.plan', implement: 'agents.run',
@@ -136,6 +136,41 @@ describe('flow layout', () => {
         const width = (aLabel.length + bLabel.length) * CANVAS_EDGE_LABEL.characterWidth / 2 + CANVAS_EDGE_LABEL.padding
         expect(Math.abs(a.label.x - b.label.x) >= width
           || Math.abs(a.label.y - b.label.y) >= CANVAS_EDGE_LABEL.height).toBe(true)
+      }
+    }
+  })
+
+  it('uses one rounded path and one midpoint label per back edge, with longer spans farther out', () => {
+    expect(graph.edges.length).toBeGreaterThanOrEqual(11)
+    const layout = layoutFlow(graph)
+    const back = layout.routes.filter(route => route.back)
+    expect(back.length).toBeGreaterThanOrEqual(5)
+    for (const route of back) {
+      const path = flowRoutePath(route.points)
+      expect(path.match(/M /g)).toHaveLength(1)
+      expect(path.match(/ Q /g)?.length).toBeGreaterThan(0)
+      expect(route.label.x).toBe((route.points[2]!.x + route.points[3]!.x) / 2)
+      expect(route.label.y).toBe(route.points[2]!.y)
+    }
+    const byId = new Map(back.map(route => [route.id, route]))
+    expect(byId.get('integrate:failed')!.label.y).toBeLessThan(byId.get('repair:retry')!.label.y)
+    expect(byId.get('review:changes_needed')!.label.y).toBeGreaterThan(byId.get('repair:exhausted')!.label.y)
+    for (const route of back) {
+      const edge = graph.edges.find(item => item.id === route.id)!
+      const halfWidth = (edge.label.length * CANVAS_EDGE_LABEL.characterWidth + CANVAS_EDGE_LABEL.padding) / 2
+      for (const other of layout.routes.filter(item => item.id !== route.id)) {
+        for (let index = 1; index < other.points.length; index += 1) {
+          const from = other.points[index - 1]!
+          const to = other.points[index]!
+          const intersects = from.x === to.x
+            ? Math.abs(from.x - route.label.x) < halfWidth
+              && Math.max(from.y, to.y) > route.label.y - CANVAS_EDGE_LABEL.height / 2
+              && Math.min(from.y, to.y) < route.label.y + CANVAS_EDGE_LABEL.height / 2
+            : Math.abs(from.y - route.label.y) < CANVAS_EDGE_LABEL.height / 2
+              && Math.max(from.x, to.x) > route.label.x - halfWidth
+              && Math.min(from.x, to.x) < route.label.x + halfWidth
+          expect(intersects, `${route.id} label intersects ${other.id}`).toBe(false)
+        }
       }
     }
   })

@@ -30,7 +30,7 @@ let instances: RecordingResizeObserver[] = []
 
 describe('canvas fit math', () => {
   it('fits both axes with constant padding and reserves an expanded minimap', () => {
-    const content = { width: 1976, height: 520 }
+    const content = { width: 700, height: 300 }
     const host = { width: 900, height: 440 }
     const padding = FLOW_CANVAS.fitPadding
     const collapsed = calculateCanvasFit(content, host,
@@ -46,6 +46,19 @@ describe('canvas fit math', () => {
       .toBeLessThanOrEqual(host.width - padding - CANVAS_MINIMAP.width - CANVAS_OVERLAY_INSET)
     expect(expanded.offset.y + content.height * expanded.zoom)
       .toBeLessThanOrEqual(host.height - padding - CANVAS_MINIMAP.height - CANVAS_OVERLAY_INSET)
+  })
+
+  it('anchors the entry at readable zoom when the graph cannot fit', () => {
+    const content = { left: FLOW_CANVAS.fitPadding, top: 72, width: 1188, height: 409 }
+    const host = { width: 620, height: 430 }
+    const insets = { left: FLOW_CANVAS.fitPadding, right: FLOW_CANVAS.fitPadding,
+      top: FLOW_CANVAS.fitPadding, bottom: FLOW_CANVAS.fitPadding }
+    const fit = calculateCanvasFit(content, host, insets, FLOW_CANVAS.minZoom,
+      REVIEW_CANVAS_ZOOM_MAX, content.left)
+    expect(fit.zoom).toBe(FLOW_CANVAS.minZoom)
+    expect(fit.offset.x + content.left * fit.zoom).toBe(insets.left)
+    expect(fit.offset.y + (content.top + content.height / 2) * fit.zoom).toBe(host.height / 2)
+    expect(fit.offset.x + (content.left + content.width) * fit.zoom).toBeGreaterThan(host.width)
   })
 
   it('clamps fit zoom to configured bounds', () => {
@@ -186,6 +199,7 @@ describe('useCanvasViewport', () => {
     resize(element, 1000, 600)
     viewport.fitToView()
     expect(viewport.zoom.value).toBe(minimumReadableZoom)
+    expect(viewport.offset.value.x).toBe(REVIEW_CANVAS_FIT_PADDING_PX)
     expect(viewport.visibleRect.value.width).toBeCloseTo(1000 / minimumReadableZoom)
     viewport.zoomAt(0.1, 500, 300)
     expect(viewport.zoom.value).toBe(minimumReadableZoom)

@@ -9,7 +9,7 @@ defineProps<{ node: NodeCanvasNode; view: boolean }>()
   <span class="node-canvas-icon"><GcIcon name="agents" size="row" /></span>
   <strong>{{ node.label }}</strong>
   <small>{{ node.subtitle }}</small>
-  <span v-if="view" class="node-canvas-state" :class="node.state">{{ node.state }}</span>
+  <span v-if="view && node.state !== 'idle'" class="node-canvas-state" :class="node.state">{{ node.state }}</span>
 </template>
 
 <style scoped>

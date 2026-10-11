@@ -325,15 +325,19 @@ fn get_merge_conflicts_exposes_all_three_stages_and_hunks() {
     assert_eq!((hunk.theirs_start, hunk.theirs_end), (0, 1));
 }
 
-#[test]
-fn conflict_editor_ranges_follow_auto_merged_insertion_before_conflict() {
-    let fixture = build_fixture_with_contents(
-        "auto-merged-insertion",
+fn auto_merged_insertion_fixture(name: &str) -> Fixture {
+    build_fixture_with_contents(
+        name,
         CONFLICT_FILE,
         "head\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\nspacer-g\nspacer-h\nspacer-i\nspacer-j\nspacer-k\nspacer-l\nshared\ntail\n",
         "head\nours-context\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\nspacer-g\nspacer-h\nspacer-i\nspacer-j\nspacer-k\nspacer-l\nours\ntail\n",
         "head\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\ntheirs-context\nspacer-g\nspacer-h\nspacer-i\nspacer-j\nspacer-k\nspacer-l\ntheirs\ntail\n",
-    );
+    )
+}
+
+#[test]
+fn conflict_editor_ranges_follow_auto_merged_insertion_before_conflict() {
+    let fixture = auto_merged_insertion_fixture("auto-merged-insertion");
     let conflict = single_conflict(&fixture);
     let editor = conflict.editor.expect("regular conflict has editor content");
     let ours = conflict.ours.expect("ours stage");
@@ -351,6 +355,24 @@ fn conflict_editor_ranges_follow_auto_merged_insertion_before_conflict() {
         theirs.content.split_inclusive(|byte| *byte == b'\n').nth(14),
         Some(b"theirs\n".as_slice())
     );
+}
+
+#[test]
+fn conflict_editor_classifies_side_unique_lines_outside_hunks() {
+    use shared_types::ConflictOutsideLine::{Common, Ours, Theirs};
+
+    let fixture = auto_merged_insertion_fixture("outside-provenance");
+    let conflict = single_conflict(&fixture);
+    let editor = conflict.editor.expect("regular conflict has editor content");
+    assert_eq!(conflict.hunks.len(), EXPECTED_HUNK_COUNT);
+    assert_eq!(editor.ours_provenance.len(), 16);
+    assert_eq!(editor.theirs_provenance.len(), 16);
+    assert_eq!(editor.ours_provenance[0], Common);
+    assert_eq!(editor.ours_provenance[1], Ours);
+    assert_eq!(editor.ours_provenance[7], Common);
+    assert_eq!(editor.theirs_provenance[1], Common);
+    assert_eq!(editor.theirs_provenance[7], Theirs);
+    assert_eq!(editor.theirs_provenance[15], Common);
 }
 
 #[test]

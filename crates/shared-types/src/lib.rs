@@ -746,11 +746,21 @@ pub struct ConflictEditorHunk {
     pub end_line: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictOutsideLine {
+    Common,
+    Ours,
+    Theirs,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictEditor {
     pub content: Vec<u8>,
     pub hunks: Vec<ConflictEditorHunk>,
+    pub ours_provenance: Vec<ConflictOutsideLine>,
+    pub theirs_provenance: Vec<ConflictOutsideLine>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

@@ -10,11 +10,13 @@ import type { ConflictChoiceKind, ConflictHunkProvenance } from '@/constants/con
 
 type Provenance = keyof typeof CONFLICT_RESULT_TONES
 interface Region { start: number; end: number }
+interface OutsideRegion extends Region { kind: 'ours' | 'theirs' }
 interface TrackedResult {
   path: string
   text: string
   regions: (Region | null)[]
   manual: Region[]
+  outside: OutsideRegion[]
   acceptedSide: 'ours' | 'theirs' | null
   initialText: string
   initialRanges: Region[]
@@ -55,7 +57,7 @@ function initialize(): void {
   }
   tracked.value = {
     path: props.path, text: props.editor.text, regions: props.editor.ranges.map((range) => ({ ...range })),
-    manual: [], acceptedSide: null, initialText: props.editor.text,
+    manual: [], outside: [], acceptedSide: null, initialText: props.editor.text,
     initialRanges: props.editor.ranges.map((range) => ({ ...range })),
   }
   applyProgrammatic(props.text, props.choice)
@@ -91,8 +93,37 @@ function applyReplacement(nextText: string, start: number, end: number, inserted
     const mapped = shifted(region, start, end, delta)
     return mapped === null ? [] : [mapped]
   })
+  const outside = previous.outside.flatMap((region) => {
+    const mapped = shifted(region, start, end, delta)
+    return mapped === null ? [] : [{ ...mapped, kind: region.kind }]
+  })
   manual.push(...resolved, { start, end: newEnd })
-  tracked.value = { ...previous, text: nextText, regions, manual }
+  tracked.value = { ...previous, text: nextText, regions, manual, outside }
+}
+
+function outsideRegions(text: string, labels: ('common' | 'ours' | 'theirs')[]): OutsideRegion[] {
+  const offsets = lineOffsets(text)
+  return labels.flatMap((kind, index) => kind === 'common' ? []
+    : [{ start: offsets[index]!, end: offsets[index + FIRST_LINE_NUMBER] ?? text.length, kind }])
+}
+
+function changedSpan(previous: string, next: string): Region {
+  let start = EMPTY_COUNT
+  while (start < previous.length && start < next.length && previous[start] === next[start]) start++
+  let previousEnd = previous.length
+  let nextEnd = next.length
+  while (previousEnd > start && nextEnd > start && previous[previousEnd - FIRST_LINE_NUMBER] === next[nextEnd - FIRST_LINE_NUMBER]) {
+    previousEnd--
+    nextEnd--
+  }
+  return { start, end: previousEnd }
+}
+
+function applyChangedSpan(nextText: string): void {
+  const previous = tracked.value
+  if (previous === null) return
+  const span = changedSpan(previous.text, nextText)
+  applyReplacement(nextText, span.start, span.end, nextText.length - (previous.text.length - (span.end - span.start)))
 }
 
 function applyProgrammatic(nextText: string, choice: ConflictChoiceKind | null): void {
@@ -101,8 +132,10 @@ function applyProgrammatic(nextText: string, choice: ConflictChoiceKind | null):
   if (choice === 'ours' || choice === 'theirs') {
     if (props.editor.kind !== 'ready') return
     const ranges = choice === 'ours' ? props.editor.oursRanges : props.editor.theirsRanges
+    const labels = choice === 'ours' ? props.editor.oursProvenance : props.editor.theirsProvenance
     const regions = ranges.map((range) => ({ ...range }))
-    tracked.value = { ...previous, text: nextText, regions, manual: [], acceptedSide: choice }
+    tracked.value = { ...previous, text: nextText, regions, manual: [],
+      outside: outsideRegions(nextText, labels), acceptedSide: choice }
     return
   }
   if (previous.text === nextText) {
@@ -111,13 +144,13 @@ function applyProgrammatic(nextText: string, choice: ConflictChoiceKind | null):
   if (props.editor.kind === 'ready' && nextText === props.editor.text) {
     tracked.value = {
       ...previous, text: nextText, regions: props.editor.ranges.map((range) => ({ ...range })),
-      manual: [], acceptedSide: null,
+      manual: [], outside: [], acceptedSide: null,
     }
     return
   }
   tracked.value = {
     ...previous, text: nextText, regions: previous.regions.map(() => null),
-    manual: [{ start: EMPTY_COUNT, end: nextText.length }],
+    manual: [{ start: EMPTY_COUNT, end: nextText.length }], outside: [],
   }
 }
 
@@ -184,7 +217,7 @@ function provenance(index: number): Provenance {
     if (props.choice === 'ours' || props.choice === 'theirs') return props.choice
     return result.acceptedSide ?? 'unresolved'
   }
-  return 'common'
+  return result.outside.find((region) => intersects(region, start, end))?.kind ?? 'common'
 }
 
 function rowProvenance(hunkIndex: number | null, index: number): Provenance {
@@ -214,8 +247,8 @@ function relayInput(event: Event): void {
       && nextText.slice(EMPTY_COUNT, span.start) === previous.text.slice(EMPTY_COUNT, span.start)
       && nextText.slice(span.start + insertedLength) === previous.text.slice(span.end)) {
       applyReplacement(nextText, span.start, span.end, insertedLength)
-    } else applyProgrammatic(nextText, 'merged')
-  } else applyProgrammatic(nextText, 'merged')
+    } else applyChangedSpan(nextText)
+  } else applyChangedSpan(nextText)
   emit('update', event.target.value)
 }
 

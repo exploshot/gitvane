@@ -3,7 +3,7 @@ import { isByteArray, isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { CONFLICT_COPY, FIRST_LINE_NUMBER, LINE_BREAK, NUL_BYTE, TEXT_ENCODING } from '@/constants/conflict'
 import type { ConflictCase } from '@/constants/conflict'
-import type { ConflictBlob, ConflictHunk, IpcError, MergeConflict } from '@/types/generated/bindings'
+import type { ConflictBlob, ConflictHunk, ConflictOutsideLine, IpcError, MergeConflict } from '@/types/generated/bindings'
 
 export type ConflictLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -30,7 +30,8 @@ export interface ConflictRow {
 }
 
 export type ConflictEditorState =
-  | { kind: 'ready'; text: string; ranges: EditorRange[]; oursRanges: EditorRange[]; theirsRanges: EditorRange[] }
+  | { kind: 'ready'; text: string; ranges: EditorRange[]; oursRanges: EditorRange[]; theirsRanges: EditorRange[];
+      oursProvenance: ConflictOutsideLine[]; theirsProvenance: ConflictOutsideLine[] }
   | { kind: 'unavailable' }
 
 interface EditorRange { start: number; end: number }
@@ -60,6 +61,10 @@ function isConflictHunk(value: unknown): value is ConflictHunk {
 
 function isConflictEditor(value: unknown): boolean {
   return value === null || isRecord(value) && isByteArray(value.content)
+    && Array.isArray(value.oursProvenance)
+    && value.oursProvenance.every((line) => line === 'common' || line === 'ours')
+    && Array.isArray(value.theirsProvenance)
+    && value.theirsProvenance.every((line) => line === 'common' || line === 'theirs')
     && Array.isArray(value.hunks) && value.hunks.every((hunk) => isRecord(hunk)
       && typeof hunk.startLine === 'number' && typeof hunk.endLine === 'number'
       && Number.isSafeInteger(hunk.startLine) && Number.isSafeInteger(hunk.endLine)
@@ -155,8 +160,13 @@ function editorState(conflict: MergeConflict, hunks: ConflictHunkText[]): Confli
     : validatedRanges(ours, hunks.map((hunk) => ({ startLine: hunk.oursStart, endLine: hunk.oursEnd })), hunks, 'ours')
   const theirsRanges = theirs === null ? hunks.map(() => ({ start: NUL_BYTE, end: NUL_BYTE }))
     : validatedRanges(theirs, hunks.map((hunk) => ({ startLine: hunk.theirsStart, endLine: hunk.theirsEnd })), hunks, 'theirs')
-  if (ranges === null || oursRanges === null || theirsRanges === null) return { kind: 'unavailable' }
-  return { kind: 'ready', text, ranges, oursRanges, theirsRanges }
+  const lineCount = (content: string | null) => content === null || content.length === NUL_BYTE ? NUL_BYTE
+    : content.split(LINE_BREAK).length - (content.endsWith(LINE_BREAK) ? FIRST_LINE_NUMBER : NUL_BYTE)
+  if (ranges === null || oursRanges === null || theirsRanges === null
+    || editor.oursProvenance.length !== lineCount(ours)
+    || editor.theirsProvenance.length !== lineCount(theirs)) return { kind: 'unavailable' }
+  return { kind: 'ready', text, ranges, oursRanges, theirsRanges,
+    oursProvenance: editor.oursProvenance, theirsProvenance: editor.theirsProvenance }
 }
 
 export function conflictRow(conflict: MergeConflict): ConflictRow {

@@ -31,7 +31,8 @@ const bothModified: MergeConflict = {
     theirs: Array.from(encoder.encode('let theirs = 1;\n')),
     oursStart: 0, oursEnd: 1, theirsStart: 0, theirsEnd: 1,
   }],
-  editor: { content: Array.from(encoder.encode('let ours = 1;\n')), hunks: [{ startLine: 0, endLine: 1 }] },
+  editor: { content: Array.from(encoder.encode('let ours = 1;\n')), hunks: [{ startLine: 0, endLine: 1 }],
+    oursProvenance: ['ours'], theirsProvenance: ['theirs'] },
 }
 const addAdd: MergeConflict = {
   path: 'docs/added.md',
@@ -39,7 +40,8 @@ const addAdd: MergeConflict = {
   ours: blob('ours-2', '# ours\n'),
   theirs: blob('theirs-2', '# theirs\n'),
   hunks: [],
-  editor: { content: Array.from(encoder.encode('# ours\n')), hunks: [] },
+  editor: { content: Array.from(encoder.encode('# ours\n')), hunks: [],
+    oursProvenance: ['ours'], theirsProvenance: ['theirs'] },
 }
 const modifyDelete: MergeConflict = {
   path: 'src/kept.ts',
@@ -47,7 +49,8 @@ const modifyDelete: MergeConflict = {
   ours: blob('ours-3', 'export const kept = 1\n'),
   theirs: null,
   hunks: [],
-  editor: { content: Array.from(encoder.encode('export const kept = 1\n')), hunks: [] },
+  editor: { content: Array.from(encoder.encode('export const kept = 1\n')), hunks: [],
+    oursProvenance: ['ours'], theirsProvenance: [] },
 }
 const deleteModify: MergeConflict = {
   path: 'src/dropped.ts',
@@ -55,7 +58,8 @@ const deleteModify: MergeConflict = {
   ours: null,
   theirs: blob('theirs-4', 'export const dropped = 2\n'),
   hunks: [],
-  editor: { content: Array.from(encoder.encode('export const dropped = 2\n')), hunks: [] },
+  editor: { content: Array.from(encoder.encode('export const dropped = 2\n')), hunks: [],
+    oursProvenance: [], theirsProvenance: ['theirs'] },
 }
 const binary: MergeConflict = {
   path: 'assets/logo.png',
@@ -205,7 +209,9 @@ describe('useConflicts rows', () => {
       theirs: blob('theirs-context', theirs),
       hunks: [{ ...source, oursStart: 2, oursEnd: 3, theirsStart: 2, theirsEnd: 3 }],
       editor: { content: Array.from(encoder.encode(working)),
-        hunks: [{ startLine: 3, endLine: 4 }] },
+        hunks: [{ startLine: 3, endLine: 4 }],
+        oursProvenance: ['common', 'ours', 'ours', 'common'],
+        theirsProvenance: ['common', 'theirs', 'theirs', 'common'] },
     }
     const editor = conflictRow(conflict).editor
     expect(editor.kind).toBe('ready')

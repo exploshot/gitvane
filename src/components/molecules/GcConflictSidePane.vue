@@ -3,7 +3,7 @@ import { computed } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import {
-  CONFLICT_WORD_PAIR_TOKEN_BUDGET, CONFLICT_COPY, CONFLICT_LAYOUT, CONFLICT_SIDE_TONES, CONFLICT_WORD_TOKENS,
+  CONFLICT_WORD_DIFF_TOKEN_BUDGET, CONFLICT_COPY, CONFLICT_LAYOUT, CONFLICT_SIDE_TONES, CONFLICT_WORD_TOKENS,
   CONFLICT_LINE_PAIR_CELL_BUDGET, CONFLICT_LINE_PAIR_WORD_LIMIT, CONFLICT_LINE_WORDS,
   EMPTY_COUNT, FIRST_LINE_NUMBER, LINE_BREAK,
 } from '@/constants/conflict'
@@ -84,7 +84,7 @@ function tokenCount(line: string): number {
   const matches = line.matchAll(CONFLICT_WORD_TOKENS)
   while (!matches.next().done) {
     count++
-    if (count > CONFLICT_WORD_PAIR_TOKEN_BUDGET) break
+    if (count > CONFLICT_WORD_DIFF_TOKEN_BUDGET) break
   }
   return count
 }
@@ -92,31 +92,54 @@ function tokenCount(line: string): number {
 function wordSegments(line: string, comparison: string | undefined): { text: string; changed: boolean }[] {
   if (comparison === undefined || comparison === line) return [{ text: line, changed: false }]
   const leftCount = tokenCount(line)
-  if (leftCount + FIRST_LINE_NUMBER > CONFLICT_WORD_PAIR_TOKEN_BUDGET) return [{ text: line, changed: false }]
+  if (leftCount > CONFLICT_WORD_DIFF_TOKEN_BUDGET) return [{ text: line, changed: false }]
   const rightCount = tokenCount(comparison)
-  if ((leftCount + FIRST_LINE_NUMBER) * (rightCount + FIRST_LINE_NUMBER) > CONFLICT_WORD_PAIR_TOKEN_BUDGET) {
-    return [{ text: line, changed: false }]
-  }
+  if (rightCount > CONFLICT_WORD_DIFF_TOKEN_BUDGET) return [{ text: line, changed: false }]
   const left = line.match(CONFLICT_WORD_TOKENS) ?? []
   const right = comparison.match(CONFLICT_WORD_TOKENS) ?? []
-  const counts = Array.from({ length: left.length + FIRST_LINE_NUMBER },
-    () => new Uint16Array(right.length + FIRST_LINE_NUMBER))
-  for (let i = left.length - FIRST_LINE_NUMBER; i >= EMPTY_COUNT; i--) {
-    for (let j = right.length - FIRST_LINE_NUMBER; j >= EMPTY_COUNT; j--) {
-      counts[i]![j] = left[i] === right[j]
-        ? counts[i + FIRST_LINE_NUMBER]![j + FIRST_LINE_NUMBER]! + FIRST_LINE_NUMBER
-        : Math.max(counts[i + FIRST_LINE_NUMBER]![j]!, counts[i]![j + FIRST_LINE_NUMBER]!)
+  const maxDistance = left.length + right.length
+  const offset = maxDistance
+  const frontier = new Int32Array(maxDistance * 2 + FIRST_LINE_NUMBER)
+  const trace: Int32Array[] = []
+  let distance = EMPTY_COUNT
+  let complete = false
+  for (; distance <= maxDistance && !complete; distance++) {
+    trace.push(frontier.slice())
+    for (let diagonal = -distance; diagonal <= distance; diagonal += FIRST_LINE_NUMBER + FIRST_LINE_NUMBER) {
+      let x = diagonal === -distance || diagonal !== distance
+        && frontier[offset + diagonal - FIRST_LINE_NUMBER]! < frontier[offset + diagonal + FIRST_LINE_NUMBER]!
+        ? frontier[offset + diagonal + FIRST_LINE_NUMBER]!
+        : frontier[offset + diagonal - FIRST_LINE_NUMBER]! + FIRST_LINE_NUMBER
+      let y = x - diagonal
+      while (x < left.length && y < right.length && left[x] === right[y]) {
+        x++
+        y++
+      }
+      frontier[offset + diagonal] = x
+      if (x === left.length && y === right.length) {
+        complete = true
+        break
+      }
     }
   }
   const same = new Set<number>()
-  let i = EMPTY_COUNT
-  let j = EMPTY_COUNT
-  while (i < left.length && j < right.length) {
-    if (left[i] === right[j]) {
-      same.add(i++)
-      j++
-    } else if (counts[i + FIRST_LINE_NUMBER]![j]! >= counts[i]![j + FIRST_LINE_NUMBER]!) i++
-    else j++
+  let x = left.length
+  let y = right.length
+  for (let step = trace.length - FIRST_LINE_NUMBER; step >= EMPTY_COUNT; step--) {
+    const previous = trace[step]!
+    const diagonal = x - y
+    const priorDiagonal = diagonal === -step || diagonal !== step
+      && previous[offset + diagonal - FIRST_LINE_NUMBER]! < previous[offset + diagonal + FIRST_LINE_NUMBER]!
+      ? diagonal + FIRST_LINE_NUMBER : diagonal - FIRST_LINE_NUMBER
+    const priorX = previous[offset + priorDiagonal]!
+    const priorY = priorX - priorDiagonal
+    while (x > priorX && y > priorY) {
+      same.add(x - FIRST_LINE_NUMBER)
+      x--
+      y--
+    }
+    x = priorX
+    y = priorY
   }
   return left.map((text, index) => ({ text, changed: !same.has(index) && text.trim().length > EMPTY_COUNT }))
 }

@@ -4,7 +4,7 @@ import { afterEach, expect, it } from 'vitest'
 import GcConflictMergedEditor from '@/components/molecules/GcConflictMergedEditor.vue'
 import GcConflictSidePane from '@/components/molecules/GcConflictSidePane.vue'
 import type { ConflictHunkText } from '@/composables/useConflicts'
-import { CONFLICT_LINE_PAIR_CELL_BUDGET, CONFLICT_SIDE_TONES, CONFLICT_WORD_PAIR_TOKEN_BUDGET } from '@/constants/conflict'
+import { CONFLICT_LINE_PAIR_CELL_BUDGET, CONFLICT_SIDE_TONES, CONFLICT_WORD_DIFF_TOKEN_BUDGET } from '@/constants/conflict'
 
 enableAutoUnmount(afterEach)
 
@@ -17,7 +17,11 @@ function side(text: string, compareText: string) {
   })
 }
 
-function editor(ours: string, hunks: ConflictHunkText[], theirs = ours) {
+function editor(ours: string, hunks: ConflictHunkText[], theirs = ours,
+  oursProvenance: ('common' | 'ours')[] = Array.from({ length: ours.length === 0 ? 0
+    : ours.split('\n').length - Number(ours.endsWith('\n')) }, () => 'common' as const),
+  theirsProvenance: ('common' | 'theirs')[] = Array.from({ length: theirs.length === 0 ? 0
+    : theirs.split('\n').length - Number(theirs.endsWith('\n')) }, () => 'common' as const)) {
   function ranges(text: string, side: 'ours' | 'theirs') {
     const offsets = [0]
     for (let index = 0; index < text.length; index++) {
@@ -31,7 +35,8 @@ function editor(ours: string, hunks: ConflictHunkText[], theirs = ours) {
   return mount(GcConflictMergedEditor, {
     props: { path: PATH, text: ours,
       editor: { kind: 'ready' as const, text: ours, ranges: ranges(ours, 'ours'),
-        oursRanges: ranges(ours, 'ours'), theirsRanges: ranges(theirs, 'theirs') },
+        oursRanges: ranges(ours, 'ours'), theirsRanges: ranges(theirs, 'theirs'),
+        oursProvenance, theirsProvenance },
       hunks, hunkIndex: 0, choice: null, active: false },
   })
 }
@@ -62,8 +67,21 @@ it('emphasizes separate changed words in one hunk line', () => {
   expect(wrapper.findAll('[data-word-change]').map((word) => word.text())).toEqual(['one', 'two'])
 })
 
+it('emphasizes a changed word in two ordinary 12-word lines', () => {
+  const left = 'one two three four five six seven eight nine ten eleven twelve'
+  const right = left.replace('eleven', 'different')
+  expect(side(left, right).findAll('[data-word-change]').map((word) => word.text())).toEqual(['eleven'])
+})
+
+it('emphasizes a changed token in a 200-token pair', () => {
+  const words = Array.from({ length: 100 }, (_, index) => `word${index}`)
+  const left = `${words.join(' ')}!`
+  const right = `${words.map((word, index) => index === 50 ? 'changed' : word).join(' ')}!`
+  expect(side(left, right).findAll('[data-word-change]').map((word) => word.text())).toEqual(['word50'])
+})
+
 it('uses line tint for a pair exceeding the token budget before alignment', () => {
-  const line = 'word '.repeat(CONFLICT_WORD_PAIR_TOKEN_BUDGET)
+  const line = 'word '.repeat(CONFLICT_WORD_DIFF_TOKEN_BUDGET)
   const wrapper = side(line, line.replaceAll('word', 'other'))
   expect(wrapper.findAll('[data-conflict-line]')).toHaveLength(1)
   expect(wrapper.findAll('[data-word-change]')).toHaveLength(0)
@@ -115,6 +133,19 @@ it('labels accepted hunk lines by the chosen side and surrounding lines as commo
     .toEqual(['common', 'theirs', 'common'])
 })
 
+it('labels side-only context outside the accepted hunk', async () => {
+  const ours = 'head\nours-context\nours\nend\n'
+  const theirs = 'head\ntheirs-context\ntheirs\nend\n'
+  const wrapper = editor(ours, [hunk('ours\n', 'theirs\n', 2, 3)], theirs,
+    ['common', 'ours', 'ours', 'common'], ['common', 'theirs', 'theirs', 'common'])
+  await wrapper.setProps({ choice: 'ours' })
+  expect(wrapper.findAll('[data-merged-mirror] [data-provenance]').map((row) => row.attributes('data-provenance')))
+    .toEqual(['common', 'ours', 'ours', 'common', 'common'])
+  await wrapper.setProps({ choice: 'theirs', text: theirs })
+  expect(wrapper.findAll('[data-merged-mirror] [data-provenance]').map((row) => row.attributes('data-provenance')))
+    .toEqual(['common', 'theirs', 'theirs', 'common', 'common'])
+})
+
 it('uses stage ranges when surrounding lines differ from the working merge', async () => {
   const working = 'head\ninserted\nshared\nours\ntail\n'
   const ours = 'head\nshared\nours\ntail\n'
@@ -126,6 +157,8 @@ it('uses stage ranges when surrounding lines differ from the working merge', asy
         ranges: [{ start: working.indexOf('ours'), end: working.indexOf('tail') }],
         oursRanges: [{ start: ours.indexOf('ours'), end: ours.indexOf('tail') }],
         theirsRanges: [{ start: theirs.indexOf('theirs'), end: theirs.indexOf('tail') }],
+        oursProvenance: ['common', 'common', 'ours', 'common'],
+        theirsProvenance: ['common', 'theirs', 'common', 'theirs', 'common'],
       },
     },
   })
@@ -135,7 +168,7 @@ it('uses stage ranges when surrounding lines differ from the working merge', asy
   expect(wrapper.emitted('provenance')?.at(-1)?.[0]).toEqual(['ours'])
   await wrapper.setProps({ text: theirs, choice: 'theirs' })
   expect(wrapper.findAll('[data-merged-mirror] [data-provenance]').map((row) => row.attributes('data-provenance')))
-    .toEqual(['common', 'common', 'common', 'theirs', 'common', 'common'])
+    .toEqual(['common', 'theirs', 'common', 'theirs', 'common', 'common'])
   expect(wrapper.emitted('provenance')?.at(-1)?.[0]).toEqual(['theirs'])
 })
 
@@ -181,6 +214,19 @@ it('resolves an intersected region and shifts a later hunk through an edit', asy
   expect(rows[3]?.attributes('data-provenance')).toBe('unresolved')
   await wrapper.setProps({ hunkIndex: 1 })
   expect(wrapper.get('[data-active-hunk]').text()).toContain('two')
+})
+
+it('keeps the other hunk unresolved when undo has no selection range', async () => {
+  const original = 'head\none\nmiddle\ntwo\ntail\n'
+  const edited = 'head\nmanual\nmiddle\ntwo\ntail\n'
+  const wrapper = editor(original, [hunk('one\n', 'red\n', 1, 2), hunk('two\n', 'blue\n', 3, 4)])
+  await replaceSelection(wrapper, original.indexOf('one'), original.indexOf('one') + 'one'.length, 'manual')
+  await wrapper.setProps({ text: edited, choice: 'merged' })
+  const textarea = wrapper.get<HTMLTextAreaElement>('[data-merged-text]')
+  textarea.element.value = original
+  await textarea.trigger('input')
+  await wrapper.setProps({ text: original, choice: 'merged' })
+  expect(wrapper.emitted('provenance')?.at(-1)?.[0]).toEqual(['manual', 'unresolved'])
 })
 
 it('keeps the original hunk unresolved when a duplicate line is inserted before it', async () => {
@@ -263,12 +309,13 @@ it('resets every hunk to a whole-file side even when surrounding text differs', 
   const chosen = 'changed\nextra\ntheirs-a\nmiddle\ntheirs-b\nend'
   const wrapper = editor('head\nours-a\nmiddle\nours-b\nend', [
     hunk('ours-a\n', 'theirs-a\n', 1, 2, 2, 3), hunk('ours-b\n', 'theirs-b\n', 3, 4, 4, 5),
-  ], chosen)
+  ], chosen, ['ours', 'common', 'common', 'common', 'common'],
+  ['theirs', 'theirs', 'common', 'common', 'common', 'common'])
   await wrapper.setProps({ choice: 'theirs', text: chosen })
   expect(wrapper.find('[data-merged-unavailable]').exists()).toBe(false)
   expect(wrapper.get<HTMLTextAreaElement>('[data-merged-text]').element.value).toBe(chosen)
   expect(wrapper.findAll('[data-merged-mirror] [data-provenance]').map((row) => row.attributes('data-provenance')))
-    .toEqual(['common', 'common', 'theirs', 'common', 'theirs', 'common'])
+    .toEqual(['theirs', 'theirs', 'theirs', 'common', 'theirs', 'common'])
   expect(wrapper.get('[data-hunk-summary]').text()).toContain('0 unresolved hunks')
   await wrapper.setProps({ choice: 'merged' })
   await replaceSelection(wrapper, chosen.indexOf('theirs-a'), chosen.indexOf('theirs-a') + 'theirs-a'.length, 'manual')

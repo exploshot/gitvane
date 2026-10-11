@@ -996,7 +996,17 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         ConflictEditorHunk { start_line: 0, end_line: 1 },
         ["endLine", "startLine"]
     );
-    check!(ConflictEditor, ConflictEditor { content: vec![], hunks: vec![] }, ["content", "hunks"]);
+    check!(
+        ConflictEditor,
+        ConflictEditor {
+            content: vec![],
+            hunks: vec![],
+            ours_provenance: vec![],
+            theirs_provenance: vec![],
+        },
+        ["content", "hunks", "oursProvenance", "theirsProvenance"]
+    );
+    check!(ConflictOutsideLine, ConflictOutsideLine::Common, []);
     assert_eq!(
         WorktreeUnavailableReason::PermissionDenied.serialize(WireSerializer).unwrap(),
         WireValue::String("permissionDenied".into())

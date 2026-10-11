@@ -37,7 +37,8 @@ const bothModified: MergeConflict = {
     theirs: Array.from(encoder.encode('let theirs = 1;\n')),
     oursStart: 0, oursEnd: 1, theirsStart: 0, theirsEnd: 1,
   }],
-  editor: { content: Array.from(encoder.encode('let ours = 1;\n')), hunks: [{ startLine: 0, endLine: 1 }] },
+  editor: { content: Array.from(encoder.encode('let ours = 1;\n')), hunks: [{ startLine: 0, endLine: 1 }],
+    oursProvenance: ['ours'], theirsProvenance: ['theirs'] },
 }
 const twoHunks: MergeConflict = {
   path: 'src/two-hunks.ts',
@@ -49,7 +50,9 @@ const twoHunks: MergeConflict = {
     { ancestor: Array.from(encoder.encode('base-b\n')), ours: Array.from(encoder.encode('ours-b\n')), theirs: Array.from(encoder.encode('theirs-b\n')), oursStart: 3, oursEnd: 4, theirsStart: 3, theirsEnd: 4 },
   ],
   editor: { content: Array.from(encoder.encode('shared\nours-a\nmiddle\nours-b\n')),
-    hunks: [{ startLine: 1, endLine: 2 }, { startLine: 3, endLine: 4 }] },
+    hunks: [{ startLine: 1, endLine: 2 }, { startLine: 3, endLine: 4 }],
+    oursProvenance: ['common', 'ours', 'common', 'ours'],
+    theirsProvenance: ['common', 'theirs', 'common', 'theirs'] },
 }
 const addAdd: MergeConflict = {
   path: 'docs/added.md',
@@ -57,7 +60,8 @@ const addAdd: MergeConflict = {
   ours: blob('ours-2', '# ours\n'),
   theirs: blob('theirs-2', '# theirs\n'),
   hunks: [],
-  editor: { content: Array.from(encoder.encode('# ours\n')), hunks: [] },
+  editor: { content: Array.from(encoder.encode('# ours\n')), hunks: [],
+    oursProvenance: ['ours'], theirsProvenance: ['theirs'] },
 }
 const modifyDelete: MergeConflict = {
   path: 'src/kept.ts',
@@ -65,7 +69,8 @@ const modifyDelete: MergeConflict = {
   ours: blob('ours-3', 'export const kept = 1\n'),
   theirs: null,
   hunks: [],
-  editor: { content: Array.from(encoder.encode('export const kept = 1\n')), hunks: [] },
+  editor: { content: Array.from(encoder.encode('export const kept = 1\n')), hunks: [],
+    oursProvenance: ['ours'], theirsProvenance: [] },
 }
 const deleteModify: MergeConflict = {
   path: 'src/dropped.ts',
@@ -73,7 +78,8 @@ const deleteModify: MergeConflict = {
   ours: null,
   theirs: blob('theirs-4', 'export const dropped = 2\n'),
   hunks: [],
-  editor: { content: Array.from(encoder.encode('export const dropped = 2\n')), hunks: [] },
+  editor: { content: Array.from(encoder.encode('export const dropped = 2\n')), hunks: [],
+    oursProvenance: [], theirsProvenance: ['theirs'] },
 }
 const binary: MergeConflict = {
   path: 'assets/logo.png',
@@ -325,8 +331,7 @@ describe('GcConflictResolutionPanel rendering', () => {
   it('shows unavailable result for a mismatched editor range and keeps side choices', async () => {
     commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: [{
       ...bothModified,
-      editor: { content: Array.from(encoder.encode('let ours = 1;\n')),
-        hunks: [{ startLine: 2, endLine: 3 }] },
+      editor: { ...bothModified.editor!, hunks: [{ startLine: 2, endLine: 3 }] },
     }, ...conflicts.slice(1)] })
     const { wrapper } = await mountPanel()
     expect(wrapper.get('[data-merged-unavailable]').text()).toBe(CONFLICT_COPY.resultUnavailable)
@@ -338,7 +343,7 @@ describe('GcConflictResolutionPanel rendering', () => {
     const unavailable = {
       ...twoHunks,
       path: 'src/unavailable.ts',
-      editor: { content: Array.from(encoder.encode('shared\nours-a\nmiddle\nours-b\n')),
+      editor: { ...twoHunks.editor!,
         hunks: [{ startLine: 0, endLine: 1 }, { startLine: 3, endLine: 4 }] },
     }
     commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: [twoHunks, unavailable] })

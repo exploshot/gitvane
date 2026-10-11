@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { storeToRefs } from 'pinia'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import GcSettingsAccounts from '@/components/organisms/GcSettingsAccounts.vue'
@@ -13,7 +15,7 @@ import GcSettingsSandboxing from '@/components/organisms/GcSettingsSandboxing.vu
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
-import GcSettingsToggle from '@/components/atoms/GcSettingsToggle.vue'
+import GcToggle from '@/components/atoms/GcToggle.vue'
 import GcDependencySettings from '@/components/molecules/GcDependencySettings.vue'
 import { DEPENDENCY_SETTINGS_SECTION } from '@/constants/dependencyInsights'
 import { ACCENT_OPTIONS, CONTENT_WIDTH_OPTIONS, DEFAULT_UI_FONT_SIZE_PX, DENSITY_OPTIONS, MAX_UI_FONT_SIZE_PX, MIN_UI_FONT_SIZE_PX, SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_STORE_FIELDS, THEME_OPTIONS, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
@@ -54,10 +56,10 @@ function saveFontSize(): void {
 <template>
   <GcSettingsGroup v-if="section.id === 'general'" :title="SETTINGS_DETAIL_COPY.preferences">
     <GcSettingsRow :label="SETTINGS_COPY.restoreSessionLabel" :description="SETTINGS_COPY.restoreSessionHint" control-id="restore-session">
-      <GcSettingsToggle id="restore-session" :checked="restoreSessionOnLaunch" :disabled="busy || !loaded" @change="settings.setRestoreSessionOnLaunch($event)" />
+      <GcToggle id="restore-session" :checked="restoreSessionOnLaunch" :disabled="busy || !loaded" @change="settings.setRestoreSessionOnLaunch($event)" />
     </GcSettingsRow>
     <GcSettingsRow :label="SETTINGS_COPY.prAutoSyncLabel" :description="SETTINGS_COPY.prAutoSyncHint" control-id="pr-auto-sync">
-      <GcSettingsToggle id="pr-auto-sync" :checked="pullRequests.automaticSyncEnabled" @change="pullRequests.setAutomaticSyncEnabled($event)" />
+      <GcToggle id="pr-auto-sync" :checked="pullRequests.automaticSyncEnabled" @change="pullRequests.setAutomaticSyncEnabled($event)" />
     </GcSettingsRow>
   </GcSettingsGroup>
   <GcSettingsGroup v-else-if="section.id === 'appearance'" :title="SETTINGS_DETAIL_COPY.preferences">
@@ -69,11 +71,11 @@ function saveFontSize(): void {
     </GcSettingsRow>
     <GcSettingsRow :label="SETTINGS_COPY.accentLabel" :description="SETTINGS_COPY.accentHint">
       <div class="gc-settings-accent-options" role="group" :aria-label="SETTINGS_COPY.accentLabel">
-        <button v-for="option in ACCENT_OPTIONS" :key="option.value" type="button" :aria-pressed="accent === option.value" :disabled="busy || !loaded" @click="settings.setAccent(option.value)"><span class="gc-settings-accent-swatch" :data-accent="option.value" aria-hidden="true" />{{ option.label }}</button>
+        <GcButton v-for="option in ACCENT_OPTIONS" :key="option.value" type="button" :aria-pressed="accent === option.value" :disabled="busy || !loaded" @click="settings.setAccent(option.value)"><span class="gc-settings-accent-swatch" :data-accent="option.value" aria-hidden="true" />{{ option.label }}</GcButton>
       </div>
     </GcSettingsRow>
     <GcSettingsRow :label="SETTINGS_COPY.fontSizeLabel" :description="SETTINGS_COPY.fontSizeHint" control-id="gc-ui-font-size">
-      <input id="gc-ui-font-size" class="gc-settings-font-size" type="range" :min="MIN_UI_FONT_SIZE_PX" :max="MAX_UI_FONT_SIZE_PX" :value="previewFontSizePx" :disabled="busy || !loaded" :aria-valuetext="`${previewFontSizePx} px`" @input="updateFontSize" @change="saveFontSize">
+      <GcTextInput id="gc-ui-font-size" class="gc-settings-font-size" type="range" :min="MIN_UI_FONT_SIZE_PX" :max="MAX_UI_FONT_SIZE_PX" :value="previewFontSizePx" :disabled="busy || !loaded" :aria-valuetext="`${previewFontSizePx} px`" @input="updateFontSize" @change="saveFontSize" />
       <span class="gc-settings-value">{{ previewFontSizePx }} px</span>
     </GcSettingsRow>
     <GcSettingsRow :label="SETTINGS_COPY.contentWidthLabel" :description="SETTINGS_COPY.contentWidthHint">
@@ -104,7 +106,7 @@ function saveFontSize(): void {
       </div>
     </template>
     <div class="gc-settings-row">
-      <button type="button" class="gc-settings-button" @click="settings.loadIdentities()">{{ SETTINGS_DETAIL_COPY.refresh }}</button>
+      <GcButton type="button" class="gc-settings-button" @click="settings.loadIdentities()">{{ SETTINGS_DETAIL_COPY.refresh }}</GcButton>
     </div>
   </GcSettingsGroup>
   <GcSettingsGroup v-else :title="SETTINGS_DETAIL_COPY.application">

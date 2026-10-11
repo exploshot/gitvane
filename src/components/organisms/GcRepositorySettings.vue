@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
@@ -169,9 +170,9 @@ watch(tab, selected => {
 <template>
   <section class="repo-settings" data-ui="repo.settings">
     <nav :aria-label="copy.settings">
-      <button data-ui="repo.settings.back" @click="emit('back')">← {{ copy.back }}</button>
+      <GcButton data-ui="repo.settings.back" @click="emit('back')">← {{ copy.back }}</GcButton>
       <h1>{{ copy.settings }}</h1><p>{{ repositoryName }}</p>
-      <button v-for="destination in REPO_SETTINGS_TABS" :key="destination" :aria-pressed="tab === destination" @click="tab = destination">{{ copy[destination] }}</button>
+      <GcButton v-for="destination in REPO_SETTINGS_TABS" :key="destination" :aria-pressed="tab === destination" @click="tab = destination">{{ copy[destination] }}</GcButton>
     </nav>
     <div class="settings-content">
       <h2>{{ copy[tab] }}</h2>
@@ -181,7 +182,7 @@ watch(tab, selected => {
         <dt>{{ copy.path }}</dt><dd>{{ displayRepositoryPath }}</dd>
         <dt>{{ copy.branch }}</dt><dd>{{ loadState === 'error' || branchLoadError ? '' : !branchesLoaded ? '' : currentBranch?.name ?? copy.detached }}</dd>
         <dt>{{ copy.remotes }}</dt><dd>{{ loadState === 'error' || branchLoadError || remoteEntriesError ? '' : !remoteEntriesLoaded ? '' : remoteEntries.length ? remoteEntries.map(remote => remote.name).join(', ') : copy.noRemotes }}</dd>
-        <dt>{{ copy.structuralMerge }}</dt><dd><button type="button" data-ui="repo.settings.structural-merge" :aria-pressed="structuralMergeEnabled === true" :disabled="structuralMergePending || structuralMergeEnabled === null && !structuralMergeError" @click="toggleStructuralMergeSetting">{{ structuralMergeError ? copy.retry : structuralMergeEnabled === null ? copy.structuralMergeLoading : structuralMergeEnabled ? copy.structuralMergeEnabled : copy.structuralMergeDisabled }}</button></dd>
+        <dt>{{ copy.structuralMerge }}</dt><dd><GcButton type="button" data-ui="repo.settings.structural-merge" :aria-pressed="structuralMergeEnabled === true" :disabled="structuralMergePending || structuralMergeEnabled === null && !structuralMergeError" @click="toggleStructuralMergeSetting">{{ structuralMergeError ? copy.retry : structuralMergeEnabled === null ? copy.structuralMergeLoading : structuralMergeEnabled ? copy.structuralMergeEnabled : copy.structuralMergeDisabled }}</GcButton></dd>
       </dl>
       <template v-else-if="tab === 'integrations'">
         <div v-if="loadState === 'error' || branchLoadError || remoteEntriesError" />
@@ -192,7 +193,7 @@ watch(tab, selected => {
       </template>
       <div v-else-if="tab === 'agents'">
         <p>{{ copy.osSandboxAgentsDescription }}</p>
-        <button type="button" data-ui="repo.settings.os-sandbox-agents" :aria-pressed="osSandboxAgentsEnabled === true" :disabled="osSandboxPending || osSandboxAgentsEnabled === null && !osSandboxError" @click="toggleOsSandboxAgents">{{ osSandboxError ? copy.retry : osSandboxAgentsEnabled === null ? copy.osSandboxAgentsLoading : osSandboxAgentsEnabled ? copy.osSandboxAgentsEnabled : copy.osSandboxAgentsDisabled }}</button>
+        <GcButton type="button" data-ui="repo.settings.os-sandbox-agents" :aria-pressed="osSandboxAgentsEnabled === true" :disabled="osSandboxPending || osSandboxAgentsEnabled === null && !osSandboxError" @click="toggleOsSandboxAgents">{{ osSandboxError ? copy.retry : osSandboxAgentsEnabled === null ? copy.osSandboxAgentsLoading : osSandboxAgentsEnabled ? copy.osSandboxAgentsEnabled : copy.osSandboxAgentsDisabled }}</GcButton>
       </div>
       <GcRepositorySubmoduleSettings
         v-else-if="tab === 'submodules'"

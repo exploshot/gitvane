@@ -2,11 +2,12 @@
 import { computed, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import GcModelProviderMark from '@/components/atoms/GcModelProviderMark.vue'
-import GcSettingsTextInput from '@/components/atoms/GcSettingsTextInput.vue'
-import GcSettingsToggle from '@/components/atoms/GcSettingsToggle.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
+import GcToggle from '@/components/atoms/GcToggle.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_LANE_LABELS, MODEL_PROVIDER_MIN_CONCURRENCY, MODEL_PROVIDER_TIME_OPTIONS, MODEL_PROVIDER_TOOL_LABELS } from '@/constants/settings'
 import type { StatusTone } from '@/constants/shell'
@@ -70,19 +71,19 @@ function saveConcurrency(): void {
       <GcModelProviderMark :tool="account.tool" />
       <div class="model-provider-account-identity">
         <div v-if="renaming" class="model-provider-rename">
-          <GcSettingsTextInput v-model="editedLabel" :label="copy.accountLabel" :disabled="busy" data-model-provider-rename-input @keyup.enter="saveLabel" @keyup.esc="cancelLabel" />
+          <GcTextInput variant="settings" v-model="editedLabel" :label="copy.accountLabel" :disabled="busy" data-model-provider-rename-input @keyup.enter="saveLabel" @keyup.esc="cancelLabel" />
           <GcButton size="sm" :disabled="busy" data-model-provider-rename-save @click="saveLabel">{{ copy.saveLabel }}</GcButton>
         </div>
         <div v-else class="model-provider-account-label">
           <h4 class="gc-settings-label">{{ account.label }}</h4>
-          <button type="button" :aria-label="copy.rename" :disabled="busy" data-model-provider-rename @click="renaming = true"><GcIcon name="pencil" size="tiny" /></button>
+          <GcIconButton :label="copy.rename" icon="pencil" :disabled="busy" data-model-provider-rename @click="renaming = true" />
         </div>
         <p class="gc-settings-description">{{ copy.accountMeta(lane, tool) }}</p>
       </div>
       <div class="model-provider-account-actions">
         <GcButton v-if="account.lane === 'subscription' && account.availability === 'signedOut' && !signingIn" size="sm" :disabled="busy" data-model-provider-sign-in @click="emit('signIn', account.id, account.tool)">{{ copy.signIn }}</GcButton>
         <GcStatusPill :tone="status.tone" :label="status.label" data-model-provider-status />
-        <label class="model-provider-enabled"><span>{{ copy.enabledLabel }}</span><GcSettingsToggle :id="`model-provider-enabled-${account.id}`" :checked="account.enabled" :disabled="busy" data-model-provider-enabled @change="emit('enabled', account.id, $event)" /></label>
+        <label class="model-provider-enabled"><span>{{ copy.enabledLabel }}</span><GcToggle :id="`model-provider-enabled-${account.id}`" :checked="account.enabled" :disabled="busy" data-model-provider-enabled @change="emit('enabled', account.id, $event)" /></label>
         <GcMenuButton :label="copy.accountActions" :disabled="busy" data-model-provider-menu>
           <GcIcon name="moreHorizontal" size="control" />
           <template #panel>
@@ -103,7 +104,7 @@ function saveConcurrency(): void {
       <GcButton size="sm" variant="ghost" @click="action = null">{{ copy.closeDetails }}</GcButton>
     </div>
     <div v-if="action === 'concurrency'" class="model-provider-account-detail">
-      <label><span>{{ copy.maxParallelRuns }}</span><GcSettingsTextInput v-model="editedConcurrency" :label="copy.maxParallelRuns" type="number" :min="MODEL_PROVIDER_MIN_CONCURRENCY" data-model-provider-concurrency @keyup.enter="saveConcurrency" /></label>
+      <label><span>{{ copy.maxParallelRuns }}</span><GcTextInput variant="settings" v-model="editedConcurrency" :label="copy.maxParallelRuns" type="number" :min="MODEL_PROVIDER_MIN_CONCURRENCY" data-model-provider-concurrency @keyup.enter="saveConcurrency" /></label>
       <GcButton size="sm" data-model-provider-concurrency-save @click="saveConcurrency">{{ copy.saveChanges }}</GcButton>
       <GcButton size="sm" variant="ghost" @click="action = null">{{ copy.cancelSignIn }}</GcButton>
     </div>

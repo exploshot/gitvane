@@ -7,7 +7,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcModelProviderMark from '@/components/atoms/GcModelProviderMark.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
-import GcSettingsSelect from '@/components/atoms/GcSettingsSelect.vue'
+import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcModelProviderAccount from '@/components/molecules/GcModelProviderAccount.vue'
 import GcModelProviderAddForm from '@/components/organisms/GcModelProviderAddForm.vue'
@@ -77,7 +77,7 @@ async function copyCommand(command: string): Promise<void> {
         <div v-else class="model-provider-cli-state model-provider-cli-missing" :data-model-provider-unavailable="tile.tool">
           <span>{{ copy.cliMissing(tile.name) }}</span>
           <p class="gc-settings-description">{{ copy.cliInstallGuidance }}</p>
-          <button type="button" class="model-provider-code-chip" :aria-label="copy.copyCommand" @click="copyCommand(tile.installCommand)"><code>{{ tile.installCommand }}</code><GcIcon name="copy" size="tiny" /></button>
+          <GcButton type="button" class="model-provider-code-chip" :aria-label="copy.copyCommand" @click="copyCommand(tile.installCommand)"><code>{{ tile.installCommand }}</code><GcIcon name="copy" size="tiny" /></GcButton>
         </div>
         <div class="model-provider-tile-footer">
           <GcButton v-if="providers.connectingTool !== tile.tool" variant="primary" class="model-provider-connect-button" :disabled="providers.pending || providers.connectingTool !== null || !providers.snapshot[tile.tool === 'codex' ? 'codexAvailable' : 'claudeAvailable']" :data-model-provider-connect="tile.tool" @click="providers.connect(tile.tool)">{{ copy.connect }}</GcButton>
@@ -119,7 +119,7 @@ async function copyCommand(command: string): Promise<void> {
 
   <GcModal :open="addOpen" :title="copy.addOther" @close="addOpen = false">
     <div class="model-provider-add-modal">
-      <label class="model-provider-add-type"><span>{{ copy.connectionType }}</span><GcSettingsSelect v-model="addingLane" :label="copy.connectionType" :options="MODEL_PROVIDER_OTHER_LANES" /></label>
+      <label class="model-provider-add-type"><span>{{ copy.connectionType }}</span><GcSelect variant="settings" v-model="addingLane" :label="copy.connectionType" :options="MODEL_PROVIDER_OTHER_LANES" /></label>
       <GcModelProviderAddForm :lane="addingLane" :busy="providers.pending" @add="add" />
     </div>
   </GcModal>

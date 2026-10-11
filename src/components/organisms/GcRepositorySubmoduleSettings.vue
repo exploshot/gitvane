@@ -86,15 +86,15 @@ watch(() => props.repoPath, closeAddSubtreeModal)
     <section :data-ui="`${NAMESPACE}.list`" :aria-label="SUBMODULE_COPY.heading" class="submodule-settings-list">
       <header>
         <h3>{{ SUBMODULE_COPY.heading }}</h3>
-        <button type="button" :data-ui="`${NAMESPACE}.refresh`" :disabled="repoPath === null || submoduleState === 'loading'" @click="emit('reloadSubmodules')">{{ SUBMODULE_COPY.refresh }}</button>
+        <GcButton type="button" :data-ui="`${NAMESPACE}.refresh`" :disabled="repoPath === null || submoduleState === 'loading'" @click="emit('reloadSubmodules')">{{ SUBMODULE_COPY.refresh }}</GcButton>
       </header>
       <p v-if="repoPath === null || submoduleState === 'idle'" :data-ui="`${NAMESPACE}.idle`">{{ SUBMODULE_COPY.idle }}</p>
       <div v-else-if="submoduleState === 'loading'" />
       <template v-else-if="!submoduleError">
         <p v-if="submodules.length === 0 && submoduleIssues.length === 0" :data-ui="`${NAMESPACE}.empty`">{{ SUBMODULE_COPY.empty }}</p>
-        <button v-for="submodule in submodules" :key="submodule.path" type="button" :data-ui="`${NAMESPACE}.submodule`" class="submodule-row" :aria-pressed="submodule.path === selectedSubmodule" @click="emit('selectSubmodule', submodule.path)">
+        <GcButton v-for="submodule in submodules" :key="submodule.path" type="button" :data-ui="`${NAMESPACE}.submodule`" class="submodule-row" :aria-pressed="submodule.path === selectedSubmodule" @click="emit('selectSubmodule', submodule.path)">
           {{ submodule.path }} <small>{{ submodule.presence.kind === 'refused' ? '' : SUBMODULE_PRESENCE_LABELS[submodule.presence.kind] }}</small>
-        </button>
+        </GcButton>
       </template>
     </section>
     <section :data-ui="`${NAMESPACE}.detail`" class="submodule-settings-detail">

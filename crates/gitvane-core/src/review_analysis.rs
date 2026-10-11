@@ -251,7 +251,6 @@ pub async fn get_review_file_diff_for_review(
         .ok_or_else(missing)?;
     if repository.provider_account_id.as_str() != scope.provider_account_id
         || pull_request.provider_repository_id != repository_id
-        || pull_request.state != store::PullRequestState::Open
         || pull_request.head_oid.as_str() != scope.head_oid
     {
         return Ok(None);

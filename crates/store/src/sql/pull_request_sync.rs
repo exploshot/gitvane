@@ -437,12 +437,6 @@ pub(crate) fn ingest_page(
             reconciliation.head_changed || metadata_change.base_changed,
             page.observed_at,
         )?;
-        review_analysis::invalidate_review_comparison_for_closed_pull_request(
-            conn,
-            &record.id,
-            metadata_change.closed_changed,
-            page.observed_at,
-        )?;
 
         if let Some(reviewers) = &item.reviewers {
             reviewer_replacements.push((record.id.clone(), reviewers.as_slice()));

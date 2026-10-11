@@ -54,8 +54,7 @@ const actionLabel = computed(() => {
   return props.analysis === null ? REVIEW_ANALYSIS_COPY.analyze : REVIEW_ANALYSIS_COPY.reanalyze
 })
 const actionDisabled = computed(() => busy.value || props.recovering)
-const emptyLine = computed(() => props.error !== null ? REVIEW_ANALYSIS_COPY.analysisFailedTitle
-  : props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanTitle : copy.noSteps)
+const emptyLine = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanTitle : copy.noSteps)
 const emptyDetail = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanBody : undefined)
 
 function primaryAction(): void {

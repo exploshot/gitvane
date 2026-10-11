@@ -327,6 +327,10 @@ fn staged_stack_publication_exposes_chunks_only_after_completion() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     seed_chain(&mut connection, &seeded_oid("b2"));
+    let mut closed = pull_request(&seeded_oid("b2"));
+    closed.state = PullRequestState::Closed;
+    closed.fetched_at = BASE_TIMESTAMP + 1;
+    upsert_pull_request(&mut connection, &closed).expect("pull request closed");
     let (analysis, inventory) = large_analysis_and_inventory_for(4, 2);
     let baseline = snapshot_review_publication(&mut connection, &publication_selector())
         .expect("publication baseline");
@@ -1648,19 +1652,20 @@ fn publication_competing_empty_baselines_accepts_one_same_head_retarget() {
 }
 
 #[test]
-fn publication_refuses_snapshots_after_pull_request_close() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let head = seeded_oid("b2");
-    seed_chain(&mut connection, &head);
-    let before_close = snapshot_review_publication(&mut connection, &publication_selector())
-        .expect("open pull request baseline");
-    let mut closed = pull_request(&head);
-    closed.state = PullRequestState::Closed;
-    closed.fetched_at = BASE_TIMESTAMP + 1;
-    upsert_pull_request(&mut connection, &closed).expect("pull request closed");
-    assert!(snapshot_review_publication(&mut connection, &publication_selector()).is_err());
-    assert!(
+fn publication_and_reads_allow_closed_and_merged_pull_requests_until_head_changes() {
+    for state in [PullRequestState::Closed, PullRequestState::Merged] {
+        let directory = scratch();
+        let mut connection = open_in(directory.path());
+        let head = seeded_oid("b2");
+        seed_chain(&mut connection, &head);
+        let before_close = snapshot_review_publication(&mut connection, &publication_selector())
+            .expect("open pull request baseline");
+        let mut closed = pull_request(&head);
+        closed.state = state;
+        closed.fetched_at = BASE_TIMESTAMP + 1;
+        upsert_pull_request(&mut connection, &closed).expect("pull request closed");
+        snapshot_review_publication(&mut connection, &publication_selector())
+            .expect("closed pull request baseline");
         publish_review_analysis(
             &mut connection,
             &before_close,
@@ -1669,13 +1674,46 @@ fn publication_refuses_snapshots_after_pull_request_close() {
             &capture("main"),
             BASE_TIMESTAMP + 2,
         )
-        .is_err()
-    );
-    assert!(
-        get_review_analysis(&mut connection, &scope())
-            .expect("closed pull request lookup")
-            .is_none()
-    );
+        .expect("publication after close");
+        assert_eq!(
+            get_review_analysis(&mut connection, &scope()).expect("closed pull request lookup"),
+            Some(analysis())
+        );
+        assert_eq!(
+            current_review_analysis_scope(&mut connection, &publication_selector())
+                .expect("closed current scope"),
+            Some(scope())
+        );
+        let stale = snapshot_review_publication(&mut connection, &publication_selector())
+            .expect("baseline before head change");
+        advance_pull_request_head(
+            &mut connection,
+            &crate::sql_support::seeded_id("e5"),
+            &seeded_oid("c3"),
+            BASE_TIMESTAMP + 3,
+        )
+        .expect("head advanced");
+        let mut changed_analysis = analysis();
+        changed_analysis.scope.head_oid = seeded_oid("c3").as_str().to_string();
+        let mut changed_inventory = inventory();
+        changed_inventory.scope = changed_analysis.scope.clone();
+        let mut changed_capture = capture("main");
+        changed_capture.head_oid = changed_analysis.scope.head_oid.clone();
+        let error = publish_review_analysis(
+            &mut connection,
+            &stale,
+            &changed_analysis,
+            &changed_inventory,
+            &changed_capture,
+            BASE_TIMESTAMP + 4,
+        )
+        .expect_err("head change stales publication baseline");
+        assert!(matches!(
+            error,
+            shared_errors::Error::Validation { reason } if reason == STALE_CAPTURE_REASON
+        ));
+        assert!(get_review_analysis(&mut connection, &scope()).is_err());
+    }
 }
 
 #[test]
@@ -2146,7 +2184,7 @@ fn publication_absence_recreate_aba_refuses_old_baseline() {
 }
 
 #[test]
-fn current_review_analysis_scope_requires_an_open_current_owned_projection() {
+fn current_review_analysis_scope_requires_a_current_owned_projection() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let head = seeded_oid("b2");
@@ -2164,6 +2202,15 @@ fn current_review_analysis_scope_requires_an_open_current_owned_projection() {
             .expect("current projection scope lookup"),
         Some(scope())
     );
+    let mut closed = pull_request(&head);
+    closed.state = PullRequestState::Closed;
+    closed.fetched_at = BASE_TIMESTAMP + 1;
+    upsert_pull_request(&mut connection, &closed).expect("pull request closed");
+    assert_eq!(
+        current_review_analysis_scope(&mut connection, &selector)
+            .expect("closed projection scope lookup"),
+        Some(scope())
+    );
     advance_pull_request_head(
         &mut connection,
         &crate::sql_support::seeded_id("e5"),
@@ -2174,15 +2221,6 @@ fn current_review_analysis_scope_requires_an_open_current_owned_projection() {
     assert!(
         current_review_analysis_scope(&mut connection, &selector)
             .expect("stale projection scope lookup")
-            .is_none()
-    );
-    let mut closed = pull_request(&seeded_oid("c3"));
-    closed.state = PullRequestState::Closed;
-    closed.fetched_at = BASE_TIMESTAMP + 1;
-    upsert_pull_request(&mut connection, &closed).expect("pull request closed");
-    assert!(
-        current_review_analysis_scope(&mut connection, &selector)
-            .expect("closed projection scope lookup")
             .is_none()
     );
     let mut moved_account = provider_account();
@@ -2322,7 +2360,7 @@ fn publication_ownership_move_refuses_the_pre_acquisition_baseline() {
 }
 
 #[test]
-fn provider_page_close_with_same_head_invalidates_current_analysis_and_retains_override() {
+fn provider_page_close_with_same_head_keeps_current_analysis_and_override() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let head = seeded_oid("b2");
@@ -2379,24 +2417,30 @@ fn provider_page_close_with_same_head_invalidates_current_analysis_and_retains_o
         },
     )
     .expect("provider page ingested");
-    assert!(get_review_analysis(&mut connection, &scope()).expect("closed lookup").is_none());
-    assert!(
-        load_review_node_expansions(&mut connection, &scope(), 0)
-            .expect("closed expansion lookup")
-            .is_none(),
-        "closed pull request must not serve expansion overrides"
+    assert_eq!(
+        get_review_analysis(&mut connection, &scope()).expect("closed lookup"),
+        Some(analysis())
     );
+    assert_eq!(
+        current_review_analysis_scope(&mut connection, &publication_selector())
+            .expect("closed scope lookup"),
+        Some(scope())
+    );
+    let expanded = load_review_node_expansions(&mut connection, &scope(), 0)
+        .expect("closed expansion lookup")
+        .expect("closed analysis exists");
+    assert_eq!(expanded.len(), 1);
+    assert!(expanded.contains(&ReviewNodeId::File { file_id: "file-unavailable".to_string() }));
     use store::sql_schema::{review_analysis, review_analysis_node_expansion};
-    let invalidated_ids: Vec<String> = review_analysis::table
-        .filter(review_analysis::is_valid.eq(false))
-        .filter(review_analysis::invalidated_at.eq(Some(BASE_TIMESTAMP + 2)))
+    let valid_ids: Vec<String> = review_analysis::table
+        .filter(review_analysis::is_valid.eq(true))
         .select(review_analysis::id)
         .load(&mut connection)
         .expect("retained closed analysis ids");
-    assert_eq!(invalidated_ids.len(), 1);
+    assert_eq!(valid_ids.len(), 1);
     assert_eq!(
         review_analysis_node_expansion::table
-            .filter(review_analysis_node_expansion::review_analysis_id.eq_any(&invalidated_ids))
+            .filter(review_analysis_node_expansion::review_analysis_id.eq_any(&valid_ids))
             .count()
             .get_result::<i64>(&mut connection)
             .expect("retained closed override count"),
@@ -2405,7 +2449,7 @@ fn provider_page_close_with_same_head_invalidates_current_analysis_and_retains_o
 }
 
 #[test]
-fn inbox_close_with_same_head_invalidates_current_analysis_and_retains_override() {
+fn inbox_close_with_same_head_keeps_current_analysis_and_override() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let head = seeded_oid("b2");
@@ -2464,24 +2508,30 @@ fn inbox_close_with_same_head_invalidates_current_analysis_and_retains_override(
         BASE_TIMESTAMP + 2,
     )
     .expect("inbox page applied");
-    assert!(get_review_analysis(&mut connection, &scope()).expect("closed lookup").is_none());
-    assert!(
-        load_review_node_expansions(&mut connection, &scope(), 0)
-            .expect("closed expansion lookup")
-            .is_none(),
-        "closed pull request must not serve expansion overrides"
+    assert_eq!(
+        get_review_analysis(&mut connection, &scope()).expect("closed lookup"),
+        Some(analysis())
     );
+    assert_eq!(
+        current_review_analysis_scope(&mut connection, &publication_selector())
+            .expect("closed scope lookup"),
+        Some(scope())
+    );
+    let expanded = load_review_node_expansions(&mut connection, &scope(), 0)
+        .expect("closed expansion lookup")
+        .expect("closed analysis exists");
+    assert_eq!(expanded.len(), 1);
+    assert!(expanded.contains(&ReviewNodeId::File { file_id: "file-unavailable".to_string() }));
     use store::sql_schema::{review_analysis, review_analysis_node_expansion};
-    let invalidated_ids: Vec<String> = review_analysis::table
-        .filter(review_analysis::is_valid.eq(false))
-        .filter(review_analysis::invalidated_at.eq(Some(BASE_TIMESTAMP + 2)))
+    let valid_ids: Vec<String> = review_analysis::table
+        .filter(review_analysis::is_valid.eq(true))
         .select(review_analysis::id)
         .load(&mut connection)
         .expect("retained closed analysis ids");
-    assert_eq!(invalidated_ids.len(), 1);
+    assert_eq!(valid_ids.len(), 1);
     assert_eq!(
         review_analysis_node_expansion::table
-            .filter(review_analysis_node_expansion::review_analysis_id.eq_any(&invalidated_ids))
+            .filter(review_analysis_node_expansion::review_analysis_id.eq_any(&valid_ids))
             .count()
             .get_result::<i64>(&mut connection)
             .expect("retained closed override count"),

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -64,13 +65,13 @@ function activate(active: boolean): void {
   <section class="flex flex-col gap-gc-12" data-ui="agent-tooling.panel">
     <GcSectionHeader variant="panel" :title="copy.title" />
     <GcIsland class="p-gc-14" data-ui="agent-tooling.scope">
-      <label class="flex items-center gap-gc-8 text-gc-12 text-tx2">
-        {{ copy.scope }}
+      <GcFormField inline class="flex items-center gap-gc-8 text-gc-12 text-tx2" :label="copy.scope">
+        
         <GcSelect v-if="tooling.scope !== null" :value="tooling.scope" :disabled="tooling.busy" data-ui="agent-tooling.scope-select"
           class="rounded border border-bd bg-bg text-tx1" @change="changeScope">
           <option v-for="option in AGENT_TOOLING_SCOPE_OPTIONS" :key="option" :value="option">{{ copy.scopeOptions[option] }}</option>
         </GcSelect>
-      </label>
+      </GcFormField>
       <GcButton v-if="tooling.scopeError" size="row" @click="tooling.refreshScope()">{{ copy.retry }}</GcButton>
     </GcIsland>
     <GcIsland class="p-gc-14" data-ui="agent-tooling.grant">
@@ -88,11 +89,11 @@ function activate(active: boolean): void {
         <GcEmptyState v-if="allowedTools.length === 0" icon="agents" :line="copy.noAllowedTools" />
         <ul>
           <li v-for="row in tooling.preview.policyDecisions" :key="row.tool" class="flex items-center gap-gc-8 py-gc-4 text-gc-12 text-tx2">
-            <label>
+            <GcFormField :label="copy.tools[row.tool]" inline>
               <GcCheckbox v-if="row.decision === 'allowed'" :model-value="selectedTools.includes(row.tool)"
                 :disabled="tooling.busy" :label="copy.tools[row.tool]" @update:model-value="toggleTool(row.tool, $event)" />
-              {{ copy.tools[row.tool] }}
-            </label>
+              
+            </GcFormField>
             <span :data-ui="`agent-tooling.decision.${row.tool}`">{{ toolDecisionLabel(row.decision) }}</span>
           </li>
         </ul>
@@ -109,14 +110,14 @@ function activate(active: boolean): void {
       <GcSectionHeader variant="panel" as="h3" :title="copy.activation" />
       <p class="text-gc-12 text-tx3">{{ copy.activationDetail }}</p>
       <GcButton v-if="tooling.configurationError" size="row" @click="tooling.refreshConfiguration()">{{ copy.retry }}</GcButton>
-      <label class="block text-gc-12 text-tx2">{{ copy.serverId }}
+      <GcFormField class="block text-gc-12 text-tx2" :label="copy.serverId">
         <GcSelect v-model="selectedServerId" :disabled="tooling.busy || (configuredServers.length === 0 && orphanedServers.length === 0)"
           class="w-full rounded border border-bd bg-bg text-tx1" data-ui="agent-tooling.server-select">
           <option value="">{{ copy.selectServer }}</option>
           <option v-for="server in configuredServers" :key="server.serverId" :value="server.serverId">{{ server.serverId }}</option>
           <option v-for="server in orphanedServers" :key="server.serverId" :value="server.serverId">{{ server.serverId }}</option>
         </GcSelect>
-      </label>
+      </GcFormField>
       <GcEmptyState v-if="configuredServers.length === 0 && orphanedServers.length === 0 && !tooling.loading && !tooling.configurationError" icon="agents" :line="copy.noServers" />
       <p v-if="selectedServer?.definition" class="break-all text-gc-11_5 text-tx3" data-ui="agent-tooling.effective-digest">
         {{ copy.definitionDigest }}: {{ selectedServer.effectiveDigest }}

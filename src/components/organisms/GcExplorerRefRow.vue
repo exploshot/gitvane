@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
@@ -336,8 +337,7 @@ async function chooseContextAction(action: string): Promise<void> {
       @close="actions.cancelPrompt()"
     >
       <form data-ui="branch-action.form" class="flex flex-col gap-gc-8" @submit.prevent="actions.submitPrompt()">
-        <label class="flex flex-col gap-gc-4 text-gc-12 text-tx">
-          {{ promptCopy.field }}
+        <GcFormField class="flex flex-col gap-gc-4 text-gc-12 text-tx" :label="promptCopy.field">
           <GcSelect v-if="prompt.kind === 'upstream'" v-model="prompt.text" data-ui="branch-action.value"
             surface="raised" class="px-gc-8 py-gc-6 text-tx">
             <option disabled value="">{{ branchCopy.chooseUpstream }}</option>
@@ -356,16 +356,16 @@ async function chooseContextAction(action: string): Promise<void> {
             data-ui="branch-action.value"
             surface="raised" class="px-gc-8 py-gc-6 text-tx focus-visible:outline-ac"
           />
-        </label>
-        <label v-if="promptCopy.annotationField !== null" class="flex flex-col gap-gc-4 text-gc-12 text-tx">
-          {{ promptCopy.annotationField }}
+        </GcFormField>
+        <GcFormField v-if="promptCopy.annotationField !== null" class="flex flex-col gap-gc-4 text-gc-12 text-tx" :label="promptCopy.annotationField">
+          
           <GcTextarea
             v-model="prompt.annotation"
             data-ui="branch-action.annotation"
             rows="4"
             surface="raised" class="px-gc-8 py-gc-6 text-tx focus-visible:outline-ac"
           />
-        </label>
+        </GcFormField>
         <p v-if="prompt.kind === 'upstream' && prompt.text" data-ui="branch-action.confirmation">
           {{ branchCopy.upstreamConfirmation(branch.fullName, prompt.text) }}
         </p>

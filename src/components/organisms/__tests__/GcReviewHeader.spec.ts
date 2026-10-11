@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
+import { REVIEW_MODES, REVIEW_MODE_COPY, REVIEW_MODE_TABS_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVED_TIME_FORMAT, REVIEW_DRAFT_TIMESTAMP_MS } from '@/constants/reviewDrafts'
 import { UI_LOCALE } from '@/constants/locale'
 import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
@@ -30,6 +31,18 @@ beforeEach(() => setActivePinia(createPinia()))
 afterEach(() => vi.unstubAllGlobals())
 
 describe('GcReviewHeader', () => {
+  it('selects review modes through the shared tablist and shows the plan hint', async () => {
+    const wrapper = mount(GcReviewHeader, { props: { detail, mode: 'files', planReady: true } })
+    const tabs = wrapper.findAll('[data-review-mode]')
+    expect(REVIEW_MODES.length).toBeGreaterThan(1)
+    expect(tabs).toHaveLength(REVIEW_MODES.length)
+    expect(wrapper.get('[role="tablist"]').attributes('aria-label')).toBe(REVIEW_MODE_TABS_COPY.label)
+    expect(wrapper.get('[data-review-mode="constellation"]').text()).toContain(REVIEW_MODE_TABS_COPY.offer)
+    await wrapper.get('[data-review-mode="constellation"]').trigger('click')
+    expect(wrapper.emitted('update:mode')?.[0]).toEqual(['constellation'])
+    expect(tabs.map(tab => tab.text())).toContain(REVIEW_MODE_COPY.files)
+  })
+
   it('shows the draft save time in a compact status chip', () => {
     const savedAt = 1_700_000_000
     const wrapper = mount(GcReviewHeader, { props: { detail, mode: 'files', draftNotice: REVIEW_DRAFT_COPY.persisted, draftSavedAt: savedAt } })

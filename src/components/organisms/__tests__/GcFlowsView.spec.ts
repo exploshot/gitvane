@@ -149,7 +149,7 @@ describe('GcFlowsView', () => {
     await wrapper.get('[data-flow="example"] button').trigger('click')
     await flushPromises()
     await wrapper.get('[data-execution="execution-1"]').trigger('click')
-    expect(wrapper.get('[data-ui="flow.tab.runs"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.get('[data-ui="flow.tab.runs"]').attributes('aria-selected')).toBe('true')
   })
 
   it('limits recent execution rows to the named count', async () => {
@@ -278,7 +278,7 @@ describe('GcFlowsView', () => {
     await flushPromises()
     await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
     expect(wrapper.get('.flow-tab-inspector-content').text()).not.toBe('')
-    await wrapper.findAll('.gc-segmented-control button').find(button => button.text() === FLOW_COPY.filterFailed)?.trigger('click')
+    await wrapper.findAll('.gc-tabs [role="tab"]').find(button => button.text() === FLOW_COPY.filterFailed)?.trigger('click')
     expect(wrapper.get('.flow-tab-main').text()).toContain(FLOW_COPY.noMatchingExecutions)
     expect(wrapper.get('.flow-tab-inspector-content').text()).toBe('')
   })
@@ -294,10 +294,10 @@ describe('GcFlowsView', () => {
     await flushPromises()
     await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
     expect(wrapper.get('[data-ui="flow.executions"]').findAll('[data-execution]')).toHaveLength(3)
-    await wrapper.findAll('.gc-segmented-control button').find(button => button.text() === FLOW_COPY.filterCompleted)?.trigger('click')
+    await wrapper.findAll('.gc-tabs [role="tab"]').find(button => button.text() === FLOW_COPY.filterCompleted)?.trigger('click')
     expect(wrapper.get('[data-ui="flow.executions"]').findAll('[data-execution]')).toHaveLength(1)
     expect(wrapper.get('[data-execution="execution-2"]').exists()).toBe(true)
-    await wrapper.findAll('.gc-segmented-control button').find(button => button.text() === FLOW_COPY.filterFailed)?.trigger('click')
+    await wrapper.findAll('.gc-tabs [role="tab"]').find(button => button.text() === FLOW_COPY.filterFailed)?.trigger('click')
     expect(wrapper.get('[data-execution="execution-3"]').exists()).toBe(true)
   })
 
@@ -446,7 +446,7 @@ describe('GcFlowsView', () => {
     } })
     await flushPromises()
     expect(mocks.getFlowExecutionForRun).toHaveBeenCalledWith('run-1')
-    expect(wrapper.get('[data-ui="flow.tab.runs"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.get('[data-ui="flow.tab.runs"]').attributes('aria-selected')).toBe('true')
     expect(useMessagesStore().items.some(item => item.text.includes('Execution history unavailable.'))).toBe(true)
     expect(wrapper.find('[data-execution]').exists()).toBe(false)
     expect(wrapper.find('[data-execution="execution-1"]').exists()).toBe(false)
@@ -798,7 +798,7 @@ describe('GcFlowsView', () => {
     await flushPromises()
     expect(mocks.createFlow).toHaveBeenCalledOnce()
     expect(mocks.createFlow.mock.calls[0]?.[0].id).toBe('flow-new-id')
-    expect(wrapper.get('[data-ui="flow.tab.designer"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.get('[data-ui="flow.tab.designer"]').attributes('aria-selected')).toBe('true')
   })
 
   it('imports YAML and preserves library entries when import fails', async () => {
@@ -813,7 +813,7 @@ describe('GcFlowsView', () => {
     await wrapper.findAll('.flows-dialog button').find(button => button.text() === 'Import YAML')?.trigger('click')
     await flushPromises()
     expect(mocks.importFlowYaml).toHaveBeenCalledTimes(2)
-    expect(wrapper.get('[data-ui="flow.tab.designer"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.get('[data-ui="flow.tab.designer"]').attributes('aria-selected')).toBe('true')
   })
 
   it('archives and restores without dropping the library entry', async () => {

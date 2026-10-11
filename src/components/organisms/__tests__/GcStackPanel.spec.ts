@@ -12,7 +12,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
@@ -617,16 +617,16 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('.sp-lanes').findAll('[role="columnheader"]').length).toBeGreaterThan(0)
     expect(wrapper.get('.sp-lanes [role="columnheader"]:first-child').text()).not.toBe('#')
     expect(wrapper.find('.sp-lanes .stack-lane-graph__legend').exists()).toBe(false)
-    const segments = wrapper.findComponent(GcSegmentedControl).findAll('button')
+    const segments = wrapper.findComponent(GcTabs).findAll('[role="tab"]')
     expect(segments.length).toBeGreaterThan(0)
     await segments[0]!.trigger('click')
-    expect(segments[0]!.attributes('aria-pressed')).toBe('true')
+    expect(segments[0]!.attributes('aria-selected')).toBe('true')
     expect(wrapper.get('.sp-lanes').attributes('data-stack-mode')).toBe('native')
     expect(wrapper.getComponent(GcStackLaneGraph).props('compact')).toBe(true)
     expect(wrapper.find('.sp-lanes [role="columnheader"]').exists()).toBe(false)
     await segments[1]!.trigger('click')
     await flushPromises()
-    expect(segments[1]!.attributes('aria-pressed')).toBe('true')
+    expect(segments[1]!.attributes('aria-selected')).toBe('true')
     expect(wrapper.get('.sp-lanes').attributes('data-stack-mode')).toBe('tree')
     expect(wrapper.getComponent(GcStackLaneGraph).props('compact')).toBe(false)
     expect(wrapper.getComponent(GcStackLaneGraph).props('overview')).toBe(true)

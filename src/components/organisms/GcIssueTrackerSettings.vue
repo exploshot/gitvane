@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -73,16 +74,16 @@ function prefixes(connectionId: string): void {
       <GcSelect :value="selectedId" :disabled="tracker.pending" :label="copy.title" @update:model-value="edit(tracker.connections.find(connection => connection.connectionId === $event))">
         <option value="">{{ copy.add }}</option><option v-for="connection in tracker.connections" :key="connection.connectionId" :value="connection.connectionId">{{ connection.label }}</option>
       </GcSelect>
-      <label>{{ copy.label }}<GcTextInput v-model="label" :maxlength="limits.label" :disabled="tracker.pending" autocomplete="off" required /></label>
-      <label>{{ copy.url }}<GcTextInput v-model="baseUrl" type="url" :maxlength="limits.url" :readonly="!!existing || tracker.recovery?.connection.connectionId === selectedId" :disabled="tracker.pending" autocomplete="off" required /></label>
-      <label>{{ copy.token }}<GcTextInput v-model="token" type="password" :disabled="tracker.pending" autocomplete="new-password" required /></label>
+      <GcFormField required :label="copy.label"><GcTextInput v-model="label" :maxlength="limits.label" :disabled="tracker.pending" autocomplete="off" required /></GcFormField>
+      <GcFormField required :label="copy.url"><GcTextInput v-model="baseUrl" type="url" :maxlength="limits.url" :readonly="!!existing || tracker.recovery?.connection.connectionId === selectedId" :disabled="tracker.pending" autocomplete="off" required /></GcFormField>
+      <GcFormField required :label="copy.token"><GcTextInput v-model="token" type="password" :disabled="tracker.pending" autocomplete="new-password" required /></GcFormField>
       <GcButton type="submit" :disabled="tracker.pending || tracker.loading">{{ existing ? copy.update : copy.save }}</GcButton>
     </form>
     <article v-for="connection in tracker.connections" :key="connection.connectionId">
       <header><strong>{{ connection.label }}</strong><GcButton :disabled="tracker.pending" @click="tracker.disconnect(connection)">{{ copy.disconnect }}</GcButton></header>
       <p>{{ connection.baseUrl }}</p>
       <template v-if="tracker.repoPath">
-        <label>{{ copy.prefixes }}<GcTextInput v-model="prefixDrafts[connection.connectionId]" :disabled="tracker.pending || tracker.loading" :label="`${connection.label} ${copy.prefixes}`" /></label>
+        <GcFormField :label="copy.prefixes"><GcTextInput v-model="prefixDrafts[connection.connectionId]" :disabled="tracker.pending || tracker.loading" :label="`${connection.label} ${copy.prefixes}`" /></GcFormField>
         <small>{{ copy.prefixHint }}</small>
         <div class="actions"><GcButton :disabled="tracker.pending || tracker.loading" @click="prefixes(connection.connectionId)">{{ copy.bind }}</GcButton><GcButton :disabled="tracker.pending || tracker.loading" @click="tracker.removePrefixes(connection.connectionId)">{{ copy.unbind }}</GcButton></div>
       </template>

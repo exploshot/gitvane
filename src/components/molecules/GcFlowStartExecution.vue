@@ -25,8 +25,8 @@ watch(() => props.open, open => {
 
 <template>
   <div class="flow-start">
-    <GcFormField :label="FLOW_COPY.packageTitle" :hint="FLOW_COPY.packageTitleHint">
-      <GcTextInput ref="titleInput" :model-value="title" :aria-label="FLOW_COPY.packageTitle" :placeholder="FLOW_COPY.packageTitlePlaceholder" @update:model-value="emit('update:title', $event)" />
+    <GcFormField required :label="FLOW_COPY.packageTitle" :hint="FLOW_COPY.packageTitleHint">
+      <GcTextInput ref="titleInput" required :model-value="title" :aria-label="FLOW_COPY.packageTitle" :placeholder="FLOW_COPY.packageTitlePlaceholder" @update:model-value="emit('update:title', $event)" />
     </GcFormField>
     <GcFormField :label="FLOW_COPY.packageBrief" :hint="FLOW_COPY.packageBriefHint">
       <GcTextarea :model-value="brief" :aria-label="FLOW_COPY.packageBrief" :placeholder="FLOW_COPY.packageBriefPlaceholder" rows="3" @update:model-value="emit('update:brief', $event)" />

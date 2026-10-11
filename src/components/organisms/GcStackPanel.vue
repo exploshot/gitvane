@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import { computed, ref } from 'vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
@@ -8,7 +9,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
-import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcStackImportOffer from '@/components/organisms/GcStackImportOffer.vue'
@@ -110,9 +111,9 @@ function toggleRestorePoint(operationId: string) {
           <GcButton v-if="state.loadState === 'ready' && state.stacks.length === 0 && state.discoveryCandidates.length === 0" data-stack-create variant="primary" @click="openCreateStack">{{ STACK_VIEW_COPY.createStack }}</GcButton>
 
       <form v-if="createStackOpen && repositoryReady && state.loadState === 'ready'" data-stack-create-form class="sp-create-form" @submit.prevent="submitCreateStack">
-        <label>{{ STACK_VIEW_COPY.createStackName }}<GcTextInput v-model="createStackName" data-stack-create-name :disabled="state.createBusy" /></label>
-        <label>{{ STACK_VIEW_COPY.createStackTrunk }}<GcSelect v-model="createStackTrunk" data-stack-create-trunk :disabled="state.createBusy || createStackBranches.length === 0"><option v-for="branch in createStackBranches" :key="branch" :value="branch">{{ branch }}</option></GcSelect></label>
-        <label>{{ STACK_VIEW_COPY.createStackInitialBranch }}<GcSelect v-model="createStackBranch" data-stack-create-branch :disabled="state.createBusy || createStackInitialBranches.length === 0"><option v-for="branch in createStackInitialBranches" :key="branch" :value="branch">{{ branch }}</option></GcSelect></label>
+        <GcFormField :label="STACK_VIEW_COPY.createStackName"><GcTextInput v-model="createStackName" data-stack-create-name :disabled="state.createBusy" /></GcFormField>
+        <GcFormField :label="STACK_VIEW_COPY.createStackTrunk"><GcSelect v-model="createStackTrunk" data-stack-create-trunk :disabled="state.createBusy || createStackBranches.length === 0"><option v-for="branch in createStackBranches" :key="branch" :value="branch">{{ branch }}</option></GcSelect></GcFormField>
+        <GcFormField :label="STACK_VIEW_COPY.createStackInitialBranch"><GcSelect v-model="createStackBranch" data-stack-create-branch :disabled="state.createBusy || createStackInitialBranches.length === 0"><option v-for="branch in createStackInitialBranches" :key="branch" :value="branch">{{ branch }}</option></GcSelect></GcFormField>
         <GcButton data-stack-create-save variant="primary" :disabled="state.createBusy || createStackInitialBranches.length === 0" @click="submitCreateStack">{{ STACK_VIEW_COPY.createStackSave }}</GcButton>
         <GcButton data-stack-create-cancel variant="ghost" :disabled="state.createBusy" @click="createStackOpen = false">{{ STACK_VIEW_COPY.createStackCancel }}</GcButton>
       </form>
@@ -123,10 +124,10 @@ function toggleRestorePoint(operationId: string) {
           <GcStatusPill data-stack-provenance-badge tone="neutral" :label="provenanceLabel(stack)" />
         </div>
         <div class="sp-title-name"><h2>{{ stackTitle(stack) }}</h2><GcButton data-stack-rename variant="ghost" :disabled="mutationBusy" @click="beginRename">{{ STACK_VIEW_COPY.renameStack }}</GcButton></div>
-        <div v-if="editingTitle" class="sp-name-editor"><label for="stack-display-name">{{ STACK_VIEW_COPY.nameLabel }}</label><GcTextInput id="stack-display-name" v-model="titleDraft" data-stack-name-input :disabled="state.renameBusy" @keydown.enter.prevent="saveStackName" /><GcButton data-stack-rename-save :disabled="state.renameBusy" @click="saveStackName">{{ STACK_VIEW_COPY.saveName }}</GcButton><GcButton data-stack-rename-cancel variant="ghost" :disabled="state.renameBusy" @click="editingTitle = false">{{ STACK_VIEW_COPY.cancelName }}</GcButton></div>
+        <div v-if="editingTitle" class="sp-name-editor"><GcFormField inline :label="STACK_VIEW_COPY.nameLabel"><GcTextInput id="stack-display-name" v-model="titleDraft" data-stack-name-input :disabled="state.renameBusy" @keydown.enter.prevent="saveStackName" /></GcFormField><GcButton data-stack-rename-save :disabled="state.renameBusy" @click="saveStackName">{{ STACK_VIEW_COPY.saveName }}</GcButton><GcButton data-stack-rename-cancel variant="ghost" :disabled="state.renameBusy" @click="editingTitle = false">{{ STACK_VIEW_COPY.cancelName }}</GcButton></div>
 
         <p class="sp-subtitle">{{ STACK_VIEW_COPY.builtOn(stack.trunkBranch, stack.nodes.length, stackFork(stack)) }}</p>
-        <div class="sp-mode-row"><GcSegmentedControl :label="STACK_VIEW_COPY.mode" :model-value="presentationMode" :options="modeOptions" @update:model-value="chooseMode" /><GcSectionHeader variant="eyebrow" :title="STACK_ROW_COPY.summary" /></div>
+        <div class="sp-mode-row"><GcTabs :label="STACK_VIEW_COPY.mode" :model-value="presentationMode" :tabs="modeOptions" @update:model-value="chooseMode" /><GcSectionHeader variant="eyebrow" :title="STACK_ROW_COPY.summary" /></div>
         <div class="sp-summary" role="status" data-stack-summary>
           <template v-if="summaryCounts.complete">
             <GcStatusPill tone="success" :label="STACK_ROW_COPY.inSyncCount(summaryCounts.inSync)" dot />

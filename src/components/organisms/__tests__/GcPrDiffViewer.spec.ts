@@ -209,7 +209,7 @@ describe('GcPrDiffViewer', () => {
     setActivePinia(createPinia())
     const second = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts' } })
     expect(useReviewDiffPreferencesStore().mode).toBe('split')
-    expect(second.get(`[aria-pressed="true"]`).text()).toBe(splitOption.label)
+    expect(second.get(`[aria-selected="true"]`).text()).toBe(splitOption.label)
     second.unmount()
   })
 

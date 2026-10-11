@@ -18,7 +18,7 @@ import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffIns
 import GcDiffHunk from '@/components/organisms/GcDiffHunk.vue'
 import GcPrCommentComposer from '@/components/molecules/GcPrCommentComposer.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
-import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
@@ -281,10 +281,10 @@ function downloadPatch(): void {
   >
     <GcToolbar :label="REVIEW_DIFF_COPY.viewMode" density="compact" bordered>
       <template #start>
-      <GcSegmentedControl
+      <GcTabs
         :label="REVIEW_DIFF_COPY.viewMode"
         :model-value="mode"
-        :options="REVIEW_DIFF_MODE_OPTIONS"
+        :tabs="REVIEW_DIFF_MODE_OPTIONS"
         @update:model-value="preferences.setMode($event)"
       />
       <div class="flex items-center gap-gc-4" role="group" :aria-label="REVIEW_DIFF_COPY.files">

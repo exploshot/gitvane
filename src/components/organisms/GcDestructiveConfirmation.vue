@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRadio from '@/components/atoms/GcRadio.vue'
 import { computed, useId, watch } from 'vue'
@@ -72,7 +73,7 @@ watch([() => props.operation, () => props.consequence], () => {
 
       <fieldset v-if="showMainlinePicker" data-ui="destructive-confirmation.mainline" class="flex flex-col gap-gc-4">
         <legend class="text-gc-11 text-tx2">{{ DESTRUCTIVE_CONFIRMATION_COPY.mainlineLegend }}</legend>
-        <label v-for="candidate in mainlineCandidates" :key="candidate.index" class="flex min-w-0 items-center gap-gc-6 text-gc-12 text-tx">
+        <GcFormField v-for="candidate in mainlineCandidates" :key="candidate.index" class="flex min-w-0 items-center gap-gc-6 text-gc-12 text-tx" :label="DESTRUCTIVE_CONFIRMATION_COPY.mainlineOption(candidate.index, candidate.oid, candidate.summary)" inline>
           <GcRadio
             data-ui="destructive-confirmation.mainline-option"
             :name="mainlineName"
@@ -80,8 +81,8 @@ watch([() => props.operation, () => props.consequence], () => {
             :checked="candidate.index === selectedMainlineIndex"
             @change="emit('update:selectedMainlineIndex', candidate.index)"
           />
-          <span class="min-w-0 truncate font-mono">{{ DESTRUCTIVE_CONFIRMATION_COPY.mainlineOption(candidate.index, candidate.oid, candidate.summary) }}</span>
-        </label>
+          
+        </GcFormField>
       </fieldset>
 
       <section v-for="section in sections" :key="section.key" :data-ui="`destructive-confirmation.${section.key}`" class="flex flex-col gap-gc-4">

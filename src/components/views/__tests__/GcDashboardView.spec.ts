@@ -41,7 +41,7 @@ describe('GcDashboardView', () => {
     const panelHeaders = wrapper.findAllComponents(GcSectionHeader)
     expect(panelHeaders).toHaveLength(2)
     expect(panelHeaders.map(header => header.props('variant'))).toEqual(['panel', 'panel'])
-    expect(wrapper.findAll('.summary-chip')).toHaveLength(2)
+    expect(wrapper.findAll('.dashboard-summary [role="tab"]')).toHaveLength(2)
     expect(wrapper.findAll('.summary-value').map(value => value.text())).toEqual(['0', DASHBOARD_SUMMARY_COPY.unknown])
     expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.empty)
     expect(wrapper.text()).toContain(DASHBOARD_COPY.noRecent)

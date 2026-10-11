@@ -465,10 +465,10 @@ describe('GcReviewConstellation', () => {
     const toggle = wrapper.get(`[aria-label="${REVIEW_CONSTELLATION_DESIGN_COPY.layout}"]`)
     const buttons = toggle.findAll('button')
     expect(buttons).toHaveLength(2)
-    expect(buttons[0]?.attributes('aria-pressed')).toBe('true')
+    expect(buttons[0]?.attributes('aria-selected')).toBe('true')
     expect(buttons[1]?.text()).toBe(REVIEW_CONSTELLATION_DESIGN_COPY.sourceOrder)
     await buttons[1]?.trigger('click')
-    expect(buttons[1]?.attributes('aria-pressed')).toBe('true')
+    expect(buttons[1]?.attributes('aria-selected')).toBe('true')
     expect(wrapper.findAll('.review-stack-label.source')).toHaveLength(3)
     expect(wrapper.findAll('.review-constellation-edge')).toHaveLength(0)
   })
@@ -581,9 +581,9 @@ describe('GcReviewConstellation', () => {
 
   it('changes density through the frozen request', async () => {
     const wrapper = canvas()
-    const options = wrapper.get(`[aria-label="${REVIEW_DENSITY_COPY.groupLabel}"]`).findAll('[role="radio"]')
+    const options = wrapper.get(`[aria-label="${REVIEW_DENSITY_COPY.groupLabel}"]`).findAll('[role="tab"]')
     expect(options.length).toBeGreaterThan(1)
-    const balanced = options.find((option) => option.text() === 'Standard')
+    const balanced = options.find((option) => option.text().includes('Standard'))
     expect(balanced).toBeDefined()
     await balanced?.trigger('click')
     expect(wrapper.emitted('setDensity')?.[0]).toEqual([{ providerAccountId: 'account-1', density: '1x' }])
@@ -591,7 +591,7 @@ describe('GcReviewConstellation', () => {
 
   it('disables density selection while preferences load', async () => {
     const wrapper = mount(GcReviewConstellation, { props: { analysis: analysis(), density: '10x', densityBusy: true } })
-    const options = wrapper.get(`[aria-label="${REVIEW_DENSITY_COPY.groupLabel}"]`).findAll('[role="radio"]')
+    const options = wrapper.get(`[aria-label="${REVIEW_DENSITY_COPY.groupLabel}"]`).findAll('[role="tab"]')
     expect(options).toHaveLength(3)
     expect(options.every((option) => option.attributes('disabled') !== undefined)).toBe(true)
     await options[1]?.trigger('click')

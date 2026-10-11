@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import { computed, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { AGENT_CONSOLE_TABS, AGENT_RUN_COPY, AGENT_WORKBENCH_COPY } from '@/constants/agentRuns'
@@ -19,6 +20,7 @@ const props = defineProps<{
 const emit = defineEmits<{ loadMore: [] }>()
 const uiPrefix = computed(() => props.context === 'map' ? 'agent-workspace.map' : 'agent-workspace')
 const tab = ref<(typeof AGENT_CONSOLE_TABS)[number]>('output')
+const tabs = computed(() => AGENT_CONSOLE_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COPY.consoleTabs[id], dataUi: `${uiPrefix.value}.console.${id}` })))
 const backgroundTasks = useBackgroundTasksStore()
 watch(tab, value => {
   if (value === 'commands') backgroundTasks.warn({ kind: 'agentRuns', subject: AGENT_WORKBENCH_COPY.source,
@@ -41,10 +43,7 @@ const lines = computed(() => {
 <template>
   <section class="agents-console" :aria-label="AGENT_WORKBENCH_COPY.source">
     <div class="agents-console-tabs">
-      <GcButton unstyled v-for="item in AGENT_CONSOLE_TABS" :key="item" type="button" :aria-pressed="tab === item"
-        :data-ui="`${uiPrefix}.console.${item}`" @click="tab = item">
-        {{ AGENT_WORKBENCH_COPY.consoleTabs[item] }}
-      </GcButton>
+      <GcTabs v-model="tab" variant="underline" :label="AGENT_WORKBENCH_COPY.source" :tabs="tabs" />
       <span>{{ AGENT_WORKBENCH_COPY.sourceScope }}</span>
     </div>
     <GcToolbar :label="AGENT_WORKBENCH_COPY.filterLog" density="compact" bordered>
@@ -65,9 +64,7 @@ const lines = computed(() => {
 
 <style scoped>
 .agents-console { flex: 0 0 auto; height: var(--gc-size-210); min-height: var(--gc-size-120); min-width: 0; border-top: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-diff-surface); display: flex; flex-direction: column; resize: vertical; overflow: auto; }
-.agents-console-tabs { display: flex; align-items: center; gap: var(--gc-size-4); padding: 0 var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.agents-console-tabs button { padding: var(--gc-size-8) var(--gc-size-12); color: var(--gc-tx2); border-bottom: var(--gc-size-2) solid transparent; white-space: nowrap; }
-.agents-console-tabs button[aria-pressed="true"] { color: var(--gc-tx); border-bottom-color: var(--gc-ac); }
+.agents-console-tabs { display: flex; align-items: center; padding: 0 var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .agents-console-tabs span { margin-left: auto; color: var(--gc-tx3); }
 .agents-console pre { overflow: auto; flex: 1; min-height: 0; padding: var(--gc-size-8) var(--gc-size-12); color: var(--gc-tx2); font-size: var(--gc-size-11); white-space: pre-wrap; }
 </style>

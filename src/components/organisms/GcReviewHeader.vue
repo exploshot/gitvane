@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import { computed, inject } from 'vue'
@@ -9,11 +10,11 @@ import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import { reportOidCopyFailure } from '@/composables/reportOidCopyFailure'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcReviewHeaderActions from '@/components/molecules/GcReviewHeaderActions.vue'
-import GcReviewModeTabs from '@/components/molecules/GcReviewModeTabs.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import { REVIEW_ISSUE_REPOSITORY_CONTEXT } from '@/composables/reviewIssueRepository'
 import { ISSUE_TRACKER_COPY as issueCopy } from '@/constants/issueTracker'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
-import { REVIEW_ANALYSIS_COPY, REVIEW_RECOVERY_COPY } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_RECOVERY_COPY, REVIEW_MODES, REVIEW_MODE_COPY, REVIEW_MODE_TABS_COPY } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 import { LOCAL_PULL_REQUEST_COPY, shortLocalOid } from '@/constants/localPullRequests'
 import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVED_TIME_FORMAT, REVIEW_DRAFT_TIMESTAMP_MS } from '@/constants/reviewDrafts'
@@ -70,6 +71,12 @@ const localComparison = computed(() => props.localRecord === null ? null
 const savedLabel = computed(() => props.draftNotice === REVIEW_DRAFT_COPY.persisted && props.draftSavedAt !== null
   ? REVIEW_DRAFT_COPY.savedAt(new Intl.DateTimeFormat(UI_LOCALE, REVIEW_DRAFT_SAVED_TIME_FORMAT).format(new Date(props.draftSavedAt * REVIEW_DRAFT_TIMESTAMP_MS)))
   : props.draftNotice === REVIEW_DRAFT_COPY.persisted ? REVIEW_DRAFT_COPY.saved : REVIEW_DRAFT_COPY.sessionOnly)
+const reviewTabs = computed(() => REVIEW_MODES.map(id => ({
+  id, label: REVIEW_MODE_COPY[id], attributes: { 'data-review-mode': id },
+  ariaLabel: REVIEW_MODE_TABS_COPY.select(REVIEW_MODE_COPY[id]),
+  showHint: id === 'constellation',
+  hint: id === 'constellation' ? (props.working ? REVIEW_MODE_TABS_COPY.working : props.planReady ? REVIEW_MODE_TABS_COPY.offer : null) : null,
+})))
 const selectedIssueRepository = computed({
   get: () => issueRepository?.reviewRepository.value ?? '',
   set: (repoPath: string) => { if (issueRepository !== null) issueRepository.reviewRepository.value = repoPath === '' ? null : repoPath },
@@ -97,7 +104,8 @@ const selectedIssueRepository = computed({
         </template>
       </GcReviewHeaderActions>
     </div>
-    <GcReviewModeTabs v-if="detail" class="review-header-tabs" :mode="mode" :plan-ready="planReady" :working="working" @update:mode="emit('update:mode', $event)" />
+    <GcTabs v-if="detail" class="review-header-tabs" :model-value="mode" :tabs="reviewTabs"
+      :label="REVIEW_MODE_TABS_COPY.label" @update:model-value="emit('update:mode', $event)" />
     <p v-if="detail" class="review-meta">
       {{ detail.request.author }} · <GcIssueText :text="detail.request.sourceBranch" /> → {{ detail.request.targetBranch }}
       <span v-if="detail.request.draft"> · {{ copy.draft }}</span><span v-if="detail.request.fromFork"> · {{ copy.fork }}</span>
@@ -110,13 +118,13 @@ const selectedIssueRepository = computed({
       <span v-else-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.baseLabel }} <code>{{ shortLocalOid(localRecord.base_oid) }}</code></span>
       <span v-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.headLabel }} <code>{{ shortLocalOid(localRecord.head_oid) }}</code></span>
       <GcStatusPill v-if="draftNotice && !draftWarning" role="note" tone="neutral" :label="savedLabel" :title="draftNotice" />
-      <label v-if="issueRepository?.reviewing.value && issueRepository.repositoryTabs.value.length" class="review-issue-repository">
-        {{ issueCopy.reviewRepository }}
+      <GcFormField v-if="issueRepository?.reviewing.value && issueRepository.repositoryTabs.value.length" class="review-issue-repository" :label="issueCopy.reviewRepository">
+        
         <GcSelect v-model="selectedIssueRepository">
           <option value="">{{ issueCopy.noAssociation }}</option>
           <option v-for="tab in issueRepository.repositoryTabs.value" :key="tab.id" :value="tab.repoPath">{{ tab.label }}</option>
         </GcSelect>
-      </label>
+      </GcFormField>
     </div>
     <div v-if="detail && draftWarning && draftNotice" class="review-draft-warning" role="status">
       <GcButton v-if="draftCanLink" @click="emit('linkRepository')">{{ REVIEW_ANALYSIS_COPY.linkLocalRepository }}</GcButton>

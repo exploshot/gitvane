@@ -90,7 +90,7 @@ defineExpose({ focus: () => textarea.value?.focus() })
         <span class="rv-composer-inline-hint"><GcKeyCap :token="copy.escapeKey" /> {{ copy.escapeHint }}</span>
       </header>
       <GcTabs v-if="!inline" class="rv-composer-tabs" :tabs="tabs" :model-value="mode" size="compact"
-        appearance="underline" @update:model-value="mode = $event" />
+        variant="underline" @update:model-value="mode = $event" />
       <GcToolbar v-if="!inline && mode === 'write'" :label="copy.addComment" density="compact" bordered>
         <template #start>
         <GcButton size="content" variant="ghost" v-for="action in MARKDOWN_TOOLBAR_ACTIONS" :key="action.id" type="button" :disabled="saving || disabled" :aria-label="action.label" :title="action.label" @click="applyToolbarAction(action)">

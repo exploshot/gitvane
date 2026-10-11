@@ -800,7 +800,7 @@ describe('GcAgentsView', () => {
     const { wrapper } = mountView()
     await flushPromises()
     await wrapper.get('[data-ui="agent-workspace.detail.timeline"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.detail.timeline"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('[data-ui="agent-workspace.detail.timeline"]').attributes('aria-selected')).toBe('true')
     expect(wrapper.get('.agents-timeline').text()).toContain('execution')
     expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toContain('execution result')
     expect(mocks.readAgentArtifactChunk).toHaveBeenCalledWith(artifactId, 0, AGENT_HISTORY_CHUNK_MAX_BYTES)
@@ -1201,7 +1201,7 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-flow-execution="execution-1"]').text()).toContain('Implement, review & deliver')
     expect(wrapper.get('.agents-map-node.target').text()).toContain('main')
     await wrapper.get('[data-flow-execution="execution-1"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.tab.flows"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.get('[data-ui="agent-workspace.tab.flows"]').attributes('aria-selected')).toBe('true')
   })
 
   it('keeps Map selected while inspecting another run until Open in Workbench', async () => {
@@ -1219,9 +1219,9 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-workspace.map"]').isVisible()).toBe(true)
     expect(wrapper.get('.agents-map-inspector').text()).toContain(second.runId)
-    expect(wrapper.get('[data-ui="agent-workspace.tab.map"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.get('[data-ui="agent-workspace.tab.map"]').attributes('aria-selected')).toBe('true')
     await wrapper.get('.agents-map-inspector button').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.tab.workbench"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.get('[data-ui="agent-workspace.tab.workbench"]').attributes('aria-selected')).toBe('true')
   })
 
   it('keeps Flows selected while inspecting another run until Open in Workbench', async () => {
@@ -1238,10 +1238,10 @@ describe('GcAgentsView', () => {
     await wrapper.findAll('.agents-flow-list button')[1]?.trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-workspace.flows"]').isVisible()).toBe(true)
-    expect(wrapper.get('[data-ui="agent-workspace.tab.flows"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.get('[data-ui="agent-workspace.tab.flows"]').attributes('aria-selected')).toBe('true')
     expect(wrapper.get('[data-ui="agent-workspace.flows.steps"]').text()).toContain(second.runId)
     await wrapper.get('[data-ui="agent-workspace.flows.open-workbench"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.tab.workbench"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.get('[data-ui="agent-workspace.tab.workbench"]').attributes('aria-selected')).toBe('true')
   })
 
   it('keeps repository Map, Metrics and Flows visible while selected history loads or is unavailable', async () => {
@@ -1301,7 +1301,7 @@ describe('GcAgentsView', () => {
     const { wrapper } = mountView()
     await flushPromises()
     await wrapper.get('[data-ui="agent-workspace.view-flow"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.tab.flows"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.get('[data-ui="agent-workspace.tab.flows"]').attributes('aria-selected')).toBe('true')
     expect(wrapper.get('[data-ui="agent-workspace.flows"]').text()).toContain('Flow library')
     expect(wrapper.get('[data-ui="agent-workspace.flows.steps"]').text()).toContain('admission')
     expect(wrapper.get('[data-ui="agent-workspace.flows.steps"]').text()).toContain('snapshot')

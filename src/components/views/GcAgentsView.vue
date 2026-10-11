@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -37,6 +39,8 @@ const {
   runTitle, runGroup, openSelectedWorktree, viewFlowExecution, openMapFlowExecution,
   returnFromWorkspace, act, startAuthor, publishAuthor,
 } = useAgentWorkspace()
+const surfaceTabs = AGENT_WORKSPACE_SURFACES.map(id => ({ id, label: AGENT_WORKSPACE_COPY.surfaces[id], dataUi: `agent-workspace.tab.${id}` }))
+const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COPY.detailTabs[id], dataUi: `agent-workspace.detail.${id}` }))
 </script>
 
 <template>
@@ -104,21 +108,8 @@ const {
         icon="warning"
         :line="''"
       />
-      <nav
-        class="agents-nav"
-        :aria-label="AGENT_WORKSPACE_COPY.title"
-      >
-        <GcButton unstyled
-          v-for="tab in AGENT_WORKSPACE_SURFACES"
-          :key="tab"
-          type="button"
-          :data-ui="`agent-workspace.tab.${tab}`"
-          :aria-current="surface === tab ? 'page' : undefined"
-          @click="surface = tab; showFlowRun = tab === 'flows'"
-        >
-          {{ AGENT_WORKSPACE_COPY.surfaces[tab] }}
-        </GcButton>
-      </nav>
+      <GcTabs class="agents-nav" variant="underline" :label="AGENT_WORKSPACE_COPY.title" :tabs="surfaceTabs"
+        :model-value="surface" @update:model-value="surface = $event; showFlowRun = $event === 'flows'" />
       <div class="agents-content">
         <div
           v-show="surface === 'workbench'"
@@ -224,22 +215,8 @@ const {
                 class="agents-detail-prompt"
                 data-ui="agent-tooling.prompt"
               />
-              <nav
-                v-if="selectedRunId !== null"
-                class="agents-detail-tabs"
-                :aria-label="AGENT_WORKBENCH_COPY.workspaceAgents"
-              >
-                <GcButton unstyled
-                  v-for="tab in AGENT_DETAIL_TABS"
-                  :key="tab"
-                  type="button"
-                  :aria-pressed="detailTab === tab"
-                  :data-ui="`agent-workspace.detail.${tab}`"
-                  @click="detailTab = tab"
-                >
-                  {{ AGENT_WORKBENCH_COPY.detailTabs[tab] }}
-                </GcButton>
-              </nav>
+              <GcTabs v-if="selectedRunId !== null" v-model="detailTab" class="agents-detail-tabs"
+                variant="underline" :label="AGENT_WORKBENCH_COPY.workspaceAgents" :tabs="detailTabs" />
               <template v-if="selectedRunId !== null">
                 <GcEmptyState
                   v-if="selectedRunUnavailable"
@@ -440,20 +417,20 @@ const {
         >
         </p>
         <template v-else>
-          <label>
-            {{ AGENT_RUN_COPY.publishTitle }}
+          <GcFormField :label="AGENT_RUN_COPY.publishTitle">
+            
             <GcTextInput
               v-model="authorTitle"
               :maxlength="LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH"
               data-ui="agent-author.title" />
-          </label>
-          <label>
-            {{ AGENT_RUN_COPY.authorInstructions }}
+          </GcFormField>
+          <GcFormField :label="AGENT_RUN_COPY.authorInstructions">
+            
             <GcTextarea
               v-model="instructions"
               data-ui="agent-author.instructions"
             />
-          </label>
+          </GcFormField>
           <GcButton
             variant="primary"
             :disabled="authorPending || authorTitle.trim().length === 0 || instructions.trim().length === 0"
@@ -476,9 +453,6 @@ const {
 .agents-heading h2 { font-size: calc(var(--gc-size-16) + var(--gc-ui-font-offset)); font-weight: 650; }
 .agents-repository { max-width: var(--gc-size-260); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agents-context, .agents-counts, .agents-muted { color: var(--gc-tx3); }
-.agents-nav, .agents-detail-tabs, .agents-console-tabs, .agents-flow-tabs { display: flex; align-items: center; gap: var(--gc-size-4); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.agents-nav button, .agents-detail-tabs button, .agents-console-tabs button, .agents-flow-tabs button { padding: var(--gc-size-8) var(--gc-size-12); color: var(--gc-tx2); border-bottom: var(--gc-size-2) solid transparent; white-space: nowrap; }
-.agents-nav button[aria-current="page"], .agents-detail-tabs button[aria-pressed="true"], .agents-console-tabs button[aria-pressed="true"], .agents-flow-tabs button[aria-pressed="true"] { color: var(--gc-tx); border-bottom-color: var(--gc-ac); }
 .agents-content { min-height: 0; flex: 1; }
 .agents-desk { display: flex; gap: var(--gc-island-gap); height: 100%; min-height: 0; }
 .agents-rail { display: flex; flex: 0 0 var(--gc-size-280); flex-direction: column; min-height: 0; overflow: hidden; }

@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -37,6 +39,9 @@ const earliest = today - INSIGHTS_HISTORY_DAYS + 1
 const fromDay = ref(today - INSIGHTS_DEFAULT_DAYS + 1)
 const throughDay = ref(today)
 const grouping = ref<ActivityGrouping>('week')
+const presetTabs = INSIGHTS_DATE_PRESETS.map(id => ({ id, label: id === 0 ? copy.all : copy.days(id) }))
+const groupingTabs = INSIGHTS_GROUPINGS.map(id => ({ id, label: copy[id] }))
+const selectedPreset = computed(() => INSIGHTS_DATE_PRESETS.find(days => fromDay.value === presetRange(days, today, earliest).from && throughDay.value === today) ?? null)
 const activity = shallowRef<RepositoryActivity | null>(null)
 const selected = ref<ActivitySelection | null>(null)
 const matching = shallowRef<ActivityCommit[]>([])
@@ -292,16 +297,13 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
       <div><h2>{{ copy.heading }}</h2><p>{{ copy.activity }}</p></div>
       <GcToolbar class="insights-controls" :label="copy.dateRange">
         <template #start>
-        <div class="insights-presets" role="group" :aria-label="copy.dateRange">
-          <GcButton size="compact" v-for="days in INSIGHTS_DATE_PRESETS" :key="days" type="button"
-            :aria-pressed="fromDay === presetRange(days, today, earliest).from && throughDay === today"
-            @click="preset(days)">{{ days === 0 ? copy.all : copy.days(days) }}</GcButton>
-        </div>
+        <GcTabs class="insights-presets" :label="copy.dateRange" :tabs="presetTabs" :model-value="selectedPreset"
+          size="compact" @update:model-value="preset" />
         </template>
         <template #end>
         <div class="insights-custom-range"><span>{{ copy.customRange }}</span>
-          <label>{{ copy.from }} <GcTextInput data-ui="insights.from" type="date" :min="date(earliest)" :max="date(throughDay)" :value="date(fromDay)" @change="setDate('from', ($event.target as HTMLInputElement).value)" /></label>
-          <label>{{ copy.through }} <GcTextInput data-ui="insights.through" type="date" :min="date(fromDay)" :max="date(today)" :value="date(throughDay)" @change="setDate('through', ($event.target as HTMLInputElement).value)" /></label>
+          <GcFormField :label="copy.from"> <GcTextInput data-ui="insights.from" type="date" :min="date(earliest)" :max="date(throughDay)" :value="date(fromDay)" @change="setDate('from', ($event.target as HTMLInputElement).value)" /></GcFormField>
+          <GcFormField :label="copy.through"> <GcTextInput data-ui="insights.through" type="date" :min="date(fromDay)" :max="date(today)" :value="date(throughDay)" @change="setDate('through', ($event.target as HTMLInputElement).value)" /></GcFormField>
         </div>
         </template>
       </GcToolbar>
@@ -352,7 +354,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
             :title="copy.punchLegend(Math.round((index + 1) / INSIGHTS_HEAT_CLASSES.length * punchPeak))" /><span :aria-label="copy.punchLegend(punchPeak)">{{ number.format(punchPeak) }}</span></template>
         </GcInsightsChartFrame>
         <GcInsightsChartFrame :title="copy.volume" :subtitle="copy.volumeSummary(number.format(totals.commits))">
-          <template #controls><GcToolbar :label="copy.volume" density="compact"><template #start><GcButton size="compact" v-for="period in INSIGHTS_GROUPINGS" :key="period" type="button" :aria-pressed="grouping === period" @click="grouping = period">{{ copy[period] }}</GcButton></template></GcToolbar></template>
+          <template #controls><GcToolbar :label="copy.volume" density="compact"><template #start><GcTabs v-model="grouping" :label="copy.volume" :tabs="groupingTabs" size="compact" /></template></GcToolbar></template>
           <GcInsightsBarChart :rows="chartRows" mode="volume" :label="copy.volume" @select="chooseVolume" />
         </GcInsightsChartFrame>
         <GcInsightsChartFrame :title="copy.churn" :subtitle="copy.churnSummary(number.format(totals.additions), number.format(totals.deletions))">
@@ -397,10 +399,6 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
 .insights-custom-range { color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .insights-custom-range label { display: flex; align-items: center; gap: var(--gc-size-6); }
 .insights-controls input { max-width: var(--gc-size-150); padding: var(--gc-size-4) var(--gc-size-6); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-elev); color: var(--gc-tx); }
-.insights-presets { display: inline-flex; overflow: hidden; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); }
-.insights-presets button { border: 0; border-radius: 0; }
-.insights-presets button + button { border-left: var(--gc-size-1) solid var(--gc-bd); }
-.insights-presets button[aria-pressed='true'], .insights-groupings button[aria-pressed='true'] { background: var(--gc-acbg); color: var(--gc-ac2); }
 .insights-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gc-size-10); }
 .insights-stats > div { display: flex; flex-direction: column; gap: var(--gc-size-6); padding: var(--gc-size-14); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-panel); }
 .insights-stats span { color: var(--gc-tx3); font-size: var(--gc-size-11); }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import { storeToRefs } from 'pinia'
 import { computed, onMounted, ref, watch } from 'vue'
@@ -199,23 +200,23 @@ async function saveFilter(): Promise<void> {
         @update:model-value="selectTab" />
       </template>
       <template #end>
-      <label v-if="!localSelected && accounts.length > 0" class="pr-inbox-saved"><span>{{ copy.savedFilters }}</span>
+      <GcFormField v-if="!localSelected && accounts.length > 0" class="pr-inbox-saved" :label="copy.savedFilters">
         <GcSelect data-ui="pr-inbox.saved-filters" surface="raised" :model-value="savedFilterId ?? ''" @update:model-value="selectSaved">
           <option value="">{{ copy.noSavedFilter }}</option>
           <option v-for="saved in savedFilters" :key="saved.id" :value="saved.id">{{ saved.name }}</option>
         </GcSelect>
-      </label>
+      </GcFormField>
       <div v-if="!localSelected && accounts.length > 0" class="pr-inbox-filters">
         <GcButton data-ui="pr-inbox.filters-toggle" size="row" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen"><GcIcon name="filter" size="control" />{{ copy.filters }}<span v-if="activeFilterCount > 0" class="pr-inbox-filter-count">{{ activeFilterCount }}</span></GcButton>
         <GcIsland as="form" v-show="filtersOpen" class="pr-inbox-filter-panel" data-ui="pr-inbox.filter" @submit.prevent="applyFilter">
-          <label class="pr-inbox-field">{{ copy.filterTitle }}<GcTextInput v-model="titleText" surface="raised" data-ui="pr-inbox.filter-title" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false" /></label>
-          <label class="pr-inbox-field">{{ copy.filterRepository }}<GcTextInput v-model="repositoryText" surface="raised" data-ui="pr-inbox.filter-repository" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false" /></label>
-          <label class="pr-inbox-drafts"><GcTextInput v-model:checked="includeDrafts" type="checkbox" data-ui="pr-inbox.filter-drafts" />{{ copy.includeDrafts }}</label>
+          <GcFormField class="pr-inbox-field" :label="copy.filterTitle"><GcTextInput v-model="titleText" surface="raised" data-ui="pr-inbox.filter-title" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false" /></GcFormField>
+          <GcFormField class="pr-inbox-field" :label="copy.filterRepository"><GcTextInput v-model="repositoryText" surface="raised" data-ui="pr-inbox.filter-repository" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false" /></GcFormField>
+          <GcFormField class="pr-inbox-drafts" :label="copy.includeDrafts" inline><GcTextInput v-model:checked="includeDrafts" type="checkbox" data-ui="pr-inbox.filter-drafts" /></GcFormField>
           <div class="pr-inbox-filter-actions">
             <GcButton data-ui="pr-inbox.filter-apply" @click="applyFilter">{{ copy.applyFilter }}</GcButton>
             <GcButton data-ui="pr-inbox.filter-clear" @click="clearFilter">{{ copy.clearFilter }}</GcButton>
           </div>
-          <label class="pr-inbox-field">{{ copy.filterName }}<GcTextInput v-model="filterName" surface="raised" data-ui="pr-inbox.filter-name" :maxlength="PR_INBOX_FILTER_NAME_MAX_LENGTH" /></label>
+          <GcFormField class="pr-inbox-field" :label="copy.filterName"><GcTextInput v-model="filterName" surface="raised" data-ui="pr-inbox.filter-name" :maxlength="PR_INBOX_FILTER_NAME_MAX_LENGTH" /></GcFormField>
           <div class="pr-inbox-filter-actions">
             <GcButton data-ui="pr-inbox.filter-save" :disabled="filterName.trim().length === 0 || pendingSaveCount > 0" @click="saveFilter">{{ copy.saveFilter }}</GcButton>
             <GcButton v-if="savedFilterId !== null" data-ui="pr-inbox.filter-delete" @click="store.deleteFilter(savedFilterId)">{{ copy.deleteFilter }}</GcButton>
@@ -291,7 +292,6 @@ async function saveFilter(): Promise<void> {
 .pr-inbox { display: flex; flex-direction: column; gap: var(--gc-island-gap); min-height: 0; flex: 1; }
 .pr-inbox-card { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: hidden; }
 .pr-inbox-toolbar { position: relative; }
-.pr-inbox-tabs { display: flex; gap: var(--gc-size-4); }
 .pr-inbox-saved { display: flex; align-items: center; gap: var(--gc-size-6); min-width: 0; margin-left: auto; color: var(--gc-tx3); font-size: var(--gc-size-11_5); }
 .pr-inbox-saved select { max-width: var(--gc-size-150); }
 .pr-inbox-saved select { color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }

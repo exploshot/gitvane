@@ -3,7 +3,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import { STACK_IMPORT_VIEW_COPY } from '@/constants/stackImportView'
@@ -234,8 +234,8 @@ function dismissHandoff(): void {
               :data-stack-import-membership="choice.branchName" class="flex flex-col gap-gc-4 text-gc-12 text-tx3"
             >
               <span class="font-mono">{{ choice.branchName }}</span>
-              <GcSegmentedControl :label="choice.branchName" :model-value="keepFor(choice)" :options="keepOptions(choice)"
-                :disabled="state?.importBusy === true" selection-role="radiogroup" layout="stacked" native-radio
+              <GcTabs :label="choice.branchName" :model-value="keepFor(choice)" :tabs="keepOptions(choice)"
+                :disabled="state?.importBusy === true" layout="stacked"
                 @update:model-value="selectKeep(choice, $event)" />
             </li>
           </ul>

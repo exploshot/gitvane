@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import { ref } from 'vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -49,11 +50,11 @@ function add(): void {
 
 <template>
   <form class="model-provider-add" data-model-provider-add-form @submit.prevent="add">
-    <label><span>{{ copy.tool }}</span><GcSelect variant="settings" v-model="tool" :label="copy.tool" :options="tools" :disabled="busy" data-model-provider-tool /></label>
-    <label><span>{{ copy.accountLabel }}</span><GcTextInput variant="settings" v-model="label" :label="copy.accountLabel" :disabled="busy" required data-model-provider-label /></label>
-    <label v-if="lane === 'apiKey'"><span>{{ copy.credentialReference }}</span><GcTextInput variant="settings" v-model="reference" mono :label="copy.credentialReference" :disabled="busy" required data-model-provider-reference /></label>
-    <label v-if="lane === 'local'"><span>{{ copy.endpoint }}</span><GcTextInput variant="settings" v-model="reference" mono :label="copy.endpoint" type="url" :disabled="busy" required data-model-provider-endpoint /></label>
-    <label><span>{{ copy.maxParallelRuns }}</span><GcTextInput variant="settings" v-model="concurrency" :label="copy.maxParallelRuns" type="number" :min="MODEL_PROVIDER_MIN_CONCURRENCY" step="1" :disabled="busy" required data-model-provider-add-concurrency /></label>
+    <GcFormField :label="copy.tool"><GcSelect variant="settings" v-model="tool" :label="copy.tool" :options="tools" :disabled="busy" data-model-provider-tool /></GcFormField>
+    <GcFormField required :label="copy.accountLabel"><GcTextInput variant="settings" v-model="label" :label="copy.accountLabel" :disabled="busy" required data-model-provider-label /></GcFormField>
+    <GcFormField required v-if="lane === 'apiKey'" :label="copy.credentialReference"><GcTextInput variant="settings" v-model="reference" mono :label="copy.credentialReference" :disabled="busy" required data-model-provider-reference /></GcFormField>
+    <GcFormField required v-if="lane === 'local'" :label="copy.endpoint"><GcTextInput variant="settings" v-model="reference" mono :label="copy.endpoint" type="url" :disabled="busy" required data-model-provider-endpoint /></GcFormField>
+    <GcFormField required :label="copy.maxParallelRuns"><GcTextInput variant="settings" v-model="concurrency" :label="copy.maxParallelRuns" type="number" :min="MODEL_PROVIDER_MIN_CONCURRENCY" step="1" :disabled="busy" required data-model-provider-add-concurrency /></GcFormField>
     <p v-if="lane === 'apiKey'" class="gc-settings-description">{{ copy.credentialReferenceHelp }}</p>
     <p v-if="lane === 'local'" class="gc-settings-description">{{ copy.endpointHelp }}</p>
 

@@ -65,7 +65,7 @@ async function create(): Promise<void> {
 <template>
   <GcModal :open="open" :title="copy.createTitle" @close="close">
     <form class="local-pr-form" @submit.prevent="create">
-      <GcFormField :label="copy.titleLabel"><GcTextInput v-model="title" required :maxlength="LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH" /></GcFormField>
+      <GcFormField required :label="copy.titleLabel"><GcTextInput v-model="title" required :maxlength="LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH" /></GcFormField>
       <GcFormField :label="copy.baseLabel">
         <GcSelect v-model="baseRef" required><option v-for="branch in branches" :key="branch.fullName" :value="branch.name">{{ branch.name }}</option></GcSelect>
       </GcFormField>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -192,18 +193,18 @@ async function deleteSelected(): Promise<void> {
       </div>
       <GcToolbar :label="copy.heading">
         <template #start>
-        <label class="flex items-center gap-gc-6 text-gc-11 text-tx2">{{ copy.base }}
+        <GcFormField inline class="flex items-center gap-gc-6 text-gc-11 text-tx2" :label="copy.base">
           <GcSelect v-model="selectedBase" variant="settings" :aria-label="copy.base" :disabled="deleting" class="branch-health-base">
             <option v-for="branch in localBranches" :key="branch.fullName" :value="branch.fullName">{{ branch.name }}</option>
           </GcSelect>
-        </label>
-        <label class="flex items-center gap-gc-6 text-gc-11 text-tx2">{{ copy.staleAfter }}
+        </GcFormField>
+        <GcFormField inline class="flex items-center gap-gc-6 text-gc-11 text-tx2" :label="copy.staleAfter">
           <span class="branch-health-days">
             <GcTextInput v-model="staleDraft" type="text" inputmode="numeric" :aria-label="copy.staleAfter" :disabled="deleting"
               @blur="commitStaleDays" @keydown.enter.prevent="commitStaleDays" />
             <span aria-hidden="true">{{ copy.daysUnit }}</span>
           </span>
-        </label>
+        </GcFormField>
         <GcIconButton icon="refresh" bordered :label="copy.refresh" :disabled="deleting || state === 'loading'"
           class="branch-health-refresh" data-ui="branch-health.refresh" @click="load" />
         </template>

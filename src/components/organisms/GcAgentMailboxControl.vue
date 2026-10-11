@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -251,13 +252,13 @@ async function releaseHeld(mailbox: BusMailbox, deliveryId: BusDeliveryId): Prom
     <p v-if="loading" role="status">{{ AGENT_BUS_COPY.loading }}</p>
     <GcEmptyState v-if="mailboxes.length === 0 && failure === null && !loading" role="status" data-ui="agent-mailboxes.unavailable" icon="messageSquare" :line="AGENT_BUS_COPY.noRunMailbox" />
     <div v-for="mailbox in mailboxes" :key="mailbox.principalId" class="text-gc-12 text-tx2">
-      <label class="block">
-        {{ mailbox.kind === 'agentRun' ? AGENT_BUS_COPY.runMailbox : AGENT_BUS_COPY.sessionMailbox }}
+      <GcFormField class="block" :label="mailbox.kind === 'agentRun' ? AGENT_BUS_COPY.runMailbox : AGENT_BUS_COPY.sessionMailbox">
+        
         <GcSelect :value="mailbox.mode" :disabled="pending !== null || loading" :data-ui="`agent-mailboxes.mode.${mailbox.kind}`"
           @change="changeMode(mailbox, $event)">
           <option v-for="mode in modes" :key="mode" :value="mode">{{ AGENT_BUS_COPY[mode] }}</option>
         </GcSelect>
-      </label>
+      </GcFormField>
       <div v-if="heldPages[mailbox.principalId]?.rows.length" class="mt-gc-8" :data-ui="`agent-mailboxes.held.${mailbox.kind}`">
         <p>{{ AGENT_BUS_COPY.heldMessages }}</p>
         <ul>

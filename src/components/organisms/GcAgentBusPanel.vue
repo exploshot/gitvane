@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
@@ -48,13 +49,13 @@ function releaseHeld(entry: BusConversationEntry): void {
     <div v-else-if="bus.phase === 'loading'" />
     <div v-else-if="bus.phase === 'error'"><GcButton @click="bus.open(principalId)">{{ AGENT_BUS_COPY.retry }}</GcButton></div>
     <template v-else-if="bus.phase === 'ready'">
-      <label class="block text-gc-12 text-tx2">
-        {{ AGENT_BUS_COPY.mailbox }}
+      <GcFormField class="block text-gc-12 text-tx2" :label="AGENT_BUS_COPY.mailbox">
+        
         <GcSelect :value="bus.mailboxMode" :disabled="bus.pending" data-ui="agent-bus.mode" @change="changeMode">
           <option value="" disabled>{{ AGENT_BUS_COPY.unknownMode }}</option>
           <option v-for="mode in modes" :key="mode" :value="mode">{{ AGENT_BUS_COPY[mode] }}</option>
         </GcSelect>
-      </label>
+      </GcFormField>
       <div class="mt-gc-12 grid gap-gc-12 md:grid-cols-2">
         <nav :aria-label="AGENT_BUS_COPY.title">
           <GcEmptyState v-if="bus.threads.length === 0" icon="agents" :line="AGENT_BUS_COPY.empty" />
@@ -88,9 +89,9 @@ function releaseHeld(entry: BusConversationEntry): void {
             <GcButton v-for="row in selected.filter(item => item.delivery?.state === 'held')" :key="row.message.id"
               size="row" :disabled="bus.pending" @click="releaseHeld(row)">{{ AGENT_BUS_COPY.releaseHeld }}</GcButton>
             <form class="mt-gc-12" @submit.prevent="reply">
-              <label class="block text-gc-12">{{ AGENT_BUS_COPY.reply }}
+              <GcFormField class="block text-gc-12" :label="AGENT_BUS_COPY.reply">
                 <GcTextarea v-model="draft" class="block w-full" :placeholder="AGENT_BUS_COPY.replyPlaceholder" :disabled="bus.pending" />
-              </label>
+              </GcFormField>
               <GcButton type="submit" variant="primary" :disabled="bus.pending || draft.trim().length === 0">
                 {{ bus.pending ? AGENT_BUS_COPY.sending : AGENT_BUS_COPY.send }}
               </GcButton>

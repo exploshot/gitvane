@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { inject } from 'vue'
+import type { Ref } from 'vue'
+import { FORM_FIELD_HINT_ID } from '@/constants/formField'
+const hintId = inject<Ref<string | undefined>>(FORM_FIELD_HINT_ID, undefined)
 defineOptions({ inheritAttrs: false })
 
 defineProps<{ id: string; checked: boolean; disabled?: boolean }>()
@@ -11,7 +15,7 @@ function change(event: Event): void {
 
 <template>
   <span class="gc-settings-toggle">
-    <input v-bind="$attrs" :id="id" type="checkbox" role="switch" :checked="checked" :disabled="disabled" @change="change">
+    <input v-bind="$attrs" :id="id" type="checkbox" role="switch" :checked="checked" :aria-describedby="hintId" :disabled="disabled" @change="change">
     <span aria-hidden="true" />
   </span>
 </template>

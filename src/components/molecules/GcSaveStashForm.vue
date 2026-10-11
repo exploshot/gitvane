@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { ref } from 'vue'
@@ -26,14 +27,14 @@ defineExpose({ reset })
 
 <template>
   <form :data-ui="props.namespace" :aria-label="STASH_COPY.stashChanges" class="save-stash-form" @submit.prevent="submit">
-    <label>
-      {{ STASH_COPY.messageLabel }}
+    <GcFormField :label="STASH_COPY.messageLabel">
+      
       <GcTextInput v-model="message" type="text" :data-ui="`${props.namespace}.message`" :disabled="pending" />
-    </label>
-    <label>
+    </GcFormField>
+    <GcFormField :label="STASH_COPY.includeUntrackedLabel" inline>
       <GcCheckbox v-model="includeUntracked" :label="STASH_COPY.includeUntrackedLabel" :data-ui="`${props.namespace}.include-untracked`" :disabled="pending" />
-      {{ STASH_COPY.includeUntrackedLabel }}
-    </label>
+      
+    </GcFormField>
     <GcButton type="submit" :data-ui="`${props.namespace}.submit`" :disabled="pending">{{ STASH_COPY.submit }}</GcButton>
   </form>
 </template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import GcButton from '@/components/atoms/GcButton.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
 
@@ -11,8 +11,8 @@ import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
 import { useProvidersStore } from '@/stores/providers'
 import type { PrInboxBucket } from '@/types/generated/bindings'
 
-defineProps<{ attentionOnly: boolean; bucket: PrInboxBucket | null }>()
-defineEmits<{ repositories: []; attention: []; reviews: [bucket: PrInboxBucket] }>()
+const props = defineProps<{ attentionOnly: boolean; bucket: PrInboxBucket | null }>()
+const emit = defineEmits<{ repositories: []; attention: []; reviews: [bucket: PrInboxBucket] }>()
 
 const { rows, refreshing } = storeToRefs(useDashboardRepositoriesStore())
 const { pages, error, syncError } = storeToRefs(useDashboardPullRequestsStore())
@@ -42,40 +42,30 @@ function reviewSummary(bucket: PrInboxBucket) {
 
 const reviewRequested = computed(() => reviewSummary('reviewRequested'))
 const authored = computed(() => reviewSummary('authored'))
+const summaryTabs = computed(() => [
+  { id: 'repositories', label: copy.repositories, count: refreshing.value && readyCount.value === 0 ? copy.unknown : rows.value.length,
+    description: copy.checked(readyCount.value, rows.value.length), disabled: rows.value.length === 0 },
+  { id: 'attention', label: copy.attention, count: attention.value.value, description: attention.value.detail,
+    ariaLabel: copy.accessible(attention.value.value, copy.attention, attention.value.detail), disabled: attentionCount.value === 0 },
+  ...(accounts.value.length > 0 ? [
+    { id: 'reviewRequested' as const, label: copy.awaitingReview, count: reviewRequested.value.value, description: reviewRequested.value.detail,
+      ariaLabel: copy.accessible(reviewRequested.value.value, copy.awaitingReview, reviewRequested.value.detail) },
+    { id: 'authored' as const, label: copy.authored, count: authored.value.value, description: authored.value.detail,
+      ariaLabel: copy.accessible(authored.value.value, copy.authored, authored.value.detail) },
+  ] : []),
+] as const)
+function selectSummary(id: 'repositories' | 'attention' | PrInboxBucket): void {
+  if (id === 'repositories') emit('repositories')
+  else if (id === 'attention') emit('attention')
+  else emit('reviews', id)
+}
 </script>
 
 <template>
-  <nav :aria-label="copy.overview" class="dashboard-summary">
-    <GcButton unstyled type="button" class="summary-chip" :aria-pressed="!attentionOnly && bucket === null" :disabled="rows.length === 0" :title="copy.checked(readyCount, rows.length)" @click="$emit('repositories')">
-      <span class="summary-value">{{ refreshing && readyCount === 0 ? copy.unknown : rows.length }}</span>
-      <span class="summary-copy"><span>{{ copy.repositories }}</span><span class="summary-detail">{{ copy.checked(readyCount, rows.length) }}</span></span>
-    </GcButton>
-    <GcButton unstyled type="button" class="summary-chip" :aria-pressed="attentionOnly" :disabled="attentionCount === 0" :aria-label="copy.accessible(attention.value, copy.attention, attention.detail)" @click="$emit('attention')">
-      <span class="summary-value">{{ attention.value }}</span>
-      <span class="summary-copy"><span>{{ copy.attention }}</span><span class="summary-detail">{{ attention.detail }}</span></span>
-    </GcButton>
-    <template v-if="accounts.length > 0">
-      <GcButton unstyled type="button" class="summary-chip" :aria-pressed="bucket === 'reviewRequested'" :aria-label="copy.accessible(reviewRequested.value, copy.awaitingReview, reviewRequested.detail)" @click="$emit('reviews', 'reviewRequested')">
-        <span class="summary-value">{{ reviewRequested.value }}</span>
-        <span class="summary-copy"><span>{{ copy.awaitingReview }}</span><span class="summary-detail">{{ reviewRequested.detail }}</span></span>
-      </GcButton>
-      <GcButton unstyled type="button" class="summary-chip" :aria-pressed="bucket === 'authored'" :aria-label="copy.accessible(authored.value, copy.authored, authored.detail)" @click="$emit('reviews', 'authored')">
-        <span class="summary-value">{{ authored.value }}</span>
-        <span class="summary-copy"><span>{{ copy.authored }}</span><span class="summary-detail">{{ authored.detail }}</span></span>
-      </GcButton>
-    </template>
-  </nav>
+  <GcTabs class="dashboard-summary" :label="copy.overview" :tabs="summaryTabs"
+    :model-value="attentionOnly ? 'attention' : bucket ?? 'repositories'" @update:model-value="selectSummary" />
 </template>
 
 <style scoped>
-.dashboard-summary { --summary-motion: 140ms; display: flex; flex-wrap: wrap; gap: var(--gc-size-8); min-width: 0; }
-.summary-chip { display: flex; align-items: center; gap: var(--gc-size-10); min-width: 0; border: var(--gc-size-1) solid transparent; border-radius: var(--gc-size-8); padding: var(--gc-size-8) var(--gc-size-12); color: var(--gc-tx2); text-align: left; transition: color var(--summary-motion), background var(--summary-motion), border-color var(--summary-motion); }
-.summary-chip:hover:not(:disabled) { color: var(--gc-tx); background: var(--gc-elev); }
-.summary-chip[aria-pressed="true"] { color: var(--gc-ac2); background: var(--gc-acbg); border-color: var(--gc-bd2); }
-.summary-chip:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-2); }
-.summary-chip:disabled { cursor: default; }
-.summary-value { font-size: var(--gc-size-18); font-weight: 600; font-variant-numeric: tabular-nums; }
-.summary-copy { display: flex; flex-direction: column; gap: var(--gc-size-2); font-size: var(--gc-size-12); white-space: nowrap; }
-.summary-detail { color: var(--gc-tx2); font-size: var(--gc-size-11); }
-@media (prefers-reduced-motion: reduce) { .summary-chip { transition: none; } }
+.dashboard-summary { max-width: 100%; flex-wrap: wrap; }
 </style>

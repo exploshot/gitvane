@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
@@ -226,18 +227,17 @@ function submit(): void {
 <template>
   <GcModal :open="open" :title="title" @close="emit('close')">
     <form :data-ui="namespace" class="saved-view-editor" @submit.prevent="submit">
-      <label class="saved-view-field">
-        <span>{{ SAVED_PR_VIEW_COPY.nameLabel }}</span>
+      <GcFormField class="saved-view-field" :label="SAVED_PR_VIEW_COPY.nameLabel">
+        
         <GcTextInput
           v-model="name"
           type="text"
           :data-ui="`${namespace}.name`"
           :placeholder="SAVED_PR_VIEW_COPY.namePlaceholder"
         />
-      </label>
+      </GcFormField>
 
-      <label v-if="rawMode" class="saved-view-field">
-        <span>{{ SAVED_PR_VIEW_COPY.rawQueryLabel }}</span>
+      <GcFormField v-if="rawMode" class="saved-view-field" :label="SAVED_PR_VIEW_COPY.rawQueryLabel" :hint="SAVED_PR_VIEW_COPY.rawQueryHelp">
         <GcTextarea
           :value="rawQuery"
           :maxlength="SAVED_PR_VIEW_RAW_QUERY_MAX_CHARS"
@@ -245,8 +245,7 @@ function submit(): void {
           rows="8"
           @input="onRawQueryInput"
        />
-        <span>{{ SAVED_PR_VIEW_COPY.rawQueryHelp }}</span>
-      </label>
+      </GcFormField>
 
       <div v-for="(clause, index) in rejectedClauses" :key="index" :data-ui="`${namespace}.invalid-clause`" class="saved-view-invalid-clause">
         <span>{{ clause }}</span>
@@ -260,14 +259,13 @@ function submit(): void {
           <option value="or">{{ SAVED_PR_VIEW_COPY.anyCondition }}</option>
         </GcSelect>
         <div v-for="(clause, index) in clauses" :key="index" :data-ui="`${namespace}.clause`" class="saved-view-clause">
-          <label class="saved-view-clause-control">
-            <span class="sr-only">{{ SAVED_PR_VIEW_COPY.conditionFieldLabel }}</span>
+          <GcFormField visually-hidden class="saved-view-clause-control" :label="SAVED_PR_VIEW_COPY.conditionFieldLabel">
+            
             <GcSelect :data-ui="`${namespace}.clause.field`" :value="clause.field" @change="onFieldChange(index, $event)">
               <option v-for="field in SAVED_PR_VIEW_CLAUSE_FIELDS" :key="field.id" :value="field.id">{{ field.label }}</option>
             </GcSelect>
-          </label>
-          <label class="saved-view-clause-control">
-            <span class="sr-only">{{ clause.field === 'state' ? SAVED_PR_VIEW_COPY.conditionStateLabel : SAVED_PR_VIEW_COPY.conditionValueLabel }}</span>
+          </GcFormField>
+          <GcFormField visually-hidden class="saved-view-clause-control" :label="clause.field === 'state' ? SAVED_PR_VIEW_COPY.conditionStateLabel : SAVED_PR_VIEW_COPY.conditionValueLabel">
             <GcSelect v-if="clause.field === 'state'" :data-ui="`${namespace}.clause.state`" :value="clause.value" @change="onValueChange(index, $event)">
               <option v-for="option in SAVED_PR_VIEW_STATE_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
             </GcSelect>
@@ -282,11 +280,11 @@ function submit(): void {
               :placeholder="SAVED_PR_VIEW_COPY.conditionValuePlaceholder"
               @input="onValueChange(index, $event)"
             />
-          </label>
-          <label class="saved-view-clause-negated">
+          </GcFormField>
+          <GcFormField class="saved-view-clause-negated" :label="SAVED_PR_VIEW_COPY.negateCondition" inline>
             <GcCheckbox :label="SAVED_PR_VIEW_COPY.negateCondition" :data-ui="`${namespace}.clause.negated`" :model-value="clause.negated === true" @update:model-value="setNegated(index, $event)" />
-            <span>{{ SAVED_PR_VIEW_COPY.negateCondition }}</span>
-          </label>
+            
+          </GcFormField>
           <GcButton size="micro" variant="ghost"
             type="button"
             :data-ui="`${namespace}.clause.remove`"

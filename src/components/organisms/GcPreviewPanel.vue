@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -558,16 +559,16 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <GcButton :disabled="!browserReady" :aria-label="copy.forward" @click="navigate('forward')">{{ copy.forward }}</GcButton>
       <GcButton :disabled="!browserReady" :aria-label="copy.reload" @click="navigate('reload')">{{ copy.reload }}</GcButton>
       <GcTextInput :aria-label="copy.address" :value="endpoint ?? copy.browserUnavailable" readonly />
-      <label>{{ copy.viewport }}
+      <GcFormField :label="copy.viewport">
         <GcSelect :model-value="viewport" :disabled="!browserReady" @update:model-value="setViewport">
           <option value="desktop">{{ copy.desktop }}</option>
           <option value="tablet">{{ copy.tablet }}</option>
           <option value="mobile">{{ copy.mobile }}</option>
         </GcSelect>
-      </label>
-      <label>{{ copy.route }}
+      </GcFormField>
+      <GcFormField :label="copy.route">
         <GcTextInput v-model="route" :aria-label="copy.route" :disabled="!browserReady" @keydown.enter="navigateRoute" />
-      </label>
+      </GcFormField>
       <GcButton :disabled="!browserReady" :aria-label="copy.openRoute" @click="navigateRoute">{{ copy.openRoute }}</GcButton>
       </template></GcToolbar>
     <div ref="surface" class="preview-surface" role="status" data-ui="preview.surface">

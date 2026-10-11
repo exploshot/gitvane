@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
-import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -26,7 +27,7 @@ const editorOptions = [
 <template>
   <GcFlowTabFrame :title="FLOW_COPY.inspector">
     <template #toolbar>
-      <GcSegmentedControl :model-value="editor" :options="editorOptions" :label="FLOW_COPY.editorMode" @update:model-value="switchEditor" />
+      <GcTabs :model-value="editor" :tabs="editorOptions" :label="FLOW_COPY.editorMode" @update:model-value="switchEditor" />
       <GcIconButton :label="FLOW_COPY.undo" icon="undo" bordered :disabled="past.length === 0" data-ui="flow.undo" @click="undo" />
       <GcIconButton :label="FLOW_COPY.redo" icon="redo" bordered :disabled="future.length === 0" data-ui="flow.redo" @click="redo" />
     </template>
@@ -47,20 +48,20 @@ const editorOptions = [
       <GcEmptyState v-if="!selectedNode" icon="file" :line="FLOW_COPY.noNode" />
       <template v-else>
         <strong>{{ selectedNode.type }}</strong>
-        <label>{{ FLOW_COPY.nodeLabel }}<GcTextInput ref="labelInput" :value="selectedNode.label" data-ui="flow.node-label" @change="setNodeLabel(($event.target as HTMLInputElement).value)" /></label>
+        <GcFormField :label="FLOW_COPY.nodeLabel"><GcTextInput ref="labelInput" :value="selectedNode.label" data-ui="flow.node-label" @change="setNodeLabel(($event.target as HTMLInputElement).value)" /></GcFormField>
         <template v-if="selectedNode.type === 'agents.run'">
-          <label>{{ FLOW_COPY.role }}<GcTextInput :value="selectedNode.settings?.role ?? ''" @change="setNodeSetting('role', ($event.target as HTMLInputElement).value)" /></label>
-          <label>{{ FLOW_COPY.provider }}<GcSelect :value="selectedNode.settings?.provider ?? ''" @update:model-value="setNodeSetting('provider', $event)">
+          <GcFormField :label="FLOW_COPY.role"><GcTextInput :value="selectedNode.settings?.role ?? ''" @change="setNodeSetting('role', ($event.target as HTMLInputElement).value)" /></GcFormField>
+          <GcFormField :label="FLOW_COPY.provider"><GcSelect :value="selectedNode.settings?.provider ?? ''" @update:model-value="setNodeSetting('provider', $event)">
             <option v-for="provider in FLOW_PROVIDERS" :key="provider" :value="provider">{{ provider }}</option>
-          </GcSelect></label>
-          <label>{{ FLOW_COPY.concurrency }}<GcTextInput type="number" min="1" :max="draft?.limits.max_parallel_agents" :value="selectedNode.settings?.concurrency ?? FLOW_DEFAULT_CONCURRENCY" @change="setNodeSetting('concurrency', ($event.target as HTMLInputElement).value)" /></label>
-          <label>{{ FLOW_COPY.workspace }}<GcSelect :value="selectedNode.settings?.workspace ?? FLOW_WORKSPACE" @update:model-value="setNodeSetting('workspace', $event)"><option :value="FLOW_WORKSPACE">{{ FLOW_WORKSPACE }}</option></GcSelect></label>
+          </GcSelect></GcFormField>
+          <GcFormField :label="FLOW_COPY.concurrency"><GcTextInput type="number" min="1" :max="draft?.limits.max_parallel_agents" :value="selectedNode.settings?.concurrency ?? FLOW_DEFAULT_CONCURRENCY" @change="setNodeSetting('concurrency', ($event.target as HTMLInputElement).value)" /></GcFormField>
+          <GcFormField :label="FLOW_COPY.workspace"><GcSelect :value="selectedNode.settings?.workspace ?? FLOW_WORKSPACE" @update:model-value="setNodeSetting('workspace', $event)"><option :value="FLOW_WORKSPACE">{{ FLOW_WORKSPACE }}</option></GcSelect></GcFormField>
         </template>
-        <label v-if="selectedNode.type === 'control.retry'">{{ FLOW_COPY.maxAttempts }}<GcTextInput type="number" min="1" :max="FLOW_MAX_RETRIES" :value="selectedNode.settings?.max_attempts ?? FLOW_DEFAULT_RETRIES" @change="setNodeSetting('max_attempts', ($event.target as HTMLInputElement).value)" /></label>
+        <GcFormField v-if="selectedNode.type === 'control.retry'" :label="FLOW_COPY.maxAttempts"><GcTextInput type="number" min="1" :max="FLOW_MAX_RETRIES" :value="selectedNode.settings?.max_attempts ?? FLOW_DEFAULT_RETRIES" @change="setNodeSetting('max_attempts', ($event.target as HTMLInputElement).value)" /></GcFormField>
       </template>
       <div v-if="draft" class="flow-limits">
-        <label>{{ FLOW_COPY.maxParallelAgents }}<GcTextInput type="number" min="1" :max="FLOW_MAX_PARALLEL_AGENTS" :value="draft.limits.max_parallel_agents" @change="edit(definition => { definition.limits.max_parallel_agents = Number(($event.target as HTMLInputElement).value) })" /></label>
-        <label>{{ FLOW_COPY.maxSteps }}<GcTextInput type="number" min="1" :max="FLOW_MAX_STEPS" :value="draft.limits.max_steps" @change="edit(definition => { definition.limits.max_steps = Number(($event.target as HTMLInputElement).value) })" /></label>
+        <GcFormField :label="FLOW_COPY.maxParallelAgents"><GcTextInput type="number" min="1" :max="FLOW_MAX_PARALLEL_AGENTS" :value="draft.limits.max_parallel_agents" @change="edit(definition => { definition.limits.max_parallel_agents = Number(($event.target as HTMLInputElement).value) })" /></GcFormField>
+        <GcFormField :label="FLOW_COPY.maxSteps"><GcTextInput type="number" min="1" :max="FLOW_MAX_STEPS" :value="draft.limits.max_steps" @change="edit(definition => { definition.limits.max_steps = Number(($event.target as HTMLInputElement).value) })" /></GcFormField>
       </div>
     </template>
   </GcFlowTabFrame>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
@@ -52,14 +53,14 @@ async function launch(): Promise<void> {
 
     <GcEmptyState v-if="profiles?.loading !== true && profiles?.error === null && profiles.profiles.length === 0" icon="warning" :line="WORKER_COPY.empty" />
     <form v-if="profiles !== undefined && profiles.profiles.length > 0" class="flex flex-col gap-gc-8" @submit.prevent="launch">
-      <label class="flex flex-col gap-gc-4">{{ WORKER_COPY.profile }}
+      <GcFormField class="flex flex-col gap-gc-4" :label="WORKER_COPY.profile">
         <GcSelect v-model="profileId" :disabled="pending || blocked" surface="raised" class="p-gc-6">
           <option v-for="profile in profiles.profiles" :key="profile.profileId" :value="profile.profileId">{{ profile.label }}</option>
         </GcSelect>
-      </label>
-      <label class="flex flex-col gap-gc-4">{{ WORKER_COPY.task }}
+      </GcFormField>
+      <GcFormField class="flex flex-col gap-gc-4" :label="WORKER_COPY.task">
         <GcTextarea v-model="input" :maxlength="WORKER_LIMITS.inputBytes" :disabled="pending || blocked" surface="raised" class="p-gc-6" />
-      </label>
+      </GcFormField>
       <p v-if="blocked" class="text-tx3">{{ WORKER_COPY.busy }}</p>
       <GcButton type="submit" :disabled="disabled">{{ pending ? WORKER_COPY.starting : WORKER_COPY.launch }}</GcButton>
     </form>

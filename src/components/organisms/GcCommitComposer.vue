@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -309,13 +310,13 @@ defineExpose({ focus })
     <GcCouplingWarnings v-if="stagedPaths.length > 0" :repo-path="repository.repoPath"
       :paths="stagedPaths" context="commit" />
     <GcEmptyState v-if="stagedCount === 0 && !amend" icon="file" :line="copy.noStaged" />
-    <label>{{ copy.summary }}<GcTextInput ref="summaryInput" v-model="summary" data-ui="commit.summary" required :disabled="pending || !active" @input="onDraftInput" /></label>
+    <GcFormField required :label="copy.summary"><GcTextInput ref="summaryInput" v-model="summary" data-ui="commit.summary" required :disabled="pending || !active" @input="onDraftInput" /></GcFormField>
     <div v-if="suggestion" data-ui="commit.suggestion">
       <span>{{ copy.messageSuggestion(suggestion, insights?.suggestedScope ?? null) }}</span>
       <GcButton size="sm" type="button" :disabled="pending || !active" @click="applySuggestion">{{ copy.applyMessageSuggestion }}</GcButton>
     </div>
-    <label v-if="stagedCount > 0 || description.length > 0">{{ copy.description }}<GcTextarea v-model="description" data-ui="commit.description" rows="3" :disabled="pending || !active" @input="onDraftInput" /></label>
-    <label class="checkbox"><GcCheckbox :model-value="amend" data-ui="commit.amend" :label="copy.amend" :disabled="pending || !active || (!repository.status?.headSha && !amend)" @update:model-value="onAmendChange" />{{ copy.amend }}</label>
+    <GcFormField v-if="stagedCount > 0 || description.length > 0" :label="copy.description"><GcTextarea v-model="description" data-ui="commit.description" rows="3" :disabled="pending || !active" @input="onDraftInput" /></GcFormField>
+    <GcFormField class="checkbox" :label="copy.amend" inline><GcCheckbox :model-value="amend" data-ui="commit.amend" :label="copy.amend" :disabled="pending || !active || (!repository.status?.headSha && !amend)" @update:model-value="onAmendChange" /></GcFormField>
     <GcButton size="sm" v-if="amendStale" type="button" data-ui="commit.amendRetarget" :disabled="pending || !active || !repository.status?.headSha" @click="retargetAmend">{{ copy.amendRetarget }}</GcButton>
     <p v-else-if="!editing && name && email" data-ui="commit.identity">{{ copy.identity(name, email) }}</p>
     <details :open="optionsOpen" @toggle="toggleOptions">
@@ -323,8 +324,8 @@ defineExpose({ focus })
       <p v-if="missing">{{ copy.identityMissing }}</p>
       <GcButton size="sm" v-if="!editing" type="button" data-ui="commit.editIdentity" :disabled="pending || identityLoading || !active" @click="editing = true">{{ copy.editIdentity }}</GcButton>
       <div v-else class="author-fields">
-        <label>{{ copy.authorName }}<GcTextInput v-model="name" data-ui="commit.authorName" required :disabled="pending || identityLoading || !active" @input="onAuthorInput" /></label>
-        <label>{{ copy.authorEmail }}<GcTextInput v-model="email" data-ui="commit.authorEmail" type="email" required :disabled="pending || identityLoading || !active" @input="onAuthorInput" /></label>
+        <GcFormField required :label="copy.authorName"><GcTextInput v-model="name" data-ui="commit.authorName" required :disabled="pending || identityLoading || !active" @input="onAuthorInput" /></GcFormField>
+        <GcFormField required :label="copy.authorEmail"><GcTextInput v-model="email" data-ui="commit.authorEmail" type="email" required :disabled="pending || identityLoading || !active" @input="onAuthorInput" /></GcFormField>
       </div>
       <p>{{ copy.authorHint }}</p>
 

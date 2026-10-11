@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
@@ -21,6 +22,7 @@ import type {
   IpcError, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry,
 } from '@/types/generated/bindings'
 
+const settingsTabs = REPO_SETTINGS_TABS.map(id => ({ id, label: copy[id] }))
 const props = defineProps<{
   submodules: SubmoduleEntry[]
   submoduleState: SubmoduleLoadState
@@ -172,7 +174,7 @@ watch(tab, selected => {
     <nav :aria-label="copy.settings">
       <GcButton data-ui="repo.settings.back" @click="emit('back')">← {{ copy.back }}</GcButton>
       <h1>{{ copy.settings }}</h1><p>{{ repositoryName }}</p>
-      <GcButton unstyled v-for="destination in REPO_SETTINGS_TABS" :key="destination" :aria-pressed="tab === destination" @click="tab = destination">{{ copy[destination] }}</GcButton>
+      <GcTabs v-model="tab" :label="copy.settings" :tabs="settingsTabs" layout="stacked" />
     </nav>
     <div class="settings-content">
       <h2>{{ copy[tab] }}</h2>
@@ -220,9 +222,8 @@ watch(tab, selected => {
 <style scoped>
 .repo-settings { display: flex; min-height: 0; flex: 1; overflow: auto; background: var(--gc-bg); font-size: var(--gc-size-13); }
 nav { width: var(--gc-size-230); flex: none; padding: var(--gc-size-16); border-right: var(--gc-size-1) solid var(--gc-bd); }
-nav button { width: 100%; text-align: left; padding: var(--gc-size-8); border-radius: var(--gc-size-4); }
-nav button:first-child { margin-bottom: var(--gc-size-18); }
-nav button:hover, nav button[aria-pressed=true] { background: var(--gc-acbg); }
+nav > button { width: 100%; text-align: left; padding: var(--gc-size-8); border-radius: var(--gc-size-4); margin-bottom: var(--gc-size-18); }
+nav > button:hover { background: var(--gc-acbg); }
 h1 { margin: 0 var(--gc-size-8) var(--gc-size-4); font-size: var(--gc-size-14); }
 nav p { margin: 0 var(--gc-size-8) var(--gc-size-22); color: var(--gc-tx2); }
 .settings-content { padding: var(--gc-size-28); min-width: 0; max-width: var(--gc-size-850); }

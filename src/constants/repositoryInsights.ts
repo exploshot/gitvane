@@ -57,7 +57,6 @@ export const INSIGHTS_COPY = {
   churnSummary: (added: string, deleted: string) => `${added} added · ${deleted} deleted`,
   punchCard: 'Commit times (UTC)',
   punchLegend: (count: number) => `${count} commits`,
-  timezone: 'UTC',
   volume: 'Commit volume',
   churn: 'Lines added and deleted',
   largest: 'Largest commits',

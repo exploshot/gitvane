@@ -35,9 +35,7 @@ onMounted(() => {
   >
     <header class="gc-settings-toolbar">
       <h1>{{ SETTINGS_COPY.title }}</h1>
-      <span class="gc-settings-description">
-        {{ settings.loading || settings.saving || section === 'providers' ? '' : section === 'engine' ? SETTINGS_ENGINE_COPY.optionsNote : SETTINGS_COPY.persistedNote }}
-      </span>
+      <span v-if="section === 'engine' && !settings.loading && !settings.saving" class="gc-settings-description">{{ SETTINGS_ENGINE_COPY.optionsNote }}</span>
       <button
         type="button"
         :aria-label="SETTINGS_COPY.back"

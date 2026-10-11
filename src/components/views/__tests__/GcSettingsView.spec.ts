@@ -226,10 +226,9 @@ describe('GcSettingsView', () => {
     expect(wrapper.get('.gc-settings-group[aria-label="Dependency insights"]').find('svg').exists()).toBe(false)
   })
 
-  it('shows one persistence notice and keeps it out of the live effect', async () => {
+  it('keeps the settings toolbar free of a persistence notice', async () => {
     const { wrapper } = await panel()
-    expect(wrapper.text().split(SETTINGS_COPY.persistedNote)).toHaveLength(2)
-    expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain(SETTINGS_COPY.persistedNote)
+    expect(wrapper.get('.gc-settings-toolbar').find('.gc-settings-description').exists()).toBe(false)
   })
 
   it('describes saved workspace tabs in user terms', async () => {
@@ -504,10 +503,8 @@ describe('GcSettingsView', () => {
     expect(rail.get('.font-mono').text()).toBe('main')
     expect(rail.text()).toContain(SETTINGS_ENGINE_COPY.liveScope)
     expect(rail.text()).not.toContain('On the roadmap')
-    expect(rail.text()).not.toContain(SETTINGS_COPY.persistedNote)
     expect(wrapper.get('.gc-settings-toolbar').text().split(SETTINGS_ENGINE_COPY.optionsNote)).toHaveLength(2)
     expect(rail.text()).not.toContain(SETTINGS_ENGINE_COPY.optionsNote)
-    expect(wrapper.get('.gc-settings-toolbar').text()).not.toContain(SETTINGS_COPY.persistedNote)
   })
 
   it('opens the engine section without a repository and mutates nothing', async () => {

@@ -106,7 +106,6 @@ export const SETTINGS_COPY = {
   storeSessionRows: 'Saved session records',
   aboutName: 'Application',
   aboutVersion: 'Version',
-  persistedNote: 'Changes persist immediately.',
 } as const
 
 export const SETTINGS_TOAST_KEYS = {
@@ -125,8 +124,15 @@ export const NUMERIC_SETTING_COPY = {
 } as const
 
 export const NUMERIC_SETTING_UNITS = {
-  bytes: 'B', mebibytes: 'MiB', gibibytes: 'GiB', seconds: 's', minutes: 'min',
-  milliseconds: 'ms', cores: 'cores', count: '',
+  bytes: { singular: 'B', plural: 'B' },
+  mebibytes: { singular: 'MiB', plural: 'MiB' },
+  gibibytes: { singular: 'GiB', plural: 'GiB' },
+  seconds: { singular: 's', plural: 's' },
+  minutes: { singular: 'min', plural: 'min' },
+  hours: { singular: 'h', plural: 'h' },
+  milliseconds: { singular: 'ms', plural: 'ms' },
+  cores: { singular: 'core', plural: 'cores' },
+  count: { singular: '', plural: '' },
 } as const
 export const NUMERIC_SETTING_GROUPING_LOCALE = 'en-US'
 
@@ -175,6 +181,7 @@ export const AGENT_SETTINGS_COPY = {
 export const SANDBOX_SETTINGS_COPY = {
   backendGroup: 'Isolation', backend: 'Preferred backend', microVm: 'MicroVM',
   effective: 'Effective backend', osSandbox: 'OS sandbox', unavailable: 'Unavailable',
+  osSandboxFallback: 'OS sandbox (fallback)',
   osSandboxHint: 'An active repository must opt in to OS sandbox agents.',
   networkGroup: 'Network', network: 'Agent network policy',
   networkHint: 'The OS sandbox always blocks network. The microVM uses the configured provider allowlist.',

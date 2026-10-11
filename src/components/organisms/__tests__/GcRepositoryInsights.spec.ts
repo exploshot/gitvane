@@ -64,6 +64,7 @@ describe('repository insights', () => {
     await flushPromises()
     expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(2)
     expect(wrapper.findAll('section[aria-label="Contribution calendar"] button:not(:disabled)').length).toBeGreaterThanOrEqual(1)
+    expect(wrapper.get('section[aria-label="Commit times (UTC)"] .insights-frame-heading').find('p').exists()).toBe(false)
   })
 
   it('drops older range and selection replies after newer queries finish', async () => {

@@ -329,7 +329,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
           </div>
           <template #legend><span>{{ copy.less }}</span><span v-for="(level, index) in INSIGHTS_HEAT_CLASSES" :key="index" class="insights-legend-square" :class="level" /><span>{{ copy.moreActivity }}</span></template>
         </GcInsightsChartFrame>
-        <GcInsightsChartFrame :title="copy.punchCard" :subtitle="copy.timezone">
+        <GcInsightsChartFrame :title="copy.punchCard">
           <GcEmptyState v-if="!hasPunchActivity" icon="clock" :line="copy.noActivity" layout="stage" />
           <div v-else ref="punchHost" class="insights-punch-host"><table class="insights-punch"><thead><tr><th scope="col" />
             <th v-for="hour in INSIGHTS_HOURS" :key="hour" scope="col">{{ (hour - 1) % INSIGHTS_PUNCH_HOUR_LABEL_STEP === 0 ? hour - 1 : '' }}</th>

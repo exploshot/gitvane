@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import GcCard from '@/components/atoms/GcCard.vue'
+import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { AGENT_RUN_COPY, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY, AGENT_STATS_PERCENT } from '@/constants/agentRuns'
 import type { AgentRunDetail, AgentRunId, RepositoryAgentRunStatsOutcome } from '@/types/generated/bindings'
@@ -45,44 +45,44 @@ defineProps<{
             v-else-if="runStats?.state !== 'repositoryUnavailable'"
             class="agents-stats"
           >
-            <GcCard>
+            <GcIsland>
               <small>
                 {{ AGENT_WORKBENCH_COPY.runLedger }}
               </small>
               <strong>
                 {{ runCount }}
               </strong>
-            </GcCard>
-            <GcCard>
+            </GcIsland>
+            <GcIsland>
               <small>
                 {{ AGENT_RUN_COPY.groups.running }}
               </small>
               <strong>
                 {{ runningCount }}
               </strong>
-            </GcCard>
-            <GcCard>
+            </GcIsland>
+            <GcIsland>
               <small>
                 {{ AGENT_WORKBENCH_COPY.attention }}
               </small>
               <strong>
                 {{ attentionCount }}
               </strong>
-            </GcCard>
-            <GcCard>
+            </GcIsland>
+            <GcIsland>
               <small>
                 {{ AGENT_RUN_COPY.groups.queued }}
               </small>
               <strong>
                 {{ queuedCount }}
               </strong>
-            </GcCard>
+            </GcIsland>
           </div>
           <div
             v-if="phase === 'ready'"
             class="agents-metrics-columns"
           >
-            <GcCard
+            <GcIsland
               v-if="runStats?.state === 'ready'"
               class="agents-metric-card"
               data-ui="agent-workspace.metrics.types"
@@ -112,18 +112,18 @@ defineProps<{
                 </span>
               </div>
               <p v-if="runStats.value.byAgentType.length === 0">{{ AGENT_WORKBENCH_COPY.statsEmpty }}</p>
-            </GcCard>
-            <GcCard
+            </GcIsland>
+            <GcIsland
               v-else-if="runStats?.state === 'repositoryUnavailable'"
               class="agents-metric-card"
               data-ui="agent-workspace.metrics.types-unavailable"
-            ><h4>{{ AGENT_WORKBENCH_COPY.typeStatistics }}</h4><p>{{ AGENT_WORKBENCH_COPY.statsEmpty }}</p></GcCard>
-            <GcCard
+            ><h4>{{ AGENT_WORKBENCH_COPY.typeStatistics }}</h4><p>{{ AGENT_WORKBENCH_COPY.statsEmpty }}</p></GcIsland>
+            <GcIsland
               v-else-if="runStatsFailed"
               class="agents-metric-card"
               data-ui="agent-workspace.metrics.types-error"
-            ><h4>{{ AGENT_WORKBENCH_COPY.typeStatistics }}</h4><p>{{ AGENT_WORKBENCH_COPY.statsFailed }}</p></GcCard>
-            <GcCard v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card">
+            ><h4>{{ AGENT_WORKBENCH_COPY.typeStatistics }}</h4><p>{{ AGENT_WORKBENCH_COPY.statsFailed }}</p></GcIsland>
+            <GcIsland v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card">
               <h4>
                 {{ AGENT_WORKBENCH_COPY.whereWorkRan }}
               </h4>
@@ -145,8 +145,8 @@ defineProps<{
               <p v-if="metricIsolation.length === 0">
                 {{ AGENT_WORKBENCH_COPY.noRuns }}
               </p>
-            </GcCard>
-            <GcCard v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card agents-metric-throughput">
+            </GcIsland>
+            <GcIsland v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card agents-metric-throughput">
               <h4>
                 {{ AGENT_WORKBENCH_COPY.throughput }}
               </h4>
@@ -171,9 +171,9 @@ defineProps<{
               <p v-if="metricThroughput.length === 0">
                 {{ AGENT_WORKBENCH_COPY.noRuns }}
               </p>
-            </GcCard>
+            </GcIsland>
           </div>
-          <GcCard
+          <GcIsland
             v-if="detail && runStats?.state !== 'repositoryUnavailable'"
             class="agents-metric-card"
             data-ui="agent-workspace.metrics.inspector"
@@ -237,8 +237,8 @@ defineProps<{
             <p v-if="detail.nextStepSequence !== null || detail.nextArtifactId !== null">
               {{ AGENT_WORKSPACE_COPY.moreRecords }}
             </p>
-          </GcCard>
-          <GcCard
+          </GcIsland>
+          <GcIsland
             v-else-if="selectedRunId !== null && runStats?.state !== 'repositoryUnavailable'"
             class="agents-metric-card"
             data-ui="agent-workspace.metrics.inspector"
@@ -246,6 +246,6 @@ defineProps<{
             <h4>{{ selectedRunId }}</h4>
             <div v-if="selectedRunUnavailable || historyPhase === 'unavailable' || historyPhase === 'error'" />
             <GcEmptyState v-else icon="spinner" :line="AGENT_WORKSPACE_COPY.loading" />
-          </GcCard>
+          </GcIsland>
         </div>
 </template>

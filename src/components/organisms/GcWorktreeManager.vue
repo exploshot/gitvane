@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcCard from '@/components/atoms/GcCard.vue'
+import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
@@ -202,7 +202,7 @@ function requestBreakLease(leaseId: string): void {
 </script>
 
 <template>
-  <GcCard>
+  <GcIsland>
     <section :aria-label="WORKTREE_COPY.heading" :aria-busy="busy" data-ui="worktree-manager" class="flex flex-col gap-gc-12 p-gc-14 font-sans text-gc-13 text-tx">
       <div class="flex flex-wrap items-center justify-between gap-gc-8">
         <GcSectionLabel :label="WORKTREE_COPY.heading" />
@@ -303,5 +303,5 @@ function requestBreakLease(leaseId: string): void {
         </template>
       </template>
     </section>
-  </GcCard>
+  </GcIsland>
 </template>

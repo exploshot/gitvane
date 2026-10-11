@@ -3,7 +3,7 @@ import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcCard from '@/components/atoms/GcCard.vue'
+import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
@@ -40,7 +40,7 @@ function releaseHeld(entry: BusConversationEntry): void {
 </script>
 
 <template>
-  <GcCard class="p-gc-14" data-ui="agent-bus.panel">
+  <GcIsland class="p-gc-14" data-ui="agent-bus.panel">
     <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_BUS_COPY.title }}</h2>
     <div v-if="bus.phase === 'unavailable'" data-ui="agent-bus.unavailable" />
     <div v-else-if="bus.phase === 'loading'" />
@@ -96,5 +96,5 @@ function releaseHeld(entry: BusConversationEntry): void {
         </section>
       </div>
     </template>
-  </GcCard>
+  </GcIsland>
 </template>

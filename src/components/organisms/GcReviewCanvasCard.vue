@@ -6,7 +6,7 @@ import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import { scopeHunksToChangedRanges } from '@/composables/useReviewSectionHunks'
 import { REVIEW_CANVAS_CARD_COPY, REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcReviewKindBadge from '@/components/atoms/GcReviewKindBadge.vue'
+import GcReviewBadge from '@/components/atoms/GcReviewBadge.vue'
 import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY, REVIEW_CANVAS_NODE_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
@@ -84,7 +84,7 @@ function openFullDetail(event: MouseEvent): void {
         <span class="review-canvas-heading">
           <span v-if="stepNumber !== undefined" class="review-canvas-step-number" :aria-label="REVIEW_CANVAS_CARD_COPY.step(stepNumber)">{{ stepNumber }}</span>
           <span class="review-canvas-dot" :data-review-priority="section.reviewPriority" aria-hidden="true" />
-          <GcReviewKindBadge :kind="section.changeKind" />
+          <GcReviewBadge variant="kind" :value="section.changeKind" />
         </span>
         <span class="review-canvas-title" :title="section.title">{{ section.title }}</span>
         <span class="review-canvas-path" :title="pathLabel">{{ pathLabel }}</span>

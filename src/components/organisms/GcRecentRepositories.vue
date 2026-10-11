@@ -3,7 +3,7 @@ import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 
-import GcCard from '@/components/atoms/GcCard.vue'
+import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -109,7 +109,7 @@ defineExpose({ showAllRepositories })
 </script>
 
 <template>
-  <GcCard class="recent-repositories overflow-hidden">
+  <GcIsland class="recent-repositories overflow-hidden">
     <div class="flex flex-wrap items-center gap-gc-12 px-gc-16 pt-gc-16 pb-gc-12">
       <h2 ref="heading" tabindex="-1" class="text-gc-13 font-semibold text-tx focus-visible:outline focus-visible:outline-ac">{{ WORKSPACE_COPY.recent }}</h2>
       <GcButton v-if="repositories.length > 0" variant="ghost" size="row" :disabled="refreshing" class="ml-auto gap-gc-6" @click="dashboard.refresh()">
@@ -186,7 +186,7 @@ defineExpose({ showAllRepositories })
       </GcRepoCard>
     </div>
     
-  </GcCard>
+  </GcIsland>
 </template>
 
 <style scoped>

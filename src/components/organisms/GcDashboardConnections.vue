@@ -6,7 +6,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcCard from '@/components/atoms/GcCard.vue'
+import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { isPrInboxChangedEvent, PR_INBOX_CHANGED_EVENT } from '@/api/pullRequestInbox'
@@ -92,7 +92,7 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
 </script>
 
 <template>
-  <GcCard data-connection-id="reviews" data-connection-actionable="true" class="dashboard-pr-card">
+  <GcIsland data-connection-id="reviews" data-connection-actionable="true" class="dashboard-pr-card">
     <div class="dashboard-pr-toolbar flex items-center justify-between gap-gc-12 px-gc-16 py-gc-12">
       <h2 class="flex items-center gap-gc-8 text-gc-14 font-semibold text-tx">
         <GcIcon name="pullRequests" class="text-tx2" />{{ copy.title }}
@@ -139,7 +139,7 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
     <div class="dashboard-pr-footer px-gc-16 py-gc-12">
       <GcButton unstyled type="button" class="text-gc-12 font-semibold text-ac focus-visible:outline focus-visible:outline-ac" @click="openReviews">{{ copy.viewAll }}</GcButton>
     </div>
-  </GcCard>
+  </GcIsland>
 </template>
 
 <style scoped>

@@ -6,7 +6,7 @@ import {
   releaseAgentBusHeldDelivery, setAgentBusMailboxMode,
 } from '@/api/agentBus'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcCard from '@/components/atoms/GcCard.vue'
+import GcIsland from '@/components/atoms/GcIsland.vue'
 import {
   AGENT_BUS_COPY, AGENT_BUS_INITIAL_SEQUENCE, AGENT_BUS_MAILBOX_POLL_MS, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_UNAVAILABLE_CODES,
 } from '@/constants/agentBus'
@@ -244,7 +244,7 @@ async function releaseHeld(mailbox: BusMailbox, deliveryId: BusDeliveryId): Prom
 </script>
 
 <template>
-  <GcCard class="p-gc-14" data-ui="agent-mailboxes.panel">
+  <GcIsland class="p-gc-14" data-ui="agent-mailboxes.panel">
     <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_BUS_COPY.runMailboxes }}</h2>
     <p v-if="loading" role="status">{{ AGENT_BUS_COPY.loading }}</p>
     <p v-if="mailboxes.length === 0 && failure === null && !loading" role="status" data-ui="agent-mailboxes.unavailable">{{ AGENT_BUS_COPY.noRunMailbox }}</p>
@@ -270,5 +270,5 @@ async function releaseHeld(mailbox: BusMailbox, deliveryId: BusDeliveryId): Prom
           @click="loadMoreHeld(mailbox)">{{ AGENT_BUS_COPY.moreHeld }}</GcButton>
       </div>
     </div>
-  </GcCard>
+  </GcIsland>
 </template>

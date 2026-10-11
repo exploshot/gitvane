@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcCard from '@/components/atoms/GcCard.vue'
+import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcStackReviewNavigation from '@/components/organisms/GcStackReviewNavigation.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
@@ -337,11 +337,11 @@ defineExpose({
       </template>
       </template>
     </div>
-    <GcCard v-else>
+    <GcIsland v-else>
       <GcButton @click="emit('back')">
         {{ PROVIDER_COPY.back }}
       </GcButton>
-    </GcCard>
+    </GcIsland>
     <GcPreviewComparisonPanel
       v-if="previewOpen && previewContext"
       ref="previewPane"

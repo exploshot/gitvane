@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
+use std::time::{Duration, SystemTime};
 
 use git2::{Branch, BranchType, Config, ErrorCode, Oid, Reference, Repository};
 use shared_errors::{BranchHygieneRejection, Error, StackRejection};
@@ -28,6 +29,7 @@ pub const BRANCH_HYGIENE_MAX_WALK_COMMITS: usize = 5_000;
 pub const BRANCH_REMOVAL_BACKUP_REF_PREFIX: &str = "refs/ngg/branch-removal/";
 
 const OPERATION: &str = "branch_hygiene";
+const WORKTREE_ADMIN_TIME_OPERATION: &str = "worktree_admin_time";
 const BRANCH_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_BRANCHES;
 const WORKTREE_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_WORKTREES;
 const WALK_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_WALK_COMMITS;
@@ -128,7 +130,15 @@ pub fn classify_local_branches(
         entries.push(unresolved_hygiene_entry(branch, &bindings));
     }
     for branch in listed {
-        let classified = classify_listed_branch(&repository, &detector, &branch, base_tip);
+        let linked_at_base = branch.tip == base_tip
+            && bindings
+                .get(&branch.branch_name)
+                .is_some_and(|worktrees| worktrees.iter().any(|worktree| !worktree.is_main));
+        let classified = if linked_at_base {
+            ClassifiedBranch { upstream_ref: None, verdict: BranchHygieneVerdict::Fresh }
+        } else {
+            classify_listed_branch(&repository, &detector, &branch, base_tip)
+        };
         let commits_since_fork = since_fork_count(
             &repository,
             base_tip,
@@ -206,10 +216,40 @@ pub fn classify_local_branch(
             reason: BranchUnclassifiedReason::TipUnresolved { cause: unresolved.cause },
         }),
         BranchListing::Listed(current_branch) => {
+            if current_branch.tip == base_tip {
+                for worktree in list_worktrees(repo_path)? {
+                    if worktree.prunable || worktree.branch_name.as_deref() != Some(branch_name) {
+                        continue;
+                    }
+                    if open_repository(&worktree.path)?.is_worktree() {
+                        return Ok(BranchHygieneVerdict::Fresh);
+                    }
+                }
+            }
             let detector = StackMergeDetector::open(repo_path, limits.max_walk_commits)?;
             Ok(classify_listed_branch(&repository, &detector, &current_branch, base_tip).verdict)
         }
     }
+}
+
+pub fn linked_worktree_admin_is_fresh(path: &str, grace: Duration) -> Result<bool, Error> {
+    let repository = open_repository(path)?;
+    if !repository.is_worktree() {
+        return Ok(false);
+    }
+    let metadata = std::fs::metadata(repository.path()).map_err(|error| Error::Worktree {
+        operation: WORKTREE_ADMIN_TIME_OPERATION,
+        detail: error.to_string(),
+    })?;
+    let created = metadata.created().map_err(|error| Error::Worktree {
+        operation: WORKTREE_ADMIN_TIME_OPERATION,
+        detail: error.to_string(),
+    })?;
+    let age = SystemTime::now().duration_since(created).map_err(|error| Error::Worktree {
+        operation: WORKTREE_ADMIN_TIME_OPERATION,
+        detail: error.to_string(),
+    })?;
+    Ok(age < grace)
 }
 
 struct ClassifiedBranch {

@@ -388,6 +388,7 @@ fn verdict_kind(verdict: &BranchHygieneVerdict) -> BranchVerdictKind {
         BranchHygieneVerdict::Gone { .. } => BranchVerdictKind::Gone,
         BranchHygieneVerdict::Diverged { .. } => BranchVerdictKind::Diverged,
         BranchHygieneVerdict::Unclassified { .. } => BranchVerdictKind::Unclassified,
+        BranchHygieneVerdict::Fresh => BranchVerdictKind::Unclassified,
     }
 }
 

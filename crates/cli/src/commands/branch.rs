@@ -8,6 +8,8 @@ use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchFastForwardRequest, BranchRemovalRequest,
     BranchRenameRequest, BranchUpstreamRequest,
 };
+use std::collections::HashSet;
+use std::time::Duration;
 use workspace_runtime::branch_hygiene::{BranchCleanupAction, BranchCleanupSkipReason};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -32,12 +34,17 @@ const CONFIRM_REQUIRED: &str = "branch removal requires --yes after reviewing br
 const INVALID_REMOVAL_REQUEST: &str = "invalid branch removal request";
 const MUTATION_HYGIENE_FLAGS: &str = "hygiene parent flags cannot be used with remove or undo";
 const DEFAULT_HYGIENE_BASE: &str = "HEAD";
+const INVALID_FRESH_GRACE: &str = "fresh grace must be a duration such as 30s, 10m, or 1h";
+const SECONDS_PER_MINUTE: u64 = 60;
+const SECONDS_PER_HOUR: u64 = 60 * SECONDS_PER_MINUTE;
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const WORKTREE_REMOVE_IGNORED_CODE: &str = "worktree_remove_ignored";
 const WORKTREE_REMOVE_DIRTY_CODE: &str = "worktree_remove_dirty";
 const WORKTREE_REMOVE_LOCKED_CODE: &str = "worktree_remove_locked";
 const PARTIAL_CREATE_ACTIONS: &str = "created branch; checkout did not complete";
 const LOGICAL_BYTES_UNAVAILABLE: &str = "logical bytes unavailable";
+const LEASE_UNAVAILABLE_NOTICE: &str =
+    "Agent lease state unavailable; in-use protection unavailable";
 
 const LIST_COMMAND: &str = "branch.list";
 const CREATE_COMMAND: &str = "branch.create";
@@ -69,6 +76,7 @@ struct CleanupSkip {
     branch_name: String,
     code: &'static str,
     reason: String,
+    skip_reason: BranchCleanupSkipReason,
     #[serde(skip_serializing_if = "Option::is_none")]
     ignored_paths: Option<Vec<String>>,
 }
@@ -82,12 +90,15 @@ struct HygieneCleanupResult {
     report: Option<shared_types::BranchHygieneReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     report_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lease_error: Option<String>,
 }
 
 impl HygieneCleanupResult {
     fn from_actions(
         report: Option<shared_types::BranchHygieneReport>,
         report_error: Option<String>,
+        lease_error: Option<String>,
         actions: Vec<BranchCleanupAction>,
         worktree_bytes: &std::collections::HashMap<String, u64>,
     ) -> Self {
@@ -97,6 +108,7 @@ impl HygieneCleanupResult {
             planned: Vec::new(),
             report,
             report_error,
+            lease_error,
         };
         for action in actions {
             match action {
@@ -109,6 +121,7 @@ impl HygieneCleanupResult {
                         branch_name,
                         code: reason.code(),
                         reason: reason.to_string(),
+                        skip_reason: reason,
                         ignored_paths,
                     })
                 }
@@ -142,10 +155,13 @@ impl HygieneCleanupResult {
         }
         for skip in &self.skipped {
             lines.push(format!(
-                "Skipped branch {}: {}",
+                "Skipped branch {}: skipped: {}",
                 views::sanitize(&skip.branch_name),
                 views::sanitize(&skip.reason)
             ));
+        }
+        if let Some(error) = &self.lease_error {
+            lines.push(format!("{LEASE_UNAVAILABLE_NOTICE}: {}", views::sanitize(error)));
         }
         if lines.is_empty() {
             return "No branches to clean up\n".to_owned();
@@ -199,6 +215,8 @@ pub enum BranchCommand {
             requires = "cleanup"
         )]
         include_ignored: bool,
+        #[arg(help = "Protect worktrees younger than this duration", long, requires = "cleanup", value_parser = parse_fresh_grace)]
+        fresh_grace: Option<Duration>,
     },
     #[command(about = LIST_ABOUT)]
     List,
@@ -270,8 +288,9 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
             cleanup,
             dry_run,
             include_ignored,
+            fresh_grace,
         } => {
-            if base.is_some() || cleanup || dry_run || include_ignored {
+            if base.is_some() || cleanup || dry_run || include_ignored || fresh_grace.is_some() {
                 return Err(shared_errors::Error::Validation {
                     reason: MUTATION_HYGIENE_FLAGS.to_owned(),
                 }
@@ -279,7 +298,14 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
             }
             hygiene_mutation(command, target).await
         }
-        BranchCommand::Hygiene { command: None, base, cleanup, dry_run, include_ignored } => {
+        BranchCommand::Hygiene {
+            command: None,
+            base,
+            cleanup,
+            dry_run,
+            include_ignored,
+            fresh_grace,
+        } => {
             let base = match base {
                 Some(base) => base,
                 None => DEFAULT_HYGIENE_BASE.to_owned(),
@@ -290,7 +316,11 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
                     shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
                 })?;
                 let report = workspace_runtime::branch_hygiene::classify(path, &base)?;
-                cleanup_branches(target, path, report, dry_run, include_ignored).await
+                let grace = match fresh_grace {
+                    Some(grace) => grace,
+                    None => workspace_runtime::branch_hygiene::DEFAULT_FRESH_GRACE,
+                };
+                cleanup_branches(target, path, report, dry_run, include_ignored, grace).await
             } else {
                 let result = target
                     .read(ReadOperation::BranchHygiene {
@@ -316,6 +346,21 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
             fast_forward(target, name, revision).await
         }
     }
+}
+
+fn parse_fresh_grace(value: &str) -> Result<Duration, String> {
+    let (amount, scale) = if let Some(amount) = value.strip_suffix('s') {
+        (amount, 1)
+    } else if let Some(amount) = value.strip_suffix('m') {
+        (amount, SECONDS_PER_MINUTE)
+    } else if let Some(amount) = value.strip_suffix('h') {
+        (amount, SECONDS_PER_HOUR)
+    } else {
+        return Err(INVALID_FRESH_GRACE.to_owned());
+    };
+    let amount: u64 = amount.parse().map_err(|_| INVALID_FRESH_GRACE.to_owned())?;
+    let seconds = amount.checked_mul(scale).ok_or_else(|| INVALID_FRESH_GRACE.to_owned())?;
+    Ok(Duration::from_secs(seconds))
 }
 
 async fn hygiene_mutation(command: HygieneCommand, target: &Target) -> Result<Output, Failure> {
@@ -374,11 +419,21 @@ async fn cleanup_branches(
     report: shared_types::BranchHygieneReport,
     dry_run: bool,
     include_ignored: bool,
+    fresh_grace: Duration,
 ) -> Result<Output, Failure> {
-    let run = workspace_runtime::branch_hygiene::execute_cleanup(
+    let (leased_paths, lease_error) = match target.agent_leases().await {
+        Ok(leases) => (
+            Some(leases.into_iter().map(|lease| lease.worktree_path).collect::<HashSet<_>>()),
+            None,
+        ),
+        Err(error) => (None, Some(error.message())),
+    };
+    let run = workspace_runtime::branch_hygiene::execute_cleanup_guarded(
         &report,
         dry_run,
         include_ignored,
+        fresh_grace,
+        leased_paths.as_ref(),
         workspace_runtime::branch_hygiene::worktree_logical_bytes,
         |operation| async move {
             let result = target.mutate(operation.clone()).await?;
@@ -413,6 +468,7 @@ async fn cleanup_branches(
     let result = HygieneCleanupResult::from_actions(
         post_report,
         report_error.as_ref().map(ToString::to_string),
+        lease_error,
         run.actions,
         &run.worktree_logical_bytes,
     );

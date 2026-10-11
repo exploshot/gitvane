@@ -209,6 +209,90 @@ export const KEYBOARD_SHORTCUTS: readonly KeyboardShortcut[] = [
   ISSUE_OPEN_IN_PROVIDER_SHORTCUT,
 ]
 
+export const RESERVED_OS_CHORDS = [
+  { chord: 'Mod+KeyQ', platform: 'mac', label: 'Quit application' },
+  { chord: 'Mod+KeyH', platform: 'mac', label: 'Hide application' },
+  { chord: 'Mod+KeyM', platform: 'mac', label: 'Minimize window' },
+  { chord: 'Alt+F4', platform: 'other', label: 'Close window' },
+  { chord: 'Mod+Alt+Delete', platform: 'other', label: 'System security screen' },
+] as const
+
+export const KEYBOARD_BINDING_COPY = {
+  record: 'Record shortcut',
+  recording: 'Press a key combination',
+  reset: 'Reset',
+  resetAll: 'Reset all shortcuts',
+  conflict: (label: string) => `Already assigned to ${label}.`,
+  reserved: (label: string) => `Reserved by the operating system: ${label}.`,
+  unknown: 'Unknown shortcut binding.',
+} as const
+
+const MODIFIER_KEYS = ['Control', 'Meta', 'Alt', 'Shift'] as const
+const CHORD_PARTS = ['Mod', 'Alt', 'Shift'] as const
+const KEY_CODE_PATTERN = /^(?:Key[A-Z]|Digit[0-9]|Arrow(?:Up|Down|Left|Right)|F(?:[1-9]|1[0-2])|Enter|Escape|Tab|Space|Backspace|Delete|Comma|Slash|Equal|Minus|BracketLeft|BracketRight|Add|Subtract)$/
+const DEFAULT_KEY_CODES: Readonly<Record<string, string>> = { ',': 'Comma', '/': 'Slash', '?': 'Slash', '+': 'Equal', '=': 'Equal', '-': 'Minus', '[': 'BracketLeft', ']': 'BracketRight' }
+let activeBindings: Readonly<Record<string, string>> = {}
+
+export function setActiveKeyboardBindings(bindings: Readonly<Record<string, string>>): void {
+  mergeKeyboardBindings(bindings)
+  activeBindings = bindings
+}
+
+export function activeKeyboardBinding(id: string): string | undefined {
+  return activeBindings[id]
+}
+
+export function mergeKeyboardBindings(bindings: Readonly<Record<string, string>>): Readonly<Record<string, KeyboardShortcut>> {
+  const ids = new Set(KEYBOARD_SHORTCUTS.map(shortcut => shortcut.id))
+  if (Object.entries(bindings).some(([id, chord]) => !ids.has(id) || !validKeyboardChord(chord)
+    || keyboardBindingConflict(id, chord, bindings) !== null)) {
+    throw new Error(KEYBOARD_BINDING_COPY.unknown)
+  }
+  return Object.fromEntries(KEYBOARD_SHORTCUTS.map(shortcut => [shortcut.id, resolvedKeyboardShortcut(shortcut, bindings)]))
+}
+
+export function defaultKeyboardChord(shortcut: KeyboardShortcut): string {
+  const key = shortcut.code ?? shortcut.keys[0] ?? ''
+  const code = DEFAULT_KEY_CODES[key] ?? (/^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : /^[0-9]$/.test(key) ? `Digit${key}` : key)
+  return [...shortcut.modifiers, code].join('+')
+}
+
+export function validKeyboardChord(chord: string): boolean {
+  const parts = chord.split('+')
+  const key = parts.pop()
+  if (key === undefined || !KEY_CODE_PATTERN.test(key)) return false
+  return parts.every((part, index) => {
+    const position = CHORD_PARTS.indexOf(part as typeof CHORD_PARTS[number])
+    return position >= 0 && (index === 0 || position > CHORD_PARTS.indexOf(parts[index - 1] as typeof CHORD_PARTS[number]))
+  })
+}
+
+export function chordFromKeyboardEvent(event: KeyboardEvent, isMac = isMacOsPlatform()): string | null {
+  if (MODIFIER_KEYS.some(key => key === event.key)) return null
+  if (isMac ? event.ctrlKey : event.metaKey) return null
+  const key = KEY_CODE_PATTERN.test(event.code) ? event.code : event.key
+  const chord = [(isMac ? event.metaKey : event.ctrlKey) ? 'Mod' : null, event.altKey ? 'Alt' : null, event.shiftKey ? 'Shift' : null, key]
+    .filter((part): part is string => part !== null).join('+')
+  return validKeyboardChord(chord) ? chord : null
+}
+
+export function keyboardBindingConflict(id: string, chord: string, bindings: Readonly<Record<string, string>>, isMac = isMacOsPlatform()): string | null {
+  const reserved = RESERVED_OS_CHORDS.find(entry => entry.chord === chord && (isMac ? entry.platform === 'mac' : entry.platform === 'other'))
+  if (reserved !== undefined) return KEYBOARD_BINDING_COPY.reserved(reserved.label)
+  const other = KEYBOARD_SHORTCUTS.find(shortcut => shortcut.id !== id && (bindings[shortcut.id] ?? defaultKeyboardChord(shortcut)) === chord)
+  return other === undefined ? null : KEYBOARD_BINDING_COPY.conflict(other.label)
+}
+
+export function resolvedKeyboardShortcut(shortcut: KeyboardShortcut, bindings: Readonly<Record<string, string>> = activeBindings): KeyboardShortcut {
+  const chord = bindings[shortcut.id]
+  if (chord === undefined) return shortcut
+  if (!validKeyboardChord(chord)) throw new Error(KEYBOARD_BINDING_COPY.unknown)
+  const parts = chord.split('+')
+  const key = parts.pop()
+  if (key === undefined) return shortcut
+  return { ...shortcut, modifiers: parts as KeyboardShortcutModifier[], keys: [key], code: key }
+}
+
 export interface ViewShortcut {
   readonly shortcut: KeyboardShortcut
   readonly view: ShellView
@@ -226,6 +310,7 @@ export const KEYBOARD_SHORTCUT_GROUP_ORDER: readonly KeyboardShortcutGroup[] = [
 ]
 
 export function matchesKeyboardShortcut(event: KeyboardEvent, shortcut: KeyboardShortcut, allowEditable = false): boolean {
+  shortcut = resolvedKeyboardShortcut(shortcut)
   if (!allowEditable && ignoresKeyboardShortcutTarget(event.target)) return false
   const isMac = isMacOsPlatform()
   const hasMod = isMac ? event.metaKey : event.ctrlKey
@@ -250,6 +335,7 @@ export function ignoresKeyboardShortcutTarget(target: EventTarget | null): boole
 
 const KEY_DISPLAY_OVERRIDES: Record<string, string> = {
   ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
+  Comma: ',', Slash: '/', Equal: '=', Minus: '-', BracketLeft: '[', BracketRight: ']',
 }
 
 export function keyboardShortcutModifierSymbol(modifier: KeyboardShortcutModifier, isMac: boolean): string {
@@ -259,10 +345,11 @@ export function keyboardShortcutModifierSymbol(modifier: KeyboardShortcutModifie
 }
 
 export function keyboardShortcutKeyDisplay(key: string): string {
-  return KEY_DISPLAY_OVERRIDES[key] ?? key
+  return KEY_DISPLAY_OVERRIDES[key] ?? (/^Key[A-Z]$/.test(key) ? key.slice(3) : /^Digit[0-9]$/.test(key) ? key.slice(5) : key)
 }
 
 export function keyboardShortcutChord(shortcut: KeyboardShortcut, isMac: boolean): readonly string[] {
+  shortcut = resolvedKeyboardShortcut(shortcut)
   return [
     ...shortcut.modifiers.map(modifier => keyboardShortcutModifierSymbol(modifier, isMac)),
     keyboardShortcutKeyDisplay(shortcut.keys[0] ?? ''),

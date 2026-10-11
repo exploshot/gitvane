@@ -32,7 +32,7 @@ const identity = { fileName: 'workspace-test.redb', schemaVersion: 7, commitGrap
 const head = 'a'.repeat(40)
 const remote = { name: 'origin', sanitizedUrl: 'https://forge.example/repo.git' }
 const appearance = { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: 13, contentWidth: 'fluid' }
-const defaults = { general: { restoreSessionOnLaunch: false }, appearance, dependencyInsights: defaultDependencyInsightSettings(), branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true } }
+const defaults = { general: { restoreSessionOnLaunch: false }, appearance, dependencyInsights: defaultDependencyInsightSettings(), branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true }, performance: { graphPageSize: 5000, graphNodeLimit: 200000, refreshIntervalMs: 15000, reconciliationIntervalMs: 60000 }, keyboard: { bindings: {} } }
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -132,7 +132,7 @@ describe('GcSettingsView', () => {
     await wrapper.get('[data-settings-section="keyboard"]').trigger('click')
     const rows = wrapper.findAll('.gc-settings-detail .gc-settings-group .gc-settings-row')
     expect(KEYBOARD_SHORTCUTS.length).toBeGreaterThanOrEqual(9)
-    expect(rows).toHaveLength(KEYBOARD_SHORTCUTS.length)
+    expect(rows).toHaveLength(KEYBOARD_SHORTCUTS.length + 1)
     for (const [index, shortcut] of KEYBOARD_SHORTCUTS.entries()) {
       expect(rows[index]!.get('.gc-settings-label').text()).toBe(shortcut.label)
       expect(rows[index]!.findAll('kbd').map(key => key.text())).toEqual(keyboardShortcutChord(shortcut, reservesMacOsChromeInset()))
@@ -325,7 +325,7 @@ describe('GcSettingsView', () => {
     await wrapper.get('#restore-session').setValue(true)
     await flushPromises()
     expect(commands.saveAppSettings).toHaveBeenCalledTimes(1)
-    expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance, dependencyInsights: defaults.dependencyInsights, branchIntegration: defaults.branchIntegration })
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance, dependencyInsights: defaults.dependencyInsights, branchIntegration: defaults.branchIntegration, performance: defaults.performance, keyboard: defaults.keyboard })
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
     expect(wrapper.findAll('button').some(button => /^save$/i.test(button.text()))).toBe(false)
   })
@@ -540,7 +540,7 @@ describe('GcSettingsView', () => {
     await wrapper.get('[data-settings-section="general"]').trigger('click')
     await wrapper.get('#restore-session').setValue(true)
     await flushPromises()
-    expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance, dependencyInsights: defaults.dependencyInsights, branchIntegration: defaults.branchIntegration })
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance, dependencyInsights: defaults.dependencyInsights, branchIntegration: defaults.branchIntegration, performance: defaults.performance, keyboard: defaults.keyboard })
   })
 
   it('preserves session recovery retry and closes to the previous shell view', async () => {

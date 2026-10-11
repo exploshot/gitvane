@@ -503,6 +503,42 @@ fn settings_show_and_set_application_and_repository_scopes() {
 }
 
 #[test]
+fn top_level_settings_set_performance_and_keyboard() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("repository path");
+    let performance = json(
+        data.path(),
+        &["--repo", path, "--json", "settings", "set", "performance.graphPageSize", "1000"],
+    );
+    assert_eq!(performance["status"], "success", "{performance}");
+    assert_eq!(performance["result"]["app"]["performance"]["graphPageSize"], 1000);
+    let keyboard = json(
+        data.path(),
+        &["--repo", path, "--json", "settings", "set", "keyboard.repo-fetch", "Mod+Alt+KeyF"],
+    );
+    assert_eq!(keyboard["status"], "success", "{keyboard}");
+    assert_eq!(keyboard["result"]["app"]["keyboard"]["bindings"]["repo-fetch"], "Mod+Alt+KeyF");
+    let shown = json(data.path(), &["--repo", path, "--json", "settings", "show"]);
+    assert_eq!(shown["result"]["app"], keyboard["result"]["app"]);
+    let without_repository = json(data.path(), &["--json", "settings", "show"]);
+    assert_eq!(without_repository["result"]["app"], keyboard["result"]["app"]);
+    let reset = json(
+        data.path(),
+        &["--repo", path, "--json", "settings", "set", "keyboard.resetAll", "true"],
+    );
+    assert_eq!(reset["status"], "success", "{reset}");
+    assert!(
+        reset["result"]["app"]["keyboard"]["bindings"].as_object().expect("bindings").is_empty()
+    );
+    let reset_page = json(
+        data.path(),
+        &["--repo", path, "--json", "settings", "set", "performance.graphPageSize", "default"],
+    );
+    assert_eq!(reset_page["result"]["app"]["performance"]["graphPageSize"], 5000);
+}
+
+#[test]
 fn os_sandbox_setting_is_repository_scoped_and_labelled_weaker() {
     let first = common::repository();
     let second = common::repository();

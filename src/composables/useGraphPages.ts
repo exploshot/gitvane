@@ -5,6 +5,7 @@ import { appendPendingEdge } from '@/composables/graphPendingEdges'
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { graphPinFor } from '@/composables/graphPin'
 import { GRAPH_PAGES } from '@/constants/graphPages'
+import { useSettingsStore } from '@/stores/settings'
 import { isGraphLayout, useRepositoryStore } from '@/stores/repository'
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
@@ -19,7 +20,7 @@ const signature = (value: unknown): boolean => object(value) && typeof value.nam
   && typeof value.offsetMinutes === 'number' && Number.isSafeInteger(value.offsetMinutes)
 export function isGraphPage(value: unknown): value is GraphPage {
   if (!object(value) || !token(value.snapshotId) || typeof value.hasMore !== 'boolean' || !Array.isArray(value.nodes)
-    || value.nodes.length > GRAPH_PAGES.size || value.hasMore && value.nodes.length === 0) return false
+    || value.nodes.length > useSettingsStore().settings.performance.graphPageSize || value.hasMore && value.nodes.length === 0) return false
   if (value.truncation !== null && value.truncation !== 'nodeBudgetExhausted' && value.truncation !== 'responseSizeBudgetExhausted') return false
   if (value.hasMore !== (value.nextCursor !== null)) return false
   if (value.nextCursor !== null && (!object(value.nextCursor) || value.nextCursor.snapshotId !== value.snapshotId || !token(value.nextCursor.position))) return false
@@ -97,12 +98,21 @@ export function useGraphPages() {
     busy.value = true; error.value = null
     const oldCount = repository.commitGraph.length
     try {
-      for (let pageIndex = 0; pageIndex < GRAPH_PAGES.maxPages && current(); pageIndex++) {
+      const performance = useSettingsStore().settings.performance
+      const maxPages = Math.ceil(performance.graphNodeLimit / performance.graphPageSize)
+      for (let pageIndex = 0; pageIndex < maxPages && current(); pageIndex++) {
+        const previous = initialized.value ? repository.commitGraph : []
+        if (previous.length >= performance.graphNodeLimit) {
+          more.value = false
+          truncated.value = true
+          if (target !== null) error.value = GRAPH_PAGES.unavailable
+          return target === null
+        }
         const job = await issueJobId(queryKey)
         if (!current()) return false
         activeJob = job
         const requestedCursor = cursor.value
-        const result = await readCommands.getCommitGraphPage(path, { cursor: requestedCursor, limit: GRAPH_PAGES.size, seedFilter: graphSeedFilterFor(path), pinnedSha: pinnedSha() }, job)
+        const result = await readCommands.getCommitGraphPage(path, { cursor: requestedCursor, limit: Math.min(performance.graphPageSize, performance.graphNodeLimit - previous.length), seedFilter: graphSeedFilterFor(path), pinnedSha: pinnedSha() }, job)
         if (!current()) return false
         activeJob = null
         if (isSuperseded(result)) return false
@@ -110,9 +120,8 @@ export function useGraphPages() {
         const page = result.data
         if (!isGraphPage(page) || snapshot !== null && snapshot !== page.snapshotId
           || requestedCursor !== null && page.nextCursor?.position === requestedCursor.position) throw new Error(GRAPH_PAGES.invalid)
-        const previous = initialized.value ? repository.commitGraph : []
         const previousLayout = initialized.value ? repository.commitGraphLayout : []
-        if (previous.length + page.nodes.length > GRAPH_PAGES.nodeLimit) throw new Error(GRAPH_PAGES.invalid)
+        if (previous.length + page.nodes.length > performance.graphNodeLimit) throw new Error(GRAPH_PAGES.invalid)
         const ids = new Set(previous.map(node => node.sha))
         for (const node of page.nodes) {
           if (ids.has(node.sha)) throw new Error(GRAPH_PAGES.invalid)
@@ -144,6 +153,12 @@ export function useGraphPages() {
         repository.commitGraphLayout = markRaw(layout)
         initialized.value = true
         if (target !== null && ids.has(target)) return true
+        if (repository.commitGraph.length >= performance.graphNodeLimit && page.hasMore) {
+          more.value = false
+          truncated.value = true
+          if (target !== null) error.value = GRAPH_PAGES.unavailable
+          return target === null
+        }
         if (!page.hasMore) {
           if (target !== null) error.value = truncated.value ? GRAPH_PAGES.unavailable : GRAPH_PAGES.missing
           return target === null

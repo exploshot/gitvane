@@ -46,7 +46,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'providers', label: 'Model providers', group: 'orchestration', comingSoon: false },
   { id: 'sandboxing', label: 'Sandboxing', group: 'orchestration', comingSoon: true },
   { id: 'storage', label: 'Storage & cache', group: 'system', comingSoon: false },
-  { id: 'performance', label: 'Performance', group: 'system', comingSoon: true },
+  { id: 'performance', label: 'Performance', group: 'system', comingSoon: false },
   { id: 'about', label: 'About', group: 'system', comingSoon: false },
 ] as const satisfies readonly SettingsSection[]
 
@@ -90,7 +90,7 @@ export const SETTINGS_COPY = {
   previewTitle: 'Appearance preview',
   previewText: 'Review changes in a layout that feels comfortable to read.',
   previewAction: 'Preview action',
-  keyboardHint: 'Every shortcut GitVane currently binds. Custom shortcuts are coming soon.',
+  keyboardHint: 'Select a shortcut and press a key combination to change it.',
   sessionPersistenceFailed: 'The workspace session is not being kept up to date',
   sessionReadFailed: 'Could not read the saved session for Settings',
   retrySessionRead: 'Retry reading saved session',
@@ -163,7 +163,7 @@ export const SETTINGS_DESCRIPTIONS = {
   providers: 'Manage model providers and their connections.',
   sandboxing: 'Configure the boundaries for agent execution.',
   storage: 'Inspect the local cache database and its current record counts.',
-  performance: 'Inspect application performance and resource usage.',
+  performance: 'Adjust history loading and repository refresh intervals.',
   about: 'The application identity reported by this installation.',
 } as const satisfies Record<SettingsSectionId, string>
 
@@ -192,7 +192,8 @@ export const SETTINGS_DETAIL_COPY = {
   accent: 'Current accent',
   fontSize: 'Current font size',
   contentWidth: 'Current content width',
-  shortcuts: 'Available shortcuts', keyboardEffect: 'Coming soon: custom shortcuts.',
+  shortcuts: 'Available shortcuts', keyboardEffect: 'Shortcuts can be changed in Settings.',
+  performanceEffect: 'History page size',
   storeRecords: 'Cache records', application: 'This installation',
   planned: 'On the roadmap', plannedReason: 'This section is planned for a future release. There is nothing to configure yet.',
   disk: 'Disk usage unavailable', diskReason: 'The store reports record counts, not disk usage in bytes.',

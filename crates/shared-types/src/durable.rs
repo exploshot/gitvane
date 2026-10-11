@@ -109,6 +109,182 @@ impl Default for BranchIntegrationSettings {
     }
 }
 
+pub const MIN_GRAPH_PAGE_SIZE: u32 = 100;
+pub const MAX_GRAPH_PAGE_SIZE: u32 = 5_000;
+pub const DEFAULT_GRAPH_PAGE_SIZE: u32 = 5_000;
+pub const MIN_GRAPH_NODE_LIMIT: u32 = 10_000;
+pub const MAX_GRAPH_NODE_LIMIT: u32 = 200_000;
+pub const DEFAULT_GRAPH_NODE_LIMIT: u32 = 200_000;
+pub const MIN_REFRESH_INTERVAL_MS: u32 = 5_000;
+pub const MAX_REFRESH_INTERVAL_MS: u32 = 120_000;
+pub const DEFAULT_REFRESH_INTERVAL_MS: u32 = 15_000;
+pub const MIN_RECONCILIATION_INTERVAL_MS: u32 = 15_000;
+pub const MAX_RECONCILIATION_INTERVAL_MS: u32 = 300_000;
+pub const DEFAULT_RECONCILIATION_INTERVAL_MS: u32 = 60_000;
+const INVALID_PERFORMANCE: &str = "performance setting is outside its allowed range";
+const INVALID_KEYBOARD_BINDING: &str = "invalid keyboard shortcut binding";
+const MIN_FUNCTION_KEY: u8 = 1;
+const MAX_FUNCTION_KEY: u8 = 12;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct PerformanceSettings {
+    pub graph_page_size: u32,
+    pub graph_node_limit: u32,
+    pub refresh_interval_ms: u32,
+    pub reconciliation_interval_ms: u32,
+}
+
+impl Default for PerformanceSettings {
+    fn default() -> Self {
+        Self {
+            graph_page_size: DEFAULT_GRAPH_PAGE_SIZE,
+            graph_node_limit: DEFAULT_GRAPH_NODE_LIMIT,
+            refresh_interval_ms: DEFAULT_REFRESH_INTERVAL_MS,
+            reconciliation_interval_ms: DEFAULT_RECONCILIATION_INTERVAL_MS,
+        }
+    }
+}
+
+impl PerformanceSettings {
+    pub fn validate(&self) -> shared_errors::Result<()> {
+        if !(MIN_GRAPH_PAGE_SIZE..=MAX_GRAPH_PAGE_SIZE).contains(&self.graph_page_size)
+            || !(MIN_GRAPH_NODE_LIMIT..=MAX_GRAPH_NODE_LIMIT).contains(&self.graph_node_limit)
+            || !(MIN_REFRESH_INTERVAL_MS..=MAX_REFRESH_INTERVAL_MS)
+                .contains(&self.refresh_interval_ms)
+            || !(MIN_RECONCILIATION_INTERVAL_MS..=MAX_RECONCILIATION_INTERVAL_MS)
+                .contains(&self.reconciliation_interval_ms)
+        {
+            return Err(shared_errors::Error::Validation {
+                reason: INVALID_PERFORMANCE.to_owned(),
+            });
+        }
+        Ok(())
+    }
+}
+
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct KeyboardSettings {
+    pub bindings: std::collections::BTreeMap<String, String>,
+}
+
+const KEYBOARD_SHORTCUT_IDS: &[&str] = &[
+    "workspace-open-settings",
+    "workspace-open-shortcuts",
+    "repo-stage-selected",
+    "repo-unstage-selected",
+    "repo-commit",
+    "repo-fetch",
+    "repo-pull",
+    "repo-push",
+    "repo-refresh",
+    "navigation-open-global-search",
+    "navigation-open-command-palette",
+    "navigation-new-tab",
+    "navigation-close-tab",
+    "navigation-show-home",
+    "navigation-show-repository",
+    "navigation-show-pull-requests",
+    "navigation-show-agents",
+    "graph-commit-details",
+    "navigation-move-tab-left",
+    "navigation-move-tab-right",
+    "diff-previous-hunk",
+    "diff-next-hunk",
+    "review-mode-files",
+    "review-mode-comments",
+    "review-mode-constellation",
+    "review-next-step",
+    "review-previous-step",
+    "review-next-file",
+    "review-previous-file",
+    "review-shortcut-sheet",
+    "issues-start-work",
+    "issues-open-in-provider",
+];
+
+impl KeyboardSettings {
+    pub fn validate(&self) -> shared_errors::Result<()> {
+        let mut seen = std::collections::BTreeSet::new();
+        if self.bindings.iter().any(|(id, chord)| {
+            !KEYBOARD_SHORTCUT_IDS.contains(&id.as_str())
+                || !valid_keyboard_chord(chord)
+                || !seen.insert(chord)
+                || reserved_keyboard_chord(chord)
+        }) {
+            return Err(shared_errors::Error::Validation {
+                reason: INVALID_KEYBOARD_BINDING.to_owned(),
+            });
+        }
+        Ok(())
+    }
+}
+
+fn reserved_keyboard_chord(chord: &str) -> bool {
+    if cfg!(target_os = "macos") {
+        matches!(chord, "Mod+KeyQ" | "Mod+KeyH" | "Mod+KeyM")
+    } else {
+        matches!(chord, "Alt+F4" | "Mod+Alt+Delete")
+    }
+}
+
+fn valid_keyboard_chord(chord: &str) -> bool {
+    let mut parts = chord.split('+').collect::<Vec<_>>();
+    let Some(key) = parts.pop() else { return false };
+    let key_bytes = key.as_bytes();
+    let valid_key = match key_bytes {
+        [b'K', b'e', b'y', letter] => letter.is_ascii_uppercase(),
+        [b'D', b'i', b'g', b'i', b't', digit] => digit.is_ascii_digit(),
+        _ => {
+            matches!(
+                key,
+                "ArrowUp"
+                    | "ArrowDown"
+                    | "ArrowLeft"
+                    | "ArrowRight"
+                    | "Enter"
+                    | "Escape"
+                    | "Tab"
+                    | "Space"
+                    | "Backspace"
+                    | "Delete"
+                    | "Comma"
+                    | "Slash"
+                    | "Equal"
+                    | "Minus"
+                    | "BracketLeft"
+                    | "BracketRight"
+                    | "Add"
+                    | "Subtract"
+            ) || key.strip_prefix('F').is_some_and(|number| {
+                number
+                    .parse::<u8>()
+                    .is_ok_and(|value| (MIN_FUNCTION_KEY..=MAX_FUNCTION_KEY).contains(&value))
+            })
+        }
+    };
+    if !valid_key {
+        return false;
+    }
+    let mut previous = 0;
+    for part in parts {
+        let rank = match part {
+            "Mod" => 1,
+            "Alt" => 2,
+            "Shift" => 3,
+            _ => return false,
+        };
+        if rank <= previous {
+            return false;
+        }
+        previous = rank;
+    }
+    true
+}
+
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
 )]
@@ -119,6 +295,10 @@ pub struct AppSettings {
     pub review_order: crate::review_order::ReviewOrderRules,
     pub dependency_insights: crate::dependency_insights::DependencyInsightSettings,
     pub branch_integration: BranchIntegrationSettings,
+    #[serde(default)]
+    pub performance: PerformanceSettings,
+    #[serde(default)]
+    pub keyboard: KeyboardSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

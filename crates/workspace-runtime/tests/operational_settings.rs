@@ -56,3 +56,16 @@ fn invalid_dependency_settings_are_not_persisted() {
     assert!(save_app_settings(&store, &settings).is_err());
     assert_eq!(app_settings(&store).expect("defaults"), AppSettings::default());
 }
+
+#[test]
+fn invalid_performance_and_keyboard_settings_are_not_persisted() {
+    let root = tempfile::tempdir().expect("data directory");
+    let store = store::open_app_sql_store(root.path()).expect("store");
+    let mut settings = AppSettings::default();
+    settings.performance.graph_page_size = 0;
+    assert!(save_app_settings(&store, &settings).is_err());
+    settings.performance = shared_types::PerformanceSettings::default();
+    settings.keyboard.bindings.insert("unknown-binding".to_owned(), "Mod+KeyF".to_owned());
+    assert!(save_app_settings(&store, &settings).is_err());
+    assert_eq!(app_settings(&store).expect("defaults"), AppSettings::default());
+}

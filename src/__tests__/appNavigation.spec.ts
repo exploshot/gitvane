@@ -5,7 +5,7 @@ import { nextTick } from 'vue'
 
 const commands = vi.hoisted(() => ({
   getGuiBusPrincipal: vi.fn().mockResolvedValue({ status: 'ok', data: 'gui-human' }),
-  getAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: 13, contentWidth: 'fluid' } } }),
+  getAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: 13, contentWidth: 'fluid' }, performance: { graphPageSize: 5000, graphNodeLimit: 200000, refreshIntervalMs: 15000, reconciliationIntervalMs: 60000 }, keyboard: { bindings: {} } } }),
   saveAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
   getWorkspaceSession: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
   saveWorkspaceSession: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
@@ -112,7 +112,7 @@ it('applies the default appearance before persisted settings finish loading', as
     expect(document.documentElement.dataset.gcThemePreference).toBe('system')
     expect(document.documentElement.dataset.gcTheme).toBe('dark')
 
-    resolveSettings({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'light', accent: 'violet', fontSizePx: 13, contentWidth: 'fluid' } } })
+    resolveSettings({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'light', accent: 'violet', fontSizePx: 13, contentWidth: 'fluid' }, performance: { graphPageSize: 5000, graphNodeLimit: 200000, refreshIntervalMs: 15000, reconciliationIntervalMs: 60000 }, keyboard: { bindings: {} } } })
     await flushPromises()
 
     expect(document.documentElement.dataset.gcThemePreference).toBe('light')

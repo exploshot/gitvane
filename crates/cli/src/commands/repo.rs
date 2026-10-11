@@ -32,6 +32,8 @@ const SETTINGS_SET_COMMAND: &str = "repo.settings.set";
 const SETTINGS_REMOTE_UNSUPPORTED: &str = "repository settings are unavailable for remote targets";
 const SETTINGS_UNKNOWN_KEY: &str = "unknown settings key";
 const SETTINGS_BAD_VALUE: &str = "invalid settings value";
+const SETTINGS_DEFAULT_VALUE: &str = "default";
+const SETTINGS_RESET_ALL_VALUE: &str = "true";
 const SETTINGS_SHOW_ABOUT: &str = "Show application and repository settings";
 const SETTINGS_SET_ABOUT: &str = "Set one application or repository setting";
 const SETTINGS_KEY_HELP: &str = "Typed setting key with app. or repository. scope";
@@ -158,12 +160,47 @@ pub enum SettingsCommand {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct AppSettingsScope {
+    app: AppSettings,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct SettingsScopes {
     app: AppSettings,
     repository: RepositorySettings,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
+    let directory = data_dir::app_data_dir()?;
+    let store = store::open_peer_sql_store(&directory)?;
+    let mut settings = SettingsScopes {
+        app: operational_settings::app_settings(&store)?,
+        repository: RepositorySettings::default(),
+    };
+    let command_name = match command {
+        SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
+        SettingsCommand::Set { key, value } => {
+            let key = SettingsKey::parse(&key)?;
+            if matches!(
+                key,
+                SettingsKey::StructuralMergeEnabled | SettingsKey::OsSandboxAgentsEnabled
+            ) {
+                return Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }.into());
+            }
+            key.apply(&mut settings, &value)?;
+            operational_settings::save_app_settings(&store, &settings.app)?;
+            SETTINGS_SET_COMMAND
+        }
+    };
+    Output::new(
+        command_name,
+        &AppSettingsScope { app: settings.app },
+        SETTINGS_APP_LABEL.to_owned(),
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum SettingsKey {
     StructuralMergeEnabled,
     OsSandboxAgentsEnabled,
@@ -181,6 +218,12 @@ enum SettingsKey {
     DependencyCorpusBudgetBytes,
     BranchIntegrationDefaultOperation,
     BranchIntegrationShowChoiceMenu,
+    PerformanceGraphPageSize,
+    PerformanceGraphNodeLimit,
+    PerformanceRefreshIntervalMs,
+    PerformanceReconciliationIntervalMs,
+    KeyboardBinding(String),
+    KeyboardResetAll,
 }
 
 impl SettingsKey {
@@ -202,13 +245,36 @@ impl SettingsKey {
             "app.dependencyInsights.corpusBudgetBytes" => Ok(Self::DependencyCorpusBudgetBytes),
             "app.branchIntegration.defaultOperation" => Ok(Self::BranchIntegrationDefaultOperation),
             "app.branchIntegration.showChoiceMenu" => Ok(Self::BranchIntegrationShowChoiceMenu),
+            "performance.graphPageSize" | "app.performance.graphPageSize" => {
+                Ok(Self::PerformanceGraphPageSize)
+            }
+            "performance.graphNodeLimit" | "app.performance.graphNodeLimit" => {
+                Ok(Self::PerformanceGraphNodeLimit)
+            }
+            "performance.refreshIntervalMs" | "app.performance.refreshIntervalMs" => {
+                Ok(Self::PerformanceRefreshIntervalMs)
+            }
+            "performance.reconciliationIntervalMs" | "app.performance.reconciliationIntervalMs" => {
+                Ok(Self::PerformanceReconciliationIntervalMs)
+            }
+            "keyboard.resetAll" => Ok(Self::KeyboardResetAll),
+            value if value.starts_with("keyboard.") => {
+                Ok(Self::KeyboardBinding(value["keyboard.".len()..].to_owned()))
+            }
             _ => Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }),
         }
     }
 
-    fn apply(self, settings: &mut SettingsScopes, value: &str) -> Result<(), Error> {
+    fn apply(&self, settings: &mut SettingsScopes, value: &str) -> Result<(), Error> {
         let invalid = || Error::Validation { reason: SETTINGS_BAD_VALUE.to_owned() };
         let string = || serde_json::Value::String(value.to_owned());
+        let number = |default: u32| -> Result<u32, Error> {
+            if value == SETTINGS_DEFAULT_VALUE {
+                Ok(default)
+            } else {
+                value.parse().map_err(|_| invalid())
+            }
+        };
         match self {
             Self::StructuralMergeEnabled => {
                 settings.repository.structural_merge_enabled =
@@ -271,6 +337,35 @@ impl SettingsKey {
             Self::BranchIntegrationShowChoiceMenu => {
                 settings.app.branch_integration.show_choice_menu =
                     value.parse().map_err(|_| invalid())?
+            }
+            Self::PerformanceGraphPageSize => {
+                settings.app.performance.graph_page_size =
+                    number(shared_types::PerformanceSettings::default().graph_page_size)?
+            }
+            Self::PerformanceGraphNodeLimit => {
+                settings.app.performance.graph_node_limit =
+                    number(shared_types::PerformanceSettings::default().graph_node_limit)?
+            }
+            Self::PerformanceRefreshIntervalMs => {
+                settings.app.performance.refresh_interval_ms =
+                    number(shared_types::PerformanceSettings::default().refresh_interval_ms)?
+            }
+            Self::PerformanceReconciliationIntervalMs => {
+                settings.app.performance.reconciliation_interval_ms =
+                    number(shared_types::PerformanceSettings::default().reconciliation_interval_ms)?
+            }
+            Self::KeyboardBinding(id) => {
+                if value == SETTINGS_DEFAULT_VALUE {
+                    settings.app.keyboard.bindings.remove(id);
+                } else {
+                    settings.app.keyboard.bindings.insert(id.clone(), value.to_owned());
+                }
+            }
+            Self::KeyboardResetAll => {
+                if value != SETTINGS_RESET_ALL_VALUE {
+                    return Err(invalid());
+                }
+                settings.app.keyboard.bindings.clear();
             }
         }
         Ok(())

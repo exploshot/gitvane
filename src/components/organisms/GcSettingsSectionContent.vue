@@ -4,15 +4,14 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import GcSettingsAccounts from '@/components/organisms/GcSettingsAccounts.vue'
 import GcSettingsEngine from '@/components/organisms/GcSettingsEngine.vue'
 import GcSettingsModelProviders from '@/components/organisms/GcSettingsModelProviders.vue'
-import GcKeyCap from '@/components/atoms/GcKeyCap.vue'
+import GcSettingsKeyboard from '@/components/organisms/GcSettingsKeyboard.vue'
+import GcSettingsPerformance from '@/components/organisms/GcSettingsPerformance.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
 import GcSettingsToggle from '@/components/atoms/GcSettingsToggle.vue'
 import GcDependencySettings from '@/components/molecules/GcDependencySettings.vue'
 import { DEPENDENCY_SETTINGS_SECTION } from '@/constants/dependencyInsights'
-import { reservesMacOsChromeInset } from '@/composables/usePlatform'
-import { KEYBOARD_SHORTCUTS, keyboardShortcutChord } from '@/constants/keyboardShortcuts'
 import { ACCENT_OPTIONS, CONTENT_WIDTH_OPTIONS, DEFAULT_UI_FONT_SIZE_PX, DENSITY_OPTIONS, MAX_UI_FONT_SIZE_PX, MIN_UI_FONT_SIZE_PX, SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_STORE_FIELDS, THEME_OPTIONS, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
 import type { SettingsSection } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
@@ -22,7 +21,6 @@ defineProps<{ section: SettingsSection }>()
 const settings = useSettingsStore()
 const pullRequests = usePullRequestDashboardStore()
 const { store, application, busy, loaded, density, theme, accent, fontSizePx, contentWidth, restoreSessionOnLaunch } = storeToRefs(settings)
-const isMac = reservesMacOsChromeInset()
 const previewFontSizePx = ref(fontSizePx.value)
 
 watch(fontSizePx, value => { previewFontSizePx.value = value })
@@ -88,20 +86,11 @@ function saveFontSize(): void {
       </div>
     </div>
   </GcSettingsGroup>
-  <template v-else-if="section.id === 'keyboard'">
-    <GcSettingsGroup :title="SETTINGS_DETAIL_COPY.shortcutsGroup">
-      <div v-for="shortcut in KEYBOARD_SHORTCUTS" :key="shortcut.id" class="gc-settings-row">
-        <span class="gc-settings-label">{{ shortcut.label }}</span>
-        <span class="flex items-center gap-gc-4">
-          <GcKeyCap v-for="(token, index) in keyboardShortcutChord(shortcut, isMac)" :key="index" :token="token" />
-        </span>
-      </div>
-    </GcSettingsGroup>
-    <p class="gc-settings-description">{{ SETTINGS_COPY.keyboardHint }}</p>
-  </template>
+  <GcSettingsKeyboard v-else-if="section.id === 'keyboard'" />
   <GcSettingsEngine v-else-if="section.id === 'engine'" />
   <GcSettingsAccounts v-else-if="section.id === 'accounts'" />
   <GcSettingsModelProviders v-else-if="section.id === 'providers'" />
+  <GcSettingsPerformance v-else-if="section.id === 'performance'" />
   <GcSettingsGroup v-else-if="section.id === 'storage'" :title="SETTINGS_DETAIL_COPY.storeGroup">
     <template v-if="store">
       <div v-for="field in SETTINGS_STORE_FIELDS" :key="field.key" class="gc-settings-row">

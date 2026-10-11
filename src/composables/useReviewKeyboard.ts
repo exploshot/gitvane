@@ -1,6 +1,8 @@
 import { onBeforeUnmount, onMounted } from 'vue'
 
 import { REVIEW_SHORTCUTS } from '@/constants/reviewShortcuts'
+import { REVIEW_MODE_FILES_SHORTCUT, REVIEW_MODE_COMMENTS_SHORTCUT, REVIEW_MODE_CONSTELLATION_SHORTCUT, REVIEW_NEXT_STEP_SHORTCUT, REVIEW_PREVIOUS_STEP_SHORTCUT, REVIEW_NEXT_FILE_SHORTCUT, REVIEW_PREVIOUS_FILE_SHORTCUT, REVIEW_SHORTCUT_SHEET_SHORTCUT, activeKeyboardBinding, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
+import type { KeyboardShortcut } from '@/constants/keyboardShortcuts'
 import type { ReviewShortcutId } from '@/constants/reviewShortcuts'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 import type { ReviewDensity } from '@/types/generated/bindings'
@@ -63,6 +65,13 @@ const REVIEW_CONSTELLATION_DENSITY_SHORTCUTS: Partial<Record<ReviewShortcutId, R
 
 export const REVIEW_COMPOSER_ESCAPE_ID: ReviewShortcutId = 'closePaneOrComposer'
 
+const REVIEW_BINDING_SHORTCUTS: Partial<Record<ReviewShortcutId, KeyboardShortcut>> = {
+  modeFiles: REVIEW_MODE_FILES_SHORTCUT, modeComments: REVIEW_MODE_COMMENTS_SHORTCUT,
+  modeConstellation: REVIEW_MODE_CONSTELLATION_SHORTCUT, nextNode: REVIEW_NEXT_STEP_SHORTCUT,
+  previousNode: REVIEW_PREVIOUS_STEP_SHORTCUT, nextFile: REVIEW_NEXT_FILE_SHORTCUT,
+  previousFile: REVIEW_PREVIOUS_FILE_SHORTCUT, openShortcutSheet: REVIEW_SHORTCUT_SHEET_SHORTCUT,
+}
+
 const INTERACTIVE_CONTROL_SELECTOR = [
   'button', 'input', 'textarea', 'select', 'a[href]', 'summary',
   '[role="button"]', '[role="link"]', '[role="checkbox"]', '[role="radio"]',
@@ -83,8 +92,15 @@ export function isReviewKeyboardTargetInteractive(target: EventTarget | null): b
 }
 
 export function reviewShortcutIdForEvent(event: KeyboardEvent): ReviewShortcutId | null {
+  for (const [id, shortcut] of Object.entries(REVIEW_BINDING_SHORTCUTS)) {
+    if (shortcut !== undefined && activeKeyboardBinding(shortcut.id) !== undefined
+      && matchesKeyboardShortcut(event, shortcut)) return id as ReviewShortcutId
+  }
   if (event.metaKey || event.ctrlKey || event.altKey) return null
-  const shortcut = REVIEW_SHORTCUTS.find((candidate) => candidate.keys.includes(event.key))
+  const shortcut = REVIEW_SHORTCUTS.find((candidate) => {
+    const binding = REVIEW_BINDING_SHORTCUTS[candidate.id]
+    return (binding === undefined || activeKeyboardBinding(binding.id) === undefined) && candidate.keys.includes(event.key)
+  })
   return shortcut === undefined ? null : shortcut.id
 }
 

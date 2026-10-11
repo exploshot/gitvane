@@ -28,6 +28,17 @@ fn payload<T: serde::Serialize>(value: &T) -> Vec<u8> {
 }
 
 #[test]
+fn old_app_settings_document_decodes_with_new_defaults() {
+    let mut document = serde_json::to_value(AppSettings::default()).unwrap();
+    let object = document.as_object_mut().unwrap();
+    object.remove("performance");
+    object.remove("keyboard");
+    let decoded: AppSettings = serde_json::from_value(document).unwrap();
+    assert_eq!(decoded.performance, shared_types::PerformanceSettings::default());
+    assert_eq!(decoded.keyboard, shared_types::KeyboardSettings::default());
+}
+
+#[test]
 fn settings_and_mixed_workspace_session_survive_sql_reopen() {
     let root = tempfile::tempdir().unwrap();
     let settings = AppSettings {
@@ -42,6 +53,7 @@ fn settings_and_mixed_workspace_session_survive_sql_reopen() {
         review_order: shared_types::ReviewOrderRules::default(),
         dependency_insights: shared_types::DependencyInsightSettings::default(),
         branch_integration: shared_types::BranchIntegrationSettings::default(),
+        ..AppSettings::default()
     };
     let mut saved = session();
     saved.tabs.push(WorkspaceTab {
@@ -100,6 +112,7 @@ fn app_settings_round_trips_populated_review_order_rules_and_overrides() {
         review_order: populated_review_order_rules(),
         dependency_insights: shared_types::DependencyInsightSettings::default(),
         branch_integration: shared_types::BranchIntegrationSettings::default(),
+        ..AppSettings::default()
     };
     {
         let store = open_app_sql_store(root.path()).unwrap();

@@ -11,11 +11,12 @@ import { isRemoteRepository, isRemoteRepositoryEvent, REMOTE_EVENT_NAME, REMOTE_
 import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
 
 import { isIpcErrorCode } from '@/composables/useWorktrees'
-import { isRepositoryChangeToken, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES, REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { isRepositoryChangeToken, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES, REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useStacksStore } from '@/stores/stacks'
+import { useSettingsStore } from '@/stores/settings'
 import type { RepositoryLoadState, RepositoryWatchStatusKind } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
 import { commands } from '@/api/ipcCommands'
@@ -88,7 +89,8 @@ function createTabController(
   function schedule(): void {
     clearTimer()
     if (alive && visible() && repoPath.value !== null && !isRemoteRepository(repoPath.value) && loadState.value === 'ready') {
-      const interval = watchKind.value === 'active' ? REPOSITORY_REFRESH.reconciliationMs : REPOSITORY_REFRESH.intervalMs
+      const performance = useSettingsStore().settings.performance
+      const interval = watchKind.value === 'active' ? performance.reconciliationIntervalMs : performance.refreshIntervalMs
       timer = setTimeout(() => { void poll('reconcile') }, interval)
     }
   }

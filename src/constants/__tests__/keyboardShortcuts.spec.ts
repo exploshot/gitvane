@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   KEYBOARD_SHORTCUT_GROUP_ORDER,
   KEYBOARD_SHORTCUTS,
+  keyboardBindingConflict,
+  mergeKeyboardBindings,
+  resolvedKeyboardShortcut,
   keyboardShortcutChord,
   ignoresKeyboardShortcutTarget,
   matchesKeyboardShortcut,
@@ -26,6 +29,14 @@ function keydown(init: KeyboardEventInit): KeyboardEvent {
 afterEach(() => vi.unstubAllEnvs())
 
 describe('KEYBOARD_SHORTCUTS registry', () => {
+  it('merges a binding and rejects unknown shortcuts and reserved chords', () => {
+    const bindings = { 'repo-fetch': 'Mod+Alt+KeyY' }
+    const merged = mergeKeyboardBindings(bindings)
+    expect(merged['repo-fetch']).toEqual(resolvedKeyboardShortcut(KEYBOARD_SHORTCUTS.find(shortcut => shortcut.id === 'repo-fetch')!, bindings))
+    expect(() => mergeKeyboardBindings({ unknown: 'Mod+KeyY' })).toThrow()
+    expect(keyboardBindingConflict('repo-fetch', 'Mod+KeyQ', {}, true)).toContain('Reserved')
+    expect(keyboardBindingConflict('repo-pull', 'Mod+Alt+KeyY', bindings, true)).toContain('Already assigned')
+  })
   it('has at least the currently known population of real shortcuts', () => {
     expect(KEYBOARD_SHORTCUTS.length).toBeGreaterThanOrEqual(MINIMUM_SHORTCUT_POPULATION)
   })

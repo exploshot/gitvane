@@ -10,7 +10,7 @@ const commands = vi.hoisted(() => ({
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
-const compactSettings = { general: { restoreSessionOnLaunch: true }, appearance: { density: 'compact' as const, theme: 'system' as const, accent: 'violet' as const, fontSizePx: 13, contentWidth: 'fluid' as const } }
+const compactSettings = { general: { restoreSessionOnLaunch: true }, appearance: { density: 'compact' as const, theme: 'system' as const, accent: 'violet' as const, fontSizePx: 13, contentWidth: 'fluid' as const }, performance: { graphPageSize: 5000, graphNodeLimit: 200000, refreshIntervalMs: 15000, reconciliationIntervalMs: 60000 }, keyboard: { bindings: {} } }
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -23,6 +23,28 @@ beforeEach(() => {
 })
 
 describe('settings store', () => {
+  it('persists bounded performance values and resets a row', async () => {
+    const settings = useSettingsStore()
+    await settings.load()
+    expect(await settings.setPerformanceValue('graphPageSize', 1000)).toBe(true)
+    expect(settings.settings.performance.graphPageSize).toBe(1000)
+    expect(await settings.setPerformanceValue('graphPageSize', 0)).toBe(false)
+    expect(await settings.resetPerformanceValue('graphPageSize')).toBe(true)
+    expect(settings.settings.performance.graphPageSize).toBe(5000)
+  })
+
+  it('persists, rejects a conflicting binding, and resets shortcuts', async () => {
+    const settings = useSettingsStore()
+    await settings.load()
+    expect(await settings.setKeyboardBinding('repo-fetch', 'Mod+Alt+KeyY')).toBe(true)
+    expect(settings.settings.keyboard.bindings['repo-fetch']).toBe('Mod+Alt+KeyY')
+    expect(await settings.setKeyboardBinding('repo-pull', 'Mod+Alt+KeyY')).toBe(false)
+    expect(await settings.resetKeyboardBinding('repo-fetch')).toBe(true)
+    expect(settings.settings.keyboard.bindings['repo-fetch']).toBeUndefined()
+    expect(await settings.setKeyboardBinding('repo-fetch', 'Mod+Alt+KeyY')).toBe(true)
+    expect(await settings.resetKeyboardBindings()).toBe(true)
+    expect(settings.settings.keyboard.bindings).toEqual({})
+  })
   it('uses the Rust default when a persisted font size is omitted', async () => {
     commands.getAppSettings.mockResolvedValueOnce({
       status: 'ok',

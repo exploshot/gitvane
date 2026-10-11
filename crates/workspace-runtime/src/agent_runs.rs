@@ -845,7 +845,6 @@ impl RunServices {
                 run.run.state,
                 RunState::Completed | RunState::Failed | RunState::Cancelled
             ) || run.run.required_isolation != IsolationClass::MicroVm
-                || !run.lease_fence.is_some_and(|fence| record.run_fence <= fence)
                 || !attempted.insert(record.session.run_id)
             {
                 continue;

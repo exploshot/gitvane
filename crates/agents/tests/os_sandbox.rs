@@ -13,7 +13,7 @@ const CHILD_WORKTREE: &str = "GITVANE_OS_SANDBOX_TEST_WORKTREE";
 const CHILD_OUTSIDE: &str = "GITVANE_OS_SANDBOX_TEST_OUTSIDE";
 const CHILD_SSH: &str = "GITVANE_OS_SANDBOX_TEST_SSH";
 const CHILD_PORT: &str = "GITVANE_OS_SANDBOX_TEST_PORT";
-const CHILD_TEST_NAME: &str = "os_sandbox::os_sandbox_child_probe";
+const CHILD_TEST_NAME: &str = "os_sandbox_child_probe";
 #[cfg(target_os = "linux")]
 const BWRAP_PROGRAM: &str = "/usr/bin/bwrap";
 #[cfg(target_os = "linux")]
@@ -35,7 +35,7 @@ fn fixture() -> (TempDir, PathBuf, PathBuf, PathBuf) {
 
 fn run_probe(mode: &str, worktree: &Path, outside: &Path, ssh: &Path, port: u16) {
     let executable = std::env::current_exe().expect("test executable");
-    let arguments = [OsString::from("--exact"), OsString::from(CHILD_TEST_NAME)];
+    let arguments = [OsString::from(CHILD_TEST_NAME)];
     let mut command =
         os_sandbox::command(worktree, &executable, &arguments).expect("sandbox command");
     #[cfg(target_os = "linux")]
@@ -55,6 +55,7 @@ fn run_probe(mode: &str, worktree: &Path, outside: &Path, ssh: &Path, port: u16)
         .status()
         .expect("sandbox child");
     assert!(status.success(), "sandbox child refused or escaped: {mode}");
+    assert!(worktree.join(mode).exists(), "sandbox child did not run: {mode}");
 }
 
 #[test]
@@ -65,6 +66,7 @@ fn os_sandbox_child_probe() {
     let worktree = PathBuf::from(std::env::var(CHILD_WORKTREE).expect("worktree path"));
     let outside = PathBuf::from(std::env::var(CHILD_OUTSIDE).expect("outside path"));
     let ssh = PathBuf::from(std::env::var(CHILD_SSH).expect("ssh path"));
+    fs::write(worktree.join(&mode), b"probe").expect("sandbox probe marker");
     match mode.as_str() {
         "write" => {
             assert!(fs::write(worktree.join("allowed"), b"allowed").is_ok());

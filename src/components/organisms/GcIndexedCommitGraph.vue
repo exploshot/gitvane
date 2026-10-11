@@ -118,7 +118,8 @@ watch([insightsEnabled, history.snapshot, history.isComplete, history.error, his
   const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.loading, job })
   try {
     const outcome = await graphInsightsIpc.dateMap(repository, snapshot, job)
-    if (cancelled || generation !== insightsGeneration || isSuperseded(outcome)) return
+    if (cancelled || generation !== insightsGeneration) return
+    if (isSuperseded(outcome)) { insightsState.value = 'off'; return }
     if (outcome.status === 'unavailable') { setInsightsUnavailable(); return }
     const map = outcome.data
     const binnedCount = map.bins.reduce((total, bin) => total + bin.count, 0)

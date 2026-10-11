@@ -64,8 +64,7 @@ const MUTATION_CAPACITY: usize = 4;
 const MUTATION_REPOSITORY_CAPACITY: usize = 1;
 const ADMISSION_CAPACITY: usize = 128;
 const JOB_CAPACITY: usize = 512;
-const INTERACTIVE_ADMISSION_RESERVE_DIVISOR: usize = 2;
-const BACKGROUND_ADMISSION_RESERVE: usize = 1;
+pub const BACKGROUND_STARVATION_LIMIT: usize = 4;
 const SEQUENCE_MARKS_PER_RECORD: usize = 256;
 const RESULT_BYTES: usize = 32 * 1024 * 1024;
 const QUERY_KEY_BYTES: usize = 256;
@@ -108,6 +107,7 @@ enum ReadClass {
 
 struct State {
     closed: bool,
+    consecutive_interactive_admissions: usize,
     anonymous_sequence: u32,
     latest_sequences: HashSet<String>,
     sequence_order: VecDeque<String>,
@@ -350,6 +350,7 @@ impl GitScheduler {
                 legacy_mutation: Arc::new(Semaphore::new(MUTATION_REPOSITORY_CAPACITY)),
                 state: Mutex::new(State {
                     closed: false,
+                    consecutive_interactive_admissions: 0,
                     anonymous_sequence: 0,
                     latest_sequences: HashSet::new(),
                     sequence_order: VecDeque::new(),
@@ -752,11 +753,12 @@ impl GitScheduler {
             (admission, std::mem::take(&mut state.acquired_slots))
         };
         guard.started = true;
+        let _running = RunningGuard(Arc::clone(&record), Arc::clone(&self.inner));
         let result_bytes = self.inner.limits.result_bytes;
         let inner = Arc::clone(&self.inner);
         runtime
             .spawn_blocking(move || {
-                let queued = record.submitted_at.elapsed();
+                let _permits = permits;
                 {
                     let mut state = lock(&record.state)?;
                     if let Some(reason) = state.cancellation {
@@ -768,12 +770,12 @@ impl GitScheduler {
                     }
                     state.progress.phase = JobPhase::Running;
                 }
+                let queued = record.submitted_at.elapsed();
                 if kind.is_mutation() {
                     inner.active_mutations.fetch_add(1, Ordering::AcqRel);
                 }
                 let _mutation =
                     MutationCompletion { inner: Arc::clone(&inner), active: kind.is_mutation() };
-                let _permits = permits;
                 let context = JobContext { record: Arc::clone(&record) };
                 git_engine::take_read_open_time();
                 let compute_started = Instant::now();
@@ -903,16 +905,13 @@ impl GitScheduler {
                 .put(&job.query_key, job.sequence)?;
             for (id, old) in &state.records {
                 if id.query_key == job.query_key {
-                    if !old.kind.is_mutation()
-                        && !matches!(lock(&old.state)?.progress.phase, JobPhase::Queued)
-                    {
-                        continue;
+                    if !old.kind.is_mutation() {
+                        request_cancellation(
+                            old,
+                            JobCancellationReason::SupersededByNewerRequest,
+                            RunningMutationPolicy::Leave,
+                        )?;
                     }
-                    request_cancellation(
-                        old,
-                        JobCancellationReason::SupersededByNewerRequest,
-                        RunningMutationPolicy::Leave,
-                    )?;
                 }
             }
             prune_waiters(&mut state.interactive_waiters)?;
@@ -1125,6 +1124,22 @@ struct QueuedGuard {
     inner: Arc<Inner>,
     started: bool,
 }
+
+struct RunningGuard(Arc<Record>, Arc<Inner>);
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        if let Err(error) = request_cancellation(
+            &self.0,
+            JobCancellationReason::RequestedByUser,
+            RunningMutationPolicy::Leave,
+        ) {
+            eprintln!("{error}");
+        }
+        self.1.admission_changed.notify_waiters();
+    }
+}
+
 impl Drop for QueuedGuard {
     fn drop(&mut self) {
         if self.started {
@@ -1170,6 +1185,9 @@ async fn acquire_admission(inner: &Inner, record: &Record) -> Result<(), Error> 
         let mut registry = lock(&inner.state)?;
         prune_waiters(&mut registry.interactive_waiters)?;
         prune_waiters(&mut registry.background_waiters)?;
+        if registry.background_waiters.is_empty() {
+            registry.consecutive_interactive_admissions = 0;
+        }
         let mut state = lock(&record.state)?;
         if let Some(reason) = state.cancellation {
             return Err(cancelled_error(&state.progress.job, reason));
@@ -1192,15 +1210,16 @@ async fn acquire_admission(inner: &Inner, record: &Record) -> Result<(), Error> 
             } else {
                 None
             };
-            let available = inner.admission.available_permits();
-            let interactive_reserved = (inner.limits.admitted
-                / INTERACTIVE_ADMISSION_RESERVE_DIVISOR)
-                .max(1)
-                .min(inner.limits.admitted.saturating_sub(BACKGROUND_ADMISSION_RESERVE));
             let interactive_waiting = !registry.interactive_waiters.is_empty();
-            if record.lane == JobLane::Interactive
-                || (background.is_some()
-                    && (!interactive_waiting || available > interactive_reserved.max(1)))
+            let background_ready = !registry.background_waiters.is_empty()
+                && (background.is_some() || inner.background_admission.available_permits() > 0);
+            let background_turn = interactive_waiting
+                && background_ready
+                && registry.consecutive_interactive_admissions >= BACKGROUND_STARVATION_LIMIT;
+            if (record.lane == JobLane::Interactive && !background_turn)
+                || (record.lane == JobLane::Background
+                    && background.is_some()
+                    && (!interactive_waiting || background_turn))
             {
                 let shared = match Arc::clone(&inner.admission).try_acquire_owned() {
                     Ok(permit) => Some(permit),
@@ -1220,6 +1239,12 @@ async fn acquire_admission(inner: &Inner, record: &Record) -> Result<(), Error> 
                         background,
                         changed: Arc::clone(&inner.admission_changed),
                     });
+                    if record.lane == JobLane::Interactive {
+                        registry.consecutive_interactive_admissions +=
+                            usize::from(background_ready);
+                    } else {
+                        registry.consecutive_interactive_admissions = 0;
+                    }
                     inner.admission_changed.notify_waiters();
                     return Ok(());
                 }

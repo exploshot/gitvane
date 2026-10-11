@@ -695,7 +695,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           if (!current()) return state
           const job = await issueJobId(this.diffQueryKey)
           if (!current()) return state
-          const diff = await getReviewFileDiff(scope, fileId, job)
+          const diff = await getReviewFileDiff(scope, fileId, job, toRaw(this))
           if (!current() || isSuperseded(diff)) return state
           if (diff === null) {
             const reason = new ReviewAnalysisLocalError('anchorDiffMissing')

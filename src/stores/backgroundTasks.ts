@@ -280,9 +280,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const task = find(id)
     if (task === undefined || task.cancel === null || task.cancelling) return
     task.cancelling = true
-    const callbacks = task.job === null
-      ? [...owners.values()].filter(owner => owner.rowId === task.id).flatMap(owner => owner.cancel === null ? [] : [owner.cancel])
-      : task.cancel === null ? [] : [task.cancel]
+    const callbacks = [...owners.values()].filter(owner => owner.rowId === task.id)
+      .flatMap(owner => owner.cancel === null ? [] : [owner.cancel])
     for (const callback of callbacks) callback()
   }
 

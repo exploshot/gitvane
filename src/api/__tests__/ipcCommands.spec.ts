@@ -8,7 +8,7 @@ vi.mock('@/types/generated/bindings', () => ({
   commands: { getRepositoryStatus, listDiffFiles, cancelJob },
 }))
 
-import { commands } from '@/api/ipcCommands'
+import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 
 beforeEach(() => {
@@ -50,5 +50,20 @@ describe('JobId read dispatch', () => {
     expect(getRepositoryStatus).toHaveBeenCalledTimes(2)
     expect(listDiffFiles).toHaveBeenCalledTimes(2)
     expect(cancelJob).not.toHaveBeenCalled()
+  })
+
+  it('keeps different owners and query keys separate', async () => {
+    const resolutions: Array<(value: unknown) => void> = []
+    getRepositoryStatus.mockImplementation(() => new Promise(value => { resolutions.push(value) }))
+    const firstOwner = commandsForOwner({})
+    const secondOwner = commandsForOwner({})
+    const first = firstOwner.getRepositoryStatus('/repo', { queryKey: 'first', sequence: 1 })
+    const second = firstOwner.getRepositoryStatus('/repo', { queryKey: 'second', sequence: 2 })
+    const other = secondOwner.getRepositoryStatus('/repo', { queryKey: 'first', sequence: 3 })
+    expect(cancelJob).not.toHaveBeenCalled()
+    for (const resolve of resolutions) resolve({ status: 'ok', data: {} })
+    await expect(first).resolves.toEqual({ status: 'ok', data: {} })
+    await expect(second).resolves.toEqual({ status: 'ok', data: {} })
+    await expect(other).resolves.toEqual({ status: 'ok', data: {} })
   })
 })

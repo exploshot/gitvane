@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
+use shared_errors::Error;
 use shared_types::DiffTarget;
 use shared_types::{JobCancelRequest, JobCancellationReason, JobId, JobPhase};
 use workspace_runtime::jobs::{
@@ -397,7 +398,7 @@ async fn a_read_issued_after_an_edit_does_not_join_an_executing_diff() {
 }
 
 #[tokio::test]
-async fn identical_read_issued_after_execution_starts_runs_again() {
+async fn newer_refresh_supersedes_executing_read() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("repository");
     fixture(&path);
@@ -412,15 +413,17 @@ async fn identical_read_issued_after_execution_starts_runs_again() {
         let path = path.clone();
         let job = first_id.clone();
         tokio::spawn(async move {
-            read_with_job(
+            execute_read(
                 scope,
                 &scheduler,
+                ReadServices::default(),
                 path,
                 ReadOperation::DiffFiles {
                     target: DiffTarget::WorkdirToIndex,
                     tracked_only: false,
                 },
-                job,
+                Some(job),
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
             .await
         })
@@ -443,7 +446,9 @@ async fn identical_read_issued_after_execution_starts_runs_again() {
     )
     .await;
     assert!(matches!(second, ReadResult::DiffFiles(_)));
-    assert!(matches!(first.await.unwrap(), ReadResult::DiffFiles(_)));
+    assert!(
+        matches!(first.await.unwrap(), Err(Error::JobCancelled { reason, .. }) if reason == "SupersededByNewerRequest")
+    );
     assert_eq!(scheduler.submitted_job_count(), 2);
     assert_eq!(scheduler.poll(&second_id).unwrap().phase, JobPhase::Succeeded);
 }

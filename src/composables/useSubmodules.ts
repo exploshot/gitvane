@@ -237,6 +237,7 @@ export function useSubmodules() {
   const uncancelledJobs = shallowRef<JobId[]>([])
 
   const listQueryKey = `${SUBMODULE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
+  const readOwner = {}
   const inspectQueryKey = `${SUBMODULE_INSPECT_JOB_PREFIX}${crypto.randomUUID()}`
   const subtreeQueryKey = `${SUBTREE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
   let listGeneration = 0
@@ -367,8 +368,9 @@ export function useSubmodules() {
       listState.value = 'loading'
     }
     try {
-      const result = await fetchSubmodules(path, job)
-      if (!current() || isSuperseded(result)) return
+      const result = await fetchSubmodules(path, job, readOwner)
+      if (!current()) return
+      if (isSuperseded(result)) { if (listState.value === 'loading') listState.value = 'idle'; return }
       if (result.status === 'error') {
         listError.value = result.error
         listState.value = 'error'
@@ -426,8 +428,9 @@ export function useSubmodules() {
     inspectJob = job
     inspectState.value = 'loading'
     try {
-      const result = await fetchSubmoduleInspection(repoPath, path, job)
-      if (!current() || isSuperseded(result)) return
+      const result = await fetchSubmoduleInspection(repoPath, path, job, readOwner)
+      if (!current()) return
+      if (isSuperseded(result)) { inspectState.value = 'idle'; return }
       if (result.status === 'error') {
         inspectError.value = result.error
         inspectState.value = 'error'
@@ -481,8 +484,9 @@ export function useSubmodules() {
       subtreeError.value = null
     }
     try {
-      const result = await fetchSubtrees(path, job)
-      if (!current() || isSuperseded(result)) return
+      const result = await fetchSubtrees(path, job, readOwner)
+      if (!current()) return
+      if (isSuperseded(result)) { if (subtreeState.value === 'loading') subtreeState.value = 'idle'; return }
       if (result.status === 'error') {
         subtreeError.value = result.error
         subtreeState.value = 'error'

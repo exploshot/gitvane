@@ -1,7 +1,7 @@
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { toIpcError } from '@/utils/ipcError'
 import { Channel } from '@tauri-apps/api/core'
-import { commands } from '@/api/ipcCommands'
+import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 import type { Superseded } from '@/utils/superseded'
 import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_NODE_EXPANSION_BATCH_LIMIT } from '@/constants/reviewAnalysis'
@@ -228,8 +228,8 @@ export async function rankPullRequestInbox(): Promise<InboxRanking> {
   return validated(unwrapIpc(await withRequestDeadline(() => commands.rankPullRequestInbox()), ReviewAnalysisApiError), ranking)
 }
 
-export async function getReviewFileDiff(scope: ReviewAnalysisScope, fileId: string, job: JobId): Promise<DiffFile | null | Superseded> {
-  const result = await withRequestDeadline(() => commands.getReviewFileDiff(scope, fileId, job))
+export async function getReviewFileDiff(scope: ReviewAnalysisScope, fileId: string, job: JobId, owner?: object): Promise<DiffFile | null | Superseded> {
+  const result = await withRequestDeadline(() => (owner === undefined ? commands : commandsForOwner(owner)).getReviewFileDiff(scope, fileId, job))
   if (isSuperseded(result)) return result
   const value = unwrapIpc(result, ReviewAnalysisApiError)
   return value === null ? null : validated(value, exactDiff)

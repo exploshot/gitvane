@@ -10,8 +10,8 @@ use shared_types::{
     JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobPhase,
 };
 use workspace_runtime::jobs::{
-    GitOperationKind, GitScheduler, MutationInterruption, RUNNING_MUTATION_NOT_INTERRUPTIBLE,
-    SchedulerLimits,
+    BACKGROUND_STARVATION_LIMIT, GitOperationKind, GitScheduler, INTERACTIVE_READ_BUDGET,
+    MutationInterruption, RUNNING_MUTATION_NOT_INTERRUPTIBLE, SchedulerLimits,
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -767,6 +767,77 @@ async fn background_admission_progresses_during_a_steady_interactive_stream() {
         holder.await.unwrap().unwrap();
     }
     tokio::time::timeout(DEADLINE, stream).await.unwrap().unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn interactive_admission_is_prompt_and_background_admission_is_bounded() {
+    const INTERACTIVE_BACKLOG: usize = BACKGROUND_STARVATION_LIMIT + 4;
+    let scheduler =
+        GitScheduler::new(SchedulerLimits { admitted: 1, records: 16, result_bytes: 1024 })
+            .unwrap();
+    let (holder, started, release) =
+        hold_read(scheduler.clone(), GitOperationKind::Read, "fairness-holder", "fairness-holder");
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let (order, observed) = mpsc::channel();
+    let background_id = job("fairness-background");
+    let background_scheduler = scheduler.clone();
+    let background_order = order.clone();
+    let background_job = background_id.clone();
+    let background = tokio::spawn(async move {
+        background_scheduler
+            .run(GitOperationKind::BackgroundRead, None, Some(background_job), move |_| {
+                background_order.send("background").unwrap();
+                Ok(())
+            })
+            .await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while scheduler.poll(&background_id).is_err() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut interactive = Vec::new();
+    for index in 0..INTERACTIVE_BACKLOG {
+        let name = format!("fairness-interactive-{index}");
+        let id = job(&name);
+        let runner = scheduler.clone();
+        let sender = order.clone();
+        let pending_id = id.clone();
+        interactive.push(tokio::spawn(async move {
+            runner
+                .run(GitOperationKind::Read, None, Some(pending_id), move |_| {
+                    sender.send("interactive").unwrap();
+                    Ok(())
+                })
+                .await
+        }));
+        tokio::time::timeout(DEADLINE, async {
+            while scheduler.poll(&id).is_err() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    let released = Instant::now();
+    release.send(()).unwrap();
+    holder.await.unwrap().unwrap();
+    let (first, observed) =
+        tokio::task::spawn_blocking(move || (observed.recv_timeout(DEADLINE).unwrap(), observed))
+            .await
+            .unwrap();
+    assert_eq!(first, "interactive");
+    assert!(released.elapsed() <= INTERACTIVE_READ_BUDGET);
+    tokio::time::timeout(DEADLINE, background).await.unwrap().unwrap().unwrap();
+    for pending in interactive {
+        pending.await.unwrap().unwrap();
+    }
+    let admissions: Vec<_> = std::iter::once(first).chain(observed.try_iter()).collect();
+    assert_eq!(admissions.len(), INTERACTIVE_BACKLOG + 1);
+    assert!(admissions[..BACKGROUND_STARVATION_LIMIT].iter().all(|name| *name == "interactive"));
+    assert_eq!(admissions[BACKGROUND_STARVATION_LIMIT], "background");
 }
 
 #[tokio::test]
@@ -1777,6 +1848,62 @@ fn blocking_pool_wait_remains_queued() {
     });
 }
 
+#[test]
+fn abandoned_job_waiting_for_blocking_pool_never_executes_and_releases_permits() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let scheduler =
+            GitScheduler::new(SchedulerLimits { admitted: 1, ..Default::default() }).unwrap();
+        let id = job("abandoned-blocking-pool-waiter");
+        let executed = Arc::new(AtomicBool::new(false));
+        let (release, waiting) = mpsc::channel();
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let blocker = tokio::task::spawn_blocking(move || {
+            entered.send(()).unwrap();
+            waiting.recv_timeout(DEADLINE).unwrap();
+        });
+        started.await.unwrap();
+        let runner = scheduler.clone();
+        let pending_id = id.clone();
+        let called = Arc::clone(&executed);
+        let pending = tokio::spawn(async move {
+            runner
+                .run(GitOperationKind::Read, None, Some(pending_id), move |_| {
+                    called.store(true, Ordering::SeqCst);
+                    Ok(())
+                })
+                .await
+        });
+        tokio::time::timeout(DEADLINE, async {
+            while scheduler.admitted_count() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        pending.abort();
+        assert!(pending.await.is_err());
+        release.send(()).unwrap();
+        blocker.await.unwrap();
+        tokio::time::timeout(DEADLINE, async {
+            while scheduler.admitted_count() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!executed.load(Ordering::SeqCst));
+        assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Cancelled { .. }));
+        scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())).await.unwrap();
+        assert_eq!(scheduler.admitted_count(), 0);
+    });
+}
+
 #[tokio::test]
 async fn cancelling_running_blocking_read_discards_result_and_releases_permit_on_return() {
     let scheduler =
@@ -1808,4 +1935,30 @@ async fn cancelling_running_blocking_read_discards_result_and_releases_permit_on
     assert!(matches!(pending.await.unwrap(), Err(Error::JobCancelled { .. })));
     assert_eq!(scheduler.admitted_count(), 0);
     assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Cancelled { .. }));
+}
+
+#[tokio::test]
+async fn superseding_executing_read_drops_its_result() {
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let first_id = JobId { query_key: "executing-superseded-read".to_owned(), sequence: 1 };
+    let second_id = JobId { query_key: first_id.query_key.clone(), sequence: NEWER_SEQUENCE };
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = mpsc::channel();
+    let runner = scheduler.clone();
+    let first = tokio::spawn(async move {
+        runner
+            .run(GitOperationKind::Read, None, Some(first_id), move |_| {
+                entered.send(()).unwrap();
+                waiting.recv_timeout(DEADLINE).unwrap();
+                Ok("stale")
+            })
+            .await
+    });
+    started.await.unwrap();
+    scheduler.run(GitOperationKind::Read, None, Some(second_id), |_| Ok("current")).await.unwrap();
+    release.send(()).unwrap();
+    assert!(
+        matches!(first.await.unwrap(), Err(Error::JobCancelled { reason, .. }) if reason == "SupersededByNewerRequest")
+    );
+    assert_eq!(scheduler.admitted_count(), 0);
 }

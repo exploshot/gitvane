@@ -12,6 +12,8 @@ import { issueJobId } from '@/utils/jobId'
 const props = defineProps<{ repoPath: string | null; available: boolean }>()
 const emit = defineEmits<{ reveal: [sha: string] }>()
 const tasks = useBackgroundTasksStore()
+const requestOwner = {}
+const queryKey = `${HISTORY_SEARCH_JOB_KEY}:${crypto.randomUUID()}`
 const mode = ref<'occurrences' | 'changedLines'>('occurrences')
 const pattern = ref('')
 const path = ref('')
@@ -87,14 +89,15 @@ async function submit(): Promise<void> {
   truncated.value = false
   state.value = 'running'
   try {
-    const job = await issueJobId(HISTORY_SEARCH_JOB_KEY)
+    const job = await issueJobId(queryKey)
     if (generation !== run) { void commands.cancelJob({ job, reason: 'requestedByUser' }).catch(() => undefined); return }
     activeJob = job
     const task = tasks.begin({ kind: 'history-search', repoPath, phase: 'queued', cancel: () => { generation += 1; clear(); state.value = 'idle' } })
     taskId = task
     timer = setInterval(() => { void poll(job, task, run) }, HISTORY_SEARCH_POLL_MS)
-    const result = await searchHistory(repoPath, { mode: searchMode, pattern: input, path: searchPath }, job)
-    if (generation !== run || isSuperseded(result)) return
+    const result = await searchHistory(repoPath, { mode: searchMode, pattern: input, path: searchPath }, job, requestOwner)
+    if (generation !== run) return
+    if (isSuperseded(result)) { clear(); state.value = 'idle'; return }
     if (result.status === 'error' || !valid(result.data)) {
       state.value = 'unavailable'
       tasks.fail(task, result.status === 'error' ? result.error.message : copy.invalidResult, null)

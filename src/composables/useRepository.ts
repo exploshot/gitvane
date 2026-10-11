@@ -1,6 +1,6 @@
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
-import { commands } from '@/api/ipcCommands'
+import { commands, commandsForOwner } from '@/api/ipcCommands'
 import type { BranchRef, CommitGraph, DiffFile, DiffFileSummary, DiffTarget, IpcError, JobId, JobProgress, RepositoryStatus, Result, SubmoduleInspection, SubmoduleListing, SubtreeListing } from '@/types/generated/bindings'
 import { isRepositoryChangeToken, READ_LANE } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
@@ -21,32 +21,32 @@ export function fetchBranches(repoPath: string): Promise<Result<BranchRef[], Ipc
   return commands.listBranches(repoPath)
 }
 
-export function fetchRepositoryStatus(repoPath: string, job: JobId | null = null): Promise<Result<RepositoryStatus, IpcError>> {
-  return commands.getRepositoryStatus(repoPath, job)
+export function fetchRepositoryStatus(repoPath: string, job: JobId | null = null, owner?: object): Promise<Result<RepositoryStatus, IpcError>> {
+  return (owner === undefined ? commands : commandsForOwner(owner)).getRepositoryStatus(repoPath, job)
 }
 
-export function fetchDiffFiles(repoPath: string, target: DiffTarget, job: JobId | null = null): Promise<Result<DiffFileSummary[], IpcError>> {
-  return commands.listDiffFiles(repoPath, target, job)
+export function fetchDiffFiles(repoPath: string, target: DiffTarget, job: JobId | null = null, owner?: object): Promise<Result<DiffFileSummary[], IpcError>> {
+  return (owner === undefined ? commands : commandsForOwner(owner)).listDiffFiles(repoPath, target, job)
 }
 
 export function fetchDiffFile(repoPath: string, target: DiffTarget, path: string, job: JobId | null = null): Promise<Result<DiffFile, IpcError>> {
   return commands.getDiffFile(repoPath, target, path, job)
 }
 
-export function fetchSubmodules(repoPath: string, job: JobId): Promise<Result<SubmoduleListing, IpcError>> {
-  return commands.listSubmodules(repoPath, job)
+export function fetchSubmodules(repoPath: string, job: JobId, owner?: object): Promise<Result<SubmoduleListing, IpcError>> {
+  return (owner === undefined ? commands : commandsForOwner(owner)).listSubmodules(repoPath, job)
 }
 
-export function fetchSubmoduleInspection(repoPath: string, submodulePath: string, job: JobId): Promise<Result<SubmoduleInspection, IpcError>> {
-  return commands.inspectSubmodule(repoPath, submodulePath, job)
+export function fetchSubmoduleInspection(repoPath: string, submodulePath: string, job: JobId, owner?: object): Promise<Result<SubmoduleInspection, IpcError>> {
+  return (owner === undefined ? commands : commandsForOwner(owner)).inspectSubmodule(repoPath, submodulePath, job)
 }
 
 export function cancelSubmoduleJob(job: JobId): Promise<Result<JobProgress, IpcError>> {
   return commands.cancelJob({ job, reason: SUBMODULE_CANCELLATION_REASON })
 }
 
-export function fetchSubtrees(repoPath: string, job: JobId): Promise<Result<SubtreeListing, IpcError>> {
-  return commands.listSubtrees(repoPath, job)
+export function fetchSubtrees(repoPath: string, job: JobId, owner?: object): Promise<Result<SubtreeListing, IpcError>> {
+  return (owner === undefined ? commands : commandsForOwner(owner)).listSubtrees(repoPath, job)
 }
 
 export async function fetchRepositoryChangeTokenSeed(repoPath: string): Promise<string | null> {

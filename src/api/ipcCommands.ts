@@ -18,7 +18,8 @@ const JOB_READ_COMMANDS = new Set([
   'listSubmodules', 'inspectSubmodule', 'listSubtrees', 'listStashes', 'getHistorySize',
   'listLocalPullRequests', 'getGraphDateMap', 'getGraphDateSelection', 'getGraphHeatRange',
 ])
-const jobReads = new Map<string, { job: JobId; supersede: () => void }>()
+const jobReads = new WeakMap<object, Map<string, { job: JobId; supersede: () => void }>>()
+const defaultOwner = {}
 
 function readJob(args: unknown[]): JobId | null {
   const candidate = args.at(-1)
@@ -50,47 +51,57 @@ function notifyFailure(handler: FailureHandler | null, reason: unknown): void {
   if (handler !== null && error !== null) handler(error)
 }
 
-export const commands: typeof generatedCommands = new Proxy(generatedCommands, {
-  get(target, property, receiver) {
-    const command = Reflect.get(target, property, receiver)
-    if (typeof command !== 'function') return command
-    return (...args: unknown[]) => {
-      const job = typeof property === 'string' && JOB_READ_COMMANDS.has(property) ? readJob(args) : null
-      const key = job === null ? null : JSON.stringify([property, args.slice(0, -1)])
-      const previous = key === null ? undefined : jobReads.get(key)
-      if (previous !== undefined) {
-        previous.supersede()
-        supersededJob.value = previous.job
-        void generatedCommands.cancelJob({ job: previous.job, reason: 'requestedByUser' }).catch(() => undefined)
+export function commandsForOwner(owner: object): typeof generatedCommands {
+  let reads = jobReads.get(owner)
+  if (reads === undefined) {
+    reads = new Map()
+    jobReads.set(owner, reads)
+  }
+  const ownedReads = reads
+  return new Proxy(generatedCommands, {
+    get(target, property, receiver) {
+      const command = Reflect.get(target, property, receiver)
+      if (typeof command !== 'function') return command
+      return (...args: unknown[]) => {
+        const job = typeof property === 'string' && JOB_READ_COMMANDS.has(property) ? readJob(args) : null
+        const key = job === null ? null : JSON.stringify([property, args.slice(0, -1), job.queryKey])
+        const previous = key === null ? undefined : ownedReads.get(key)
+        if (previous !== undefined) {
+          previous.supersede()
+          supersededJob.value = previous.job
+          void generatedCommands.cancelJob({ job: previous.job, reason: 'requestedByUser' }).catch(() => undefined)
+        }
+        const handler = observer?.(args) ?? null
+        let resolveSuperseded: ((value: Superseded) => void) | null = null
+        const superseded = new Promise<Superseded>(resolve => { resolveSuperseded = resolve })
+        const entry = job === null ? null : { job, supersede: () => resolveSuperseded?.(SUPERSEDED) }
+        if (key !== null && entry !== null) ownedReads.set(key, entry)
+        let result: Promise<unknown>
+        try {
+          result = Promise.resolve(command(...args))
+        } catch (reason: unknown) {
+          if (key !== null && ownedReads.get(key) === entry) ownedReads.delete(key)
+          notifyFailure(handler, reason)
+          return Promise.reject(reason)
+        }
+        const observed = result.then(value => {
+          if (key !== null && ownedReads.get(key) !== entry) return SUPERSEDED
+          if (typeof value === 'object' && value !== null && 'status' in value
+            && value.status === 'error' && 'error' in value) notifyFailure(handler, value.error)
+          return value
+        }, (reason: unknown) => {
+          if (key !== null && ownedReads.get(key) !== entry) return SUPERSEDED
+          notifyFailure(handler, reason)
+          throw reason
+        })
+        const settled = Promise.race([observed, superseded])
+        if (key !== null && entry !== null) {
+          void settled.finally(() => { if (ownedReads.get(key) === entry) ownedReads.delete(key) }).catch(() => undefined)
+        }
+        return settled
       }
-      const handler = observer?.(args) ?? null
-      let resolveSuperseded: ((value: Superseded) => void) | null = null
-      const superseded = new Promise<Superseded>(resolve => { resolveSuperseded = resolve })
-      const entry = job === null ? null : { job, supersede: () => resolveSuperseded?.(SUPERSEDED) }
-      if (key !== null && entry !== null) jobReads.set(key, entry)
-      let result: Promise<unknown>
-      try {
-        result = Promise.resolve(command(...args))
-      } catch (reason: unknown) {
-        if (key !== null && jobReads.get(key) === entry) jobReads.delete(key)
-        notifyFailure(handler, reason)
-        return Promise.reject(reason)
-      }
-      const observed = result.then(value => {
-        if (key !== null && jobReads.get(key) !== entry) return SUPERSEDED
-        if (typeof value === 'object' && value !== null && 'status' in value
-          && value.status === 'error' && 'error' in value) notifyFailure(handler, value.error)
-        return value
-      }, (reason: unknown) => {
-        if (key !== null && jobReads.get(key) !== entry) return SUPERSEDED
-        notifyFailure(handler, reason)
-        throw reason
-      })
-      const settled = Promise.race([observed, superseded])
-      if (key !== null && entry !== null) {
-        void settled.finally(() => { if (jobReads.get(key) === entry) jobReads.delete(key) }).catch(() => undefined)
-      }
-      return settled
-    }
-  },
-})
+    },
+  })
+}
+
+export const commands: typeof generatedCommands = commandsForOwner(defaultOwner)

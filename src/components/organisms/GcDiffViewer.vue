@@ -119,7 +119,7 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
         </template>
         <GcButton :disabled="repoPath === null" @click="store.loadDiff()">{{ DIFF_COPY.load }}</GcButton>
       </form>
-      <p v-if="stagingError" role="alert" class="p-gc-12 text-gc-13 text-red">{{ stagingError.code }}: {{ stagingError.message }}</p>
+      <p v-if="stagingError && stagingError.code !== 'scheduler_saturated'" role="alert" class="p-gc-12 text-gc-13 text-red">{{ stagingError.code }}: {{ stagingError.message }}</p>
       <GcDiscardConfirmation v-if="discardConfirmation" :confirmation="discardConfirmation" @cancel="store.cancelDiscard()" @confirm="store.confirmDiscard()" />
       <div class="min-h-0 min-w-0 flex-1 overflow-y-auto p-gc-12">
         <p v-if="repoPath === null" role="status" data-ui="diff.unavailable" class="text-gc-13 text-tx3">{{ DIFF_COPY.noRepository }}</p>

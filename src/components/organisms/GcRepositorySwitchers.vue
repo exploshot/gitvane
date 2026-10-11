@@ -13,6 +13,7 @@ import { SWITCHER_COPY as copy, SWITCHER_GEOMETRY as geometry } from '@/constant
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { BranchRef } from '@/types/generated/bindings'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const emit = defineEmits<{ switched: [sha: string | null] }>()
 const repository = useRepositoryStore()
@@ -23,7 +24,7 @@ const workspace = useWorkspaceStore()
 const active = ref<'repositories' | 'branches' | null>(null)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => repository.branchCheckoutPending,
   repoPath: () => repository.repoPath, subject: () => copy.switching,
-  failure: () => repository.branchCheckoutError?.message ?? null })
+  failure: () => isSchedulerSaturated(repository.branchCheckoutError) ? null : repository.branchCheckoutError?.message ?? null })
 const query = ref('')
 const worktreeOpenError = ref<string | null>(null)
 const panel = ref<HTMLElement | null>(null)
@@ -45,7 +46,7 @@ const branches = computed(() => repository.branchLoadError === null
   ? repository.localBranches.filter(branch => branch.name.toLocaleLowerCase().includes(query.value.toLocaleLowerCase()))
     .sort((a, b) => Number(b.isHead) - Number(a.isHead) || a.name.localeCompare(b.name))
   : [])
-const error = computed(() => active.value === 'branches' ? worktreeOpenError.value ?? repository.branchCheckoutError?.message ?? repository.branchLoadError?.message : picker.error.value ?? repository.error?.message)
+const error = computed(() => active.value === 'branches' ? worktreeOpenError.value ?? (isSchedulerSaturated(repository.branchCheckoutError) ? null : repository.branchCheckoutError?.message) ?? (isSchedulerSaturated(repository.branchLoadError) ? null : repository.branchLoadError?.message) : picker.error.value ?? (isSchedulerSaturated(repository.error) ? null : repository.error?.message))
 function occupiedPath(branch: BranchRef): string | null {
   if (branch.isHead) return null
   return repository.worktreeRows.find(row => row.worktree.branchName === branch.name && row.worktree.path !== repository.repoPath)?.worktree.path ?? null
@@ -146,14 +147,14 @@ onBeforeUnmount(removeListeners)
         <strong>{{ repository.repositoryName === null ? copy.noRepository : repository.repositoryName }}</strong><GcIcon name="chevron" size="tiny" />
       </button>
     </GcTooltip>
-    <GcTooltip v-slot="{ describedBy }" :text="`${copy.branches}\n${repository.branchLoadError?.message ?? branchLabel}`">
+    <GcTooltip v-slot="{ describedBy }" :text="`${copy.branches}\n${isSchedulerSaturated(repository.branchLoadError) ? branchLabel : repository.branchLoadError?.message ?? branchLabel}`">
       <button ref="branchButton" type="button" data-ui="branch.switch" class="branch-trigger" :aria-describedby="describedBy" :aria-label="copy.branches"
         aria-haspopup="dialog" :aria-expanded="active === 'branches'" :aria-controls="active === 'branches' ? panelId : undefined"
         :disabled="branchBusy || repository.loadState !== 'ready'" @click="toggle('branches')">
         <GcIcon name="branch" size="branch" /><span>{{ branchLabel }}</span><GcIcon name="chevron" size="tiny" />
       </button>
     </GcTooltip>
-    <GcTooltip v-if="repository.branchCheckoutError && active === null" :text="repository.branchCheckoutError.message">
+    <GcTooltip v-if="repository.branchCheckoutError && !isSchedulerSaturated(repository.branchCheckoutError) && active === null" :text="repository.branchCheckoutError.message">
       <span role="alert" class="switch-error switch-error-summary">{{ repository.branchCheckoutError.message }}</span>
     </GcTooltip>
     <span v-if="picker.error.value && active === null" role="alert">{{ picker.error.value }}</span>

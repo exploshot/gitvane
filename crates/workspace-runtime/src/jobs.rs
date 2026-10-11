@@ -57,11 +57,12 @@ const HEAVY_READ_CAPACITY: usize = 2;
 const REPOSITORY_READ_CAPACITY: usize = 1;
 const BACKGROUND_READ_CAPACITY: usize = 2;
 const BACKGROUND_REPOSITORY_CAPACITY: usize = 1;
-const BACKGROUND_ADMISSION_CAPACITY: usize = 32;
+const BACKGROUND_ADMISSION_CAPACITY: usize = 128;
 const MUTATION_CAPACITY: usize = 4;
 const MUTATION_REPOSITORY_CAPACITY: usize = 1;
-const ADMISSION_CAPACITY: usize = 32;
-const JOB_CAPACITY: usize = 128;
+const ADMISSION_CAPACITY: usize = 128;
+const JOB_CAPACITY: usize = 512;
+const INTERACTIVE_ADMISSION_RESERVE_DIVISOR: usize = 2;
 const SEQUENCE_MARKS_PER_RECORD: usize = 256;
 const RESULT_BYTES: usize = 32 * 1024 * 1024;
 const QUERY_KEY_BYTES: usize = 256;
@@ -110,6 +111,8 @@ struct State {
     sequence_ledger: Option<JobSequenceLedger>,
     records: HashMap<JobId, Arc<Record>>,
     order: VecDeque<JobId>,
+    interactive_waiters: VecDeque<Arc<Record>>,
+    background_waiters: VecDeque<Arc<Record>>,
     repository_slots: HashMap<PathBuf, Weak<Semaphore>>,
     mutation_slots: HashMap<PathBuf, Weak<Semaphore>>,
     background_repository_slots: HashMap<PathBuf, Weak<Semaphore>>,
@@ -122,6 +125,7 @@ struct Inner {
     mutations_drained: Notify,
     admission: Arc<Semaphore>,
     background_admission: Arc<Semaphore>,
+    admission_changed: Arc<Notify>,
     reads: Arc<Semaphore>,
     refresh: Arc<Semaphore>,
     indexed: Arc<Semaphore>,
@@ -149,7 +153,7 @@ type SlotAcquisition =
 struct RecordState {
     slot_acquisition: Option<SlotAcquisition>,
     acquired_slots: Vec<OwnedSemaphorePermit>,
-    admission: Option<OwnedSemaphorePermit>,
+    admission: Option<AdmissionLease>,
     progress: JobProgress,
     cancellation: Option<JobCancellationReason>,
     publication_started: bool,
@@ -161,6 +165,20 @@ struct Record {
     lane: JobLane,
     interruption: MutationInterruption,
     notify: Notify,
+}
+
+struct AdmissionLease {
+    shared: Option<OwnedSemaphorePermit>,
+    background: Option<OwnedSemaphorePermit>,
+    changed: Arc<Notify>,
+}
+
+impl Drop for AdmissionLease {
+    fn drop(&mut self) {
+        drop(self.shared.take());
+        drop(self.background.take());
+        self.changed.notify_waiters();
+    }
 }
 
 struct RegisteredJob {
@@ -312,6 +330,7 @@ impl GitScheduler {
                 mutations_drained: Notify::new(),
                 admission: Arc::new(Semaphore::new(limits.admitted)),
                 background_admission: Arc::new(Semaphore::new(BACKGROUND_ADMISSION_CAPACITY)),
+                admission_changed: Arc::new(Notify::new()),
                 reads: Arc::new(Semaphore::new(READ_CAPACITY)),
                 refresh: Arc::new(Semaphore::new(REFRESH_CAPACITY)),
                 indexed: Arc::new(Semaphore::new(INDEXED_READ_CAPACITY)),
@@ -327,6 +346,8 @@ impl GitScheduler {
                     sequence_ledger: None,
                     records: HashMap::new(),
                     order: VecDeque::new(),
+                    interactive_waiters: VecDeque::new(),
+                    background_waiters: VecDeque::new(),
                     repository_slots: HashMap::new(),
                     mutation_slots: HashMap::new(),
                     background_repository_slots: HashMap::new(),
@@ -354,6 +375,10 @@ impl GitScheduler {
 
     pub fn retained_sequence_count(&self) -> Result<usize, Error> {
         Ok(lock(&self.inner.state)?.latest_sequences.len())
+    }
+
+    pub fn admitted_count(&self) -> usize {
+        self.inner.limits.admitted - self.inner.admission.available_permits()
     }
 
     #[cfg(feature = "test-support")]
@@ -392,6 +417,7 @@ impl GitScheduler {
         }
         let record = self.record(&request.job)?;
         request_cancellation(&record, request.reason, RunningMutationPolicy::Interrupt)?;
+        self.inner.admission_changed.notify_waiters();
         self.poll(&request.job)
     }
 
@@ -405,6 +431,7 @@ impl GitScheduler {
         }
         let record = self.record_for_repository(&request.job, repository)?;
         request_cancellation(&record, request.reason, RunningMutationPolicy::Interrupt)?;
+        self.inner.admission_changed.notify_waiters();
         Ok(lock(&record.state)?.progress.clone())
     }
 
@@ -426,6 +453,7 @@ impl GitScheduler {
                 )?;
             }
         }
+        self.inner.admission_changed.notify_waiters();
         Ok(())
     }
 
@@ -442,6 +470,7 @@ impl GitScheduler {
             state.cancellation = Some(JobCancellationReason::RequestedByUser);
         }
         record.notify.notify_one();
+        self.inner.admission_changed.notify_waiters();
         Ok(MutationCancellation::RequestedBeforeExecution)
     }
 
@@ -457,6 +486,7 @@ impl GitScheduler {
                 RunningMutationPolicy::Leave,
             )?;
         }
+        self.inner.admission_changed.notify_waiters();
         Ok(())
     }
 
@@ -536,7 +566,8 @@ impl GitScheduler {
         };
         let RegisteredJob { record, .. } =
             self.register(kind, kind.lane(), MutationInterruption::Unsupported, None, Some(job))?;
-        let _guard = AsyncReadGuard(Arc::clone(&record));
+        let _guard = AsyncReadGuard(Arc::clone(&record), Arc::clone(&self.inner));
+        acquire_admission(&self.inner, &record).await?;
         let slot = if kind.lane() == JobLane::Background {
             &self.inner.background
         } else {
@@ -610,7 +641,12 @@ impl GitScheduler {
             tokio::runtime::Handle::try_current().map_err(|_| ipc(RUNTIME_UNAVAILABLE))?;
         let RegisteredJob { record, mutation_slot, repository_slot, read_slot } =
             self.register(kind, lane, interruption, repository, job)?;
-        let mut guard = QueuedGuard { record: Arc::clone(&record), started: false };
+        let mut guard = QueuedGuard {
+            record: Arc::clone(&record),
+            inner: Arc::clone(&self.inner),
+            started: false,
+        };
+        acquire_admission(&self.inner, &record).await?;
         if let Some(slot) = mutation_slot {
             acquire(slot, &record).await?;
         }
@@ -723,10 +759,37 @@ impl GitScheduler {
                 return Err(invalid("job sequence must increase"));
             }
         }
+        prune_waiters(&mut state.interactive_waiters)?;
+        prune_waiters(&mut state.background_waiters)?;
+        let waiters = match lane {
+            JobLane::Interactive => &state.interactive_waiters,
+            JobLane::Background => &state.background_waiters,
+        };
+        let mut superseded_waiter = false;
+        if explicit {
+            for old in waiters {
+                let old_state = lock(&old.state)?;
+                if old_state.progress.job.query_key == job.query_key
+                    && old_state.progress.job.sequence < job.sequence
+                {
+                    superseded_waiter = true;
+                    break;
+                }
+            }
+        }
+        if waiters.len() >= self.inner.limits.records && !superseded_waiter {
+            return Err(Error::SchedulerSaturated {
+                queued: waiters.len() as u32,
+                capacity: self.inner.limits.records as u32,
+            });
+        }
         let lane_records = state.records.values().filter(|record| record.lane == lane).count();
-        let removable = if lane_records >= self.inner.limits.records {
-            let mut removable = None;
-            for (index, id) in state.order.iter().enumerate() {
+        let mut removable = Vec::new();
+        if lane_records >= self.inner.limits.records {
+            for id in &state.order {
+                if lane_records - removable.len() < self.inner.limits.records {
+                    break;
+                }
                 let old =
                     state.records.get(id).ok_or_else(|| invalid("job registry is inconsistent"))?;
                 if old.lane != lane {
@@ -738,50 +801,10 @@ impl GitScheduler {
                         && id.query_key == job.query_key
                         && matches!(old_state.progress.phase, JobPhase::Queued))
                 {
-                    removable = Some(index);
-                    break;
+                    removable.push(id.clone());
                 }
-            }
-            Some(removable.ok_or_else(|| Error::SchedulerSaturated {
-                queued: lane_records as u32,
-                capacity: self.inner.limits.records as u32,
-            })?)
-        } else {
-            None
-        };
-        let (admission_pool, admission_capacity) = match lane {
-            JobLane::Interactive => (&self.inner.admission, self.inner.limits.admitted),
-            JobLane::Background => {
-                (&self.inner.background_admission, BACKGROUND_ADMISSION_CAPACITY)
-            }
-        };
-        if admission_pool.available_permits() == 0 {
-            let mut reclaimable = false;
-            if explicit {
-                for (id, old) in &state.records {
-                    if id.query_key == job.query_key && lock(&old.state)?.admission.is_some() {
-                        reclaimable = true;
-                        break;
-                    }
-                }
-            }
-            if !reclaimable {
-                return Err(Error::SchedulerSaturated {
-                    queued: admission_capacity as u32,
-                    capacity: admission_capacity as u32,
-                });
             }
         }
-        let admission = admission_pool.clone().try_acquire_owned().map_err(|error| {
-            if matches!(error, tokio::sync::TryAcquireError::Closed) {
-                ipc(CLOSED)
-            } else {
-                Error::SchedulerSaturated {
-                    queued: admission_capacity as u32,
-                    capacity: admission_capacity as u32,
-                }
-            }
-        })?;
         if explicit {
             state
                 .sequence_ledger
@@ -797,13 +820,12 @@ impl GitScheduler {
                     )?;
                 }
             }
+            prune_waiters(&mut state.interactive_waiters)?;
+            prune_waiters(&mut state.background_waiters)?;
         }
-        if let Some(index) = removable {
-            let id = state
-                .order
-                .remove(index)
-                .ok_or_else(|| invalid("job registry order is inconsistent"))?;
-            state.records.remove(&id);
+        for id in removable {
+            state.order.retain(|ordered| ordered != &id);
+            state.records.remove(&id).ok_or_else(|| invalid("job registry is inconsistent"))?;
         }
         if explicit
             && !state.latest_sequences.contains(&job.query_key)
@@ -818,7 +840,7 @@ impl GitScheduler {
             interruption,
             notify: Notify::new(),
             state: Mutex::new(RecordState {
-                admission: Some(admission),
+                admission: None,
                 slot_acquisition: None,
                 acquired_slots: Vec::new(),
                 progress: JobProgress {
@@ -836,6 +858,11 @@ impl GitScheduler {
             state.sequence_order.push_back(job.query_key.clone());
         }
         state.records.insert(job, Arc::clone(&record));
+        match lane {
+            JobLane::Interactive => state.interactive_waiters.push_back(Arc::clone(&record)),
+            JobLane::Background => state.background_waiters.push_back(Arc::clone(&record)),
+        }
+        self.inner.admission_changed.notify_waiters();
         state.read_slots.retain(|_, slot| slot.strong_count() > 0);
         let read_class = match (lane, kind) {
             (JobLane::Interactive, GitOperationKind::Read) => Some(ReadClass::Ordinary),
@@ -944,6 +971,17 @@ fn evict_sequence_mark(state: &mut State) -> Result<(), Error> {
     Err(invalid("job sequence registry has no evictable mark"))
 }
 
+fn prune_waiters(waiters: &mut VecDeque<Arc<Record>>) -> Result<(), Error> {
+    let mut retained = VecDeque::new();
+    while let Some(record) = waiters.pop_front() {
+        if matches!(lock(&record.state)?.progress.phase, JobPhase::Queued) {
+            retained.push_back(record);
+        }
+    }
+    *waiters = retained;
+    Ok(())
+}
+
 struct MutationCompletion {
     inner: Arc<Inner>,
     active: bool,
@@ -965,7 +1003,7 @@ impl Drop for MutationCompletion {
     }
 }
 
-struct AsyncReadGuard(Arc<Record>);
+struct AsyncReadGuard(Arc<Record>, Arc<Inner>);
 
 impl Drop for AsyncReadGuard {
     fn drop(&mut self) {
@@ -977,6 +1015,7 @@ impl Drop for AsyncReadGuard {
             eprintln!("{error}");
             return;
         }
+        self.1.admission_changed.notify_waiters();
         let context = JobContext { record: Arc::clone(&self.0) };
         if let Err(error) = context.checkpoint()
             && !matches!(error, Error::JobCancelled { .. })
@@ -988,6 +1027,7 @@ impl Drop for AsyncReadGuard {
 
 struct QueuedGuard {
     record: Arc<Record>,
+    inner: Arc<Inner>,
     started: bool,
 }
 impl Drop for QueuedGuard {
@@ -1020,6 +1060,72 @@ impl Drop for QueuedGuard {
                     JobPhase::Failed { detail: "job state lock poisoned".to_string() };
             }
         }
+        self.inner.admission_changed.notify_waiters();
+    }
+}
+
+async fn acquire_admission(inner: &Inner, record: &Record) -> Result<(), Error> {
+    loop {
+        let notified = inner.admission_changed.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let mut registry = lock(&inner.state)?;
+        prune_waiters(&mut registry.interactive_waiters)?;
+        prune_waiters(&mut registry.background_waiters)?;
+        let mut state = lock(&record.state)?;
+        if let Some(reason) = state.cancellation {
+            return Err(cancelled_error(&state.progress.job, reason));
+        }
+        if registry.closed {
+            return Err(ipc(CLOSED));
+        }
+        let first = match record.lane {
+            JobLane::Interactive => registry.interactive_waiters.front(),
+            JobLane::Background => registry.background_waiters.front(),
+        }
+        .is_some_and(|waiting| std::ptr::eq(Arc::as_ptr(waiting), record));
+        if first && (record.lane == JobLane::Interactive || registry.interactive_waiters.is_empty())
+        {
+            let background = if record.lane == JobLane::Background {
+                match Arc::clone(&inner.background_admission).try_acquire_owned() {
+                    Ok(permit) => Some(permit),
+                    Err(tokio::sync::TryAcquireError::NoPermits) => None,
+                    Err(tokio::sync::TryAcquireError::Closed) => return Err(ipc(CLOSED)),
+                }
+            } else {
+                None
+            };
+            if record.lane == JobLane::Interactive
+                || (background.is_some()
+                    && inner.admission.available_permits()
+                        > inner.limits.admitted / INTERACTIVE_ADMISSION_RESERVE_DIVISOR)
+            {
+                let shared = match Arc::clone(&inner.admission).try_acquire_owned() {
+                    Ok(permit) => Some(permit),
+                    Err(tokio::sync::TryAcquireError::NoPermits) => None,
+                    Err(tokio::sync::TryAcquireError::Closed) => return Err(ipc(CLOSED)),
+                };
+                if let Some(shared) = shared {
+                    let waiters = match record.lane {
+                        JobLane::Interactive => &mut registry.interactive_waiters,
+                        JobLane::Background => &mut registry.background_waiters,
+                    };
+                    waiters
+                        .pop_front()
+                        .ok_or_else(|| invalid("admission queue is inconsistent"))?;
+                    state.admission = Some(AdmissionLease {
+                        shared: Some(shared),
+                        background,
+                        changed: Arc::clone(&inner.admission_changed),
+                    });
+                    inner.admission_changed.notify_waiters();
+                    return Ok(());
+                }
+            }
+        }
+        drop(state);
+        drop(registry);
+        notified.await;
     }
 }
 

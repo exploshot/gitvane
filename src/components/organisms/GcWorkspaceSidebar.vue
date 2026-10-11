@@ -65,6 +65,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { AgentRunId, BranchRef, DiffFile, IpcError, StashEntry, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 import { DIFF_COPY } from '@/constants/diff'
 import { validateDiffFiles } from '@/composables/useDiffValidation'
 
@@ -157,10 +158,10 @@ const { pending: fetchPending, error: fetchError } = repositoryCommands
 const { repoPath, displayRepositoryPath, repositoryName, localBranches, branchesLoaded, remoteEntries, remoteEntriesLoaded, branchLoadError, remoteEntriesError, loadState, tags, status, worktreeRows, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => props.stashState === 'loading',
   repoPath: () => repoPath.value, subject: () => STASH_COPY.loading,
-  failure: () => props.stashError?.message ?? null })
+  failure: () => isSchedulerSaturated(props.stashError) ? null : props.stashError?.message ?? null })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => worktreeLoadState.value === 'loading' && !props.managingWorktrees,
   repoPath: () => repoPath.value, subject: () => WORKTREE_COPY.loading,
-  failure: () => worktreeError.value?.message ?? null })
+  failure: () => isSchedulerSaturated(worktreeError.value) ? null : worktreeError.value?.message ?? null })
 const shell = useShellStore()
 const agentRunOwners = ref<Record<string, AgentRunId>>({})
 let ownerGeneration = 0

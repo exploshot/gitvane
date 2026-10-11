@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 
-import { isBindingsOutOfDate, toIpcError } from '@/utils/ipcError'
+import { isBindingsOutOfDate, isSchedulerSaturated, toIpcError } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
 import { commitDiffTarget, workingListScope } from '@/composables/useDiffTarget'
 import { graphPinFor } from '@/composables/graphPin'
@@ -30,6 +30,8 @@ import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import type { TabId } from '@/stores/workspace'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
+import { SCHEDULER_SATURATED_TOAST_KEY, TOAST_COPY } from '@/constants/toasts'
 import { READ_LANE, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
@@ -707,6 +709,13 @@ export const useRepositoryStore = defineStore('repository', {
           return [{ id, path: tab.state.repoPath, generation: tab.handles.loadGeneration }]
         })
         return error => {
+          if (error.code === 'scheduler_saturated') {
+            const toasts = useToastStore()
+            if (!toasts.items.some(toast => toast.key === SCHEDULER_SATURATED_TOAST_KEY)) {
+              toasts.show({ key: SCHEDULER_SATURATED_TOAST_KEY, kind: 'warning', message: TOAST_COPY.schedulerBusy })
+            }
+            return
+          }
           if (!isBindingsOutOfDate(error)) return
           for (const snapshot of snapshots) {
             const live = this.resolveTab(snapshot.id)
@@ -2038,11 +2047,13 @@ export const useRepositoryStore = defineStore('repository', {
         }
         if (loaded.state.loadState === 'ready') {
           if (loaded.state.graphLoadError === null) tasks.settle(task)
+          else if (isSchedulerSaturated(loaded.state.graphLoadError)) tasks.abandon(task)
           else tasks.fail(task, loaded.state.graphLoadError.message, null)
           return { status: 'ready' }
         }
         const error = loaded.state.error ?? loaded.state.graphLoadError
         if (error === null) tasks.abandon(task)
+        else if (isSchedulerSaturated(error)) tasks.abandon(task)
         else tasks.fail(task, error.message, null)
         return { status: 'unavailable', error }
       }).catch((reason: unknown): RepositoryLoadResult => {
@@ -2057,7 +2068,8 @@ export const useRepositoryStore = defineStore('repository', {
           loaded.state.loadState = 'error'
           markBindingsOutOfDate(loaded.state, error)
         }
-        tasks.fail(task, error.message, null)
+        if (isSchedulerSaturated(error)) tasks.abandon(task)
+        else tasks.fail(task, error.message, null)
         return { status: 'unavailable', error }
       }).finally(() => {
         if (entries.get(scope)?.result === result) entries.delete(scope)
@@ -2154,7 +2166,8 @@ export const useRepositoryStore = defineStore('repository', {
             live.state.error = result.error
             live.state.loadState = 'error'
           }
-          statusTasks.fail(statusTask, result.error.message, null)
+          if (isSchedulerSaturated(result.error)) statusTasks.abandon(statusTask)
+          else statusTasks.fail(statusTask, result.error.message, null)
         } else if (!isRepositoryStatus(result.data)) {
           live.state.stagingError = { code: 'validation', message: SHELL_COPY.invalidDto }
           statusTasks.fail(statusTask, SHELL_COPY.invalidDto, null)
@@ -2174,7 +2187,8 @@ export const useRepositoryStore = defineStore('repository', {
             live.state.error = error
             live.state.loadState = 'error'
           }
-          statusTasks.fail(statusTask, error.message, null)
+          if (isSchedulerSaturated(error)) statusTasks.abandon(statusTask)
+          else statusTasks.fail(statusTask, error.message, null)
         } else {
           statusTasks.abandon(statusTask)
         }

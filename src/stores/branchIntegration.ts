@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, isSchedulerSaturated } from '@/utils/ipcError'
 import { BRANCH_INTEGRATION_COMMIT_PAGE_SIZE, BRANCH_INTEGRATION_COPY, branchIntegrationReason } from '@/constants/branchIntegration'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
@@ -106,14 +106,14 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         const result = await commands.listBranchIntegrationSessions(repoPath)
         if (generation !== this.recoveryGeneration || useRepositoryStore().repoPath !== repoPath) return
         if (result.status === 'error') {
-          this.recoveryError = `${BRANCH_INTEGRATION_COPY.recoveryFailed} ${result.error.message}`
+          if (!isSchedulerSaturated(result.error)) this.recoveryError = `${BRANCH_INTEGRATION_COPY.recoveryFailed} ${result.error.message}`
           return
         }
         this.sessions = result.data
         const availableIndex = result.data.findIndex(session => session.unavailableReason == null)
         if (availableIndex !== -1) this.selectSession(availableIndex)
       } catch (reason: unknown) {
-        if (generation === this.recoveryGeneration && useRepositoryStore().repoPath === repoPath) {
+        if (generation === this.recoveryGeneration && useRepositoryStore().repoPath === repoPath && !isSchedulerSaturated(reason)) {
           this.recoveryError = `${BRANCH_INTEGRATION_COPY.recoveryFailed} ${errorMessage(reason, String(reason))}`
         }
       }

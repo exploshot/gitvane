@@ -27,6 +27,7 @@ import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
 import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
 import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const props = withDefaults(defineProps<{ selectedKey?: string | null; query?: string }>(), { selectedKey: null })
 
@@ -129,7 +130,7 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
     class="flex min-h-0 min-w-0 flex-1 flex-col bg-bg font-sans"
     @keydown="onSelectedFileShortcut"
   >
-    <p v-if="stagingError && status !== null" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ stagingError.message }}</p>
+    <p v-if="stagingError && !isSchedulerSaturated(stagingError) && status !== null" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ stagingError.message }}</p>
       <div v-if="bulkFailures.length > 0" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">
         <p>{{ STAGING_COPY.failureCount(bulkFailures.length) }}</p>
         <p v-for="failure in bulkFailures" :key="failure.path">{{ STAGING_COPY.failureDetail(failure.path, failure.message) }}</p>
@@ -189,11 +190,11 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
     <div v-else data-ui="working-tree-notice" class="min-h-0 flex-1 overflow-y-auto">
       <GcEmptyState v-if="loadState === 'idle'" icon="repository" :line="REPOSITORY_STATUS_COPY.idle" />
       <div v-else-if="loadState === 'loading'" />
-      <div v-else-if="loadState === 'error'" role="alert">
+      <div v-else-if="loadState === 'error' && !isSchedulerSaturated(error)" role="alert">
         <GcEmptyState icon="failed" :line="ipcContractState === 'bindings-out-of-date' ? IPC_CONTRACT_COPY.heading : REPOSITORY_COPY.errorHeading" :detail="error?.message ?? SHELL_COPY.ipcFailed" />
       </div>
       <div v-else-if="status === null && stagingError === null" />
-      <GcEmptyState v-else role="alert" icon="failed" :line="REPOSITORY_STATUS_COPY.unavailable" :detail="stagingError?.message ?? SHELL_COPY.invalidDto" />
+      <GcEmptyState v-else-if="!isSchedulerSaturated(stagingError)" role="alert" icon="failed" :line="REPOSITORY_STATUS_COPY.unavailable" :detail="stagingError?.message ?? SHELL_COPY.invalidDto" />
     </div>
   </section>
 </template>

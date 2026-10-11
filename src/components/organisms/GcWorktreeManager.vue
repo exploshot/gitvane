@@ -28,6 +28,7 @@ import type { TabId } from '@/stores/workspace'
 import type { WorktreeRow } from '@/composables/useWorktrees'
 import type { AgentWorktreeLease, IpcError } from '@/types/generated/bindings'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 
 
 const store = useRepositoryStore()
@@ -41,7 +42,7 @@ const {
 useBackgroundStatusTask({
   kind: 'component-progress', active: () => worktreeLoadState.value === 'loading' && repoPath.value !== null,
   repoPath: () => repoPath.value, subject: () => WORKTREE_COPY.loading,
-  failure: () => worktreeError.value?.message ?? null,
+  failure: () => isSchedulerSaturated(worktreeError.value) ? null : worktreeError.value?.message ?? null,
 })
 const actions = useWorktreeActions()
 const {
@@ -202,7 +203,7 @@ function requestBreakLease(leaseId: string): void {
             {{ WORKTREE_COPY.add }}
           </GcButton>
         </form>
-        <div v-if="worktreeError" role="alert" class="text-red">
+        <div v-if="worktreeError && !isSchedulerSaturated(worktreeError)" role="alert" class="text-red">
           <p>{{ worktreeError.message }}</p>
         </div>
         <div v-if="actionError" role="alert" data-ui="worktree-action.error" class="text-red">

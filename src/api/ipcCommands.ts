@@ -19,6 +19,7 @@ function classifiedFailure(reason: unknown): IpcError | null {
       const classified = toIpcError(reason.message, SHELL_COPY.ipcFailed)
       return isBindingsOutOfDate(classified) ? classified : null
     }
+    if (reason.code === 'scheduler_saturated') return reason as IpcError
   }
   const classified = toIpcError(reason, SHELL_COPY.ipcFailed)
   return isBindingsOutOfDate(classified) ? classified : null

@@ -60,7 +60,7 @@ fn hold(
 }
 
 #[tokio::test]
-async fn saturation_is_typed_and_queued_cancellation_never_executes_the_closure() {
+async fn queued_cancellation_releases_admission_for_waiting_ipc_job() {
     let scheduler = GitScheduler::new(SchedulerLimits {
         admitted: 2,
         records: 4,
@@ -90,11 +90,13 @@ async fn saturation_is_typed_and_queued_cancellation_never_executes_the_closure(
             .await
     });
     queued(&scheduler, &second_id).await;
-    let error = scheduler
-        .run(GitOperationKind::Read, None, Some(job("overflow", 1)), |_| Ok(()))
-        .await
-        .unwrap_err();
-    assert!(matches!(error.code, IpcErrorCode::SchedulerSaturated));
+    let waiting_scheduler = scheduler.clone();
+    let overflow_id = job("overflow", 1);
+    let waiting_id = overflow_id.clone();
+    let overflow = tokio::spawn(async move {
+        waiting_scheduler.run(GitOperationKind::Read, None, Some(waiting_id), |_| Ok(())).await
+    });
+    queued(&scheduler, &overflow_id).await;
     scheduler
         .cancel(&JobCancelRequest {
             job: second_id.clone(),
@@ -103,6 +105,7 @@ async fn saturation_is_typed_and_queued_cancellation_never_executes_the_closure(
         .unwrap();
     let error = tokio::time::timeout(DEADLINE, second).await.unwrap().unwrap().unwrap_err();
     assert!(matches!(error.code, IpcErrorCode::JobCancelled));
+    tokio::time::timeout(DEADLINE, overflow).await.unwrap().unwrap().unwrap();
     assert!(matches!(
         scheduler.poll(&second_id).unwrap().phase,
         JobPhase::Cancelled { point: JobCancellationPoint::BeforeExecution, .. }

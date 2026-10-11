@@ -29,6 +29,8 @@ const SEQUENCE_MARK_CAPACITY: usize = 256;
 const PREVIOUS_LEDGER_MARK_CAPACITY: usize = 65_536;
 const DISTINCT_QUERY_PREFIX: &str = "gitvane:distinct-sequence-";
 const SCOPED_QUERY: &str = "gitvane:scoped-job";
+const OPEN_REPOSITORY_POPULATION: usize = 129;
+const OPEN_REPOSITORY_REMOTE_URL: &str = "https://example.test/repository";
 
 #[tokio::test]
 async fn job_registry_restricts_progress_and_cancellation_to_the_owning_repository() {
@@ -55,6 +57,79 @@ async fn job_registry_restricts_progress_and_cancellation_to_the_owning_reposito
         scheduler.cancel_for_repository(&request, &owner),
         Ok(progress) if progress.phase == JobPhase::Succeeded
     ));
+}
+
+#[tokio::test]
+async fn opening_repository_with_many_remotes_and_branches_waits_and_releases_admission() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repository");
+    let repository = git2::Repository::init(&path).unwrap();
+    let tree = repository.treebuilder(None).unwrap().write().unwrap();
+    let tree = repository.find_tree(tree).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let commit =
+        repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    for index in 0..OPEN_REPOSITORY_POPULATION {
+        repository.remote(&format!("remote-{index}"), OPEN_REPOSITORY_REMOTE_URL).unwrap();
+        repository
+            .reference(&format!("refs/heads/branch-{index}"), commit, false, "fixture")
+            .unwrap();
+    }
+    assert!(repository.remotes().unwrap().len() >= OPEN_REPOSITORY_POPULATION);
+    assert!(
+        repository.branches(Some(git2::BranchType::Local)).unwrap().count()
+            >= OPEN_REPOSITORY_POPULATION
+    );
+    drop(tree);
+    drop(repository);
+
+    let scheduler = GitScheduler::default();
+    let capacity = SchedulerLimits::default().admitted;
+    assert!(OPEN_REPOSITORY_POPULATION > capacity);
+    let (held, started, release) = hold_read(
+        scheduler.clone(),
+        GitOperationKind::Read,
+        path.to_str().unwrap(),
+        "repository-open-held",
+    );
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let mut reads = Vec::new();
+    for index in 0..OPEN_REPOSITORY_POPULATION {
+        let pending_scheduler = scheduler.clone();
+        let path = path.clone();
+        let id = job(&format!("repository-open-{index}"));
+        reads.push(tokio::spawn(async move {
+            pending_scheduler
+                .run(GitOperationKind::Read, Some(path.clone()), Some(id), move |_| {
+                    let repository = git2::Repository::open(&path).unwrap();
+                    Ok::<_, Error>((
+                        repository.remotes().unwrap().len(),
+                        repository.branches(Some(git2::BranchType::Local)).unwrap().count(),
+                    ))
+                })
+                .await
+        }));
+    }
+    assert_eq!(reads.len(), OPEN_REPOSITORY_POPULATION);
+    let last = job(&format!("repository-open-{}", OPEN_REPOSITORY_POPULATION - 1));
+    tokio::time::timeout(DEADLINE, async {
+        while scheduler.admitted_count() < capacity
+            || !matches!(scheduler.poll(&last), Ok(progress) if progress.phase == JobPhase::Queued)
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    for read in reads {
+        let (remotes, branches) =
+            tokio::time::timeout(DEADLINE, read).await.unwrap().unwrap().unwrap();
+        assert!(remotes >= OPEN_REPOSITORY_POPULATION);
+        assert!(branches >= OPEN_REPOSITORY_POPULATION);
+    }
+    assert_eq!(scheduler.admitted_count(), 0);
 }
 
 #[tokio::test]
@@ -520,7 +595,7 @@ async fn indexed_read_keeps_ordinary_reads_available_and_observes_shutdown() {
 }
 
 #[tokio::test]
-async fn indexed_reads_preserve_global_admission_limits() {
+async fn indexed_reads_wait_for_global_admission() {
     let scheduler = GitScheduler::new(workspace_runtime::jobs::SchedulerLimits {
         admitted: 1,
         records: 8,
@@ -542,24 +617,29 @@ async fn indexed_reads_preserve_global_admission_limits() {
     let started = tokio::time::timeout(DEADLINE, started).await;
     let called = Arc::new(AtomicBool::new(false));
     let executed = Arc::clone(&called);
-    let indexed = scheduler
-        .run(GitOperationKind::IndexedRead, None, None, move |_| {
-            executed.store(true, Ordering::SeqCst);
-            Ok(())
-        })
-        .await;
+    let waiting_scheduler = scheduler.clone();
+    let indexed = tokio::spawn(async move {
+        waiting_scheduler
+            .run(GitOperationKind::IndexedRead, None, None, move |_| {
+                executed.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+            .await
+    });
+    assert_eq!(scheduler.admitted_count(), 1);
     let _ = release.send(());
     let result = held.await;
     started.unwrap().unwrap();
     result.unwrap().unwrap();
-    assert!(matches!(indexed, Err(Error::SchedulerSaturated { queued: 1, capacity: 1 })));
-    assert!(!called.load(Ordering::SeqCst));
+    tokio::time::timeout(DEADLINE, indexed).await.unwrap().unwrap().unwrap();
+    assert!(called.load(Ordering::SeqCst));
+    assert_eq!(scheduler.admitted_count(), 0);
 }
 
 #[tokio::test]
-async fn saturated_superseding_job_sequence_can_be_retried_after_admission_frees() {
+async fn waiting_superseding_job_reclaims_queued_admission() {
     let scheduler =
-        GitScheduler::new(SchedulerLimits { admitted: 2, records: 8, result_bytes: 1024 }).unwrap();
+        GitScheduler::new(SchedulerLimits { admitted: 1, records: 8, result_bytes: 1024 }).unwrap();
     let (held, started, release) =
         hold_read(scheduler.clone(), GitOperationKind::Read, "sequence-retry", "occupant");
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
@@ -578,17 +658,161 @@ async fn saturated_superseding_job_sequence_can_be_retried_after_admission_frees
     .await
     .unwrap();
     let replacement = JobId { query_key: SUPERSEDED_QUERY.to_owned(), sequence: NEWER_SEQUENCE };
-    assert!(matches!(
-        scheduler.run(GitOperationKind::Read, None, Some(replacement.clone()), |_| Ok(())).await,
-        Err(Error::SchedulerSaturated { .. })
-    ));
-    scheduler
-        .cancel(&JobCancelRequest { job: old_id, reason: JobCancellationReason::RequestedByUser })
-        .unwrap();
+    let replacing_scheduler = scheduler.clone();
+    let replacing = tokio::spawn(async move {
+        replacing_scheduler.run(GitOperationKind::Read, None, Some(replacement), |_| Ok(())).await
+    });
     assert!(matches!(queued.await.unwrap(), Err(Error::JobCancelled { .. })));
-    scheduler.run(GitOperationKind::Read, None, Some(replacement), |_| Ok(())).await.unwrap();
+    assert!(matches!(scheduler.poll(&old_id).unwrap().phase, JobPhase::Cancelled { .. }));
+    assert_eq!(scheduler.admitted_count(), 1);
     release.send(()).unwrap();
     held.await.unwrap().unwrap();
+    tokio::time::timeout(DEADLINE, replacing).await.unwrap().unwrap().unwrap();
+    assert_eq!(scheduler.admitted_count(), 0);
+}
+
+#[tokio::test]
+async fn admission_waiters_run_interactive_fifo_before_background_fifo() {
+    let scheduler =
+        GitScheduler::new(SchedulerLimits { admitted: 1, records: 4, result_bytes: 1024 }).unwrap();
+    let (held, started, release) =
+        hold_read(scheduler.clone(), GitOperationKind::Read, "priority", "priority-held");
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    let mut pending = Vec::new();
+    for (name, kind) in [
+        ("background-first", GitOperationKind::BackgroundRead),
+        ("interactive-first", GitOperationKind::Read),
+        ("background-second", GitOperationKind::BackgroundRead),
+        ("interactive-second", GitOperationKind::Read),
+    ] {
+        let pending_scheduler = scheduler.clone();
+        let sender = sender.clone();
+        let id = job(name);
+        pending.push(tokio::spawn(async move {
+            pending_scheduler
+                .run(kind, None, Some(id), move |_| {
+                    sender.send(name).unwrap();
+                    Ok(())
+                })
+                .await
+        }));
+        tokio::time::timeout(DEADLINE, async {
+            while !matches!(scheduler.poll(&job(name)), Ok(progress) if progress.phase == JobPhase::Queued) {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+    }
+    assert_eq!(pending.len(), 4);
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    for task in pending {
+        tokio::time::timeout(DEADLINE, task).await.unwrap().unwrap().unwrap();
+    }
+    let order: Vec<_> = receiver.try_iter().collect();
+    assert_eq!(
+        order,
+        ["interactive-first", "interactive-second", "background-first", "background-second"]
+    );
+    assert_eq!(scheduler.admitted_count(), 0);
+}
+
+#[tokio::test]
+async fn background_admission_reserves_capacity_for_interactive_work() {
+    let scheduler =
+        GitScheduler::new(SchedulerLimits { admitted: 4, records: 8, result_bytes: 1024 }).unwrap();
+    let (first, first_started, release_first) = hold_read(
+        scheduler.clone(),
+        GitOperationKind::BackgroundRead,
+        "background-a",
+        "background-a",
+    );
+    tokio::time::timeout(DEADLINE, first_started).await.unwrap().unwrap();
+    let (second, second_started, release_second) = hold_read(
+        scheduler.clone(),
+        GitOperationKind::BackgroundRead,
+        "background-b",
+        "background-b",
+    );
+    tokio::time::timeout(DEADLINE, second_started).await.unwrap().unwrap();
+    let background_scheduler = scheduler.clone();
+    let queued = job("background-waiting");
+    let queued_id = queued.clone();
+    let waiting = tokio::spawn(async move {
+        background_scheduler
+            .run(GitOperationKind::BackgroundRead, None, Some(queued_id), |_| Ok(()))
+            .await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while !matches!(scheduler.poll(&queued), Ok(progress) if progress.phase == JobPhase::Queued)
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::timeout(DEADLINE, scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(scheduler.admitted_count(), 2);
+    release_first.send(()).unwrap();
+    release_second.send(()).unwrap();
+    first.await.unwrap().unwrap();
+    second.await.unwrap().unwrap();
+    tokio::time::timeout(DEADLINE, waiting).await.unwrap().unwrap().unwrap();
+    assert_eq!(scheduler.admitted_count(), 0);
+}
+
+#[tokio::test]
+async fn full_admission_wait_queue_reuses_cancelled_and_superseded_entries() {
+    let scheduler =
+        GitScheduler::new(SchedulerLimits { admitted: 1, records: 1, result_bytes: 1024 }).unwrap();
+    let (held, started, release) =
+        hold_read(scheduler.clone(), GitOperationKind::Read, "bounded", "bounded-held");
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let old = job("bounded-old");
+    let queued_scheduler = scheduler.clone();
+    let old_job = old.clone();
+    let waiting = tokio::spawn(async move {
+        queued_scheduler.run(GitOperationKind::Read, None, Some(old_job), |_| Ok(())).await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while !matches!(scheduler.poll(&old), Ok(progress) if progress.phase == JobPhase::Queued) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        scheduler.run(GitOperationKind::Read, None, Some(job("overflow")), |_| Ok(())).await,
+        Err(Error::SchedulerSaturated { queued: 1, capacity: 1 })
+    ));
+    scheduler
+        .cancel(&JobCancelRequest { job: old, reason: JobCancellationReason::RequestedByUser })
+        .unwrap();
+    assert!(matches!(waiting.await.unwrap(), Err(Error::JobCancelled { .. })));
+    let replaced = JobId { query_key: "bounded-replaced".to_owned(), sequence: 1 };
+    let old_scheduler = scheduler.clone();
+    let old_replaced = replaced.clone();
+    let waiting = tokio::spawn(async move {
+        old_scheduler.run(GitOperationKind::Read, None, Some(old_replaced), |_| Ok(())).await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while !matches!(scheduler.poll(&replaced), Ok(progress) if progress.phase == JobPhase::Queued) {
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    let newer = JobId { query_key: replaced.query_key.clone(), sequence: NEWER_SEQUENCE };
+    let next_scheduler = scheduler.clone();
+    let next = tokio::spawn(async move {
+        next_scheduler.run(GitOperationKind::Read, None, Some(newer), |_| Ok(())).await
+    });
+    assert!(matches!(waiting.await.unwrap(), Err(Error::JobCancelled { .. })));
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    tokio::time::timeout(DEADLINE, next).await.unwrap().unwrap().unwrap();
+    assert_eq!(scheduler.admitted_count(), 0);
 }
 
 type HeldRead = (

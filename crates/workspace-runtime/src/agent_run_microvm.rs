@@ -436,6 +436,11 @@ impl MicroVmBundle {
         #[cfg(not(target_os = "linux"))]
         let sidecar = None;
         let runtime_directory = secure_directory(app_data_dir.join(RUNTIME_DIRECTORY))?;
+        let kernel = guest_dir.join(KERNEL_FILE);
+        let _kernel = File::from(
+            open(&kernel, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+                .map_err(artifact_open_error)?,
+        );
         let base_disk = unpack_disk(
             &guest_dir.join(BASE_DISK_FILE),
             base_digest,
@@ -446,7 +451,7 @@ impl MicroVmBundle {
         )?;
         let artifacts = SessionArtifacts::new(
             manifest_path,
-            guest_dir.join(KERNEL_FILE),
+            kernel,
             kernel_digest,
             base_disk,
             raw_digest,

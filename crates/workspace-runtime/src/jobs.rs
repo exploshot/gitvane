@@ -22,6 +22,7 @@ pub enum GitOperationKind {
     IndexedRead,
     Refresh,
     HeavyRead,
+    InitialGraph,
     BackgroundRead,
     Mutation,
     TransportMutation,
@@ -60,10 +61,14 @@ const BACKGROUND_SLOT_FLOOR: usize = 1;
 const BACKGROUND_SLOT_CAP: usize = 8;
 const BACKGROUND_SLOT_DIVISOR: usize = 4;
 const HEAVY_SLOT_CAPACITY: usize = 2;
+const INITIAL_GRAPH_SLOT_CAPACITY: usize = 2;
 const REFRESH_SLOT_CAPACITY: usize = 2;
 const REPOSITORY_READ_CAPACITY: usize = 1;
 pub const INTERACTIVE_READ_BUDGET: std::time::Duration = std::time::Duration::from_millis(100);
 pub const INTERACTIVE_ADMISSION_RESERVE: usize = 1;
+fn background_admission_capacity(admitted: usize) -> usize {
+    admitted.saturating_sub(INTERACTIVE_ADMISSION_RESERVE).max(1)
+}
 const MUTATION_CAPACITY: usize = 4;
 const MUTATION_REPOSITORY_CAPACITY: usize = 1;
 const ADMISSION_CAPACITY: usize = 128;
@@ -111,6 +116,7 @@ impl Default for SchedulerLimits {
 enum ReadClass {
     General,
     Refresh,
+    InitialGraph,
 }
 
 struct State {
@@ -151,6 +157,7 @@ struct Inner {
     refresh: Arc<Semaphore>,
     indexed: Arc<Semaphore>,
     heavy: Arc<Semaphore>,
+    initial_graph: Arc<Semaphore>,
     background: Arc<Semaphore>,
     mutations: Arc<Semaphore>,
     legacy_mutation: Arc<Semaphore>,
@@ -364,9 +371,9 @@ impl GitScheduler {
                 submitted_jobs: AtomicUsize::new(0),
                 mutations_drained: Notify::new(),
                 admission: Arc::new(Semaphore::new(limits.admitted)),
-                background_admission: Arc::new(Semaphore::new(
-                    limits.admitted.saturating_sub(INTERACTIVE_ADMISSION_RESERVE).max(1),
-                )),
+                background_admission: Arc::new(Semaphore::new(background_admission_capacity(
+                    limits.admitted,
+                ))),
                 admission_changed: Arc::new(Notify::new()),
                 reads: Arc::new(Semaphore::new(interactive)),
                 interactive_capacity: interactive,
@@ -374,6 +381,7 @@ impl GitScheduler {
                 refresh: Arc::new(Semaphore::new(REFRESH_SLOT_CAPACITY)),
                 indexed: Arc::new(Semaphore::new(interactive)),
                 heavy: Arc::new(Semaphore::new(HEAVY_SLOT_CAPACITY)),
+                initial_graph: Arc::new(Semaphore::new(INITIAL_GRAPH_SLOT_CAPACITY)),
                 background: Arc::new(Semaphore::new(background)),
                 mutations: Arc::new(Semaphore::new(MUTATION_CAPACITY)),
                 legacy_mutation: Arc::new(Semaphore::new(MUTATION_REPOSITORY_CAPACITY)),
@@ -435,6 +443,8 @@ impl GitScheduler {
 
     pub fn admitted_count(&self) -> usize {
         self.inner.limits.admitted - self.inner.admission.available_permits()
+            + background_admission_capacity(self.inner.limits.admitted)
+            - self.inner.background_admission.available_permits()
     }
 
     #[cfg(feature = "test-support")]
@@ -768,6 +778,7 @@ impl GitScheduler {
             (_, GitOperationKind::Refresh) => &self.inner.refresh,
             (_, GitOperationKind::IndexedRead) => &self.inner.indexed,
             (_, GitOperationKind::HeavyRead) => &self.inner.heavy,
+            (_, GitOperationKind::InitialGraph) => &self.inner.initial_graph,
             (_, GitOperationKind::BackgroundRead) => &self.inner.background,
         };
         acquire(Arc::clone(slots), &record).await?;
@@ -997,6 +1008,7 @@ impl GitScheduler {
                 Some(ReadClass::General)
             }
             (JobLane::Interactive, GitOperationKind::Refresh) => Some(ReadClass::Refresh),
+            (JobLane::Interactive, GitOperationKind::InitialGraph) => Some(ReadClass::InitialGraph),
             _ => None,
         };
         let read_slot = match (repository.as_ref(), read_class) {

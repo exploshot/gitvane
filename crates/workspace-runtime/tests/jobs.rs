@@ -101,10 +101,11 @@ async fn execution_slot_waiters_count_toward_the_registered_job_bound() {
     .unwrap();
     let mut holders = Vec::new();
     for index in 0..lane_capacity {
+        let repository = format!("/repository/{index}");
         let (held, started, release) = hold_read(
             scheduler.clone(),
             GitOperationKind::Read,
-            "/repository",
+            &repository,
             &format!("bound-held-{index}"),
         );
         tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
@@ -922,6 +923,13 @@ async fn interactive_admission_is_prompt_and_background_admission_is_bounded() {
     let (holder, started, release) =
         hold_read(scheduler.clone(), GitOperationKind::Read, "fairness-holder", "fairness-holder");
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let (background_holder, background_started, background_release) = hold_read(
+        scheduler.clone(),
+        GitOperationKind::BackgroundRead,
+        "fairness-background-holder",
+        "fairness-background-holder",
+    );
+    tokio::time::timeout(DEADLINE, background_started).await.unwrap().unwrap();
     let (order, observed) = mpsc::channel();
     let background_id = job("fairness-background");
     let background_scheduler = scheduler.clone();
@@ -974,14 +982,19 @@ async fn interactive_admission_is_prompt_and_background_admission_is_bounded() {
             .unwrap();
     assert_eq!(first, "interactive");
     assert!(released.elapsed() <= INTERACTIVE_READ_BUDGET);
-    tokio::time::timeout(DEADLINE, background).await.unwrap().unwrap().unwrap();
     for pending in interactive {
         pending.await.unwrap().unwrap();
     }
     let admissions: Vec<_> = std::iter::once(first).chain(observed.try_iter()).collect();
-    assert_eq!(admissions.len(), INTERACTIVE_BACKLOG + 1);
-    assert!(admissions[..BACKGROUND_STARVATION_LIMIT].iter().all(|name| *name == "interactive"));
-    assert_eq!(admissions[BACKGROUND_STARVATION_LIMIT], "background");
+    assert_eq!(admissions.len(), INTERACTIVE_BACKLOG);
+    assert!(admissions.iter().all(|name| *name == "interactive"));
+    assert!(
+        matches!(scheduler.poll(&background_id), Ok(progress) if progress.phase == JobPhase::Queued)
+    );
+    background_release.send(()).unwrap();
+    background_holder.await.unwrap().unwrap();
+    tokio::time::timeout(DEADLINE, background).await.unwrap().unwrap().unwrap();
+    assert_eq!(observed.recv_timeout(DEADLINE).unwrap(), "background");
 }
 
 #[tokio::test]
@@ -1631,13 +1644,20 @@ async fn queued_interactive_read_precedes_background_stream_with_one_permit() {
     const BACKGROUND_STREAM_JOBS: usize = 16;
     let scheduler = GitScheduler::new(SchedulerLimits {
         admitted: 1,
-        records: BACKGROUND_STREAM_JOBS + 2,
+        records: BACKGROUND_STREAM_JOBS + 3,
         result_bytes: EVICTION_RESULT_BYTES,
     })
     .unwrap();
     let (held, started, release) =
         hold_read(scheduler.clone(), GitOperationKind::Read, "held", "held");
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let (background_held, background_started, background_release) = hold_read(
+        scheduler.clone(),
+        GitOperationKind::BackgroundRead,
+        "background-held",
+        "background-held",
+    );
+    tokio::time::timeout(DEADLINE, background_started).await.unwrap().unwrap();
     let interactive_started = Arc::new(AtomicBool::new(false));
     let mut background = Vec::new();
     for index in 0..BACKGROUND_STREAM_JOBS {
@@ -1681,6 +1701,8 @@ async fn queued_interactive_read_precedes_background_stream_with_one_permit() {
     tokio::time::timeout(INTERACTIVE_READ_BUDGET, interactive).await.unwrap().unwrap().unwrap();
     assert!(released.elapsed() <= INTERACTIVE_READ_BUDGET);
     held.await.unwrap().unwrap();
+    background_release.send(()).unwrap();
+    background_held.await.unwrap().unwrap();
     for task in background {
         tokio::time::timeout(DEADLINE, task).await.unwrap().unwrap().unwrap();
     }

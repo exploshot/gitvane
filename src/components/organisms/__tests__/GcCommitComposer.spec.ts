@@ -422,6 +422,14 @@ describe('GcCommitComposer', () => {
     expect(wrapper.get(field('submit')).attributes('disabled')).toBeDefined()
     expect(commands.createCommit).not.toHaveBeenCalled()
   })
+
+  it.each(['repository_not_in_session', 'commit'])('publishes identity failures by typed code: %s', async code => {
+    commands.getCommitIdentity.mockResolvedValue({ status: 'error', error: { code, message: 'Identity failed' } })
+    composer()
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === 'Identity failed'))
+      .toHaveLength(code === 'repository_not_in_session' ? 0 : 1)
+  })
 })
 
 describe('commit draft retention', () => {

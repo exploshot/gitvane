@@ -96,9 +96,9 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     tasks.settle(progressTask)
     progressTask = null
   }
-  function failProgress(message: string): void {
+  function failProgress(message: string, code?: string): void {
     if (progressTask === null) return
-    progressFailure = tasks.fail(progressTask, message, retryAlways(retry))
+    progressFailure = tasks.fail(progressTask, message, retryAlways(retry), false, code)
     progressTask = null
   }
   function retire(): void {
@@ -197,7 +197,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     schedule()
   }
   function retryStatus(owned: number): void {
-    failProgress(statusError.value ?? INDEX_COPY.indexUnavailable)
+    failProgress(statusError.value ?? INDEX_COPY.indexUnavailable, statusIpcError.value?.code)
     statusFailures += 1
     if (disposed || owned !== generation) return
     const recover = statusFailures > INDEX_STATUS_RETRIES

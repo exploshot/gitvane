@@ -34,6 +34,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/api/ipcCommands'
+import { ipcErrorCode } from '@/utils/ipcError'
 import type { IssueSource, ProviderIssue, ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview, TrackerIssueListFailure } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null }>()
@@ -226,8 +227,8 @@ function providerFailureDetail(reason: unknown): string {
 function failure(path: string, automatic = false, reason?: unknown): void {
   if (automatic) {
     loadError.value = copy.loadFailed
-    background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.branches, identityKey: path }, copy.loadFailed, null)
-  } else messages.add({ key: `repository-issues:${path}`, failure: { kind: 'issues', repository: path },
+    background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.branches, identityKey: path }, copy.loadFailed, null, true, ipcErrorCode(reason))
+  } else messages.add({ key: `repository-issues:${path}`, failure: { kind: 'issues', repository: path, code: ipcErrorCode(reason) },
     severity: 'error', source: copy.title, text: copy.loadFailed, detail: providerFailureDetail(reason) })
 }
 
@@ -653,7 +654,7 @@ async function resolve(path: string | null): Promise<void> {
       if (link.kind === 'ambiguousRepositories') messages.add({ key: `repository-issues:link:${path}`,
         identity: { kind: 'repository-provider-link', subject: path }, severity: 'warning',
         source: copy.title, text: copy.ambiguous })
-      if (link.kind === 'error') failure(path)
+      if (link.kind === 'error') failure(path, false, link)
       providerListReady.value = true
       void loadMentionedIssues(path, owner)
       return

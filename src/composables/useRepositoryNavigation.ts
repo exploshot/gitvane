@@ -173,7 +173,9 @@ export function useRepositoryNavigation() {
       saving.restoring = false
     }
     try {
-      const loaded = await repository.loadRepository(repoPath, tabId)
+      const loaded = options.reloadGranted === true
+        ? await repository.loadRepository(repoPath, tabId, true)
+        : await repository.loadRepository(repoPath, tabId)
       if (saving !== null) {
         saving.loading = false
         if (saved.get(tabId) === saving

@@ -73,6 +73,13 @@ function contextMenuItems(): HTMLButtonElement[] {
 }
 
 describe('working changes groups', () => {
+  it.each(['repository_not_in_session', 'diff'])('publishes peer comparison failures by typed code: %s', async code => {
+    create()
+    pending[0].resolve({ status: 'error', error: { code, message: 'Changes failed' } })
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === 'Changes failed'))
+      .toHaveLength(code === 'repository_not_in_session' ? 0 : 1)
+  })
   it('tracks one peer comparison load without inline loading copy', async () => {
     const wrapper = create()
     const tasks = useBackgroundTasksStore()

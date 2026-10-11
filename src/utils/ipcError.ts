@@ -9,6 +9,14 @@ export function errorMessage(reason: unknown, fallback: string | null): string |
   return fallback
 }
 
+export function ipcErrorCode(reason: unknown): string | undefined {
+  if (typeof reason !== 'object' || reason === null) return undefined
+  if ('code' in reason && typeof reason.code === 'string') return reason.code
+  const nested = 'ipcError' in reason ? reason.ipcError : null
+  return typeof nested === 'object' && nested !== null && 'code' in nested && typeof nested.code === 'string'
+    ? nested.code : undefined
+}
+
 export function toIpcError(reason: unknown, fallback: string): IpcError {
   if (isSchedulerSaturated(reason) && typeof reason.message === 'string') {
     return { code: 'scheduler_saturated', message: reason.message }

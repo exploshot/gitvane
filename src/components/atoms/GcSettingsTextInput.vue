@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 withDefaults(defineProps<{ label: string; type?: 'text' | 'search' | 'email' | 'password' | 'number' | 'url'; disabled?: boolean; invalid?: boolean }>(), { type: 'text' })
 const model = defineModel<string>({ required: true })
 </script>
 
 <template>
-  <input v-model="model" class="gc-settings-input" :type="type" :aria-label="label" :disabled="disabled" :aria-invalid="invalid || undefined">
+  <GcTextInput v-model="model" class="gc-settings-input" :type="type" :aria-label="label" :disabled="disabled" :aria-invalid="invalid || undefined" />
 </template>
 
 <style scoped>

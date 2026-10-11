@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
-import GcReviewCanvasMinimap from '@/components/molecules/GcReviewCanvasMinimap.vue'
+import GcCanvasMinimap from '@/components/molecules/GcCanvasMinimap.vue'
 import { buildReviewConstellation, computeReviewCanvasLayout } from '@/composables/useReviewConstellationLayout'
 import { computeReviewDensity } from '@/composables/useReviewDensity'
 import {
@@ -119,7 +119,7 @@ describe('NGG-943 constellation at PR scale', () => {
     for (const frame of pending) frame(time)
     await nextTick()
 
-    const visible = wrapper.getComponent(GcReviewCanvasMinimap).props('visibleRect')
+    const visible = wrapper.getComponent(GcCanvasMinimap).props('visibleRect')
     expect(visible.width).toBe(VIEWPORT_WIDTH)
     expect(visible.height).toBe(VIEWPORT_HEIGHT)
     const rendered = wrapper.findAll('[data-review-canvas-node]')

@@ -1,16 +1,19 @@
 <script setup lang="ts">
+import GcBareButton from '@/components/atoms/GcBareButton.vue'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcCanvasControls from '@/components/molecules/GcCanvasControls.vue'
+import GcCanvasHost from '@/components/organisms/GcCanvasHost.vue'
+import GcCanvasEdgePath from '@/components/atoms/GcCanvasEdgePath.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcReviewCanvasCard from '@/components/molecules/GcReviewCanvasCard.vue'
-import GcReviewCanvasMinimap from '@/components/molecules/GcReviewCanvasMinimap.vue'
+import GcCanvasMinimap from '@/components/molecules/GcCanvasMinimap.vue'
 import GcReviewCommentableDiff from '@/components/molecules/GcReviewCommentableDiff.vue'
 import GcReviewDensityControl from '@/components/molecules/GcReviewDensityControl.vue'
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
-import { reviewCanvasRectIntersects, useReviewCanvasViewport } from '@/composables/useReviewCanvasViewport'
+import { canvasRectIntersects, useCanvasViewport } from '@/composables/useCanvasViewport'
 import { buildReviewConstellation, computeReviewCanvasLayout, computeReviewSourceLayout, reviewSelectionFallback } from '@/composables/useReviewConstellationLayout'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import type { ReviewAnalysisRecovery, ReviewPageRecovery } from '@/stores/reviewAnalysis'
@@ -23,14 +26,13 @@ import type {
   ReviewCanvasNodeSize,
   ReviewCanvasRelationEdge,
 } from '@/composables/useReviewConstellationLayout'
-import type { ReviewCanvasRect } from '@/composables/useReviewCanvasViewport'
+import type { CanvasRect } from '@/composables/useCanvasViewport'
 import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_ICONS,
   REVIEW_RECOVERY_COPY,
   REVIEW_CANVAS_ARIA,
-  REVIEW_CANVAS_ICONS,
   REVIEW_CANVAS_NODE_COPY as nodeCopy,
   REVIEW_CONSTELLATION_COPY as copy,
   REVIEW_NODE_EXPANSION_BATCH_LIMIT,
@@ -168,7 +170,7 @@ const pendingNodeId = ref<string | null>(null)
 const marks = useReviewMarksStore()
 const announcement = ref('')
 const layoutMode = ref<'tree' | 'source'>('tree')
-const canvasRef = ref<HTMLElement | null>(null)
+const canvasRef = ref<InstanceType<typeof GcCanvasHost> | null>(null)
 const hoveredNodeId = ref<string | null>(null)
 const pendingStackFocus = ref(false)
 
@@ -205,7 +207,7 @@ const layout = computed(() => {
     ? computeReviewSourceLayout(nodes)
     : computeReviewCanvasLayout(nodes, constellation.value.relations)
 })
-const viewport = useReviewCanvasViewport(() => ({ width: layout.value.width, height: layout.value.height }))
+const viewport = useCanvasViewport(() => ({ width: layout.value.width, height: layout.value.height }))
 
 const steps = computed(() => constellation.value.steps)
 const stepIndex = computed(() => Math.max(0, selectedId.value === null ? 0 : steps.value.indexOf(selectedId.value)))
@@ -271,7 +273,7 @@ const windowed = computed(() => layout.value.nodes.length > REVIEW_CANVAS_WINDOW
 const measured = computed(() => viewport.visibleRect.value.width > 0 && viewport.visibleRect.value.height > 0)
 const measurementInteractionRevision = ref(viewport.interactionRevision.value)
 
-function nodeRect(node: ReviewCanvasNode): ReviewCanvasRect {
+function nodeRect(node: ReviewCanvasNode): CanvasRect {
   return { left: node.x, top: node.y, width: node.width, height: node.height }
 }
 
@@ -279,13 +281,13 @@ const visibleNodes = computed<readonly ReviewCanvasNode[]>(() => {
   if (!windowed.value) return layout.value.nodes
   if (!measured.value) return []
   const rect = viewport.visibleRect.value
-  const culled: ReviewCanvasRect = {
+  const culled: CanvasRect = {
     left: rect.left - REVIEW_CANVAS_CULL_MARGIN_PX,
     top: rect.top - REVIEW_CANVAS_CULL_MARGIN_PX,
     width: rect.width + REVIEW_CANVAS_CULL_MARGIN_PX * 2,
     height: rect.height + REVIEW_CANVAS_CULL_MARGIN_PX * 2,
   }
-  const kept = layout.value.nodes.filter((node) => reviewCanvasRectIntersects(culled, nodeRect(node)))
+  const kept = layout.value.nodes.filter((node) => canvasRectIntersects(culled, nodeRect(node)))
   if (kept.length <= REVIEW_CANVAS_MAX_RENDERED_NODES) return kept
   const selected = kept.find((node) => node.id === currentStepId.value)
   const center = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
@@ -336,7 +338,7 @@ const visibleEdges = computed(() => {
       width: Math.max(REVIEW_CANVAS_EDGE_BOUNDS_MIN_PX, Math.abs(child.x + child.width / 2 - (parent.x + parent.width / 2))),
       height: Math.max(REVIEW_CANVAS_EDGE_BOUNDS_MIN_PX, Math.abs(parent.y - childEdgeY)),
     }
-    if (!reviewCanvasRectIntersects(rect, bounds)) return []
+    if (!canvasRectIntersects(rect, bounds)) return []
     const distanceX = edge.labelX - center.x
     const distanceY = edge.labelY - center.y
     return [{ edge, index, distance: distanceX * distanceX + distanceY * distanceY }]
@@ -346,7 +348,7 @@ const visibleEdges = computed(() => {
 })
 const visibleRelationEdges = computed(() => {
   const onscreen = new Set(layout.value.nodes
-    .filter((node) => reviewCanvasRectIntersects(viewport.visibleRect.value, nodeRect(node)))
+    .filter((node) => canvasRectIntersects(viewport.visibleRect.value, nodeRect(node)))
     .map((node) => node.id))
   const nodes = new Map(layout.value.nodes.map((node) => [node.id, node]))
   const focus = nodes.get(focusedNodeId.value ?? '')
@@ -742,7 +744,7 @@ const groupLabels = computed(() => {
 })
 
 function canvasCenter(): { x: number; y: number } {
-  const bounds = canvasRef.value?.getBoundingClientRect()
+  const bounds = canvasRef.value?.element?.getBoundingClientRect()
   if (bounds === undefined) return { x: 0, y: 0 }
   return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 }
 }
@@ -839,8 +841,8 @@ watch(measured, (isMeasured, wasMeasured) => {
 })
 
 onMounted(() => {
-  const element = canvasRef.value
-  if (element !== null) viewport.attach(element)
+  const element = canvasRef.value?.element
+  if (element) viewport.attach(element)
 })
 
 defineExpose({
@@ -895,7 +897,7 @@ defineExpose({
         @request-ordinal="emit('requestOrdinal', $event)"
       />
     </aside>
-    <section
+    <GcCanvasHost
       ref="canvasRef"
       class="review-canvas"
       :aria-busy="progress !== null && progress.phase !== 'complete'"
@@ -967,12 +969,14 @@ defineExpose({
                 <path d="M 0 0 L 8 4 L 0 8 z" />
               </marker>
             </defs>
-            <path
+            <GcCanvasEdgePath
               v-for="edge in visibleEdges"
               :key="edge.id"
               class="review-constellation-edge"
               :class="{ active: activeEdgeIds.has(edge.id) }"
               :d="detailedEdges ? edge.path : edge.straightPath"
+              :stroke="activeEdgeIds.has(edge.id) ? 'var(--gc-review-edge-active)' : 'var(--gc-review-edge)'"
+              :width="activeEdgeIds.has(edge.id) ? 'var(--gc-size-1_5)' : 'var(--gc-size-1)'"
               marker-end="url(#review-constellation-arrow)"
             />
             <text v-for="edge in visibleEdges.filter(edge => detailedEdges && density !== '0.1x' && edge.explanation !== null)" :key="`label:${edge.id}`"
@@ -1007,7 +1011,7 @@ defineExpose({
             @mouseenter="setHoveredNode(placed.node.id)"
             @mouseleave="setHoveredNode(null)"
           >
-            <button
+            <GcBareButton
               v-if="simplified"
               type="button"
               class="review-canvas-tile"
@@ -1018,8 +1022,8 @@ defineExpose({
             >
               <span v-if="placed.card.kind !== 'fold'" class="review-canvas-tile-step" :style="tileLabelStyle">{{ steps.indexOf(placed.node.id) + 1 }}</span>
               <span v-if="tileLabelVisible(placed.node)" :style="tileLabelStyle">{{ compactTitle(placed.card) }}</span>
-            </button>
-            <button
+            </GcBareButton>
+            <GcBareButton
               v-else-if="placed.card.kind === 'file'"
               type="button"
               class="review-constellation-file"
@@ -1031,7 +1035,7 @@ defineExpose({
                 {{ placed.card.file.path }}
               </span>
 
-            </button>
+            </GcBareButton>
             <template v-else-if="placed.card.kind === 'section'">
               <GcReviewCanvasCard
                 :section="placed.card.section"
@@ -1105,15 +1109,15 @@ defineExpose({
           <div class="review-canvas-toolbar">
             <span>{{ density === '0.1x' ? designCopy.wholeReview : stacks.find(stack => stack.id === selectedStackId)?.title ?? designCopy.wholeReview }}</span>
             <div class="review-constellation-view" role="group" :aria-label="designCopy.layout">
-              <button type="button" :aria-pressed="layoutMode === 'tree'" @click="layoutMode = 'tree'">{{ copy.treeView }}</button>
-              <button type="button" :aria-pressed="layoutMode === 'source'" @click="layoutMode = 'source'">{{ designCopy.sourceOrder }}</button>
+              <GcBareButton type="button" :aria-pressed="layoutMode === 'tree'" @click="layoutMode = 'tree'">{{ copy.treeView }}</GcBareButton>
+              <GcBareButton type="button" :aria-pressed="layoutMode === 'source'" @click="layoutMode = 'source'">{{ designCopy.sourceOrder }}</GcBareButton>
             </div>
           </div>
           <div v-if="olderSections.length > 0" class="review-rereview-banner" role="status">
             <span>{{ changedSections.length > 0 ? designCopy.changedHead(changedSections.length) : designCopy.olderHead(olderSections.length) }}</span>
-            <button type="button" @click="showOlderSection">{{ changedSections.length > 0 ? designCopy.showChangedSection : designCopy.showOlderSection }}</button>
+            <GcBareButton type="button" @click="showOlderSection">{{ changedSections.length > 0 ? designCopy.showChangedSection : designCopy.showOlderSection }}</GcBareButton>
           </div>
-      <GcReviewCanvasMinimap
+      <GcCanvasMinimap
         v-if="minimapVisible"
         class="review-canvas-minimap-slot"
         :nodes="minimapNodes"
@@ -1124,42 +1128,13 @@ defineExpose({
         @center="centerFromMinimap"
       />
 
-          <div
+          <GcCanvasControls
             class="review-canvas-zoom"
-            role="group"
-            :aria-label="REVIEW_CANVAS_ARIA.zoomPercent(zoomPercent)"
-          >
-            <button
-              type="button"
-              :aria-label="REVIEW_CANVAS_ARIA.zoomOut"
-              @click="zoomOut"
-            >
-              <GcIcon
-                :name="REVIEW_CANVAS_ICONS.zoomOut"
-                size="control"
-              />
-            </button>
-            <button
-              type="button"
-              :aria-label="REVIEW_CANVAS_ARIA.zoomToFit"
-              @click="viewport.fitToView"
-            >
-              <GcIcon
-                :name="REVIEW_CANVAS_ICONS.fit"
-                size="control"
-              />
-            </button>
-            <button
-              type="button"
-              :aria-label="REVIEW_CANVAS_ARIA.zoomIn"
-              @click="zoomIn"
-            >
-              <GcIcon
-                :name="REVIEW_CANVAS_ICONS.zoomIn"
-                size="control"
-              />
-            </button>
-          </div>
+            :zoom-percent="zoomPercent"
+            @zoom-out="zoomOut"
+            @fit="viewport.fitToView"
+            @zoom-in="zoomIn"
+          />
           <p
             class="review-constellation-step"
             data-review-canvas-pill
@@ -1169,7 +1144,7 @@ defineExpose({
           </p>
         </div>
       </template>
-    </section>
+    </GcCanvasHost>
     <div class="review-detail-column">
       <slot name="detail" />
     </div>
@@ -1236,30 +1211,7 @@ defineExpose({
   padding: var(--gc-size-10);
   pointer-events: none;
 }
-.review-canvas-zoom {
-  position: absolute;
-  top: var(--gc-size-48);
-  right: var(--gc-size-10);
-  display: inline-flex;
-  gap: var(--gc-size-2);
-  border: var(--gc-size-1) solid var(--gc-bd);
-  border-radius: var(--gc-review-overlay-radius);
-  background: var(--gc-review-overlay-bg);
-  padding: var(--gc-size-2);
-  pointer-events: auto;
-}
-.review-canvas-zoom button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--gc-review-node-chrome-size);
-  height: var(--gc-review-node-chrome-size);
-  border-radius: var(--gc-size-6);
-  color: var(--gc-tx2);
-  cursor: pointer;
-}
-.review-canvas-zoom button:hover { background: var(--gc-elev2); color: var(--gc-tx); }
-.review-canvas-zoom button:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
+.review-canvas-zoom { position: absolute; top: var(--gc-size-48); right: var(--gc-size-10); }
 .review-canvas-minimap-slot {
   position: absolute;
   bottom: var(--gc-size-10);
@@ -1305,17 +1257,8 @@ defineExpose({
   pointer-events: auto;
 }
 .review-constellation-edges { position: absolute; inset: 0; pointer-events: none; }
-.review-constellation-edge {
-  fill: none;
-  stroke: var(--gc-review-edge);
-  stroke-width: var(--gc-size-1);
-  stroke-linecap: round;
-}
-.review-constellation-edge.active {
-  stroke: var(--gc-review-edge-active);
-  stroke-width: var(--gc-size-1_5);
-  opacity: 1;
-}
+.review-constellation-edge { stroke-linecap: round; }
+.review-constellation-edge.active { opacity: 1; }
 .review-constellation-arrow path { fill: var(--gc-review-edge); stroke: none; }
 .review-constellation-relation-edge {
   fill: none;

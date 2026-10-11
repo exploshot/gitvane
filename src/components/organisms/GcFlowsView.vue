@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
+import GcTextarea from '@/components/atoms/GcTextarea.vue'
+import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcBareButton from '@/components/atoms/GcBareButton.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue'
 import {
   FlowApiError, approveFlowExecution, archiveFlow, createFlow, duplicateFlow, exportFlowYaml, getFlow,
@@ -12,6 +16,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
+import GcFlowStartExecution from '@/components/organisms/GcFlowStartExecution.vue'
 import GcFlowYamlEditor from '@/components/molecules/GcFlowYamlEditor.vue'
 import { layoutFlow, routeFlow } from '@/composables/flowLayout'
 import {
@@ -76,7 +81,7 @@ const query = ref('')
 const tab = ref<FlowTab>('overview')
 const editor = ref<'visual' | 'yaml'>('visual')
 const selectedNodeId = ref<string | null>(null)
-const labelInput = ref<HTMLInputElement | null>(null)
+const labelInput = ref<InstanceType<typeof GcTextInput> | null>(null)
 const nameDialog = ref(false)
 const newName = ref('')
 const importOpen = ref(false)
@@ -937,17 +942,17 @@ onBeforeUnmount(() => {
       </header>
 
       <div v-if="nameDialog" class="flows-dialog">
-        <label>{{ FLOW_COPY.newFlowName }}<input v-model="newName" data-ui="flow.new-name"></label>
+        <label>{{ FLOW_COPY.newFlowName }}<GcTextInput v-model="newName" data-ui="flow.new-name" /></label>
         <GcButton @click="nameDialog = false">{{ FLOW_COPY.cancel }}</GcButton>
         <GcButton variant="primary" :disabled="!newName.trim() || pending" data-ui="flow.create" @click="create">{{ FLOW_COPY.create }}</GcButton>
       </div>
       <div v-if="importOpen" class="flows-dialog">
-        <label>{{ FLOW_COPY.importText }}<textarea v-model="importText" data-ui="flow.import-text" /></label>
-        <label>{{ FLOW_COPY.importFile }}<input type="file" accept=".yaml,.yml,text/yaml" @change="readImportFile"></label>
+        <label>{{ FLOW_COPY.importText }}<GcTextarea v-model="importText" data-ui="flow.import-text" /></label>
+        <label>{{ FLOW_COPY.importFile }}<GcTextInput type="file" accept=".yaml,.yml,text/yaml" @change="readImportFile" /></label>
         <GcButton @click="importOpen = false">{{ FLOW_COPY.cancel }}</GcButton>
         <GcButton variant="primary" :disabled="!importText.trim() || pending" @click="importYaml">{{ FLOW_COPY.importYaml }}</GcButton>
       </div>
-      <input v-model="query" type="search" class="flows-search" :aria-label="FLOW_COPY.search" :placeholder="FLOW_COPY.search">
+      <GcTextInput v-model="query" type="search" class="flows-search" :aria-label="FLOW_COPY.search" :placeholder="FLOW_COPY.search" />
       <GcEmptyState v-if="filteredSummaries.length === 0" icon="agents" :line="FLOW_COPY.emptyLibrary" />
       <div v-else class="flows-library">
         <article v-for="flow in filteredSummaries" :key="flow.id" class="flows-library-row" :data-flow="flow.id">
@@ -963,33 +968,24 @@ onBeforeUnmount(() => {
     <template v-else>
       <header class="flows-head">
         <div class="flows-title"><div class="flows-breadcrumb">
-          <button type="button" @click="back">{{ FLOW_COPY.back }}</button><span>/</span><h2>{{ draft.name }}</h2>
+          <GcBareButton type="button" @click="back">{{ FLOW_COPY.back }}</GcBareButton><span>/</span><h2>{{ draft.name }}</h2>
           <small v-if="dirty">{{ FLOW_COPY.changesUnsaved }}</small>
         </div><p>{{ FLOW_COPY.subtitle }}</p></div>
         <nav class="flows-tabs">
-          <button v-for="item in FLOW_TABS" :key="item" type="button"
+          <GcBareButton v-for="item in FLOW_TABS" :key="item" type="button"
             :aria-current="tab === item ? 'page' : undefined" :data-ui="`flow.tab.${item}`" @click="tab = item">
             {{ FLOW_COPY[item] }}
-          </button>
+          </GcBareButton>
         </nav>
       </header>
 
       <div v-if="tab === 'overview'" class="flows-page flows-overview">
         <section class="flows-card flows-graph-card">
-          <div class="flows-overview-canvas" :style="{ height: `${routeFlow(canvasGraph).height + FLOW_CANVAS.fitPadding}px` }"><GcNodeCanvas :graph="canvasGraph" mode="view" :selected-id="null" @select="selectedNodeId = $event" /></div>
+          <div class="flows-overview-canvas" :style="{ height: `${Math.min(FLOW_CANVAS.overviewHeightMax, Math.max(FLOW_CANVAS.overviewHeightMin, routeFlow(canvasGraph).height))}px` }"><GcNodeCanvas :graph="canvasGraph" mode="view" :selected-id="null" @select="selectedNodeId = $event" /></div>
         </section>
         <div class="flows-overview-grid">
-          <section v-if="record.versions.length > 0" class="flows-card flows-start">
-            <h3>{{ FLOW_COPY.startExecution }}</h3>
-            <div class="flows-form-grid">
-              <label>{{ FLOW_COPY.packageTitle }}<input v-model="packageTitle" :aria-label="FLOW_COPY.packageTitle"></label>
-              <label>{{ FLOW_COPY.packageBrief }}<textarea v-model="packageBrief" :aria-label="FLOW_COPY.packageBrief" /></label>
-              <label class="flows-form-wide">{{ FLOW_COPY.packagePlan }}<textarea v-model="packagePlan" :aria-label="FLOW_COPY.packagePlan" /></label>
-            </div>
-            <GcButton variant="primary" data-ui="flow.start-execution"
-              :disabled="!repositoryPath || !targetBranch || !packageTitle.trim() || !packageBrief.trim() || checkpointPending"
-              @click="startExecution">{{ FLOW_COPY.startExecution }}</GcButton>
-          </section>
+          <GcFlowStartExecution v-if="record.versions.length > 0" v-model:title="packageTitle" v-model:brief="packageBrief" v-model:plan="packagePlan"
+            :unavailable="!repositoryPath || !targetBranch || checkpointPending" @start="startExecution" />
           <section class="flows-card flows-latest">
             <h3>{{ FLOW_COPY.latestExecution }}</h3>
             <GcButton v-if="latestExecution" data-ui="flow.latest-execution" @click="openExecution(latestExecution.id)">{{ latestExecution.id }} · {{ visibleFlowState(latestExecution.state) }}</GcButton>
@@ -1000,12 +996,12 @@ onBeforeUnmount(() => {
       <div v-else-if="tab === 'runs'" class="flows-page">
     <aside class="agents-flow-list flows-card" data-ui="flow.run-ledger">
       <h4>{{ AGENT_WORKBENCH_COPY.runLedger }}</h4>
-      <button v-for="run in runs" :key="run.runId" type="button"
+      <GcBareButton v-for="run in runs" :key="run.runId" type="button"
         :class="{ selected: showRun && runId === run.runId }"
         :aria-pressed="showRun && runId === run.runId"
         @click="emit('selectRun', run.runId)">
         {{ runTitle(run) }}<small>{{ run.runId }}</small>
-      </button>
+      </GcBareButton>
       <p v-if="runs?.length === 0">
         {{ runsPhase === 'ready' ? AGENT_WORKBENCH_COPY.noRuns : '' }}
       </p>
@@ -1068,10 +1064,10 @@ onBeforeUnmount(() => {
         <div v-if="!runUnavailable && (availableExecutions.length > 0 || selectedExecution !== null)" class="flows-executions"
           :class="{ 'flows-executions--opened': executionList.phase !== 'available' }" data-ui="flow.executions">
           <nav v-if="executionList.phase === 'available'" class="flows-execution-list">
-            <button v-for="execution in availableExecutions" :key="execution.id" type="button" :data-execution="execution.id"
+            <GcBareButton v-for="execution in availableExecutions" :key="execution.id" type="button" :data-execution="execution.id"
               :aria-current="selectedExecutionId === execution.id ? 'true' : undefined" @click="openExecution(execution.id)">
             {{ execution.id }} · {{ FLOW_COPY.version }} {{ execution.version }} · {{ visibleFlowState(execution.state) }}
-            </button>
+            </GcBareButton>
           </nav>
           <template v-if="selectedExecution">
             <div class="flows-execution-canvas" data-ui="flow.execution-canvas">
@@ -1087,7 +1083,7 @@ onBeforeUnmount(() => {
                 <p>{{ selectedExecution.package.title }}</p>
                 <p>{{ selectedExecution.package.brief }}</p>
                 <h5>{{ FLOW_COPY.agentRuns }}</h5>
-                <ul><li v-for="id in selectedExecutionNode.agentRunIds" :key="id"><button type="button" @click="emit('openRun', id as AgentRunId)">{{ id }}</button></li></ul>
+                <ul><li v-for="id in selectedExecutionNode.agentRunIds" :key="id"><GcBareButton type="button" @click="emit('openRun', id as AgentRunId)">{{ id }}</GcBareButton></li></ul>
                 <h5>{{ FLOW_COPY.localPullRequests }}</h5>
                 <ul><li v-for="id in selectedExecutionNode.localPullRequestIds" :key="id">{{ id }}</li></ul>
                 <h5>{{ FLOW_COPY.reviewVerdicts }}</h5>
@@ -1124,10 +1120,10 @@ onBeforeUnmount(() => {
         <div class="flows-simulation-bar">
           <p>{{ FLOW_COPY.simulationNoWorkers }}</p>
           <label v-for="node in branchingNodes" :key="node.id">{{ node.label }}
-            <select v-model="choices[node.id]">
+            <GcSelect v-model="choices[node.id]">
               <option disabled value="">{{ FLOW_COPY.chooseOutcome }}</option>
               <option v-for="outcome in nodeType(node.type)?.outcomes ?? []" :key="outcome" :value="outcome">{{ outcome }}</option>
-            </select>
+            </GcSelect>
           </label>
           <GcButton variant="primary" :disabled="!canSaveVersion" data-ui="flow.simulate" @click="runSimulation">{{ FLOW_COPY.simulationRun }}</GcButton>
         </div>
@@ -1145,11 +1141,11 @@ onBeforeUnmount(() => {
         <div class="flows-editor-bar">
           <div class="flows-actions">
             <div class="flows-segmented" role="group" :aria-label="FLOW_COPY.editorMode">
-              <button type="button" :aria-pressed="editor === 'visual'" data-ui="flow.editor.visual" @click="switchEditor('visual')">{{ FLOW_COPY.visual }}</button>
-              <button type="button" :aria-pressed="editor === 'yaml'" data-ui="flow.editor.yaml" @click="switchEditor('yaml')">{{ FLOW_COPY.yaml }}</button>
+              <GcBareButton type="button" :aria-pressed="editor === 'visual'" data-ui="flow.editor.visual" @click="switchEditor('visual')">{{ FLOW_COPY.visual }}</GcBareButton>
+              <GcBareButton type="button" :aria-pressed="editor === 'yaml'" data-ui="flow.editor.yaml" @click="switchEditor('yaml')">{{ FLOW_COPY.yaml }}</GcBareButton>
             </div>
-            <button type="button" class="flows-icon-button" :title="FLOW_COPY.undo" :aria-label="FLOW_COPY.undo" :disabled="past.length === 0" data-ui="flow.undo" @click="undo">↶</button>
-            <button type="button" class="flows-icon-button" :title="FLOW_COPY.redo" :aria-label="FLOW_COPY.redo" :disabled="future.length === 0" data-ui="flow.redo" @click="redo">↷</button>
+            <GcBareButton type="button" class="flows-icon-button" :title="FLOW_COPY.undo" :aria-label="FLOW_COPY.undo" :disabled="past.length === 0" data-ui="flow.undo" @click="undo">↶</GcBareButton>
+            <GcBareButton type="button" class="flows-icon-button" :title="FLOW_COPY.redo" :aria-label="FLOW_COPY.redo" :disabled="future.length === 0" data-ui="flow.redo" @click="redo">↷</GcBareButton>
           </div>
           <div class="flows-actions">
             <GcButton :disabled="pending" data-ui="flow.save-draft" @click="saveDraft">{{ FLOW_COPY.saveDraft }}</GcButton>
@@ -1167,24 +1163,24 @@ onBeforeUnmount(() => {
             <GcEmptyState v-if="!selectedNode" icon="file" :line="FLOW_COPY.noNode" />
             <template v-else>
               <strong>{{ selectedNode.type }}</strong>
-              <label>{{ FLOW_COPY.nodeLabel }}<input ref="labelInput" :value="selectedNode.label" data-ui="flow.node-label" @change="setNodeLabel(($event.target as HTMLInputElement).value)"></label>
+              <label>{{ FLOW_COPY.nodeLabel }}<GcTextInput ref="labelInput" :value="selectedNode.label" data-ui="flow.node-label" @change="setNodeLabel(($event.target as HTMLInputElement).value)" /></label>
               <template v-if="selectedNode.type === 'agents.run'">
-                <label>{{ FLOW_COPY.role }}<input :value="selectedNode.settings?.role ?? ''" @change="setNodeSetting('role', ($event.target as HTMLInputElement).value)"></label>
-                <label>{{ FLOW_COPY.provider }}<select :value="selectedNode.settings?.provider ?? ''" @change="setNodeSetting('provider', ($event.target as HTMLSelectElement).value)">
+                <label>{{ FLOW_COPY.role }}<GcTextInput :value="selectedNode.settings?.role ?? ''" @change="setNodeSetting('role', ($event.target as HTMLInputElement).value)" /></label>
+                <label>{{ FLOW_COPY.provider }}<GcSelect :value="selectedNode.settings?.provider ?? ''" @change="setNodeSetting('provider', ($event.target as HTMLSelectElement).value)">
                   <option v-for="provider in FLOW_PROVIDERS" :key="provider" :value="provider">{{ provider }}</option>
-                </select></label>
-                <label>{{ FLOW_COPY.concurrency }}<input type="number" min="1" :max="draft.limits.max_parallel_agents" :value="selectedNode.settings?.concurrency ?? FLOW_DEFAULT_CONCURRENCY" @change="setNodeSetting('concurrency', ($event.target as HTMLInputElement).value)"></label>
-                <label>{{ FLOW_COPY.workspace }}<select :value="selectedNode.settings?.workspace ?? FLOW_WORKSPACE" @change="setNodeSetting('workspace', ($event.target as HTMLSelectElement).value)"><option :value="FLOW_WORKSPACE">{{ FLOW_WORKSPACE }}</option></select></label>
+                </GcSelect></label>
+                <label>{{ FLOW_COPY.concurrency }}<GcTextInput type="number" min="1" :max="draft.limits.max_parallel_agents" :value="selectedNode.settings?.concurrency ?? FLOW_DEFAULT_CONCURRENCY" @change="setNodeSetting('concurrency', ($event.target as HTMLInputElement).value)" /></label>
+                <label>{{ FLOW_COPY.workspace }}<GcSelect :value="selectedNode.settings?.workspace ?? FLOW_WORKSPACE" @change="setNodeSetting('workspace', ($event.target as HTMLSelectElement).value)"><option :value="FLOW_WORKSPACE">{{ FLOW_WORKSPACE }}</option></GcSelect></label>
               </template>
-              <label v-if="selectedNode.type === 'control.retry'">{{ FLOW_COPY.maxAttempts }}<input type="number" min="1" :max="FLOW_MAX_RETRIES" :value="selectedNode.settings?.max_attempts ?? FLOW_DEFAULT_RETRIES" @change="setNodeSetting('max_attempts', ($event.target as HTMLInputElement).value)"></label>
+              <label v-if="selectedNode.type === 'control.retry'">{{ FLOW_COPY.maxAttempts }}<GcTextInput type="number" min="1" :max="FLOW_MAX_RETRIES" :value="selectedNode.settings?.max_attempts ?? FLOW_DEFAULT_RETRIES" @change="setNodeSetting('max_attempts', ($event.target as HTMLInputElement).value)" /></label>
               <div v-if="nodeProblems(selectedNode, draft).length" class="flows-validation">
                 <h4>{{ FLOW_COPY.validation }}</h4>
                 <p v-for="problem in nodeProblems(selectedNode, draft)" :key="problem">{{ problem }}</p>
               </div>
             </template>
             <div class="flows-limits">
-              <label>{{ FLOW_COPY.maxParallelAgents }}<input type="number" min="1" :max="FLOW_MAX_PARALLEL_AGENTS" :value="draft.limits.max_parallel_agents" @change="edit(definition => { definition.limits.max_parallel_agents = Number(($event.target as HTMLInputElement).value) })"></label>
-              <label>{{ FLOW_COPY.maxSteps }}<input type="number" min="1" :max="FLOW_MAX_STEPS" :value="draft.limits.max_steps" @change="edit(definition => { definition.limits.max_steps = Number(($event.target as HTMLInputElement).value) })"></label>
+              <label>{{ FLOW_COPY.maxParallelAgents }}<GcTextInput type="number" min="1" :max="FLOW_MAX_PARALLEL_AGENTS" :value="draft.limits.max_parallel_agents" @change="edit(definition => { definition.limits.max_parallel_agents = Number(($event.target as HTMLInputElement).value) })" /></label>
+              <label>{{ FLOW_COPY.maxSteps }}<GcTextInput type="number" min="1" :max="FLOW_MAX_STEPS" :value="draft.limits.max_steps" @change="edit(definition => { definition.limits.max_steps = Number(($event.target as HTMLInputElement).value) })" /></label>
             </div>
           </aside>
         </div>
@@ -1254,9 +1250,6 @@ onBeforeUnmount(() => {
 .flows-execution-panel { border-right: 0; border-left: var(--gc-size-1) solid var(--gc-bd); overflow-wrap: anywhere; }
 .flows-execution-panel h4, .flows-execution-panel h5 { margin: var(--gc-size-12) 0 var(--gc-size-8); font-weight: 650; }
 .flows-execution-panel li { margin: var(--gc-size-4) 0; font-size: var(--gc-size-12); }
-.flows-start { display: grid; gap: var(--gc-size-12); align-content: start; }
-.flows-start label { display: grid; gap: var(--gc-size-4); }
-.flows-start input, .flows-start textarea { padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-panel); color: var(--gc-tx); }
 .flows-title { display: grid; gap: var(--gc-size-4); min-width: 0; }
 .flows-title p { white-space: normal; }
 .flows-head { flex: none; flex-wrap: wrap; align-items: flex-start; }
@@ -1264,11 +1257,6 @@ onBeforeUnmount(() => {
 .flows-card { min-width: 0; padding: var(--gc-size-16); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); }
 .flows-graph-card { overflow: auto; }
 .flows-overview-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(var(--gc-size-260), 1fr); gap: var(--gc-size-16); align-items: start; }
-.flows-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gc-size-12); }
-.flows-form-wide { grid-column: 1 / -1; }
-.flows-start input, .flows-start textarea { width: 100%; min-width: 0; }
-.flows-start textarea { min-height: var(--gc-size-96); }
-.flows-start button { justify-self: start; }
 .flows-latest { display: grid; gap: var(--gc-size-8); }
 .flows-version-actions { display: flex; gap: var(--gc-size-8); margin-left: auto; }
 .flows-segmented { display: flex; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); overflow: hidden; }
@@ -1278,5 +1266,5 @@ onBeforeUnmount(() => {
 .flows-icon-button:disabled { color: var(--gc-tx3); }
 .flows-simulation-bar { flex-wrap: wrap; }
 .flows-stepper { flex: none; min-height: var(--gc-size-56); }
-@media (max-width: 900px) { .flows-overview-grid, .flows-form-grid { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .flows-overview-grid { grid-template-columns: 1fr; } }
 </style>

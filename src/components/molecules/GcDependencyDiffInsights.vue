@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcBareButton from '@/components/atoms/GcBareButton.vue'
 import { computed, watch } from 'vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
@@ -9,7 +10,7 @@ import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import { useDependencyDiffInsights } from '@/composables/useDependencyDiffInsights'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
-import type { ReviewCanvasRect } from '@/composables/useReviewCanvasViewport'
+import type { CanvasRect } from '@/composables/useCanvasViewport'
 import {
   DEPENDENCY_DETAIL_ICONS, DEPENDENCY_HEADER_CLASSES, DEPENDENCY_INTEGRATION_COPY as COPY,
   DEPENDENCY_SETTINGS_SECTION, DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY, DEPENDENCY_SUMMARY_COPY,
@@ -20,7 +21,7 @@ import type { DependencyIdentity } from '@/types/generated/bindings'
 
 const props = defineProps<{
   context: DependencyDiffContext
-  visibleRect?: ReviewCanvasRect
+  visibleRect?: CanvasRect
   embeddedPane?: boolean
 }>()
 const emit = defineEmits<{ details: [anchor: HTMLElement | null] }>()
@@ -124,7 +125,7 @@ async function details(identity: DependencyIdentity): Promise<void> {
         v-slot="{ describedBy }"
         :text="COPY.onlineScan"
       >
-        <button
+        <GcBareButton
           type="button"
           :class="DEPENDENCY_HEADER_CLASSES.button"
           :disabled="insights.status.value === 'loading'"
@@ -138,13 +139,13 @@ async function details(identity: DependencyIdentity): Promise<void> {
             size="branch"
             aria-hidden="true"
           />
-        </button>
+        </GcBareButton>
       </GcTooltip>
       <GcTooltip
         v-slot="{ describedBy }"
         :text="COPY.openDependencySettings"
       >
-        <button
+        <GcBareButton
           type="button"
           :class="DEPENDENCY_HEADER_CLASSES.button"
           :aria-label="COPY.openDependencySettings"
@@ -157,7 +158,7 @@ async function details(identity: DependencyIdentity): Promise<void> {
             size="branch"
             aria-hidden="true"
           />
-        </button>
+        </GcBareButton>
       </GcTooltip>
     </span>
   </div>

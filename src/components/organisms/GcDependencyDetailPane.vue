@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcBareButton from '@/components/atoms/GcBareButton.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import GcDefinitionList from '@/components/atoms/GcDefinitionList.vue'
@@ -147,14 +148,14 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
       <h2 class="min-w-0 break-words text-gc-13 font-semibold leading-gc-identity text-tx">
         {{ store.selection?.identity.name ?? COPY.title }}
       </h2>
-      <button
+      <GcBareButton
         type="button"
         class="rounded-gc-3 px-gc-6 py-gc-4 text-tx3 hover:bg-elev"
         :aria-label="COPY.close"
         @click="close"
       >
         <GcIcon name="close" />
-      </button>
+      </GcBareButton>
     </header>
     <p v-if="store.selection === null">
       {{ COPY.empty }}
@@ -196,7 +197,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         role="group"
         class="flex flex-wrap gap-gc-8"
       >
-        <button
+        <GcBareButton
           type="button"
           data-sync-corpus
           :class="DEPENDENCY_ACTION_CLASSES"
@@ -205,8 +206,8 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         >
           <GcIcon name="remote" />
           {{ COPY.sync }}
-        </button>
-        <button
+        </GcBareButton>
+        <GcBareButton
           type="button"
           data-scan-dependency
           :class="DEPENDENCY_ACTION_CLASSES"
@@ -216,7 +217,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         >
           <GcIcon name="scanSearch" />
           {{ DEPENDENCY_INTEGRATION_COPY.onlineScan }}
-        </button>
+        </GcBareButton>
       </div>
       <p class="leading-gc-description text-tx3">
         {{ onlineEnabled ? DEPENDENCY_INTEGRATION_COPY.onlineEnabled : DEPENDENCY_INTEGRATION_COPY.onlineDisabled }}
@@ -226,7 +227,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
       </p>
     </section>
     <div class="flex flex-wrap gap-gc-8">
-      <button
+      <GcBareButton
         type="button"
         data-refresh-dependency
         :class="DEPENDENCY_ACTION_CLASSES"
@@ -235,7 +236,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
       >
         <GcIcon name="clock" />
         {{ COPY.refresh }}
-      </button>
+      </GcBareButton>
     </div>
     <template v-if="sections !== null">
       <GcDefinitionList
@@ -350,7 +351,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         {{ COPY.comparison }}
       </h3>
       <div class="flex flex-wrap items-center gap-gc-8">
-        <button
+        <GcBareButton
           type="button"
           data-compare
           :class="DEPENDENCY_ACTION_CLASSES"
@@ -359,7 +360,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         >
           <GcIcon name="fileDiff" />
           {{ COPY.compare }}
-        </button>
+        </GcBareButton>
         <p
           v-if="store.comparison.status !== 'loading'"
           role="status"
@@ -406,7 +407,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         {{ COPY.corpus }}
       </h3>
       <div class="flex flex-wrap items-center gap-gc-8">
-        <button
+        <GcBareButton
           type="button"
           :class="DEPENDENCY_ACTION_CLASSES"
           :disabled="store.corpus.status === 'loading'"
@@ -414,7 +415,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         >
           <GcIcon name="search" />
           {{ COPY.corpusStatus }}
-        </button>
+        </GcBareButton>
         <p
           v-if="store.corpus.status !== 'loading'"
           role="status"

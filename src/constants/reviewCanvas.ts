@@ -35,11 +35,7 @@ export const REVIEW_CANVAS_PAN_WHEEL_FACTOR = 1
 export const REVIEW_CANVAS_CENTER_MOTION_MS = 220
 export const REVIEW_CANVAS_DRAG_THRESHOLD_PX = 4
 
-export const REVIEW_CANVAS_MINIMAP = {
-  width: 180,
-  height: 120,
-  minNodes: 1,
-} as const
+export const REVIEW_CANVAS_MINIMAP = { minNodes: 1 } as const
 
 export const REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX = 640
 export const REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX = 480
@@ -69,9 +65,8 @@ export const REVIEW_CANVAS_PAN_BLOCKED_SELECTOR = [
   REVIEW_CANVAS_SCROLLABLE_SELECTOR,
   '.diff-line',
   '[data-review-canvas-no-pan]',
+  '[data-canvas-no-pan]',
 ].join(', ')
-
-export const REVIEW_CANVAS_MINIMAP_DOT_PX = 2
 
 export const REVIEW_CANVAS_MAX_RELATION_EDGES = 400
 

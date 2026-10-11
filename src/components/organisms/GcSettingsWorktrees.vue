@@ -17,10 +17,10 @@ watch(() => settings.settings.worktrees.branchPrefix, value => { prefix.value = 
 <template>
   <GcSettingsGroup :title="copy.group">
     <GcSettingsRow :label="copy.parent" :description="copy.parentHint">
-      <GcSettingsTextInput v-model="parent" :label="copy.parent" :disabled="settings.busy || !settings.loaded" @blur="settings.setWorktreeParentTemplate(parent)" />
+      <GcSettingsTextInput v-model="parent" :label="copy.parent" :placeholder="copy.parentPlaceholder" mono :disabled="settings.busy || !settings.loaded" @blur="settings.setWorktreeParentTemplate(parent)" />
     </GcSettingsRow>
     <GcSettingsRow :label="copy.prefix" :description="copy.prefixHint">
-      <GcSettingsTextInput v-model="prefix" :label="copy.prefix" :disabled="settings.busy || !settings.loaded" @blur="settings.setWorktreeBranchPrefix(prefix)" />
+      <GcSettingsTextInput v-model="prefix" :label="copy.prefix" :placeholder="copy.prefixPlaceholder" :disabled="settings.busy || !settings.loaded" @blur="settings.setWorktreeBranchPrefix(prefix)" />
     </GcSettingsRow>
     <GcSettingsRow :label="copy.prune" :description="copy.pruneHint" control-id="worktree-prune-on-open">
       <GcSettingsToggle id="worktree-prune-on-open" :checked="settings.settings.worktrees.pruneStaleOnOpen" :disabled="settings.busy || !settings.loaded" @change="settings.setWorktreePruneOnOpen($event)" />

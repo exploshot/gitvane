@@ -26,10 +26,11 @@ describe('agent runtime settings', () => {
     settings.loaded = true
     const wrapper = mount(GcSettingsAgents, { global: { plugins: [pinia] } })
     await flushPromises()
-    expect(wrapper.text()).toContain('Not installed')
+    expect(wrapper.findAll('[title="Not installed on host"]')).toHaveLength(3)
+    expect(wrapper.findAll('button:disabled').length).toBeGreaterThan(0)
     expect(wrapper.text()).toContain('No persistent MCP endpoint')
-    await wrapper.get('input[type="number"]').setValue('3')
-    await wrapper.findAll('button').find(button => button.text() === 'Apply')?.trigger('click')
+    await wrapper.get('#agent-concurrency').setValue('3')
+    await wrapper.get('#agent-concurrency').trigger('keydown.enter')
     await flushPromises()
     expect(settings.settings.agents.maxConcurrentAgents).toBe(3)
     expect(commands.saveAppSettings).toHaveBeenCalled()
@@ -42,10 +43,21 @@ describe('agent runtime settings', () => {
     const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [pinia] } })
     await flushPromises()
     expect(wrapper.text()).toContain('MicroVM')
-    await wrapper.get('input[type="number"]').setValue('3')
-    await wrapper.findAll('button').find(button => button.text() === 'Apply')?.trigger('click')
+    await wrapper.get('#cpuCount').setValue('3')
+    await wrapper.get('#cpuCount').trigger('blur')
     await flushPromises()
     expect(settings.settings.sandboxing.cpuCount).toBe(3)
     expect(commands.saveAppSettings).toHaveBeenCalled()
+  })
+
+  it('shows the typed fallback reason beside the effective backend', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: true, effectiveBackend: 'osSandbox',
+      fallbackReason: 'missingKvm', mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const pinia = createPinia()
+    const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('KVM is unavailable on this host · OS sandbox active')
   })
 })

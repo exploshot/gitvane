@@ -52,10 +52,7 @@ function saveFontSize(): void {
 </script>
 
 <template>
-  <GcSettingsGroup v-if="section.comingSoon" :title="SETTINGS_DETAIL_COPY.unavailableGroup">
-    <p class="gc-settings-row gc-settings-description" role="status">{{ SETTINGS_DETAIL_COPY.plannedReason }}</p>
-  </GcSettingsGroup>
-  <GcSettingsGroup v-else-if="section.id === 'general'" :title="SETTINGS_DETAIL_COPY.preferences">
+  <GcSettingsGroup v-if="section.id === 'general'" :title="SETTINGS_DETAIL_COPY.preferences">
     <GcSettingsRow :label="SETTINGS_COPY.restoreSessionLabel" :description="SETTINGS_COPY.restoreSessionHint" control-id="restore-session">
       <GcSettingsToggle id="restore-session" :checked="restoreSessionOnLaunch" :disabled="busy || !loaded" @change="settings.setRestoreSessionOnLaunch($event)" />
     </GcSettingsRow>

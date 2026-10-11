@@ -23,7 +23,6 @@ export interface SettingsSection {
   id: SettingsSectionId
   label: string
   group: SettingsGroupId
-  comingSoon: boolean
 }
 
 export const SETTINGS_GROUPS = [
@@ -35,19 +34,19 @@ export const SETTINGS_GROUPS = [
 ] as const satisfies readonly { id: SettingsGroupId; label: string }[]
 
 export const SETTINGS_SECTIONS = [
-  { id: 'general', label: 'General', group: 'application', comingSoon: false },
-  { id: 'appearance', label: 'Appearance', group: 'application', comingSoon: false },
-  { id: 'keyboard', label: 'Keyboard', group: 'application', comingSoon: false },
-  { id: 'engine', label: 'Engine & remotes', group: 'git', comingSoon: false },
-  { id: 'signing', label: 'Commit signing', group: 'git', comingSoon: false },
-  { id: 'worktrees', label: 'Worktrees', group: 'git', comingSoon: false },
-  { id: 'accounts', label: 'Git host accounts', group: 'connections', comingSoon: false },
-  { id: 'agents', label: 'Agents & MCP', group: 'orchestration', comingSoon: false },
-  { id: 'providers', label: 'Model providers', group: 'orchestration', comingSoon: false },
-  { id: 'sandboxing', label: 'Sandboxing', group: 'orchestration', comingSoon: false },
-  { id: 'storage', label: 'Storage & cache', group: 'system', comingSoon: false },
-  { id: 'performance', label: 'Performance', group: 'system', comingSoon: false },
-  { id: 'about', label: 'About', group: 'system', comingSoon: false },
+  { id: 'general', label: 'General', group: 'application' },
+  { id: 'appearance', label: 'Appearance', group: 'application' },
+  { id: 'keyboard', label: 'Keyboard', group: 'application' },
+  { id: 'engine', label: 'Engine & remotes', group: 'git' },
+  { id: 'signing', label: 'Commit signing', group: 'git' },
+  { id: 'worktrees', label: 'Worktrees', group: 'git' },
+  { id: 'accounts', label: 'Git host accounts', group: 'connections' },
+  { id: 'agents', label: 'Agents & MCP', group: 'orchestration' },
+  { id: 'providers', label: 'Model providers', group: 'orchestration' },
+  { id: 'sandboxing', label: 'Sandboxing', group: 'orchestration' },
+  { id: 'storage', label: 'Storage & cache', group: 'system' },
+  { id: 'performance', label: 'Performance', group: 'system' },
+  { id: 'about', label: 'About', group: 'system' },
 ] as const satisfies readonly SettingsSection[]
 
 export const DEFAULT_SETTINGS_SECTION: SettingsSectionId = 'general'
@@ -119,6 +118,18 @@ export const SETTINGS_TOAST_KEYS = {
   agentStatus: 'settings-agent-status',
 } as const
 
+export const NUMERIC_SETTING_COPY = {
+  reset: 'Reset to default',
+  invalid: 'Enter a valid number.',
+  rangeHint: (minimum: string, maximum: string, defaultValue: string) => `${minimum}–${maximum} · default ${defaultValue}`,
+} as const
+
+export const NUMERIC_SETTING_UNITS = {
+  bytes: 'B', mebibytes: 'MiB', gibibytes: 'GiB', seconds: 's', minutes: 'min',
+  milliseconds: 'ms', cores: 'cores', count: '',
+} as const
+export const NUMERIC_SETTING_GROUPING_LOCALE = 'en-US'
+
 export const AGENT_SETTINGS_MIN_CONCURRENCY = 1
 export const AGENT_SETTINGS_MAX_CONCURRENCY = 16
 export const AGENT_SETTINGS_DEFAULT_CONCURRENCY = 4
@@ -139,35 +150,41 @@ export const AGENT_CLI_OPTIONS = [
   { value: 'codex', label: 'Codex' },
   { value: 'claudeCode', label: 'Claude Code' },
 ] as const
+export const AGENT_CLI_LABELS = { codex: 'Codex', claudeCode: 'Claude Code' } as const
 export const AGENT_NETWORK_OPTIONS = [
   { value: 'off', label: 'Off' },
   { value: 'allowlist', label: 'Allowlist' },
 ] as const
+export const AGENT_NETWORK_LABELS = { off: 'Off', allowlist: 'Allowlist' } as const
 export const AGENT_SETTINGS_COPY = {
   cliGroup: 'Default agent CLI by role',
   reviewer: 'Reviewer', feature: 'Feature', conflict: 'Conflict',
   concurrencyGroup: 'Agent scheduler',
   concurrency: 'Maximum concurrent agents',
-  concurrencyHint: `From ${AGENT_SETTINGS_MIN_CONCURRENCY} to ${AGENT_SETTINGS_MAX_CONCURRENCY}. Applies to queued runs and flow authors.`,
-  mcpGroup: 'MCP endpoint', endpoint: 'Address', endpointState: 'State',
-  endpointUnavailable: 'No persistent MCP endpoint is shipped with the app.',
-  unavailable: 'Unavailable',
+  concurrencyHint: 'Applies to queued runs and flow authors.',
+  mcpGroup: 'MCP endpoint', endpoint: 'Endpoint',
+  endpointUnavailable: 'No persistent MCP endpoint is available.',
+  endpointAvailable: 'Available for local agent tools.',
+  available: 'Available', unavailable: 'Unavailable',
   installed: 'Installed on host', missing: 'Not installed on host',
   statusFailed: 'Could not read agent runtime state.',
   invalidValue: 'The value is outside the supported range.',
-  apply: 'Apply',
+  liveGroup: 'Agent defaults', liveConcurrency: 'Concurrent agents',
+  liveRole: (role: string, cli: string) => `${role} · ${cli}`,
 } as const
 export const SANDBOX_SETTINGS_COPY = {
   backendGroup: 'Isolation', backend: 'Preferred backend', microVm: 'MicroVM',
   effective: 'Effective backend', osSandbox: 'OS sandbox', unavailable: 'Unavailable',
   osSandboxHint: 'An active repository must opt in to OS sandbox agents.',
-  fallback: 'Fallback reason',
   networkGroup: 'Network', network: 'Agent network policy',
   networkHint: 'The OS sandbox always blocks network. The microVM uses the configured provider allowlist.',
-  limitsGroup: 'MicroVM resource limits', cpu: 'CPU cores', memory: 'Memory bytes',
-  runtime: 'Wall-clock seconds', output: 'Output bytes',
+  limitsGroup: 'MicroVM resource limits', cpu: 'CPU cores', memory: 'Memory',
+  runtime: 'Wall-clock limit', output: 'Output limit',
   processRuntime: 'The wall-clock limit also applies to OS-sandboxed agent processes.',
-  apply: 'Apply',
+  liveGroup: 'Effective isolation', liveNetwork: 'Network policy', liveLimits: 'Resource limits',
+  fallbackSummary: (reason: string) => `${reason.replace(/\.$/, '')} · OS sandbox active`,
+  networkOff: 'Off (OS sandbox)',
+  liveLimit: (label: string, value: string) => `${label}: ${value}`,
 } as const
 export const SANDBOX_FALLBACK_REASONS: Readonly<Record<string, string>> = {
   missingKvm: 'KVM is unavailable on this host.',
@@ -214,7 +231,7 @@ export const SETTINGS_DESCRIPTIONS = {
   general: 'Choose how GitVane opens and restores your workspace.',
   appearance: 'Adjust the colours, type and spacing of the interface.',
   keyboard: 'Keyboard shortcuts available throughout GitVane.',
-  engine: 'Inspect repository remotes, run fetch or push, and review remote deployment approvals.',
+  engine: 'Configure branch integration, inspect remotes and review deployment approvals.',
   signing: 'Configure the identity used to sign commits.',
   worktrees: 'Manage defaults for isolated repository worktrees.',
   accounts: 'Connect or disconnect GitHub and GitLab accounts used for repository issues and pull requests.',
@@ -227,9 +244,9 @@ export const SETTINGS_DESCRIPTIONS = {
 } as const satisfies Record<SettingsSectionId, string>
 
 export const SETTINGS_SECTION_ICONS = {
-  general: 'settings', appearance: 'eye', keyboard: 'keyboard', engine: 'branch',
-  signing: 'check', worktrees: 'worktree', accounts: 'pullRequests', agents: 'agents', providers: 'layers',
-  sandboxing: 'panelRightClose', storage: 'stash', performance: 'clock', about: 'circleDot',
+  general: 'settings', appearance: 'palette', keyboard: 'keyboard', engine: 'branch',
+  signing: 'key', worktrees: 'worktree', accounts: 'globe', agents: 'agents', providers: 'layers',
+  sandboxing: 'shield', storage: 'database', performance: 'gauge', about: 'info',
 } as const satisfies Record<SettingsSectionId, IconName>
 
 const SESSION_TAB_COUNT_NONE = 0
@@ -254,11 +271,9 @@ export const SETTINGS_DETAIL_COPY = {
   shortcuts: 'Available shortcuts', keyboardEffect: 'Shortcuts can be changed in Settings.',
   performanceEffect: 'History page size',
   storeRecords: 'Cache records', application: 'This installation',
-  planned: 'On the roadmap', plannedReason: 'This section is planned for a future release. There is nothing to configure yet.',
   disk: 'Disk usage unavailable', diskReason: 'The store reports record counts, not disk usage in bytes.',
   applicationUnavailable: 'Application identity has not been returned.',
   preferences: 'Preferences', shortcutsGroup: 'Keyboard shortcuts', storeGroup: 'Cache database',
-  unavailableGroup: 'Availability',
   settingsUnavailable: 'Current settings have not been loaded. Retry by reopening Settings.',
 } as const
 
@@ -441,6 +456,8 @@ export const WORKTREE_SETTINGS_COPY = {
   prefix: 'Branch name prefix', prefixHint: 'Prepended to new worktree branch names.',
   prune: 'Prune stale worktrees when opening a repository', pruneHint: 'Runs as a background job.',
   pruneJob: 'Pruning stale worktrees', pruneFailed: 'Could not prune stale worktrees.',
+  parentPlaceholder: 'Repository parent · e.g. /Worktrees/{repo}',
+  prefixPlaceholder: 'No prefix · e.g. feature/',
 } as const
 
 export const SIGNING_COPY = {
@@ -448,6 +465,9 @@ export const SIGNING_COPY = {
   format: 'Signing format', key: 'Signing key', keyHint: 'OpenPGP or X.509 key ID, or SSH public key file path.',
   commits: 'Sign commits by default', tags: 'Sign tags by default',
   gpgProgram: 'GPG program override', sshProgram: 'SSH signing program override',
+  keyPlaceholder: 'e.g. ~/.ssh/id_ed25519.pub',
+  gpgProgramPlaceholder: 'Uses gpg from PATH',
+  sshProgramPlaceholder: 'Uses Git default SSH signer',
   loadFailed: 'Could not load Git signing configuration.', saveFailed: 'Could not save Git signing configuration.',
   unset: 'Unset', source: (value: string, level: string | null) => `${value} · ${level ?? 'default'}`,
 } as const

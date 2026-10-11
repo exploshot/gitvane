@@ -9,7 +9,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { useSigningStore } from '@/stores/signing'
 import type { SettingsSection } from '@/constants/settings'
 
-const section: SettingsSection = { id: 'engine', label: 'Engine & remotes', group: 'git', comingSoon: false }
+const section: SettingsSection = { id: 'engine', label: 'Engine & remotes', group: 'git' }
 
 describe('GcSettingsLiveEffect', () => {
   it('hides branch loading and shows unavailable state instead of Detached HEAD', async () => {
@@ -28,13 +28,31 @@ describe('GcSettingsLiveEffect', () => {
     const pinia = createPinia()
     useSigningStore(pinia).value = { global: { format: 'ssh', key: null, commitSign: true, tagSign: false, gpgProgram: null, sshProgram: null }, effective: null }
     useSettingsStore(pinia).settings.worktrees = { defaultParentTemplate: '/trees/{repo}', branchPrefix: 'task/', pruneStaleOnOpen: true }
-    const signingSection: SettingsSection = { id: 'signing', label: 'Commit signing', group: 'git', comingSoon: false }
-    const worktreeSection: SettingsSection = { id: 'worktrees', label: 'Worktrees', group: 'git', comingSoon: false }
+    const signingSection: SettingsSection = { id: 'signing', label: 'Commit signing', group: 'git' }
+    const worktreeSection: SettingsSection = { id: 'worktrees', label: 'Worktrees', group: 'git' }
     const signing = mount(GcSettingsLiveEffect, { props: { section: signingSection }, global: { plugins: [pinia] } })
     const worktrees = mount(GcSettingsLiveEffect, { props: { section: worktreeSection }, global: { plugins: [pinia] } })
     expect(signing.text()).toContain('ssh')
     expect(worktrees.text()).toContain('/trees/{repo}')
     expect(worktrees.text()).not.toContain('On the roadmap')
+  })
+
+  it('summarizes agent roles, concurrency and sandbox status from settings and IPC', () => {
+    const pinia = createPinia()
+    const settings = useSettingsStore(pinia)
+    settings.loaded = true
+    settings.settings.agents = { reviewerCli: 'codex', featureCli: 'claudeCode', conflictCli: 'codex', maxConcurrentAgents: 3 }
+    settings.agentStatus = { codexInstalled: true, claudeCodeInstalled: true, effectiveBackend: 'osSandbox',
+      fallbackReason: 'missingKvm', mcpEndpointEnabled: false, mcpEndpointAddress: null }
+    const agents = mount(GcSettingsLiveEffect, { props: { section: { id: 'agents', label: 'Agents & MCP', group: 'orchestration' } }, global: { plugins: [pinia] } })
+    const sandbox = mount(GcSettingsLiveEffect, { props: { section: { id: 'sandboxing', label: 'Sandboxing', group: 'orchestration' } }, global: { plugins: [pinia] } })
+    expect(agents.text()).toContain('Feature · Claude Code')
+    expect(agents.text()).toContain('3')
+    expect(sandbox.text()).toContain('OS sandbox')
+    expect(sandbox.text()).toContain('KVM is unavailable')
+    expect(sandbox.text()).toContain('Off (OS sandbox)')
+    expect(sandbox.text()).toContain('1 GiB')
+    expect(sandbox.text()).not.toContain('On the roadmap')
   })
 
 })

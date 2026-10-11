@@ -1,33 +1,31 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted } from 'vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
-import GcTextInput from '@/components/atoms/GcTextInput.vue'
-import GcButton from '@/components/atoms/GcButton.vue'
-import { AGENT_CLI_OPTIONS, AGENT_CONCURRENCY_CONTROL_ID, AGENT_SETTINGS_COPY as copy, AGENT_SETTINGS_MAX_CONCURRENCY, AGENT_SETTINGS_MIN_CONCURRENCY } from '@/constants/settings'
+import GcNumericSetting from '@/components/molecules/GcNumericSetting.vue'
+import { AGENT_CLI_OPTIONS, AGENT_CONCURRENCY_CONTROL_ID, AGENT_SETTINGS_COPY as copy, AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, AGENT_SETTINGS_MIN_CONCURRENCY, NUMERIC_SETTING_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
+import { useToastStore } from '@/stores/toasts'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import type { AppSettings } from '@/types/generated/bindings'
 
 const settings = useSettingsStore()
+const toasts = useToastStore()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => settings.agentStatusLoading,
   subject: () => copy.cliGroup, failure: () => null })
-const concurrency = ref(String(settings.settings.agents.maxConcurrentAgents))
-watch(() => settings.settings.agents.maxConcurrentAgents, value => { concurrency.value = String(value) })
 onMounted(() => { void settings.loadAgentStatus() })
-const cliOptions = computed(() => AGENT_CLI_OPTIONS.map(option => ({
-  ...option,
-  label: `${option.label} · ${option.value === 'codex'
-    ? settings.agentStatus?.codexInstalled ? copy.installed : copy.missing
-    : settings.agentStatus?.claudeCodeInstalled ? copy.installed : copy.missing}`,
-})))
+const cliOptions = computed(() => AGENT_CLI_OPTIONS.map(option => {
+  const installed = option.value === 'codex' ? settings.agentStatus?.codexInstalled : settings.agentStatus?.claudeCodeInstalled
+  return { ...option, disabled: installed !== true, status: installed === undefined ? undefined : installed ? 'available' as const : 'missing' as const,
+    statusLabel: installed === undefined ? undefined : installed ? copy.installed : copy.missing }
+}))
 const ready = computed(() => settings.loaded && !settings.busy)
 function setCli(role: 'reviewerCli' | 'featureCli' | 'conflictCli', value: AppSettings['agents']['reviewerCli']): void {
   void settings.setAgentCli(role, value)
 }
-function saveConcurrency(): void {
-  void settings.setMaxConcurrentAgents(Number(concurrency.value))
+function invalid(): void {
+  toasts.show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: NUMERIC_SETTING_COPY.invalid })
 }
 </script>
 
@@ -44,13 +42,16 @@ function saveConcurrency(): void {
     </GcSettingsRow>
   </GcSettingsGroup>
   <GcSettingsGroup :title="copy.concurrencyGroup">
-    <GcSettingsRow :label="copy.concurrency" :description="copy.concurrencyHint" :control-id="AGENT_CONCURRENCY_CONTROL_ID">
-      <GcTextInput :id="AGENT_CONCURRENCY_CONTROL_ID" type="number" :min="AGENT_SETTINGS_MIN_CONCURRENCY" :max="AGENT_SETTINGS_MAX_CONCURRENCY" :model-value="concurrency" :disabled="!ready" @update:model-value="concurrency = $event" />
-      <GcButton :disabled="!ready" @click="saveConcurrency">{{ copy.apply }}</GcButton>
-    </GcSettingsRow>
+    <GcNumericSetting :id="AGENT_CONCURRENCY_CONTROL_ID" :label="copy.concurrency" :description="copy.concurrencyHint"
+      :value="settings.settings.agents.maxConcurrentAgents" :default-value="AGENT_SETTINGS_DEFAULT_CONCURRENCY"
+      :min="AGENT_SETTINGS_MIN_CONCURRENCY" :max="AGENT_SETTINGS_MAX_CONCURRENCY" unit="count" :disabled="!ready"
+      @change="settings.setMaxConcurrentAgents($event)" @invalid="invalid" />
   </GcSettingsGroup>
   <GcSettingsGroup :title="copy.mcpGroup">
-    <GcSettingsRow :label="copy.endpointState" :description="copy.endpointUnavailable"><span>{{ copy.unavailable }}</span></GcSettingsRow>
-    <GcSettingsRow :label="copy.endpoint"><span>{{ settings.agentStatus?.mcpEndpointAddress ?? copy.unavailable }}</span></GcSettingsRow>
+    <GcSettingsRow :label="copy.endpoint" :description="settings.agentStatus?.mcpEndpointEnabled ? copy.endpointAvailable : copy.endpointUnavailable">
+      <span class="gc-settings-status" :data-available="settings.agentStatus?.mcpEndpointEnabled === true">
+        {{ settings.agentStatus?.mcpEndpointEnabled ? settings.agentStatus.mcpEndpointAddress ?? copy.available : copy.unavailable }}
+      </span>
+    </GcSettingsRow>
   </GcSettingsGroup>
 </template>

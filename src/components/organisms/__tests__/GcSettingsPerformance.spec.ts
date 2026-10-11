@@ -6,13 +6,15 @@ import { PERFORMANCE_FIELDS } from '@/constants/performance'
 import { useSettingsStore } from '@/stores/settings'
 
 describe('GcSettingsPerformance', () => {
-  it('renders every bounded runtime value and its default', () => {
+  it('renders every bounded runtime value with a compact range hint', () => {
     const pinia = createPinia()
     const settings = useSettingsStore(pinia)
     settings.loaded = true
     const wrapper = mount(GcSettingsPerformance, { global: { plugins: [pinia] } })
     expect(PERFORMANCE_FIELDS.length).toBeGreaterThanOrEqual(4)
     expect(wrapper.findAll('input')).toHaveLength(PERFORMANCE_FIELDS.length)
-    for (const field of PERFORMANCE_FIELDS) expect(wrapper.text()).toContain(`Default: ${field.defaultValue}`)
+    expect(wrapper.text()).toContain('100–5,000 · default 5,000')
+    expect(wrapper.text()).toContain('ms')
+    expect(wrapper.find('button').exists()).toBe(false)
   })
 })

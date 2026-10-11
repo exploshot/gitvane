@@ -57,6 +57,13 @@ import {
   GitCompareArrows,
   Undo2,
   Redo2,
+  Palette,
+  KeyRound,
+  Globe2,
+  Shield,
+  Database,
+  Gauge,
+  Info,
 } from '@lucide/vue'
 import { ICON_SIZES } from '@/constants/shell'
 import type { IconName } from '@/constants/shell'
@@ -105,6 +112,13 @@ const ICONS: Record<IconName, Component> = {
   messageSquarePlus: MessageSquarePlus,
   undo: Undo2,
   redo: Redo2,
+  palette: Palette,
+  key: KeyRound,
+  globe: Globe2,
+  shield: Shield,
+  database: Database,
+  gauge: Gauge,
+  info: Info,
   zoomIn: ZoomIn,
   zoomOut: ZoomOut,
   scanSearch: ScanSearch,

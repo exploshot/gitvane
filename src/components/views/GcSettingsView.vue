@@ -34,9 +34,8 @@ onMounted(() => {
     :aria-label="SETTINGS_COPY.title"
   >
     <header class="gc-settings-toolbar">
-      <span
-        class="gc-settings-description"
-      >
+      <h1>{{ SETTINGS_COPY.title }}</h1>
+      <span class="gc-settings-description">
         {{ settings.loading || settings.saving ? '' : section === 'engine' ? SETTINGS_ENGINE_COPY.optionsNote : section === 'providers' ? MODEL_PROVIDER_COPY.statusNote : SETTINGS_COPY.persistedNote }}
       </span>
       <button

@@ -199,6 +199,11 @@ pub enum Command {
         #[command(subcommand)]
         command: repo::RepoCommand,
     },
+    #[command(about = "Inspect and set application settings")]
+    Settings {
+        #[command(subcommand)]
+        command: repo::SettingsCommand,
+    },
     #[command(about = PR_ABOUT)]
     Pr {
         #[command(subcommand)]
@@ -728,8 +733,10 @@ where
         Command::Graph { command: Some(command), .. } => graph::insight_kind(command),
         _ => None,
     };
-    if matches!(&command, Command::Repo { command: repo::RepoCommand::Settings { .. } })
-        && (global.remote.is_some() || global.daemon.is_some())
+    if matches!(
+        &command,
+        Command::Settings { .. } | Command::Repo { command: repo::RepoCommand::Settings { .. } }
+    ) && (global.remote.is_some() || global.daemon.is_some())
     {
         return Err(repo::remote_settings_refusal());
     }
@@ -812,6 +819,9 @@ async fn dispatch(
         Command::Agent { command } => agent::run(command, target).await,
         Command::Job { command } => job::run(command, target).await,
         Command::Repo { command } => repo::run(command, target).await,
+        Command::Settings { command } => {
+            repo::run(repo::RepoCommand::Settings { command }, target).await
+        }
         Command::Pr { command } => pr::run(command, target).await,
         Command::Preview { command: preview::PreviewCommand::Mapping } => {
             preview::run_mapping(target).await

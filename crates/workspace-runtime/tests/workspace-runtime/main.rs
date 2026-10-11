@@ -154,3 +154,5 @@ mod worker_control;
 mod worktree_placement;
 #[path = "../worktree_registry.rs"]
 mod worktree_registry;
+#[path = "../worktree_settings.rs"]
+mod worktree_settings;

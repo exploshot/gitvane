@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
-import { ACCENT_OPTIONS, CONTENT_WIDTH_OPTIONS, DENSITY_OPTIONS, MODEL_PROVIDER_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_COPY, THEME_OPTIONS } from '@/constants/settings'
+import { ACCENT_OPTIONS, CONTENT_WIDTH_OPTIONS, DENSITY_OPTIONS, MODEL_PROVIDER_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_COPY, SIGNING_COPY, THEME_OPTIONS, WORKTREE_SETTINGS_EFFECT_COPY } from '@/constants/settings'
 import { repositoryBranchLabel } from '@/composables/repositoryBranchLabel'
 import { KEYBOARD_SHORTCUTS } from '@/constants/keyboardShortcuts'
 import { PROVIDER_COPY } from '@/constants/providers'
@@ -9,11 +9,14 @@ import type { SettingsSection } from '@/constants/settings'
 import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
+import { useSigningStore } from '@/stores/signing'
 import { useModelProvidersStore } from '@/stores/modelProviders'
 
 defineProps<{ section: SettingsSection }>()
 const { density, theme, accent, fontSizePx, contentWidth, restoreSessionOnLaunch, savedWorkspaceTabCount, store, application, loaded } = storeToRefs(useSettingsStore())
 const repository = useRepositoryStore()
+const signing = useSigningStore()
+const worktreeSettings = computed(() => useSettingsStore().settings.worktrees)
 const providers = useProvidersStore()
 const modelProviders = useModelProvidersStore()
 const densityLabel = computed(() => DENSITY_OPTIONS.find(option => option.value === density.value)?.label)
@@ -66,6 +69,17 @@ const sessionEffect = computed(() => {
           <p class="gc-settings-description">{{ SETTINGS_ENGINE_COPY.liveScope }}</p>
         </template>
         <p v-else class="gc-settings-description">{{ SETTINGS_ENGINE_COPY.liveNoRepository }}</p>
+      </section>
+      <section v-else-if="section.id === 'signing'" class="gc-settings-effect-card">
+        <h3>{{ SIGNING_COPY.group }}</h3>
+        <p class="gc-settings-effect-value">{{ signing.value?.global.format ?? SIGNING_COPY.unset }}</p>
+        <p class="gc-settings-description">{{ SIGNING_COPY.commits }}: {{ signing.value?.global.commitSign ? SETTINGS_DETAIL_COPY.enabled : SETTINGS_DETAIL_COPY.disabled }}</p>
+      </section>
+      <section v-else-if="section.id === 'worktrees'" class="gc-settings-effect-card">
+        <h3>{{ WORKTREE_SETTINGS_EFFECT_COPY.group }}</h3>
+        <p class="gc-settings-description">{{ WORKTREE_SETTINGS_EFFECT_COPY.parent }}: {{ worktreeSettings.defaultParentTemplate || WORKTREE_SETTINGS_EFFECT_COPY.repositoryParent }}</p>
+        <p class="gc-settings-description">{{ WORKTREE_SETTINGS_EFFECT_COPY.prefix }}: {{ worktreeSettings.branchPrefix || WORKTREE_SETTINGS_EFFECT_COPY.noPrefix }}</p>
+        <p class="gc-settings-description">{{ WORKTREE_SETTINGS_EFFECT_COPY.prune }}: {{ worktreeSettings.pruneStaleOnOpen ? SETTINGS_DETAIL_COPY.enabled : SETTINGS_DETAIL_COPY.disabled }}</p>
       </section>
       <section v-else-if="section.id === 'accounts'" class="gc-settings-effect-card">
         <h3>{{ PROVIDER_COPY.title }}</h3>

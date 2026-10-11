@@ -273,6 +273,7 @@ fn legacy_database(root: &Path, malformed: bool) -> (redb::Database, PathBuf) {
             review_order: shared_types::ReviewOrderRules::default(),
             dependency_insights: shared_types::DependencyInsightSettings::default(),
             branch_integration: shared_types::BranchIntegrationSettings::default(),
+            worktrees: shared_types::WorktreeSettings::default(),
         }),
     );
     write_row(

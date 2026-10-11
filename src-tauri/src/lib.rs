@@ -417,6 +417,8 @@ pub fn specta_builder() -> StableSpectaBuilder {
             ipc::get_worktree_states,
             ipc::get_worktree_view_state,
             ipc::patch_worktree_view_state,
+            ipc::get_signing_settings,
+            ipc::set_global_signing_value,
             ipc::get_app_settings,
             ipc::save_app_settings,
             ipc::get_workspace_session,

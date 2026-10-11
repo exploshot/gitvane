@@ -35,6 +35,7 @@ function defaultSettings(): AppSettings {
     reviewOrder: defaultReviewOrderRules(),
     dependencyInsights: defaultDependencyInsightSettings(),
     branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true },
+    worktrees: { defaultParentTemplate: '', branchPrefix: '', pruneStaleOnOpen: false },
   }
 }
 
@@ -226,6 +227,15 @@ export const useSettingsStore = defineStore('settings', {
         () => undefined,
       )
       return queued
+    },
+    setWorktreeParentTemplate(defaultParentTemplate: string): Promise<boolean> {
+      return this.persist(current => ({ ...current, worktrees: { ...current.worktrees, defaultParentTemplate } }))
+    },
+    setWorktreeBranchPrefix(branchPrefix: string): Promise<boolean> {
+      return this.persist(current => ({ ...current, worktrees: { ...current.worktrees, branchPrefix } }))
+    },
+    setWorktreePruneOnOpen(pruneStaleOnOpen: boolean): Promise<boolean> {
+      return this.persist(current => ({ ...current, worktrees: { ...current.worktrees, pruneStaleOnOpen } }))
     },
     setDependencyOnlineScan(onlineScanEnabled: boolean): Promise<boolean> {
       return this.persist(current => ({

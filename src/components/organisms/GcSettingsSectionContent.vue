@@ -3,6 +3,8 @@ import { storeToRefs } from 'pinia'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import GcSettingsAccounts from '@/components/organisms/GcSettingsAccounts.vue'
 import GcSettingsEngine from '@/components/organisms/GcSettingsEngine.vue'
+import GcSettingsWorktrees from '@/components/organisms/GcSettingsWorktrees.vue'
+import GcSettingsSigning from '@/components/organisms/GcSettingsSigning.vue'
 import GcSettingsModelProviders from '@/components/organisms/GcSettingsModelProviders.vue'
 import GcKeyCap from '@/components/atoms/GcKeyCap.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
@@ -100,6 +102,8 @@ function saveFontSize(): void {
     <p class="gc-settings-description">{{ SETTINGS_COPY.keyboardHint }}</p>
   </template>
   <GcSettingsEngine v-else-if="section.id === 'engine'" />
+  <GcSettingsSigning v-else-if="section.id === 'signing'" />
+  <GcSettingsWorktrees v-else-if="section.id === 'worktrees'" />
   <GcSettingsAccounts v-else-if="section.id === 'accounts'" />
   <GcSettingsModelProviders v-else-if="section.id === 'providers'" />
   <GcSettingsGroup v-else-if="section.id === 'storage'" :title="SETTINGS_DETAIL_COPY.storeGroup">

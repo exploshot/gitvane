@@ -22,6 +22,7 @@ import { isAgentWorktreeLeaseList, isWorktreeList, isWorktreeState, worktreeErro
 import type { WorktreeConfirmation, WorktreeRow } from '@/composables/useWorktrees'
 
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useSettingsStore } from '@/stores/settings'
 import { isDiffFileSummaryArray } from '@/composables/useDiffFileStats'
 import { validateDiffFiles } from '@/composables/useDiffValidation'
 import { DIFF_COPY } from '@/constants/diff'
@@ -2083,6 +2084,7 @@ export const useRepositoryStore = defineStore('repository', {
           return { status: 'unavailable', error: null }
         }
         if (loaded.state.loadState === 'ready') {
+          if (useSettingsStore().settings.worktrees.pruneStaleOnOpen) void this.pruneStaleWorktreesOnOpen(repoPath)
           if (loaded.state.graphLoadError === null) tasks.settle(task)
           else if (TRANSIENT_READ_CODES.has(loaded.state.graphLoadError.code)) {
             loaded.state.graphLoadError = null
@@ -2125,6 +2127,17 @@ export const useRepositoryStore = defineStore('repository', {
       })
       entries.set(scope, { task, result })
       return result
+    },
+    async pruneStaleWorktreesOnOpen(repoPath: string): Promise<void> {
+      const tasks = useBackgroundTasksStore()
+      const task = tasks.begin({ kind: 'worktree-prune', repoPath })
+      try {
+        const result = await commands.pruneWorktrees(repoPath)
+        if (result.status === 'error') tasks.fail(task, result.error.message, null)
+        else tasks.settle(task)
+      } catch (reason) {
+        tasks.fail(task, toIpcError(reason, WORKTREE_COPY.failed).message, null)
+      }
     },
     pendingRepositoryLoad(tabId: TabId): Promise<RepositoryLoadResult> | null {
       return loadEntries(toRaw(this)).get(tabId)?.result ?? null

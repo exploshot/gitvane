@@ -25,7 +25,27 @@ pub fn app_settings(store: &store::SqlStore) -> Result<AppSettings> {
 
 pub fn save_app_settings(store: &store::SqlStore, settings: &AppSettings) -> Result<()> {
     validate_appearance(settings)?;
+    validate_worktrees(&settings.worktrees)?;
     settings.review_order.validated()?;
     settings.dependency_insights.validated()?;
     store::put_app_settings(store, settings)
+}
+
+fn validate_worktrees(settings: &shared_types::WorktreeSettings) -> Result<()> {
+    let template = &settings.default_parent_template;
+    if template.chars().any(char::is_control)
+        || !template.is_empty() && !std::path::Path::new(template).is_absolute()
+        || template.contains('{')
+            && !template
+                .replace("{repo}", "")
+                .replace("{branch}", "")
+                .chars()
+                .all(|ch| ch != '{' && ch != '}')
+        || settings.branch_prefix.chars().any(char::is_control)
+        || settings.branch_prefix.starts_with('/')
+        || settings.branch_prefix.contains("..")
+    {
+        return Err(Error::Validation { reason: "invalid worktree settings".to_owned() });
+    }
+    Ok(())
 }

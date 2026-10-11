@@ -373,6 +373,7 @@ define_error_codes! {
     Error::SchedulerParallelismUnavailable { .. } => "scheduler_parallelism_unavailable", Internal,
     Error::CheckoutRefused { .. } => "checkout_refused", Refused,
     Error::Commit { .. } => "commit", Internal,
+    Error::Signing { .. } => "signing", Refused,
     Error::PushNonFastForward { .. } => "push_non_fast_forward", Conflict,
     Error::PushRejected { .. } => "push_rejected", Conflict,
     Error::RemoteBranchDeleteRefused { .. } => "remote_branch_delete_refused", Refused,

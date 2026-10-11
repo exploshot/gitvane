@@ -321,6 +321,7 @@ pub use stash::{
 
 pub mod branch_integration;
 pub mod durable;
+pub mod signing;
 
 pub use branch_integration::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
@@ -332,6 +333,10 @@ pub use durable::{
     AppSettings, AppearanceAccent, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
     BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, GeneralSettings,
     StoreIdentity, SurfaceDensity, WorkspaceReview, WorkspaceSession, WorkspaceTab,
+    WorktreeSettings,
+};
+pub use signing::{
+    EffectiveSigningValues, SigningFormat, SigningSettings, SigningValues, SourcedSigningValue,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

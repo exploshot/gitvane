@@ -42,6 +42,7 @@ fn settings_and_mixed_workspace_session_survive_sql_reopen() {
         review_order: shared_types::ReviewOrderRules::default(),
         dependency_insights: shared_types::DependencyInsightSettings::default(),
         branch_integration: shared_types::BranchIntegrationSettings::default(),
+        worktrees: shared_types::WorktreeSettings::default(),
     };
     let mut saved = session();
     saved.tabs.push(WorkspaceTab {
@@ -100,6 +101,7 @@ fn app_settings_round_trips_populated_review_order_rules_and_overrides() {
         review_order: populated_review_order_rules(),
         dependency_insights: shared_types::DependencyInsightSettings::default(),
         branch_integration: shared_types::BranchIntegrationSettings::default(),
+        worktrees: shared_types::WorktreeSettings::default(),
     };
     {
         let store = open_app_sql_store(root.path()).unwrap();
@@ -290,4 +292,13 @@ fn invalid_context_cannot_replace_a_saved_session() {
         )
         .unwrap();
     assert_eq!(stored, payload(&valid));
+}
+
+#[test]
+fn legacy_settings_document_without_worktrees_decodes_with_defaults() {
+    let mut document = serde_json::to_value(AppSettings::default()).expect("settings document");
+    let fields = document.as_object_mut().expect("settings object");
+    assert!(fields.remove("worktrees").is_some());
+    let decoded: AppSettings = serde_json::from_value(document).expect("legacy settings");
+    assert_eq!(decoded.worktrees, shared_types::WorktreeSettings::default());
 }

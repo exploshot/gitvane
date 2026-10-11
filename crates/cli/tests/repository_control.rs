@@ -639,3 +639,39 @@ fn remote_settings_set_refuses_without_changing_the_gui_store() {
     let after = json(data.path(), &["--repo", path, "--json", "repo", "settings", "show"]);
     assert_eq!(after["result"], before["result"]);
 }
+
+#[test]
+fn top_level_settings_sets_worktree_defaults_for_the_gui_store() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("path");
+    let result = json(
+        data.path(),
+        &[
+            "--repo",
+            path,
+            "--json",
+            "settings",
+            "set",
+            "worktrees.defaultParentTemplate",
+            "/tmp/{repo}/{branch}",
+        ],
+    );
+    assert_eq!(result["status"], "success", "{result}");
+    assert_eq!(
+        result["result"]["app"]["worktrees"]["defaultParentTemplate"],
+        "/tmp/{repo}/{branch}"
+    );
+    let result = json(
+        data.path(),
+        &["--repo", path, "--json", "settings", "set", "worktrees.branchPrefix", "task/"],
+    );
+    assert_eq!(result["result"]["app"]["worktrees"]["branchPrefix"], "task/");
+    let result = json(
+        data.path(),
+        &["--repo", path, "--json", "settings", "set", "worktrees.pruneStaleOnOpen", "true"],
+    );
+    assert_eq!(result["result"]["app"]["worktrees"]["pruneStaleOnOpen"], true);
+    let shown = json(data.path(), &["--repo", path, "--json", "settings", "show"]);
+    assert_eq!(shown["result"]["app"]["worktrees"], result["result"]["app"]["worktrees"]);
+}

@@ -1612,6 +1612,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
             Ok(IpcErrorCode::AgentToolingServerLaunchRejected)
         }
         "branch_integration" => Ok(IpcErrorCode::BranchIntegration),
+        "signing" => Ok(IpcErrorCode::Signing),
         "authentication" => Ok(IpcErrorCode::Credential),
         "transport_dns" => Ok(IpcErrorCode::Transport),
         "transport_unreachable" => Ok(IpcErrorCode::Transport),

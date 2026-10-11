@@ -1,6 +1,5 @@
 use gitvane_core::model_providers::{allowed_login_url, login_environment};
 use shared_types::account_registry::AccountToolKind;
-use std::ffi::OsString;
 use std::path::Path;
 
 #[test]
@@ -44,7 +43,7 @@ fn login_environment_contains_only_path_and_profile_scoped_values() {
             ]
         );
         for (key, value) in environment {
-            if key == OsString::from("PATH") {
+            if key == "PATH" {
                 assert_eq!(
                     std::env::split_paths(&value).next(),
                     Some(Path::new("/bin").to_path_buf())

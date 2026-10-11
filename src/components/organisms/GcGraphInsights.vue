@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
@@ -277,5 +278,5 @@ watch(heatMetric, () => { heatValues.value = new Map() }, { flush: 'sync' })
           </div>
         </div>
     </div>
-    <div v-if="dateWindow?.count === 0" data-ui="graph-insights.empty" role="status" class="px-gc-8 py-gc-4 text-gc-11_5 text-tx3">{{ GRAPH_INSIGHTS_COPY.none }}</div>
+    <GcEmptyState v-if="dateWindow?.count === 0" data-ui="graph-insights.empty" role="status" icon="search" :line="GRAPH_INSIGHTS_COPY.none" />
 </template>

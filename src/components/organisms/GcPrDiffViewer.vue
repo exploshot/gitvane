@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -382,12 +383,11 @@ function downloadPatch(): void {
             {{ linkedRepositoryPath && localDiffFailedPath === selectedFile.path
               ? REVIEW_DIFF_COPY.localPatchUnavailable : REVIEW_DIFF_COPY.patchUnavailable }}
           </p>
-          <p
+          <GcEmptyState
             v-else-if="hunks.length === 0 && !localDiffLoading"
-            class="p-gc-12 text-gc-13 text-tx3"
-          >
-            {{ REVIEW_DIFF_COPY.noHunks }}
-          </p>
+            icon="fileDiff"
+            :line="REVIEW_DIFF_COPY.noHunks"
+          />
           <GcDependencyDiffInsights
             v-else
             :context="dependencyContext"
@@ -519,12 +519,12 @@ function downloadPatch(): void {
             </template>
           </GcDependencyDiffInsights>
         </template>
-        <p
+        <GcEmptyState
           v-else
-          class="p-gc-12 text-gc-13 text-tx3"
-        >
-          {{ REVIEW_DIFF_COPY.selectFile }}
-        </p>
+          layout="stage"
+          icon="fileDiff"
+          :line="REVIEW_DIFF_COPY.selectFile"
+        />
       </GcIsland>
     </div>
   </section>

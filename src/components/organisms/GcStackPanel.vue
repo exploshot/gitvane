@@ -348,7 +348,7 @@ function toggleRestorePoint(operationId: string) {
             </div></details>
             <div class="sp-walk"><span>{{ STACK_VIEW_COPY.walk(walkPosition + 1, orderedNodes.length) }}</span><div><GcButton data-stack-walk-prev variant="ghost" :disabled="walkPosition <= 0" @click="walkBranch(-1)">{{ STACK_VIEW_COPY.previous }}</GcButton><GcButton data-stack-walk-next variant="ghost" :disabled="walkPosition >= orderedNodes.length - 1" @click="walkBranch(1)">{{ STACK_VIEW_COPY.next }}</GcButton></div></div>
           </template>
-          <p v-else>{{ STACK_VIEW_COPY.noSelection }}</p>
+          <GcEmptyState v-else icon="branch" :line="STACK_VIEW_COPY.noSelection" layout="stage" />
         </GcIsland>
         <GcIsland as="section" class="sp-detail" data-stack-timeline>
           <GcStackSectionHeader :label="STACK_VIEW_COPY.timeline" />
@@ -386,9 +386,7 @@ function toggleRestorePoint(operationId: string) {
           <GcIsland data-stack-restore-points class="sp-detail flex flex-col gap-gc-8">
             <GcStackSectionHeader :label="STACK_COPY.restorePointsHeading" />
             <template v-if="state.restorePointLoadState === 'error'"></template>
-            <p v-else-if="state.restorePointLoadState === 'ready' && state.restorePoints.length === 0" data-stack-restore-points-empty class="text-gc-12 text-tx2">
-              {{ STACK_COPY.restorePointsEmpty }}
-            </p>
+            <GcEmptyState v-else-if="state.restorePointLoadState === 'ready' && state.restorePoints.length === 0" data-stack-restore-points-empty icon="clock" :line="STACK_COPY.restorePointsEmpty" />
             <ol class="sp-restore-list"><li v-for="point in visibleRestorePoints" :key="point.operationId" :data-stack-restore-point="point.operationId" class="sp-restore-point">
               <div class="sp-restore-row">
                 <div class="sp-restore-label">

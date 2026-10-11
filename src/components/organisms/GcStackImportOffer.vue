@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -153,10 +154,9 @@ function dismissHandoff(): void {
     <GcButton data-stack-dismiss-import @click="dismiss">{{ STACK_COPY.importOfferDismiss }}</GcButton>
   </div>
 
-  <div v-else-if="detection.kind === 'nothingImportable'" role="status" data-ui="stacks.import-nothing" class="flex items-center gap-gc-8 border-b border-bd bg-panel px-gc-12 py-gc-8">
-    <p class="min-w-0 flex-1 text-gc-12_5 text-tx2">{{ STACK_COPY.importNothingImportable(FOREIGN_STACK_TOOL_LABELS[detection.tool]) }}</p>
+  <GcEmptyState v-else-if="detection.kind === 'nothingImportable'" role="status" data-ui="stacks.import-nothing" class="border-b border-bd bg-panel" icon="branch" :line="STACK_COPY.importNothingImportable(FOREIGN_STACK_TOOL_LABELS[detection.tool])">
     <GcButton data-stack-dismiss-import @click="dismiss">{{ STACK_COPY.importOfferDismiss }}</GcButton>
-  </div>
+  </GcEmptyState>
 
   <div v-else-if="detection.kind === 'importable'" data-ui="stacks.import-offer" class="stack-import-offer" :class="{ reviewing: showPreview }">
     <p v-if="state?.importReoffered === true" role="status" data-stack-import-reoffer class="text-gc-11_5 text-tx3">{{ STACK_COPY.reimportOffer }}</p>

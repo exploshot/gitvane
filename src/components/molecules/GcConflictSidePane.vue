@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -171,8 +172,8 @@ function emphasis(side: ConflictSide): string | undefined {
       <GcButton v-if="action !== null" :variant="active ? 'primary' : 'ghost'" :data-choose="side" @click="emit('choose')">{{ action }}</GcButton>
     </header>
     <div class="min-h-0 min-w-0 flex-1 overflow-auto">
-      <p v-if="binary" data-side-binary class="p-gc-12 text-gc-12 text-tx3">{{ CONFLICT_COPY.binaryPane }}</p>
-      <p v-else-if="text === null" data-side-absent class="p-gc-12 text-gc-12 text-tx3">{{ CONFLICT_COPY.absent[side] }}</p>
+      <GcEmptyState v-if="binary" data-side-binary icon="fileDiff" :line="CONFLICT_COPY.binaryPane" />
+      <GcEmptyState v-else-if="text === null" data-side-absent icon="fileDiff" :line="CONFLICT_COPY.absent[side]" />
       <div v-else data-side-text class="min-w-max font-mono text-gc-12 leading-gc-body">
         <div v-for="(line, index) in lines" :key="index" :class="CONFLICT_SIDE_TONES[side].line" data-conflict-line class="flex">
           <span :aria-label="CONFLICT_COPY.lineNumber" :class="CONFLICT_LAYOUT.gutter" class="shrink-0 select-none px-gc-6 text-right text-tx3">{{ index + FIRST_LINE_NUMBER }}</span>

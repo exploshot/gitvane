@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -300,7 +301,7 @@ onBeforeUnmount(() => {
       </form>
       <form v-else @submit.prevent="active === 'fetch' ? actions.fetch(remote, prune, tags) : actions.push(remote)">
         <label>{{ copy.remote }}<GcSelect v-model="remote" required :disabled="pending || remotesLoading"><option value="" disabled>{{ copy.remote }}</option><option v-for="entry in remotes" :key="entry.name" :value="entry.name">{{ entry.name }} · {{ entry.sanitizedUrl }}</option></GcSelect></label>
-        <p v-if="!remotesUnavailable && remotesLoaded && !remotesLoading && !error && !remotes.length">{{ copy.noRemotes }} <GcButton :disabled="busy" @click="actions.loadRemotes">{{ copy.retry }}</GcButton></p>
+        <GcEmptyState v-if="!remotesUnavailable && remotesLoaded && !remotesLoading && !error && !remotes.length" icon="remote" :line="copy.noRemotes"><GcButton :disabled="busy" @click="actions.loadRemotes">{{ copy.retry }}</GcButton></GcEmptyState>
         <template v-if="active === 'fetch'">
           <label class="checkbox"><GcCheckbox v-model="prune" :label="copy.prune" :disabled="pending" />{{ copy.prune }}</label>
           <label class="checkbox"><GcCheckbox v-model="tags" :label="copy.tags" :disabled="pending" />{{ copy.tags }}</label>

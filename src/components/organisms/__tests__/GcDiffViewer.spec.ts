@@ -168,7 +168,7 @@ describe('GcDiffViewer', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
-  it('shows an explicit binary notice instead of hunks or an empty state', async () => {
+  it('shows a shared binary notice distinct from the empty comparison', async () => {
     listDiffFiles.mockResolvedValue({ status: 'ok', data: [{ ...diffFile, binary: true, hunks: [] }] })
     const { store, wrapper } = mountViewer()
     store.repoPath = '/repo'
@@ -176,6 +176,7 @@ describe('GcDiffViewer', () => {
     expect(listDiffFiles).toHaveBeenCalledTimes(1)
     expect(wrapper.find('article').exists()).toBe(true)
     expect(wrapper.get('[data-diff-binary]').text()).toBe(DIFF_COPY.binary)
+    expect(wrapper.get('[data-diff-binary]').classes()).toContain('gc-empty-state--inline')
     expect(wrapper.findComponent(GcVirtualDiff).exists()).toBe(false)
     expect(wrapper.find('[data-diff-empty]').exists()).toBe(false)
   })

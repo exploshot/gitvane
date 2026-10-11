@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -183,7 +184,7 @@ function confirmRemove(): void {
       </template>
     </dl>
 
-    <p v-else-if="state !== 'loading' && !error" data-ui="submodule-inspector.unknown" class="text-tx3">{{ copy.noSelection }}</p>
+    <GcEmptyState v-else-if="state !== 'loading' && !error" data-ui="submodule-inspector.unknown" layout="stage" icon="folder" :line="copy.noSelection" />
 
 
     <section v-if="entry" data-ui="submodule-inspector.actions" class="flex flex-col gap-gc-4">

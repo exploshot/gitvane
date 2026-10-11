@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { storeToRefs } from 'pinia'
 import { nextTick, onBeforeUnmount, ref, useId } from 'vue'
 
@@ -111,7 +112,7 @@ onBeforeUnmount(removeListeners)
           <h2 :id="headingId" class="text-gc-11 font-semibold uppercase text-tx3">{{ copy.heading }}</h2>
           <GcButton size="compact" v-if="items.length > 0" type="button" data-ui="messages.clear" @click="clearAll">{{ copy.clear }}</GcButton>
         </div>
-        <p v-if="items.length === 0" class="px-gc-4 py-gc-6 text-tx3" data-ui="messages.empty">{{ copy.empty }}</p>
+        <GcEmptyState v-if="items.length === 0" data-ui="messages.empty" icon="messageSquare" :line="copy.empty" />
         <ul v-else class="flex flex-col gap-gc-2">
           <li v-for="item in [...items].reverse()" :key="item.id" data-ui="messages.item" class="flex flex-col gap-gc-4 rounded-gc-4 px-gc-4 py-gc-6">
             <div class="flex items-center gap-gc-6">

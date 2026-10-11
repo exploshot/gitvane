@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -307,7 +308,7 @@ const {
             </datalist>
             <GcButton size="sm" type="submit" :disabled="comparisonLoading">{{ WORKTREE_COPY.compareLoad }}</GcButton>
           </form>
-          <p v-if="comparisonLoaded && !comparisonLoading && !comparisonError && comparisonFiles.length === 0" class="p-gc-12 text-gc-12 text-tx3">{{ WORKTREE_COPY.compareEmpty }}</p>
+          <GcEmptyState v-if="comparisonLoaded && !comparisonLoading && !comparisonError && comparisonFiles.length === 0" icon="fileDiff" :line="WORKTREE_COPY.compareEmpty" />
           <template v-if="comparisonFiles.length > 0">
             <label class="flex items-center gap-gc-8 border-b border-bd p-gc-12 text-gc-12">
               {{ WORKTREE_COPY.compareFile }}
@@ -318,7 +319,7 @@ const {
             <article v-if="comparisonSelectedFile" class="min-h-0 flex-1 overflow-y-auto">
               <GcDiffFileHeader :file="comparisonSelectedFile" />
               <p v-if="comparisonSelectedFile.binary" class="p-gc-12 text-gc-12">{{ DIFF_COPY.binary }}</p>
-              <p v-else-if="comparisonSelectedFile.hunks.length === 0" class="p-gc-12 text-gc-12">{{ DIFF_COPY.noHunks }}</p>
+              <GcEmptyState v-else-if="comparisonSelectedFile.hunks.length === 0" icon="fileDiff" :line="DIFF_COPY.noHunks" />
               <GcVirtualDiff v-else :hunks="comparisonSelectedFile.hunks" :context-key="`${comparisonPath}:${comparisonTarget}:${comparisonSelectedPath}`" bounded />
             </article>
           </template>

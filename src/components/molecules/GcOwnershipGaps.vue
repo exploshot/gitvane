@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { OwnershipGaps } from '@/api/ownershipGaps'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { REVIEW_ANALYSIS_COPY as copy } from '@/constants/reviewAnalysis'
 
 defineProps<{ result: OwnershipGaps | null }>()
@@ -8,7 +9,7 @@ defineProps<{ result: OwnershipGaps | null }>()
 <template>
   <section v-if="result?.state === 'available'" class="review-analysis-owners" :aria-label="copy.ownersTitle">
     <p class="review-analysis-label">{{ copy.ownersTitle }}</p>
-    <p v-if="result.files.length === 0">{{ copy.ownersNoGaps }}</p>
+    <GcEmptyState v-if="result.files.length === 0" icon="check" :line="copy.ownersNoGaps" />
     <ul v-else>
       <li v-for="directory in result.directories" :key="directory.path">
         {{ directory.path }} · {{ copy.ownersDirectoryFiles(directory.uncoveredHotspotFiles) }}

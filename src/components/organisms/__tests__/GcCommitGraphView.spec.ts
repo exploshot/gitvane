@@ -26,6 +26,7 @@ describe('CommitGraphView', () => {
 
     expect(store.loadState).toBe('idle')
     expect(wrapper.text()).toBe(REPOSITORY_COPY.idle)
+    expect(wrapper.get('[data-ui="empty-state"]').classes()).toContain('gc-empty-state--stage')
   })
 
   it('does not render an inline repository loading note', async () => {
@@ -51,5 +52,6 @@ describe('CommitGraphView', () => {
     await nextTick()
 
     expect(wrapper.text()).toBe(REPOSITORY_COPY.emptyGraph)
+    expect(wrapper.get('[data-ui="empty-state"]').classes()).toContain('gc-empty-state--stage')
   })
 })

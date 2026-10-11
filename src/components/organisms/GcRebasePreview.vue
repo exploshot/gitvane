@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
 
@@ -26,8 +27,8 @@ const rows = computed(() => plan.value?.steps.filter((step) =>
       <GcSectionLabel :label="REPOSITORY_SURFACE_COPY.preview" />
     </header>
     <div class="px-gc-18 py-gc-16">
-      <p v-if="!plan" class="text-gc-12 text-tx3">{{ REPOSITORY_SURFACE_COPY.noPreview }}</p>
-      <p v-else-if="rows.length === 0" class="text-gc-12 text-tx3">{{ REBASE_COPY.empty }}</p>
+      <GcEmptyState v-if="!plan" icon="branch" :line="REPOSITORY_SURFACE_COPY.noPreview" />
+      <GcEmptyState v-else-if="rows.length === 0" icon="branch" :line="REBASE_COPY.empty" />
       <ol v-else class="flex flex-col gap-gc-12 border-l border-ac pl-gc-18">
         <li v-for="row in rows" :key="row.oid" class="text-gc-12_5 text-tx">
           {{ row.message ?? '' }}

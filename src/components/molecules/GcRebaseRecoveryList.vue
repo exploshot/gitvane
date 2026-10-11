@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { REBASE_COPY, REBASE_RECOVERY_PHASES } from '@/constants/rebase'
 import type { RebaseRecovery, RebaseRecoveryUnavailable } from '@/types/generated/bindings'
 
@@ -13,7 +14,7 @@ const emit = defineEmits<{ refresh: []; select: [path: string] }>()
       <h3 class="text-gc-13 font-semibold text-tx">{{ REBASE_COPY.recoveries }}</h3>
       <GcButton :disabled="busy || loading" data-rebase-recoveries-refresh @click="emit('refresh')">{{ REBASE_COPY.discover }}</GcButton>
     </div>
-    <p v-if="ready && recoveries.length === 0 && unavailableRecoveries.length === 0" class="text-gc-12 text-tx3">{{ REBASE_COPY.noRecoveries }}</p>
+    <GcEmptyState v-if="ready && recoveries.length === 0 && unavailableRecoveries.length === 0" icon="clock" :line="REBASE_COPY.noRecoveries" />
     <ul class="flex flex-col gap-gc-8">
       <li v-for="recovery in recoveries" :key="recovery.execution.pause!.sequencerPath" class="flex min-w-0 items-center gap-gc-8" :data-rebase-recovery="recovery.phase">
         <div class="min-w-0 flex-1 text-gc-12 text-tx2">

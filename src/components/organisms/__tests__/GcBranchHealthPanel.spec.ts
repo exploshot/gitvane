@@ -142,12 +142,14 @@ it('shows an empty state above protected rows when no branch can be cleaned up',
   const card = wrapper.get('[data-ui="branch-health.queue"]')
   expect(card.get('[data-ui="branch-health.eligible-count"]').text()).toBe(BRANCH_HEALTH_COPY.eligibleCount(0))
   expect(card.get('[data-ui="empty-state"]').text()).toContain(BRANCH_HEALTH_COPY.nothingToClean)
+  expect(card.get('[data-ui="empty-state"]').classes()).toContain('gc-empty-state--stage')
   expect(card.get('[data-ui="empty-state"]').element.compareDocumentPosition(card.get('[role="table"]').element)
     & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(card.findAll('.branch-health-row[role="row"]')).toHaveLength(data.health.rows.length + 1)
   expect(card.get(`[aria-label="${BRANCH_HEALTH_COPY.select('old')}"]`).attributes('disabled')).toBeDefined()
   expect(card.get(`[aria-label="${BRANCH_HEALTH_COPY.select('old')}"]`).attributes('title')).toBe(BRANCH_HEALTH_COPY.protected)
   expect(card.get('[data-ui="branch-health.delete-selected"]').attributes('disabled')).toBeDefined()
+  expect(card.get('[data-ui="branch-health.delete-selected"]').classes()).toContain('border-bd')
 })
 
 it('requires confirmation before bulk deletion through the hygiene mutation', async () => {

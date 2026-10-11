@@ -129,8 +129,8 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
       </form>
       <GcDiscardConfirmation v-if="discardConfirmation" :confirmation="discardConfirmation" @cancel="store.cancelDiscard()" @confirm="store.confirmDiscard()" />
       <div class="min-h-0 min-w-0 flex-1 overflow-y-auto p-gc-12">
-        <p v-if="repoPath === null" role="status" data-ui="diff.unavailable" class="text-gc-13 text-tx3">{{ DIFF_COPY.noRepository }}</p>
-        <p v-else-if="diffLoadState === 'idle'" class="text-gc-13 text-tx3">{{ DIFF_COPY.idle }}</p>
+        <GcEmptyState v-if="repoPath === null" role="status" data-ui="diff.unavailable" icon="repository" :line="DIFF_COPY.noRepository" />
+        <GcEmptyState v-else-if="diffLoadState === 'idle'" icon="fileDiff" :line="DIFF_COPY.idle" />
         <template v-else-if="diffLoadState === 'error' && diffFileSummaries.length === 0"></template>
         <div v-else-if="diffLoadState === 'loading' && diffFileSummaries.length === 0" />
         <GcEmptyState v-else-if="diffFileSummaries.length === 0" data-diff-empty icon="fileDiff" :line="DIFF_COPY.empty" />
@@ -146,8 +146,8 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
           <article v-if="selectedFile" class="relative min-w-0 overflow-hidden rounded-gc-6 border border-bd">
             <GcDiffFileHeader :file="selectedFile" />
             <GcButton size="row" variant="ghost" v-if="hasExpanded" @click="context.showLessAll">{{ DIFF_CONTEXT_COPY.less }}</GcButton>
-            <p v-if="selectedFile.binary" data-diff-binary class="p-gc-12 text-gc-13 text-tx3">{{ DIFF_COPY.binary }}</p>
-            <p v-else-if="selectedFile.hunks.length === 0" class="p-gc-12 text-gc-13 text-tx3">{{ DIFF_COPY.noHunks }}</p>
+            <GcEmptyState v-if="selectedFile.binary" data-diff-binary icon="fileDiff" :line="DIFF_COPY.binary" />
+            <GcEmptyState v-else-if="selectedFile.hunks.length === 0" icon="fileDiff" :line="DIFF_COPY.noHunks" />
             <GcDependencyDiffInsights v-else-if="dependencyContext !== null && repoPath !== null" :context="dependencyContext">
               <template #default="{ decorations, interact }">
                 <GcVirtualDiff :key="selectedPath ?? ''" :file-path="selectedPath ?? ''" :hunks="selectedFile.hunks" :decorations="decorations" :context-key="diffContextKey" :gaps="gaps" bounded @dependency-interaction="interact" @expand-context="context.expand" @less-context="context.showLess" />

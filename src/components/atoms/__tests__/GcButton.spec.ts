@@ -37,6 +37,17 @@ describe('GcButton', () => {
     expect(button.attributes('disabled')).toBeDefined()
   })
 
+  it('mutes only disabled danger buttons', async () => {
+    const wrapper = mount(GcButton, { props: { variant: 'danger', disabled: true } })
+    const button = wrapper.get('button')
+    expect(button.classes()).toContain('border-bd')
+    expect(button.classes()).toContain('text-tx2')
+    expect(button.classes()).not.toContain('border-red')
+    await wrapper.setProps({ disabled: false })
+    expect(button.classes()).toContain('border-red')
+    expect(button.classes()).toContain('text-red')
+  })
+
   it('keeps row targets free of button styling when unstyled', () => {
     const button = mount(GcButton, { props: { unstyled: true, variant: 'dangerGhost', size: 'compact' } }).get('button')
     expect(button.classes()).not.toContain('text-red')

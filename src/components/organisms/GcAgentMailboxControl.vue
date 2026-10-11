@@ -7,6 +7,7 @@ import {
 } from '@/api/agentBus'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import {
   AGENT_BUS_COPY, AGENT_BUS_INITIAL_SEQUENCE, AGENT_BUS_MAILBOX_POLL_MS, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_UNAVAILABLE_CODES,
 } from '@/constants/agentBus'
@@ -247,7 +248,7 @@ async function releaseHeld(mailbox: BusMailbox, deliveryId: BusDeliveryId): Prom
   <GcIsland class="p-gc-14" data-ui="agent-mailboxes.panel">
     <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_BUS_COPY.runMailboxes }}</h2>
     <p v-if="loading" role="status">{{ AGENT_BUS_COPY.loading }}</p>
-    <p v-if="mailboxes.length === 0 && failure === null && !loading" role="status" data-ui="agent-mailboxes.unavailable">{{ AGENT_BUS_COPY.noRunMailbox }}</p>
+    <GcEmptyState v-if="mailboxes.length === 0 && failure === null && !loading" role="status" data-ui="agent-mailboxes.unavailable" icon="messageSquare" :line="AGENT_BUS_COPY.noRunMailbox" />
     <div v-for="mailbox in mailboxes" :key="mailbox.principalId" class="text-gc-12 text-tx2">
       <label class="block">
         {{ mailbox.kind === 'agentRun' ? AGENT_BUS_COPY.runMailbox : AGENT_BUS_COPY.sessionMailbox }}

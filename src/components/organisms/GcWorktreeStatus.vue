@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed } from 'vue'
 
 import GcWorkingTreeHeader from '@/components/molecules/GcWorkingTreeHeader.vue'
@@ -15,7 +16,7 @@ const rows = computed(() => workingTreeRows(props.status.entries))
 <template>
   <section :aria-label="REPOSITORY_STATUS_COPY.heading" class="flex min-w-0 flex-col">
     <GcWorkingTreeHeader />
-    <p v-if="rows.length === 0" class="px-gc-8 py-gc-6 text-gc-11_5 text-tx3">{{ REPOSITORY_STATUS_COPY.clean }}</p>
+    <GcEmptyState v-if="rows.length === 0" icon="check" :line="REPOSITORY_STATUS_COPY.clean" />
     <ul v-else>
       <GcWorkingTreeRow
         v-for="row in rows"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -95,7 +96,8 @@ defineExpose({ focus: () => textarea.value?.focus() })
         </GcButton>
       </div>
       <GcTextarea v-if="inline || mode === 'write'" ref="textarea" :model-value="body" class="rv-composer-input" :class="{ 'rv-composer-input--inline': inline }" rows="4" :placeholder="copy.placeholder" :disabled="saving || disabled" @update:model-value="setBody" />
-      <div v-else-if="!inline" class="rv-composer-preview" v-html="preview.length ? preview : `<p>${copy.emptyPreview}</p>`" />
+      <GcEmptyState v-else-if="!inline && !preview.length" class="rv-composer-preview" icon="messageSquare" :line="copy.emptyPreview" />
+      <div v-else-if="!inline" class="rv-composer-preview" v-html="preview" />
       <footer class="rv-composer-actions">
         <GcButton :disabled="saving" @click="requestCancel">{{ copy.cancel }}</GcButton>
         <span v-if="inline && statusLabel" class="rv-composer-status">{{ statusLabel }}</span>

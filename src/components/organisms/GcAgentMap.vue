@@ -138,14 +138,10 @@ function selectNode(id: string): void {
             </ul>
           </div>
         </slot>
-        <div v-if="runs.length === 0 && owners.length === 0 && flows.length === 0" class="agents-map-empty" data-ui="agent-workspace.map.empty">
-          <GcEmptyState icon="agents" :line="AGENT_MAP_COPY.emptyTitle" :detail="AGENT_MAP_COPY.emptyDetail">
-            <div class="agents-map-empty-actions">
-              <GcButton variant="primary" @click="emit('newTask')">{{ AGENT_WORKBENCH_COPY.newTask }}</GcButton>
-              <GcButton @click="emit('startFlow')">{{ AGENT_MAP_COPY.startFlow }}</GcButton>
-            </div>
-          </GcEmptyState>
-        </div>
+        <GcEmptyState v-if="runs.length === 0 && owners.length === 0 && flows.length === 0" data-ui="agent-workspace.map.empty" layout="stage" icon="agents" :line="AGENT_MAP_COPY.emptyTitle" :detail="AGENT_MAP_COPY.emptyDetail">
+          <GcButton variant="primary" @click="emit('newTask')">{{ AGENT_WORKBENCH_COPY.newTask }}</GcButton>
+          <GcButton @click="emit('startFlow')">{{ AGENT_MAP_COPY.startFlow }}</GcButton>
+        </GcEmptyState>
       </div>
       <GcAgentInspector :run="selectedRun" :detail="detail" :history-phase="historyPhase"
         :run-unavailable="selectedRunUnavailable" :owners="owners" @open-workbench="emit('openWorkbench')" />
@@ -176,10 +172,7 @@ function selectNode(id: string): void {
 .agents-map-node.flow { border-color: var(--gc-ac); }
 .agents-map-node[data-state="done"] { border-left: var(--gc-size-4) solid var(--gc-green); }
 .agents-map-node[data-state="failed"], .agents-map-node[data-state="attention"] { border-left: var(--gc-size-4) solid var(--gc-red); }
-.agents-map-empty { display: grid; place-items: center; padding: var(--gc-size-24); }
-.agents-map-empty > * { padding: var(--gc-size-16); border-radius: var(--gc-size-8); background: var(--gc-elev); }
 .agents-map-worktrees { border-left: var(--gc-size-2) solid var(--gc-ac); padding-left: var(--gc-size-12); }
 .agents-map-worktrees .agents-map-node { position: relative; }
 .agents-map-worktrees .agents-map-node::before { content: ""; position: absolute; right: 100%; top: 50%; width: var(--gc-size-12); border-top: var(--gc-size-2) solid var(--gc-ac); }
-.agents-map-empty-actions { display: flex; gap: var(--gc-size-8); margin-top: var(--gc-size-16); }
 </style>

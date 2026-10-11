@@ -69,7 +69,7 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
   <section :aria-label="REBASE_COPY.heading" :aria-busy="session?.busy === true" class="min-w-0">
     <GcIsland class="flex flex-col gap-gc-12 p-gc-16">
       <h2 class="text-gc-15 font-semibold text-tx">{{ REBASE_COPY.heading }}</h2>
-      <p v-if="!session || repoPath === null" class="text-gc-13 text-tx2">{{ REBASE_COPY.idle }}</p>
+      <GcEmptyState v-if="!session || repoPath === null" icon="branch" :line="REBASE_COPY.idle" />
       <template v-else>
         <GcRebaseRecoveryList :recoveries="session.recoveries" :unavailable-recoveries="session.unavailableRecoveries" :loading="session.recoveryState === 'loading'" :ready="session.recoveryState === 'ready'" :busy="session.busy" :selected-path="session.recovery?.execution.pause?.sequencerPath ?? null" @refresh="rebase.loadRecoveries(repoPath)" @select="rebase.selectRecovery(repoPath, $event)" />
 

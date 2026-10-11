@@ -317,7 +317,7 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
       >
         <slot name="content">
           <GcReviewSectionContext v-if="analysis && reviewNodeId" :analysis="analysis" :node-id="reviewNodeId" @select-node="emit('selectNode', $event)" />
-          <div v-if="loading" class="review-detail-pane-placeholder" aria-hidden="true" />
+          <GcEmptyState v-if="loading" layout="stage" icon="spinner" :line="REVIEW_DETAIL_PANE_COPY.loading" role="status" />
           <div v-else-if="error !== null" class="review-detail-pane-error"><GcButton
                 v-if="recovery === 'syncAndRetry'"
                 size="row"
@@ -336,9 +336,9 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
               </GcButton></div>
           <GcEmptyState
             v-else-if="diff === null"
+            layout="stage"
             :icon="REVIEW_ANALYSIS_ICONS.diffPlaceholder"
-            :line="''"
-            :detail="REVIEW_DETAIL_PANE_COPY.empty"
+            :line="REVIEW_DETAIL_PANE_COPY.empty"
           />
           <template v-else>
             <GcDiffFileHeader
@@ -364,12 +364,7 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
             >
               {{ DIFF_COPY.binary }}
             </p>
-            <p
-              v-else-if="!hasHunks"
-              class="review-detail-pane-note"
-            >
-              {{ DIFF_COPY.noHunks }}
-            </p>
+            <GcEmptyState v-else-if="!hasHunks" icon="fileDiff" :line="DIFF_COPY.noHunks" />
             <GcReviewCommentableDiff
               v-else
               :scroll-container="bodyRef"
@@ -438,7 +433,6 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
 .review-detail-pane-spacer { flex: 1; }
 .review-detail-pane-body { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: auto; }
 .review-detail-pane-file-header { position: sticky; top: 0; z-index: 2; border-top: var(--gc-size-1) solid var(--gc-bd); }
-.review-detail-pane-placeholder { flex: 1; }
 .review-detail-pane-note {
   padding: var(--gc-size-8) var(--gc-size-12);
   color: var(--gc-tx3);

@@ -233,7 +233,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
         @dependency-details="emit('dependencyDetails', $event)"
       />
     </div>
-    <p v-else-if="diffFor(placed.card.fileId) !== null">{{ nodeCopy.diffEmpty }}</p>
+    <GcEmptyState v-else-if="diffFor(placed.card.fileId) !== null" icon="fileDiff" :line="nodeCopy.diffEmpty" />
           </div>
         </template>
       </GcReviewCanvasCard>

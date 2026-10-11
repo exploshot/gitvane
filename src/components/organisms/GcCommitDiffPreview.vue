@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed } from 'vue'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
@@ -38,18 +39,16 @@ const dependencyContext = computed<DependencyDiffContext>(() => {
         {{ REPOSITORY_COPY.unified }}
       </span>
     </header>
-    <p
+    <GcEmptyState
       v-if="file.binary"
-      class="px-gc-12 py-gc-8 text-gc-11 text-tx3"
-    >
-      {{ DIFF_COPY.binary }}
-    </p>
-    <p
+      icon="fileDiff"
+      :line="DIFF_COPY.binary"
+    />
+    <GcEmptyState
       v-else-if="file.hunks.length === 0"
-      class="px-gc-12 py-gc-8 text-gc-11 text-tx3"
-    >
-      {{ DIFF_COPY.noHunks }}
-    </p>
+      icon="fileDiff"
+      :line="DIFF_COPY.noHunks"
+    />
     <GcDependencyDiffInsights
       v-else-if="repoPath"
       :context="dependencyContext"

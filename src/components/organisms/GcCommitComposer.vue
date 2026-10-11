@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
@@ -307,7 +308,7 @@ defineExpose({ focus })
     <p v-if="stagedCount > 0">{{ copy.stagedFiles(stagedCount) }}</p>
     <GcCouplingWarnings v-if="stagedPaths.length > 0" :repo-path="repository.repoPath"
       :paths="stagedPaths" context="commit" />
-    <p v-if="stagedCount === 0 && !amend">{{ copy.noStaged }}</p>
+    <GcEmptyState v-if="stagedCount === 0 && !amend" icon="file" :line="copy.noStaged" />
     <label>{{ copy.summary }}<GcTextInput ref="summaryInput" v-model="summary" data-ui="commit.summary" required :disabled="pending || !active" @input="onDraftInput" /></label>
     <div v-if="suggestion" data-ui="commit.suggestion">
       <span>{{ copy.messageSuggestion(suggestion, insights?.suggestedScope ?? null) }}</span>

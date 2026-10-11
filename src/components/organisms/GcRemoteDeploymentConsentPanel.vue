@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -63,7 +64,7 @@ async function confirmRevoke(): Promise<void> {
     <div v-if="listError !== null"><GcButton data-ui="remote-consent-grants.retry" size="default" variant="secondary" @click="list">{{ copy.retry }}</GcButton></div>
 
 
-    <p v-if="!listing && listError === null && grants.length === 0" data-ui="remote-consent-grants.empty" class="text-tx2">{{ copy.empty }}</p>
+    <GcEmptyState v-if="!listing && listError === null && grants.length === 0" data-ui="remote-consent-grants.empty" icon="folder" :line="copy.empty" />
 
     <ul v-if="grants.length > 0" data-ui="remote-consent-grants.list" class="flex flex-col gap-gc-8">
       <GcGrantRow v-for="grant in grants" :key="remoteDeploymentConsentKey(grant)" ui="remote-consent-grants.row">

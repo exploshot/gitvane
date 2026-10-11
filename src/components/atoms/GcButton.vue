@@ -27,7 +27,7 @@ defineExpose({
     ref="button"
     :type="type"
     :disabled="disabled"
-    :class="unstyled ? '' : [BUTTON_VARIANTS[variant], BUTTON_SIZES[size], align === 'start' ? 'justify-start' : 'justify-center', 'inline-flex shrink-0 items-center border']"
+    :class="unstyled ? '' : [disabled && variant === 'danger' ? BUTTON_VARIANTS.secondary : BUTTON_VARIANTS[variant], BUTTON_SIZES[size], align === 'start' ? 'justify-start' : 'justify-center', 'inline-flex shrink-0 items-center border']"
     class="focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed"
   >
     <slot />

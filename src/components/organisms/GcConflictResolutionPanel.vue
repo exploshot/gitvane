@@ -177,14 +177,14 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
         </div>
       </aside>
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-        <p v-if="loadState === 'idle'" data-conflict-idle class="p-gc-12 text-gc-13 text-tx3">{{ CONFLICT_COPY.idle }}</p>
+        <GcEmptyState v-if="loadState === 'idle'" data-conflict-idle icon="fileDiff" :line="CONFLICT_COPY.idle" />
         <template v-else-if="loadState === 'error'"></template>
         <div v-else-if="loadState === 'loading'" />
         <p v-else-if="readyToContinue" role="status" data-conflict-ready class="p-gc-12 text-gc-13 text-green">
           {{ rebaseRequest !== null ? CONFLICT_COPY.readyRebase : CONFLICT_COPY.readyMerge }}
         </p>
         <GcEmptyState v-else-if="conflicts.length === EMPTY_COUNT" icon="check" :line="CONFLICT_COPY.empty" data-conflict-empty />
-        <p v-else-if="selectedRow === null" data-conflict-unselected class="p-gc-12 text-gc-13 text-tx3">{{ CONFLICT_COPY.noSelection }}</p>
+        <GcEmptyState v-else-if="selectedRow === null" data-conflict-unselected icon="fileDiff" :line="CONFLICT_COPY.noSelection" layout="stage" />
         <template v-else>
           <GcConflictCaseNotice :kind="selectedRow.kind" :ancestor-present="selectedRow.conflict.ancestor !== null" :binary="selectedRow.binary" />
           <div class="flex shrink-0 flex-wrap items-center gap-gc-8 border-b border-bd px-gc-12 py-gc-8">

@@ -179,6 +179,7 @@ describe('GcRepositoryStatusPanel', () => {
     expect(fetchRepositoryStatus).toHaveBeenCalledWith(REPO_PATH)
     expect(wrapper.text()).toContain(REPOSITORY_STATUS_COPY.clean)
     expect(wrapper.get('[data-ui="working-tree-notice"]').attributes('role')).toBe('status')
+    expect(wrapper.get('[data-ui="working-tree-notice"]').classes()).toContain('gc-empty-state--inline')
     expect(wrapper.find('[data-working-tree-header]').exists()).toBe(false)
     expect(wrapper.find('[data-file-search]').exists()).toBe(false)
     expect(REPOSITORY_STATUS_GROUPS.length).toBeGreaterThan(0)

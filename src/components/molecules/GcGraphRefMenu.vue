@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 
 import GcGraphRefMenuRow from '@/components/molecules/GcGraphRefMenuRow.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { trapTab } from '@/composables/useFocusTrap'
@@ -88,7 +89,7 @@ defineExpose({ focusFirst })
       :style="{ zIndex: GRAPH_REF_MENU_GEOMETRY.layer, left: `${placement.left}px`, top: `${placement.top}px`, width: `${placement.width}px`, maxHeight: `${placement.maxHeight}px` }"
       @keydown="onKeydown" @focusin="emit('hoverEnter')" @mouseenter="emit('hoverEnter')" @mouseleave="emit('hoverLeave')"
     >
-      <p v-if="entries.length === 0" class="px-gc-8 py-gc-4 text-gc-11 text-tx2">{{ GRAPH_REF_MENU_COPY.empty }}</p>
+      <GcEmptyState v-if="entries.length === 0" icon="branch" :line="GRAPH_REF_MENU_COPY.empty" />
       <div
         v-else ref="containerRef" data-graph-ref-list role="list" :aria-label="GRAPH_REF_MENU_COPY.heading"
         class="min-h-0 overflow-y-auto" @scroll="onScroll"

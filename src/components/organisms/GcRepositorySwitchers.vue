@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -175,7 +176,7 @@ onBeforeUnmount(removeListeners)
             <GcIcon name="folder" size="control" /><span><b>{{ entry.displayName }}</b><small>{{ entry.displayPath }}</small></span><em v-if="entry.path === repository.repoPath">{{ copy.current }}</em>
           </GcButton>
           </GcTooltip>
-          <p v-if="!entries.length">{{ copy.noRepositories }}</p>
+          <GcEmptyState v-if="!entries.length" icon="repository" :line="copy.noRepositories" />
         </template>
         <template v-else>
           <GcTooltip v-for="branch in branches" :key="branch.fullName" v-slot="{ describedBy }" :text="[branch.name, occupiedPath(branch)].filter(Boolean).join('\n')">
@@ -184,7 +185,7 @@ onBeforeUnmount(removeListeners)
             <em>{{ branch.isHead ? copy.current : occupiedPath(branch) ? copy.openWorktree : copy.checkout }}</em>
           </GcButton>
           </GcTooltip>
-          <p v-if="repository.branchLoadError === null && repository.branchesLoaded && !branches.length">{{ copy.noBranches }}</p>
+          <GcEmptyState v-if="repository.branchLoadError === null && repository.branchesLoaded && !branches.length" icon="branch" :line="copy.noBranches" />
         </template>
       </div>
       <footer v-if="active === 'repositories'"><GcButton size="menuFooter" variant="icon" type="button" data-switch-option class="w-full" :disabled="repositoryBusy" @click="openFolder"><GcIcon name="folder" size="control" />{{ copy.open }}</GcButton></footer>

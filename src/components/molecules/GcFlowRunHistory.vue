@@ -38,7 +38,7 @@ const emit = defineEmits<{ openWorkbench: [] }>()
     <h4>{{ FLOW_COPY.workspaceReceipts }}</h4>
     <p>{{ FLOW_COPY.workspaceReceiptsScope }}</p>
     <p v-if="workspaceReceiptsPhase === 'loading'">{{ FLOW_COPY.workspaceReceiptsLoading }}</p>
-    <p v-else-if="workspaceReceipts.length === 0">{{ FLOW_COPY.noWorkspaceReceipts }}</p>
+    <GcEmptyState v-else-if="workspaceReceipts.length === 0" icon="messageSquare" :line="FLOW_COPY.noWorkspaceReceipts" />
     <ul v-else data-ui="agent-workspace.flows.receipts"><li v-for="entry in workspaceReceipts" :key="entry.message.id">
       {{ entry.message.threadId }} · {{ entry.message.kind }}
       <span v-if="entry.delivery"> · {{ entry.delivery.recipient }} · {{ FLOW_COPY.receiptStates[entry.delivery.state] }}</span>

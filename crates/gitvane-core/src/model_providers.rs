@@ -12,6 +12,8 @@ use shared_types::model_pool_history::ModelPoolObservability;
 use specta::Type;
 use std::collections::HashMap;
 use std::ffi::OsString;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::{Mutex, OnceLock};
@@ -27,6 +29,13 @@ const MODEL_PROVIDER_SNAPSHOT_TASK_FAILED: &str = "model provider snapshot task 
 const MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS: usize = 8;
 const CLAUDE_PROGRAM: &str = "claude";
 const CODEX_PROGRAM: &str = "codex";
+const LOGIN_SHELL_PATH_COMMAND: &str = "printf %s \"$PATH\"";
+const LOGIN_SHELL_PATH_TIMEOUT: Duration = Duration::from_secs(2);
+const LOGIN_SHELL_PATH_MAX_BYTES: usize = 16_384;
+const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
+const WELL_KNOWN_CLI_DIRECTORIES: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
+const HOME_CLI_DIRECTORIES: [&str; 5] =
+    [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin"];
 const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_HOME: &str = "CODEX_HOME";
 const LOGIN_OUTPUT_LIMIT: usize = 65_536;
@@ -455,6 +464,7 @@ struct LoginJob {
 }
 
 static LOGIN_JOBS: OnceLock<Mutex<HashMap<String, LoginJob>>> = OnceLock::new();
+static LOGIN_SHELL_PATH: OnceLock<Vec<PathBuf>> = OnceLock::new();
 
 fn login_jobs() -> &'static Mutex<HashMap<String, LoginJob>> {
     LOGIN_JOBS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -481,19 +491,131 @@ pub fn tool_available(tool: AccountToolKind) -> bool {
 
 fn tool_executable(tool: AccountToolKind) -> Option<PathBuf> {
     let (program, _, _) = login_program(tool);
-    let paths = std::env::var_os("PATH")?;
-    std::env::split_paths(&paths)
-        .filter(|path| path.is_absolute())
-        .map(|path| path.join(program))
-        .find(|candidate| candidate.is_file())
+    resolve_cli(program)
+}
+
+fn executable_file(path: &Path) -> bool {
+    path.is_absolute()
+        && std::fs::metadata(path).is_ok_and(|metadata| {
+            metadata.is_file() && metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK != 0
+        })
+}
+
+fn path_directories(path: Option<&std::ffi::OsStr>) -> Vec<PathBuf> {
+    path.map(std::env::split_paths)
+        .into_iter()
+        .flatten()
+        .filter(|directory| directory.is_absolute())
+        .collect()
+}
+
+fn login_shell_directories() -> Vec<PathBuf> {
+    let Some(shell) = std::env::var_os("SHELL").map(PathBuf::from) else {
+        return Vec::new();
+    };
+    if !executable_file(&shell) {
+        return Vec::new();
+    }
+    let Some(directory) = std::env::current_dir().ok() else { return Vec::new() };
+    let environment = std::env::vars_os().collect();
+    let Some(output) = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+        runtime.block_on(async move {
+            tokio::time::timeout(LOGIN_SHELL_PATH_TIMEOUT, async move {
+                let process = agents::start_bounded_host_process(
+                    &shell,
+                    &["-l", "-c", LOGIN_SHELL_PATH_COMMAND],
+                    &directory,
+                    environment,
+                )
+                .ok()?;
+                let mut child = process.child;
+                let mut output = process.output;
+                let mut captured = Vec::new();
+                let mut status = None;
+                let mut output_open = true;
+                while status.is_none() || output_open {
+                    tokio::select! {
+                        exit = child.wait(), if status.is_none() => status = Some(exit.ok()?),
+                        chunk = output.recv(), if output_open => match chunk {
+                            Some(Ok(bytes)) if bytes.len() <= LOGIN_SHELL_PATH_MAX_BYTES - captured.len() => captured.extend(bytes),
+                            Some(Ok(_)) | Some(Err(_)) => return None,
+                            None => output_open = false,
+                        },
+                    }
+                }
+                status.filter(|exit| exit.success())?;
+                Some(captured)
+            })
+            .await
+            .ok()
+            .flatten()
+        })
+    })
+    .join()
+    .ok()
+    .flatten() else { return Vec::new() };
+    path_directories(Some(std::ffi::OsStr::from_bytes(&output)))
+}
+
+fn cli_directories(
+    process_path: Option<&std::ffi::OsStr>,
+    shell: &[PathBuf],
+    home: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut directories = path_directories(process_path);
+    directories.extend_from_slice(shell);
+    directories.extend(WELL_KNOWN_CLI_DIRECTORIES.map(PathBuf::from));
+    if let Some(home) = home.filter(|path| path.is_absolute()) {
+        directories.extend(HOME_CLI_DIRECTORIES.map(|directory| home.join(directory)));
+    }
+    directories
+}
+
+pub fn resolve_cli_in(program: &str, directories: &[PathBuf]) -> Option<PathBuf> {
+    if Path::new(program).components().count() != 1 {
+        return None;
+    }
+    directories
+        .iter()
+        .map(|directory| directory.join(program))
+        .find(|candidate| executable_file(candidate))
+}
+
+fn resolve_cli(program: &str) -> Option<PathBuf> {
+    let process = path_directories(std::env::var_os("PATH").as_deref());
+    if let Some(found) = resolve_cli_in(program, &process) {
+        return Some(found);
+    }
+    let shell = LOGIN_SHELL_PATH.get_or_init(login_shell_directories);
+    if let Some(found) = resolve_cli_in(program, shell) {
+        return Some(found);
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let fixed = cli_directories(None, &[], home.as_deref());
+    resolve_cli_in(program, &fixed)
 }
 
 pub fn login_environment(
     tool: AccountToolKind,
     profile: &Path,
+    program: &Path,
 ) -> Result<Vec<(OsString, OsString)>> {
     let (_, _, config_key) = login_program(tool);
-    let path = std::env::var_os("PATH").ok_or(Error::ModelProviderLoginUnavailable)?;
+    if !executable_file(program) {
+        return Err(Error::ModelProviderLoginUnavailable);
+    }
+    let directory = program.parent().ok_or(Error::ModelProviderLoginUnavailable)?;
+    let shell = LOGIN_SHELL_PATH.get_or_init(login_shell_directories);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let mut directories = vec![directory.to_path_buf()];
+    directories.extend(cli_directories(
+        std::env::var_os("PATH").as_deref(),
+        shell,
+        home.as_deref(),
+    ));
+    let path =
+        std::env::join_paths(directories).map_err(|_| Error::ModelProviderLoginUnavailable)?;
     let profile = profile.as_os_str().to_os_string();
     Ok(vec![
         (OsString::from("PATH"), path),
@@ -774,7 +896,7 @@ async fn run_login(
         &program,
         args,
         profile,
-        login_environment(tool, profile)?,
+        login_environment(tool, profile, &program)?,
     )?;
     let mut child = process.child;
     let mut output = process.output;

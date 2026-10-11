@@ -2,21 +2,29 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcSettingsDisclosure from '@/components/atoms/GcSettingsDisclosure.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcModal from '@/components/atoms/GcModal.vue'
+import GcModelProviderMark from '@/components/atoms/GcModelProviderMark.vue'
+import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
+import GcSettingsSelect from '@/components/atoms/GcSettingsSelect.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcModelProviderAccount from '@/components/molecules/GcModelProviderAccount.vue'
 import GcModelProviderAddForm from '@/components/organisms/GcModelProviderAddForm.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { AGENT_RUN_LIFECYCLE_EVENT, MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_LANES, MODEL_PROVIDER_OTHER_LANES, MODEL_PROVIDER_REFRESH_INTERVAL_MS } from '@/constants/settings'
+import { AGENT_RUN_LIFECYCLE_EVENT, MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_OTHER_LANES, MODEL_PROVIDER_REFRESH_INTERVAL_MS, MODEL_PROVIDER_TILES } from '@/constants/settings'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useModelProvidersStore } from '@/stores/modelProviders'
-import type { AccountProfile, ModelProviderLane } from '@/types/generated/bindings'
+import type { AccountProfile } from '@/types/generated/bindings'
 
 const providers = useModelProvidersStore()
+const tasks = useBackgroundTasksStore()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => providers.loading,
   subject: () => copy.load, failure: () => providers.error })
-const addingLane = ref<'apiKey' | 'local' | null>(null)
-const eventError = ref<string | null>(null)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => providers.pending,
+  subject: () => copy.saveAccount, failure: () => providers.error })
+const addOpen = ref(false)
+const addingLane = ref<'apiKey' | 'local'>('apiKey')
 let active = true
 let interval: ReturnType<typeof setInterval> | undefined
 let unlisten: (() => void) | undefined
@@ -38,7 +46,7 @@ onMounted(() => {
   }).then(stop => {
     if (!active) { stop(); return }
     unlisten = stop
-  }).catch(() => { if (active) eventError.value = copy.eventsUnavailable })
+  }).catch(() => { if (active) tasks.recordFailure({ kind: 'component-progress', subject: copy.load, identityKey: 'events' }, copy.eventsUnavailable, null, true) })
 })
 
 onBeforeUnmount(() => {
@@ -47,49 +55,51 @@ onBeforeUnmount(() => {
   unlisten?.()
 })
 
-function laneAccounts(lane: ModelProviderLane) {
-  return providers.snapshot?.accounts.filter(account => account.lane === lane) ?? []
-}
-
 async function add(profile: AccountProfile): Promise<void> {
-  if (await providers.add(profile)) addingLane.value = null
+  if (await providers.add(profile)) addOpen.value = false
 }
 
-function copyCommand(command: string): void {
-  void navigator.clipboard.writeText(command)
+async function copyCommand(command: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(command)
+  } catch {
+    tasks.recordFailure({ kind: 'component-progress', subject: copy.copyCommand, identityKey: 'clipboard' }, copy.copyFailed, null, true)
+  }
 }
 </script>
 
 <template>
-
-  <GcSettingsGroup :title="copy.connections">
-    <div v-if="providers.snapshot" class="gc-settings-row flex gap-gc-8">
-      <div>
-        <GcButton variant="primary" :disabled="providers.pending || providers.snapshot.claudeAvailable === false" data-model-provider-connect-claude @click="providers.connect('claude_code')">{{ copy.connectClaude }}</GcButton>
-        <p v-if="providers.snapshot.claudeAvailable === false" class="gc-settings-description" data-model-provider-claude-unavailable>{{ copy.loginUnavailable(copy.toolClaude) }}</p>
-      </div>
-      <div>
-        <GcButton variant="primary" :disabled="providers.pending || providers.snapshot.codexAvailable === false" data-model-provider-connect-codex @click="providers.connect('codex')">{{ copy.connectCodex }}</GcButton>
-        <p v-if="providers.snapshot.codexAvailable === false" class="gc-settings-description" data-model-provider-codex-unavailable>{{ copy.loginUnavailable(copy.toolCodex) }}</p>
+  <GcSettingsGroup :title="copy.connectHeading">
+    <div v-if="providers.snapshot" class="model-provider-tile-grid">
+      <div v-for="tile in MODEL_PROVIDER_TILES" :key="tile.tool" class="model-provider-tile" :data-model-provider-tile="tile.tool">
+        <div class="model-provider-tile-heading"><GcModelProviderMark :tool="tile.tool" /><div><h4>{{ tile.name }}</h4><p class="gc-settings-description">{{ tile.description }}</p></div></div>
+        <div v-if="providers.snapshot[tile.tool === 'codex' ? 'codexAvailable' : 'claudeAvailable']" class="model-provider-cli-state"><GcIcon name="check" size="tiny" /><span>{{ copy.cliFound(tile.program) }}</span></div>
+        <div v-else class="model-provider-cli-state model-provider-cli-missing" :data-model-provider-unavailable="tile.tool">
+          <span>{{ copy.cliMissing(tile.name) }}</span>
+          <p class="gc-settings-description">{{ copy.cliInstallGuidance }}</p>
+          <button type="button" class="model-provider-code-chip" :aria-label="copy.copyCommand" @click="copyCommand(tile.installCommand)"><code>{{ tile.installCommand }}</code><GcIcon name="copy" size="tiny" /></button>
+        </div>
+        <div class="model-provider-tile-footer">
+          <GcButton v-if="providers.connectingTool !== tile.tool" variant="primary" class="model-provider-connect-button" :disabled="providers.pending || providers.connectingTool !== null || !providers.snapshot[tile.tool === 'codex' ? 'codexAvailable' : 'claudeAvailable']" :data-model-provider-connect="tile.tool" @click="providers.connect(tile.tool)">{{ copy.connect }}</GcButton>
+          <template v-else><GcButton variant="primary" class="model-provider-connect-button" disabled :data-model-provider-connect="tile.tool"><GcIcon name="spinner" size="status" class="animate-spin" />{{ copy.waitingForBrowser }}</GcButton><GcButton size="sm" :disabled="providers.connectingAccountId === null" data-model-provider-cancel-login @click="providers.cancelConnecting()">{{ copy.cancelSignIn }}</GcButton></template>
+        </div>
       </div>
     </div>
-    <GcSettingsDisclosure :label="copy.otherConnections" data-model-provider-other-connections>
-      <div v-for="lane in MODEL_PROVIDER_OTHER_LANES" :key="lane.id" class="gc-settings-row">
-        <GcButton :disabled="providers.pending" :data-model-provider-add-lane="lane.id" @click="addingLane = addingLane === lane.id ? null : lane.id">{{ addingLane === lane.id ? copy.closeAdd : copy.addToLane(lane.label) }}</GcButton>
-        <GcModelProviderAddForm v-if="addingLane === lane.id" :lane="lane.id" :busy="providers.pending" @add="add" />
-      </div>
-    </GcSettingsDisclosure>
+    <div v-else class="gc-settings-row"><GcButton :disabled="providers.loading" data-model-provider-refresh @click="providers.load()">{{ providers.loading ? copy.laneLoading : copy.retry }}</GcButton></div>
   </GcSettingsGroup>
-  <GcSettingsGroup v-for="lane in MODEL_PROVIDER_LANES" :key="lane.id" :title="lane.label">
+
+  <GcSettingsGroup :title="copy.connectedHeading">
     <template v-if="providers.snapshot">
       <GcModelProviderAccount
-        v-for="(account, index) in laneAccounts(lane.id)"
+        v-for="(account, index) in providers.snapshot.accounts"
         :key="account.id"
         :account="account"
         :busy="providers.pending || providers.loading || providers.loginAccountIds.includes(account.id)"
+        :cli-available="account.tool === 'codex' ? providers.snapshot.codexAvailable : providers.snapshot.claudeAvailable"
+        :signing-in="providers.loginAccountIds.includes(account.id)"
         :terminal-fallback="providers.terminalFallbackIds.includes(account.id)"
         :first="index === 0"
-        :last="index === laneAccounts(lane.id).length - 1"
+        :last="index === providers.snapshot.accounts.length - 1"
         @enabled="providers.setEnabled"
         @concurrency="providers.setConcurrency"
         @remove="providers.remove"
@@ -98,22 +108,36 @@ function copyCommand(command: string): void {
         @rename="providers.rename"
         @copy-command="copyCommand"
       />
-      <p v-if="laneAccounts(lane.id).length === 0" class="gc-settings-row gc-settings-description" data-model-provider-lane-empty>{{ lane.id === 'subscription' ? copy.emptySubscription : copy.emptyLane(lane.label) }}</p>
+      <GcEmptyState v-if="providers.snapshot.accounts.length === 0" icon="agents" :line="copy.noAccounts" data-model-provider-empty />
     </template>
-    <template v-else>
-      <p v-if="providers.loading" class="gc-settings-row gc-settings-description" data-model-provider-lane-unavailable>{{ copy.laneLoading }}</p>
-      <div v-if="!providers.loading" class="gc-settings-row">
-        <GcButton :disabled="providers.pending" data-model-provider-lane-retry @click="providers.load()">{{ copy.retry }}</GcButton>
-      </div>
-    </template>
+    <p v-else class="gc-settings-row gc-settings-description">{{ providers.loading ? copy.laneLoading : copy.loadFailed }}</p>
   </GcSettingsGroup>
-  <GcSettingsGroup :title="copy.group">
-    <template v-if="providers.snapshot">
-      <div class="gc-settings-row"><span class="gc-settings-label">{{ copy.capacity }}</span><span class="gc-settings-value" data-model-provider-capacity>{{ providers.snapshot.availableCapacity }}</span></div>
-      <div class="gc-settings-row"><span class="gc-settings-label">{{ copy.coolingCapacity }}</span><span class="gc-settings-value" data-model-provider-cooling-capacity>{{ providers.snapshot.coolingCapacity }}</span></div>
-    </template>
-    <div class="gc-settings-row">
-      <GcButton :disabled="providers.loading || providers.pending" data-model-provider-refresh @click="providers.load()">{{ providers.error ? copy.retry : copy.refresh }}</GcButton>
+
+  <GcSettingsGroup :title="copy.otherConnections">
+    <div class="gc-settings-row"><GcButton :disabled="providers.pending || providers.snapshot === null" data-model-provider-add-other @click="addOpen = true">{{ copy.addOther }}</GcButton></div>
+  </GcSettingsGroup>
+
+  <GcModal :open="addOpen" :title="copy.addOther" @close="addOpen = false">
+    <div class="model-provider-add-modal">
+      <label class="model-provider-add-type"><span>{{ copy.connectionType }}</span><GcSettingsSelect v-model="addingLane" :label="copy.connectionType" :options="MODEL_PROVIDER_OTHER_LANES" /></label>
+      <GcModelProviderAddForm :lane="addingLane" :busy="providers.pending" @add="add" />
     </div>
-  </GcSettingsGroup>
+  </GcModal>
 </template>
+
+<style scoped>
+.model-provider-tile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gc-size-16); padding: var(--gc-size-16); }
+.model-provider-tile { display: flex; min-width: 0; flex-direction: column; gap: var(--gc-size-16); padding: var(--gc-size-16); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-bg); }
+.model-provider-tile-heading { display: flex; align-items: flex-start; gap: var(--gc-size-8); }
+.model-provider-tile-heading h4 { color: var(--gc-tx); font-size: var(--gc-size-13); font-weight: 600; }
+.model-provider-tile-heading p { margin-top: var(--gc-size-8); }
+.model-provider-cli-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-8); min-height: var(--gc-size-20); color: var(--gc-tx2); font-size: var(--gc-size-11_5); }
+.model-provider-cli-missing { display: grid; }
+.model-provider-code-chip { display: inline-flex; max-width: 100%; align-items: center; gap: var(--gc-size-8); justify-self: start; padding: var(--gc-size-8); border-radius: var(--gc-size-8); background: var(--gc-elev); color: var(--gc-tx2); }
+.model-provider-code-chip code { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.model-provider-tile-footer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-8); margin-top: auto; }
+.model-provider-connect-button { width: 100%; }
+.model-provider-add-modal { display: grid; gap: var(--gc-size-16); width: min(100%, var(--gc-size-392)); }
+.model-provider-add-type { display: grid; gap: var(--gc-size-8); }
+@media (max-width: 720px) { .model-provider-tile-grid { grid-template-columns: 1fr; } }
+</style>

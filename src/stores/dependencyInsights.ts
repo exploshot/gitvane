@@ -210,6 +210,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
     applyScheduledCorpus(snapshot: ScheduledCorpusSnapshot): void {
       if (snapshot.generation <= this.schedulerGeneration) return
       this.schedulerGeneration = snapshot.generation
+      if (snapshot.error?.code === 'scheduler_saturated') return
       this.schedulerFailed = snapshot.error !== null
       if (snapshot.error !== null) {
         const failure = failed(snapshot.error).message

@@ -34,6 +34,7 @@ const provider = ref<IssueProviderContext | null>(null)
 const providerRepository = ref<ProviderRepository | null>(null)
 const reviewRepository = ref<string | null>(null)
 function sourceFailure(source: 'provider' | 'tracker', connectionId: string, detail: string): void {
+  if (source === 'provider' && props.view === 'repository') return
   const key = source === 'tracker' && path.value !== null
     ? trackerIssueToastKey(path.value, connectionId) : `issue-source:${path.value}:${connectionId}`
   toast.show({ key, kind: 'error', failure: { kind: source === 'provider' ? 'issues' : 'tracker-issues',

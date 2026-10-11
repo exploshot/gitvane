@@ -132,13 +132,15 @@ describe('dependencyInsights store', () => {
     expect(useToastStore().items).toHaveLength(1)
     store.$dispose()
   })
-  it('routes scheduled saturation to one toast and one footer message', () => {
+  it('ignores a restored saturation snapshot while the background scheduler retries', () => {
     const store = useDependencyInsightsStore()
     const snapshot = validatedSnapshot(scheduledCorpusSnapshot(null, FIRST_SCHEDULER_GENERATION, 'scheduler saturated'))
+    snapshot.error = { code: 'scheduler_saturated', message: 'scheduler saturated: 32 queued jobs at capacity 32', refusal: null }
     store.applyScheduledCorpus(snapshot)
     store.applyScheduledCorpus(snapshot)
-    expect(useMessagesStore().items).toMatchObject([{ text: 'scheduler saturated', count: 1 }])
-    expect(useToastStore().items).toHaveLength(1)
+    expect(store.schedulerFailed).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
   })
   it('settles an explicit status request after a scheduled failure and rejects stale events', async () => {
     tauri.isTauri.mockReturnValue(true)

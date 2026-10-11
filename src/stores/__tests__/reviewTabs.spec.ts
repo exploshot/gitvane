@@ -998,6 +998,30 @@ describe('auto-paging the files section', () => {
     expect(toast?.action?.label).toBe(REVIEW_TAB_COPY.retry)
     expect(tasks.failures.some(task => task.kind === 'pr-load')).toBe(true)
   })
+  it('holds cached refresh retries and scheduled loads through provider cool-off', async () => {
+    vi.useFakeTimers()
+    try {
+      const reviews = useReviewTabsStore()
+      const id = open()
+      await reviews.load(id)
+      const retrySeconds = 15
+      commands.getProviderReview.mockResolvedValueOnce({ status: 'error', error: { code: 'provider',
+        message: `provider rate limit is in cool-off; retry in ${retrySeconds} seconds` } })
+      await reviews.load(id)
+      const retryAt = reviews.records[id]?.unavailable?.kind === 'rateLimited' ? reviews.records[id]?.unavailable.retryAt : null
+      expect(retryAt).not.toBeNull()
+      const toast = useToastStore().items.find(item => item.key.startsWith('provider-review-refresh:'))
+      expect(toast?.action?.disabled?.()).toBe(true)
+      const task = useBackgroundTasksStore().failures.find(item => item.kind === 'pr-load')
+      expect(task?.retry?.available()).toBe(false)
+      await reviews.load(id)
+      expect(commands.getProviderReview).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(retrySeconds * 1000)
+      expect(toast?.action?.disabled?.()).toBe(false)
+      await reviews.load(id)
+      expect(commands.getProviderReview).toHaveBeenCalledTimes(3)
+    } finally { vi.useRealTimers() }
+  })
 
   it('starts a fresh paging run when refresh finishes before the old file page', async () => {
     const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()

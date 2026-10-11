@@ -21,9 +21,10 @@ import {
   trackerFailureDetail,
 } from '@/composables/issueErrors'
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
+import { REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_RATE_LIMIT_MS_PER_SECOND } from '@/constants/reviewTabs'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { ISSUE_OPEN_IN_PROVIDER_SHORTCUT, ISSUE_START_WORK_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
-import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_RELATION_SOURCE_IDS, ISSUE_ROW_HEIGHT_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
+import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_RELATION_SOURCE_IDS, ISSUE_ROW_HEIGHT_PX, ISSUE_SOURCE_WIDTH_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
@@ -211,12 +212,23 @@ function onVisibility(): void {
   else onFocus()
 }
 
-function failure(path: string, automatic = false): void {
+type ProviderIssueFailure = { kind: 'rateLimited'; retryAt: number | null } | { kind: 'unavailable' }
+function providerIssueFailure(reason: unknown): ProviderIssueFailure {
+  if (typeof reason !== 'object' || reason === null || !('message' in reason) || typeof reason.message !== 'string'
+    || !REVIEW_RATE_LIMIT_PATTERN.test(reason.message)) return { kind: 'unavailable' }
+  const retry = REVIEW_RATE_LIMIT_RETRY_PATTERN.exec(reason.message)
+  return { kind: 'rateLimited', retryAt: retry === null ? null : Date.now() + Number(retry[1]) * REVIEW_RATE_LIMIT_MS_PER_SECOND }
+}
+function providerFailureDetail(reason: unknown): string {
+  const failure = providerIssueFailure(reason)
+  return failure.kind === 'rateLimited' ? copy.providerRateLimited(failure.retryAt) : copy.providerUnavailable
+}
+function failure(path: string, automatic = false, reason?: unknown): void {
   if (automatic) {
     loadError.value = copy.loadFailed
     background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.branches, identityKey: path }, copy.loadFailed, null)
   } else messages.add({ key: `repository-issues:${path}`, failure: { kind: 'issues', repository: path },
-    severity: 'error', source: copy.title, text: copy.loadFailed, detail: copy.providerUnavailable })
+    severity: 'error', source: copy.title, text: copy.loadFailed, detail: providerFailureDetail(reason) })
 }
 
 function unavailableRepository(error?: unknown): void {
@@ -550,7 +562,7 @@ async function loadPage(pageCursor: string | null, owner = generation, navigatio
         publishMessage: automatic,
         outcome: response => owner !== generation || requestId !== providerRequest || path !== props.repoPath
           || response.status === 'error' && classifyProviderRepositoryError(response.error) === 'unavailable' ? TASK_ABANDONED
-          : response.status === 'error' ? taskFailed(copy.loadFailed) : TASK_SETTLED,
+          : response.status === 'error' ? taskFailed(`${copy.loadFailed} ${providerFailureDetail(response.error)}`) : TASK_SETTLED,
         retry: { available: () => path === props.repoPath && repository === target && cursor.value === sourceCursor && issueState.value === requestedState,
           run: () => { void loadPage(pageCursor, generation, navigation) } },
       },
@@ -561,7 +573,7 @@ async function loadPage(pageCursor: string | null, owner = generation, navigatio
       loadError.value = copy.loadFailed
       nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
       scheduleSync()
-      if (!automatic) failure(path)
+      if (!automatic) failure(path, false, result.error)
       return
     }
     issues.value = result.data.items
@@ -579,7 +591,7 @@ async function loadPage(pageCursor: string | null, owner = generation, navigatio
       loadError.value = copy.loadFailed
       nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
       scheduleSync()
-      if (!automatic) failure(path)
+      if (!automatic) failure(path, false, error)
     }
   } finally {
     if (owner === generation && requestId === providerRequest) {
@@ -653,7 +665,7 @@ async function resolve(path: string | null): Promise<void> {
     if (mapped.status === 'error') {
       if (classifyProviderRepositoryError(mapped.error) === 'unavailable') { unavailableRepository(mapped.error); return }
       state.value = { kind: 'error', message: copy.loadFailed }
-      failure(path)
+      failure(path, false, mapped.error)
       providerListReady.value = true
       void loadMentionedIssues(path, owner)
       return
@@ -669,7 +681,7 @@ async function resolve(path: string | null): Promise<void> {
     if (owner === generation) {
       if (classifyProviderRepositoryError(error) === 'unavailable') { unavailableRepository(error); return }
       state.value = { kind: 'error', message: copy.loadFailed }
-      failure(path)
+      failure(path, false, error)
       providerListReady.value = true
       void loadMentionedIssues(path, owner)
     }
@@ -930,7 +942,7 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
 </script>
 
 <template>
-  <section class="issue-intake" :aria-label="copy.title" :data-issues-state="state.kind">
+  <section class="issue-intake" :aria-label="copy.title" :data-issues-state="state.kind" :style="{ '--issue-source-width': `${ISSUE_SOURCE_WIDTH_PX}px` }">
     <GcWorkspaceToolbar class="issue-toolbar">
       <h1 class="issue-heading">{{ copy.title }}</h1>
       <label class="issue-search">
@@ -1001,6 +1013,7 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
               </span>
               <span class="issue-source" :title="copy[entry.source]" :aria-label="copy[entry.source]">
                 <GcIcon :name="entry.source === ISSUE_SOURCE_IDS.github ? 'repository' : 'remote'" size="utility" />
+                <span>{{ copy[entry.source] }}</span>
               </span>
               <span class="issue-updated">{{ updatedLabel(entry) }}</span>
               <span class="issue-actions">
@@ -1083,18 +1096,17 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
 .issue-state-inProgress { color: var(--gc-ac2); background: var(--gc-acbg); }
 .issue-state-closed { color: var(--gc-tx3); }
 .issue-priority { width: 70px; flex: none; overflow: hidden; color: var(--gc-tx2); text-overflow: ellipsis; white-space: nowrap; }
-.issue-avatar-empty, .issue-source { display: inline-flex; width: 22px; height: 22px; flex: none; align-items: center; justify-content: center; border-radius: 50%; color: var(--gc-tx3); background: var(--gc-elev); font-size: 11px; }
+.issue-avatar-empty { display: inline-flex; width: 22px; height: 22px; flex: none; align-items: center; justify-content: center; border-radius: 50%; color: var(--gc-tx3); background: var(--gc-elev); font-size: 11px; }
 .issue-assignee { display: flex; width: var(--gc-size-72); flex: none; align-items: center; }
 .issue-avatar-empty { width: auto; height: auto; border-radius: 0; background: transparent; }
 .issue-column-headings { display: flex; align-items: center; gap: var(--gc-size-10); padding: var(--gc-size-6) var(--gc-size-14); border-bottom: var(--gc-size-1) solid var(--gc-bd); color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .issue-column-headings .issue-state { background: transparent; padding: 0; }
 .issue-assignee-heading { width: var(--gc-size-72); flex: none; }
-.issue-source-heading { width: var(--gc-size-22); flex: none; }
+.issue-source-heading { width: var(--issue-source-width); flex: none; }
 .issue-column-headings .issue-actions { opacity: 1; }
-.issue-source { color: var(--gc-ac2); }
+.issue-source { display: inline-flex; width: var(--issue-source-width); flex: none; align-items: center; gap: var(--gc-size-4); color: var(--gc-ac2); }
 .issue-updated { width: 52px; flex: none; color: var(--gc-tx3); text-align: right; white-space: nowrap; }
-.issue-actions { display: flex; width: 78px; flex: none; justify-content: flex-end; opacity: 0; }
-.issue-row:hover .issue-actions, .issue-row-selected .issue-actions, .issue-row:focus-within .issue-actions { opacity: 1; }
+.issue-actions { display: flex; width: 78px; flex: none; justify-content: flex-end; }
 .issue-actions button, .issue-detail-header button { display: inline-flex; width: 26px; height: 26px; align-items: center; justify-content: center; border-radius: 4px; color: var(--gc-tx3); }
 .issue-actions button:hover, .issue-detail-header button:hover { color: var(--gc-tx); background: var(--gc-elev); }
 .issue-menu { position: absolute; z-index: 10; top: 32px; right: 10px; display: grid; min-width: 150px; border: 1px solid var(--gc-bd); border-radius: 6px; padding: 4px; background: var(--gc-panel); box-shadow: 0 8px 20px #0003; }

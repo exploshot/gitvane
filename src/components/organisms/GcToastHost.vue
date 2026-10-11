@@ -1,12 +1,24 @@
 <script setup lang="ts">
 import GcToast from '@/components/molecules/GcToast.vue'
-import { computed } from 'vue'
-import { TOAST_VISIBLE_LIMIT } from '@/constants/toasts'
+import { computed, onBeforeUnmount, watch } from 'vue'
+import { TOAST_ERROR_MS, TOAST_NOTICE_MS, TOAST_SUCCESS_MS, TOAST_VISIBLE_LIMIT } from '@/constants/toasts'
 import { MESSAGE_COPY } from '@/constants/messages'
 import { useToastStore } from '@/stores/toasts'
 const store = useToastStore()
 const visible = computed(() => store.items.slice(-TOAST_VISIBLE_LIMIT))
 const overflow = computed(() => Math.max(0, store.items.length - visible.value.length))
+const hiddenTimers = new Map<number, ReturnType<typeof setTimeout>>()
+watch(() => store.items.map(item => [item.id, item.kind] as const), () => {
+  const hidden = store.items.slice(0, overflow.value)
+  const hiddenIds = new Set(hidden.map(item => item.id))
+  for (const [id, timer] of hiddenTimers) if (!hiddenIds.has(id)) { clearTimeout(timer); hiddenTimers.delete(id) }
+  for (const toast of hidden) {
+    if (hiddenTimers.has(toast.id)) continue
+    const duration = toast.kind === 'error' ? TOAST_ERROR_MS : toast.kind === 'warning' ? TOAST_NOTICE_MS : TOAST_SUCCESS_MS
+    hiddenTimers.set(toast.id, setTimeout(() => { hiddenTimers.delete(toast.id); store.dismiss(toast.id) }, duration))
+  }
+}, { immediate: true })
+onBeforeUnmount(() => { for (const timer of hiddenTimers.values()) clearTimeout(timer); hiddenTimers.clear() })
 function openMessages(): void { document.querySelector<HTMLButtonElement>('[data-ui="messages.trigger"]')?.click() }
 </script>
 <template>

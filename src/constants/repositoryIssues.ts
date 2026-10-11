@@ -7,6 +7,7 @@ export const ISSUE_SYNC_INTERVAL_MS = 300_000
 export const ISSUE_SYNC_FAILURE_BACKOFF_MS = 600_000
 export const ISSUE_SYNC_MINIMUM_DELAY_MS = 1_000
 export const ISSUE_TIME_UNIT_MS = 1_000
+export const ISSUE_SOURCE_WIDTH_PX = 88
 export const ISSUE_TRACKER_FIRST_OFFSET = 0
 export const ISSUE_AVATAR_INITIALS_LENGTH = 2
 export const ISSUE_STATE_IDS = { open: 'open', inProgress: 'inProgress', closed: 'closed' } as const
@@ -53,6 +54,9 @@ export const REPOSITORY_ISSUES_COPY = {
   mentionLimit: `Only the first ${ISSUE_MENTION_LOOKUP_LIMIT} referenced issues can be loaded at once.`,
   connectionUnavailable: 'The YouTrack connection is unavailable.',
   providerUnavailable: 'The Git provider is unavailable.',
+  providerRateLimited: (retryAt: number | null) => retryAt === null
+    ? 'The Git provider rate limit was reached. Retry when it resets.'
+    : `The Git provider rate limit was reached. Retry at ${new Date(retryAt).toLocaleTimeString()}.`,
   searchLabel: 'Search issues', searchPlaceholder: 'Search issues…',
   stateFilter: 'Filter issues by state', sort: 'Sort issues',
   synced: (age: string) => `Synced ${age}`, partialSync: (age: string) => `Partially synced ${age}`, notSynced: 'Not synced yet',

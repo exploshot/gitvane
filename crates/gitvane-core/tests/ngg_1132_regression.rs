@@ -21,7 +21,7 @@ use providers::transport::pagination::{Page, PageCursor};
 use shared_errors::Error;
 use shared_types::provider::{
     ProviderCheckPage, ProviderCommentPage, ProviderFilePage, ProviderIssue, ProviderRepository,
-    ProviderReviewReceipt, ProviderReviewSection,
+    ProviderReviewAction, ProviderReviewReceipt, ProviderReviewSection,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -42,11 +42,54 @@ const NEXT_CURSOR: &str = "https://api.github.com/page?cursor=next";
 const GITHUB_HOST: &str = "github.com";
 const GITHUB_ORIGIN: &str = "https://github.com:443";
 const GITHUB_PROVIDER_NAME: &str = "github";
+const GITLAB_API_ORIGIN: &str = "https://gitlab.example/api/v4";
+const GITLAB_WEB_ORIGIN: &str = "https://gitlab.example";
+const GITLAB_REPOSITORY_URL: &str = "https://gitlab.example/example/project";
 const TEST_REMOTE_ACCOUNT_ID: &str = "fixture";
 const REPOSITORY_UNAVAILABLE: &str = "repository unavailable";
 const TEST_CREDENTIAL_REFERENCE: &str =
     "keychain:owner-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const NOT_FOUND_STATUS_CODE: u16 = 404;
+
+#[tokio::test]
+async fn gitlab_review_actions_follow_token_write_scope() {
+    let scope = AccountScope::new(
+        ProviderInstance::new(
+            ProviderKind::GitLab,
+            Deployment::Cloud,
+            InstanceOrigin::parse(GITLAB_API_ORIGIN).unwrap(),
+            InstanceOrigin::parse(GITLAB_WEB_ORIGIN).unwrap(),
+        ),
+        AccountId::new(TEST_REMOTE_ACCOUNT_ID).unwrap(),
+    );
+    for (access, expected_actions) in [
+        (TokenWriteAccess::ReadOnly, Vec::new()),
+        (TokenWriteAccess::Unverifiable, Vec::new()),
+        (TokenWriteAccess::Granted, vec![ProviderReviewAction::Comment]),
+    ] {
+        let source = FakeSource {
+            connection: Arc::new(FakeConnection {
+                scope: scope.clone(),
+                repository_identity: Some((REQUESTED_REPOSITORY, CACHED_REMOTE_ID)),
+                repository_calls: AtomicUsize::new(0),
+                review_allowed: true,
+                token_access: access,
+                request_number: REQUESTED_NUMBER,
+            }),
+            registered_account: None,
+        };
+        let repository = ProviderRepository {
+            connection_id: scope.id(),
+            remote_id: CACHED_REMOTE_ID.to_owned(),
+            full_path: REQUESTED_REPOSITORY.to_owned(),
+            web_url: GITLAB_REPOSITORY_URL.to_owned(),
+            can_write: true,
+        };
+
+        let detail = get_provider_review_impl(&source, repository, REQUESTED_NUMBER).await.unwrap();
+        assert_eq!(detail.actions, expected_actions, "{access:?}");
+    }
+}
 
 fn unavailable<'a, T>() -> ProviderFuture<'a, T> {
     Box::pin(async { Err(Error::Validation { reason: UNAVAILABLE.to_string() }) })
@@ -81,6 +124,9 @@ async fn provider_review_detail_rejects_a_different_request_number() {
             scope,
             repository_identity: Some((REQUESTED_REPOSITORY, CACHED_REMOTE_ID)),
             repository_calls: AtomicUsize::new(0),
+            review_allowed: false,
+            token_access: TokenWriteAccess::Granted,
+            request_number: RETURNED_NUMBER,
         }),
         registered_account: None,
     };
@@ -107,6 +153,9 @@ async fn provider_review_read_rejects_a_repository_changed_by_the_account() {
             scope,
             repository_identity: Some((RETURNED_REPOSITORY, CACHED_REMOTE_ID)),
             repository_calls: AtomicUsize::new(0),
+            review_allowed: false,
+            token_access: TokenWriteAccess::Granted,
+            request_number: RETURNED_NUMBER,
         }),
         registered_account: None,
     };
@@ -132,6 +181,9 @@ async fn provider_repository_lookup_rejects_a_different_repository_path() {
             scope,
             repository_identity: Some((RETURNED_REPOSITORY, CACHED_REMOTE_ID)),
             repository_calls: AtomicUsize::new(0),
+            review_allowed: false,
+            token_access: TokenWriteAccess::Granted,
+            request_number: RETURNED_NUMBER,
         }),
         registered_account: None,
     };
@@ -155,6 +207,9 @@ async fn review_pagination_rejects_a_different_request_number_with_the_same_head
             scope,
             repository_identity: Some((REQUESTED_REPOSITORY, CACHED_REMOTE_ID)),
             repository_calls: AtomicUsize::new(0),
+            review_allowed: false,
+            token_access: TokenWriteAccess::Granted,
+            request_number: RETURNED_NUMBER,
         }),
         registered_account: None,
     };
@@ -453,6 +508,9 @@ async fn linked_mapping_rejects_an_account_that_does_not_belong_to_the_connectio
             scope: test_scope(),
             repository_identity: Some((REQUESTED_REPOSITORY, CACHED_REMOTE_ID)),
             repository_calls: AtomicUsize::new(0),
+            review_allowed: false,
+            token_access: TokenWriteAccess::Granted,
+            request_number: RETURNED_NUMBER,
         }),
         registered_account: Some(registered.as_str().to_owned()),
     };
@@ -518,6 +576,9 @@ async fn linked_mapping_rechecks_provider_identity_availability_and_account_chan
             scope: test_scope(),
             repository_identity: Some((REQUESTED_REPOSITORY, CACHED_REMOTE_ID)),
             repository_calls: AtomicUsize::new(0),
+            review_allowed: false,
+            token_access: TokenWriteAccess::Granted,
+            request_number: RETURNED_NUMBER,
         }),
         registered_account: Some(registered.as_str().to_owned()),
     };
@@ -546,6 +607,9 @@ async fn linked_mapping_rechecks_provider_identity_availability_and_account_chan
             scope: test_scope(),
             repository_identity: Some((REQUESTED_REPOSITORY, OTHER_REMOTE_ID)),
             repository_calls: AtomicUsize::new(0),
+            review_allowed: false,
+            token_access: TokenWriteAccess::Granted,
+            request_number: RETURNED_NUMBER,
         }),
         registered_account: Some(registered.as_str().to_owned()),
     };
@@ -561,6 +625,9 @@ async fn linked_mapping_rechecks_provider_identity_availability_and_account_chan
             scope: test_scope(),
             repository_identity: None,
             repository_calls: AtomicUsize::new(0),
+            review_allowed: false,
+            token_access: TokenWriteAccess::Granted,
+            request_number: RETURNED_NUMBER,
         }),
         registered_account: Some(registered.as_str().to_owned()),
     };
@@ -588,6 +655,9 @@ struct FakeConnection {
     scope: AccountScope,
     repository_identity: Option<(&'static str, &'static str)>,
     repository_calls: AtomicUsize,
+    review_allowed: bool,
+    token_access: TokenWriteAccess,
+    request_number: u64,
 }
 
 impl FakeConnection {
@@ -595,7 +665,7 @@ impl FakeConnection {
         let timestamp = Timestamp::from_epoch_seconds(TEST_TIMESTAMP).unwrap();
         ChangeRequest {
             id: "request-18".to_string(),
-            number: RETURNED_NUMBER,
+            number: self.request_number,
             title: "mismatched request".to_string(),
             body: String::new(),
             state: ChangeRequestState::Open,
@@ -631,11 +701,11 @@ impl ProviderCommandConnection for FakeConnection {
     }
 
     fn can_review(&self) -> bool {
-        false
+        self.review_allowed
     }
 
     fn token_write_access<'a>(&'a self) -> ProviderFuture<'a, TokenWriteAccess> {
-        Box::pin(async { Ok(TokenWriteAccess::Granted) })
+        Box::pin(async { Ok(self.token_access) })
     }
 
     fn repository<'a>(

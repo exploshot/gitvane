@@ -15,7 +15,7 @@ function clear(): void { query.value = ''; input.value?.focus() }
 <template>
   <GcToolbar class="file-search" :label="copy.label" density="compact" bordered>
     <template #start>
-      <GcSearchInput ref="input" v-model="query" data-file-search :label="copy.label" :placeholder="copy.placeholder" :title="copy.hint" autocomplete="off" spellcheck="false" @keydown.esc.stop.prevent="clear" />
+      <GcSearchInput ref="input" v-model="query" class="flex-1" data-file-search :label="copy.label" :placeholder="copy.placeholder" :title="copy.hint" autocomplete="off" spellcheck="false" @keydown.esc.stop.prevent="clear" />
       <GcButton size="iconSmall" variant="mutedIcon" v-if="query" type="button" :aria-label="copy.clear" :title="copy.clear" @click="clear"><GcIcon name="x" aria-hidden="true" /></GcButton>
     </template>
     <template #end><span v-if="query.trim()" role="status" class="file-search-count">{{ copy.count(matched, total) }}</span></template>

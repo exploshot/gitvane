@@ -41,12 +41,6 @@ const branchUnavailable = computed(() => repository.loadState === 'error' || rep
 const branchLabel = computed(() => branchUnavailable.value ? '' : repository.currentBranch?.name ?? copy.detached)
 const remotesUnavailable = computed(() => repository.loadState === 'error' || repository.remoteEntriesError !== null || repository.branchLoadError !== null)
 const active = ref<RepositoryCommandKind | null>(null)
-watch(active, section => {
-  if (section === 'branch' && repository.repoPath !== null) messages.add({
-    key: `repository-branch-delete:${repository.repoPath}`,
-    identity: { kind: 'branch-delete', subject: repository.repoPath }, severity: 'warning',
-    source: SHELL_COPY.repository, text: copy.deleteWarning })
-})
 watch(error, failure => {
   if (failure) backgroundTasks.recordFailure({ kind: 'component-progress',
     repoPath: repository.repoPath, subject: SHELL_COPY.repository, identityKey: active.value }, failure, null)
@@ -272,7 +266,7 @@ onBeforeUnmount(() => {
           <GcButton size="sm" class="self-end" type="submit" :disabled="busy || !branchName.trim() || !startPoint.trim()">{{ copy.createBranch }}</GcButton>
         </form>
         <form class="delete-branch" @submit.prevent="deleteBranch">
-          <GcFormField :label="copy.deleteBranch"><GcSelect v-model="deleteTarget" :disabled="pending"><option value="" disabled>{{ copy.chooseBranch }}</option><option v-for="branch in deletableBranches" :key="branch.fullName" :value="branch.name">{{ branch.name }}</option></GcSelect></GcFormField>
+          <GcFormField :label="copy.deleteBranch" :hint="copy.deleteWarning"><GcSelect v-model="deleteTarget" :disabled="pending"><option value="" disabled>{{ copy.chooseBranch }}</option><option v-for="branch in deletableBranches" :key="branch.fullName" :value="branch.name">{{ branch.name }}</option></GcSelect></GcFormField>
           <GcFormField class="checkbox" :label="copy.confirmDelete" inline><GcCheckbox v-model="deleteConfirmed" :label="copy.confirmDelete" :disabled="pending || !deleteTarget" /></GcFormField>
           <GcButton size="sm" class="self-end" type="submit" :disabled="busy || !deleteTarget || !deleteConfirmed">{{ copy.deleteBranch }}</GcButton>
         </form>
@@ -327,7 +321,6 @@ onBeforeUnmount(() => {
 .repository-commands > span { color: var(--gc-tx2); font-size: var(--gc-size-11); }
 input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: 1px; }
 .command-panel { z-index: 40; box-sizing: border-box; overflow: auto; overscroll-behavior: contain; white-space: normal; padding: var(--gc-size-12); }
-header { display: flex; align-items: center; justify-content: space-between; }
 form { display: flex; flex-direction: column; gap: var(--gc-size-8); margin-top: var(--gc-size-8); }
 label { display: flex; flex-direction: column; gap: var(--gc-size-4); min-width: 0; }
 input, textarea, select { width: 100%; min-width: 0; padding: var(--gc-size-6); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-bg); color: var(--gc-tx); }

@@ -41,6 +41,15 @@ describe('repository command panels', () => {
     expect(panel.classList.contains('gc-island')).toBe(true)
   })
 
+  it('shows the branch delete constraint inline without raising a message', async () => {
+    const wrapper = setup()
+    const messages = useMessagesStore()
+    await wrapper.get('[data-ui="repo.command.branch"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.delete-branch').text()).toContain(copy.deleteWarning)
+    expect(messages.items.some(item => item.text === copy.deleteWarning)).toBe(false)
+  })
+
   it('opens the requested palette action in the existing repository panel', async () => {
     const wrapper = setup()
     const shell = useShellStore()

@@ -70,7 +70,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   loadAnalysis: []; back: []; load: []; analyze: []; linkRepository: []; recover: []; togglePreview: []
-  setMode: [mode: ReviewMode]; selectStack: [stack: ReviewStack | null]
+  selectStack: [stack: ReviewStack | null]
   openDependencyDetails: [anchor: HTMLElement | null]
   openDetailFromCanvas: [request: { trigger: HTMLElement; origin: { left: number; top: number; width: number; height: number }; diff: DiffFile; anchor: ReviewAnchor | null }]
   selectAnchor: [anchor: ReviewAnchor]; selectFileAnchor: [anchor: ReviewAnchor]; selectReviewNode: [node: ReviewNodeId]
@@ -134,7 +134,6 @@ defineExpose({
           <GcCouplingWarnings :repo-path="couplingRepoPath" :paths="couplingPaths" context="review" />
           <GcReviewHeader
             :local-record="localReview.record"
-            :mode="mode"
             :busy="localReview.loading"
             @refresh="emit('load')"
           />
@@ -149,7 +148,6 @@ defineExpose({
           <p>{{ REVIEW_TAB_COPY.rateLimited }}</p>
           <p>{{ record.unavailable.retryAt === null ? REVIEW_TAB_COPY.retryTimeUnknown : REVIEW_TAB_COPY.retryAt(record.unavailable.retryAt) }}</p>
         </div>
-        <p v-else-if="record.error" role="status">{{ record.error }}</p>
         <div class="flex gap-gc-8"><GcButton @click="emit('back')">
           {{ REVIEW_TAB_COPY.accounts }}
         </GcButton><GcButton
@@ -162,9 +160,6 @@ defineExpose({
         <GcCouplingWarnings :repo-path="couplingRepoPath" :paths="couplingPaths" context="review" />
         <GcReviewHeader
           :detail="record.detail"
-          :mode="mode"
-          :plan-ready="analysis.active.analysis !== null"
-          :working="analysis.active.loading || analysis.active.analyzing"
           :busy="record.busy"
           :submitting="record.submitting"
           :draft-notice="draftNotice"
@@ -189,7 +184,6 @@ defineExpose({
           @preview="emit('togglePreview')"
           @review="providerReview?.focusReview()"
           @discard="providerReview?.requestDiscardReview()"
-          @update:mode="emit('setMode', $event)"
         >
           <template #actions>
             <div class="review-stack-menu-section"><GcStackReviewNavigation

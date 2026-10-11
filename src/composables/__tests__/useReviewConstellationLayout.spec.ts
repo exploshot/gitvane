@@ -9,12 +9,15 @@ import {
 } from '@/composables/useReviewConstellationLayout'
 import type { ReviewCanvasNodeInput, ReviewCanvasNodeSizes } from '@/composables/useReviewConstellationLayout'
 import {
+  REVIEW_CANVAS_ARROW_GAP_PX,
   REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX,
   REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
+  REVIEW_CANVAS_FILE_HEIGHT_PX,
+  REVIEW_CANVAS_FILE_WIDTH_PX,
   REVIEW_CANVAS_MAX_RELATION_EDGES,
   REVIEW_CANVAS_PADDING_PX,
 } from '@/constants/reviewCanvas'
-import { REVIEW_RELATION_KIND_WEIGHTS } from '@/constants/reviewOrder'
+import { REVIEW_RELATION_KIND_WEIGHTS, REVIEW_ROLE_RANK } from '@/constants/reviewOrder'
 import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 import type {
   ReviewAnalysis,
@@ -277,6 +280,19 @@ function relationConstellation(plan: ReviewAnalysis) {
 }
 
 describe('review relation edges', () => {
+  it('routes a same-row relation above intervening cards', () => {
+    const inputs: ReviewCanvasNodeInput[] = ['first', 'middle', 'last'].map((id, order) => ({
+      id, parentId: null, order, kind: 'file', width: REVIEW_CANVAS_FILE_WIDTH_PX,
+      height: REVIEW_CANVAS_FILE_HEIGHT_PX, roleRank: REVIEW_ROLE_RANK.isolated,
+    }))
+    const layout = computeReviewCanvasLayout(inputs, [{ id: 'first-last', fromId: 'first', toId: 'last', kind: 'siblingPath' }])
+    const middle = layout.nodes.find(node => node.id === 'middle')
+    const edge = layout.relationEdges[0]
+    expect(layout.nodes).toHaveLength(inputs.length)
+    expect(layout.relationEdges).toHaveLength(1)
+    if (middle === undefined || edge === undefined) throw new Error('The route fixture is incomplete')
+    expect(edge.path).toContain(`V ${middle.y - REVIEW_CANVAS_ARROW_GAP_PX} H `)
+  })
   it('draws relation edges for a fixture with runtime-measured node and relation populations', () => {
     const plan = relationFixtureAnalysis(RELATION_FIXTURE_RELATION_COUNT, false)
     expect(plan.files.length).toBeGreaterThanOrEqual(RELATION_ACCEPTANCE_NODE_FLOOR)

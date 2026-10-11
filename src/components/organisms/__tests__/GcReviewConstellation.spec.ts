@@ -357,12 +357,15 @@ function canvas(density: ReviewDensity = '10x', expandedNodes: readonly ReviewNo
     keys.add(expansionNodeKey(node))
     expandedNodeKeysByStackId.set(stackId, keys)
   }
-  return mount(GcReviewConstellation, { props: { analysis: plan, density, expandedNodeKeysByStackId } })
+  const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density, expandedNodeKeysByStackId } })
+  api(wrapper).selectNode({ kind: 'section', fileId: 'runtime', sectionId: 'handler' })
+  return wrapper
 }
 
 type Canvas = ReturnType<typeof canvas>
 
 interface ConstellationApi {
+  selectNode(node: ReviewNodeId): void
   nextStep(): void
   nextFile(): void
   previousFile(): void
@@ -437,9 +440,13 @@ describe('GcReviewConstellation', () => {
     expect(failed.text()).not.toContain('The saved analysis is stale.')
   })
 
-  it('leaves a failed plan to the review toast without an inline retry', () => {
+  it('offers retry after failure while keeping the error in the message centre', async () => {
     const wrapper = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', error: 'The saved analysis is stale.' } })
-    expect(wrapper.findAll('.review-constellation-empty button')).toHaveLength(0)
+    expect(wrapper.findAll('.review-constellation-empty button')).toHaveLength(1)
+    expect(wrapper.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.analysisFailedTitle)
+    expect(wrapper.get('.review-constellation-empty button').text()).toBe(REVIEW_ANALYSIS_COPY.retry)
+    await wrapper.get('.review-constellation-empty button').trigger('click')
+    expect(wrapper.emitted('analyze')).toHaveLength(1)
     expect(wrapper.text()).not.toContain('The saved analysis is stale.')
   })
 
@@ -488,6 +495,19 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.get('.review-constellation-step').text())
       .toBe(REVIEW_CONSTELLATION_COPY.stepCounter(1, expected.sections.length))
     expect(wrapper.findAll('[aria-current="step"]')).toHaveLength(1)
+  })
+
+  it('fits the first render and exposes step navigation beside the counter', async () => {
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: analysis(), density: '10x' } })
+    await nextTick()
+    expect(stageZoom(wrapper)).toBeLessThan(1)
+    const controls = wrapper.get('[data-review-canvas-pill]')
+    expect(controls.findAll('button')).toHaveLength(2)
+    expect(controls.get(`[aria-label="${REVIEW_CONSTELLATION_COPY.previousStep}"]`).attributes('disabled')).toBeDefined()
+    await controls.get(`[aria-label="${REVIEW_CONSTELLATION_COPY.nextStep}"]`).trigger('click')
+    await nextTick()
+    expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(2, 4))
+    expect(wrapper.findAll('[data-review-canvas-node][aria-selected="true"]')).toHaveLength(1)
   })
 
   it('disables the backward card control on the first step and leaves the forward one usable', () => {
@@ -688,6 +708,8 @@ describe('GcReviewConstellation', () => {
     const wrapper = mount(GcReviewConstellation, { props: { analysis: null, density: '1x' } })
     const action = wrapper.get('.review-constellation-empty button')
     expect(action.text()).toBe(REVIEW_ANALYSIS_COPY.analyze)
+    expect(action.classes()).toContain('bg-ac')
+    expect(wrapper.find('.review-rail').exists()).toBe(false)
     await action.trigger('click')
     expect(wrapper.emitted('analyze')).toHaveLength(1)
   })
@@ -701,6 +723,7 @@ describe('GcReviewConstellation', () => {
     const buttons = wrapper.findAll('.review-constellation-empty button')
     expect(buttons).toHaveLength(1)
     expect(buttons[0]?.text()).toBe(REVIEW_ANALYSIS_COPY.linkLocalRepository)
+    expect(buttons[0]?.classes()).toContain('bg-ac')
     expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
     await buttons[0]?.trigger('click')
     expect(wrapper.emitted('linkRepository')).toHaveLength(1)

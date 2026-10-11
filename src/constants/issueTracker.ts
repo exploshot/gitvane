@@ -12,3 +12,4 @@ export const ISSUE_TRACKER_COPY = {
   noAssociation: 'No repository selected', openFailed: 'The issue could not be opened.', open: 'Preview issue',
 } as const
 export const ISSUE_TRACKER_LIMITS = { label: 128, url: 2048 } as const
+export const REVIEW_TITLE_ISSUE_SUFFIX_PATTERN = /\s*\[([A-Z][A-Z0-9_]*-[0-9]+)\]$/

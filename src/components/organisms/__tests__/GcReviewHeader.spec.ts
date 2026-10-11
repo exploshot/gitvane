@@ -2,11 +2,12 @@ import { SHORT_OID_LENGTH } from '@/constants/oid'
 import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
+import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
-import { REVIEW_MODES, REVIEW_MODE_COPY, REVIEW_MODE_TABS_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVED_TIME_FORMAT, REVIEW_DRAFT_TIMESTAMP_MS } from '@/constants/reviewDrafts'
 import { UI_LOCALE } from '@/constants/locale'
 import type { LocalPullRequestRecord, ProviderReviewDetail } from '@/types/generated/bindings'
@@ -31,21 +32,28 @@ beforeEach(() => setActivePinia(createPinia()))
 afterEach(() => vi.unstubAllGlobals())
 
 describe('GcReviewHeader', () => {
-  it('selects review modes through the shared tablist and shows the plan hint', async () => {
-    const wrapper = mount(GcReviewHeader, { props: { detail, mode: 'files', planReady: true } })
-    const tabs = wrapper.findAll('[data-review-mode]')
-    expect(REVIEW_MODES.length).toBeGreaterThan(1)
-    expect(tabs).toHaveLength(REVIEW_MODES.length)
-    expect(wrapper.get('[role="tablist"]').attributes('aria-label')).toBe(REVIEW_MODE_TABS_COPY.label)
-    expect(wrapper.get('[data-review-mode="constellation"]').text()).toContain(REVIEW_MODE_TABS_COPY.offer)
-    await wrapper.get('[data-review-mode="constellation"]').trigger('click')
-    expect(wrapper.emitted('update:mode')?.[0]).toEqual(['constellation'])
-    expect(tabs.map(tab => tab.text())).toContain(REVIEW_MODE_COPY.files)
+  it('keeps navigation out of the header and renders whole branch names', () => {
+    const request = { ...detail.request, title: 'Land stack [NGG-1455]', sourceBranch: 'p4/ngg-1455-stack-land' }
+    const wrapper = mount(GcReviewHeader, {
+      props: { detail: { ...detail, request } },
+      global: { provide: { [ISSUE_HOVER_CONTEXT as symbol]: {
+        bindings: ref([{ repositoryPath: '/repo', connectionId: 'tracker', prefixes: ['NGG'] }]),
+        provider: ref(null), id: 'issue-preview', active: () => false, enter: () => {},
+        leave: () => {}, dismiss: () => {}, focusCard: () => {},
+      } } },
+    })
+    expect(wrapper.find('[role="tablist"]').exists()).toBe(false)
+    expect(wrapper.get('.review-title-text').text()).toBe('Land stack NGG-1455')
+    expect(wrapper.get('.review-title-text').text()).not.toContain('[NGG-1455]')
+    expect(wrapper.findAll('.review-title-text .issue-pill')).toHaveLength(1)
+    expect(wrapper.findAll('.review-meta .issue-pill')).toHaveLength(0)
+    expect(wrapper.findAll('.review-meta [title="p4/ngg-1455-stack-land"]')).toHaveLength(1)
+    expect(wrapper.findAll('.review-meta [title="main"]')).toHaveLength(1)
   })
 
   it('shows the draft save time in a compact status chip', () => {
     const savedAt = 1_700_000_000
-    const wrapper = mount(GcReviewHeader, { props: { detail, mode: 'files', draftNotice: REVIEW_DRAFT_COPY.persisted, draftSavedAt: savedAt } })
+    const wrapper = mount(GcReviewHeader, { props: { detail, draftNotice: REVIEW_DRAFT_COPY.persisted, draftSavedAt: savedAt } })
     const expectedTime = new Intl.DateTimeFormat(UI_LOCALE, REVIEW_DRAFT_SAVED_TIME_FORMAT).format(new Date(savedAt * REVIEW_DRAFT_TIMESTAMP_MS))
     expect(wrapper.get('.review-autosave-badge').text()).toBe(REVIEW_DRAFT_COPY.savedAt(expectedTime))
     expect(wrapper.get('.review-autosave-badge').attributes('title')).toBe(REVIEW_DRAFT_COPY.persisted)
@@ -53,7 +61,7 @@ describe('GcReviewHeader', () => {
 
   it('keeps provider review actions in one header group and one overflow menu', async () => {
     const wrapper = mount(GcReviewHeader, {
-      props: { detail, mode: 'files', hasDraft: true, draftCount: 2, canDiscard: true },
+      props: { detail, hasDraft: true, draftCount: 2, canDiscard: true },
       slots: { actions: '<button type="button" role="menuitem">Local stack</button>' },
       attachTo: document.body,
     })
@@ -69,7 +77,7 @@ describe('GcReviewHeader', () => {
   })
 
   it('shows Review without discard for a provider review without a draft', () => {
-    const wrapper = mount(GcReviewHeader, { props: { detail, mode: 'files' } })
+    const wrapper = mount(GcReviewHeader, { props: { detail } })
     expect(wrapper.get('[data-ui="review.action"]').text()).toBe(PROVIDER_COPY.review)
     expect(wrapper.find('[data-ui="review.discard"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-ui="menu-button.trigger"]')).toHaveLength(1)
@@ -78,7 +86,7 @@ describe('GcReviewHeader', () => {
   })
 
   it('keeps local review chrome in the header without provider actions', () => {
-    const wrapper = mount(GcReviewHeader, { props: { localRecord, mode: 'files' } })
+    const wrapper = mount(GcReviewHeader, { props: { localRecord } })
     expect(wrapper.find('[data-ui="review.action"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="preview.action"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-ui="menu-button.trigger"]')).toHaveLength(1)
@@ -88,7 +96,7 @@ describe('GcReviewHeader', () => {
   it('keeps navigation out of the header and exposes the shortened copyable head oid', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { clipboard: { writeText } })
-    const wrapper = mount(GcReviewHeader, { props: { detail, mode: 'files' } })
+    const wrapper = mount(GcReviewHeader, { props: { detail } })
     expect(wrapper.text()).not.toContain(PROVIDER_COPY.back)
     expect(wrapper.get('[data-ui="oid-token.value"]').text()).toBe(HEAD_OID.slice(0, SHORT_OID_LENGTH))
     expect(wrapper.get('[data-ui="oid-token.value"]').attributes('title')).toBe(HEAD_OID)

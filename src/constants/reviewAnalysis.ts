@@ -58,6 +58,7 @@ export const REVIEW_ANALYSIS_COPY = {
   hotspotDetail: (file: FileHotspot) =>
     `${file.commitCount} commits · +${file.insertions} −${file.deletions} · last touched ${new Date(file.lastTouch * REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND).toLocaleDateString()}`,
   noPlanTitle: 'No review plan yet',
+  analysisFailedTitle: 'Analysis did not finish',
   noPlanBody: 'Run an analysis to arrange this pull request into a focused review route.',
   analyze: 'Analyze pull request',
   reanalyze: 'Re-analyze pull request',
@@ -121,13 +122,6 @@ export const REVIEW_MODE_COPY: Record<ReviewMode, string> = {
   files: 'Files',
   constellation: 'Constellation',
 }
-
-export const REVIEW_MODE_TABS_COPY = {
-  label: 'Review mode',
-  offer: 'Plan ready',
-  working: 'Preparing',
-  select: (label: string) => `Show ${label}`,
-} as const
 
 export const REVIEW_CONSTELLATION_COPY = {
   canvas: 'Review constellation',

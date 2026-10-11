@@ -22,7 +22,7 @@ const detail: ProviderReviewDetail = {
 describe('review header draft persistence warning', () => {
   it('puts the session-only warning in a visible banner with the link action', async () => {
     const wrapper = mount(GcReviewHeader, { props: {
-      detail, mode: 'files', draftNotice: REVIEW_DRAFT_COPY.unavailable, draftWarning: true, draftCanLink: true,
+      detail, draftNotice: REVIEW_DRAFT_COPY.unavailable, draftWarning: true, draftCanLink: true,
       canAnalyze: false,
     } })
     const banner = wrapper.get('.review-draft-warning')
@@ -37,7 +37,7 @@ describe('review header draft persistence warning', () => {
 
   it('removes the warning once drafts are durable', () => {
     const wrapper = mount(GcReviewHeader, { props: {
-      detail, mode: 'files', draftNotice: REVIEW_DRAFT_COPY.persisted, draftWarning: false,
+      detail, draftNotice: REVIEW_DRAFT_COPY.persisted, draftWarning: false,
     } })
     expect(wrapper.find('.review-draft-warning').exists()).toBe(false)
     expect(wrapper.get('.review-supporting-meta').text()).toContain(REVIEW_DRAFT_COPY.persisted)

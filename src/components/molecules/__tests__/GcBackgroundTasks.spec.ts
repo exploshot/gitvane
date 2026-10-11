@@ -7,6 +7,7 @@ import GcBackgroundTasks from '@/components/molecules/GcBackgroundTasks.vue'
 import { BACKGROUND_TASK_ANNOUNCE_MS, BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
 import { MIN_HIT_TARGET_CLASSES } from '@/constants/shell'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 
 const TRIGGER = '[data-ui="background-tasks.trigger"]'
 const PANEL = '[data-ui="background-tasks.panel"]'
@@ -20,8 +21,9 @@ afterEach(() => { vi.useRealTimers() })
 function setup() {
   const pinia = createPinia()
   const tasks = useBackgroundTasksStore(pinia)
+  const messages = useMessagesStore(pinia)
   const wrapper = mount(GcBackgroundTasks, { global: { plugins: [pinia] }, attachTo: document.body })
-  return { tasks, wrapper }
+  return { tasks, messages, wrapper }
 }
 
 function panel(): HTMLElement | null {
@@ -197,7 +199,7 @@ describe('GcBackgroundTasks', () => {
   })
 
   it('records PR task failures with their identity and retry action', async () => {
-    const { tasks, wrapper } = setup()
+    const { tasks, messages, wrapper } = setup()
     const retry = vi.fn()
     tasks.fail(tasks.begin({ kind: 'pr-load', subject: 'group/project#14' }), 'Provider unavailable', retryAlways(retry))
     await nextTick()
@@ -205,14 +207,15 @@ describe('GcBackgroundTasks', () => {
     await nextTick()
 
     expect(panel()?.textContent).toContain('group/project#14')
-    expect(panel()?.querySelector('[data-ui="background-tasks.failure-message"]')?.textContent).toBe('Provider unavailable')
+    expect(panel()?.textContent).not.toContain('Provider unavailable')
+    expect(messages.items[0]?.text).toBe('Provider unavailable')
     panel()?.querySelector<HTMLButtonElement>('[data-ui="background-tasks.retry"]')?.click()
     await nextTick()
     expect(retry).toHaveBeenCalledOnce()
   })
 
   it('lists a failed task with its error text and retries it from the popover', async () => {
-    const { tasks, wrapper } = setup()
+    const { tasks, messages, wrapper } = setup()
     const retry = vi.fn()
     tasks.fail(tasks.begin({ kind: 'fetch', repoPath: '/repo', subject: 'origin' }), 'Could not resolve host', retryAlways(retry))
     await nextTick()
@@ -222,7 +225,8 @@ describe('GcBackgroundTasks', () => {
     const failures = panel()?.querySelectorAll('[data-ui="background-tasks.failure"]') ?? []
     expect(failures).toHaveLength(1)
     expect(failures[0]?.querySelector('[data-ui="background-tasks.failure-label"]')?.textContent).toBe(BACKGROUND_TASK_COPY.failed('fetch', 'origin'))
-    expect(failures[0]?.querySelector('[data-ui="background-tasks.failure-message"]')?.textContent).toBe('Could not resolve host')
+    expect(failures[0]?.textContent).not.toContain('Could not resolve host')
+    expect(messages.items[0]?.text).toBe('Could not resolve host')
     failures[0]?.querySelector<HTMLButtonElement>('[data-ui="background-tasks.retry"]')?.click()
     await nextTick()
     expect(retry).toHaveBeenCalledOnce()

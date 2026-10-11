@@ -48,12 +48,24 @@ it('starts a new history entry after the window and bounds retained messages', (
   expect(messages.items).toHaveLength(0)
 })
 
-it('keeps informational messages in history without raising a toast', () => {
+it('shows informational messages in a toast and the footer history', () => {
   const messages = useMessagesStore()
   const toasts = useToastStore()
   const before = Date.now()
   messages.add({ key: 'status', severity: 'info', source: 'Workspace', text: 'Scan complete' })
   expect(messages.items[0]?.timestamp).toBeGreaterThanOrEqual(before)
   expect(messages.unread.info).toBe(1)
-  expect(toasts.items).toHaveLength(0)
+  expect(toasts.items).toMatchObject([{ kind: 'success', message: 'Scan complete' }])
+})
+
+it('coalesces the same backend detail observed by two surfaces', () => {
+  vi.useFakeTimers()
+  const messages = useMessagesStore()
+  const toasts = useToastStore()
+  messages.add({ key: 'repository:scheduler', severity: 'error', source: 'Repository', text: 'scheduler saturated' })
+  vi.advanceTimersByTime(MESSAGE_DEDUPE_MS - 1)
+  messages.add({ key: 'graph:scheduler', severity: 'error', source: 'Graph', text: 'scheduler saturated' })
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]?.count).toBe(1)
+  expect(toasts.items).toHaveLength(1)
 })

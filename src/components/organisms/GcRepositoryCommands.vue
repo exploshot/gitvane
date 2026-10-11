@@ -33,7 +33,10 @@ const branchLabel = computed(() => branchUnavailable.value ? copy.repositoryUnav
 const remotesUnavailable = computed(() => repository.loadState === 'error' || repository.remoteEntriesError !== null || repository.branchLoadError !== null)
 const active = ref<RepositoryCommandKind | null>(null)
 watch(error, failure => {
-  if (failure && active.value === null) messages.add({ key: `${repository.repoPath}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
+  if (failure && failure !== copy.invalidInput) messages.add({ key: `${repository.repoPath}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
+})
+watch(notice, message => {
+  if (message) messages.add({ key: `${repository.repoPath}:${message}`, severity: 'info', source: SHELL_COPY.repository, text: message })
 })
 const pendingAction = ref<typeof active.value>(null)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => remotesLoading.value,
@@ -252,11 +255,9 @@ onBeforeUnmount(() => {
         </GcMenuButton>
       </template>
     </div>
-    <span v-if="notice && active === null" role="status">{{ notice }}</span>
     <section v-if="active" :id="panelId" ref="panel" class="command-panel" :style="panelStyle" :aria-label="copy[active]">
       <header><b>{{ copy[active] }}</b><button type="button" @click="close()">{{ copy.close }}</button></header>
-      <p v-if="error" role="alert" class="command-error">{{ error }}</p>
-      <p v-if="notice" role="status">{{ notice }}</p>
+      <p v-if="error === copy.invalidInput" role="alert" class="command-error">{{ error }}</p>
       <GcCommitComposer v-if="active === 'commit'" />
       <template v-else-if="active === 'branch'">
         <form @submit.prevent="createBranch">

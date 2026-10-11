@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import GcAgentHistoryPanel from '@/components/organisms/GcAgentHistoryPanel.vue'
 import { AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_POOL_OBSERVABILITY_REFRESH_MS, AGENT_RUN_COPY } from '@/constants/agentRuns'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { AGENT_TEST_RUN_ID, agentRun } from '@/tests/support/agentRunFixtures'
 import type { ModelPoolObservability } from '@/types/generated/bindings'
 
@@ -303,6 +304,6 @@ describe('GcAgentHistoryPanel', () => {
     await wrapper.get('[data-ui="agent-history.artifacts"] button').trigger('click')
     await flushPromises()
     expect(mocks.readAgentArtifactChunk).toHaveBeenCalledWith('a'.repeat(32), 0, AGENT_HISTORY_CHUNK_MAX_BYTES)
-    expect(wrapper.get('[data-ui="agent-history.download-error"]').text()).toBe(AGENT_RUN_COPY.downloadFailed)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(AGENT_RUN_COPY.downloadFailed)
   })
 })

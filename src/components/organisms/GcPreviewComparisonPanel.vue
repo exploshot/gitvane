@@ -2,6 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
 import { authorizePreviewConfiguration, revokePreviewAuthorization, savePreviewProposal } from '@/api/preview'
 import {
@@ -299,7 +300,7 @@ defineExpose({
       <GcButton :disabled="stale || pair.baseRevision === null || view !== 'sideBySide' || repositoryUnavailable" @click="syncRoute">{{ copy.syncRoute }}</GcButton>
     </div>
     <p v-if="!repositoryUnavailable && copiedFrom !== null" data-ui="preview.configuration-source">{{ copy.configurationSource(copiedFrom) }}</p>
-    <p v-if="!repositoryUnavailable && configurationError !== null" role="status" data-ui="preview.configuration-error">{{ configurationError }}</p>
+    <GcMessageRelay v-if="!repositoryUnavailable && configurationError !== null" :message="configurationError" />
     <div class="comparison-sides" :class="{ 'comparison-sides--single': identicalRevisions || view !== 'sideBySide' }">
       <section v-if="!identicalRevisions" :hidden="view === 'after'" class="comparison-side" :aria-label="copy.before" data-ui="preview.before">
         <p v-if="pair.baseRevision === null" role="status">{{ copy.baseAbsent }}</p>

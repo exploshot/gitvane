@@ -51,7 +51,6 @@ export const WORKSPACE_TAB_SURFACE_CLASSES = {
   current: 'rounded-gc-7 border-bd bg-elev2 text-tx shadow-sm',
   inactive: 'rounded-gc-7 border-transparent text-tx2 hover:bg-elev',
 } as const
-export const WORKSPACE_TAB_ERROR_CLASSES = 'min-w-0 max-w-xs shrink self-center truncate px-[var(--gc-shell-tab-padding-x)] text-gc-11 text-red'
 
 export const WORKSPACE_TAB_MIN_WIDTH_CLASS = 'min-w-gc-150'
 export const WORKSPACE_TAB_REMOTE_WIDTH_CLASS = 'min-w-gc-280 max-w-gc-280'

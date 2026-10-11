@@ -424,7 +424,7 @@ describe('GcLocalReview', () => {
     await wrapper.get('[data-ui="local-review.reply-input"]').setValue('A reply')
     await wrapper.get('[data-ui="local-review.reply"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="local-review.comments-refusal"]').text()).toBe(JSON.stringify(refusal))
+    expect(useMessagesStore().items.at(-1)?.text).toBe(JSON.stringify(refusal))
   })
 
   it('preserves text typed while a reply is pending', async () => {
@@ -476,7 +476,7 @@ describe('GcLocalReview', () => {
     expect(wrapper.get('[data-ui="local-review.check-status"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checksNotRun)
     await wrapper.get('[data-ui="local-review.run-checks"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="local-review.checks-refusal"]').text()).toBe(JSON.stringify(refusal))
+    expect(useMessagesStore().items.at(-1)?.text).toBe(JSON.stringify(refusal))
     expect(wrapper.get('[data-ui="local-review.check-status"]').text()).not.toBe(LOCAL_PULL_REQUEST_COPY.checksGreen)
   })
 
@@ -540,7 +540,7 @@ describe('GcLocalReview', () => {
     await flushPromises()
     await wrapper.get('[data-ui="local-review.run-checks"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="local-review.checks-refusal"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checkVmUnavailable)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(LOCAL_PULL_REQUEST_COPY.checkVmUnavailable)
     expect(wrapper.get('[data-ui="local-review.check-status"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checksNotRun)
   })
 
@@ -554,7 +554,7 @@ describe('GcLocalReview', () => {
     await flushPromises()
     await wrapper.get('[data-ui="local-review.run-checks"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="local-review.checks-refusal"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checkGuestTaskUnsupported)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(LOCAL_PULL_REQUEST_COPY.checkGuestTaskUnsupported)
     expect(wrapper.get('[data-ui="local-review.check-status"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checksNotRun)
   })
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -298,7 +299,7 @@ function submit(): void {
       </fieldset>
 
       <p :role="previewError === null ? 'status' : 'alert'" :data-ui="`${namespace}.preview`" class="saved-view-editor-preview">{{ previewLabel }}</p>
-      <p v-if="previewError !== null" role="alert" :data-ui="`${namespace}.preview-error`" class="saved-view-editor-note">{{ previewError }}</p>
+      <GcMessageRelay v-if="previewError !== null" :message="previewError" />
 
       <div class="saved-view-editor-actions">
         <GcButton :data-ui="`${namespace}.cancel`" @click="emit('close')">{{ SAVED_PR_VIEW_COPY.cancel }}</GcButton>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, nextTick, ref, watch } from 'vue'
 
 import { isRecord } from '@/composables/validation'
@@ -789,9 +790,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
       <GcStackRecoveryBanner v-if="repositoryReady && state.discoveryState === 'available'" :repo-path="repoPath" @review="showRecoveries = true" />
             <div v-if="repositoryReady && showRecoveries && state.discoveryState === 'available'" data-ui="stacks.recoveries" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
               <GcSectionLabel :label="STACK_COPY.recoveryBannerHeading" />
-              <p v-if="state.recoveryLoadState === 'error'" role="alert" data-stack-recovery-load-error class="text-gc-12 text-red">
-                {{ errorMessage(state.recoveryError) ?? STACK_COPY.recoveryLoadFailed }}
-              </p>
+              <GcMessageRelay v-if="state.recoveryLoadState === 'error'" :message="errorMessage(state.recoveryError) ?? STACK_COPY.recoveryLoadFailed" />
               <div v-for="group in recoveries" :key="group.heading" class="flex flex-col gap-gc-4">
                 <h3 class="text-gc-11_5 font-semibold uppercase text-tx3">{{ group.heading }}</h3>
                 <button
@@ -810,12 +809,8 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
       <div id="stack-import-review" />
       <div v-show="!importReview || !repositoryReady" class="sp-main-content">
       <GcEmptyState v-if="!repositoryReady" icon="branch" :line="repositoryUnavailableCopy" data-stack-unavailable />
-          <p v-else-if="state.loadState === 'error'" role="alert" data-stack-load-error class="text-gc-13 text-red">
-            {{ errorMessage(state.loadError) ?? STACK_COPY.loadFailed }}
-          </p>
-          <p v-if="state.loadState === 'error' && restoredNotice !== null" role="status" data-stack-undo-restored class="text-gc-12 text-tx2">
-            {{ restoredNotice }}
-          </p>
+          <GcMessageRelay v-else-if="state.loadState === 'error'" :message="errorMessage(state.loadError) ?? STACK_COPY.loadFailed" />
+          <GcMessageRelay v-if="state.loadState === 'error' && restoredNotice !== null" severity="info" :message="restoredNotice" />
           <div v-if="state.loadState === 'ready' && state.discoveryState === 'available' && state.discoveryRejected.length > 0" role="status" data-stack-discovery-rejected>
             <p>{{ STACK_COPY.discoveryRejected }}</p>
             <ul><li v-for="(candidate, index) in state.discoveryRejected" :key="index">
@@ -877,7 +872,8 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
         <label>{{ STACK_VIEW_COPY.createStackInitialBranch }}<select v-model="createStackBranch" data-stack-create-branch :disabled="state.createBusy || createStackInitialBranches.length === 0"><option v-for="branch in createStackInitialBranches" :key="branch" :value="branch">{{ branch }}</option></select></label>
         <p v-if="createStackInitialBranches.length === 0" data-stack-create-unavailable>{{ createStackAvailabilityCopy }}</p>
         <p v-if="createStackLocalError !== null" role="alert" data-stack-create-error>{{ createStackLocalError }}</p>
-        <p v-else-if="createStackAttempted && state.createError !== null" role="alert" data-stack-create-error>{{ createStackErrorMessage }}</p>
+        <p v-else-if="createStackAttempted && state.createError?.refusal?.kind === 'stack' && state.createError.refusal.reason === 'branchInTwoStacks'" role="alert" data-stack-create-error>{{ createStackErrorMessage }}</p>
+        <GcMessageRelay v-else-if="createStackAttempted && state.createError !== null" :message="createStackErrorMessage" />
         <GcButton data-stack-create-save variant="primary" :disabled="state.createBusy || createStackInitialBranches.length === 0" @click="submitCreateStack">{{ STACK_VIEW_COPY.createStackSave }}</GcButton>
         <GcButton data-stack-create-cancel variant="ghost" :disabled="state.createBusy" @click="createStackOpen = false">{{ STACK_VIEW_COPY.createStackCancel }}</GcButton>
       </form>
@@ -890,7 +886,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
         <div class="sp-title-name"><h2>{{ stackTitle(stack) }}</h2><GcButton data-stack-rename variant="ghost" :disabled="mutationBusy" @click="beginRename">{{ STACK_VIEW_COPY.renameStack }}</GcButton></div>
         <div v-if="editingTitle" class="sp-name-editor"><label for="stack-display-name">{{ STACK_VIEW_COPY.nameLabel }}</label><input id="stack-display-name" v-model="titleDraft" data-stack-name-input :disabled="state.renameBusy" @keydown.enter.prevent="saveStackName"><GcButton data-stack-rename-save :disabled="state.renameBusy" @click="saveStackName">{{ STACK_VIEW_COPY.saveName }}</GcButton><GcButton data-stack-rename-cancel variant="ghost" :disabled="state.renameBusy" @click="editingTitle = false">{{ STACK_VIEW_COPY.cancelName }}</GcButton></div>
         <p v-if="editingTitle && titleRequired" role="alert" data-stack-name-required>{{ STACK_VIEW_COPY.nameRequired }}</p>
-        <p v-if="editingTitle && renameAttempted && state.renameError" role="alert" data-stack-name-error>{{ STACK_VIEW_COPY.renameFailed }}</p>
+        <GcMessageRelay v-if="editingTitle && renameAttempted && state.renameError" :message="STACK_VIEW_COPY.renameFailed" />
         <p class="sp-subtitle">{{ STACK_VIEW_COPY.builtOn(stack.trunkBranch, stack.nodes.length, stackFork(stack)) }}</p>
         <div class="sp-mode-row"><GcSettingsSegmented :label="STACK_VIEW_COPY.mode" :model-value="presentationMode" :options="modeOptions" @update:model-value="chooseMode" /><GcSectionLabel :label="STACK_ROW_COPY.summary" /></div>
         <div class="sp-summary" role="status" data-stack-summary>
@@ -918,16 +914,15 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
           <GcButton data-stack-check-merges variant="ghost" :disabled="mutationBusy" @click="continueUpstreamMergeScan">{{ STACK_VIEW_COPY.checkMerges }}</GcButton>
           <GcButton data-stack-more class="sp-more" variant="secondary" :aria-label="STACK_VIEW_COPY.moreActions" @click="showRecoveries = !showRecoveries">{{ STACK_VIEW_COPY.moreGlyph }}</GcButton>
         </div></GcIsland>
-        <div v-if="state.branchSummaryState === 'error'" role="alert" data-stack-row-load-error class="sp-summary-error">
-          {{ STACK_ROW_COPY.branchDetailsError }} <GcButton @click="repoPath !== null && stacks.readBranchSummaries(repoPath, stack)">{{ STACK_ROW_COPY.retry }}</GcButton>
-        </div>
+        <GcMessageRelay v-if="state.branchSummaryState === 'error'" :message="STACK_ROW_COPY.branchDetailsError" />
+        <GcButton v-if="state.branchSummaryState === 'error'" data-stack-row-retry @click="repoPath !== null && stacks.readBranchSummaries(repoPath, stack)">{{ STACK_ROW_COPY.retry }}</GcButton>
         <p v-if="branchSummaryPartial" role="status" data-stack-row-partial>{{ STACK_ROW_COPY.partial }}</p>
-        <p v-if="visibleReconciliationError !== null && presentationMode === 'tree'" role="alert" data-stack-row-error>{{ errorMessage(visibleReconciliationError) }}</p>
+        <GcMessageRelay v-if="visibleReconciliationError !== null" :message="errorMessage(visibleReconciliationError)" />
         <p v-if="showRestackPreview && state.preview?.rootBranch" data-stack-preview-scope>{{ STACK_VIEW_COPY.subtreeScope(state.preview.rootBranch) }}</p>
         <p v-if="state.submissionPreview?.rootBranch" data-stack-submission-scope>{{ STACK_VIEW_COPY.subtreeScope(state.submissionPreview.rootBranch) }}</p>
         <GcStackUpstreamMergeBanner v-if="state.submissionPreview === null && (state.upstreamMergeBanner === null || state.upstreamMergeBanner.stackId === stack.id)" :repo-path="repoPath" @continue-scan="continueUpstreamMergeScan" />
 
-          <p v-if="projectionError !== null" role="alert">{{ errorMessage(projectionError) }}</p>
+          <GcMessageRelay v-if="projectionError !== null" :message="errorMessage(projectionError)" />
           <GcIsland class="sp-lanes" :data-stack-mode="presentationMode"><div class="sp-branches-head"><strong>{{ STACK_VIEW_COPY.branches }}</strong><span>{{ STACK_VIEW_COPY.branchHint }}</span></div><GcStackLaneGraph :stack="stack" :canonical-step-order="canonicalStepOrder" :native-child-by-branch="presentationMode === 'native' ? nativeChildByBranch : {}" :selected-branch="selectedBranch" :current-branch="state.branchSummaries.find((row) => row.checkedOut)?.branchName ?? null" :node-colors="nodeColors" :expanded-branches="expandedCommits" :compact="presentationMode === 'native'" :show-step="false" :show-legend="false" :overview="presentationMode === 'tree'" @select="selectedBranch = $event">
             <template #state="{ row }">
               <GcStackNodeRow v-if="row.node !== null" compact :branch-name="row.branchName" :verdict="!showRestackPreview || nodeOutcome(row.branchName) !== null ? null : nodeVerdict(row.branchName)"
@@ -977,35 +972,27 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                   <ol><li v-for="commit in rowSummary(row.branchName)?.commits ?? []" :key="commit.oid"><button type="button" @click.stop="emit('openHistory', commit.oid)"><code>{{ commit.oid.slice(0, STACK_SHORT_OID_LENGTH) }}</code> {{ commit.subject }}</button></li></ol>
                   <p v-if="rowSummary(row.branchName)?.commitsTruncated">{{ STACK_ROW_COPY.moreCommits }}</p>
                 </div>
-                <p v-if="rowSummary(row.branchName)?.unavailable || state.branchActionErrors[row.branchName] || rowErrors[row.branchName] || visibleReconciliationError" role="alert" :data-stack-row-error="row.branchName">{{ rowSummary(row.branchName)?.unavailable ? STACK_BRANCH_UNAVAILABLE_COPY[rowSummary(row.branchName)!.unavailable!] : errorMessage(state.branchActionErrors[row.branchName] ?? visibleReconciliationError) ?? rowErrors[row.branchName] }}</p>
-                <p v-if="rowNotices[row.branchName]" role="status" :data-stack-row-notice="row.branchName">{{ rowNotices[row.branchName] }}</p>
+                <p v-if="rowSummary(row.branchName)?.unavailable" role="alert" :data-stack-row-error="row.branchName">{{ STACK_BRANCH_UNAVAILABLE_COPY[rowSummary(row.branchName)!.unavailable!] }}</p>
+                <GcMessageRelay v-if="state.branchActionErrors[row.branchName]" :message="errorMessage(state.branchActionErrors[row.branchName])" />
+                <GcMessageRelay v-if="rowErrors[row.branchName]" :message="rowErrors[row.branchName]" />
+                <GcMessageRelay v-if="rowNotices[row.branchName]" severity="info" :message="rowNotices[row.branchName]" />
               </div>
               <span v-else />
             </template>
           </GcStackLaneGraph></GcIsland>
-              <p v-if="state.joinNavigationError" role="alert" data-stack-join-error class="text-gc-12 text-red">
-                {{ STACK_COPY.joinNavigationFailed }} {{ errorMessage(state.joinNavigationError) }}
-              </p>
+              <GcMessageRelay v-if="state.joinNavigationError" :message="`${STACK_COPY.joinNavigationFailed} ${errorMessage(state.joinNavigationError)}`" />
 
-              <p v-if="state.previewError" role="alert" data-stack-preview-error class="text-gc-12 text-red">
-                {{ errorMessage(state.previewError) }}
-              </p>
+              <GcMessageRelay v-if="state.previewError" :message="errorMessage(state.previewError)" />
 
               <GcStackRestackPreview
                 v-if="state.preview !== null && showRestackPreview" :stack="stack" :preview="state.preview"
                 :next-steps="nextSteps" :applying="state.applyBusy" :blocked="mutationBusy" :branch-tips="branchTips"
                 @apply="applyRestack" @cancel="previewDismissed = true"
               />
-              <p v-if="state.applyError" role="alert" data-stack-apply-error class="text-gc-12 text-red">
-                {{ STACK_COPY.applyFailed }} {{ errorMessage(state.applyError) }}
-              </p>
+              <GcMessageRelay v-if="state.applyError" :message="`${STACK_COPY.applyFailed} ${errorMessage(state.applyError)}`" />
 
-              <p v-if="state.submissionPreviewError" role="alert" data-stack-submission-preview-error class="text-gc-12 text-red">
-                {{ STACK_COPY.submissionPreviewFailed }} {{ errorMessage(state.submissionPreviewError) }}
-              </p>
-              <p v-if="state.submissionError" role="alert" data-stack-submission-error class="text-gc-12 text-red">
-                {{ errorMessage(state.submissionError) }}
-              </p>
+              <GcMessageRelay v-if="state.submissionPreviewError" :message="`${STACK_COPY.submissionPreviewFailed} ${errorMessage(state.submissionPreviewError)}`" />
+              <GcMessageRelay v-if="state.submissionError" :message="errorMessage(state.submissionError)" />
               <GcStackSubmissionPreview
                 v-if="state.submissionPreview !== null || state.submissionReceipt !== null"
                 :preview="state.submissionPreview" :receipt="state.submissionReceipt" :busy="state.submissionBusy"
@@ -1092,9 +1079,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               <GcButton v-if="canCleanUp" data-stack-cleanup :disabled="state.operationBusy" @click="abortOperation">
                 {{ state.operationBusy ? STACK_COPY.cleaningUp : STACK_COPY.cleanUp }}
               </GcButton>
-              <p v-if="operation?.kind === 'restack' && state.operationError" role="alert" data-stack-operation-error class="text-gc-12 text-red">
-                {{ errorMessage(state.operationError) }}
-              </p>
+              <GcMessageRelay v-if="operation?.kind === 'restack' && state.operationError" :message="errorMessage(state.operationError)" />
 
               <template v-if="canUndo">
                 <GcButton
@@ -1116,9 +1101,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
             </div>
 
       </div>
-    <p v-if="restoredNotice !== null" role="status" data-stack-undo-restored class="text-gc-12 text-tx2">
-      {{ restoredNotice }}
-    </p>
+    <GcMessageRelay v-if="restoredNotice !== null" severity="info" :message="restoredNotice" />
     </GcIsland>
     <GcIsland v-if="repositoryReady && state.loadState === 'ready'" as="aside" class="sp-inspector">
 
@@ -1162,9 +1145,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
           </ol>
           <p class="sp-operations-footer">{{ STACK_VIEW_COPY.restorePointNote }}</p>
         </GcIsland>
-          <p v-if="state.restoreError" role="alert" data-stack-undo-error class="text-gc-12 text-red">
-            {{ STACK_COPY.undoFailed }} {{ errorMessage(state.restoreError) }}
-          </p>
+          <GcMessageRelay v-if="state.restoreError" :message="`${STACK_COPY.undoFailed} ${errorMessage(state.restoreError)}`" />
           <template v-if="staleCheckoutRefused">
             <GcButton
               v-if="!confirmingCheckoutRefresh" data-stack-refresh-checkout :disabled="mutationBusy"
@@ -1182,17 +1163,11 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               </div>
             </div>
           </template>
-          <p v-if="checkoutRefreshedNotice !== null" role="status" data-stack-refresh-checkout-done class="text-gc-12 text-tx2">
-            {{ checkoutRefreshedNotice }}
-          </p>
-          <p v-if="state.checkoutRefreshError" role="alert" data-stack-refresh-checkout-error class="whitespace-pre-line text-gc-12 text-red">
-            {{ STACK_COPY.refreshCheckoutFailed }} {{ errorMessage(state.checkoutRefreshError) }}
-          </p>
+          <GcMessageRelay v-if="checkoutRefreshedNotice !== null" severity="info" :message="checkoutRefreshedNotice" />
+          <GcMessageRelay v-if="state.checkoutRefreshError" :message="`${STACK_COPY.refreshCheckoutFailed} ${errorMessage(state.checkoutRefreshError)}`" />
           <GcIsland data-stack-restore-points class="sp-detail flex flex-col gap-gc-8">
             <GcSectionLabel :label="STACK_COPY.restorePointsHeading" />
-            <p v-if="state.restorePointLoadState === 'error'" role="alert" data-stack-restore-points-error class="text-gc-12 text-red">
-              {{ errorMessage(state.restorePointError) ?? STACK_COPY.restorePointsLoadFailed }}
-            </p>
+            <GcMessageRelay v-if="state.restorePointLoadState === 'error'" :message="errorMessage(state.restorePointError) ?? STACK_COPY.restorePointsLoadFailed" />
             <p v-else-if="state.restorePointLoadState === 'ready' && state.restorePoints.length === 0" data-stack-restore-points-empty class="text-gc-12 text-tx2">
               {{ STACK_COPY.restorePointsEmpty }}
             </p>
@@ -1209,7 +1184,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                 <summary>{{ STACK_VIEW_COPY.showBranches(point.branches.length) }}</summary>
                 <ul><li v-for="branch in point.branches" :key="branch.branchName" class="text-gc-12 font-mono text-tx2">{{ STACK_COPY.restorePointBranch(branch.branchName, branch.targetOid.slice(0, STACK_SHORT_OID_LENGTH)) }}</li></ul>
               </details>
-              <p v-if="state.restorePointOperationErrors[point.operationId]" role="alert" data-stack-restore-operation-error class="text-gc-12 text-red">{{ errorMessage(state.restorePointOperationErrors[point.operationId] ?? null) }}</p>
+              <GcMessageRelay v-if="state.restorePointOperationErrors[point.operationId]" :message="errorMessage(state.restorePointOperationErrors[point.operationId] ?? null)" />
               <p v-if="point.status.kind === 'refused'" data-stack-restore-refused class="text-gc-12 text-tx2">
                 {{ STACK_RESTORE_POINT_REFUSAL_COPY[point.status.reason] }}
               </p>

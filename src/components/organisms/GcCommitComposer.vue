@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, ref, watch } from 'vue'
 import { commands } from '@/types/generated/bindings'
 import type { MessageInsights, MessageUnavailableReason, MessageWarning } from '@/types/generated/bindings'
@@ -34,6 +35,9 @@ const actions = useRepositoryCommands()
 const { pending, busy, error, notice, commitOutput, stagedCount } = actions
 watch(error, failure => {
   if (failure) messages.add({ key: `${repository.repoPath}:${failure}`, severity: 'error', source: copy.commit, text: failure })
+})
+watch(notice, message => {
+  if (message) messages.add({ key: `${repository.repoPath}:${message}`, severity: 'info', source: copy.commit, text: message })
 })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => pending.value,
   repoPath: () => repository.repoPath, subject: () => copy.working,
@@ -282,11 +286,10 @@ defineExpose({ focus })
     <GcCouplingWarnings v-if="stagedPaths.length > 0" :repo-path="repository.repoPath"
       :paths="stagedPaths" context="commit" />
     <p v-if="stagedCount === 0 && !amend">{{ copy.noStaged }}</p>
-    <p v-if="notice" role="status">{{ notice }}</p>
-    <pre v-if="commitOutput.length" role="status" data-ui="commit.output">{{ commitOutput.join('') }}</pre>
+    <GcMessageRelay v-if="commitOutput.length" :message="commitOutput.join('')" severity="info" />
     <label>{{ copy.summary }}<input ref="summaryInput" v-model="summary" data-ui="commit.summary" required :disabled="pending || !active" @input="onDraftInput"></label>
     <p v-if="insightsUnavailable !== null || insights?.availability === 'unavailable'" data-ui="commit.insightsUnavailable">{{ copy.messageInsightsUnavailable }}</p>
-    <p v-if="insightsError !== null" data-ui="commit.insightsError" role="alert">{{ insightsError }}</p>
+    <GcMessageRelay v-if="insightsError !== null" :message="insightsError" />
     <div v-if="suggestion" data-ui="commit.suggestion">
       <span>{{ copy.messageSuggestion(suggestion, insights?.suggestedScope ?? null) }}</span>
       <button type="button" :disabled="pending || !active" @click="applySuggestion">{{ copy.applyMessageSuggestion }}</button>
@@ -302,7 +305,6 @@ defineExpose({ focus })
     <details :open="optionsOpen" @toggle="toggleOptions">
       <summary>{{ copy.commitOptions }}</summary>
       <p v-if="missing">{{ copy.identityMissing }}</p>
-      <p v-if="identityError" role="alert" class="command-error">{{ copy.identityFailed }} {{ identityError }}</p>
       <button v-if="!editing" type="button" data-ui="commit.editIdentity" :disabled="pending || identityLoading || !active" @click="editing = true">{{ copy.editIdentity }}</button>
       <div v-else class="author-fields">
         <label>{{ copy.authorName }}<input v-model="name" data-ui="commit.authorName" required :disabled="pending || identityLoading || !active" @input="onAuthorInput"></label>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, ref, watch } from 'vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { ISSUE_TRACKER_COPY as copy, ISSUE_TRACKER_LIMITS as limits } from '@/constants/issueTracker'
@@ -62,12 +63,15 @@ function prefixes(connectionId: string): void {
 <template>
   <section class="issue-settings" :aria-label="copy.title" :aria-busy="tracker.loading || tracker.pending">
     <h3>{{ copy.title }}</h3>
-    <p v-if="validation || tracker.error" role="alert">{{ validation || tracker.error }} <button :disabled="tracker.pending" @click="tracker.load">{{ copy.retry }}</button></p>
-    <p v-if="tracker.notice" role="status">{{ tracker.notice }}</p>
+    <p v-if="validation" role="alert">{{ validation }}</p>
+    <GcMessageRelay v-if="tracker.error" :message="tracker.error" />
+    <button v-if="tracker.error" :disabled="tracker.pending" @click="tracker.load">{{ copy.retry }}</button>
+    <GcMessageRelay v-if="tracker.notice" severity="info" :message="tracker.notice" />
     <aside v-if="tracker.recovery" role="alert" class="partial">
       <strong>{{ copy.partial }}</strong>
       <p>{{ tracker.recovery.connection.label }} · {{ tracker.recovery.connection.baseUrl }}</p>
-      <p>{{ tracker.recovery.metadataError.message }}</p><p v-if="tracker.recovery.cleanupError">{{ tracker.recovery.cleanupError.message }}</p>
+      <GcMessageRelay :message="tracker.recovery.metadataError.message" />
+      <GcMessageRelay v-if="tracker.recovery.cleanupError" :message="tracker.recovery.cleanupError.message" />
       <button :disabled="tracker.pending" @click="tracker.disconnect(tracker.recovery.connection)">{{ copy.cleanup }}</button>
       <button :disabled="tracker.pending" @click="edit(tracker.recovery.connection)">{{ copy.retry }}</button>
     </aside>

@@ -15,6 +15,8 @@ import type {
 } from '@/types/generated/bindings'
 
 import { errorMessage } from '@/utils/ipcError'
+import { useMessagesStore } from '@/stores/messages'
+import { MESSAGE_COPY } from '@/constants/messages'
 
 export type DependencyViewStatus = keyof typeof DEPENDENCY_STATUS_COPY
 type CorpusSyncRefusalStatus = Exclude<DependencyViewStatus, 'clear' | 'vulnerable' | 'unknown' | 'loading'>
@@ -196,6 +198,10 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       if (snapshot.generation <= this.schedulerGeneration) return
       this.schedulerGeneration = snapshot.generation
       this.schedulerFailed = snapshot.error !== null
+      if (snapshot.error !== null) {
+        const failure = failed(snapshot.error).message
+        if (failure !== null) useMessagesStore().add({ key: failure, severity: 'error', source: MESSAGE_COPY.backgroundSource, text: failure })
+      }
       this.completeCorpusSync(snapshot.error === null
         ? { kind: 'succeeded' } : { kind: 'refused', status: failed(snapshot.error).status })
       if (snapshot.outcome !== null) {

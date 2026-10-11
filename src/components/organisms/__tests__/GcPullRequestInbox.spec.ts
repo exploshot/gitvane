@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import { PR_INBOX_BUCKETS, PR_INBOX_COPY, providerFailureCopy } from '@/constants/pullRequestInbox'
+import { MESSAGE_COPY } from '@/constants/messages'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -294,7 +295,7 @@ describe('GcPullRequestInbox', () => {
     expect(reconnect.map((row) => row.text())).toEqual([
       PR_INBOX_COPY.reconnect, PR_INBOX_COPY.reconnect,
     ])
-    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.source === MESSAGE_COPY.operationSource)).toHaveLength(1)
   })
 
   it.each([
@@ -309,10 +310,10 @@ describe('GcPullRequestInbox', () => {
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', rows, [providerFailure])))
 
     const wrapper = await mountInbox()
-    const failures = wrapper.findAll('[data-ui="pr-inbox.failed"]')
+    const failures = useMessagesStore().items.filter(item => item.source === MESSAGE_COPY.operationSource)
     expect(failures).toHaveLength(1)
     expect(providerFailureCopy(cause)).toBe(expected)
-    expect(failures.at(0)?.text()).toBe(`reviewer: ${PR_INBOX_COPY.failed(expected)}`)
+    expect(failures.at(0)?.text).toBe(`reviewer: ${PR_INBOX_COPY.failed(expected)}`)
   })
 
   it('shows the stable error variant in the failure line', async () => {
@@ -325,7 +326,7 @@ describe('GcPullRequestInbox', () => {
 
     const wrapper = await mountInbox()
 
-    expect(wrapper.get('[data-ui="pr-inbox.failed"]').text()).toBe(
+    expect(useMessagesStore().items.find(item => item.source === MESSAGE_COPY.operationSource)?.text).toBe(
       `reviewer: ${PR_INBOX_COPY.failed('sync failed (store): pull request sync failed with an unclassified error')}`,
     )
   })
@@ -348,7 +349,7 @@ describe('GcPullRequestInbox', () => {
 
     expect(wrapper.get('[data-ui="pr-inbox.unavailable"]').text()).toContain(PR_INBOX_COPY.unavailable)
     expect(wrapper.get('[data-ui="pr-inbox.unavailable"]').text()).toContain(PR_INBOX_COPY.unavailableDetail)
-    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.source === MESSAGE_COPY.operationSource)).toHaveLength(1)
     expect(wrapper.text()).not.toContain(PR_INBOX_COPY.empty)
   })
 
@@ -362,7 +363,7 @@ describe('GcPullRequestInbox', () => {
     const wrapper = await mountInbox()
 
     expect(wrapper.get('[data-ui="pr-inbox.unavailable"]').text()).toContain(PR_INBOX_COPY.unavailable)
-    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.source === MESSAGE_COPY.operationSource)).toHaveLength(1)
     expect(wrapper.text()).not.toContain(PR_INBOX_COPY.empty)
   })
 
@@ -380,7 +381,7 @@ describe('GcPullRequestInbox', () => {
 
     expect(wrapper.text()).toContain(PR_INBOX_COPY.empty)
     expect(wrapper.find('[data-ui="pr-inbox.unavailable"]').exists()).toBe(false)
-    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.source === MESSAGE_COPY.operationSource)).toHaveLength(0)
   })
 
   it('keeps cached pull requests visible while reporting a failed refresh', async () => {
@@ -393,7 +394,7 @@ describe('GcPullRequestInbox', () => {
     const wrapper = await mountInbox()
 
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(1)
-    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.source === MESSAGE_COPY.operationSource)).toHaveLength(1)
     expect(wrapper.find('[data-ui="pr-inbox.unavailable"]').exists()).toBe(false)
   })
 

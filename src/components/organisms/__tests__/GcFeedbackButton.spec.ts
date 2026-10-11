@@ -35,7 +35,7 @@ describe('native feedback form', () => {
       description: 'Steps entered by the user.',
       kindId: 'kind-1',
     })
-    expect(wrapper.get('[role="status"]').text()).toContain('QA-1')
+    expect(useMessagesStore().items.at(-1)?.text).toContain('QA-1')
     expect(wrapper.find('form').exists()).toBe(false)
     wrapper.unmount()
   })
@@ -115,7 +115,7 @@ describe('native feedback form', () => {
     const wrapper = mount(GcFeedbackButton, { global: { stubs: { teleport: true } } })
     await wrapper.get('[data-ui="feedback.open"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toContain('browser verification')
+    expect(useMessagesStore().items.at(-1)?.text).toContain('browser verification')
     expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
     expect(submitFeedback).not.toHaveBeenCalled()
     wrapper.unmount()

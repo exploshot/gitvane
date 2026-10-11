@@ -30,7 +30,7 @@ import { useShellStore } from '@/stores/shell'
 import { useProvidersStore } from '@/stores/providers'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useRepositoryStore } from '@/stores/repository'
-import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/api/ipcCommands'
 import type { IssueSource, ProviderIssue, ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview, TrackerIssueListFailure } from '@/types/generated/bindings'
@@ -159,7 +159,7 @@ const syncedLabel = computed(() => {
   const age = relativeShort(Math.floor(lastSyncedAt.value / ISSUE_TIME_UNIT_MS), now.value)
   return loadError.value !== null || trackerError.value !== null ? copy.partialSync(age) : copy.synced(age)
 })
-const syncTooltip = computed(() => [syncedLabel.value, loadError.value, trackerError.value].filter(value => value !== null).join('\n'))
+const syncTooltip = computed(() => syncedLabel.value)
 const syncIndicator = computed(() => loadError.value !== null || trackerError.value !== null ? 'error'
   : lastSyncedAt.value !== null && now.value - lastSyncedAt.value >= ISSUE_SYNC_INTERVAL_MS ? 'stale' : 'idle')
 const hasTrackerPages = computed(() => [...trackerOffsets.value.values()].some(offset => offset !== null))
@@ -172,7 +172,7 @@ const opening = ref(false)
 const starting = ref(false)
 const background = useBackgroundTasksStore()
 const shell = useShellStore()
-const toasts = useToastStore()
+const messages = useMessagesStore()
 const workspace = useWorkspaceStore()
 let repository: ProviderRepository | null = null
 let generation = 0
@@ -215,13 +215,12 @@ function failure(path: string, automatic = false): void {
   if (automatic) {
     loadError.value = copy.loadFailed
     background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.branches, identityKey: path }, copy.loadFailed, null)
-  } else toasts.show({ key: `repository-issues:${path}`, kind: 'error', message: copy.loadFailed, details: copy.providerUnavailable })
+  } else messages.add({ key: `repository-issues:${path}`, severity: 'error', source: copy.title, text: copy.loadFailed, detail: copy.providerUnavailable })
 }
 
 function unavailableRepository(error?: unknown): void {
   if (props.repoPath !== null) {
     background.abandonOwner(props.repoPath, ['issues'])
-    toasts.remove(`repository-issues:${props.repoPath}`)
   }
   generation += 1
   providerRequest += 1
@@ -269,9 +268,8 @@ function trackerFailure(path: string, connectionId: string, reason?: TrackerIssu
   } else nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
   scheduleSync()
   if (automatic) background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.youtrack, identityKey: path }, copy.trackerFailed, null)
-  if (!automatic) toasts.show({ key: trackerIssueToastKey(path, connectionId),
-    kind: 'error', message: copy.trackerFailed,
-    details: reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason) })
+  if (!automatic) messages.add({ key: trackerIssueToastKey(path, connectionId), severity: 'error', source: copy.title, text: copy.trackerFailed,
+    detail: reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason) })
 }
 
 type MentionLookup = { kind: 'provider'; number: number; key: string }
@@ -303,7 +301,7 @@ async function loadMentionedIssues(path: string, owner: number, automatic = fals
   }
   if (pending.length > ISSUE_MENTION_LOOKUP_LIMIT) {
     if (automatic) failure(path, true)
-    else toasts.show({ key: `repository-issues:mentions:${path}`, kind: 'error', message: copy.loadFailed, details: copy.mentionLimit })
+    else messages.add({ key: `repository-issues:mentions:${path}`, severity: 'error', source: copy.title, text: copy.loadFailed, detail: copy.mentionLimit })
   }
   const selected = pending.slice(0, ISSUE_MENTION_LOOKUP_LIMIT)
   const results = await Promise.allSettled(selected.map(async lookup => {
@@ -358,7 +356,7 @@ async function loadMentionedIssues(path: string, owner: number, automatic = fals
         trackerError.value = detail
         background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.youtrack, identityKey: path }, copy.trackerFailed, null)
       }
-      else toasts.show({ key: trackerIssueToastKey(path, lookup.connectionId), kind: 'error', message: copy.trackerFailed, details: detail })
+      else messages.add({ key: trackerIssueToastKey(path, lookup.connectionId), severity: 'error', source: copy.title, text: copy.trackerFailed, detail })
     }
   }
   mentionedProviderIssues.value = providerFound
@@ -573,7 +571,6 @@ async function loadPage(pageCursor: string | null, owner = generation, navigatio
     if (navigation === 'refresh' || navigation === 'state') history.value = []
     if (navigation === 'next') history.value.push(sourceCursor)
     if (navigation === 'previous') history.value.pop()
-    toasts.remove(`repository-issues:${path}`)
   } catch (error) {
     if (owner === generation && requestId === providerRequest && path === props.repoPath) {
       if (isUnavailableRepositoryError(error)) { unavailableRepository(error); return }
@@ -698,11 +695,11 @@ async function startWork(id: string, title: string): Promise<void> {
   try {
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, ISSUE_WORK_SLUG_MAX_LENGTH).replace(/^-+|-+$/g, '') || ISSUE_WORK_EMPTY_SLUG
     const branchName = issueWorkBranchName(id, slug)
-    if (branchName === null) { toasts.show({ key: `issue-branch:${path}`, kind: 'error', message: copy.branchFailed, details: copy.invalidIssueId }); return }
+    if (branchName === null) { messages.add({ key: `issue-branch:${path}`, severity: 'error', source: copy.title, text: copy.branchFailed, detail: copy.invalidIssueId }); return }
     const result = await commands.createBranch(path, { branchName, startPoint: ISSUE_WORK_START_POINT })
     if (owner !== generation || path !== props.repoPath || !active) return
-    if (result.status === 'error') { toasts.show({ key: `issue-branch:${path}`, kind: 'error', message: copy.branchFailed }); return }
-    toasts.show({ key: `issue-branch:${path}`, kind: 'success', message: copy.branchCreated })
+    if (result.status === 'error') { messages.add({ key: `issue-branch:${path}`, severity: 'error', source: copy.title, text: copy.branchFailed }); return }
+    messages.add({ key: `issue-branch:${path}`, severity: 'info', source: copy.title, text: copy.branchCreated })
     mentionRequest += 1
     mentioned.value = new Set([...mentioned.value, ...parseIssueReferences(branchName).map(reference => reference.issueId)])
     void loadMentionedIssues(path, owner)
@@ -711,7 +708,7 @@ async function startWork(id: string, title: string): Promise<void> {
     refresh()
   } catch {
     if (owner === generation && path === props.repoPath) {
-      toasts.show({ key: `issue-branch:${path}`, kind: 'error', message: copy.branchFailed })
+      messages.add({ key: `issue-branch:${path}`, severity: 'error', source: copy.title, text: copy.branchFailed })
     }
   } finally { starting.value = false }
 }
@@ -737,9 +734,9 @@ async function open(issue: ProviderIssue): Promise<void> {
   opening.value = true
   try {
     const result = await commands.openProviderIssueInBrowser(target, issue.number)
-    if (result.status === 'error') toasts.show({ key: 'repository-issue-open', kind: 'error', message: copy.openFailed })
+    if (result.status === 'error') messages.add({ key: 'repository-issue-open', severity: 'error', source: copy.title, text: copy.openFailed })
   } catch {
-    toasts.show({ key: 'repository-issue-open', kind: 'error', message: copy.openFailed })
+    messages.add({ key: 'repository-issue-open', severity: 'error', source: copy.title, text: copy.openFailed })
   } finally { opening.value = false }
 }
 
@@ -749,9 +746,9 @@ async function openTracker(issue: TrackerIssuePreview): Promise<void> {
   opening.value = true
   try {
     const result = await commands.openIssueTrackerIssue(path, issue.connectionId, issue.issueId)
-    if (result.status === 'error') toasts.show({ key: 'repository-issue-open', kind: 'error', message: copy.openFailed })
+    if (result.status === 'error') messages.add({ key: 'repository-issue-open', severity: 'error', source: copy.title, text: copy.openFailed })
   } catch {
-    toasts.show({ key: 'repository-issue-open', kind: 'error', message: copy.openFailed })
+    messages.add({ key: 'repository-issue-open', severity: 'error', source: copy.title, text: copy.openFailed })
   } finally { opening.value = false }
 }
 
@@ -970,8 +967,6 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
           </div>
           <GcEmptyState v-else-if="state.kind === 'ambiguousRepositories'" icon="warning" :line="copy.ambiguous" />
           <div v-else-if="state.kind === 'error'" role="status"><GcEmptyState icon="failed" :line="copy.loadFailed" /></div>
-          <div v-if="loadError" role="status"><GcEmptyState icon="failed" :line="copy.loadFailed" /></div>
-          <div v-if="trackerError" role="status"><GcEmptyState icon="warning" :line="copy.trackerFailed" :detail="trackerError" /></div>
           <p v-if="!loading && loadError === null && issues.length === 0 && nextCursor !== null" role="status" class="issue-notice">{{ copy.continue }}</p>
           <ul v-if="displayIssues.length" ref="listElement" class="issue-rows" role="listbox" :aria-label="copy.title">
             <li v-for="(entry, index) in displayIssues" :key="entry.key" :data-source="entry.source" :data-issue-key="entry.key"

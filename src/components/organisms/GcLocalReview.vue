@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, reactive, ref, watch } from 'vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { getLocalAgentReviewCapability, listLocalAgentReviews, settleLocalAgentSuggestion, startLocalAgentReview } from '@/api/localAgentReview'
@@ -246,7 +247,7 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
     <div v-if="review.record?.state === 'open'" class="local-review-actions" data-ui="local-review.advance">
       <label>{{ copy.advanceHeadLabel }} <input v-model="advanceHeadRef" data-ui="local-review.advance-head-ref"></label>
       <GcButton :disabled="review.advancePending || advanceHeadRef.trim().length === 0" data-ui="local-review.advance-submit" @click="advanceHead">{{ copy.advance }}</GcButton>
-      <p v-if="review.advanceNotice" role="status">{{ review.advanceNotice }}</p>
+      <GcMessageRelay v-if="review.advanceNotice" severity="info" :message="review.advanceNotice" />
     </div>
     <nav class="local-review-tabs" :aria-label="copy.title">
       <button type="button" :class="{ active: review.section === 'files' }" @click="showSection('files')">
@@ -290,8 +291,8 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
       </template>
     </div>
     <div v-else-if="review.section === 'comments'" class="local-review-section" data-ui="local-review.comments">
-      <pre v-if="review.threadsError" role="alert" data-ui="local-review.comments-refusal">{{ review.threadsError }}</pre>
-      <p v-if="revisionNotice" role="status" data-ui="local-review.revision-notice">{{ revisionNotice }}</p>
+      <GcMessageRelay v-if="review.threadsError" :message="review.threadsError" />
+      <GcMessageRelay v-if="revisionNotice" severity="info" :message="revisionNotice" />
       <p v-if="!review.threadsLoading && review.threads.length === 0">{{ copy.noComments }}</p>
       <article v-for="thread in review.threads" :key="thread.id" class="local-review-thread" data-ui="local-review.thread">
         <p class="font-mono">{{ thread.anchor.filePath }}:{{ thread.anchor.lineStart }}</p>
@@ -343,7 +344,7 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
     </div>
     <div v-else class="local-review-section" data-ui="local-review.checks">
       <strong data-ui="local-review.check-status">{{ checkStatus }}</strong>
-      <pre v-if="review.checksError" role="alert" data-ui="local-review.checks-refusal">{{ review.checksError }}</pre>
+      <GcMessageRelay v-if="review.checksError" :message="review.checksError" />
       <ul v-if="review.checkRun">
         <li v-for="check in review.checkRun.checks" :key="check.name">
           <span>{{ check.name }}</span>
@@ -367,7 +368,7 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
           {{ copy.squash }}
         </GcButton>
       </div>
-      <p v-if="review.mergeNotice" role="status" data-ui="local-review.merge-success">{{ review.mergeNotice }}</p>
+      <GcMessageRelay v-if="review.mergeNotice" severity="info" :message="review.mergeNotice" />
       <GcDestructiveConfirmation
         v-if="mergeConfirmation"
         :operation="mergeConfirmation"

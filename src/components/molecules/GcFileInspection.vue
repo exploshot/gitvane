@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { ref, watch } from 'vue'
 import GcCommitDiffPreview from '@/components/molecules/GcCommitDiffPreview.vue'
 import { FILE_INSPECTION_COPY as COPY, FILE_INSPECTION_SHA_PREFIX_LENGTH, SECONDS_TO_MILLISECONDS } from '@/constants/fileInspection'
@@ -96,7 +97,7 @@ async function openDiff(entry: FileHistoryEntry): Promise<void> {
       <button type="button" class="text-gc-12 text-accent underline" @click="open('blame')">{{ COPY.blame }}</button>
     </div>
     <p v-if="busy" class="mt-gc-8 text-gc-12 text-tx2">{{ COPY.loading }}</p>
-    <p v-if="failure !== null" role="alert" class="mt-gc-8 text-gc-12 text-red">{{ failure }}</p>
+    <GcMessageRelay v-if="failure !== null" :message="failure" />
     <div v-if="mode === 'history' && !busy && failure === null" class="mt-gc-8">
       <p v-if="history.length === 0" class="text-gc-12 text-tx2">{{ COPY.noHistory }}</p>
       <div v-for="entry in history" :key="entry.sha" class="flex gap-gc-8 py-gc-4 text-gc-12">

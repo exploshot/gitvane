@@ -31,6 +31,12 @@ export const useMessagesStore = defineStore('messages', {
   actions: {
     add(input: MessageInput): number {
       const timestamp = Date.now()
+      const duplicate = this.items.find(item => item.key !== input.key && item.text === input.text
+        && item.detail === input.detail && timestamp - item.timestamp < MESSAGE_DEDUPE_MS)
+      if (duplicate !== undefined) {
+        if (input.action !== undefined) duplicate.action = input.action
+        return duplicate.id
+      }
       const previous = this.items.find(item => item.key === input.key && timestamp - item.timestamp < MESSAGE_DEDUPE_MS)
       if (previous !== undefined) {
         previous.count += 1
@@ -42,14 +48,16 @@ export const useMessagesStore = defineStore('messages', {
         previous.source = input.source
         previous.action = input.action
         this.items = [...this.items.filter(item => item.id !== previous.id), previous]
-        if (input.severity !== 'info') useToastStore().show({
-          key: input.key, kind: input.severity, message: `${input.text} (${MESSAGE_COPY.repeated(previous.count)})`, details: input.detail, action: input.action,
+        useToastStore().show({
+          key: input.key, kind: input.severity === 'info' ? 'success' : input.severity,
+          message: `${input.text} (${MESSAGE_COPY.repeated(previous.count)})`, details: input.detail, action: input.action,
         })
         return previous.id
       }
       const id = ++this.sequence
       this.items = [...this.items, { ...input, id, count: 1, timestamp, read: false, busy: false }].slice(-MESSAGE_LIMIT)
-      if (input.severity !== 'info') useToastStore().show({ key: input.key, kind: input.severity, message: input.text, details: input.detail, action: input.action })
+      useToastStore().show({ key: input.key, kind: input.severity === 'info' ? 'success' : input.severity,
+        message: input.text, details: input.detail, action: input.action })
       return id
     },
     markRead(): void { for (const item of this.items) item.read = true },

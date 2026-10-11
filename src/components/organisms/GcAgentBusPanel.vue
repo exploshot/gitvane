@@ -42,9 +42,7 @@ function releaseHeld(entry: BusConversationEntry): void {
     <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_BUS_COPY.title }}</h2>
     <GcEmptyState v-if="bus.phase === 'unavailable'" icon="warning" :line="AGENT_BUS_COPY.unavailable" :detail="AGENT_BUS_COPY.unavailableDetail" data-ui="agent-bus.unavailable" />
     <div v-else-if="bus.phase === 'loading'" />
-    <div v-else-if="bus.phase === 'error'" role="alert" data-ui="agent-bus.error">
-      <p>{{ AGENT_BUS_COPY.failed }}</p>
-      <p v-if="bus.error">{{ bus.error }}</p>
+    <div v-else-if="bus.phase === 'error'" data-ui="agent-bus.error">
       <GcButton @click="bus.open(principalId)">{{ AGENT_BUS_COPY.retry }}</GcButton>
     </div>
     <template v-else-if="bus.phase === 'ready'">

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { onBeforeUnmount, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -63,7 +64,7 @@ onBeforeUnmount(() => { generation += 1 })
       <GcButton size="row" :disabled="loading || repository === null" @click="refresh">{{ copy.refresh }}</GcButton>
     </header>
     <template v-if="!loading">
-      <p v-if="failure !== null" role="alert" data-ui="ci-insights.failure">{{ failure.code }}: {{ failure.message }}</p>
+      <GcMessageRelay v-if="failure !== null" :message="`${failure.code}: ${failure.message}`" />
       <p v-else-if="result.kind === 'unavailable'" role="status" data-ui="ci-insights.unavailable">
         {{ copy.unavailable[result.data.reason] }}
       </p>

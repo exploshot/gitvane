@@ -5,6 +5,8 @@ import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_R
 import { errorMessage } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
+import { MESSAGE_COPY } from '@/constants/messages'
 import {
   analyzePullRequest,
   getReviewAnalysisManifest,
@@ -136,7 +138,6 @@ export interface ReviewAnalysisRecord {
   manifest: ReviewAnalysisManifest | null
   pages: Record<number, ReviewAnalysisPage>
   pageErrors: Record<number, string>
-  pageErrorDetails: Record<number, string>
   pageRecoveries: Record<number, ReviewPageRecovery>
   pageLoading: Record<number, boolean>
   pageExpansions: Record<number, Set<string>>
@@ -261,7 +262,7 @@ function failureToastKey(review: WorkspaceReview): string {
 }
 
 function failureToast(reason: unknown, key: string): void {
-  useToastStore().show({ key, kind: 'error', message: reviewAnalysisMessage(reason).message })
+  useMessagesStore().add({ key, severity: 'error', source: MESSAGE_COPY.operationSource, text: reviewAnalysisMessage(reason).message })
 }
 
 type FailureToastUpdate =
@@ -346,7 +347,6 @@ function emptyRecord(): ReviewAnalysisRecord {
     manifest: null,
     pages: {},
     pageErrors: {},
-    pageErrorDetails: {},
     pageRecoveries: {},
     pageLoading: {},
     pageExpansions: {},
@@ -587,12 +587,13 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         && !Object.values(this.active.pageLoading).some(Boolean)
         && Object.keys(this.active.pageTaskIds).length === 0
         && (this.active.error !== null || Object.keys(this.active.pageErrors).length > 0)
-        && toasts.items.some(item => item.id === toastId)
-      toastId = toasts.show({
+        && useMessagesStore().items.some(item => item.id === toastId)
+      toastId = useMessagesStore().add({
         key: activeToastKey,
-        kind: 'error',
-        message,
-        ...(record.repositoryRefusal === null ? {} : { details: record.errorDetails ?? undefined }),
+        severity: 'error',
+        source: MESSAGE_COPY.operationSource,
+        text: message,
+        ...(record.repositoryRefusal === null ? {} : { detail: record.errorDetails ?? undefined }),
         action: {
           label: REVIEW_ANALYSIS_COPY.retry,
           disabled: () => !canRetry(),
@@ -802,7 +803,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       record.pages = {}
       record.fileDiffs = {}
       record.pageErrors = {}
-      record.pageErrorDetails = {}
       record.pageRecoveries = {}
       record.pageLoading = {}
       record.pageExpansions = {}
@@ -891,7 +891,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const generation = record.pageGeneration
       record.pageLoading[ordinal] = true
       delete record.pageErrors[ordinal]
-      delete record.pageErrorDetails[ordinal]
       delete record.pageRecoveries[ordinal]
       clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)))
       this.updateFailureToast({ kind: 'success', review, headOid: manifest.scope.headOid })
@@ -952,15 +951,13 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (current()) {
           const reportedMessage = reviewAnalysisMessage(reason).message
           record.pageErrors[ordinal] = reportedMessage
-          const message = errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed)
-          record.pageErrorDetails[ordinal] = errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed)
           const recovery = pageRecovery(reason)
           record.pageRecoveries[ordinal] = recovery
           if (repositoryUnavailable(reason, 'read')) {
             fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)))
           }
           this.updateFailureToast({ kind: 'failure', review, headOid: manifest.scope.headOid })
-          tasks.fail(taskId, message, recovery === 'retry' ? {
+          tasks.fail(taskId, reportedMessage, recovery === 'retry' ? {
             available: () => this.activeScopeKey === scopeKey && this.records[scopeKey] === record
               && record.manifest?.generation === manifest.generation,
             run: () => { void this.requestPage(ordinal, true) },
@@ -1092,7 +1089,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.review = review
         record.pages = {}
         record.pageErrors = {}
-        record.pageErrorDetails = {}
         record.pageRecoveries = {}
         record.pageLoading = {}
         record.pageExpansions = {}
@@ -1208,7 +1204,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.review = review
         record.pages = {}
         record.pageErrors = {}
-        record.pageErrorDetails = {}
         record.pageRecoveries = {}
         record.pageLoading = {}
         record.pageExpansions = {}

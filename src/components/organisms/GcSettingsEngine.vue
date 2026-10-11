@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, onMounted, ref, watch } from 'vue'
 
 import GcSettingsCheckbox from '@/components/atoms/GcSettingsCheckbox.vue'
@@ -132,7 +133,7 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
       <GcSettingsRow :label="copy.push" :description="branchName === null && repository.branchesLoaded && !remotesUnavailable ? copy.detachedHint : copy.pushHint">
         <button type="button" class="gc-settings-button" data-settings-engine-push :disabled="blocked || branchName === null" @click="runPush">{{ copy.push }}</button>
       </GcSettingsRow>
-      <p v-if="error" class="gc-settings-row gc-settings-description" role="alert">{{ error }}</p>
+      <GcMessageRelay v-if="error" :message="error" />
     </GcSettingsGroup>
     <GcSettingsGroup v-if="fetchOutcome" :title="copy.fetchResult">
       <div class="gc-settings-row"><span class="gc-settings-label">{{ copy.remote }}</span><span class="gc-settings-value" data-settings-engine-fetched-remote>{{ fetchOutcome.remoteName }}</span></div>

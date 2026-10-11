@@ -28,6 +28,9 @@ const localClones = useLocalCloneStore()
 const connections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
 const messages = useMessagesStore()
+watch(() => localClones.listenerError, failure => {
+  if (failure) messages.add({ key: 'clone:local-listener', severity: 'error', source: CLONE_MODAL_COPY.title, text: failure })
+})
 
 const open = ref(false)
 const tab = ref<CloneTab>('local')
@@ -198,9 +201,6 @@ defineExpose({ show, close, reopenOnRemoteTab })
       </div>
 
       <div v-if="tab === 'local'" role="tabpanel" data-ui="clone-modal.panel-local" class="flex flex-col gap-gc-16">
-        <p v-if="localClones.listenerError !== null" role="alert" data-ui="clone-modal.local-listener-error" class="text-gc-12 text-red">
-          {{ localClones.listenerError }}
-        </p>
         <template v-if="localJob === null">
           <label class="flex flex-col gap-gc-4 text-gc-11_5 text-tx2" :for="urlInputId">
             {{ CLONE_MODAL_COPY.sourceUrlLabel }}

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { onMounted, ref } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -54,8 +55,8 @@ async function confirmRevoke(): Promise<void> {
     </div>
 
 
-    <div v-if="listError !== null" data-ui="remote-consent-grants.error" role="alert" class="flex items-center gap-gc-8 text-red">
-      <span>{{ copy.loadErrorPrefix }}{{ listError.message }}</span>
+    <div v-if="listError !== null" data-ui="remote-consent-grants.error" class="flex items-center gap-gc-8 text-red">
+      <GcMessageRelay :message="listError.message" />
       <GcButton data-ui="remote-consent-grants.retry" size="default" variant="secondary" @click="list">{{ copy.retry }}</GcButton>
     </div>
 

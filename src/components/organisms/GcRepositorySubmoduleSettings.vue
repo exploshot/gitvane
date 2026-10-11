@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -90,7 +91,7 @@ watch(() => props.repoPath, closeAddSubtreeModal)
       </header>
       <p v-if="repoPath === null || submoduleState === 'idle'" :data-ui="`${NAMESPACE}.idle`">{{ SUBMODULE_COPY.idle }}</p>
       <div v-else-if="submoduleState === 'loading'" />
-      <p v-else-if="submoduleError" role="alert" :data-ui="`${NAMESPACE}.error`" class="text-red">{{ submoduleError.message }}</p>
+      <GcMessageRelay v-else-if="submoduleError" :message="submoduleError.message" />
       <template v-else>
         <p v-if="submodules.length === 0 && submoduleIssues.length === 0" :data-ui="`${NAMESPACE}.empty`">{{ SUBMODULE_COPY.empty }}</p>
         <section v-if="submoduleIssues.length > 0" :data-ui="`${NAMESPACE}.issues`" :aria-label="SUBMODULE_COPY.repositoryIssues">

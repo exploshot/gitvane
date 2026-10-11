@@ -12,6 +12,7 @@ import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPa
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { STAGING_COPY, hunkControlLabel } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import type { DiffTarget } from '@/types/generated/bindings'
 
 const { commands } = vi.hoisted(() => ({ commands: {
@@ -134,9 +135,9 @@ describe('NGG-80 staging surfaces', () => {
     await flushPromises()
     expect(commands.stageFile).toHaveBeenCalledTimes(1)
     expect(commands.stageFile).toHaveBeenCalledWith('/repo', 'new.ts')
-    expect(wrapper.get('[role="alert"]').text()).toBe('Locked')
+    expect(useMessagesStore().items.at(-1)?.text).toBe('Locked')
     expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.unavailable)
-    expect(wrapper.get('[role="alert"]').text()).not.toContain('staging:')
+    expect(wrapper.text()).not.toContain('Locked')
     expect(store.status?.entries.length).toBeGreaterThan(0)
     expect(wrapper.get('[data-status-group="untracked"]').text()).toContain('new.ts')
   })
@@ -210,7 +211,7 @@ describe('NGG-80 staging surfaces', () => {
     expect(commands.stageHunk).toHaveBeenCalledTimes(1)
     resolve({ status: 'error', error: { code: 'staging', message: 'Stale hunk' } })
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toContain('staging: Stale hunk')
+    expect(useMessagesStore().items.at(-1)?.text).toContain('Stale hunk')
     expect(wrapper.get('article').text()).toContain('removed')
     expect(store.diffFiles.length).toBeGreaterThan(0)
   })

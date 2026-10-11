@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, nextTick, ref, toRef, useId, watch } from 'vue'
 
 import GcDependencyDiffInsights from '@/components/molecules/GcDependencyDiffInsights.vue'
@@ -91,6 +92,8 @@ function onInput(event: Event): void {
 </script>
 
 <template>
+  <GcMessageRelay v-if="error" :message="error.message" />
+  <GcMessageRelay v-if="editorError && editorError !== SOURCE_EDIT_COPY.tooLarge" :message="editorError" />
   <section
     class="repo-diff"
     data-ui="repo.diff"
@@ -191,15 +194,13 @@ function onInput(event: Event): void {
       <div v-if="loading" />
       <p
         v-else-if="error"
-        role="alert"
         data-ui="repo.diff.error"
         class="editor-error"
       >
-        {{ error.message }}
         <button type="button" data-ui="repo.diff.retry" class="ml-gc-8 underline" @click="emit('retry')">{{ copy.retry }}</button>
       </p>
       <p
-        v-if="editorError"
+        v-if="editorError === SOURCE_EDIT_COPY.tooLarge"
         class="editor-error"
         role="alert"
         data-ui="repo.diff.editor-error"
@@ -266,11 +267,9 @@ function onInput(event: Event): void {
       <div v-if="loading" />
       <p
         v-else-if="error"
-        role="alert"
         data-ui="repo.diff.error"
         class="p-gc-12 text-red"
       >
-        {{ error.message }}
         <button type="button" data-ui="repo.diff.retry" class="ml-gc-8 underline" @click="emit('retry')">{{ copy.retry }}</button>
       </p>
       <p

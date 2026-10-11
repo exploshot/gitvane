@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, ref, watch } from 'vue'
 
 import GcReviewKindBadge from '@/components/atoms/GcReviewKindBadge.vue'
@@ -157,7 +158,7 @@ watch(() => props.selectedStackId, (id) => {
 
 <template>
   <div ref="rail" class="review-stack-rail" role="group" :aria-label="copy.stackRail" :style="{ maxHeight: `${REVIEW_STACK_RAIL_MAX_HEIGHT_PX}px` }" @scroll="onScroll">
-    <p v-if="marks.error" role="alert">{{ marks.error }}</p>
+    <GcMessageRelay v-if="marks.error" :message="marks.error" />
     <div v-if="windowStart" :style="{ height: `${windowStart * REVIEW_STACK_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
     <button
       v-for="row in visibleRows"

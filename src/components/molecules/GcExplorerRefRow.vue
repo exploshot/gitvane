@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, inject, toRef } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
@@ -371,12 +372,12 @@ async function chooseContextAction(action: string): Promise<void> {
         </div>
       </form>
     </GcModal>
-    <p v-if="error !== null && !outcomeOpen" role="alert" data-ui="branch-action.error" class="text-gc-13 text-red">{{ error }}</p>
+    <GcMessageRelay v-if="error !== null && !outcomeOpen" :message="error" />
     <GcModal v-if="outcomeOpen" open :title="branchCopy.outcomeTitle" @close="actions.dismissOutcome()">
       <div class="flex flex-col gap-gc-8">
-        <p v-if="error !== null" role="alert" data-ui="branch-action.error" class="text-gc-13 text-red">{{ error }}</p>
-        <p v-if="notice !== null" role="status" data-ui="branch-action.notice" class="text-gc-13 text-tx">{{ notice }}</p>
-        <p v-for="warning in warnings" :key="warning" role="status" data-ui="branch-action.warning" class="text-gc-13 text-tx">{{ warning }}</p>
+        <GcMessageRelay v-if="error !== null" :message="error" />
+        <GcMessageRelay v-if="notice !== null" severity="info" :message="notice" />
+        <GcMessageRelay v-for="warning in warnings" :key="warning" severity="warning" :message="warning" />
         <GcButton data-ui="branch-action.close" @click="actions.dismissOutcome()">{{ HISTORY_ACTION_COPY.close }}</GcButton>
       </div>
     </GcModal>

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
+import { REPOSITORY_COPY } from '@/constants/copy'
 import { storeToRefs } from 'pinia'
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
@@ -20,7 +22,6 @@ import {
   WORKSPACE_TABS_LAYOUT_CLASSES,
   WORKSPACE_TAB_STRIP_CLASSES,
   WORKSPACE_TAB_COPY,
-  WORKSPACE_TAB_ERROR_CLASSES,
   WORKSPACE_TAB_SURFACE_CLASSES,
 } from '@/constants/workspace'
 import { useShellStore } from '@/stores/shell'
@@ -270,15 +271,8 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
     >
       <GcIcon :name="NEW_TAB_ICON" size="branch" />
     </button>
-    <p
-      v-if="openError !== null"
-      role="alert"
-      data-ui="workspace-tab-error"
-      :title="openError"
-      :class="WORKSPACE_TAB_ERROR_CLASSES"
-    >
-      {{ openError }}
-    </p>
+    <p v-if="openError === REPOSITORY_COPY.invalidSelection" role="alert" data-ui="workspace-tab-error">{{ openError }}</p>
+    <GcMessageRelay v-else-if="openError !== null" :message="openError" />
   </nav>
 </template>
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, useId } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -86,7 +87,7 @@ const confirmDisabled = computed(() => props.pending || (!['deleteRemoteBranch',
         </ul>
       </section>
 
-      <p v-if="error !== null" role="alert" data-ui="destructive-confirmation.error" class="text-gc-13 text-red">{{ error.message }}</p>
+      <GcMessageRelay v-if="error !== null" :message="error.message" />
 
       <div class="flex gap-gc-8">
         <GcButton autofocus variant="primary" data-ui="destructive-confirmation.cancel" @click="emit('cancel')">{{ DESTRUCTIVE_CONFIRMATION_COPY.cancel }}</GcButton>

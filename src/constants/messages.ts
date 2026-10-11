@@ -3,6 +3,8 @@ export const MESSAGE_DEDUPE_MS = 30_000
 
 export const MESSAGE_COPY = {
   heading: 'Messages',
+  operationSource: 'Operation',
+  backgroundSource: 'Background task',
   trigger: 'Messages',
   empty: 'No messages',
   clear: 'Clear all',

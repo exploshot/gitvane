@@ -17,9 +17,10 @@ import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { useWorkdirFileOpener } from '@/composables/useWorkdirFileOpener'
 import { useWorkingTreeRows } from '@/composables/useWorkingTreeRows'
-import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
+import { REPOSITORY_COPY } from '@/constants/copy'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
@@ -36,7 +37,7 @@ const emit = defineEmits<{ select: [path: string, group: RepositoryStatusGroup];
 const store = useRepositoryStore()
 const messages = useMessagesStore()
 const historyPurge = useHistoryPurgeStore()
-const { loadState, ipcContractState, error, repoPath, status, stagingPending, stagingError, stagingBatch } = storeToRefs(store)
+const { loadState, ipcContractState, repoPath, status, stagingPending, stagingError, stagingBatch } = storeToRefs(store)
 const ownership = useOwnershipGaps(() => repoPath.value)
 const { valid, rows, clean } = useWorkingTreeRows()
 const { query: fileQuery, filtered } = useFuzzyFileSearch(rows, row => [row.entry.path, row.entry.origPath].filter((path): path is string => typeof path === 'string'))
@@ -52,9 +53,6 @@ const bulkPending = computed(() => stagingBatch.value.pending)
 const bulkFailures = computed(() => stagingBatch.value.failures)
 const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
 let seenBulkFailures = new Set<string>()
-watch(() => stagingError.value?.message, failure => {
-  if (failure && status.value !== null) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: REPOSITORY_STATUS_COPY.heading, text: failure })
-})
 watch(() => JSON.stringify(bulkFailures.value), () => {
   const current = new Set<string>()
   for (const failure of bulkFailures.value) {
@@ -68,6 +66,15 @@ watch(() => JSON.stringify(bulkFailures.value), () => {
 watch(() => workdirFileError.value?.message, failure => {
   if (failure) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: REPOSITORY_STATUS_COPY.heading, text: failure,
     detail: workdirFileError.value?.code })
+})
+watch(() => [store.error, stagingError.value] as const, failures => {
+  const seen = new Set<string>()
+  for (const failure of failures) {
+    if (failure !== null && !seen.has(failure.message) && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)) {
+      seen.add(failure.message)
+      messages.add({ key: `status-panel:${repoPath.value}:${failure.message}`, severity: 'error', source: REPOSITORY_STATUS_COPY.heading, text: failure.message })
+    }
+  }
 })
 
 const stageableRows = () => filtered.value.filter(row => row.group !== 'staged')
@@ -204,10 +211,10 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
       <GcEmptyState v-if="loadState === 'idle'" icon="repository" :line="REPOSITORY_STATUS_COPY.idle" />
       <div v-else-if="loadState === 'loading'" />
       <div v-else-if="loadState === 'error'" role="alert">
-        <GcEmptyState icon="failed" :line="ipcContractState === 'bindings-out-of-date' ? IPC_CONTRACT_COPY.heading : REPOSITORY_COPY.errorHeading" :detail="error?.message ?? SHELL_COPY.ipcFailed" />
+        <GcEmptyState icon="failed" :line="ipcContractState === 'bindings-out-of-date' ? IPC_CONTRACT_COPY.heading : REPOSITORY_COPY.errorHeading" />
       </div>
       <div v-else-if="status === null && stagingError === null" />
-      <GcEmptyState v-else role="alert" icon="failed" :line="REPOSITORY_STATUS_COPY.unavailable" :detail="stagingError?.message ?? SHELL_COPY.invalidDto" />
+      <GcEmptyState v-else role="alert" icon="failed" :line="REPOSITORY_STATUS_COPY.unavailable" />
     </div>
   </section>
 </template>

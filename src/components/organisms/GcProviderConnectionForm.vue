@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
@@ -168,7 +169,7 @@ function connect(): void {
         <p class="provider-verification">{{ copy.signInLink }}: <code>{{ status.verificationUrl }}</code></p>
         <GcButton size="row" @click="providers.openVerificationPage()">{{ copy.signInOpenVerification }}</GcButton>
       </div>
-      <p v-if="providers.verificationOpenError" class="provider-help provider-verification-failed" role="status">{{ providers.verificationOpenError }}</p>
+      <GcMessageRelay v-if="providers.verificationOpenError" :message="providers.verificationOpenError" />
       <p v-if="browserFailed" class="provider-help">{{ copy.signInBrowserFailed }}</p>
       <p v-if="accountInUse" class="provider-help provider-account-in-use">{{ copy.signInAccountInUse }}</p>
       <p v-if="expired" class="provider-help provider-expired">{{ copy.signInExpired }}</p>

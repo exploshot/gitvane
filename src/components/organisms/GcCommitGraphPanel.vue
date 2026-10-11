@@ -146,6 +146,9 @@ const refActionPending = computed(() => refOperationPending.value || store.branc
 const refActionError = computed(() => refOperationError.value ?? store.branchCheckoutError?.message ?? null)
 const commits = useCommitActions(computed(() => store.repoPath), async () => { await store.refreshRepository() })
 const messages = useMessagesStore()
+watch(commits.notice, notice => {
+  if (notice !== null) messages.add({ key: `commit-action:${notice}`, severity: 'info', source: COMMIT_ACTION_COPY.outcomeTitle, text: notice })
+})
 watch(() => commits.error.value, failure => {
   if (failure) messages.add({ key: `${store.repoPath}:${failure}`, severity: 'error', source: COMMIT_ACTION_COPY.failed, text: failure })
 })
@@ -427,10 +430,6 @@ async function onSelect(sha: string): Promise<void> {
         <GcButton data-ui="history-pages.retry" :disabled="pages.busy.value" @click="pages.loadMore()">{{ INDEX_COPY.retry }}</GcButton>
       </div>
       <p v-if="selectionUnavailable !== null" role="status" data-ui="history-selection.unavailable" :data-reason="selectionUnavailable" class="border-t border-bd p-gc-8 text-gc-12 text-tx3">{{ INDEX_COPY.rangeUnavailable }}</p>
-    </div>
-    <div v-if="commits.notice.value !== null" class="flex shrink-0 items-center gap-gc-8 border-t border-bd px-gc-8 py-gc-4 text-gc-12">
-      <span role="status" data-ui="commit-action.notice" class="text-tx2">{{ commits.notice.value }}</span>
-      <GcButton data-ui="commit-action.dismiss" @click="commits.dismiss()">{{ HISTORY_ACTION_COPY.close }}</GcButton>
     </div>
     <GcModal v-if="promptCopy !== null" open :title="promptCopy.title" @close="prompt = null">
       <div class="flex flex-col gap-gc-8">

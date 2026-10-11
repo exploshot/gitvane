@@ -1,5 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
+import { useMessagesStore } from '@/stores/messages'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
@@ -372,7 +373,7 @@ describe('GcAgentsView', () => {
     busMocks.setAgentBusMailboxMode.mockRejectedValueOnce(new AgentBusApiError({ code: 'agent_bus_grant_denied', message: 'denied' } as ConstructorParameters<typeof AgentBusApiError>[0]))
     await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('refuse')
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeDenied)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeDenied)
     expect((wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').element as HTMLSelectElement).value).toBe('accept')
   })
 
@@ -395,7 +396,7 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(busMocks.listAgentBusHeldDeliveries).toHaveBeenCalledTimes(2)
     expect((wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').element as HTMLSelectElement).value).toBe('accept')
-    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.heldUnavailable)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.heldUnavailable)
     await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('refuse')
     await flushPromises()
     expect(busMocks.setAgentBusMailboxMode).toHaveBeenCalledWith(runId, runId, 'refuse')
@@ -426,7 +427,7 @@ describe('GcAgentsView', () => {
     expect(failHeld).toBeDefined()
     failHeld?.()
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentSession"]').exists()).toBe(false)
     expect(busMocks.setAgentBusMailboxMode).not.toHaveBeenCalled()
@@ -500,7 +501,7 @@ describe('GcAgentsView', () => {
       }))
       await vi.advanceTimersByTimeAsync(AGENT_BUS_MAILBOX_POLL_MS)
       await flushPromises()
-      expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeFailed)
+      expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeFailed)
       await vi.advanceTimersByTimeAsync(AGENT_BUS_MAILBOX_POLL_MS)
       await flushPromises()
       expect(busMocks.getAgentBusMailboxes).toHaveBeenCalledTimes(3)
@@ -526,7 +527,7 @@ describe('GcAgentsView', () => {
     await flushPromises()
     await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('hold')
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
   })
 
@@ -542,7 +543,7 @@ describe('GcAgentsView', () => {
     }))
     await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('hold')
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
   })
 
@@ -564,7 +565,7 @@ describe('GcAgentsView', () => {
     }))
     await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('accept')
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="agent-mailboxes.held.agentRun"]').exists()).toBe(false)
   })
@@ -584,7 +585,7 @@ describe('GcAgentsView', () => {
     busMocks.setAgentBusMailboxMode.mockRejectedValueOnce(new AgentBusApiError({ code, message: 'run unavailable' }))
     await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('hold')
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
   })
 
@@ -647,7 +648,7 @@ describe('GcAgentsView', () => {
     await flushPromises()
     await wrapper.get(`[data-ui="agent-workspace.run.${runId}"]`).trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
   })
 

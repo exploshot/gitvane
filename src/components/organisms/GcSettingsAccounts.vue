@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, onMounted, ref } from 'vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcProviderIcon from '@/components/atoms/GcProviderIcon.vue'
@@ -37,7 +38,7 @@ function toggleConnect(): void {
 
 <template>
   <GcSettingsGroup :title="copy.title">
-    <p v-if="providers.error" class="gc-settings-row gc-settings-description" role="alert">{{ providers.error }}</p>
+    <GcMessageRelay v-if="providers.error" :message="providers.error" />
     <template v-if="providers.unavailable.length">
       <div v-for="entry in providers.unavailable" :key="entry.connectionId" class="gc-settings-row" data-settings-accounts-unavailable>
         <div>

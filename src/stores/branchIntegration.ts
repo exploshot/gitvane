@@ -23,7 +23,6 @@ interface BranchIntegrationState {
   outcome: BranchIntegrationOutcome | null
   pending: boolean
   error: string | null
-  recoveryError: string | null
   recoveryUnavailable: 'remoteRepository' | null
   generation: number
   repositoryPath: string | null
@@ -55,7 +54,7 @@ function refreshAfterOperation(): void {
 export const useBranchIntegrationStore = defineStore('branchIntegration', {
   state: (): BranchIntegrationState => ({
     dragging: null, preview: null, choice: null, showMenu: false, outcome: null,
-    pending: false, error: null, recoveryError: null, recoveryUnavailable: null, generation: 0, repositoryPath: null,
+    pending: false, error: null, recoveryUnavailable: null, generation: 0, repositoryPath: null,
     sessions: [], recoveryGeneration: 0,
     mergeRequest: null, mergeWorktreePath: null,
     rebaseRequest: null, rebaseSourceWorktreePath: null, rebasePause: null,
@@ -80,7 +79,6 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
     },
     async recover(repoPath: string | null): Promise<void> {
       const generation = ++this.recoveryGeneration
-      this.recoveryError = null
       this.recoveryUnavailable = null
       if (this.repositoryPath !== repoPath) {
         this.choice = null
@@ -107,8 +105,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         const result = await commands.listBranchIntegrationSessions(repoPath)
         if (generation !== this.recoveryGeneration || useRepositoryStore().repoPath !== repoPath) return
         if (result.status === 'error') {
-          this.recoveryError = `${BRANCH_INTEGRATION_COPY.recoveryFailed} ${result.error.message}`
-          useMessagesStore().add({ key: `${repoPath}:${result.error.message}`, severity: 'error', source: BRANCH_INTEGRATION_COPY.recoveryFailed, text: this.recoveryError })
+          useMessagesStore().add({ key: `${repoPath}:${result.error.message}`, severity: 'error', source: BRANCH_INTEGRATION_COPY.recoveryFailed, text: BRANCH_INTEGRATION_COPY.recoveryFailed, detail: result.error.message })
           return
         }
         this.sessions = result.data
@@ -116,8 +113,8 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         if (availableIndex !== -1) this.selectSession(availableIndex)
       } catch (reason: unknown) {
         if (generation === this.recoveryGeneration && useRepositoryStore().repoPath === repoPath) {
-          this.recoveryError = `${BRANCH_INTEGRATION_COPY.recoveryFailed} ${errorMessage(reason, String(reason))}`
-          useMessagesStore().add({ key: `${repoPath}:${errorMessage(reason, String(reason))}`, severity: 'error', source: BRANCH_INTEGRATION_COPY.recoveryFailed, text: this.recoveryError })
+          const detail = errorMessage(reason, String(reason))
+          useMessagesStore().add({ key: `${repoPath}:${detail}`, severity: 'error', source: BRANCH_INTEGRATION_COPY.recoveryFailed, text: BRANCH_INTEGRATION_COPY.recoveryFailed, detail })
         }
       }
     },

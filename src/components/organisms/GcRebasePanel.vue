@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
@@ -70,13 +71,11 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
       <template v-else>
         <p v-if="loadState !== 'ready'" class="text-gc-13 text-tx2">{{ REBASE_COPY.unavailableRepository }}</p>
         <GcRebaseRecoveryList :recoveries="session.recoveries" :unavailable-recoveries="session.unavailableRecoveries" :loading="session.recoveryState === 'loading'" :ready="session.recoveryState === 'ready'" :busy="session.busy" :error="session.recoveryError" :selected-path="session.recovery?.execution.pause?.sequencerPath ?? null" @refresh="rebase.loadRecoveries(repoPath)" @select="rebase.selectRecovery(repoPath, $event)" />
-        <div v-if="session.error" role="alert" class="break-words text-gc-13 text-red">
-          <template v-if="session.error.code === REBASE_RANGE_CONTAINS_MERGE_CODE">
-            <p>{{ REBASE_COPY.rangeContainsMerge }}</p>
-            <p class="text-gc-12 text-tx2">{{ session.error.message }}</p>
-          </template>
-          <template v-else>{{ session.error.code }}: {{ session.error.message }}</template>
+        <div v-if="session.error?.code === REBASE_RANGE_CONTAINS_MERGE_CODE" role="alert" class="break-words text-gc-13 text-red">
+          <p>{{ REBASE_COPY.rangeContainsMerge }}</p>
+          <p class="text-gc-12 text-tx2">{{ session.error.message }}</p>
         </div>
+        <GcMessageRelay v-else-if="session.error" :message="`${session.error.code}: ${session.error.message}`" />
         <p v-if="session.executionFailed" role="alert" class="text-gc-13 text-amber">{{ REBASE_COPY.uncertain }}</p>
         <div v-if="session.execution" role="status" class="flex flex-col gap-gc-8 rounded-gc-8 border p-gc-12" :class="session.execution.pause ? 'border-amber bg-running' : 'border-bd bg-passed'">
           <GcStatusPill :tone="session.recovery?.phase === 'aborted' ? 'neutral' : session.execution.pause ? 'running' : 'passed'" :label="session.recovery?.phase === 'aborted' ? REBASE_COPY.aborted : session.execution.pause ? REBASE_COPY.paused : REBASE_COPY.completed" />

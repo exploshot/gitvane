@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -150,7 +151,8 @@ function exportMarkdown(): void {
         <GcButton data-ui="release-load" :disabled="repoPath === null || tagNames.length < 2 || state === 'loading'" @click="load">{{ RELEASE_COPY.load }}</GcButton>
       </form>
       <p v-if="tagNames.length < 2" data-ui="release-no-tags">{{ RELEASE_COPY.noTags }}</p>
-      <p v-if="state === 'unavailable'" role="status" data-ui="release-unavailable">{{ error }}</p>
+      <p v-if="state === 'unavailable' && (repoPath === null || error === RELEASE_COPY.noTags)" role="status" data-ui="release-unavailable">{{ error }}</p>
+      <GcMessageRelay v-else-if="state === 'unavailable'" :message="error" />
       <template v-if="state === 'ready' && report !== null">
         <p v-if="report.groups.length === 0" data-ui="release-empty">{{ RELEASE_COPY.empty }}</p>
         <section v-if="report.breakingChanges.length > 0" data-ui="release-breaking">
@@ -167,7 +169,7 @@ function exportMarkdown(): void {
           <GcButton data-ui="release-copy" @click="copyMarkdown">{{ RELEASE_COPY.copy }}</GcButton>
           <GcButton data-ui="release-export" @click="exportMarkdown">{{ RELEASE_COPY.export }}</GcButton>
         </div>
-        <p v-if="actionError !== null" role="status" data-ui="release-action-unavailable">{{ actionError }}</p>
+        <GcMessageRelay v-if="actionError !== null" :message="actionError" />
       </template>
     </div>
   </GcModal>

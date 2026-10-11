@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, nextTick, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -43,6 +44,10 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => jobLog.value
 const commentGroups = computed(() => groupProviderComments(props.detail.comments.items))
 const agentBus = useAgentBusStore()
 const messages = useMessagesStore()
+watch(() => props.receipt, value => {
+  if (value?.confirmed) messages.add({ key: `review-receipt:${props.id}:${value.detail}`, severity: 'info', source: copy.title,
+    text: `${copy.confirmed} ${value.detail}` })
+})
 const shell = useShellStore()
 async function openAgentThread(group: { key: string; comments: readonly ProviderReviewComment[] }): Promise<void> {
   const reviewRef = `${props.detail.request.webUrl}#thread=${group.key}`
@@ -193,12 +198,10 @@ function updateAction(event: Event): void {
           <template #panel><slot name="stack-navigation" /></template>
         </GcMenuButton>
       </div>
-      <p v-if="finishReviewUnavailable" role="alert">{{ finishReviewUnavailable }}</p>
-      <p v-if="isDraftUnavailable" role="alert" :data-ui="drafts.records[id]?.syncState === 'authorization' ? 'review-draft.authorization' : 'review-draft.unavailable'">{{ drafts.records[id]?.error ?? draftCopy.unavailable }}</p>
+      <GcMessageRelay v-if="finishReviewUnavailable" :message="finishReviewUnavailable" />
+      <GcMessageRelay v-if="isDraftUnavailable" :message="drafts.records[id]?.error ?? draftCopy.unavailable" />
       <div v-if="isInterrupted" class="discard-review-confirm" role="alert" :aria-label="draftCopy.interruptedTitle">
         <p><strong>{{ draftCopy.interruptedTitle }}</strong> {{ draftCopy.interruptedBody }}</p>
-        <p v-if="drafts.records[id]?.error">{{ drafts.records[id]?.error }}</p>
-        <p v-if="drafts.records[id]?.submitError">{{ drafts.records[id]?.submitError }}</p>
         <div class="discard-review-confirm-actions">
           <GcButton data-ui="review-draft.discard-interrupted" :disabled="unconfirmedBusy || drafts.records[id]?.submitting || submitting" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton>
           <GcButton data-ui="review-draft.check-interrupted" :disabled="unconfirmedBusy || drafts.records[id]?.submitting || submitting" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton>
@@ -206,8 +209,6 @@ function updateAction(event: Event): void {
       </div>
       <div v-if="isUnconfirmed && !isDraftUnavailable" class="discard-review-confirm" role="alert" :aria-label="draftCopy.unconfirmedTitle">
         <p><strong>{{ draftCopy.unconfirmedTitle }}</strong> {{ draftCopy.unconfirmedBody }}</p>
-        <p v-if="drafts.records[id]?.error">{{ drafts.records[id]?.error }}</p>
-        <p v-if="drafts.records[id]?.submitError">{{ drafts.records[id]?.submitError }}</p>
         <div class="discard-review-confirm-actions">
           <GcButton :disabled="unconfirmedBusy" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton>
           <GcButton :disabled="unconfirmedBusy" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton>
@@ -263,7 +264,7 @@ function updateAction(event: Event): void {
       </article>
       <section v-if="jobLog !== null" class="review-job-log" data-ui="provider-check.log">
         <GcButton size="row" @click="reviews.closeJobLog(id)">{{ copy.closeJobLog }}</GcButton>
-        <p v-if="jobLog.error" role="alert">{{ jobLog.error }}</p>
+        <GcMessageRelay v-if="jobLog.error" :message="jobLog.error" />
         <p v-if="jobLog.log?.truncated" role="status">{{ copy.jobLogTruncated }}</p>
         <pre v-if="jobLog.log" data-ui="provider-check.log-text">{{ jobLog.log.lines.map(line => line.text).join('\n') }}</pre>
       </section>
@@ -280,7 +281,7 @@ function updateAction(event: Event): void {
         <select :value="action" :disabled="submitting" :aria-label="copy.review" @change="updateAction"><option v-for="choice in detail.actions" :key="choice" :value="choice">{{ actionLabels[choice] }}</option></select>
         <GcButton variant="primary" :disabled="!canSubmit" @click="emit('submit')">{{ submitting ? copy.submitting : copy.submit }}</GcButton>
       </div>
-      <p v-if="receipt" role="status" :class="{ 'review-uncertain': !receipt.confirmed }">{{ receipt.confirmed ? copy.confirmed : copy.uncertain }} {{ receipt.detail }}</p>
+      <p v-if="receipt && !receipt.confirmed" role="status" class="review-uncertain">{{ copy.uncertain }} {{ receipt.detail }}</p>
     </form>
     <GcPrFinishReviewModal :open="finishReviewOpen" :comments="pendingComments"
       :submitting="drafts.records[id]?.submitting ?? false" :submit-error="drafts.records[id]?.submitError ?? null"

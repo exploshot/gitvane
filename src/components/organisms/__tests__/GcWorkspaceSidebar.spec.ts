@@ -1698,7 +1698,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     await flushPromises()
     expect(commands.setWorktreeLock).toHaveBeenCalledTimes(1)
     expect(commands.setWorktreeLock).toHaveBeenCalledWith(REPO_PATH, { worktreePath: LINKED_PATH, locked: true, reason: null })
-    expect(wrapper.get(ui('explorer-worktree-action.notice')).text()).toContain(LINKED_PATH)
+    expect(useMessagesStore().items.at(-1)?.text).toContain(LINKED_PATH)
     expect(commands.listWorktrees.mock.calls.length).toBe(listings + 1)
   })
 
@@ -1753,7 +1753,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     await flushPromises()
     expect(commands.removeWorktreeWithBranch).toHaveBeenCalledTimes(1)
     expect(commands.removeWorktreeWithBranch).toHaveBeenCalledWith(REPO_PATH, { worktreePath: LINKED_PATH, branchName: LINKED_BRANCH })
-    expect(wrapper.get(ui('explorer-worktree-action.notice')).text()).toContain(LINKED_PATH)
+    expect(useMessagesStore().items.at(-1)?.text).toContain(LINKED_PATH)
     expect(wrapper.find('[data-ui="destructive-confirmation.confirm"]').exists()).toBe(false)
   })
 

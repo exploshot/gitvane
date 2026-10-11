@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { storeToRefs } from 'pinia'
 import { ref, watch } from 'vue'
 
@@ -96,10 +97,10 @@ async function confirmRemoval(id: string): Promise<void> {
       <p v-if="providerAccountId === null" :data-ui="`${NAMESPACE}.no-account`" :role="accountFailure === null ? undefined : 'status'" class="saved-view-panel-note">
         {{ accountFailure === null ? SAVED_PR_VIEW_COPY.noAccount : SAVED_PR_VIEW_COPY.accountUnresolved(accountFailure) }}
       </p>
-      <p v-else-if="loadError !== null" role="alert" :data-ui="`${NAMESPACE}.error`" class="saved-view-panel-note">{{ loadError }}</p>
+      <GcMessageRelay v-else-if="loadError !== null" :message="loadError" />
       <p v-else-if="loadState !== 'loading' && entries.length === 0" :data-ui="`${NAMESPACE}.empty`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.empty }}</p>
       <template v-else-if="entries.length > 0">
-        <p v-if="countError !== null" role="alert" :data-ui="`${NAMESPACE}.count-error`" class="saved-view-panel-note">{{ countError }}</p>
+        <GcMessageRelay v-if="countError !== null" :message="countError" />
         <p v-if="truncated" role="status" :data-ui="`${NAMESPACE}.truncated`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.truncated(limit) }}</p>
         <p v-if="countsTruncated" role="status" :data-ui="`${NAMESPACE}.counts-truncated`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.countsTruncated(SAVED_PR_VIEW_COUNT_BUDGET) }}</p>
         <ul

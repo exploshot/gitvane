@@ -2,6 +2,7 @@ import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-u
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createPinia } from 'pinia'
+import { useMessagesStore } from '@/stores/messages'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
@@ -144,7 +145,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
     await flushPromises()
     expect(commands.connect).not.toHaveBeenCalled()
-    expect(wrapper.find('[data-ui="remote-connect.error"]').exists()).toBe(true)
+    expect(useMessagesStore().items.at(-1)?.severity).toBe('error')
   })
 
   it('dispatches connect with a valid draft and opens the returned endpoint as a new tab', async () => {
@@ -177,7 +178,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     await openAndFill(wrapper)
     await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
     await flushPromises()
-    expect(wrapper.get('[data-ui="remote-connect.error"]').text()).toBe(REMOTE_CONNECT_FAILURE_COPY.tunnelFailed)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(REMOTE_CONNECT_FAILURE_COPY.tunnelFailed)
     expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(true)
   })
 
@@ -207,7 +208,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
       await openAndFill(wrapper)
       await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
       await flushPromises()
-      const message = wrapper.get('[data-ui="remote-connect.error"]').text()
+      const message = (useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')
       expect(message.startsWith(REMOTE_CONNECT_FAILURE_COPY[code]), producer).toBe(true)
       expect(message, producer).toContain(REMOTE_CONNECT_FAILURE_COPY.cleanupFailed)
       expect(message, producer).toContain(REMOTE_CONNECT_FAILURE_COPY.timedOut)
@@ -227,7 +228,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     await openAndFill(wrapper)
     await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
     await flushPromises()
-    const error = wrapper.get('[data-ui="remote-connect.error"]').text()
+    const error = (useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')
     expect(error).toBe(REMOTE_CONNECT_FAILURE_COPY.unsupportedHost)
     expect(error).toContain('arm64 macOS')
     expect(error).toContain('matching remote daemon')

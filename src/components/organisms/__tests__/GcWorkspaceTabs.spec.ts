@@ -22,6 +22,7 @@ import {
   WORKSPACE_TAB_SURFACE_CLASSES,
 } from '@/constants/workspace'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -548,9 +549,8 @@ describe('GcWorkspaceTabs', () => {
     await flushPromises()
 
     expect(openRepository.mock.calls.length - callsBefore).toBe(SINGLE_PICKER_ATTEMPT)
-    expect(wrapper.findAll(ALERT_SELECTOR)).toHaveLength(PICKER_ERROR_COUNT)
-    expect(wrapper.get(PICKER_ERROR_SELECTOR).text()).toBe(failure.message)
-    expect(wrapper.get(PICKER_ERROR_SELECTOR).attributes('title')).toBe(failure.message)
+    expect(wrapper.findAll(ALERT_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(failure.message)
     expect(context(shell, workspace)).toEqual(before)
     expect(members(wrapper)).toHaveLength(workspace.tabCount + DASHBOARD_MEMBER_COUNT)
     expect(wrapper.get(NEW_TAB_SELECTOR).attributes('disabled')).toBeUndefined()
@@ -604,7 +604,8 @@ describe('GcWorkspaceTabs', () => {
 
     await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
     await flushPromises()
-    expect(wrapper.findAll(PICKER_ERROR_SELECTOR)).toHaveLength(PICKER_ERROR_COUNT)
+    expect(wrapper.findAll(PICKER_ERROR_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
+    expect(useMessagesStore().items.at(-1)?.text).toBe('Dialog unavailable')
 
     openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: PICKED_REPO } })
     await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
@@ -626,10 +627,9 @@ describe('GcWorkspaceTabs', () => {
     await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
     await flushPromises()
 
-    const alert = wrapper.get(PICKER_ERROR_SELECTOR)
-    expect(alert.text()).toBe(MARKUP_ERROR_MESSAGE)
-    expect(alert.element.querySelectorAll(INJECTED_ELEMENT_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
-    expect(alert.element.children).toHaveLength(NO_PICKER_ERROR_COUNT)
+    expect(wrapper.find(PICKER_ERROR_SELECTOR).exists()).toBe(false)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(MARKUP_ERROR_MESSAGE)
+    expect(wrapper.element.querySelectorAll(INJECTED_ELEMENT_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
   })
 })
 

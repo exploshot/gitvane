@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -210,13 +211,7 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
     @animationend="onAnimationEnd"
     @keydown="onKeydown"
   >
-    <p
-      v-if="layout.persistenceError.value"
-      class="review-detail-pane-error review-detail-pane-persistence-error"
-      role="alert"
-    >
-      {{ layout.persistenceError.value }}
-    </p>
+    <GcMessageRelay v-if="layout.persistenceError.value" :message="layout.persistenceError.value" />
     <GcPaneSplitter
       v-if="!layout.collapsed.value"
       :width="layout.width.value"
@@ -326,7 +321,7 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
             <p class="review-detail-pane-error-title">
               {{ REVIEW_DETAIL_PANE_COPY.errorTitle }}
             </p>
-            <p>{{ error }}</p>
+            <GcMessageRelay :message="error" />
             <div class="review-detail-pane-error-actions">
               <GcButton
                 v-if="recovery === 'syncAndRetry'"

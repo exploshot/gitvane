@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { getAgentRunDetail, getModelPoolObservability, readAgentArtifactChunk } from '@/api/agentRuns'
 import {
@@ -222,7 +223,7 @@ onBeforeUnmount(() => {
         </li>
       </ul>
       <GcButton v-if="detail.nextStepSequence !== null || detail.nextArtifactId !== null" :disabled="loadingMore" @click="load(false)">{{ AGENT_RUN_COPY.moreHistory }}</GcButton>
-      <p v-if="error" data-ui="agent-history.download-error">{{ error }}</p>
+      <GcMessageRelay v-if="error" :message="error" />
     </div>
     <section class="mt-gc-12" data-ui="agent-history.pool">
       <h3 class="text-gc-12 font-semibold">{{ AGENT_RUN_COPY.poolHistory }}</h3>

@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import GcDefinitionList from '@/components/atoms/GcDefinitionList.vue'
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import {
   ADVISORY_CONFIGURATION_ACTIONS_LABEL, ADVISORY_CONFIGURATION_CLASSES, ADVISORY_CONFIGURATION_COPY,
@@ -97,7 +98,7 @@ const corpusEntries = computed<DefinitionEntry[]>(() => {
         return { id: `corpus-${row.ecosystem}`, label: row.ecosystem,
           value: failure === undefined
             ? `${COPY[row.status.provenance.freshness]} · ${row.status.recordCount} ${COPY.records}`
-            : `${DEPENDENCY_CORPUS_FAILURE_COPY[failure.reason]}: ${failure.message}` }
+            : DEPENDENCY_CORPUS_FAILURE_COPY[failure.reason] }
       })
       : data.countsByEcosystem.map((row) => ({ id: `corpus-${row.ecosystem}`, label: row.ecosystem, value: `${row.count}` }))),
   ]
@@ -454,12 +455,8 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         section-id="corpus"
         :entries="corpusEntries"
       />
-      <p
-        v-if="store.corpus.message !== null"
-        class="leading-gc-description"
-      >
-        {{ store.corpus.message }}
-      </p>
+      <GcMessageRelay v-if="store.corpus.message !== null" :message="store.corpus.message" />
+      <GcMessageRelay v-for="failure in store.corpusSyncFailures" :key="failure.ecosystem" :message="failure.message" />
     </section>
   </section>
 </template>

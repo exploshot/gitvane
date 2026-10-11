@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, ref, watch } from 'vue'
 import { isUnimportableBranch } from '@/composables/stackLaneLayout'
 
@@ -279,9 +280,7 @@ function dismissHandoff(): void {
           </GcButton>
           <GcButton data-stack-cancel-import-preview @click="showPreview = false">{{ STACK_COPY.importOfferDismiss }}</GcButton>
         </div>
-        <p v-if="importError !== null" role="alert" data-stack-import-error class="text-gc-12 text-red">
-          {{ STACK_COPY.importFailed }} {{ importError }}
-        </p>
+        <GcMessageRelay v-if="importError !== null" :message="`${STACK_COPY.importFailed} ${importError}`" />
       </section>
     </Teleport>
   </div>
@@ -301,10 +300,8 @@ function dismissHandoff(): void {
     </div>
     <GcButton data-stack-dismiss-handoff @click="dismissHandoff">{{ STACK_COPY.importHandoffDismiss }}</GcButton>
   </div>
-  <div v-if="state?.importDetectionError" role="alert" data-stack-import-detection-error class="flex items-center gap-gc-8 border-b border-bd px-gc-12 py-gc-8">
-    <p class="min-w-0 flex-1 text-gc-12 text-red">
-      {{ STACK_COPY.importDetectionFailed }} {{ stackRefusalMessage(state.importDetectionError) }}
-    </p>
+  <div v-if="state?.importDetectionError" data-stack-import-detection-error class="flex items-center gap-gc-8 border-b border-bd px-gc-12 py-gc-8">
+    <GcMessageRelay :message="`${STACK_COPY.importDetectionFailed} ${stackRefusalMessage(state.importDetectionError)}`" />
     <GcButton data-stack-retry-import-detection :disabled="state.importBusy || state.importDetectionBusy" @click="retryDetection">{{ STACK_COPY.importDetectionRetry }}</GcButton>
   </div>
 </template>

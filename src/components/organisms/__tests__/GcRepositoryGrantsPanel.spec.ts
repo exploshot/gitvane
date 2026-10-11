@@ -5,6 +5,7 @@ import { createPinia } from 'pinia'
 import GcRepositoryGrantsPanel from '@/components/organisms/GcRepositoryGrantsPanel.vue'
 import { REPOSITORY_GRANTS_COPY } from '@/constants/repositoryGrants'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import type { IpcError, RepositoryGrantView } from '@/types/generated/bindings'
 
 const { listRepositoryGrants, revokeRepositoryGrant, openRepository } = vi.hoisted(() => ({
@@ -83,7 +84,8 @@ describe('GcRepositoryGrantsPanel', () => {
     await flushPromises()
     const error = wrapper.find('[data-ui="repo.grants.error"]')
     expect(error.exists()).toBe(true)
-    expect(error.text()).toContain(IPC_ERROR.message)
+    expect(error.text()).not.toContain(IPC_ERROR.message)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(IPC_ERROR.message)
   })
 
   it('does not revoke until the confirmation dialog is confirmed', async () => {
@@ -162,6 +164,7 @@ describe('GcRepositoryGrantsPanel', () => {
     await flushPromises()
     const error = wrapper.find('[data-ui="repo.grants.error"]')
     expect(error.exists()).toBe(true)
-    expect(error.text()).toContain(IPC_ERROR.message)
+    expect(error.text()).not.toContain(IPC_ERROR.message)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(IPC_ERROR.message)
   })
 })

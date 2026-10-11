@@ -36,7 +36,7 @@ const summary = computed(() => {
   const task = current.value
   if (task !== null) return copy.announceRunning(label(task), others.value)
   const failure = failures.value[0]
-  return failure === undefined ? copy.idle : copy.announceFailure(failureLabel(failure), failure.message)
+  return failure === undefined ? copy.idle : failureLabel(failure)
 })
 
 function label(task: { kind: BackgroundTaskKind; subject: string | null }): string {
@@ -241,7 +241,6 @@ onBeforeUnmount(() => {
               <span v-if="failure.detail !== null" class="truncate font-mono text-gc-11 text-tx2" :title="failure.detail">{{ failure.detail }}</span>
               <span v-if="failure.repoPath !== null" class="truncate text-gc-11 text-tx3" :title="repositoryDisplay(failure.repoPath).displayPath">{{ repositoryTabLabel(failure.repoPath) }}</span>
               <span v-else-if="failure.subject !== null" class="truncate text-gc-11 text-tx3">{{ failure.subject }}</span>
-              <p class="whitespace-normal break-words text-red" data-ui="background-tasks.failure-message">{{ failure.message }}</p>
             </li>
           </ul>
         </template>

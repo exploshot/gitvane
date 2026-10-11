@@ -265,8 +265,7 @@ onScopeDispose(() => { generation += 1 })
         </div>
         <p v-if="!group.loading && group.rows.length === 0 && group.error === null" class="changes-message" data-changes-empty>{{ query.trim() ? FILE_SEARCH_COPY.empty : group.empty }}</p>
       </div>
-      <div v-if="group.error" class="changes-error" role="alert">
-        <span>{{ group.error }}</span>
+      <div v-if="group.error" class="changes-error">
         <button type="button" @click="loadPeer">{{ copy.retry }}</button>
       </div>
     </section>

@@ -9,6 +9,7 @@ import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { childCommit, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { commands as observedCommands } from '@/api/ipcCommands'
 
@@ -469,7 +470,7 @@ it('keeps a failed graph distinct from a successful branch list and clears it on
   expect(store.loadState).toBe('ready')
   expect(store.error).toBeNull()
   expect(statusPanel.text()).toContain('changed.txt')
-  expect(graphView.get('[role="alert"]').text()).toContain(failure.message)
+  expect(useMessagesStore().items.at(-1)?.text).toContain(failure.message)
   await store.loadRepository('/failed-graph')
   expect(store.graphLoadError).toBeNull()
   expect(store.loadState).toBe('ready')

@@ -50,6 +50,9 @@ const emit = defineEmits<{
   pullSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
 }>()
 const messages = useMessagesStore()
+watch(() => props.error?.message, failure => {
+  if (failure) messages.add({ key: `${props.repoPath}:${failure}`, severity: 'error', source: copy.inspector, text: failure, detail: props.path })
+}, { immediate: true })
 watch(() => props.actionError?.message, failure => {
   if (failure) messages.add({ key: `${props.repoPath}:${failure}`, severity: 'error', source: copy.inspector, text: failure, detail: props.path })
 }, { immediate: true })
@@ -91,10 +94,7 @@ function confirmRemove(): void {
       <button type="button" data-ui="submodule-inspector.close" :aria-label="copy.close" class="shrink-0 rounded-gc-3 px-gc-4 text-tx3 hover:bg-elev hover:text-tx" @click="emit('close')"><GcIcon name="x" aria-hidden="true" /></button>
     </header>
 
-    <p v-if="error" role="alert" data-ui="submodule-inspector.error" class="break-words text-red">
-      {{ error.message }}
-      <button type="button" data-ui="submodule-inspector.retry" class="underline" @click="emit('retry')">{{ copy.retry }}</button>
-    </p>
+    <button v-if="error" type="button" data-ui="submodule-inspector.retry" class="underline" @click="emit('retry')">{{ copy.retry }}</button>
 
     <dl v-if="entry" data-ui="submodule-inspector.entry" class="grid grid-cols-[max-content_1fr] gap-x-gc-8 gap-y-gc-4">
       <dt class="text-tx3">{{ copy.url }}</dt>

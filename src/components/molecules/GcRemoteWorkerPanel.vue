@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
@@ -39,7 +40,7 @@ async function launch(): Promise<void> {
 <template>
   <section :aria-label="WORKER_COPY.heading" data-ui="remote-worker-panel" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-8">
     <h3 class="font-semibold">{{ WORKER_COPY.heading }}</h3>
-    <p v-if="!workers.ready && workers.connectionError" role="alert" class="text-red">{{ workers.connectionError }}</p>
+    <GcMessageRelay v-if="!workers.ready && workers.connectionError" :message="workers.connectionError" />
     <p v-if="profiles?.loading !== true && profiles?.error === null && profiles.profiles.length === 0" class="text-tx3">{{ WORKER_COPY.empty }}</p>
     <form v-if="profiles !== undefined && profiles.profiles.length > 0" class="flex flex-col gap-gc-8" @submit.prevent="launch">
       <label class="flex flex-col gap-gc-4">{{ WORKER_COPY.profile }}
@@ -53,7 +54,7 @@ async function launch(): Promise<void> {
       <p v-if="blocked" class="text-tx3">{{ WORKER_COPY.busy }}</p>
       <GcButton type="submit" :disabled="disabled">{{ pending ? WORKER_COPY.starting : WORKER_COPY.launch }}</GcButton>
     </form>
-    <p v-if="error" role="alert" class="text-red">{{ error }}</p>
+    <GcMessageRelay v-if="error" :message="error" />
     <div v-if="run" class="flex flex-col gap-gc-4">
       <p v-if="run.outcome !== null" role="status">{{ workerOutcomeLabel(run.outcome) }}</p>
       <p v-if="run.outcome !== null && blocked" class="text-tx3">{{ WORKER_COPY.awaitingRelease }}</p>

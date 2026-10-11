@@ -288,12 +288,12 @@ describe('GcCloneModal', () => {
     const instance = wrapper.vm as unknown as { show: () => void }
     instance.show()
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('[data-ui="clone-modal.local-listener-error"]').text()).toBe(LOCAL_CLONE_COPY.notificationsUnavailable)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(LOCAL_CLONE_COPY.notificationsUnavailable)
     await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
     await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue(DESTINATION)
     await wrapper.get('[data-ui="clone-modal.local-start"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="clone-modal.local-listener-error"]').text()).toBe(LOCAL_CLONE_COPY.notificationsUnavailable)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(LOCAL_CLONE_COPY.notificationsUnavailable)
   })
 
   it('shows the consent-declined failure reason for a refused local clone start', async () => {

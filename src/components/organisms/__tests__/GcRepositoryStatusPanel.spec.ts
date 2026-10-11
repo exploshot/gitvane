@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
+import { useMessagesStore } from '@/stores/messages'
 import { getOwnershipGaps } from '@/api/ownershipGaps'
 import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
@@ -199,7 +200,7 @@ describe('GcRepositoryStatusPanel', () => {
     store.$patch({ status: emptyStatus, stagingError: { code: 'git', message: 'Status read failed' } })
     await nextTick()
     expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.clean)
-    expect(wrapper.get('[role="alert"]').text()).toContain('Status read failed')
+    expect(useMessagesStore().items.at(-1)?.text).toContain('Status read failed')
   })
 
   it('expresses group membership per row at the History row height', async () => {
@@ -304,8 +305,8 @@ describe('GcRepositoryStatusPanel', () => {
     await store.loadRepository(REPO_PATH)
     expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
     expect(fetchRepositoryStatus).toHaveBeenCalledWith(REPO_PATH)
-    expect(wrapper.get('[role="alert"]').text()).toContain(error.code)
-    expect(wrapper.get('[role="alert"]').text()).toContain(error.message)
+    expect(useMessagesStore().items.at(-1)?.text).toContain(error.message)
+    expect(wrapper.text()).not.toContain(error.message)
     expect(wrapper.findAll('li')).toHaveLength(0)
   })
 
@@ -315,9 +316,9 @@ describe('GcRepositoryStatusPanel', () => {
     await store.loadRepository(REPO_PATH)
     expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
     expect(fetchRepositoryStatus).toHaveBeenCalledWith(REPO_PATH)
-    expect(wrapper.get('[role="alert"]').text()).toContain('Connection lost')
-    expect(wrapper.get('[role="alert"]').text()).toContain(REPOSITORY_STATUS_COPY.unavailable)
-    expect(wrapper.get('[role="alert"]').text()).not.toContain('ipc')
+    expect(useMessagesStore().items.at(-1)?.text).toContain('Connection lost')
+    expect(wrapper.get('[role="alert"]').text()).toContain(REPOSITORY_COPY.errorHeading)
+    expect(wrapper.get('[role="alert"]').text()).not.toContain('Connection lost')
   })
 
   it('shows staging failures on their own and prefixes failed status loads', async () => {
@@ -328,14 +329,14 @@ describe('GcRepositoryStatusPanel', () => {
       stagingError: { code: 'staging', message: 'Locked' },
     })
     await nextTick()
-    expect(wrapper.get('[role="alert"]').text()).toBe('Locked')
+    expect(useMessagesStore().items.at(-1)?.text).toBe('Locked')
     expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.unavailable)
 
     store.$patch({ status: null, stagingError: { code: 'git', message: 'Status scan failed' } })
     await nextTick()
     expect(wrapper.findAll('[role="alert"]')).toHaveLength(1)
     expect(wrapper.get('[role="alert"]').text()).toContain(REPOSITORY_STATUS_COPY.unavailable)
-    expect(wrapper.get('[role="alert"]').text()).toContain('Status scan failed')
+    expect(useMessagesStore().items.at(-1)?.text).toContain('Status scan failed')
   })
 
   it('rejects malformed entries without silently displaying a clean repository', async () => {
@@ -350,7 +351,7 @@ describe('GcRepositoryStatusPanel', () => {
     await store.loadRepository(REPO_PATH)
     expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
     expect(fetchRepositoryStatus).toHaveBeenCalledWith(REPO_PATH)
-    expect(wrapper.get('[role="alert"]').text()).toContain(SHELL_COPY.invalidDto)
+    expect(useMessagesStore().items.at(-1)?.text).toContain(SHELL_COPY.invalidDto)
     expect(wrapper.findAll('li')).toHaveLength(0)
     expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.clean)
   })

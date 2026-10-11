@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, ref, watch } from 'vue'
 import { commands, type CouplingRelation } from '@/types/generated/bindings'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
@@ -57,7 +58,7 @@ watch(() => [props.repoPath, JSON.stringify(props.paths)] as const, async ([repo
   <section v-if="state === 'ready' && (warnings.length > 0 || unobservedPaths.length > 0) || state === 'unavailable' || state === 'error'"
     data-ui="coupling" :data-state="displayState" :aria-label="COUPLING_COPY.working">
     <p v-if="state === 'unavailable'">{{ COUPLING_COPY.unavailable }}</p>
-    <p v-if="state === 'error'" role="alert">{{ failure }}</p>
+    <GcMessageRelay v-if="state === 'error'" :message="failure" />
     <ul v-if="warnings.length > 0">
       <li v-for="warning in warnings" :key="`${warning.path}\u0000${warning.companion}`">
         {{ context === 'review'

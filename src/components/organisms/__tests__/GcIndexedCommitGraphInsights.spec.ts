@@ -1,4 +1,5 @@
 import { createPinia } from 'pinia'
+import { useMessagesStore } from '@/stores/messages'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -132,7 +133,7 @@ it('renders an insight error once when the repository read fails', async () => {
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toContain('repository missing')
+  expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('repository missing')
   expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(false)
   await wrapper.get('[data-ui="indexed-history-scroll"]').trigger('scroll')
   await vi.advanceTimersByTimeAsync(500)
@@ -157,7 +158,7 @@ it.each(['remote_protocol', 'repository_not_in_session'] as const)('keeps %s fro
   await vi.advanceTimersByTimeAsync(0)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toContain('request refused')
+  expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('request refused')
   expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(false)
 })
 
@@ -192,7 +193,7 @@ it.each(insightReadStages)('shows %s protocol rejection as an error', async insi
     await wrapper.get('[data-ui="graph-insights.metric"]').setValue('churn')
     await vi.advanceTimersByTimeAsync(100)
   }
-  expect(wrapper.get('[data-ui="graph-insights.error"][role="alert"]').text()).toContain('protocol mismatch')
+  expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('protocol mismatch')
   expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(false)
 })
 
@@ -203,7 +204,7 @@ it('shows a date map scope refusal as an error', async () => {
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toContain('scope refused')
+  expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('scope refused')
   expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(false)
 })
 
@@ -326,7 +327,7 @@ it('rejects an inconsistent minimap response before showing repository data', as
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toBe(GRAPH_INSIGHTS_COPY.invalid)
+  expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(GRAPH_INSIGHTS_COPY.invalid)
   expect(wrapper.find('[data-ui="graph-insights.minimap"]').exists()).toBe(false)
 })
 
@@ -343,7 +344,7 @@ it('rejects an unordered minimap before applying date bounds', async () => {
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toBe(GRAPH_INSIGHTS_COPY.invalid)
+  expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(GRAPH_INSIGHTS_COPY.invalid)
   expect(insights.dateSelection).not.toHaveBeenCalled()
 })
 
@@ -357,7 +358,7 @@ it('rejects a floor rounded minimap start before showing repository data', async
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.get('[data-ui="graph-insights.error"]').text()).toBe(GRAPH_INSIGHTS_COPY.invalid)
+  expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(GRAPH_INSIGHTS_COPY.invalid)
   expect(wrapper.find('[data-ui="graph-insights.minimap"]').exists()).toBe(false)
 })
 

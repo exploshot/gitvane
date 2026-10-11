@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { storeToRefs } from 'pinia'
 import { computed, onMounted, ref, watch } from 'vue'
 
@@ -21,7 +22,6 @@ import {
   PR_INBOX_STALE_REASON_COPY,
   providerFailureCopy,
 } from '@/constants/pullRequestInbox'
-import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { useProvidersStore } from '@/stores/providers'
 import { useMessagesStore } from '@/stores/messages'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
@@ -72,8 +72,8 @@ const activeFilterCount = computed(() => activeFilterChips.value.length)
 const hasUnavailableResults = computed(() =>
   failedAccounts.value.length > 0 || neverSyncedAccounts.value.length > 0 || accountTruncated.value)
 const displayedError = computed(() => error.value ?? statusRefreshError.value)
-watch([displayedError, rows], ([failure, currentRows]) => {
-  if (failure !== null && currentRows.length > 0) messages.add({ key: 'pr-inbox:refresh', severity: 'error', source: copy.tabs, text: failure })
+watch(displayedError, failure => {
+  if (failure !== null) messages.add({ key: 'pr-inbox:refresh', severity: 'error', source: copy.tabs, text: failure })
 })
 watch(syncError, failure => {
   if (failure !== null) messages.add({ key: 'pr-inbox:sync', severity: 'error', source: copy.tabs, text: copy.syncFailed(failure) })
@@ -220,14 +220,14 @@ async function saveFilter(): Promise<void> {
 
     <p v-if="!editable" role="status" class="pr-inbox-note">{{ copy.unsupportedFilter }}</p>
     <p v-if="rejectedFilterCount > 0" role="status" class="pr-inbox-note">{{ copy.rejectedFilters(rejectedFilterCount) }}</p>
-    <p v-if="rankingError !== null" role="status" class="pr-inbox-note" data-ui="pr-inbox.ranking-error">{{ REVIEW_ANALYSIS_COPY.rankingUnavailable }}</p>
+    <GcMessageRelay v-if="rankingError !== null" :message="rankingError" />
     <ul v-if="reconnectAccounts.length > 0" class="pr-inbox-note" data-ui="pr-inbox.reconnect">
       <li v-for="status in reconnectAccounts" :key="status.connectionId" data-ui="pr-inbox.reconnect-row"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ copy.reconnect }}</li>
     </ul>
     <ul v-if="neverSyncedAccounts.length > 0" class="pr-inbox-note" data-ui="pr-inbox.never-synced">
       <li v-for="status in neverSyncedAccounts" :key="status.connectionId" data-ui="pr-inbox.never-synced-row"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ copy.neverSynced }}</li>
     </ul>
-    <p v-for="status in failedAccounts" :key="status.connectionId" role="alert" class="pr-inbox-note" data-ui="pr-inbox.failed"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ failureLine(status) }}</p>
+    <GcMessageRelay v-for="status in failedAccounts" :key="status.connectionId" :message="accountLabel(status.connectionId) ? `${accountLabel(status.connectionId)}: ${failureLine(status)}` : failureLine(status)" />
     <p v-for="status in teamStatuses" :key="`${status.connectionId}:${status.bucket}`" role="status" class="pr-inbox-note" data-ui="pr-inbox.team-membership"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ teamLine(status) }}</p>
     <p v-for="account in gitLabAccounts" :key="account.connectionId" role="status" class="pr-inbox-note" data-ui="pr-inbox.gitlab-verdict">{{ account.login }}: {{ copy.gitLabVerdictUnavailable }}</p>
     <p v-if="accountTruncated" role="status" class="pr-inbox-note">{{ copy.accountTruncated }}</p>
@@ -250,7 +250,6 @@ async function saveFilter(): Promise<void> {
 
     <div v-if="rows.length === 0 && loading" />
     <div v-else-if="rows.length === 0 && displayedError !== null" class="pr-inbox-load-error" data-ui="pr-inbox.load-error">
-      <GcEmptyState icon="failed" :line="displayedError" :detail="copy.unavailableDetail" />
       <GcButton data-ui="pr-inbox.retry" variant="secondary" @click="store.load()">{{ copy.refresh }}</GcButton>
     </div>
     <GcEmptyState v-else-if="rows.length === 0 && hasUnavailableResults" icon="failed" :line="copy.unavailable" :detail="copy.unavailableDetail" data-ui="pr-inbox.unavailable" />

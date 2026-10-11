@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, ref, watch } from 'vue'
 import { unwrapIpc } from '@/api/ipcResult'
 import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
@@ -339,6 +340,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
 
 <template>
   <aside class="review-analysis-panel" :aria-label="copy.title">
+    <GcMessageRelay v-if="error !== null && !needsRepository" :message="error" />
     <header class="review-analysis-header">
       <div class="review-analysis-identity">
         <p class="review-analysis-kicker">{{ copy.title }}</p>
@@ -374,7 +376,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
     <template v-if="analysis !== null && !needsRepository">
       <p v-if="hotspotResult?.state === 'unavailable' && hotspotError === null" class="review-analysis-unavailable" role="status">{{ copy.hotspotsUnavailable }}</p>
       <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" />
-      <p v-if="hotspotError !== null" class="review-analysis-error" role="alert">{{ hotspotError }}</p>
+      <GcMessageRelay v-if="hotspotError !== null" :message="hotspotError" />
       <section class="review-analysis-intent">
         <p class="review-analysis-label">{{ copy.intent }}</p>
         <p>{{ analysis.summary }}</p>

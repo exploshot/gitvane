@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import { storeToRefs } from 'pinia'
 import { computed, onScopeDispose, ref, watch } from 'vue'
@@ -126,6 +127,8 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
 </script>
 
 <template>
+  <GcMessageRelay v-if="commitDiffError" :message="`${commitDiffError.code}: ${commitDiffError.message}`" />
+  <GcMessageRelay v-if="workdirFileError" :message="`${workdirFileError.code}: ${workdirFileError.message}`" />
   <aside
     ref="fileList"
     class="flex w-gc-392 shrink-0 flex-col overflow-y-auto border-l border-bd bg-panel"
@@ -216,10 +219,8 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
       <div v-if="commitDiffLoadState === 'loading' && pathedFiles.length === 0" />
       <p
         v-else-if="commitDiffError !== null && pathedFiles.length === 0"
-        role="alert"
         class="px-gc-16 py-gc-12 text-gc-12 text-red"
       >
-        {{ commitDiffError.code }}: {{ commitDiffError.message }}
         <button type="button" data-commit-diff-retry class="ml-gc-8 underline" @click="store.retryCommitDiff()">{{ REPOSITORY_COPY.retry }}</button>
       </p>
       <GcEmptyState
@@ -241,18 +242,14 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
         </p>
         <p
           v-if="commitDiffError !== null"
-          role="alert"
           class="px-gc-16 text-gc-12 text-red"
         >
-          {{ commitDiffError.code }}: {{ commitDiffError.message }}
           <button type="button" data-commit-diff-retry class="ml-gc-8 underline" :disabled="commitDiffLoadState === 'loading'" @click="store.retryCommitDiff()">{{ REPOSITORY_COPY.retry }}</button>
         </p>
         <p
           v-if="workdirFileError"
-          role="alert"
           class="px-gc-16 text-gc-12 text-red"
         >
-          {{ workdirFileError.code }}: {{ workdirFileError.message }}
         </p>
         <div class="py-gc-6" data-diff-stats-list>
           <GcContextMenu

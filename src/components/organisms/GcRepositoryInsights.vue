@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
@@ -235,7 +236,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
           :aria-pressed="grouping === period" @click="grouping = period">{{ copy[period] }}</button>
       </div>
     </div>
-    <p v-if="failure !== null" data-ui="insights.failure" role="alert">{{ failure.code }}: {{ failure.message }}</p>
+    <GcMessageRelay v-if="failure !== null" :message="`${failure.code}: ${failure.message}`" />
     <p v-else-if="activity?.state === 'unavailable'" data-ui="insights.unavailable" role="status">{{ activity.reason === 'remoteSession' ? copy.remoteSessionUnavailable : copy.unavailable }}</p>
     <template v-else-if="available !== null">
       <section :aria-label="copy.calendar" class="rounded-gc-8 border border-bd bg-panel p-gc-14">

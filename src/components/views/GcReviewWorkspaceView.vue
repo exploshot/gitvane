@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
@@ -552,8 +553,8 @@ watch(mode, (next) => {
       class="review-content"
     >
       <template v-if="localTab && localReview">
-        <GcCard v-if="localReview.error && localReview.record === null" class="recovery" role="alert">
-          <p>{{ localReview.error }}</p>
+        <GcCard v-if="localReview.error && localReview.record === null" class="recovery">
+          <GcMessageRelay :message="localReview.error" />
           <GcButton @click="back">{{ LOCAL_PULL_REQUEST_COPY.back }}</GcButton>
           <GcButton :disabled="localReview.loading" @click="load">{{ REVIEW_TAB_COPY.retry }}</GcButton>
         </GcCard>
@@ -574,11 +575,8 @@ watch(mode, (next) => {
       <GcCard
         v-if="record.detail === null && (!account || record.error)"
         class="recovery"
-        role="alert"
       >
-        <p>
-          {{ !account ? REVIEW_TAB_COPY.unavailable : record.error }}
-        </p>
+        <GcMessageRelay :message="!account ? REVIEW_TAB_COPY.unavailable : record.error" />
         <GcButton @click="back">
           {{ REVIEW_TAB_COPY.accounts }}
         </GcButton>
@@ -612,7 +610,7 @@ watch(mode, (next) => {
           @preview="togglePreview"
           @update:mode="setMode"
         />
-        <p v-if="drafts.anchorErrors[providerTab.id]" role="alert" data-ui="review-draft.anchor-error">{{ drafts.anchorErrors[providerTab.id] }}</p>
+        <GcMessageRelay v-if="drafts.anchorErrors[providerTab.id]" :message="drafts.anchorErrors[providerTab.id]" />
         <p v-if="drafts.orphanedAnchors[providerTab.id]?.length" role="alert" data-ui="review-draft.orphaned">
           {{ REVIEW_DRAFT_COPY.orphanedAnchors(drafts.orphanedAnchors[providerTab.id].length) }}
           <span v-for="commentId in drafts.orphanedAnchors[providerTab.id]" :key="commentId">

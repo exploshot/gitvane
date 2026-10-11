@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, ref, watch } from 'vue'
 
 import { BRANCH_HEALTH_COPY as copy, BRANCH_HEALTH_LOCAL_REF_PREFIX, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_DAYS, MIN_STALE_AFTER_DAYS } from '@/constants/branchHealth'
@@ -174,7 +175,7 @@ async function deleteSelected(): Promise<void> {
           <button type="button" class="gc-settings-button" @click="confirming = false">{{ copy.cancel }}</button>
         </template>
       </div>
-      <p v-if="failure" role="alert">{{ failure }}</p>
+      <GcMessageRelay v-if="failure" :message="failure" />
     </template>
   </section>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { TOAST_COPY, useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { commitDiffTarget, isWorkingDiffTarget } from '@/composables/useDiffTarget'
@@ -104,6 +105,13 @@ watch(() => [repoPath.value, repository.refreshError?.message] as const, ([path,
   messageStore.add({ key: `${path}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure,
     action: { label: REFRESH_COPY.retry, run: refresh } })
 }, { immediate: true })
+watch(() => [repoPath.value, repository.error?.code, repository.error?.message, repository.graphLoadError?.message] as const,
+  ([path, code, loadFailure, graphFailure]) => {
+    if (path === null) return
+    for (const failure of new Set([code !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(code) ? undefined : loadFailure, graphFailure])) {
+      if (failure) messageStore.add({ key: `${path}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
+    }
+  }, { immediate: true })
 watch(() => stagingError.value?.message, failure => {
   if (failure) messageStore.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
 })
@@ -1250,7 +1258,8 @@ watch(tab, async value => {
             </template>
             <GcCommitDetailPanel v-else-if="selectedSha !== null" :now="now" :inline-diff="false" :scroll-container="inspectorContent" @select-file="acceptSelection(); diffClosed = false" @navigate="selectRef" />
             <template v-if="inspectionPath !== null || selectedSha === null">
-              <p v-if="inspectionError || inspectionPath === null && diffError" role="alert" class="inspection-note text-red">{{ (inspectionError ?? diffError)?.message }}<button @click="inspectionPath ? retryInspection() : repository.loadDiff(true)">{{ copy.retry }}</button></p>
+              <GcMessageRelay v-if="inspectionError || inspectionPath === null && diffError" :message="(inspectionError ?? diffError)?.message" />
+              <button v-if="inspectionError || inspectionPath === null && diffError" class="inspection-note" @click="inspectionPath ? retryInspection() : repository.loadDiff(true)">{{ copy.retry }}</button>
               <GcWorkingChangesLists v-if="(tab !== 'changes' || inspectionPath !== null) && (inspectionPath !== null ? inspectionOperationPath : repoPath) !== null" v-model:query="fileQuery"
                 :repo-path="(inspectionPath !== null ? inspectionOperationPath : repoPath)!" :active-comparison="workingComparison" :entries="inspectorEntries"
                 :stats="inspectionPath !== null ? inspection.counts.stats.value : workingStats"

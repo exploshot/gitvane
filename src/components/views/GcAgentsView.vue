@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { startAgentRun, getAgentAuthorArtifact, getAgentRunDetail, getAgentRunStats, readAgentArtifactChunk } from '@/api/agentRuns'
 import { getFlowExecutionForRun } from '@/api/flows'
@@ -888,12 +889,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                     {{ AGENT_RUN_COPY.publish }}
                   </GcButton>
                 </div>
-                <p
-                  v-if="worktreeOpenError"
-                  role="alert"
-                >
-                  {{ worktreeOpenError }}
-                </p>
+                <GcMessageRelay v-if="worktreeOpenError" :message="worktreeOpenError" />
                 <ul v-if="selectedRun">
                   <GcAgentRunRow
                     :run="selectedRun"
@@ -1375,13 +1371,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
       >
         {{ authorMessage }}
       </p>
-      <p
-        v-if="authorError && !taskModalOpen"
-        class="agents-feedback"
-        role="alert"
-      >
-        {{ authorError }}
-      </p>
+      <GcMessageRelay v-if="authorError && !taskModalOpen" :message="authorError" />
     </section>
     <GcModal
       :open="taskModalOpen"
@@ -1429,12 +1419,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             {{ AGENT_RUN_COPY.authorStart }}
           </GcButton>
         </template>
-        <p
-          v-if="authorError"
-          role="alert"
-        >
-          {{ authorError }}
-        </p>
+        <GcMessageRelay v-if="authorError" :message="authorError" />
       </div>
     </GcModal>
   </div>

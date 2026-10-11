@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, nextTick, ref, useId, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -248,9 +249,8 @@ defineExpose({ show, close })
           {{ copy.hostsLoading }}
         </p>
 
-        <div v-else-if="sshHosts.state.value === 'error'" role="alert" data-ui="remote-connect.hosts-error" class="flex flex-col gap-gc-6 rounded-gc-6 border border-bd bg-elev p-gc-10 text-gc-12">
-          <div class="flex items-center gap-gc-6 text-tx"><GcIcon name="warning" size="control" />{{ copy.hostsReadFailed }}</div>
-          <p class="text-tx2">{{ sshHosts.error.value }}</p>
+        <div v-else-if="sshHosts.state.value === 'error'" data-ui="remote-connect.hosts-error" class="flex flex-col gap-gc-6 rounded-gc-6 border border-bd bg-elev p-gc-10 text-gc-12">
+          <GcMessageRelay :message="sshHosts.error.value ?? copy.hostsReadFailed" />
           <button type="button" data-ui="remote-connect.hosts-retry" class="self-start text-ac" @click="sshHosts.load">{{ copy.retry }}</button>
         </div>
 
@@ -325,7 +325,8 @@ defineExpose({ show, close })
               class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
             >
           </label>
-          <p v-if="errorMessage !== null" :id="errorId" role="alert" data-ui="remote-connect.error" class="text-gc-12 text-red">{{ errorMessage }}</p>
+          <p v-if="connections.validationFailure !== null || consentFailureCode !== null" role="alert" data-ui="remote-connect.error" class="text-gc-12 text-red">{{ errorMessage }}</p>
+          <GcMessageRelay v-else-if="errorMessage !== null" :message="errorMessage" />
           <button v-if="consentFailureCode !== null" type="button" data-ui="remote-connect.review-consent" class="self-start text-gc-12 text-ac" @click="openConsent">{{ copy.reviewApproval }}</button>
           <div class="flex gap-gc-8">
             <button type="button" data-ui="remote-connect.cancel" :disabled="connections.connecting" class="rounded-gc-6 border border-bd p-gc-8 text-tx2" @click="close">{{ copy.cancel }}</button>
@@ -387,7 +388,8 @@ defineExpose({ show, close })
               class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
             >
           </label>
-          <p v-if="errorMessage !== null" :id="errorId" role="alert" data-ui="remote-connect.error" class="text-gc-12 text-red">{{ errorMessage }}</p>
+          <p v-if="connections.validationFailure !== null || consentFailureCode !== null" role="alert" data-ui="remote-connect.error" class="text-gc-12 text-red">{{ errorMessage }}</p>
+          <GcMessageRelay v-else-if="errorMessage !== null" :message="errorMessage" />
           <button v-if="consentFailureCode !== null" type="button" data-ui="remote-connect.review-consent" class="self-start text-gc-12 text-ac" @click="openConsent">{{ copy.reviewApproval }}</button>
           <div class="flex gap-gc-8">
             <button type="button" data-ui="remote-connect.cancel" :disabled="connections.connecting" class="rounded-gc-6 border border-bd p-gc-8 text-tx2" @click="close">{{ copy.cancel }}</button>

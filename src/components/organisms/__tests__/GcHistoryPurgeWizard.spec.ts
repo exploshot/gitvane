@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcHistoryPurgeWizard from '@/components/organisms/GcHistoryPurgeWizard.vue'
 import { HISTORY_PURGE_COPY, HISTORY_SIZE_SCHEMA_VERSION } from '@/constants/historyPurge'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
+import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 import type { JobId } from '@/types/generated/bindings'
 
@@ -92,7 +93,7 @@ describe('GcHistoryPurgeWizard', () => {
     const { wrapper } = mountWizard()
     await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-ui="history-purge.size-error"]').exists()).toBe(true)
+    expect(useMessagesStore().items.at(-1)?.severity).toBe('error')
     expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(false)
   })
 
@@ -225,7 +226,7 @@ describe('GcHistoryPurgeWizard', () => {
     await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="history-purge.size-error"]').text()).toContain('repository removed')
+    expect(useMessagesStore().items.at(-1)?.text).toContain('repository removed')
     expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(false)
     expect(store.pathsText).toBe('.env')
   })
@@ -251,7 +252,7 @@ describe('GcHistoryPurgeWizard', () => {
     await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
-    expect(wrapper.find('[data-ui="history-purge.size-error"]').exists()).toBe(true)
+    expect(useMessagesStore().items.at(-1)?.severity).toBe('error')
     expect(wrapper.find('[data-ui="history-purge.size-select"]').exists()).toBe(false)
   })
 

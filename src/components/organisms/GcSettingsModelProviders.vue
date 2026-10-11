@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
@@ -55,8 +56,8 @@ async function add(profile: AccountProfile): Promise<void> {
 </script>
 
 <template>
-  <p v-if="providers.error" class="gc-settings-description" role="alert">{{ providers.error }}</p>
-  <p v-if="eventError" class="gc-settings-description" role="status">{{ eventError }}</p>
+  <GcMessageRelay v-if="providers.error" :message="providers.error" />
+  <GcMessageRelay v-if="eventError" :message="eventError" />
   <GcSettingsGroup v-for="lane in MODEL_PROVIDER_LANES" :key="lane.id" :title="lane.label">
     <template v-if="providers.snapshot">
       <GcModelProviderAccount

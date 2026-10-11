@@ -53,6 +53,9 @@ watch(() => actionError.value?.message, failure => {
   if (failure) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: WORKTREE_COPY.heading, text: failure,
     detail: actionError.value?.code })
 }, { immediate: true })
+watch(actionNotice, message => {
+  if (message) messages.add({ key: `${repoPath.value}:${message}`, severity: 'info', source: WORKTREE_COPY.heading, text: message })
+})
 watch(() => partialRemoval.value?.message, failure => {
   const partial = partialRemoval.value
   if (failure && partial) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'warning', source: WORKTREE_COPY.heading,
@@ -217,10 +220,6 @@ function requestBreakLease(leaseId: string): void {
             {{ WORKTREE_COPY.add }}
           </GcButton>
         </form>
-        <div v-if="worktreeError" role="alert" class="text-red">
-          <p>{{ worktreeError.message }}</p>
-        </div>
-        <p v-if="actionNotice" role="status" data-ui="worktree-action.notice" class="text-tx2">{{ actionNotice }}</p>
         <GcDestructiveConfirmation
           v-if="confirmationState !== null"
           :operation="confirmationState.operation"

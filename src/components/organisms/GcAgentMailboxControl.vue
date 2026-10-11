@@ -20,6 +20,9 @@ const heldPages = ref<Record<string, BusPage>>({})
 const pending = ref<string | null>(null)
 const loading = ref(true)
 const failure = ref<string | null>(null)
+watch(failure, message => {
+  if (message) messages.add({ key: `agent-mailbox:${props.runId}:${message}`, severity: 'error', source: AGENT_BUS_COPY.runMailboxes, text: message })
+})
 const modes: readonly MailboxMode[] = ['accept', 'hold', 'refuse']
 let generation = 0
 let writeRunId: AgentRunId | null = null
@@ -243,7 +246,6 @@ async function releaseHeld(mailbox: BusMailbox, deliveryId: BusDeliveryId): Prom
   <GcCard class="p-gc-14" data-ui="agent-mailboxes.panel">
     <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_BUS_COPY.runMailboxes }}</h2>
     <p v-if="loading" role="status">{{ AGENT_BUS_COPY.loading }}</p>
-    <p v-if="failure" role="alert" data-ui="agent-mailboxes.refusal">{{ failure }}</p>
     <p v-if="mailboxes.length === 0 && failure === null && !loading" role="status" data-ui="agent-mailboxes.unavailable">{{ AGENT_BUS_COPY.noRunMailbox }}</p>
     <div v-for="mailbox in mailboxes" :key="mailbox.principalId" class="text-gc-12 text-tx2">
       <label class="block">

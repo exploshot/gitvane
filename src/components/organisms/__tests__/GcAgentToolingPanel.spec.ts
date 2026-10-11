@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
+import { useMessagesStore } from '@/stores/messages'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcAgentToolingPanel from '@/components/organisms/GcAgentToolingPanel.vue'
@@ -144,7 +145,7 @@ describe('agent tooling panel', () => {
     await flushPromises()
     expect(store.scope).toBe('global')
     expect(wrapper.get('[data-ui="agent-tooling.scope-select"]').element).toHaveProperty('value', 'global')
-    expect(wrapper.get('[data-ui="agent-tooling.error"]').text()).toBe(AGENT_TOOLING_REFUSAL_COPY.denied)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_TOOLING_REFUSAL_COPY.denied)
     expect(store.error?.refusal).toBe('denied')
     wrapper.unmount()
   })
@@ -155,7 +156,7 @@ describe('agent tooling panel', () => {
     const { wrapper, store } = panel()
     await flushPromises()
     expect(store.previewError?.refusal).toBe('staleGrant')
-    expect(wrapper.get('[data-ui="agent-tooling.preview-error"]').text()).toContain(AGENT_TOOLING_REFUSAL_COPY.staleGrant)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain(AGENT_TOOLING_REFUSAL_COPY.staleGrant)
     expect(store.auditError?.refusal).toBe('timedOut')
     expect(wrapper.get('[data-ui="agent-tooling.audit"]').text()).toContain(AGENT_TOOLING_REFUSAL_COPY.timedOut)
     await store.refreshPreview()
@@ -165,7 +166,7 @@ describe('agent tooling panel', () => {
     await wrapper.get('[data-ui="agent-tooling.approve"]').trigger('click')
     await flushPromises()
     expect(store.error?.refusal).toBe('serverActivationRejected')
-    expect(wrapper.get('[data-ui="agent-tooling.error"]').text()).toBe(AGENT_TOOLING_REFUSAL_COPY.serverActivationRejected)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_TOOLING_REFUSAL_COPY.serverActivationRejected)
     expect(wrapper.text()).not.toContain('raw IPC text')
     wrapper.unmount()
   })
@@ -272,7 +273,7 @@ describe('agent tooling panel', () => {
     const { wrapper, store } = panel()
     await flushPromises()
     expect(store.configurationError?.refusal).toBe('serverActivationRejected')
-    expect(wrapper.get('[data-ui="agent-tooling.configuration-error"]').text()).toBe(AGENT_TOOLING_REFUSAL_COPY.serverActivationRejected)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_TOOLING_REFUSAL_COPY.serverActivationRejected)
     expect(wrapper.get('[data-ui="agent-tooling.activate"]').attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
@@ -285,7 +286,7 @@ describe('agent tooling panel', () => {
     await wrapper.get('[data-ui="agent-tooling.activate"]').trigger('click')
     await flushPromises()
     expect(store.error?.refusal).toBe('serverActivationRejected')
-    expect(wrapper.get('[data-ui="agent-tooling.error"]').text()).toBe(AGENT_TOOLING_REFUSAL_COPY.serverActivationRejected)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(AGENT_TOOLING_REFUSAL_COPY.serverActivationRejected)
     expect(wrapper.get('[data-ui="agent-tooling.activation-state"]').text()).toBe(copy.activationUnknown)
     expect(ipc.getToolingConfigurationStatus).toHaveBeenCalledTimes(1)
     wrapper.unmount()

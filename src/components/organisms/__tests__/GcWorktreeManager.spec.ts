@@ -596,7 +596,7 @@ describe('GcWorktreeManager', () => {
     await flushPromises()
     expect(commands.setWorktreeLock).toHaveBeenCalledTimes(1)
     expect(commands.setWorktreeLock).toHaveBeenCalledWith('/repo', { worktreePath: linked.path, locked: true, reason: null })
-    expect(wrapper.get('[data-ui="worktree-action.notice"]').text()).toContain(linked.path)
+    expect((useMessagesStore().items.filter(item => item.severity === 'info').at(-1)?.text ?? '')).toContain(linked.path)
     expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
   })
 
@@ -649,7 +649,7 @@ describe('GcWorktreeManager', () => {
     await flushPromises()
     expect(commands.removeWorktreeWithBranch).toHaveBeenCalledTimes(1)
     expect(commands.removeWorktreeWithBranch).toHaveBeenCalledWith('/repo', { worktreePath: linked.path, branchName: linked.branchName })
-    expect(wrapper.get('[data-ui="worktree-action.notice"]').text()).toContain(linked.path)
+    expect((useMessagesStore().items.filter(item => item.severity === 'info').at(-1)?.text ?? '')).toContain(linked.path)
     expect(wrapper.find('[data-ui="destructive-confirmation.confirm"]').exists()).toBe(false)
   })
 
@@ -715,7 +715,7 @@ describe('GcWorktreeManager', () => {
     await flushPromises()
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="destructive-confirmation.error"]').text()).toContain(failure.message)
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain(failure.message)
     expect(wrapper.find('[data-ui="worktree-action.partial"]').exists()).toBe(false)
     expect(wrapper.find(`[data-worktree-path="${linked.path}"]`).exists()).toBe(true)
   })

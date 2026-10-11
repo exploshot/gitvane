@@ -370,7 +370,7 @@ describe('GcConflictResolutionPanel states', () => {
     const wrapper = mount(GcConflictResolutionPanel, { props: { repoPath: REPO }, global: { plugins: [pinia] } })
     await flushPromises()
     expect(wrapper.findAll('[data-conflict-file]')).toHaveLength(0)
-    expect(wrapper.get('[data-conflict-error]').text()).toContain(failure.message)
+    expect(useMessagesStore(pinia).items.at(-1)?.text).toContain(failure.message)
   })
 
   it('stays idle without a repository', async () => {

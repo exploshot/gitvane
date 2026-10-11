@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { ref, useId, watch } from 'vue'
 
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -62,14 +63,14 @@ function close(): void {
           <span v-if="reason(operation) !== null" :class="operation === 'fastForward' && integration.choice.candidate.blockedReason === null ? 'text-tx2' : 'text-red'" data-integration-disabled-reason>{{ reason(operation) }}</span>
         </label>
       </div>
-      <p v-if="integration.error" role="alert" class="text-red">{{ integration.error }}</p>
+      <GcMessageRelay v-if="integration.error" :message="integration.error" />
       <div class="mt-gc-12 flex gap-gc-8">
         <button type="button" class="gc-settings-button" :disabled="integration.pending" @click="close">{{ copy.cancel }}</button>
         <button type="button" class="gc-settings-button" data-integration-confirm :disabled="integration.pending || reason(selected) !== null" @click="integration.run(selected)">{{ copy.confirm }}</button>
       </div>
     </template>
     <template v-else-if="integration.outcome?.kind === 'applied'">
-      <p role="status" data-integration-result>{{ copy.applied(integration.outcome.operation, integration.outcome.movedCommits, integration.outcome.branchRef) }}</p>
+      <GcMessageRelay :message="copy.applied(integration.outcome.operation, integration.outcome.movedCommits, integration.outcome.branchRef)" severity="info" />
       <p id="integration-result-commit-list-label" data-integration-commit-list-label class="mt-gc-8">
         {{ integration.outcome.operation === 'rebase' ? copy.originalCommitsBeforeRebase : copy.integratedCommits }}
       </p>
@@ -82,14 +83,14 @@ function close(): void {
         {{ copy.moreCommits(integration.movedCommitCount - integration.movedCommitIds.length) }}
       </button>
       <p class="mt-gc-8 font-mono text-gc-11" data-integration-undo>{{ copy.undoReference(integration.outcome.undoRef) }}</p>
-      <p v-if="integration.error" role="alert" class="text-red">{{ integration.error }}</p>
+      <GcMessageRelay v-if="integration.error" :message="integration.error" />
       <div class="mt-gc-12 flex gap-gc-8">
         <button type="button" class="gc-settings-button" data-integration-undo-action :disabled="integration.pending" @click="integration.undo()">{{ copy.undo }}</button>
         <button type="button" class="gc-settings-button" :disabled="integration.pending" @click="close">{{ copy.dismiss }}</button>
       </div>
     </template>
     <template v-else-if="integration.outcome?.kind === 'undone'">
-      <p role="status" data-integration-undone>{{ copy.undone(integration.outcome.branchRef) }}</p>
+      <GcMessageRelay :message="copy.undone(integration.outcome.branchRef)" severity="info" />
       <button type="button" class="gc-settings-button mt-gc-12" @click="close">{{ copy.dismiss }}</button>
     </template>
     <template v-else-if="integration.outcome?.kind === 'conflicted'">
@@ -98,7 +99,7 @@ function close(): void {
       <button type="button" class="gc-settings-button mt-gc-12" data-integration-inspect-conflicts @click="emit('inspectConflicts', integration.outcome.worktreePath, integration.outcome.sourceWorktreePath); close()">{{ copy.inspectConflicts }}</button>
     </template>
     <template v-else-if="integration.error !== null">
-      <p role="alert" class="text-red">{{ integration.error }}</p>
+      <GcMessageRelay  :message="integration.error" />
       <button type="button" class="gc-settings-button mt-gc-12" @click="close">{{ copy.dismiss }}</button>
     </template>
   </GcModal>

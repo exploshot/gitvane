@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -93,16 +94,10 @@ function dismiss(): void {
       </details>
     </div>
   </div>
-  <p
-    v-if="reparentError !== null" role="alert" data-stack-reparent-upstream-merge-error
-    class="border-b border-bd px-gc-12 py-gc-8 text-gc-12 text-red"
-  >{{ STACK_COPY.upstreamMergeReparentFailed }} {{ reparentError }}</p>
-  <p
-    v-if="reparentedNotice !== null" role="status" data-stack-reparent-upstream-merge-done
-    class="border-b border-bd px-gc-12 py-gc-8 text-gc-12 text-tx2"
-  >{{ reparentedNotice }}</p>
-  <div v-if="state?.upstreamMergeError" role="alert" class="flex items-center gap-gc-8 border-b border-bd px-gc-12 py-gc-8">
-    <p data-stack-upstream-merge-error class="min-w-0 flex-1 text-gc-12 text-tx3">{{ STACK_COPY.upstreamMergeCheckFailed }}</p>
+  <GcMessageRelay v-if="reparentError !== null" :message="`${STACK_COPY.upstreamMergeReparentFailed} ${reparentError}`" />
+  <GcMessageRelay v-if="reparentedNotice !== null" severity="info" :message="reparentedNotice" />
+  <div v-if="state?.upstreamMergeError" class="flex items-center gap-gc-8 border-b border-bd px-gc-12 py-gc-8">
+    <GcMessageRelay :message="`${STACK_COPY.upstreamMergeCheckFailed} ${stackRefusalMessage(state.upstreamMergeError)}`" />
     <GcButton data-stack-retry-upstream-merge @click="emit('continueScan')">{{ STACK_COPY.upstreamMergeCheckRetry }}</GcButton>
   </div>
   <div v-if="state?.upstreamMergeScanIncomplete" role="status" class="flex items-center gap-gc-8 border-b border-bd px-gc-12 py-gc-8">

@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
 import GcModal from '@/components/atoms/GcModal.vue'
 import { isRecord } from '@/composables/validation'
+import { REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { HISTORY_PURGE_COPY as copy, HISTORY_SIZE_CONTROL_MAX_CODE, HISTORY_SIZE_DELETE_CODE,
   HISTORY_SIZE_JOB_PREFIX, HISTORY_SIZE_OID_HEX_LENGTH, HISTORY_SIZE_PATH_LIMIT,
   HISTORY_SIZE_RESULT_LIMIT, HISTORY_SIZE_SCHEMA_VERSION, HISTORY_SIZE_SNAPSHOT_HEX_LENGTH,
@@ -169,7 +171,7 @@ function addSelectedAuditPaths(): void {
         {{ copy.rotation }}
         <a :href="copy.providerGuidanceUrl" target="_blank" rel="noopener noreferrer" class="text-ac underline">{{ copy.providerGuidance }}</a>
       </p>
-      <p v-if="error" role="alert" class="text-gc-12 text-red">{{ error.message }}</p>
+      <GcMessageRelay v-if="error" :message="error.message" />
       <p v-if="purgeJob" role="status" data-ui="history-purge.progress" class="text-gc-12 text-tx2">
         {{ progress === null ? copy.working : copy.processing(progress.completedUnits, progress.totalUnits) }}
       </p>
@@ -188,7 +190,8 @@ function addSelectedAuditPaths(): void {
         <p class="text-gc-11 text-tx3">{{ copy.pathHelp }}</p>
         <button type="button" data-ui="history-purge.size-audit" :disabled="sizeAuditBusy" class="self-start rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="loadSizeAudit">{{ copy.sizeAudit }}</button>
         <p v-if="sizeAudit?.status === 'unavailable'" data-ui="history-purge.size-unavailable" class="text-gc-12 text-tx2">{{ copy.sizeAuditUnavailable }}</p>
-        <p v-if="sizeAuditError !== null" data-ui="history-purge.size-error" role="alert" class="text-gc-12 text-red">{{ sizeAuditError.message }}</p>
+        <p v-if="sizeAuditError?.code === REPOSITORY_SESSION_ERROR_CODE" data-ui="history-purge.size-error" role="alert" class="text-gc-12 text-red">{{ sizeAuditError.message }}</p>
+        <GcMessageRelay v-else-if="sizeAuditError !== null" :message="sizeAuditError.message" />
         <section v-if="readySizeAudit" data-ui="history-purge.size-results" class="flex max-h-gc-320 flex-col gap-gc-6 overflow-y-auto text-gc-12">
           <h3>{{ copy.sizeAuditTitle }}</h3>
           <p v-if="readySizeAudit.blobs.length === 0">{{ copy.sizeAuditEmpty }}</p>

@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { useMessagesStore } from '@/stores/messages'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcCiInsights from '@/components/organisms/GcCiInsights.vue'
@@ -67,7 +68,7 @@ describe('GcCiInsights', () => {
     } })
     const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
     await flushPromises()
-    expect(wrapper.find('[data-ui="ci-insights.failure"]').text()).toContain('validation: Invalid check history')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('validation: Invalid check history')
     expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
   })
 
@@ -88,7 +89,7 @@ describe('GcCiInsights', () => {
       } })
       const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
       await flushPromises()
-      expect(wrapper.find('[data-ui="ci-insights.failure"]').text()).toBe(`provider_not_found: ${message}`)
+      expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(`provider_not_found: ${message}`)
       expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
     },
   )
@@ -133,7 +134,7 @@ describe('GcCiInsights', () => {
     } })
     const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
     await flushPromises()
-    expect(wrapper.find('[data-ui="ci-insights.failure"]').text()).toContain('transport: Remote result mismatch')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('transport: Remote result mismatch')
     expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
   })
 
@@ -143,7 +144,7 @@ describe('GcCiInsights', () => {
     } })
     const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
     await flushPromises()
-    expect(wrapper.find('[data-ui="ci-insights.failure"]').text()).toContain('repository_not_in_session: Repository access denied')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('repository_not_in_session: Repository access denied')
     expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
   })
 

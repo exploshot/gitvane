@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, nextTick, ref, useId, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -208,9 +209,7 @@ defineExpose({ focus })
         {{ copy.pickerLoading }}
       </p>
 
-      <p v-else-if="browser.state.value === 'error'" role="alert" data-ui="remote-connect.directory-error" class="text-gc-11_5 text-red">
-        {{ copy.pickerFailurePrefix }} {{ browser.errorMessage.value }}
-      </p>
+      <GcMessageRelay v-else-if="browser.state.value === 'error'" :message="`${copy.pickerFailurePrefix} ${browser.errorMessage.value}`" />
 
       <template v-else>
         <p v-if="visibleEntries.length === 0" data-ui="remote-connect.directory-empty" class="text-gc-11_5 text-tx3">

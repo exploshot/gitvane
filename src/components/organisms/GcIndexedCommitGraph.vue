@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { GRAPH_HOVER_NODE_LIMIT, type GraphColumnWidths } from '@/constants/graphWorkspace'
 import { storeToRefs } from 'pinia'
 import { indexedGraphRows } from '@/composables/useIndexedGraphRows'
@@ -667,7 +668,7 @@ async function keydown(event: KeyboardEvent): Promise<void> {
     <div class="shrink-0 border-b border-bd px-gc-8 py-gc-4 text-gc-11_5 text-tx2">
       <button data-ui="graph-insights.toggle" type="button" class="underline" @click="insightsEnabled = !insightsEnabled">{{ insightsEnabled ? GRAPH_INSIGHTS_COPY.hide : GRAPH_INSIGHTS_COPY.show }}</button>
       <span v-if="insightsState === 'unavailable'" data-ui="graph-insights.unavailable" role="status" class="ml-gc-8">{{ GRAPH_INSIGHTS_COPY.unavailable }}</span>
-      <span v-else-if="insightsState === 'error'" data-ui="graph-insights.error" role="alert" class="ml-gc-8">{{ insightsError }}</span>
+      <GcMessageRelay v-else-if="insightsState === 'error'" :message="insightsError" />
       <div v-else-if="insightsState === 'ready' && dateMap !== null" class="mt-gc-4 flex flex-col gap-gc-4">
         <label class="flex items-center gap-gc-4">{{ GRAPH_INSIGHTS_COPY.overlay }}
           <select data-ui="graph-insights.metric" class="rounded border border-bd bg-bg px-gc-4" :value="heatMetric" @change="metricInput">

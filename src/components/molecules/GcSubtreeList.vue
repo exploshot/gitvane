@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { reactive, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -76,7 +77,7 @@ function pull(subtree: SubtreeEntry): void {
 
 <template>
   <template v-if="subtreeState !== 'loading' && subtreeState !== 'idle'">
-    <p v-if="subtreeError" role="alert" :data-ui="`${namespace}.subtree-error`" class="break-words text-red">{{ subtreeError.message }}</p>
+    <GcMessageRelay v-if="subtreeError" :message="subtreeError.message" />
     <p v-else-if="subtrees.length === 0 && subtreeComplete !== false" :data-ui="`${namespace}.subtrees-empty`" class="text-tx3">{{ copy.subtreesEmpty }}</p>
     <template v-else>
       <p v-if="subtreeComplete === false" role="status" :data-ui="`${namespace}.subtrees-incomplete`" class="text-tx3">{{ copy.subtreesIncomplete }}</p>

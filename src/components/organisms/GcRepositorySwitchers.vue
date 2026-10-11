@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
+import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { trapTab } from '@/composables/useFocusTrap'
@@ -35,7 +36,7 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => repository.b
 const query = ref('')
 const worktreeOpenError = ref<string | null>(null)
 const panel = ref<HTMLElement | null>(null)
-const search = ref<InstanceType<typeof GcTextInput> | null>(null)
+const search = ref<InstanceType<typeof GcSearchInput> | null>(null)
 const repositoryButton = ref<InstanceType<typeof GcButton> | null>(null)
 const branchButton = ref<InstanceType<typeof GcButton> | null>(null)
 const left = ref(0)
@@ -169,7 +170,7 @@ onBeforeUnmount(removeListeners)
     :label="active === null ? copy.repositories : copy[active]" @element="panel = $event" @close="close(true)"
     :id="panelId" class="repository-switch-menu"
       :style="{ left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${maxHeight}px` }" @keydown="move">
-      <header><GcSectionHeader variant="panel" :title="copy[active]" /><GcTextInput ref="search" v-model="query" surface="sunken" type="search" :aria-label="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" :placeholder="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" /></header>
+      <header><GcSectionHeader variant="panel" :title="copy[active]" /><GcToolbar :label="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" density="compact"><template #start><GcSearchInput ref="search" v-model="query" :label="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" :placeholder="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" /></template></GcToolbar></header>
       <div class="switch-options">
         <template v-if="active === 'repositories'">
           <GcTooltip v-for="entry in entries" :key="entry.path" v-slot="{ describedBy }" :text="entry.displayPath">

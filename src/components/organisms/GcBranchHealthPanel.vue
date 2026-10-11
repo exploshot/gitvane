@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
@@ -189,7 +190,8 @@ async function deleteSelected(): Promise<void> {
         <h2 class="text-gc-18 font-semibold text-tx">{{ copy.heading }}</h2>
         <p class="mt-gc-4 text-gc-12 text-tx3">{{ copy.hint }}</p>
       </div>
-      <div class="flex flex-wrap items-center gap-gc-10" role="group" :aria-label="copy.heading">
+      <GcToolbar :label="copy.heading">
+        <template #start>
         <label class="flex items-center gap-gc-6 text-gc-11 text-tx2">{{ copy.base }}
           <GcSelect v-model="selectedBase" variant="settings" :aria-label="copy.base" :disabled="deleting" class="branch-health-base">
             <option v-for="branch in localBranches" :key="branch.fullName" :value="branch.fullName">{{ branch.name }}</option>
@@ -204,7 +206,8 @@ async function deleteSelected(): Promise<void> {
         </label>
         <GcIconButton icon="refresh" bordered :label="copy.refresh" :disabled="deleting || state === 'loading'"
           class="branch-health-refresh" data-ui="branch-health.refresh" @click="load" />
-      </div>
+        </template>
+      </GcToolbar>
     </header>
     <div v-if="state === 'loading'" role="status" :aria-label="copy.loading" class="branch-health-skeleton">
       <div v-for="index in BRANCH_HEALTH_SKELETON_ROWS" :key="index" class="branch-health-skeleton-row"><span /><span /><span /><span /></div>

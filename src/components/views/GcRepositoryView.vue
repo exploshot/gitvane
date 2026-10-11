@@ -32,10 +32,10 @@ import GcRepositoryViewSwitcher from '@/components/molecules/GcRepositoryViewSwi
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
-import GcTextInput from '@/components/atoms/GcTextInput.vue'
+import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
-import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
 import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
@@ -107,15 +107,20 @@ const { viewPersistence, captureScroll, restoringView } = persisted
   </div>
   <GcEmptyState v-else-if="repository.loadState === 'loading' || repository.loadState === 'idle'" icon="repository" :line="REPOSITORY_COPY.loading" />
   <div v-else ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" :data-refresh-state="repository.refreshState" :data-staging-state="Object.values(stagingPending).some(Boolean) ? 'pending' : 'idle'" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @click.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
-    <GcWorkspaceToolbar class="repo-toolbar">
+    <GcToolbar class="repo-toolbar" :label="REPOSITORY_HEADER_COPY.views" surface data-ui="workspace.toolbar">
+      <template #start>
       <GcButton unstyled v-if="parentTab" data-ui="repo.back-to-parent" class="parent-link inline-flex items-center gap-gc-4" :aria-label="SUBMODULE_COPY.backToParent(parentTab.label)" :title="SUBMODULE_COPY.backToParent(parentTab.label)" @click="backToParent"><GcIcon name="chevronLeft" aria-hidden="true" /><span>{{ parentTab.label }}</span></GcButton>
       <div data-ui="repo.pickers" class="header-pickers" :class="{ 'mode-locked': rebaseMode }" :inert="rebaseMode || undefined">
         <GcRepositorySwitchers @switched="sha => { surface = 'graph'; settingsOpen = false; if (sha !== null) selectRef(sha) }" />
       </div>
       <span aria-hidden="true" class="header-divider" />
+      </template>
+      <template #center>
       <GcRebaseModeBar v-if="rebaseMode" />
       <GcRepositoryViewSwitcher v-else :surface="surface" :conflicts="operation !== null || surface === 'conflicts'"
         :conflict-count="operation?.conflicts ?? null" :compare="surface === 'compare'" @select="selectView" />
+      </template>
+      <template #end>
       <div class="repo-tools">
         <GcButton size="control" variant="repository" data-ui="repo.refresh" :aria-label="copy.refresh" :title="copy.refresh" :disabled="repository.loadState === 'loading' || repoPath === null" @click="refresh">↻<template v-if="!compactHeader">&nbsp;{{ copy.refresh }}</template></GcButton>
         <GcRepositoryCommands ref="repositoryCommands" inline-commit :compact="compactHeader" :locked="rebaseMode" @focus-commit="focusCommit"
@@ -126,7 +131,8 @@ const { viewPersistence, captureScroll, restoringView } = persisted
         <template #panel><GcButton unstyled v-for="entry in repository.remoteEntries" :key="entry.name" type="button" role="menuitem" class="block w-full text-left" :title="entry.name" @click="settingsOpen = true">{{ entry.name }}</GcButton><GcButton unstyled v-if="repository.remoteEntries.length === 0" type="button" role="menuitem" @click="settingsOpen = true">{{ copy.noRemotes }}</GcButton></template>
       </GcMenuButton>
       <GcButton size="iconSmall" variant="repository" data-ui="repo.settings.open" :aria-label="copy.settings" @click="settingsOpen = true"><GcIcon name="settings" size="control" /></GcButton>
-    </GcWorkspaceToolbar>
+      </template>
+    </GcToolbar>
     <GcRepositoryOperationBanner v-if="operation !== null" :operation="operation"
       :resolving="surface === 'conflicts' || operation.kind === 'interactiveRebase' && rebaseMode"
       @resolve="resolveOperation" @continue="continueOperation" @abort="abortOperation" />
@@ -169,17 +175,21 @@ const { viewPersistence, captureScroll, restoringView } = persisted
         </GcIsland>
         <GcResizeHandle v-if="!leftCollapsed && !expandedDiff" v-model="leftWidth" :min="REPO_LAYOUT.minExplorer" :max="REPO_LAYOUT.maxExplorer" :label="copy.resizeExplorer" />
         <GcIsland as="section" class="repo-center" :aria-label="copy.history">
-          <div class="repo-viewbar">
+          <GcToolbar class="repo-viewbar" :label="copy.history" density="compact" bordered>
+            <template #start>
             <GcButton unstyled data-ui="repo.history" :aria-pressed="tab === 'history'" @click="showHistory">{{ REPOSITORY_INSPECTOR_COPY.commits }}</GcButton>
             <GcButton unstyled data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ REPOSITORY_INSPECTOR_COPY.workingChanges }} <small>{{ changeCount ?? copy.unknownCount }}</small></GcButton>
+            </template>
+            <template #end>
             <GcIconButton v-if="tab === 'history'" icon="search" :label="HISTORY_SEARCH_COPY.open" data-ui="repo.history.code-search" :aria-pressed="historySearchOpen" @click="historySearchOpen = !historySearchOpen" />
             <GcMenuButton v-if="tab === 'history' && repoPath !== null" :label="copy.historyActions" data-ui="repo.history.actions" trigger-class="p-gc-4" panel-class="min-w-gc-210">
               <span aria-hidden="true">⋯</span>
               <template #panel><GcButton unstyled type="button" role="menuitem" data-ui="repo.history.purge" class="text-red" @click="historyPurge.open(repoPath, selectedPath === null ? [] : [selectedPath])">{{ HISTORY_PURGE_COPY.action }}</GcButton></template>
             </GcMenuButton>
             <GcButton size="control" variant="repository" v-if="tab === 'history' && compareSha !== null && selectedSha !== null" data-ui="repo.history.compare" :title="rangeEnd === null ? REPOSITORY_HEADER_COPY.compareSelectedTitle : REPOSITORY_HEADER_COPY.compareRangeTitle" @click="compareSelected">{{ REPOSITORY_HEADER_COPY.compareSelected }}</GcButton>
-            <GcTextInput v-if="tab === 'history'" v-model="search" type="search" variant="settings" class="history-search" :maxlength="WORKTREE_VIEW_SEARCH_MAX_LENGTH" :aria-label="copy.search" :placeholder="copy.search" :title="copy.searchScope" />
-          </div>
+            <GcSearchInput v-if="tab === 'history'" v-model="search" class="history-search" :maxlength="WORKTREE_VIEW_SEARCH_MAX_LENGTH" :label="copy.search" :placeholder="copy.search" :title="copy.searchScope" />
+            </template>
+          </GcToolbar>
           <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :search-open="historySearchOpen" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" :compare-sha="compareSha" :selection-shas="selectedShas" @inspect-worktree="inspectWorktree" @toggle-selection="toggleCommitSha" @select-range="selectCommitRange" @range-unavailable="clearComparison" @close-search="historySearchOpen = false" @reveal="selectRef" @select="clearComparison(); acceptSelection(); graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
           <div v-show="tab === 'changes' && !(focused && showDiff)" class="working-changes">
             <GcRepositoryStatusPanel v-model:query="fileQuery" :selected-key="workingRowKey" @select="selectStatusFile" />
@@ -289,7 +299,7 @@ const { viewPersistence, captureScroll, restoringView } = persisted
 .changes-content > .inspection-summary, .changes-content > .inspection-note { flex: none; }
 .inspector-composer { flex: none; max-height: 45%; overflow-y: auto; border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8); }
 .repo-workspace { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: var(--gc-island-gap); font-size: var(--gc-size-12); }
-.repo-workspace > .repo-toolbar { flex-wrap: nowrap; white-space: nowrap; }
+.repo-workspace > .repo-toolbar { white-space: nowrap; }
 .header-divider { flex: none; width: var(--gc-size-1); height: var(--gc-size-18); background: var(--gc-bd); }
 .header-pickers { display: flex; align-items: center; flex: none; min-width: 0; }
 .mode-locked { opacity: .5; }
@@ -303,8 +313,7 @@ button[aria-pressed]:disabled, button[role=menuitem]:disabled { opacity: .4; cur
 .repo-columns { display: flex; flex: 1; min-height: 0; overflow-x: auto; overflow-y: hidden; }
 .explorer-column, .repo-inspector { flex: none; min-height: 0; overflow: hidden; }
 .repo-center { display: flex; flex-direction: column; min-width: var(--gc-size-280); min-height: 0; flex: 1; overflow: hidden; }
-.repo-viewbar { min-height: var(--gc-size-36); flex-wrap: wrap; display: flex; align-items: center; gap: var(--gc-size-5); padding: var(--gc-size-3) var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd2); flex: none; }
-.repo-viewbar .history-search { margin-left: auto; width: var(--gc-size-180); max-width: 100%; }
+.repo-viewbar .history-search { width: var(--gc-size-180); max-width: 100%; }
 .repo-viewbar small { padding: 0 var(--gc-size-4); background: var(--gc-elev2); border-radius: var(--gc-size-3); }
 .working-changes { min-height: 0; flex: 1; overflow: hidden; display: flex; }
 .repo-diff-slot { flex: none; min-height: var(--gc-size-140); max-height: calc(100% - var(--gc-size-75)); }

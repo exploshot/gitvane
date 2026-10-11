@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { isTauri } from '@tauri-apps/api/core'
@@ -101,11 +102,13 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
         <span class="dashboard-pr-refresh-label" aria-hidden="true">{{ copy.refresh }}</span>
       </GcButton>
     </div>
-    <div class="dashboard-pr-filter px-gc-16 pb-gc-10" role="group" :aria-label="DASHBOARD_POLISH_COPY.pullRequestFilter">
+    <GcToolbar class="dashboard-pr-filter" :label="DASHBOARD_POLISH_COPY.pullRequestFilter" density="compact">
+      <template #start>
       <GcButton unstyled type="button" :aria-pressed="bucket === null" @click="emit('update:bucket', null)">{{ DASHBOARD_POLISH_COPY.allPullRequests }}</GcButton>
       <GcButton unstyled type="button" :aria-pressed="bucket === 'reviewRequested'" @click="emit('update:bucket', 'reviewRequested')">{{ DASHBOARD_POLISH_COPY.reviewRequests }}</GcButton>
       <GcButton unstyled type="button" :aria-pressed="bucket === 'authored'" @click="emit('update:bucket', 'authored')">{{ DASHBOARD_POLISH_COPY.authoredRequests }}</GcButton>
-    </div>
+      </template>
+    </GcToolbar>
 
     <div ref="groupsElement" class="dashboard-pr-groups" :class="{ 'dashboard-pr-groups-filtered': bucket !== null }">
       <section v-for="group in groups" :key="group.bucket" class="dashboard-pr-group" :data-pr-bucket="group.bucket">
@@ -178,7 +181,6 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
 .dashboard-pr-refresh-label > span { grid-area: 1 / 1; }
 .dashboard-pr-spinner { opacity: 0; }
 .dashboard-pr-spinner-active { opacity: 1; animation: dashboard-pr-spin var(--dashboard-pr-spin-duration) linear infinite; }
-.dashboard-pr-filter { display: flex; flex-wrap: wrap; gap: var(--gc-size-4); }
 .dashboard-pr-filter button { padding: var(--gc-size-4) var(--gc-size-8); border-radius: var(--gc-size-6); color: var(--gc-tx2); font-size: var(--gc-size-11); transition: background-color var(--dashboard-pr-motion), color var(--dashboard-pr-motion); }
 .dashboard-pr-filter button[aria-pressed="true"] { background: var(--gc-elev2); color: var(--gc-tx); font-weight: 600; }
 .dashboard-pr-filter button:hover { background: var(--gc-elev); color: var(--gc-tx); }

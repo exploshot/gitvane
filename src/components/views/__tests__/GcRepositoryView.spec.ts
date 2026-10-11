@@ -26,7 +26,7 @@ import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vu
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
-import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import { available as submoduleCheckout, listing as submoduleListing, inspection as submoduleInspection, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
 import { SUBMODULE_COPY } from '@/constants/submodules'
 import { WORKTREE_COPY } from '@/constants/worktrees'
@@ -1460,9 +1460,9 @@ describe('GcRepositoryView', () => {
     expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
   })
 
-  it('wraps the toolbar and the explorer/graph/inspector panes in islands on the graph surface', () => {
+  it('labels the toolbar and wraps the explorer/graph/inspector panes in islands on the graph surface', () => {
     const { wrapper } = mountView()
-    expect(wrapper.getComponent(GcWorkspaceToolbar).classes()).toContain('gc-island')
+    expect(wrapper.getComponent(GcToolbar).attributes('role')).toBe('toolbar')
     const islands = wrapper.findAllComponents(GcIsland)
     expect(islands).toHaveLength(4)
     const paneHooks = ['explorer-column', 'repo-center', 'repo-inspector']

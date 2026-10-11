@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -84,7 +85,7 @@ defineExpose({ show, close })
     </GcButton>
     <GcModal :open="open" :title="commandMode ? GLOBAL_SEARCH_COPY.commandTitle : GLOBAL_SEARCH_COPY.title" @close="close">
       <div data-ui="global-search.body" class="flex w-gc-420 flex-col gap-gc-8">
-        <GcTextInput
+        <GcToolbar :label="commandMode ? GLOBAL_SEARCH_COPY.commandTitle : GLOBAL_SEARCH_COPY.title" density="compact"><template #start><GcTextInput
           v-model="query" type="text" role="combobox" data-ui="global-search.input" autofocus
           aria-autocomplete="list" autocomplete="off" :aria-expanded="hasResults"
           :aria-controls="hasResults ? listboxId : undefined" :aria-activedescendant="activeOptionId"
@@ -92,7 +93,7 @@ defineExpose({ show, close })
           :placeholder="commandMode ? GLOBAL_SEARCH_COPY.commandPlaceholder : SHELL_COPY.search"
           surface="raised" class="px-gc-9 py-gc-8 text-gc-13 text-tx focus-visible:outline-ac"
           @keydown="onListKeydown"
-        />
+        /></template></GcToolbar>
         <p v-if="!commandMode" data-ui="global-search.command-hint" class="px-gc-4 text-gc-11 text-tx3">
           {{ GLOBAL_SEARCH_COPY.commandHint }} <kbd>{{ keyboardShortcutChord(OPEN_COMMAND_PALETTE_SHORTCUT, isMacOsPlatform()).join('') }}</kbd>
         </p>

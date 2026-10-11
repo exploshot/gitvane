@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import { storeToRefs } from 'pinia'
 import { computed, onMounted, ref, watch } from 'vue'
 
@@ -191,10 +192,13 @@ async function saveFilter(): Promise<void> {
 
 <template>
   <section class="pr-inbox" data-ui="pr-inbox">
-    <div class="pr-inbox-toolbar">
+    <GcToolbar class="pr-inbox-toolbar" :label="copy.tabs" density="compact">
+      <template #start>
       <GcSectionHeader variant="panel" as="span" :title="copy.tabs" aria-hidden="true" class="flex-none" />
       <GcTabs class="pr-inbox-tabs" :label="copy.tabs" :tabs="tabs" :model-value="selectedTab" size="compact"
         @update:model-value="selectTab" />
+      </template>
+      <template #end>
       <label v-if="!localSelected && accounts.length > 0" class="pr-inbox-saved"><span>{{ copy.savedFilters }}</span>
         <GcSelect data-ui="pr-inbox.saved-filters" surface="raised" :model-value="savedFilterId ?? ''" @update:model-value="selectSaved">
           <option value="">{{ copy.noSavedFilter }}</option>
@@ -218,7 +222,8 @@ async function saveFilter(): Promise<void> {
           </div>
         </GcIsland>
       </div>
-    </div>
+      </template>
+    </GcToolbar>
 
     <GcIsland class="pr-inbox-card">
     <template v-if="localSelected">
@@ -285,7 +290,7 @@ async function saveFilter(): Promise<void> {
 <style scoped>
 .pr-inbox { display: flex; flex-direction: column; gap: var(--gc-island-gap); min-height: 0; flex: 1; }
 .pr-inbox-card { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: hidden; }
-.pr-inbox-toolbar { position: relative; display: flex; align-items: center; gap: var(--gc-size-8); min-width: 0; }
+.pr-inbox-toolbar { position: relative; }
 .pr-inbox-tabs { display: flex; gap: var(--gc-size-4); }
 .pr-inbox-saved { display: flex; align-items: center; gap: var(--gc-size-6); min-width: 0; margin-left: auto; color: var(--gc-tx3); font-size: var(--gc-size-11_5); }
 .pr-inbox-saved select { max-width: var(--gc-size-150); }

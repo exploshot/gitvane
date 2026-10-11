@@ -111,7 +111,7 @@ describe('merged repository header', () => {
     await flushPromises()
     expect(wrapper.find('[data-ui="history-search"]').exists()).toBe(false)
     await wrapper.get('[data-ui="repo.history.code-search"]').trigger('click')
-    expect(wrapper.get('[data-ui="history-search"] .history-search-form').exists()).toBe(true)
+    expect(wrapper.get('[data-ui="history-search"] [role="toolbar"]').attributes('aria-label')).toBe(HISTORY_SEARCH_COPY.heading)
     expect(wrapper.get('[data-ui="repo.history.code-search"]').attributes('aria-pressed')).toBe('true')
     await wrapper.get('[data-ui="history-search.pattern"]').trigger('keydown', { key: 'Escape' })
     expect(wrapper.find('[data-ui="history-search"]').exists()).toBe(false)

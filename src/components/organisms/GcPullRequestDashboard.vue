@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import GcSelect from '@/components/atoms/GcSelect.vue'
-import GcTextInput from '@/components/atoms/GcTextInput.vue'
+import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import { storeToRefs } from 'pinia'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
@@ -8,7 +8,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
-import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcPullRequestList from '@/components/organisms/GcPullRequestList.vue'
 import { relativeLong } from '@/composables/useRelativeTime'
 import { useClock } from '@/composables/useClock'
@@ -109,13 +109,10 @@ const selectedPill = computed(() => activeView.value === null ? filter.value : n
 
 <template>
   <div class="pr-dashboard" data-ui="pull-request-dashboard">
-    <GcWorkspaceToolbar class="pr-toolbar">
-      <h1 class="pr-toolbar-heading">{{ PR_DASHBOARD_COPY.heading }}</h1>
-      <label class="pr-search">
-        <span class="sr-only">{{ PR_DASHBOARD_COPY.searchLabel }}</span>
-        <GcIcon name="search" size="control" class="text-tx3" />
-        <GcTextInput v-model="searchDraft" type="search" :placeholder="PR_DASHBOARD_COPY.searchPlaceholder" />
-      </label>
+    <GcToolbar :label="PR_DASHBOARD_COPY.heading" surface data-ui="workspace.toolbar">
+      <template #start><h1 class="pr-toolbar-heading">{{ PR_DASHBOARD_COPY.heading }}</h1></template>
+      <template #center>
+      <GcSearchInput v-model="searchDraft" class="pr-search" :label="PR_DASHBOARD_COPY.searchLabel" :placeholder="PR_DASHBOARD_COPY.searchPlaceholder" />
       <div role="group" :aria-label="PR_DASHBOARD_COPY.filterLabel" class="pr-pills">
         <GcButton unstyled
           v-for="pill in PR_FILTER_PILLS"
@@ -129,6 +126,8 @@ const selectedPill = computed(() => activeView.value === null ? filter.value : n
           {{ pill.label }}
         </GcButton>
       </div>
+      </template>
+      <template #end>
       <label class="pr-sort">
         <span class="sr-only">{{ PR_DASHBOARD_COPY.sortLabel }}</span>
         <GcSelect :value="sort" @change="selectSort">
@@ -142,7 +141,8 @@ const selectedPill = computed(() => activeView.value === null ? filter.value : n
           {{ PR_DASHBOARD_COPY.sync }}
         </GcButton>
       </GcTooltip>
-    </GcWorkspaceToolbar>
+      </template>
+    </GcToolbar>
     <div class="pr-content">
       <GcIsland class="pr-card">
         <GcPullRequestList />
@@ -154,16 +154,13 @@ const selectedPill = computed(() => activeView.value === null ? filter.value : n
 <style scoped>
 .pr-dashboard { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: var(--gc-island-gap); }
 .pr-toolbar-heading { font-size: var(--gc-size-13); font-weight: 650; white-space: nowrap; }
-.pr-toolbar { flex-wrap: wrap; }
 .pr-content { display: flex; flex-direction: column; gap: var(--gc-island-gap); min-height: 0; flex: 1; overflow: hidden; }
 .pr-card { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: hidden; }
-.pr-search { display: flex; align-items: center; gap: var(--gc-size-6); flex: 1; min-width: 160px; border: 1px solid var(--gc-bd); border-radius: 7px; padding: 4px 10px; background: var(--gc-panel); }
-.pr-search input { border: none; background: transparent; color: var(--gc-tx); min-width: 0; flex: 1; }
-.pr-search input:focus { outline: none; }
-.pr-pills { display: flex; gap: 6px; flex: none; }
-.pr-pill { border: 1px solid var(--gc-bd); border-radius: 20px; padding: 4px 12px; font-size: 12px; color: var(--gc-tx3); background: transparent; }
+.pr-search { flex: 1; min-width: var(--gc-size-168); }
+.pr-pills { display: flex; gap: var(--gc-size-6); flex: none; }
+.pr-pill { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-20); padding: var(--gc-size-4) var(--gc-size-12); font-size: var(--gc-size-12); color: var(--gc-tx3); background: transparent; }
 .pr-pill-active { background: var(--gc-acbg); color: var(--gc-tx); border-color: var(--gc-ac); }
-.pr-sort select { border: 1px solid var(--gc-bd); border-radius: 7px; background: var(--gc-panel); color: var(--gc-tx); padding: 5px 8px; font-size: 12px; }
+.pr-sort select { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-panel); color: var(--gc-tx); padding: var(--gc-size-5) var(--gc-size-8); font-size: var(--gc-size-12); }
 .pr-sync-dot { width: var(--gc-size-6); height: var(--gc-size-6); border-radius: var(--gc-round); }
 .pr-spin { animation: pr-spin 1s linear infinite; }
 @keyframes pr-spin { to { transform: rotate(360deg); } }

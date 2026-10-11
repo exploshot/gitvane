@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
+import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -44,7 +46,7 @@ const labelTouched = ref(false)
 const emptyCatalog = ref(false)
 
 const hostListRoot = ref<HTMLElement | null>(null)
-const searchInput = ref<InstanceType<typeof GcTextInput> | null>(null)
+const searchInput = ref<InstanceType<typeof GcSearchInput> | null>(null)
 const manualHostInput = ref<InstanceType<typeof GcTextInput> | null>(null)
 const pathField = ref<InstanceType<typeof GcRemoteDirectoryPathField> | null>(null)
 
@@ -246,13 +248,15 @@ defineExpose({ show, close })
         <template v-else>
           <GcSurface v-if="sshHosts.hosts.value.length === 0" data-ui="remote-connect.hosts-empty"><GcEmptyState icon="remote" :line="copy.hostsEmpty" /></GcSurface>
           <template v-else>
-            <label v-if="sshHosts.hosts.value.length >= SSH_HOST_FILTER_MIN_COUNT" class="flex flex-col gap-gc-4 text-gc-11_5 text-tx2">
-              {{ copy.hostSearchLabel }}
-              <GcTextInput
-                ref="searchInput" v-model.trim="query" type="search" data-ui="remote-connect.host-search"
-                :placeholder="copy.hostSearchPlaceholder" surface="raised" class="p-gc-6 text-tx"
+            <div v-if="sshHosts.hosts.value.length >= SSH_HOST_FILTER_MIN_COUNT" class="flex flex-col gap-gc-4 text-gc-11_5 text-tx2">
+              <span>{{ copy.hostSearchLabel }}</span>
+              <GcToolbar :label="copy.hostSearchLabel" density="compact"><template #start>
+              <GcSearchInput
+                ref="searchInput" v-model.trim="query" data-ui="remote-connect.host-search"
+                :label="copy.hostSearchLabel" :placeholder="copy.hostSearchPlaceholder"
               />
-            </label>
+              </template></GcToolbar>
+            </div>
             <div
               ref="hostListRoot" role="listbox" :aria-label="copy.hostsHeading" data-ui="remote-connect.host-list"
               class="flex max-h-gc-238 min-w-0 flex-col gap-gc-2 overflow-y-auto" @keydown="moveHostFocus"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -289,17 +290,21 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
   <section data-ui="repo.insights" class="insights-page" :aria-label="copy.heading">
     <header class="insights-heading">
       <div><h2>{{ copy.heading }}</h2><p>{{ copy.activity }}</p></div>
-      <div class="insights-controls" :aria-label="copy.dateRange">
+      <GcToolbar class="insights-controls" :label="copy.dateRange">
+        <template #start>
         <div class="insights-presets" role="group" :aria-label="copy.dateRange">
           <GcButton size="compact" v-for="days in INSIGHTS_DATE_PRESETS" :key="days" type="button"
             :aria-pressed="fromDay === presetRange(days, today, earliest).from && throughDay === today"
             @click="preset(days)">{{ days === 0 ? copy.all : copy.days(days) }}</GcButton>
         </div>
+        </template>
+        <template #end>
         <div class="insights-custom-range"><span>{{ copy.customRange }}</span>
           <label>{{ copy.from }} <GcTextInput data-ui="insights.from" type="date" :min="date(earliest)" :max="date(throughDay)" :value="date(fromDay)" @change="setDate('from', ($event.target as HTMLInputElement).value)" /></label>
           <label>{{ copy.through }} <GcTextInput data-ui="insights.through" type="date" :min="date(fromDay)" :max="date(today)" :value="date(throughDay)" @change="setDate('through', ($event.target as HTMLInputElement).value)" /></label>
         </div>
-      </div>
+        </template>
+      </GcToolbar>
     </header>
     <GcEmptyState v-if="activity?.state === 'unavailable'" data-ui="insights.unavailable" icon="warning" layout="stage"
       :line="activity.reason === 'remoteSession' ? copy.remoteSessionUnavailable : copy.unavailable" />
@@ -347,7 +352,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
             :title="copy.punchLegend(Math.round((index + 1) / INSIGHTS_HEAT_CLASSES.length * punchPeak))" /><span :aria-label="copy.punchLegend(punchPeak)">{{ number.format(punchPeak) }}</span></template>
         </GcInsightsChartFrame>
         <GcInsightsChartFrame :title="copy.volume" :subtitle="copy.volumeSummary(number.format(totals.commits))">
-          <template #controls><div role="group" :aria-label="copy.volume" class="insights-groupings"><GcButton size="compact" v-for="period in INSIGHTS_GROUPINGS" :key="period" type="button" :aria-pressed="grouping === period" @click="grouping = period">{{ copy[period] }}</GcButton></div></template>
+          <template #controls><GcToolbar :label="copy.volume" density="compact"><template #start><GcButton size="compact" v-for="period in INSIGHTS_GROUPINGS" :key="period" type="button" :aria-pressed="grouping === period" @click="grouping = period">{{ copy[period] }}</GcButton></template></GcToolbar></template>
           <GcInsightsBarChart :rows="chartRows" mode="volume" :label="copy.volume" @select="chooseVolume" />
         </GcInsightsChartFrame>
         <GcInsightsChartFrame :title="copy.churn" :subtitle="copy.churnSummary(number.format(totals.additions), number.format(totals.deletions))">
@@ -388,7 +393,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
 .insights-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: var(--gc-size-12); }
 .insights-heading h2 { font-size: var(--gc-size-18); font-weight: 650; }
 .insights-heading p { color: var(--gc-tx3); font-size: var(--gc-size-11); }
-.insights-controls, .insights-custom-range, .insights-groupings { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gc-size-6); }
+.insights-custom-range { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gc-size-6); }
 .insights-custom-range { color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .insights-custom-range label { display: flex; align-items: center; gap: var(--gc-size-6); }
 .insights-controls input { max-width: var(--gc-size-150); padding: var(--gc-size-4) var(--gc-size-6); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-elev); color: var(--gc-tx); }

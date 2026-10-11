@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
@@ -289,7 +290,8 @@ defineExpose({
       <GcSectionHeader variant="panel" :title="copy.compare" class="flex-1" />
       <GcButton ref="closeButton" :aria-label="copy.close" @click="closeComparison">{{ copy.close }}</GcButton>
     </header>
-    <div class="comparison-controls">
+    <GcToolbar :label="copy.compare" bordered>
+      <template #start>
       <template v-if="!identicalRevisions">
         <GcButton :aria-pressed="view === 'sideBySide'" data-ui="preview.show-both" @click="view = 'sideBySide'">{{ copy.sideBySide }}</GcButton>
         <GcButton :aria-pressed="view === 'before'" data-ui="preview.show-before" @click="view = 'before'">{{ copy.beforeOnly }}</GcButton>
@@ -298,7 +300,8 @@ defineExpose({
         <GcButton v-if="active(headState)" @click="store.stop(headId)">{{ copy.stopAfter }}</GcButton>
       </template>
       <GcButton v-if="stale" data-ui="preview.refresh-pair" @click="refreshPair">{{ copy.refreshPair }}</GcButton>
-    </div>
+      </template>
+    </GcToolbar>
     <GcButton v-if="stopError" data-ui="preview.retry-stop" @click="retryStop">{{ copy.retryStop }}</GcButton>
     <p v-if="!repositoryUnavailable && identicalRevisions" data-ui="preview.identical-revisions">{{ copy.sharedSession }}</p>
     <p v-if="!repositoryUnavailable && onDemand && !identicalRevisions" data-ui="preview.on-demand">{{ copy.onDemand }}</p>
@@ -356,7 +359,7 @@ defineExpose({
 
 <style scoped>
 .comparison-panel { position: absolute; z-index: 3; inset: 0 0 0 auto; display: flex; flex-direction: column; max-width: 95vw; min-width: 0; background: var(--gc-elev); border-left: 1px solid var(--gc-bd); overflow: auto; }
-.comparison-header, .comparison-controls, .comparison-route { display: flex; align-items: center; gap: var(--gc-size-8); padding: var(--gc-size-8); border-bottom: 1px solid var(--gc-bd); }
+.comparison-header, .comparison-route { display: flex; align-items: center; gap: var(--gc-size-8); padding: var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .comparison-panel > p { padding: var(--gc-size-4) var(--gc-size-8); }
 .comparison-route input { min-width: 0; flex: 1; }
 .comparison-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1; min-height: 0; }

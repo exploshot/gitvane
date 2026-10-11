@@ -20,6 +20,7 @@ pub fn hygiene(report: &BranchHygieneReport) -> String {
         .iter()
         .map(|entry| {
             let verdict = match &entry.verdict {
+                BranchHygieneVerdict::Fresh => "fresh",
                 BranchHygieneVerdict::Landed { .. } => "landed",
                 BranchHygieneVerdict::Superseded { .. } => "superseded",
                 BranchHygieneVerdict::Diverged { .. } => "diverged",

@@ -40,13 +40,15 @@ const DIVERGED_BRANCH: &str = "wip/diverged";
 const UNCLASSIFIED_BRANCH: &str = "wip/unclassified";
 const BOUNDED_BRANCH: &str = "wip/bounded";
 const LINKED_BRANCH: &str = "wip/linked";
+const FRESH_BRANCH: &str = "wip/fresh";
 const LINKED_WORKTREE_NAME: &str = "linked";
 const SYMBOLIC_BRANCH_REF: &str = "refs/heads/wip/symbolic";
 const SYMBOLIC_BRANCH_NAME: &str = "wip/symbolic";
 const PACKED_REFS_FILE: &str = "packed-refs";
 const PACKED_REFS_HEADER: &str = "# pack-refs with: peeled fully-peeled sorted \n";
 const NON_UTF8_REF_BYTE: u8 = 0xff;
-const EXPECTED_VERDICT_BRANCHES: usize = 5;
+const EXPECTED_VERDICT_BRANCHES: usize = 6;
+const FRESH_GRACE: std::time::Duration = std::time::Duration::from_secs(600);
 const EXPECTED_BOUNDED_BRANCHES: usize = 2;
 const VERDICT_WALK_BOUND: usize = 4;
 const UNCLASSIFIED_COMMIT_COUNT: usize = 5;
@@ -423,6 +425,52 @@ fn cleanup_removes_patch_equivalent_landed_branch() {
 }
 
 #[test]
+fn cleanup_removes_contained_branch_with_commits_and_linked_worktree() {
+    let scratch = init_repo("hygiene-cleanup-contained-worktree");
+    let root = root_commit(&scratch.repo);
+    let branch_tip =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let base_tip =
+        commit_with_files(&scratch.repo, branch_tip, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    set_branch(&scratch.repo, BASE_BRANCH, base_tip);
+    set_branch(&scratch.repo, LINKED_BRANCH, branch_tip);
+    check_out(&scratch, BASE_BRANCH);
+    let linked = git_engine::add_worktree(
+        scratch.path(),
+        LINKED_WORKTREE_NAME,
+        LINKED_WORKTREE_NAME,
+        LINKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let report = classify(&scratch);
+    let classified = entry(&report, LINKED_BRANCH);
+    assert_eq!(classified.worktrees.len(), 1);
+    assert_eq!(scratch.repo.graph_ahead_behind(branch_tip, root).unwrap(), (1, 0));
+    assert!(matches!(classified.verdict, BranchHygieneVerdict::Landed { .. }));
+    let candidate = git_engine::MergeCleanupCandidate {
+        branch_name: LINKED_BRANCH.to_owned(),
+        tip_oid: branch_tip.to_string(),
+    };
+    let condition = git_engine::BranchCleanupCondition::Hygiene {
+        base_ref: report.base_ref.clone(),
+        base_tip_oid: report.base_tip_oid.clone(),
+        verdict: Box::new(classified.verdict.clone()),
+        include_ignored: false,
+    };
+    let result = git_engine::cleanup_branch(
+        scratch.path(),
+        &candidate,
+        &condition,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(result.branch_deleted);
+    assert_eq!(result.worktree_removed, Some(linked.worktree.path.clone()));
+    assert!(scratch.repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_err());
+}
+
+#[test]
 fn diverged_branch_names_its_unique_commits_and_paths() {
     let scratch = init_repo("hygiene-diverged");
     let repo = &scratch.repo;
@@ -598,6 +646,43 @@ fn clean_linked_worktree_is_bound_to_its_branch_without_dirt() {
 }
 
 #[test]
+fn linked_worktree_at_base_is_fresh_in_report_and_single_branch_classification() {
+    let scratch = init_repo("hygiene-linked-fresh");
+    let root = root_commit(&scratch.repo);
+    set_branch(&scratch.repo, BASE_BRANCH, root);
+    set_branch(&scratch.repo, LINKED_BRANCH, root);
+    check_out(&scratch, BASE_BRANCH);
+    let linked_worktree = git_engine::add_worktree(
+        scratch.path(),
+        LINKED_WORKTREE_NAME,
+        LINKED_WORKTREE_NAME,
+        LINKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert!(
+        git_engine::linked_worktree_admin_is_fresh(&linked_worktree.worktree.path, FRESH_GRACE,)
+            .unwrap()
+    );
+
+    let report = classify(&scratch);
+    let linked = entry(&report, LINKED_BRANCH);
+    assert_eq!(linked.worktrees.len(), 1);
+    assert!(matches!(linked.verdict, BranchHygieneVerdict::Fresh));
+    assert!(matches!(
+        git_engine::classify_local_branch(
+            scratch.path(),
+            BASE_BRANCH,
+            LINKED_BRANCH,
+            BranchHygieneLimits::standard(),
+        )
+        .unwrap(),
+        BranchHygieneVerdict::Fresh
+    ));
+}
+
+#[test]
 fn missing_linked_worktree_keeps_its_branch_and_reports_unavailable_cleanliness() {
     let scratch = init_repo("hygiene-linked-prunable");
     let repo = &scratch.repo;
@@ -763,6 +848,15 @@ fn every_verdict_variant_is_produced_by_the_classifier() {
     set_branch(repo, DIVERGED_BRANCH, diverged_tip);
     set_branch(repo, UNCLASSIFIED_BRANCH, unclassified_tip);
     set_branch(repo, WIP_BRANCH, diverged_tip);
+    set_branch(repo, FRESH_BRANCH, base_tip);
+    git_engine::add_worktree(
+        scratch.path(),
+        "fresh",
+        "fresh",
+        FRESH_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
     let mut config = repo.config().unwrap();
     config.set_str(&format!("branch.{WIP_BRANCH}.remote"), REMOTE_NAME).unwrap();
     config.set_str(&format!("branch.{WIP_BRANCH}.merge"), GONE_MERGE_REF).unwrap();
@@ -776,6 +870,7 @@ fn every_verdict_variant_is_produced_by_the_classifier() {
     assert_eq!(ordinals.len(), report.entries.len(), "{:?}", report.entries);
     assert_eq!(ordinals.len(), branch_hygiene_verdict_variant_count(), "{:?}", report.entries);
     assert!(matches!(entry(&report, LANDED_BRANCH).verdict, BranchHygieneVerdict::Landed { .. }));
+    assert!(matches!(entry(&report, FRESH_BRANCH).verdict, BranchHygieneVerdict::Fresh));
     assert!(matches!(
         entry(&report, SUPERSEDED_BRANCH).verdict,
         BranchHygieneVerdict::Superseded { .. }
@@ -1247,6 +1342,7 @@ fn a_branch_whose_remote_was_never_configured_is_still_gone() {
 
 fn verdict_ordinal(verdict: &BranchHygieneVerdict) -> usize {
     match verdict {
+        BranchHygieneVerdict::Fresh => 5,
         BranchHygieneVerdict::Landed { .. } => 0,
         BranchHygieneVerdict::Superseded { .. } => 1,
         BranchHygieneVerdict::Diverged { .. } => 2,

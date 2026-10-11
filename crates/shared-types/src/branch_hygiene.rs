@@ -88,6 +88,7 @@ pub struct BranchGoneUniqueContentEvidence {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum BranchHygieneVerdict {
+    Fresh,
     Landed {
         evidence: BranchLandedEvidence,
     },

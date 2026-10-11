@@ -410,7 +410,7 @@ mod branch_hygiene;
 pub use branch_hygiene::{
     BRANCH_HYGIENE_MAX_BRANCHES, BRANCH_HYGIENE_MAX_WALK_COMMITS, BRANCH_HYGIENE_MAX_WORKTREES,
     BranchHygieneLimits, branch_divergences, branch_tip_activity, classify_local_branch,
-    classify_local_branches,
+    classify_local_branches, linked_worktree_admin_is_fresh,
 };
 mod branch_removal;
 pub use branch_removal::{

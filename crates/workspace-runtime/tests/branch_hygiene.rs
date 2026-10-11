@@ -56,9 +56,32 @@ fn branch_health_rejects_invalid_stale_threshold_before_repository_access() {
         assert!(matches!(error, shared_errors::Error::Validation { .. }));
     }
 }
+use std::collections::HashSet;
+use std::time::Duration;
 use workspace_runtime::branch_hygiene::{
-    BranchCleanupDecision, BranchCleanupSkipReason, classify, cleanup_plan,
+    BranchCleanupDecision, BranchCleanupSkipReason, classify, cleanup_plan, cleanup_plan_guarded,
 };
+
+#[test]
+fn cleanup_plan_skips_a_worktree_with_a_repository_lease() {
+    let worktree = binding(BranchWorktreeCleanliness::Clean, false);
+    let path = worktree.path.clone();
+    let report = BranchHygieneReport {
+        base_ref: "main".to_owned(),
+        base_ref_name: "refs/heads/main".to_owned(),
+        base_tip_oid: "base-tip".to_owned(),
+        health: None,
+        entries: vec![entry("leased", false, Some(worktree))],
+    };
+    assert_eq!(report.entries.len(), 1);
+    let paths = HashSet::from([path]);
+    let plan = cleanup_plan_guarded(&report, false, Duration::ZERO, Some(&paths));
+    assert_eq!(plan.len(), 2);
+    assert!(plan.contains(&BranchCleanupDecision::Skip {
+        branch_name: "leased".to_owned(),
+        reason: BranchCleanupSkipReason::InUse,
+    }));
+}
 
 fn entry(
     branch_name: &str,

@@ -2157,6 +2157,7 @@ dependencies = [
  "git2",
  "keyring",
  "libc",
+ "open",
  "openssl",
  "providers",
  "providers-remote",

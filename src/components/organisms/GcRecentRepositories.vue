@@ -152,6 +152,7 @@ defineExpose({ showAllRepositories })
       >
         <template #status>
           <span v-if="recent.phase === 'unavailable'" class="repository-unavailable-badge" role="status" :title="recent.detail ?? recent.message">{{ WORKSPACE_COPY.unavailableBadge }}</span>
+          <span v-else-if="recent.phase !== 'ready'" role="status">{{ recent.message }}</span>
         </template>
         <template #branch>
           <template v-if="recent.summary">
@@ -176,9 +177,6 @@ defineExpose({ showAllRepositories })
           </template>
           <span v-else-if="recent.summary?.tracking === 'none'" class="text-tx2">{{ WORKSPACE_COPY.noUpstream }}</span>
           <span v-else :aria-label="DASHBOARD_ROW_COPY.unknown" class="text-tx2">{{ DASHBOARD_ROW_COPY.unknown }}</span>
-        </template>
-        <template #status>
-          <span v-if="recent.phase !== 'ready' && recent.phase !== 'unavailable'">{{ recent.message }}</span>
         </template>
         <template #freshness>
           <time v-if="recent.checkedAt !== null" :datetime="new Date(recent.checkedAt).toISOString()" class="text-tx2">{{ WORKSPACE_COPY.checked(checkedFormatter.format(recent.checkedAt)) }}</time>

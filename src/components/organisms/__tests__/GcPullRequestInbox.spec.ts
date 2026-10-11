@@ -158,8 +158,8 @@ describe('GcPullRequestInbox', () => {
   it('renders all and both buckets and tags every row with its source repository', async () => {
     const wrapper = await mountInbox()
     const tabs = wrapper.findAll('[data-ui="pr-inbox.bucket"]')
-    expect(tabs).toHaveLength(PR_INBOX_BUCKETS.length + 1)
-    expect(tabs.map((tab) => tab.attributes('data-bucket'))).toEqual(['all', 'authored', 'reviewRequested'])
+    expect(tabs).toHaveLength(PR_INBOX_BUCKETS.length + 2)
+    expect(tabs.map((tab) => tab.attributes('data-bucket'))).toEqual(['all', 'authored', 'reviewRequested', 'local'])
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(3)
     expect(wrapper.findAll('[data-ui="pr-inbox.repository"]').map((label) => label.text())).toEqual(['acme/widgets', 'acme/gadgets', 'group/sub/tools'])
   })
@@ -167,15 +167,15 @@ describe('GcPullRequestInbox', () => {
   it('selects and focuses each inbox bucket with arrow keys', async () => {
     const wrapper = await mountInbox(document.body)
     const tabs = wrapper.findAll<HTMLElement>('[data-ui="pr-inbox.bucket"]')
-    expect(tabs).toHaveLength(PR_INBOX_BUCKETS.length + 1)
-    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['-1', '0', '-1'])
+    expect(tabs).toHaveLength(PR_INBOX_BUCKETS.length + 2)
+    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['-1', '0', '-1', '-1'])
     tabs[1]!.element.focus()
 
     await tabs[1]!.trigger('keydown', { key: 'ArrowRight' })
     await flushPromises()
     expect(document.activeElement).toBe(tabs[2]!.element)
     expect(tabs[2]!.attributes('aria-selected')).toBe('true')
-    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['-1', '-1', '0'])
+    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['-1', '-1', '0', '-1'])
 
     await tabs[2]!.trigger('keydown', { key: 'ArrowLeft' })
     await flushPromises()
@@ -505,7 +505,7 @@ describe('GcPullRequestInbox', () => {
     const wrapper = await mountInbox()
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(1)
     mockCommands.sweepPullRequestInbox.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Sweep rejected' } })
-    await wrapper.get('[data-ui="pr-inbox.refresh"]').trigger('click')
+    await usePullRequestInboxStore().sweep()
     await flushPromises()
     expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(1)
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)

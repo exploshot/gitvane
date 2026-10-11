@@ -1,8 +1,7 @@
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_TOAST_KEY } from '@/constants/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
@@ -149,16 +148,14 @@ describe('local pull requests', () => {
       status: 'error',
       error: { code: 'validation', message: raw },
     })
-    const card = shallowMount(GcLocalPullRequests, { global: { plugins: [pinia] } })
+    await useLocalPullRequestsStore().load(REPO_PATH)
     await flushPromises()
 
-    expect(card.text()).not.toContain(raw)
     expect(useToastStore().items).toEqual([expect.objectContaining({
       kind: 'error',
       message: LOCAL_PULL_REQUEST_COPY.invalidRepository,
       details: raw,
     })])
-    card.unmount()
   })
 
   it('clears local pull request failures when a repository closes after leaving PRs', async () => {

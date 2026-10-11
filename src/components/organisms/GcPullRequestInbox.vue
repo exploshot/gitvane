@@ -3,18 +3,17 @@ import { storeToRefs } from 'pinia'
 import { computed, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { onTablistKeydown } from '@/composables/useTablistKeyboard'
 import { relativeShort } from '@/composables/useRelativeTime'
-import { PR_REVIEW_DECISION_COPY, PR_REVIEW_DECISION_TONE } from '@/constants/pullRequestDashboard'
+import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_MIN_BRANCHES } from '@/constants/localPullRequests'
 import {
   PR_INBOX_BUCKET_COPY,
   PR_INBOX_BUCKETS,
-  PR_INBOX_CI_FAILURE_STATES,
   PR_INBOX_COPY as copy,
   PR_INBOX_FILTER_NAME_MAX_LENGTH,
   PR_INBOX_FILTER_TEXT_MAX_LENGTH,
@@ -22,16 +21,42 @@ import {
   PR_INBOX_ROW_HEIGHT_PX,
 } from '@/constants/pullRequestInbox'
 import { useProvidersStore } from '@/stores/providers'
+import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import type { PrInboxAccountStatus } from '@/types/generated/bindings'
 
 const store = usePullRequestInboxStore()
+const emit = defineEmits<{ 'create-local': [] }>()
+const localPullRequests = useLocalPullRequestsStore()
+const repository = useRepositoryStore()
+const shell = useShellStore()
+const workspace = useWorkspaceStore()
+const localSelected = ref(false)
 const {
-  bucket, rows, counts, loading, syncing, error, statusRefreshError, accountStatuses, neverSyncedAccounts, failedAccounts,
+  bucket, rows, counts, loading, error, statusRefreshError, accountStatuses, neverSyncedAccounts, failedAccounts,
   accountTruncated, filter, filterFields, savedFilterId, savedFilters, pendingSaveCount,
   hiddenCount,
 } = storeToRefs(store)
-const { accounts } = storeToRefs(useProvidersStore())
+const { accounts, accountsLoading } = storeToRefs(useProvidersStore())
+const allCount = computed(() => {
+  if (bucket.value === null) return rows.value.length
+  const identities = PR_INBOX_BUCKETS.flatMap(entry => store.pages[entry]?.items ?? [])
+    .map(row => JSON.stringify([row.providerAccountId, row.repositoryRemoteId, row.pullRequest.remotePullRequestId]))
+  return new Set(identities).size
+})
+function selectProvider(selected: typeof bucket.value): void {
+  localSelected.value = false
+  void store.selectBucket(selected)
+}
+function openLocal(id: string, title: string): void {
+  const path = repository.repoPath
+  if (path === null) return
+  workspace.openLocalReviewTab({ repoPath: path, localPullRequestId: id }, title)
+  shell.navigate({ view: 'review', surface: shell.repositorySurface })
+}
 useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value,
   subject: () => copy.loading })
 
@@ -147,12 +172,12 @@ async function saveFilter(): Promise<void> {
           role="tab"
           data-ui="pr-inbox.bucket"
           data-bucket="all"
-          :aria-selected="bucket === null"
-          :tabindex="bucket === null ? 0 : -1"
+          :aria-selected="!localSelected && bucket === null"
+          :tabindex="!localSelected && bucket === null ? 0 : -1"
           class="pr-inbox-tab focus-visible:outline focus-visible:outline-ac"
-          :class="bucket === null ? 'bg-acbg' : ''"
-          @click="store.selectBucket(null)"
-        >{{ copy.allBuckets }}</button>
+          :class="!localSelected && bucket === null ? 'bg-acbg' : ''"
+          @click="selectProvider(null)"
+        >{{ copy.allBuckets }} <span data-ui="pr-inbox.count" class="text-tx3">{{ allCount }}</span></button>
         <button
           v-for="entry in PR_INBOX_BUCKETS"
           :key="entry"
@@ -160,23 +185,29 @@ async function saveFilter(): Promise<void> {
           role="tab"
           data-ui="pr-inbox.bucket"
           :data-bucket="entry"
-          :aria-selected="entry === bucket"
-          :tabindex="entry === bucket ? 0 : -1"
+          :aria-selected="!localSelected && entry === bucket"
+          :tabindex="!localSelected && entry === bucket ? 0 : -1"
           class="pr-inbox-tab focus-visible:outline focus-visible:outline-ac"
-          :class="entry === bucket ? 'bg-acbg' : ''"
-          @click="store.selectBucket(entry)"
+          :class="!localSelected && entry === bucket ? 'bg-acbg' : ''"
+          @click="selectProvider(entry)"
         >
           {{ PR_INBOX_BUCKET_COPY[entry] }}
           <span v-if="counts[entry] !== null" data-ui="pr-inbox.count" class="text-tx3">{{ counts[entry] }}</span>
         </button>
+        <button type="button" role="tab" data-ui="pr-inbox.bucket" data-bucket="local"
+          :aria-selected="localSelected" :tabindex="localSelected ? 0 : -1"
+          class="pr-inbox-tab focus-visible:outline focus-visible:outline-ac"
+          :class="localSelected ? 'bg-acbg' : ''" @click="localSelected = true">
+          {{ copy.localScope }} <span data-ui="pr-inbox.count" class="text-tx3">{{ localPullRequests.records.length }}</span>
+        </button>
       </div>
-      <label class="pr-inbox-saved"><span>{{ copy.savedFilters }}</span>
+      <label v-if="!localSelected && accounts.length > 0" class="pr-inbox-saved"><span>{{ copy.savedFilters }}</span>
         <select data-ui="pr-inbox.saved-filters" :value="savedFilterId ?? ''" @change="selectSaved">
           <option value="">{{ copy.noSavedFilter }}</option>
           <option v-for="saved in savedFilters" :key="saved.id" :value="saved.id">{{ saved.name }}</option>
         </select>
       </label>
-      <details class="pr-inbox-filters">
+      <details v-if="!localSelected && accounts.length > 0" class="pr-inbox-filters">
         <summary><GcIcon name="filter" size="control" />{{ copy.filters }}<span v-if="activeFilterCount > 0" class="pr-inbox-filter-count">{{ activeFilterCount }}</span></summary>
         <form class="pr-inbox-filter-panel" data-ui="pr-inbox.filter" @submit.prevent="applyFilter">
           <label class="pr-inbox-field">{{ copy.filterTitle }}<input v-model="titleText" data-ui="pr-inbox.filter-title" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false"></label>
@@ -193,8 +224,24 @@ async function saveFilter(): Promise<void> {
           </div>
         </form>
       </details>
-      <GcButton data-ui="pr-inbox.refresh" :disabled="syncing" @click="store.sweep()">{{ syncing ? copy.syncing : copy.refresh }}</GcButton>
     </div>
+
+    <template v-if="localSelected">
+      <GcEmptyState v-if="repository.repoPath === null" icon="pullRequests" :line="LOCAL_PULL_REQUEST_COPY.noRepository">
+        <GcButton disabled :title="LOCAL_PULL_REQUEST_COPY.noRepository">{{ LOCAL_PULL_REQUEST_COPY.create }}</GcButton>
+      </GcEmptyState>
+      <GcEmptyState v-else-if="localPullRequests.loaded && localPullRequests.records.length === 0" icon="pullRequests" :line="LOCAL_PULL_REQUEST_COPY.empty">
+        <GcButton :disabled="repository.localBranches.length < LOCAL_PULL_REQUEST_MIN_BRANCHES" :title="repository.localBranches.length < LOCAL_PULL_REQUEST_MIN_BRANCHES ? LOCAL_PULL_REQUEST_COPY.noBranches : undefined" @click="emit('create-local')">{{ LOCAL_PULL_REQUEST_COPY.create }}</GcButton>
+      </GcEmptyState>
+      <div v-else class="relative flex-1 overflow-y-auto" data-ui="pr-inbox.local-scroll">
+        <ul><li v-for="record in localPullRequests.records" :key="record.id" :style="{ height: `${PR_INBOX_ROW_HEIGHT_PX}px` }">
+          <GcPullRequestRow :local="record" @open="openLocal(record.id, record.title)" />
+        </li></ul>
+      </div>
+    </template>
+    <template v-else>
+    <GcEmptyState v-if="accounts.length === 0 && !accountsLoading" data-ui="provider.no-accounts" icon="pullRequests" :line="copy.noAccounts" />
+    <template v-else-if="accounts.length > 0">
 
     <p v-for="status in teamStatuses.filter(entry => entry.teamMembership?.kind === 'current' || entry.teamMembership?.kind === 'refreshed')" :key="`${status.connectionId}:${status.bucket}`" role="status" class="pr-inbox-note" data-ui="pr-inbox.team-membership"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ teamLine(status) }}</p>
 
@@ -227,39 +274,12 @@ async function saveFilter(): Promise<void> {
           class="absolute inset-x-0"
           :style="{ top: `${(range.first + index) * PR_INBOX_ROW_HEIGHT_PX}px`, height: `${PR_INBOX_ROW_HEIGHT_PX}px` }"
         >
-          <button
-            type="button"
-            data-ui="pr-inbox.row"
-            class="pr-inbox-row focus-visible:outline focus-visible:outline-ac"
-            @click="store.openRow(row)"
-          >
-            <span class="pr-inbox-number">#{{ row.pullRequest.number }}</span>
-            <span class="pr-inbox-row-copy">
-              <span class="pr-inbox-row-title" :title="row.pullRequest.title">{{ row.pullRequest.title }}</span>
-              <span class="pr-inbox-row-meta">
-                <span data-ui="pr-inbox.repository">{{ row.repositoryFullPath }}</span>
-                <span>{{ row.pullRequest.author ?? copy.unknownAuthor }}</span>
-                <span v-if="row.pullRequest.providerUpdatedAt !== null" data-ui="pr-inbox.updated">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
-                <span v-if="row.ciStatus !== null" data-ui="pr-inbox.ci" :class="{ 'pr-inbox-ci-failed': PR_INBOX_CI_FAILURE_STATES.has(row.ciStatus) }">{{ copy.ciStatus(row.ciStatus) }}</span>
-                <span v-if="row.additions !== null && row.deletions !== null" data-ui="pr-inbox.change-size">{{ copy.changeSize(row.additions, row.deletions) }}</span>
-                <span v-else-if="row.changeSizeTooLarge" data-ui="pr-inbox.change-size-too-large">{{ copy.changeSizeTooLarge }}</span>
-                <span v-else-if="row.changesCount !== null" data-ui="pr-inbox.file-count">{{ copy.fileCount(row.changesCount) }}</span>
-              </span>
-            </span>
-            <span class="pr-inbox-row-statuses">
-              <GcStatusPill
-                v-if="row.pullRequest.reviewDecision !== null"
-                class="shrink-0"
-                :tone="PR_REVIEW_DECISION_TONE[row.pullRequest.reviewDecision]"
-                :label="PR_REVIEW_DECISION_COPY[row.pullRequest.reviewDecision]"
-                data-ui="pr-inbox.review-state"
-              />
-              <GcStatusPill v-if="row.isDraft" class="shrink-0" tone="draft" :label="copy.draft" data-ui="pr-inbox.draft-state" />
-            </span>
-          </button>
+          <GcPullRequestRow :provider="row" :updated-label="row.pullRequest.providerUpdatedAt === null ? undefined : updatedLabel(row.pullRequest.providerUpdatedAt)" @open="store.openRow(row)" />
         </li>
       </ul>
     </div>
+    </template>
+    </template>
   </section>
 </template>
 
@@ -285,15 +305,6 @@ async function saveFilter(): Promise<void> {
 .pr-inbox-filter-chip:hover { background: var(--gc-panel); color: var(--gc-tx); }
 .pr-inbox-hidden-count { color: var(--gc-tx2); font-size: var(--gc-size-11_5); }
 .pr-inbox-load-error { display: flex; align-items: center; gap: var(--gc-size-8); }
-.pr-inbox-row { display: flex; align-items: center; gap: var(--gc-size-10); width: 100%; height: 100%; border-bottom: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-7) var(--gc-size-14); text-align: left; }
-.pr-inbox-row:hover { background: var(--gc-elev); }
-.pr-inbox-number { width: var(--gc-size-44); flex: none; color: var(--gc-tx3); font-family: var(--gc-font-mono); font-size: var(--gc-size-11_5); }
-.pr-inbox-row-copy { display: grid; min-width: 0; flex: 1; gap: var(--gc-size-3); }
-.pr-inbox-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-12); font-weight: 550; }
-.pr-inbox-row-meta { display: flex; min-width: 0; gap: var(--gc-size-10); overflow: hidden; color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
-.pr-inbox-row-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pr-inbox-ci-failed { color: var(--gc-red); }
-.pr-inbox-row-statuses { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gc-size-5); min-width: 0; }
 .pr-inbox-note { color: var(--gc-tx2); font-size: var(--gc-size-12); overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .pr-inbox-toolbar { flex-wrap: wrap; }

@@ -17,20 +17,19 @@ export const LOCAL_PULL_REQUEST_ID_MAX_LENGTH = 64
 export const LOCAL_PULL_REQUEST_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/
 export const LOCAL_PULL_REQUEST_SHORT_OID_LENGTH = 8
 export const LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH = 1024
+export const LOCAL_PULL_REQUEST_MIN_BRANCHES = 2
 export const LOCAL_PULL_REQUEST_BRANCH_PREFIX = 'refs/heads/'
 export const LOCAL_REVIEW_REPLY_ID_PREFIX = 'reply-'
 export const LOCAL_PULL_REQUEST_LOAD_TOAST_KEY = 'local-pull-requests-load'
 
 export const LOCAL_PULL_REQUEST_COPY = {
-  title: 'Local pull requests',
-  description: 'Review changes between local branches without publishing them.',
+  localBadge: 'Local',
   create: 'Create local pull request',
   createTitle: 'Create a local pull request',
   titleLabel: 'Title',
   baseLabel: 'Base branch',
   headLabel: 'Head branch',
   cancel: 'Cancel',
-  open: 'Open review',
   empty: 'No local pull requests yet.',
   noRepository: 'Open a repository to view local pull requests.',
   noBranches: 'Load at least two local branches before creating a local pull request.',

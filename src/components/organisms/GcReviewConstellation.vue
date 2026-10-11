@@ -9,6 +9,7 @@ import GcCanvasEdgePath from '@/components/atoms/GcCanvasEdgePath.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcReviewCanvasCard from '@/components/organisms/GcReviewCanvasCard.vue'
 import GcCanvasMinimap from '@/components/molecules/GcCanvasMinimap.vue'
+import { CANVAS_MINIMAP, CANVAS_OVERLAY_INSET } from '@/constants/canvas'
 import GcReviewCommentableDiff from '@/components/organisms/GcReviewCommentableDiff.vue'
 import GcReviewDensityControl from '@/components/molecules/GcReviewDensityControl.vue'
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
@@ -46,6 +47,7 @@ import {
   REVIEW_CANVAS_EDGE_DETAIL_ZOOM,
   REVIEW_CANVAS_EDGE_BOUNDS_MIN_PX,
   REVIEW_CANVAS_EDGE_LABEL_MAX_CHARS,
+  REVIEW_CANVAS_FIT_PADDING_PX,
   REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX,
   REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
   REVIEW_CANVAS_MAX_RENDERED_NODES,
@@ -207,7 +209,16 @@ const layout = computed(() => {
     ? computeReviewSourceLayout(nodes)
     : computeReviewCanvasLayout(nodes, constellation.value.relations)
 })
-const viewport = useCanvasViewport(() => ({ width: layout.value.width, height: layout.value.height }))
+const minimapVisible = computed(() => layout.value.nodes.length >= REVIEW_CANVAS_MINIMAP.minNodes)
+const minimapOpen = ref(false)
+const viewport = useCanvasViewport(() => ({ width: layout.value.width, height: layout.value.height }),
+  () => true, Number.EPSILON, () => ({
+    left: REVIEW_CANVAS_FIT_PADDING_PX, top: REVIEW_CANVAS_FIT_PADDING_PX,
+    right: REVIEW_CANVAS_FIT_PADDING_PX
+      + (minimapOpen.value && minimapVisible.value ? CANVAS_MINIMAP.width + CANVAS_OVERLAY_INSET : 0),
+    bottom: REVIEW_CANVAS_FIT_PADDING_PX
+      + (minimapOpen.value && minimapVisible.value ? CANVAS_MINIMAP.height + CANVAS_OVERLAY_INSET : 0),
+  }))
 
 const steps = computed(() => constellation.value.steps)
 const stepIndex = computed(() => Math.max(0, selectedId.value === null ? 0 : steps.value.indexOf(selectedId.value)))
@@ -435,7 +446,10 @@ function tileLabelVisible(node: ReviewCanvasNode): boolean {
 
 const tileLabelStyle = computed(() => ({ fontSize: `${REVIEW_CANVAS_TILE_FONT_PX / viewport.zoom.value}px` }))
 
-const minimapVisible = computed(() => layout.value.nodes.length >= REVIEW_CANVAS_MINIMAP.minNodes)
+function toggleMinimap(): void {
+  minimapOpen.value = !minimapOpen.value
+  viewport.fitToView()
+}
 
 const panStyle = computed(() => {
   const ratio = window.devicePixelRatio || 1
@@ -1118,7 +1132,7 @@ defineExpose({
             <GcButton size="content" variant="ghost" type="button" @click="showOlderSection">{{ changedSections.length > 0 ? designCopy.showChangedSection : designCopy.showOlderSection }}</GcButton>
           </div>
       <GcCanvasMinimap
-        v-if="minimapVisible"
+        v-if="minimapVisible && minimapOpen"
         class="review-canvas-minimap-slot"
         :nodes="minimapNodes"
         :selected-id="currentStepId"
@@ -1131,9 +1145,12 @@ defineExpose({
           <GcCanvasControls
             class="review-canvas-zoom"
             :zoom-percent="zoomPercent"
+            :minimap="minimapVisible"
+            :minimap-open="minimapOpen"
             @zoom-out="zoomOut"
             @fit="viewport.fitToView"
             @zoom-in="zoomIn"
+            @toggle-minimap="toggleMinimap"
           />
           <p
             class="review-constellation-step"
@@ -1218,6 +1235,7 @@ defineExpose({
   right: var(--gc-size-10);
   pointer-events: auto;
   background: var(--gc-panel);
+  z-index: 2;
 }
 .review-constellation-empty {
   display: flex;

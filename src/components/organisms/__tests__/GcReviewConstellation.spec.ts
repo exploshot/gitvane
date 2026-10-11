@@ -10,6 +10,7 @@ import { nextTick } from 'vue'
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
+import { CANVAS_ARIA } from '@/constants/canvas'
 import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import { expansionNodeKey, useReviewDensity } from '@/composables/useReviewDensity'
 import {
@@ -782,7 +783,8 @@ describe('GcReviewConstellation', () => {
     expect(rendered.length).toBeLessThanOrEqual(REVIEW_CANVAS_MAX_RENDERED_NODES)
     expect(wrapper.find('[data-review-canvas-node="section:file-0:section-0"]').exists()).toBe(true)
     expect(wrapper.find(`[data-review-canvas-node="section:file-${LARGE_FILE_COUNT - 1}:section-${LARGE_FILE_COUNT - 1}"]`).exists()).toBe(false)
-    expect(wrapper.find('.review-canvas-minimap').exists()).toBe(true)
+    expect(wrapper.find('.review-canvas-minimap-slot').exists()).toBe(false)
+    expect(wrapper.find(`[aria-label="${CANVAS_ARIA.minimapToggle}"]`).exists()).toBe(true)
   })
 
   it('culls and bounds tree edges when one visible card has hundreds of offscreen children', async () => {
@@ -871,22 +873,23 @@ describe('GcReviewConstellation', () => {
       position: 'absolute', background: 'var(--gc-panel)',
     })
     await nextTick()
-    const minimap = wrapper.get('.review-canvas-minimap')
+    const toggle = wrapper.get(`[aria-label="${CANVAS_ARIA.minimapToggle}"]`)
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    await toggle.trigger('click')
+    const minimap = wrapper.get('.review-canvas-minimap-slot')
     expect(minimap.element.closest('.review-canvas')).toBe(canvasElement(wrapper))
     expect(minimap.element.closest('.review-rail')).toBeNull()
     api(wrapper).zoomToFit()
     await nextTick()
     api(wrapper).nextFile()
     await nextTick()
-    const toggle = minimap.get('button')
-    const surface = minimap.get('.review-canvas-minimap-surface')
     expect(toggle.attributes('aria-expanded')).toBe('true')
     await toggle.trigger('click')
     expect(toggle.attributes('aria-expanded')).toBe('false')
-    expect((surface.element as SVGSVGElement).style.display).toBe('none')
+    expect(wrapper.find('.review-canvas-minimap-slot').exists()).toBe(false)
     await toggle.trigger('click')
     expect(toggle.attributes('aria-expanded')).toBe('true')
-    expect((surface.element as SVGSVGElement).style.display).toBe('')
+    expect(wrapper.find('.review-canvas-minimap-slot').exists()).toBe(true)
   })
 
   it('pans the stage from a canvas drag and captures the pointer', async () => {

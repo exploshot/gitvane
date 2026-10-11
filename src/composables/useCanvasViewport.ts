@@ -25,6 +25,26 @@ const PANNABLE_POINTER_BUTTONS: readonly number[] = [0, 1]
 export interface CanvasPoint { x: number; y: number }
 export interface CanvasRect { top: number; left: number; width: number; height: number }
 export interface CanvasContentSize { width: number; height: number }
+export interface CanvasFitInsets { left: number; right: number; top: number; bottom: number }
+export interface CanvasFit { zoom: number; offset: CanvasPoint }
+
+export function calculateCanvasFit(
+  content: CanvasContentSize | CanvasRect, host: CanvasContentSize, insets: CanvasFitInsets,
+  minimumZoom = Number.EPSILON, maximumZoom = REVIEW_CANVAS_ZOOM_MAX,
+): CanvasFit {
+  if (host.width <= 0 || host.height <= 0 || content.width <= 0 || content.height <= 0) {
+    return { zoom: 1, offset: { x: 0, y: 0 } }
+  }
+  const width = Math.max(0, host.width - insets.left - insets.right)
+  const height = Math.max(0, host.height - insets.top - insets.bottom)
+  const zoom = Math.min(maximumZoom, Math.max(minimumZoom, Math.min(width / content.width, height / content.height)))
+  const left = 'left' in content ? content.left : 0
+  const top = 'top' in content ? content.top : 0
+  return { zoom, offset: {
+    x: insets.left + (width - content.width * zoom) / 2 - left * zoom,
+    y: insets.top + (height - content.height * zoom) / 2 - top * zoom,
+  } }
+}
 
 export interface CanvasViewport {
   offset: Readonly<Ref<CanvasPoint>>
@@ -115,7 +135,12 @@ function now(): number {
   return typeof performance !== 'undefined' ? performance.now() : Date.now()
 }
 
-export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanStart: (event: PointerEvent) => boolean = () => true, minimumFitZoom = Number.EPSILON): CanvasViewport {
+export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanStart: (event: PointerEvent) => boolean = () => true,
+  minimumFitZoom = Number.EPSILON, fitInsets: () => CanvasFitInsets = () => ({
+    left: REVIEW_CANVAS_FIT_PADDING_PX, right: REVIEW_CANVAS_FIT_PADDING_PX,
+    top: REVIEW_CANVAS_FIT_PADDING_PX, bottom: REVIEW_CANVAS_FIT_PADDING_PX,
+  }), fitBounds: () => CanvasContentSize | CanvasRect = contentSize,
+  shouldClampOnResize: () => boolean = () => true): CanvasViewport {
   const offset = ref<CanvasPoint>({ x: 0, y: 0 })
   const zoom = ref(1)
   const isPanning = ref(false)
@@ -169,13 +194,7 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
   }
 
   function fittedZoom(): number {
-    const size = contentSize()
-    if (elementWidth.value === 0 || elementHeight.value === 0 || size.width === 0 || size.height === 0) return 1
-    const availableWidth = elementWidth.value - REVIEW_CANVAS_FIT_PADDING_PX * 2
-    const availableHeight = elementHeight.value - REVIEW_CANVAS_FIT_PADDING_PX * 2
-    const fitted = clampZoom(Math.min(availableWidth / size.width, availableHeight / size.height), minimumFitZoom)
-    const exceedsBounds = size.width * fitted > availableWidth || size.height * fitted > availableHeight
-    return exceedsBounds && fitted > minimumFitZoom ? fitted * (1 - Number.EPSILON) : fitted
+    return calculateCanvasFit(fitBounds(), hostSize.value, fitInsets(), minimumFitZoom).zoom
   }
 
   function zoomAt(factor: number, clientX: number, clientY: number): void {
@@ -195,18 +214,9 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
 
   function fitToView(): void {
     markInteraction()
-    const size = contentSize()
-    if (elementWidth.value === 0 || elementHeight.value === 0 || size.width === 0 || size.height === 0) {
-      zoom.value = 1
-      offset.value = { x: 0, y: 0 }
-      return
-    }
-    const nextZoom = fittedZoom()
-    zoom.value = nextZoom
-    offset.value = {
-      x: (elementWidth.value - size.width * nextZoom) / 2,
-      y: (elementHeight.value - size.height * nextZoom) / 2,
-    }
+    const fit = calculateCanvasFit(fitBounds(), hostSize.value, fitInsets(), minimumFitZoom)
+    zoom.value = fit.zoom
+    offset.value = fit.offset
   }
 
   function cancelCenterAnimation(): void {
@@ -334,7 +344,7 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
         cancelCenterAnimation()
         elementWidth.value = entry.contentRect.width
         elementHeight.value = entry.contentRect.height
-        offset.value = clampOffset(offset.value)
+        if (shouldClampOnResize()) offset.value = clampOffset(offset.value)
       })
       resizeObserver.observe(element)
     }

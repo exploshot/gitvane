@@ -18,7 +18,7 @@ const { branchingNodes, choices, nodeType, canSaveVersion, pending, runSimulatio
   <GcFlowTabFrame :title="FLOW_COPY.stepTrace">
     <template #toolbar>
       <GcFormField v-for="node in branchingNodes" :key="node.id" class="flow-outcome-field" :label="node.label">
-        <GcSelect v-model="choices[node.id]" :aria-label="node.label">
+        <GcSelect v-model="choices[node.id]" size="compact" :aria-label="node.label">
           <option disabled value="">{{ FLOW_COPY.chooseOutcome }}</option>
           <option v-for="outcome in nodeType(node.type)?.outcomes ?? []" :key="outcome" :value="outcome">{{ outcome }}</option>
         </GcSelect>
@@ -39,5 +39,4 @@ const { branchingNodes, choices, nodeType, canSaveVersion, pending, runSimulatio
 
 <style scoped>
 .flow-outcome-field { display: flex; align-items: center; gap: var(--gc-size-8); font-size: var(--gc-size-12); }
-.flow-outcome-field :deep(select) { padding: var(--gc-size-4); border: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-panel); color: var(--gc-tx); }
 </style>

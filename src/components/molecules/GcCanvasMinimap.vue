@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import { computed, ref } from 'vue'
 
-import { CANVAS_ARIA, CANVAS_ICONS, CANVAS_MINIMAP, CANVAS_MINIMAP_PRIORITY } from '@/constants/canvas'
+import { CANVAS_MINIMAP, CANVAS_MINIMAP_PRIORITY } from '@/constants/canvas'
 import type { CanvasPoint, CanvasRect } from '@/composables/useCanvasViewport'
 
 interface CanvasMinimapNode { id: string; x: number; y: number; width: number; height: number; priority: 'primary' | 'secondary' | 'skim' }
@@ -26,7 +25,6 @@ const props = withDefaults(defineProps<{
 }>(), { selectedId: null })
 const emit = defineEmits<{ center: [point: CanvasPoint] }>()
 
-const open = ref(true)
 const surface = ref<SVGSVGElement | null>(null)
 
 const scale = computed(() => {
@@ -90,10 +88,7 @@ function onPointerMove(event: PointerEvent): void {
 
 <template>
   <div class="canvas-minimap" data-canvas-no-pan>
-    <GcIconButton class="canvas-minimap-toggle" :label="CANVAS_ARIA.minimapToggle" :icon="CANVAS_ICONS.minimap"
-      :aria-expanded="open" bordered @click="open = !open" />
     <svg
-      v-show="open"
       ref="surface"
       class="canvas-minimap-surface"
       aria-hidden="true"
@@ -131,24 +126,11 @@ function onPointerMove(event: PointerEvent): void {
   gap: var(--gc-size-4);
   pointer-events: auto;
 }
-.canvas-minimap-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--gc-review-node-chrome-size, var(--gc-size-32));
-  height: var(--gc-review-node-chrome-size, var(--gc-size-32));
-  border: var(--gc-size-1) solid var(--gc-bd);
-  border-radius: var(--gc-review-overlay-radius, var(--gc-size-8));
-  background: var(--gc-review-overlay-bg, var(--gc-elev));
-  color: var(--gc-tx2);
-  cursor: pointer;
-}
-.canvas-minimap-toggle:hover { color: var(--gc-tx); }
-.canvas-minimap-toggle:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
 .canvas-minimap-surface {
   border: var(--gc-size-1) solid var(--gc-bd);
   border-radius: var(--gc-review-overlay-radius, var(--gc-size-8));
-  background: var(--gc-review-overlay-bg, var(--gc-elev));
+  background: var(--gc-elev);
+  box-shadow: 0 var(--gc-size-4) var(--gc-size-16) var(--gc-shadow);
   cursor: crosshair;
   touch-action: none;
 }

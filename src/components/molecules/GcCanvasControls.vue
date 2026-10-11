@@ -3,8 +3,8 @@ import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { CANVAS_ARIA, CANVAS_ICONS } from '@/constants/canvas'
 
-withDefaults(defineProps<{ zoomPercent: number; autoLayout?: boolean; autoLayoutLabel?: string; addNode?: boolean; addNodeLabel?: string }>(), { autoLayout: false, autoLayoutLabel: '', addNode: false, addNodeLabel: '' })
-const emit = defineEmits<{ zoomOut: []; zoomIn: []; fit: []; layout: []; addNode: [] }>()
+withDefaults(defineProps<{ zoomPercent: number; autoLayout?: boolean; autoLayoutLabel?: string; addNode?: boolean; addNodeLabel?: string; minimap?: boolean; minimapOpen?: boolean }>(), { autoLayout: false, autoLayoutLabel: '', addNode: false, addNodeLabel: '', minimap: false, minimapOpen: false })
+const emit = defineEmits<{ zoomOut: []; zoomIn: []; fit: []; layout: []; addNode: []; toggleMinimap: [] }>()
 </script>
 
 <template>
@@ -13,6 +13,8 @@ const emit = defineEmits<{ zoomOut: []; zoomIn: []; fit: []; layout: []; addNode
     <GcIconButton :label="CANVAS_ARIA.zoomOut" :icon="CANVAS_ICONS.zoomOut" @click="emit('zoomOut')" />
     <GcIconButton :label="CANVAS_ARIA.zoomToFit" :icon="CANVAS_ICONS.fit" @click="emit('fit')" />
     <GcIconButton :label="CANVAS_ARIA.zoomIn" :icon="CANVAS_ICONS.zoomIn" @click="emit('zoomIn')" />
+    <GcIconButton v-if="minimap" :label="CANVAS_ARIA.minimapToggle" :icon="CANVAS_ICONS.minimap"
+      :aria-expanded="minimapOpen" @click="emit('toggleMinimap')" />
     <GcButton v-if="autoLayout" size="sm" class="whitespace-nowrap" :aria-label="autoLayoutLabel" @click="emit('layout')">{{ autoLayoutLabel }}</GcButton>
   </div>
 </template>

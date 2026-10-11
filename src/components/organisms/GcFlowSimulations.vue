@@ -24,14 +24,14 @@ const { branchingNodes, choices, nodeType, canSaveVersion, pending, runSimulatio
         </GcSelect>
       </GcFormField>
     </template>
-    <template #actions><GcButton variant="primary" :disabled="!canSaveVersion || pending" data-ui="flow.simulate" @click="runSimulation">{{ FLOW_COPY.simulationRun }}</GcButton></template>
+    <template #actions><GcButton :disabled="!canSaveVersion || pending" data-ui="flow.simulate" @click="runSimulation">{{ FLOW_COPY.simulationRun }}</GcButton></template>
     <template #main><GcNodeCanvas :graph="canvasGraph" mode="view" :selected-id="currentEvent?.node_id ?? null" /></template>
     <template #inspector-actions>
       <GcIconButton icon="chevronLeft" :label="FLOW_COPY.previous" :disabled="!simulation || simulationStep === 0" data-ui="flow.previous-step" @click="simulationStep -= 1" />
       <GcIconButton icon="chevronRight" :label="FLOW_COPY.next" :disabled="!simulation || simulationStep >= simulationEvents.length - 1" data-ui="flow.next-step" @click="simulationStep += 1" />
     </template>
     <template #inspector>
-      <GcFlowStepList v-if="simulation" :events="simulationEvents" :current-step="simulationStep" @select="simulationStep = $event" />
+      <GcFlowStepList v-if="simulation" :events="simulationEvents" :nodes="simulation.definition.nodes" :current-step="simulationStep" @select="simulationStep = $event" />
       <GcEmptyState v-else icon="agents" :line="FLOW_COPY.simulationEmpty" />
     </template>
   </GcFlowTabFrame>

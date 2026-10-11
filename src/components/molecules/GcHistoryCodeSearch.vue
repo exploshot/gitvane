@@ -5,6 +5,7 @@ import { searchHistory } from '@/api/historySearch'
 import { isSuperseded } from '@/utils/superseded'
 import { HISTORY_SEARCH_COPY as copy, HISTORY_SEARCH_JOB_KEY, HISTORY_SEARCH_MAX_EXAMINED, HISTORY_SEARCH_MAX_HITS, HISTORY_SEARCH_MAX_PATTERN_BYTES, HISTORY_SEARCH_POLL_MS, HISTORY_SEARCH_SHORT_SHA_CHARS } from '@/constants/historySearch'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
 import type { HistorySearchHit, HistorySearchOutcome, JobId } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
@@ -12,6 +13,7 @@ import { issueJobId } from '@/utils/jobId'
 const props = defineProps<{ repoPath: string | null; available: boolean }>()
 const emit = defineEmits<{ reveal: [sha: string] }>()
 const tasks = useBackgroundTasksStore()
+const toasts = useToastStore()
 const requestOwner = {}
 const queryKey = `${HISTORY_SEARCH_JOB_KEY}:${crypto.randomUUID()}`
 const mode = ref<'occurrences' | 'changedLines'>('occurrences')
@@ -77,7 +79,9 @@ async function submit(): Promise<void> {
   if (input.length === 0 || new TextEncoder().encode(input).length > HISTORY_SEARCH_MAX_PATTERN_BYTES) {
     hits.value = []
     truncated.value = false
-    state.value = 'invalid'; return
+    state.value = 'invalid'
+    toasts.show({ key: queryKey, kind: 'error', message: copy.invalid })
+    return
   }
   generation += 1
   clear()
@@ -107,6 +111,7 @@ async function submit(): Promise<void> {
     hits.value = result.data.hits
     truncated.value = result.data.truncated
     state.value = 'ready'
+    if (truncated.value) toasts.show({ key: queryKey, kind: 'warning', message: copy.truncated })
     tasks.settle(task)
     taskId = null
   } catch {
@@ -132,9 +137,7 @@ async function submit(): Promise<void> {
       <button type="submit" data-ui="history-search.submit" :disabled="!available || repoPath === null || state === 'running'">{{ copy.search }}</button>
     </form>
     <p v-if="state === 'unavailable'" role="status">{{ copy.unavailable }}</p>
-    <p v-else-if="state === 'invalid'" role="status">{{ copy.invalid }}</p>
     <p v-else-if="state === 'ready' && hits.length === 0" role="status">{{ copy.empty }}</p>
-    <p v-if="truncated" role="status">{{ copy.truncated }}</p>
     <ol v-if="hits.length > 0" class="max-h-40 overflow-y-auto">
       <li v-for="hit in hits" :key="hit.sha"><button type="button" :data-history-hit="hit.sha" @click="emit('reveal', hit.sha)"><code>{{ hit.sha.slice(0, HISTORY_SEARCH_SHORT_SHA_CHARS) }}</code> {{ hit.summary }}</button></li>
     </ol>

@@ -805,19 +805,26 @@ impl GitScheduler {
                 git_engine::take_read_open_time();
                 let compute_started = Instant::now();
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    operation(context.clone())
-                }))
-                .map_err(|_| ipc(FAILED_WORKER))
-                .and_then(|result| result);
-                let open = git_engine::take_read_open_time();
-                let compute = compute_started.elapsed().saturating_sub(open);
-                let serialize_started = Instant::now();
-                let result = result.and_then(|value| {
-                    context.checkpoint()?;
-                    check_result(&value, result_bytes)?;
-                    Ok(value)
-                });
-                let serialize = serialize_started.elapsed();
+                    let result = operation(context.clone());
+                    let open = git_engine::take_read_open_time();
+                    let compute = compute_started.elapsed().saturating_sub(open);
+                    let serialize_started = Instant::now();
+                    let result = result.and_then(|value| {
+                        context.checkpoint()?;
+                        check_result(&value, result_bytes)?;
+                        Ok(value)
+                    });
+                    (result, open, compute, serialize_started.elapsed())
+                }));
+                let (result, open, compute, serialize) = match result {
+                    Ok(timed) => timed,
+                    Err(_) => (
+                        Err(ipc(FAILED_WORKER)),
+                        git_engine::take_read_open_time(),
+                        compute_started.elapsed(),
+                        Duration::ZERO,
+                    ),
+                };
                 report_slow_job(&record, queued, open, compute, serialize);
                 finish(&inner, &record, &result)?;
                 result
@@ -885,7 +892,10 @@ impl GitScheduler {
                     .is_none_or(|scope| Some(scope) == repository.as_deref())
         });
         let queued = state.records.values().try_fold(0usize, |count, record| {
-            Ok::<_, Error>(count + usize::from(!lock(&record.state)?.finished))
+            Ok::<_, Error>(
+                count
+                    + usize::from(matches!(lock(&record.state)?.progress.phase, JobPhase::Queued)),
+            )
         })?;
         if tombstoned.is_none() && queued >= self.inner.limits.records {
             return Err(Error::SchedulerSaturated {

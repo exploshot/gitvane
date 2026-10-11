@@ -1,3 +1,4 @@
+use serde::ser::{Serialize, Serializer};
 use std::future::{Future, poll_fn};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -33,6 +34,31 @@ const OPEN_REPOSITORY_POPULATION: usize = 129;
 const OPEN_REPOSITORY_REMOTE_URL: &str = "https://example.test/repository";
 const BOUNDED_LANE_WAITERS: usize = 4;
 const FIFO_RECORD_CAPACITY: usize = 5;
+
+#[derive(Debug)]
+struct PanickingResult;
+
+impl Serialize for PanickingResult {
+    fn serialize<S>(&self, _serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        panic!("result serialization failed")
+    }
+}
+
+#[tokio::test]
+async fn result_serialization_panic_finishes_the_job_with_a_typed_error() {
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let id = job("serialization-panic");
+    let error = scheduler
+        .run(GitOperationKind::Read, None, Some(id.clone()), |_| Ok(PanickingResult))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Ipc { .. }));
+    assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Failed { .. }));
+    assert_eq!(scheduler.admitted_count(), 0);
+}
 
 #[tokio::test]
 async fn job_registry_restricts_progress_and_cancellation_to_the_owning_repository() {
@@ -108,15 +134,58 @@ async fn execution_slot_waiters_count_toward_the_registered_job_bound() {
         .unwrap();
     }
     assert_eq!(waiters.len() + holders.len(), record_capacity);
-    let extra = scheduler
+    let extra_id = job("bound-overflow");
+    let extra_scheduler = scheduler.clone();
+    let extra_job = extra_id.clone();
+    let extra = tokio::spawn(async move {
+        extra_scheduler
+            .run(
+                GitOperationKind::Read,
+                Some(PathBuf::from("/repository")),
+                Some(extra_job),
+                |_| Ok(()),
+            )
+            .await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while !matches!(scheduler.poll(&extra_id), Ok(progress) if progress.phase == JobPhase::Queued) {
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    waiters.push(extra);
+    for index in waiters.len()..record_capacity {
+        let id = job(&format!("bound-additional-{index}"));
+        let pending = scheduler.clone();
+        let waiter_id = id.clone();
+        waiters.push(tokio::spawn(async move {
+            pending
+                .run(
+                    GitOperationKind::Read,
+                    Some(PathBuf::from("/repository")),
+                    Some(waiter_id),
+                    |_| Ok(()),
+                )
+                .await
+        }));
+        tokio::time::timeout(DEADLINE, async {
+            while !matches!(scheduler.poll(&id), Ok(progress) if progress.phase == JobPhase::Queued)
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    assert_eq!(waiters.len(), record_capacity);
+    let rejected = scheduler
         .run(
             GitOperationKind::Read,
             Some(PathBuf::from("/repository")),
-            Some(job("bound-overflow")),
+            Some(job("bound-rejected")),
             |_| Ok(()),
         )
         .await;
-    assert!(matches!(extra, Err(Error::SchedulerSaturated { queued, capacity })
+    assert!(matches!(rejected, Err(Error::SchedulerSaturated { queued, capacity })
         if queued as usize == record_capacity && capacity as usize == record_capacity));
     for (_, release) in &holders {
         release.send(()).unwrap();

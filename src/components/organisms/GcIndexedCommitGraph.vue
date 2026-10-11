@@ -239,6 +239,11 @@ function indexedNode(position: number): CommitNode | undefined {
 const indexedLayout = computed(() => history.retiredLayout.value.size === 0 ? history.layout.value
   : new Map([...history.retiredLayout.value, ...history.layout.value]))
 const toasts = useToastStore()
+watch([insightsState, insightsError], ([state, error]) => {
+  if (state === 'error' && error !== null && history.error.value === null) {
+    toasts.show({ key: `graph-insights:${props.repositoryKey}`, kind: 'error', message: GRAPH_INSIGHTS_COPY.failed, details: error })
+  }
+})
 const repositoryStore = useRepositoryStore()
 const { commitIndexError } = storeToRefs(repositoryStore)
 watch([() => props.repositoryKey, history.error, commitIndexError], ([repositoryKey, historyError, indexError], previous) => {
@@ -677,7 +682,6 @@ async function keydown(event: KeyboardEvent): Promise<void> {
     <div class="shrink-0 border-b border-bd px-gc-8 py-gc-4 text-gc-11_5 text-tx2">
       <button data-ui="graph-insights.toggle" type="button" class="underline" @click="insightsEnabled = !insightsEnabled">{{ insightsEnabled ? GRAPH_INSIGHTS_COPY.hide : GRAPH_INSIGHTS_COPY.show }}</button>
       <span v-if="insightsState === 'unavailable'" data-ui="graph-insights.unavailable" role="status" class="ml-gc-8">{{ GRAPH_INSIGHTS_COPY.unavailable }}</span>
-      <span v-else-if="insightsState === 'error'" data-ui="graph-insights.error" role="alert" class="ml-gc-8">{{ insightsError }}</span>
       <div v-else-if="insightsState === 'ready' && dateMap !== null" class="mt-gc-4 flex flex-col gap-gc-4">
         <label class="flex items-center gap-gc-4">{{ GRAPH_INSIGHTS_COPY.overlay }}
           <select data-ui="graph-insights.metric" class="rounded border border-bd bg-bg px-gc-4" :value="heatMetric" @change="metricInput">

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcHistoryCodeSearch from '@/components/molecules/GcHistoryCodeSearch.vue'
 import { HISTORY_SEARCH_COPY, HISTORY_SEARCH_POLL_MS } from '@/constants/historySearch'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
 
 const commands = vi.hoisted(() => ({ issueJobSequence: vi.fn(), getJobProgress: vi.fn(), cancelJob: vi.fn() }))
 const api = vi.hoisted(() => ({ searchHistory: vi.fn() }))
@@ -78,6 +79,21 @@ it('rejects malformed search results without showing misleading hits', async () 
   await flushPromises()
   expect(wrapper.find('[data-history-hit]').exists()).toBe(false)
   expect(wrapper.get('[role="status"]').text()).toContain('unavailable')
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  expect(useToastStore().items).toEqual([expect.objectContaining({ message: HISTORY_SEARCH_COPY.invalidResult })])
+})
+
+it('publishes invalid input and truncation without inline notices', async () => {
+  api.searchHistory.mockResolvedValue({ status: 'ok', data: { hits: [], examined: 1, truncated: true } })
+  const wrapper = mount(GcHistoryCodeSearch, { props: { repoPath: '/repo', available: true }, global: { plugins: [createPinia()] } })
+  await wrapper.get('form').trigger('submit')
+  expect(wrapper.text()).not.toContain(HISTORY_SEARCH_COPY.invalid)
+  expect(useToastStore().items).toEqual([expect.objectContaining({ message: HISTORY_SEARCH_COPY.invalid })])
+  await wrapper.get('[data-ui="history-search.pattern"]').setValue('code')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.text()).not.toContain(HISTORY_SEARCH_COPY.truncated)
+  expect(useToastStore().items).toEqual([expect.objectContaining({ message: HISTORY_SEARCH_COPY.truncated })])
 })
 
 it('cancels a running job and ignores its late result', async () => {

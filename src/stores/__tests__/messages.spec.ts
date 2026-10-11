@@ -11,13 +11,14 @@ beforeEach(() => {
   vi.useRealTimers()
 })
 
-it('records credential store unavailability once per account for the session', () => {
+it('records credential store unavailability once for the session across accounts', () => {
   const messages = useMessagesStore()
   for (const account of ['one', 'one', 'two']) messages.add({
     key: 'keychain', failure: { kind: 'provider', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: account },
     severity: 'error', source: 'Provider', text: 'Keychain access is waiting for approval.',
   })
-  expect(messages.items).toHaveLength(2)
+  expect(messages.items).toHaveLength(1)
+  expect(useToastStore().items).toHaveLength(1)
   messages.clear()
   messages.add({ key: 'again', failure: { kind: 'provider', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: 'one' },
     severity: 'error', source: 'Provider', text: 'Keychain access is waiting for approval.' })

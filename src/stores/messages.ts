@@ -39,7 +39,7 @@ function failureIdentity(input: MessageInput): MessageIdentity {
 }
 
 export const useMessagesStore = defineStore('messages', {
-  state: () => ({ items: [] as Message[], sequence: 0, credentialStoreAccounts: [] as string[] }),
+  state: () => ({ items: [] as Message[], sequence: 0, credentialStoreReported: false }),
   getters: {
     unread: state => ({
       error: state.items.filter(item => !item.read && item.severity === 'error').length,
@@ -50,17 +50,14 @@ export const useMessagesStore = defineStore('messages', {
   actions: {
     add(input: MessageInput): number {
       if (input.failure?.code !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(input.failure.code)) return 0
-      const credentialAccount = input.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE
-        ? input.failure.provider ?? input.failure.repository ?? input.key : null
-      if (credentialAccount !== null) {
-        if (this.credentialStoreAccounts.includes(credentialAccount)) return 0
-        this.credentialStoreAccounts.push(credentialAccount)
+      if (input.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
+        if (this.credentialStoreReported) return 0
+        this.credentialStoreReported = true
       }
       const timestamp = Date.now()
       const key = input.key
       const identity = failureIdentity(input)
-      const previous = this.items.find(item => (credentialAccount === null || credentialAccount === (item.failure?.provider ?? item.failure?.repository ?? item.key))
-        && (item.key === key || item.identity.kind === identity.kind && item.identity.subject === identity.subject)
+      const previous = this.items.find(item => (item.key === key || item.identity.kind === identity.kind && item.identity.subject === identity.subject)
         && (input.identity !== undefined || input.failure !== undefined || timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS))
       if (previous !== undefined) {
         previous.count += 1

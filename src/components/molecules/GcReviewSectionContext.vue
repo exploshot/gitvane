@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
-import GcReviewKindBadge from '@/components/atoms/GcReviewKindBadge.vue'
-import GcReviewPriorityBadge from '@/components/atoms/GcReviewPriorityBadge.vue'
+import GcReviewBadge from '@/components/atoms/GcReviewBadge.vue'
 import { buildReviewConstellation, reviewCanvasSectionNodeId } from '@/composables/useReviewConstellationLayout'
 import { REVIEW_DETAIL_PANE_COPY as copy, REVIEW_ROLE_LABELS, REVIEW_SIGNAL_LABELS, REVIEW_RELATION_LABELS } from '@/constants/reviewDetailPane'
 import type { ReviewAnalysis, ReviewNodeId } from '@/types/generated/bindings'
@@ -127,7 +126,7 @@ const signals = computed(() => selected.value?.ranking.scoreBreakdown.filter(sig
 
 <template>
   <div v-if="selected && file" class="review-section-context" data-review-section-context>
-    <div class="review-section-badges"><GcReviewKindBadge :kind="selected.changeKind" /><GcReviewPriorityBadge :priority="selected.reviewPriority" /></div>
+    <div class="review-section-badges"><GcReviewBadge variant="kind" :value="selected.changeKind" /><GcReviewBadge variant="priority" :value="selected.reviewPriority" /></div>
     <h2>{{ section?.title ?? file.path }}</h2>
     <p class="review-section-path">{{ file.path }}<template v-for="range in section?.changedLineRanges ?? []" :key="`${range.side}:${range.lineStart}:${range.lineEnd}`">:{{ copy.lineRange(range.lineStart, range.lineEnd) }}</template></p>
     <p v-if="symbol !== null" class="review-section-symbol">{{ copy.symbol }} <code>{{ symbol }}</code></p>

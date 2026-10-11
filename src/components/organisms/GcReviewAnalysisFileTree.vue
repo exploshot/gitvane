@@ -4,9 +4,8 @@ import { computed } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
-import GcReviewKindBadge from '@/components/atoms/GcReviewKindBadge.vue'
+import GcReviewBadge from '@/components/atoms/GcReviewBadge.vue'
 import GcReviewNodeCard from '@/components/organisms/GcReviewNodeCard.vue'
-import GcReviewPriorityBadge from '@/components/atoms/GcReviewPriorityBadge.vue'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
@@ -120,8 +119,8 @@ function toggle(nodeId: ReviewNodeId): void {
       <GcButton unstyled type="button" :disabled="marks.pending || marks.scope === null" :aria-label="fileMarkLabel" :title="fileMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : fileMarkLabel" @click="marks.toggle(fileNode)">{{ fileMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : fileMarkLabel }}</GcButton>
       <div class="review-analysis-file-badges">
         <span v-if="hotspot" class="review-analysis-hotspot" :title="copy.hotspotDetail(hotspot)">{{ copy.hotspotBadge(hotspot) }}</span>
-        <GcReviewKindBadge :kind="file.changeKind" />
-        <GcReviewPriorityBadge :priority="file.reviewPriority" />
+        <GcReviewBadge variant="kind" :value="file.changeKind" />
+        <GcReviewBadge variant="priority" :value="file.reviewPriority" />
       </div>
     </header>
     <div v-if="showSections && expanded && !unavailable" class="review-analysis-sections">

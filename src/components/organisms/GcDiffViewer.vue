@@ -8,7 +8,7 @@ import { storeToRefs } from 'pinia'
 import { computed, reactive, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcCard from '@/components/atoms/GcCard.vue'
+import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
 import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
@@ -91,7 +91,7 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
 </script>
 
 <template>
-  <GcCard class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+  <GcIsland class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
     <section :aria-label="DIFF_COPY.heading" :aria-busy="diffLoadState === 'loading'" class="flex min-h-0 min-w-0 flex-1 flex-col text-tx">
       <form v-if="!fixedTarget" class="flex flex-wrap items-center gap-gc-8 border-b border-bd p-gc-12" @submit.prevent="store.loadDiff()">
         <GcSectionLabel :label="DIFF_COPY.heading" />
@@ -167,5 +167,5 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
         </div>
       </div>
     </section>
-  </GcCard>
+  </GcIsland>
 </template>

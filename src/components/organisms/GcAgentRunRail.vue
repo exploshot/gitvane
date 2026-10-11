@@ -2,7 +2,6 @@
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcCard from '@/components/atoms/GcCard.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { AGENT_RAIL_GROUPS, AGENT_RUN_COPY, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
@@ -142,7 +141,7 @@ defineEmits<{
                   {{ agentRuns.owners.length }} {{ ownershipOpen ? '⌄' : '›' }}
                 </span>
               </GcButton>
-              <GcCard
+              <GcIsland
                 v-show="ownershipOpen"
                 class="agents-ownership"
                 data-ui="agent-runs.worktrees"
@@ -178,7 +177,7 @@ defineEmits<{
                     </span>
                   </li>
                 </ul>
-              </GcCard>
+              </GcIsland>
             </div>
           </GcIsland>
 </template>

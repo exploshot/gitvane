@@ -5,7 +5,7 @@ import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcCard from '@/components/atoms/GcCard.vue'
+import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcRebaseStep from '@/components/molecules/GcRebaseStep.vue'
 import GcRebaseRecoveryList from '@/components/molecules/GcRebaseRecoveryList.vue'
@@ -67,7 +67,7 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
 
 <template>
   <section :aria-label="REBASE_COPY.heading" :aria-busy="session?.busy === true" class="min-w-0">
-    <GcCard class="flex flex-col gap-gc-12 p-gc-16">
+    <GcIsland class="flex flex-col gap-gc-12 p-gc-16">
       <h2 class="text-gc-15 font-semibold text-tx">{{ REBASE_COPY.heading }}</h2>
       <p v-if="!session || repoPath === null" class="text-gc-13 text-tx2">{{ REBASE_COPY.idle }}</p>
       <template v-else>
@@ -95,13 +95,13 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
           </template>
         </div>
         <GcConflictResolutionPanel v-if="sequencerPath !== null" :repo-path="sequencerPath" class="min-h-0" />
-        <GcCard v-if="session.abortConfirmation" role="alertdialog" :aria-label="REBASE_COPY.abort" class="flex flex-col gap-gc-8 p-gc-12" @keydown.esc="rebase.cancelAbort(repoPath)">
+        <GcIsland v-if="session.abortConfirmation" role="alertdialog" :aria-label="REBASE_COPY.abort" class="flex flex-col gap-gc-8 p-gc-12" @keydown.esc="rebase.cancelAbort(repoPath)">
           <p class="break-all font-mono text-gc-12 text-tx2">{{ session.abortConfirmation.pause.sequencerPath }}</p>
           <div class="flex gap-gc-8">
             <GcButton autofocus data-rebase-abort-cancel @click="rebase.cancelAbort(repoPath)">{{ REBASE_COPY.cancelAbort }}</GcButton>
             <GcButton :disabled="session.busy" data-rebase-abort-confirm @click="rebase.confirmAbort(repoPath)">{{ REBASE_COPY.confirmAbort }}</GcButton>
           </div>
-        </GcCard>
+        </GcIsland>
         <fieldset :disabled="session.busy || !!session.execution?.pause || session.executionFailed || loadState !== 'ready'" class="flex flex-col gap-gc-8">
           <label class="flex flex-col gap-gc-4 text-gc-12 text-tx2">
             {{ REBASE_COPY.upstream }}
@@ -132,6 +132,6 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
           <GcButton :disabled="locked || recoveriesLoading || !rows.length" variant="primary" @click="rebase.executePlan(repoPath, activeTabId)">{{ REBASE_COPY.execute }}</GcButton>
         </template>
       </template>
-    </GcCard>
+    </GcIsland>
   </section>
 </template>

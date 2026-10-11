@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcCard from '@/components/atoms/GcCard.vue'
+import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcIssueFields from '@/components/molecules/GcIssueFields.vue'
@@ -32,7 +32,7 @@ const {
       :loading="loading" :tracker-loading="trackerLoading" @refresh="refresh()"
     />
     <div class="issue-content">
-      <GcCard class="issue-card">
+      <GcIsland class="issue-card">
         <div class="issue-main">
           <GcEmptyState v-if="state.kind === 'credentialStoreUnavailable'" data-ui="issues.credential-store-unavailable" icon="warning" :line="CREDENTIAL_STORE_COPY.unavailable" :detail="CREDENTIAL_STORE_COPY.detail">
             <GcButton @click="retryCredentialStore(async () => { await useProvidersStore().loadAccounts(); await resolve(repoPath) })">{{ CREDENTIAL_STORE_COPY.retry }}</GcButton>
@@ -109,7 +109,7 @@ const {
             <div class="issue-detail-actions"><GcButton unstyled type="button" :disabled="starting" @click="startEntry(selected)">{{ copy.startWork }}</GcButton><GcButton unstyled type="button" :disabled="opening" @click="openEntry(selected)">{{ copy.open }}</GcButton></div>
           </div>
         </aside>
-      </GcCard>
+      </GcIsland>
       <p class="issue-shortcuts">{{ copy.shortcutHint }}</p>
     </div>
   </section>

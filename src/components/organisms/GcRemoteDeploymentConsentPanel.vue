@@ -3,6 +3,7 @@ import { onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
+import GcGrantRow from '@/components/molecules/GcGrantRow.vue'
 import { useRemoteDeploymentConsent } from '@/composables/useRemoteDeploymentConsent'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { formatGrantedAt } from '@/constants/repositoryGrants'
@@ -65,24 +66,21 @@ async function confirmRevoke(): Promise<void> {
     <p v-if="!listing && listError === null && grants.length === 0" data-ui="remote-consent-grants.empty" class="text-tx2">{{ copy.empty }}</p>
 
     <ul v-if="grants.length > 0" data-ui="remote-consent-grants.list" class="flex flex-col gap-gc-8">
-      <li
-        v-for="grant in grants" :key="remoteDeploymentConsentKey(grant)" data-ui="remote-consent-grants.row"
-        class="flex min-w-0 items-center gap-gc-12 rounded-gc-8 border border-bd p-gc-10"
-      >
-        <div class="min-w-0 flex-1">
-          <p data-ui="remote-consent-grants.row.host" class="truncate font-mono text-gc-13">{{ grant.user ? `${grant.user}@` : '' }}{{ grant.host }}:{{ grant.port === SSH_CONFIG_PORT ? copy.configuredPort : grant.port }}</p>
-          <p v-if="grant.proxyCommand" data-ui="remote-consent-grants.row.proxy-command" class="break-all font-mono text-gc-11_5 text-tx2">{{ copy.proxyCommand }}: {{ grant.proxyCommand }}</p>
-          <p v-if="grant.proxyJump" data-ui="remote-consent-grants.row.proxy-jump" class="break-all font-mono text-gc-11_5 text-tx2">{{ copy.proxyJump }}: {{ grant.proxyJump }}</p>
-          <p data-ui="remote-consent-grants.row.granted" class="text-gc-11_5 text-tx2">{{ copy.granted }}: {{ formatGrantedAt(grant.grantedAtUnixSeconds) }}</p>
-          <p data-ui="remote-consent-grants.row.build" class="text-gc-11_5 text-tx2">{{ copy.build }}: {{ grant.artifacts.map(artifact => artifact.binaryVersion).join(', ') }}</p>
-        </div>
-        <GcButton
-          data-ui="remote-consent-grants.row.revoke"
-          variant="secondary"
-          :disabled="revocationPending || revokingKey === remoteDeploymentConsentKey(grant)"
-          @click="requestRevoke(grant)"
-        >{{ revokingKey === remoteDeploymentConsentKey(grant) ? copy.revoking : copy.revoke }}</GcButton>
-      </li>
+      <GcGrantRow v-for="grant in grants" :key="remoteDeploymentConsentKey(grant)" ui="remote-consent-grants.row">
+        <p data-ui="remote-consent-grants.row.host" class="truncate font-mono text-gc-13">{{ grant.user ? `${grant.user}@` : '' }}{{ grant.host }}:{{ grant.port === SSH_CONFIG_PORT ? copy.configuredPort : grant.port }}</p>
+        <p v-if="grant.proxyCommand" data-ui="remote-consent-grants.row.proxy-command" class="break-all font-mono text-gc-11_5 text-tx2">{{ copy.proxyCommand }}: {{ grant.proxyCommand }}</p>
+        <p v-if="grant.proxyJump" data-ui="remote-consent-grants.row.proxy-jump" class="break-all font-mono text-gc-11_5 text-tx2">{{ copy.proxyJump }}: {{ grant.proxyJump }}</p>
+        <p data-ui="remote-consent-grants.row.granted" class="text-gc-11_5 text-tx2">{{ copy.granted }}: {{ formatGrantedAt(grant.grantedAtUnixSeconds) }}</p>
+        <p data-ui="remote-consent-grants.row.build" class="text-gc-11_5 text-tx2">{{ copy.build }}: {{ grant.artifacts.map(artifact => artifact.binaryVersion).join(', ') }}</p>
+        <template #trailing>
+          <GcButton
+            data-ui="remote-consent-grants.row.revoke"
+            variant="secondary"
+            :disabled="revocationPending || revokingKey === remoteDeploymentConsentKey(grant)"
+            @click="requestRevoke(grant)"
+          >{{ revokingKey === remoteDeploymentConsentKey(grant) ? copy.revoking : copy.revoke }}</GcButton>
+        </template>
+      </GcGrantRow>
     </ul>
 
     <GcModal v-if="pendingRevoke !== null" open role="alertdialog" :title="copy.confirmTitle(pendingRevoke.host)" @close="cancelRevoke">

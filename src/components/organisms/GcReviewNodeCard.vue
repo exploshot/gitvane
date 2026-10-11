@@ -3,8 +3,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcReviewKindBadge from '@/components/atoms/GcReviewKindBadge.vue'
-import GcReviewPriorityBadge from '@/components/atoms/GcReviewPriorityBadge.vue'
+import GcReviewBadge from '@/components/atoms/GcReviewBadge.vue'
 import {
   REVIEW_ANALYSIS_COPY as copy,
   REVIEW_DISCLOSURE_ICONS,
@@ -71,8 +70,8 @@ function isSelected(anchor: ReviewAnchor): boolean {
       <GcButton size="content" variant="ghost" type="button" :disabled="marks.pending || marks.scope === null" :aria-label="markLabel" :title="markStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : markLabel" @click="marks.toggle(nodeId)">{{ markStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : markLabel }}</GcButton>
     </header>
     <div class="review-node-meta">
-      <GcReviewKindBadge :kind="section.changeKind" />
-      <GcReviewPriorityBadge :priority="section.reviewPriority" />
+      <GcReviewBadge variant="kind" :value="section.changeKind" />
+      <GcReviewBadge variant="priority" :value="section.reviewPriority" />
     </div>
     <div
       v-if="previewAnchors.length > 0"

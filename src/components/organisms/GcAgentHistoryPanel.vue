@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcCard from '@/components/atoms/GcCard.vue'
+import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -203,7 +203,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <GcCard class="p-gc-14" data-ui="agent-history.panel">
+  <GcIsland class="p-gc-14" data-ui="agent-history.panel">
     <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_RUN_COPY.history }}</h2>
     <div v-if="phase === 'loading'" />
     <div v-else-if="phase === 'unavailable'" />
@@ -267,5 +267,5 @@ onBeforeUnmount(() => {
         </ol>
       </div>
     </section>
-  </GcCard>
+  </GcIsland>
 </template>

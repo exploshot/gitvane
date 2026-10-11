@@ -150,7 +150,7 @@ function activate(active: boolean): void {
         <GcButton size="row" :disabled="tooling.busy" @click="tooling.refreshCalls()">{{ copy.auditRefresh }}</GcButton>
       </div>
       <p class="text-gc-12 text-tx3">{{ copy.argumentsHidden }}</p>
-      <p v-else-if="tooling.calls.length === 0">{{ copy.auditEmpty }}</p>
+      <p v-if="tooling.calls.length === 0">{{ copy.auditEmpty }}</p>
       <ol v-else class="divide-y divide-bd">
         <li v-for="call in tooling.calls" :key="call.sequence" class="break-all py-gc-8 text-gc-12 text-tx2">
           <p>{{ call.sequence }} · {{ call.server }} · {{ call.tool }} · {{ toolDecisionLabel(call.decision) }}</p>

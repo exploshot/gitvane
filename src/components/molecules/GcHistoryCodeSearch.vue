@@ -132,7 +132,7 @@ async function submit(): Promise<void> {
       <input v-model="path" data-ui="history-search.path" :aria-label="copy.path" :placeholder="copy.path">
       <button type="submit" data-ui="history-search.submit" :disabled="!available || repoPath === null || state === 'running'">{{ copy.search }}</button>
     </form>
-    <p v-else-if="state === 'ready' && hits.length === 0" role="status">{{ copy.empty }}</p>
+    <p v-if="state === 'ready' && hits.length === 0" role="status">{{ copy.empty }}</p>
     <ol v-if="hits.length > 0" class="max-h-40 overflow-y-auto">
       <li v-for="hit in hits" :key="hit.sha"><button type="button" :data-history-hit="hit.sha" @click="emit('reveal', hit.sha)"><code>{{ hit.sha.slice(0, HISTORY_SEARCH_SHORT_SHA_CHARS) }}</code> {{ hit.summary }}</button></li>
     </ol>

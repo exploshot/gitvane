@@ -1060,7 +1060,7 @@ defineExpose({
                     data-review-canvas-diff
                     :aria-busy="!props.fileDiffs[placed.card.fileId]?.error && (props.fileDiffs[placed.card.fileId]?.loading || diffFor(placed.card.fileId) === null)"
                   >
-                    <div v-else-if="diffFor(placed.card.fileId) === null" class="review-canvas-expanded-pending" :aria-label="nodeCopy.diffLoading">
+                    <div v-if="diffFor(placed.card.fileId) === null" class="review-canvas-expanded-pending" :aria-label="nodeCopy.diffLoading">
                       <span v-for="line in REVIEW_CANVAS_CARD_PREVIEW_LINES" :key="line" class="review-canvas-expanded-skeleton-line" aria-hidden="true" />
                     </div>
                     <div

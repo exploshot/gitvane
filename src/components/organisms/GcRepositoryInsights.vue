@@ -235,7 +235,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
           :aria-pressed="grouping === period" @click="grouping = period">{{ copy[period] }}</button>
       </div>
     </div>
-    <div v-else-if="activity?.state === 'unavailable'" data-ui="insights.unavailable" />
+    <div v-if="activity?.state === 'unavailable'" data-ui="insights.unavailable" />
     <template v-else-if="available !== null">
       <section :aria-label="copy.calendar" class="rounded-gc-8 border border-bd bg-panel p-gc-14">
         <h3 class="mb-gc-10 font-semibold">{{ copy.calendar }}</h3>

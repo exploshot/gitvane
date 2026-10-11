@@ -7,10 +7,21 @@ export const INSIGHTS_HOURS = 24
 export const INSIGHTS_SECONDS_PER_MINUTE = 60
 export const INSIGHTS_MINUTES_PER_HOUR = 60
 export const INSIGHTS_EPOCH_WEEKDAY_OFFSET = 3
-export const INSIGHTS_MIN_BAR_PERCENT = 4
 export const INSIGHTS_PERCENT = 100
 export const INSIGHTS_SHORT_SHA_LENGTH = 8
 export const INSIGHTS_DATE_CHARS = 10
+export const INSIGHTS_CALENDAR_DAYS = 366
+export const INSIGHTS_CHART_WIDTH = 1000
+export const INSIGHTS_CHART_HEIGHT = 240
+export const INSIGHTS_CHART_TOP = 12
+export const INSIGHTS_CHART_BOTTOM = 200
+export const INSIGHTS_AXIS_TICKS = 4
+export const INSIGHTS_DATE_TICKS = 5
+export const INSIGHTS_PUNCH_MIN_RADIUS = 3
+export const INSIGHTS_PUNCH_MAX_RADIUS = 10
+export const INSIGHTS_PUNCH_HOUR_LABEL_STEP = 4
+export const INSIGHTS_CHART_POINT_RADIUS = 4
+export const INSIGHTS_DATE_PRESETS = [30, 90, 365, 0] as const
 export const INSIGHTS_GROUPINGS = ['day', 'week', 'month'] as const
 export const INSIGHTS_WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
 export const INSIGHTS_HEAT_CLASSES = ['bg-elev2', 'bg-green/20', 'bg-green/40', 'bg-green/65', 'bg-green'] as const
@@ -19,6 +30,21 @@ export const INSIGHTS_COPY = {
   heading: 'Repository insights',
   tab: 'Insights',
   calendar: 'Contribution calendar',
+  calendarWindow: 'Showing the latest year of contributions',
+  less: 'Less',
+  moreActivity: 'More',
+  activity: 'Activity',
+  dateRange: 'Date range',
+  all: 'All',
+  days: (count: number) => `${count}d`,
+  activeDays: 'Active days',
+  totalCommits: 'Total commits',
+  totalAdditions: 'Total additions',
+  totalDeletions: 'Total deletions',
+  noActivity: 'No activity in this date range',
+  loadingState: 'Preparing repository activity…',
+  volumeSummary: (count: string) => `${count} commits in this range`,
+  churnSummary: (added: string, deleted: string) => `${added} added · ${deleted} deleted`,
   punchCard: 'Commit times (UTC)',
   timezone: 'UTC',
   volume: 'Commit volume',

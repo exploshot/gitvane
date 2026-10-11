@@ -71,8 +71,8 @@ describe('repository insights', () => {
     await flushPromises()
     const pending: Array<(value: unknown) => void> = []
     commands.getRepositoryActivity.mockImplementation(() => new Promise<unknown>(resolve => { pending.push(resolve) }))
-    await wrapper.get('[data-ui="insights.from"]').setValue(String(today - 1))
-    await wrapper.get('[data-ui="insights.from"]').setValue(String(today))
+    await wrapper.get('[data-ui="insights.from"]').setValue(new Date((today - 1) * INSIGHTS_DAY_MS).toISOString().slice(0, 10))
+    await wrapper.get('[data-ui="insights.from"]').setValue(new Date(today * INSIGHTS_DAY_MS).toISOString().slice(0, 10))
     expect(pending.length).toBe(2)
     pending[1]?.({ status: 'ok', data: activity() })
     await flushPromises()
@@ -99,7 +99,7 @@ describe('repository insights', () => {
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
     expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
     expect(commands.getRepositoryActivity).not.toHaveBeenCalled()
-    await wrapper.get('[data-ui="insights.from"]').setValue(String(today))
+    await wrapper.get('[data-ui="insights.from"]').setValue(new Date(today * INSIGHTS_DAY_MS).toISOString().slice(0, 10))
     await wrapper.get('[role="group"] button:not([aria-pressed="true"])').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
@@ -114,7 +114,7 @@ describe('repository insights', () => {
     await flushPromises()
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
     commands.getRepositoryActivity.mockReturnValueOnce(new Promise(() => {}))
-    await wrapper.get('[data-ui="insights.from"]').setValue(String(today))
+    await wrapper.get('[data-ui="insights.from"]').setValue(new Date(today * INSIGHTS_DAY_MS).toISOString().slice(0, 10))
     expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(2)
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
   })
@@ -207,7 +207,7 @@ describe('repository insights', () => {
     const wrapper = mountInsights()
     await flushPromises()
     await vi.advanceTimersByTimeAsync(INSIGHTS_POLL_MS)
-    await wrapper.get('[data-ui="insights.from"]').setValue(String(today))
+    await wrapper.get('[data-ui="insights.from"]').setValue(new Date(today * INSIGHTS_DAY_MS).toISOString().slice(0, 10))
     await flushPromises()
     resolveProgress({ status: 'error', error: { code: 'validation', message: 'Old progress failed' } })
     await flushPromises()
@@ -239,10 +239,10 @@ describe('repository insights', () => {
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
     expect(wrapper.findAll('section[aria-label="Contribution calendar"] button:not(:disabled)').length).toBeGreaterThanOrEqual(1)
     expect(wrapper.findAll('section[aria-label="Commit times (UTC)"] button:not(:disabled)').length).toBeGreaterThanOrEqual(1)
-    expect(wrapper.findAll('section[aria-label="Commit volume"] button').length).toBeGreaterThanOrEqual(1)
-    expect(wrapper.findAll('section[aria-label="Lines added and deleted"] button').length).toBeGreaterThanOrEqual(2)
+    expect(wrapper.findAll('section[aria-label="Commit volume"] svg').length).toBeGreaterThanOrEqual(1)
+    expect(wrapper.findAll('section[aria-label="Lines added and deleted"] svg').length).toBe(1)
     expect(wrapper.findAll('section[aria-label="Largest commits"] button').length).toBeGreaterThanOrEqual(1)
-    await wrapper.get('[data-ui="insights.from"]').setValue(String(today))
+    await wrapper.get('[data-ui="insights.from"]').setValue(new Date(today * INSIGHTS_DAY_MS).toISOString().slice(0, 10))
     await flushPromises()
     expect(commands.getRepositoryActivity).toHaveBeenLastCalledWith('/repo', 'snapshot', expect.objectContaining({ fromDay: today, throughDay: today }))
     await wrapper.get('section[aria-label="Contribution calendar"] button:not(:disabled)').trigger('click')
@@ -263,28 +263,54 @@ describe('repository insights', () => {
     expect(commands.getRepositoryActivity).toHaveBeenLastCalledWith('/repo', 'snapshot', expect.objectContaining({
       selection: expect.objectContaining({ hour: 0, weekday: (today + 3) % INSIGHTS_WEEKDAYS.length }),
     }))
-    await wrapper.get('section[aria-label="Commit volume"] button').trigger('click')
+    await wrapper.get('section[aria-label="Commit volume"] svg').trigger('click')
     await flushPromises()
     expect(commands.getRepositoryActivity).toHaveBeenLastCalledWith('/repo', 'snapshot', expect.objectContaining({
-      selection: expect.objectContaining({ fromDay: today, weekday: null, hour: null }),
+      selection: expect.objectContaining({ fromDay: today - (today + 3) % INSIGHTS_WEEKDAYS.length, weekday: null, hour: null }),
     }))
-    await wrapper.get('section[aria-label="Lines added and deleted"] button').trigger('click')
+    await wrapper.get('section[aria-label="Lines added and deleted"] svg').trigger('click')
     await flushPromises()
     expect(commands.getRepositoryActivity).toHaveBeenLastCalledWith('/repo', 'snapshot', expect.objectContaining({
-      selection: expect.objectContaining({ fromDay: today, weekday: null, hour: null }),
+      selection: expect.objectContaining({ fromDay: today - (today + 3) % INSIGHTS_WEEKDAYS.length, weekday: null, hour: null }),
     }))
   })
 
-  it('renders zero churn with zero height', async () => {
-    commands.getRepositoryActivity.mockResolvedValue({
-      status: 'ok',
-      data: { ...activity(), volume: [{ startDay: today, commits: 1, additions: 7, deletions: 0 }] },
-    })
+  it('shows totals, date presets, axes, legends, and explicit author unavailability', async () => {
     const wrapper = mountInsights()
     await flushPromises()
-    const bars = wrapper.findAll('section[aria-label="Lines added and deleted"] button')
-    expect(bars.length).toBeGreaterThanOrEqual(2)
-    expect(bars[1]?.attributes('style')).toContain('height: 0%')
-    expect(bars[1]?.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('.insights-stats').text()).toContain('Total commits1')
+    expect(wrapper.find('.insights-stats').text()).toContain('Active days1')
+    expect(wrapper.find('.insights-stats [title]').attributes('title')).toContain('not included')
+    expect(wrapper.findAll('.insights-legend-square')).toHaveLength(5)
+    expect(wrapper.findAll('.insights-legend-dot')).toHaveLength(5)
+    expect(wrapper.findAll('.insights-y-axis')).toHaveLength(2)
+    expect(wrapper.findAll('.insights-x-axis')).toHaveLength(2)
+    await wrapper.get('.insights-presets button:first-child').trigger('click')
+    await flushPromises()
+    expect(commands.getRepositoryActivity).toHaveBeenLastCalledWith('/repo', 'snapshot', expect.objectContaining({
+      fromDay: today - 29, throughDay: today,
+    }))
+  })
+
+  it('fills missing daily buckets and shows hover values across the full chart width', async () => {
+    const wrapper = mountInsights()
+    await flushPromises()
+    await wrapper.get('section[aria-label="Commit volume"] [role="group"] button:first-child').trigger('click')
+    await flushPromises()
+    const path = wrapper.get('.insights-volume-line').attributes('d') ?? ''
+    expect(path.split('L')).toHaveLength(365)
+    await wrapper.get('section[aria-label="Commit volume"] svg').trigger('mousemove')
+    expect(wrapper.get('section[aria-label="Commit volume"] .insights-tooltip').text()).toContain('1 commits')
+  })
+
+  it('shows a real empty state without chart paths when the selected range has no activity', async () => {
+    commands.getRepositoryActivity.mockResolvedValue({ status: 'ok', data: {
+      ...activity(), calendar: [], volume: [], largest: [],
+    } })
+    const wrapper = mountInsights()
+    await flushPromises()
+    expect(wrapper.findAll('.insights-chart-empty')).toHaveLength(2)
+    expect(wrapper.find('.insights-stats').text()).toContain('Total commits0')
+    expect(wrapper.findAll('.insights-volume-line')).toHaveLength(0)
   })
 })

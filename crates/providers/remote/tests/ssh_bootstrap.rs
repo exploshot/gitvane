@@ -9,7 +9,7 @@ use providers_remote::{
     verify_daemon_artifact_bundle,
 };
 use sha2::{Digest, Sha256};
-use shared_errors::{RemoteConnectError, RemoteConnectPhase};
+use shared_errors::{Error, MicroVmRefusal, MicroVmStage, RemoteConnectError, RemoteConnectPhase};
 use std::fs;
 use std::io::Write;
 use std::os::fd::AsRawFd;
@@ -324,7 +324,7 @@ async fn cancelled_prepared_runtime_is_discarded_before_staging_cleanup() {
 }
 
 #[tokio::test]
-async fn remote_staged_bundle_passes_guest_preflight_on_fake_host() {
+async fn remote_staged_bundle_refuses_unpublished_guest_on_fake_host() {
     let fixture = Fixture::new("normal", HELPER);
     let resources = resource_fixture(fixture.root.path());
     let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
@@ -342,8 +342,13 @@ async fn remote_staged_bundle_passes_guest_preflight_on_fake_host() {
     let app_data = fixture.root.path().join("app-data");
     fs::create_dir(&app_data).unwrap();
     fs::set_permissions(&app_data, fs::Permissions::from_mode(0o700)).unwrap();
-    let bundle = MicroVmBundle::locate(&installed, &app_data).unwrap();
-    assert!(bundle.worker_backend().is_ok());
+    assert!(matches!(
+        MicroVmBundle::locate(&installed, &app_data),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::GuestImageNotPublished,
+        })
+    ));
     assert_eq!(fs::read(installed.join("guest-image/kernel")).unwrap(), KERNEL_BYTES);
     assert_eq!(fs::read(installed.join("sidecars/virtiofsd")).unwrap(), SIDECAR_BYTES);
     owner.shutdown().await.unwrap();

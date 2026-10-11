@@ -3405,6 +3405,9 @@ fn agent_interaction_tools_advertise_only_approved_operations() {
     );
     assert_eq!(owner_field["inputSchema"]["properties"]["offset"]["type"], "integer");
     for name in [
+        "agent.env.status",
+        "agent.env.rebuild",
+        "agent.env.prune",
         "agent.model.retention.set",
         "agent.model.add",
         "agent.model.remove",

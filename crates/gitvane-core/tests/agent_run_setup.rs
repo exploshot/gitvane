@@ -391,7 +391,7 @@ async fn desktop_setup_keeps_runs_available_without_vm_and_refuses_conflict_subm
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tokio::test]
-async fn probe_failure_disables_isolation_only_like_an_explicit_resource_path() {
+async fn unusable_packaged_resources_disable_isolation_like_an_explicit_resource_path() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let resources = directory.path().join("resources");
     std::fs::create_dir_all(&resources).expect("resource directory");
@@ -409,7 +409,16 @@ async fn probe_failure_disables_isolation_only_like_an_explicit_resource_path() 
     std::fs::create_dir_all(&adjacent).expect("adjacent resources");
     std::fs::write(adjacent.join("guest-image"), b"not a directory").expect("adjacent guest file");
     let discoveries = [packaged_cli_resource_directory(&executable), Ok(Some(resources.clone()))];
-    assert!(discoveries[0].is_err());
+    assert_eq!(
+        discoveries[0]
+            .as_ref()
+            .expect("packaged resources")
+            .as_ref()
+            .expect("adjacent resources")
+            .canonicalize()
+            .expect("canonical packaged resources"),
+        adjacent.canonicalize().expect("canonical adjacent resources")
+    );
     assert_eq!(discoveries[1].as_ref().expect("override"), &Some(resources.clone()));
     let mut outcomes = Vec::new();
     for discovery in discoveries {

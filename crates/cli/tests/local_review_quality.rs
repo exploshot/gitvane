@@ -39,7 +39,8 @@ const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000001541";
 const RUNNER_PROFILES_ENV: &str = "GITVANE_AGENT_RUNNER_PROFILES";
 const RESOURCE_DIR_ENV: &str = "GITVANE_RESOURCE_DIR";
 const RUNNER_PROFILE: &str = r#"{"local-task":{"program":"/bin/sh","arguments":[],"environment_allowlist":[],"guest_program":"codex","guest_arguments":[],"guest_environment_names":[]}}"#;
-const EXPECTED_REVIEW_RUNS: i64 = 1;
+const EXPECTED_REVIEW_RUNS: i64 = 0;
+const CHECK_DURATION_SECONDS: i64 = 1;
 const SETTLEMENT_LOCK_WAIT: Duration = Duration::from_secs(1);
 const OVERSIZED_REPORT_CONTENT_BYTES: usize = 64 * 1024;
 const OVERSIZED_REVIEW_LINE_COUNT: usize = 4 * 1024;
@@ -895,7 +896,7 @@ fn review_resources(root: &Path) -> std::path::PathBuf {
 }
 
 #[tokio::test]
-async fn local_review_agent_uses_owned_configured_host() {
+async fn local_review_agent_refuses_unpublished_guest_on_owned_host() {
     let fixture = common::repository();
     let data = fixture.temp.path().join("review-data");
     let resource = review_resources(fixture.temp.path());
@@ -930,7 +931,7 @@ async fn local_review_agent_uses_owned_configured_host() {
         .expect("capability command");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let capability: Value = serde_json::from_slice(&output.stdout).expect("capability JSON");
-    assert_eq!(capability["result"]["data"], true);
+    assert_eq!(capability["result"]["data"], false);
     let start = request(json!({
         "repositoryPath":fixture.path.to_str().expect("repository path"),
         "localPullRequestId":"missing-review",
@@ -957,7 +958,7 @@ async fn local_review_agent_uses_owned_configured_host() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let started: Value = serde_json::from_slice(&output.stdout).expect("start JSON");
     assert_eq!(started["result"]["data"]["kind"], "unavailable");
-    assert_eq!(started["result"]["data"]["data"], "pullRequestUnavailable");
+    assert_eq!(started["result"]["data"]["data"], "runtimeUnavailable");
 
     let changed = detached_commit(&fixture, fixture.head, SECOND_CONTENT);
     let base = fixture.repo.find_object(fixture.head, None).expect("base object");
@@ -1002,6 +1003,9 @@ async fn local_review_agent_uses_owned_configured_host() {
         .output()
         .expect("review command");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let refused: Value = serde_json::from_slice(&output.stdout).expect("review refusal JSON");
+    assert_eq!(refused["result"]["data"]["kind"], "unavailable");
+    assert_eq!(refused["result"]["data"]["data"], "runtimeUnavailable");
     let database = store::sql_database_path(&data);
     let mut connection =
         diesel::SqliteConnection::establish(database.to_str().expect("database path"))
@@ -1252,8 +1256,8 @@ async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
         .expect("explicit VM command");
     assert!(explicit.status.success(), "{}", String::from_utf8_lossy(&explicit.stderr));
     let explicit: Value = serde_json::from_slice(&explicit.stdout).expect("check run JSON");
-    assert_eq!(explicit["result"]["data"]["kind"], "Started");
-    assert_eq!(explicit["result"]["data"]["data"]["run"]["verdict"]["kind"], "NotRun");
+    assert_eq!(explicit["result"]["data"]["kind"], "Refused");
+    assert_eq!(explicit["result"]["data"]["data"]["reason"]["kind"], "VmUnavailable");
 
     let latest = request(json!({"repository_path":path,"id":REVIEW_ID,"head_oid":second_text}));
     let (code, unconfigured) = json_command(
@@ -1263,18 +1267,18 @@ async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
     );
     assert_eq!(code, 0, "{unconfigured}");
     assert_eq!(unconfigured["result"]["data"]["kind"], "available");
-    assert_eq!(unconfigured["result"]["data"]["data"]["verdict"]["kind"], "NotRun");
+    assert!(unconfigured["result"]["data"]["data"].is_null());
 
     let sql = store::open_peer_sql_store(&data).expect("shared SQL store");
     let common = fixture.repo.path().canonicalize().expect("common repository");
-    let started_at = explicit["result"]["data"]["data"]["run"]["started_at"]
-        .as_i64()
-        .expect("explicit run timestamp")
-        + 1;
+    let started_at = i64::try_from(
+        SystemTime::now().duration_since(UNIX_EPOCH).expect("system clock").as_secs(),
+    )
+    .expect("check timestamp");
     let run = shared_types::LocalCheckRun {
         head_oid: shared_types::LocalCommitOid::new(second_text.clone()),
         started_at,
-        finished_at: started_at + 1,
+        finished_at: started_at + CHECK_DURATION_SECONDS,
         checks: vec![shared_types::LocalCheckResult {
             name: CHECK_NAME.to_owned(),
             status: shared_types::LocalCheckStatus::Passed,

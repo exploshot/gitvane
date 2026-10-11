@@ -587,7 +587,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 177] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 179] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -855,6 +855,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 177] = [
     ("../crates/workspace-runtime/src/flow_live.rs", "LiveFlowRunner::integrate_pull_requests"),
     ("../crates/workspace-runtime/src/flow_live.rs", "LiveFlowRunner::open_pull_requests"),
     ("../crates/workspace-runtime/src/flow_live.rs", "LiveFlowRunner::run_authors"),
+    ("../crates/workspace-runtime/src/flow_live.rs", "LiveFlowRunner::run_author"),
+    ("../crates/workspace-runtime/src/agent_environment.rs", "use"),
     ("../crates/workspace-runtime/src/flow_live.rs", "ScopedFlowCheckGate::create"),
     ("../crates/workspace-runtime/src/flow_live.rs", "ScopedFlowCheckGate::remove"),
     ("../crates/workspace-runtime/src/flow_live.rs", "use"),

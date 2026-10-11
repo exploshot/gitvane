@@ -198,14 +198,15 @@ function publishedResolved(line: DiffLine): boolean {
       >
         <template
           v-if="commentingEnabled"
-          #line-affordance="{ line }"
+          #line-affordance="{ line, side }"
         >
           <button
-            v-if="commentAffordanceLabel(path, line)"
+            v-if="(side !== 'old' || line.origin !== 'context') && commentAffordanceLabel(path, line)"
             type="button"
             class="line-comment-affordance"
             :aria-disabled="commentActionsDisabled ? 'true' : undefined"
             :aria-label="commentAffordanceLabel(path, line)"
+            :aria-description="commentActionsDisabled ? commentActionTitle() : undefined"
             :title="commentActionTitle()"
             @click="onAffordanceClick(line, $event)"
           >

@@ -49,6 +49,15 @@ const VirtualDiffStub = defineComponent({
     ])
   },
 })
+const contextLine: DiffLine = { ...line, origin: 'context', oldLineno: 6 }
+const SplitContextDiffStub = defineComponent({
+  setup(_, { slots }) {
+    return () => h('div', [
+      slots['line-affordance']?.({ line: contextLine, side: 'old' }),
+      slots['line-affordance']?.({ line: contextLine, side: 'new' }),
+    ])
+  },
+})
 
 function seedUnavailableRecord(): void {
   useReviewDraftsStore().records[TAB_ID] = {
@@ -209,7 +218,25 @@ describe('GcReviewCommentableDiff session comments', () => {
     expect(button.attributes('aria-disabled')).toBe('true')
     expect(button.attributes('disabled')).toBeUndefined()
     expect(button.attributes('title')).toBe(REVIEW_DRAFT_COPY.resolvingTitle)
+    expect(button.attributes('aria-description')).toBe(REVIEW_DRAFT_COPY.resolvingTitle)
     await button.trigger('click')
     expect(wrapper.find('[data-ui="pr-comment-composer"]').exists()).toBe(false)
+  })
+
+  it('NGG-1667 renders one comment button for a split context line', () => {
+    const wrapper = mount(GcReviewCommentableDiff, {
+      props: { hunks, path: 'src/example.ts', reviewTabId: TAB_ID, baseOid: BASE_OID, headOid: HEAD_OID },
+      global: {
+        plugins: [pinia],
+        stubs: {
+          GcDependencyDiffInsights: DependencyInsightsStub,
+          GcVirtualDiff: SplitContextDiffStub,
+          GcSettingsSegmented: true,
+        },
+      },
+    })
+    const buttons = wrapper.findAll('.line-comment-affordance')
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]!.attributes('aria-label')).toBe(REVIEW_DRAFT_COPY.addCommentInFile('new', 7, 'src/example.ts'))
   })
 })

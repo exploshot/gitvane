@@ -1261,7 +1261,7 @@ async fn cancelled_pending_reads_release_client_capacity_beyond_the_slot_count()
 }
 
 #[tokio::test]
-async fn window_owned_job_ids_supersede_fence_foreign_windows_and_never_collide() {
+async fn window_owned_job_ids_require_explicit_cancellation_and_fence_foreign_windows() {
     let harness = Harness::new(1).await;
     register(&harness.service, &harness.windows, SIDE).await;
     let route = harness.route(MAIN);
@@ -1269,7 +1269,7 @@ async fn window_owned_job_ids_supersede_fence_foreign_windows_and_never_collide(
 
     let first = job_id(SUPERSEDE_KEY, 2);
     let newer = job_id(SUPERSEDE_KEY, 3);
-    let superseded = JobCancellationReason::SupersededByNewerRequest;
+    let requested = JobCancellationReason::RequestedByUser;
     {
         let pending = read_job(route, endpoint, ReadOperation::Stashes {}, Some(first.clone()));
         tokio::pin!(pending);
@@ -1280,9 +1280,11 @@ async fn window_owned_job_ids_supersede_fence_foreign_windows_and_never_collide(
         let operation = ReadOperation::Branches {};
         let branches = read_job(route, endpoint, operation, Some(newer.clone())).await.unwrap();
         assert_eq!(branches.into_branches().unwrap().len(), 1);
-        assert_eq!(pending.await.unwrap_err(), cancelled_error(&first, superseded));
+        assert_eq!(poll_job(route, &first).unwrap().phase, JobPhase::Running);
+        cancel_job(route, &JobCancelRequest { job: first.clone(), reason: requested }).unwrap();
+        assert_eq!(pending.await.unwrap_err(), cancelled_error(&first, requested));
     }
-    assert_eq!(poll_job(route, &first).unwrap().phase, cancelled_phase(superseded));
+    assert_eq!(poll_job(route, &first).unwrap().phase, cancelled_phase(requested));
     assert_eq!(poll_job(route, &newer).unwrap().phase, JobPhase::Succeeded);
     let stale = Some(job_id(SUPERSEDE_KEY, 1));
     let error = read_job(route, endpoint, ReadOperation::Branches {}, stale).await.unwrap_err();
@@ -1298,7 +1300,10 @@ async fn window_owned_job_ids_supersede_fence_foreign_windows_and_never_collide(
         assert_eq!(poll_job(foreign, &newer).unwrap_err(), transport_error(FOREIGN_JOB));
         assert_eq!(cancel_job(foreign, &request).unwrap_err(), transport_error(FOREIGN_JOB));
     }
-    let request = JobCancelRequest { job: newer.clone(), reason: superseded };
+    let request = JobCancelRequest {
+        job: newer.clone(),
+        reason: JobCancellationReason::SupersededByNewerRequest,
+    };
     assert_eq!(cancel_job(route, &request).unwrap_err(), validation_error(USER_CANCEL_ONLY));
 
     match reserve_local(route, Some(&newer)) {

@@ -1,8 +1,10 @@
 import { useMessagesStore } from '@/stores/messages'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 
 import GcFileInspection from '@/components/molecules/GcFileInspection.vue'
+import { useToastStore } from '@/stores/toasts'
 
 const commands = vi.hoisted(() => ({
   getFileHistory: vi.fn(),
@@ -14,7 +16,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 const selected = { repoPath: '/repo', path: 'new.txt', revision: 'revision' }
 
 describe('GcFileInspection', () => {
-  beforeEach(() => { vi.clearAllMocks() })
+  beforeEach(() => { vi.clearAllMocks(); setActivePinia(createPinia()) })
 
   it('opens a rename history entry using its commit and historical path', async () => {
     commands.getFileHistory.mockResolvedValue({ status: 'ok', data: [{
@@ -52,7 +54,19 @@ describe('GcFileInspection', () => {
     await wrapper.findAll('button').find(button => button.text() === 'Blame')?.trigger('click')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(useMessagesStore().items.some(item => item.text === 'File inspection is unavailable.')).toBe(true)
+    expect(wrapper.text()).not.toContain('File inspection is unavailable.')
     expect(commands.getFileBlame).not.toHaveBeenCalled()
+  })
+
+  it('publishes a failed history read once without an inline error', async () => {
+    commands.getFileHistory.mockResolvedValue({ status: 'error', error: { message: 'history failed' } })
+    const wrapper = mount(GcFileInspection, { props: selected })
+    await wrapper.findAll('button').find(button => button.text() === 'File history')?.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('history failed')
+    expect(useToastStore().items).toEqual([expect.objectContaining({ details: 'history failed' })])
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({ detail: 'history failed' })])
   })
 
   it('discards a history response after the repository changes', async () => {

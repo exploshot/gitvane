@@ -141,9 +141,6 @@ impl ReadJobs {
             let id = self.order.remove(index).ok_or_else(|| invalid(INCONSISTENT))?;
             self.jobs.remove(&id);
         }
-        for (_, entry) in self.jobs.iter_mut().filter(|(id, _)| id.query_key == job.query_key) {
-            entry.request(JobCancellationReason::SupersededByNewerRequest);
-        }
         let registration = ReadRegistration(self.registrations);
         self.registrations = next;
         let stop = Cancellation::default();

@@ -5,6 +5,7 @@ import { searchHistory } from '@/api/historySearch'
 import { isSuperseded } from '@/utils/superseded'
 import { HISTORY_SEARCH_COPY as copy, HISTORY_SEARCH_JOB_KEY, HISTORY_SEARCH_MAX_EXAMINED, HISTORY_SEARCH_MAX_HITS, HISTORY_SEARCH_MAX_PATTERN_BYTES, HISTORY_SEARCH_POLL_MS, HISTORY_SEARCH_SHORT_SHA_CHARS } from '@/constants/historySearch'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
 import type { HistorySearchHit, HistorySearchOutcome, JobId } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
@@ -12,6 +13,7 @@ import { issueJobId } from '@/utils/jobId'
 const props = defineProps<{ repoPath: string | null; available: boolean }>()
 const emit = defineEmits<{ reveal: [sha: string] }>()
 const tasks = useBackgroundTasksStore()
+const toasts = useToastStore()
 const requestOwner = {}
 const queryKey = `${HISTORY_SEARCH_JOB_KEY}:${crypto.randomUUID()}`
 const mode = ref<'occurrences' | 'changedLines'>('occurrences')
@@ -75,8 +77,7 @@ async function submit(): Promise<void> {
   if (input.length === 0 || new TextEncoder().encode(input).length > HISTORY_SEARCH_MAX_PATTERN_BYTES) {
     hits.value = []
     state.value = 'invalid'
-    tasks.recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
-      subject: copy.search, identityKey: HISTORY_SEARCH_JOB_KEY }, copy.invalid, null)
+    toasts.show({ key: `${queryKey}:invalid`, kind: 'error', message: copy.invalid })
     return
   }
   generation += 1

@@ -241,6 +241,11 @@ function indexedNode(position: number): CommitNode | undefined {
 const indexedLayout = computed(() => history.retiredLayout.value.size === 0 ? history.layout.value
   : new Map([...history.retiredLayout.value, ...history.layout.value]))
 const toasts = useToastStore()
+watch([insightsState, insightsError], ([state, error]) => {
+  if (state === 'error' && error !== null && history.error.value === null) {
+    toasts.show({ key: `graph-insights:${props.repositoryKey}`, kind: 'error', message: GRAPH_INSIGHTS_COPY.failed, details: error })
+  }
+})
 const repositoryStore = useRepositoryStore()
 const { commitIndexError } = storeToRefs(repositoryStore)
 watch([() => props.repositoryKey, history.error, commitIndexError], ([repositoryKey, historyError, indexError], previous) => {

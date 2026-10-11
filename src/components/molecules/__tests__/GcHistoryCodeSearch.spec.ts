@@ -83,6 +83,22 @@ it('rejects malformed search results without showing misleading hits', async () 
   expect(useMessagesStore(pinia).items.some(item => item.text === HISTORY_SEARCH_COPY.invalidResult)).toBe(true)
 })
 
+it('publishes invalid input and truncation without inline notices', async () => {
+  api.searchHistory.mockResolvedValue({ status: 'ok', data: { hits: [], examined: 1, truncated: true } })
+  const pinia = createPinia()
+  const wrapper = mount(GcHistoryCodeSearch, { props: { repoPath: '/repo', available: true }, global: { plugins: [pinia] } })
+  await wrapper.get('form').trigger('submit')
+  expect(wrapper.text()).not.toContain(HISTORY_SEARCH_COPY.invalid)
+  expect(useMessagesStore(pinia).items).toEqual([expect.objectContaining({ text: HISTORY_SEARCH_COPY.invalid })])
+  await wrapper.get('[data-ui="history-search.pattern"]').setValue('code')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.text()).not.toContain(HISTORY_SEARCH_COPY.truncated)
+  expect(useMessagesStore(pinia).items).toEqual(expect.arrayContaining([
+    expect.objectContaining({ text: HISTORY_SEARCH_COPY.truncated, severity: 'warning' }),
+  ]))
+})
+
 it('cancels a running job and ignores its late result', async () => {
   const sha = 'c'.repeat(40)
   let resolveResult: (value: unknown) => void = () => undefined

@@ -11,6 +11,7 @@ import GcCanvasControls from '@/components/molecules/GcCanvasControls.vue'
 import GcCanvasMinimap from '@/components/molecules/GcCanvasMinimap.vue'
 import GcFlowNodeContent from '@/components/molecules/GcFlowNodeContent.vue'
 import GcCanvasEdgePath from '@/components/atoms/GcCanvasEdgePath.vue'
+import GcCanvasEdgeLabel from '@/components/atoms/GcCanvasEdgeLabel.vue'
 import GcCanvasPort from '@/components/atoms/GcCanvasPort.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { calculateCanvasFit, canvasRectIntersects, useCanvasViewport } from '@/composables/useCanvasViewport'
@@ -501,9 +502,9 @@ function centerFromMinimap(point: { x: number; y: number }): void {
         <span v-for="(output, index) in mode === 'view' ? node.outputs : []" :key="output.id"
           class="node-canvas-output-label" :style="{ top: `${flowNodeHeight(node) / 2 + flowPortOffset(node, index)}px` }">{{ output.label }}</span>
       </article>
-      <span v-for="edge in graph.edges.filter(item => edgeLabel(item.id) !== undefined)" :key="edge.id"
-        :class="routes.get(edge.id)?.back ? 'node-canvas-wire-label' : 'node-canvas-forward-label'"
-        :style="{ left: `${edgeLabel(edge.id)?.x}px`, top: `${edgeLabel(edge.id)?.y}px`, width: `${edgeLabel(edge.id)?.width}px`, height: `${edgeLabel(edge.id)?.height}px` }">{{ edge.label }}</span>
+      <GcCanvasEdgeLabel v-for="edge in graph.edges.filter(item => edgeLabel(item.id) !== undefined)" :key="edge.id"
+        :text="edge.label" :x="edgeLabel(edge.id)!.x" :y="edgeLabel(edge.id)!.y"
+        :width="edgeLabel(edge.id)!.width" :height="edgeLabel(edge.id)!.height" />
       <div
         v-if="box && mode === 'edit'"
         class="node-canvas-selection"
@@ -568,7 +569,6 @@ function centerFromMinimap(point: { x: number; y: number }): void {
 .node-canvas-port.output { right: calc(-1 * var(--flow-port-size) / 2); }
 .node-canvas-port.output span { position: absolute; right: calc(100% + var(--gc-size-8)); padding: var(--gc-size-2) var(--gc-size-4); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx2); font-size: var(--gc-size-11); white-space: nowrap; }
 .node-canvas-output-label { position: absolute; right: var(--gc-size-12); transform: translateY(-50%); padding: var(--gc-size-2) var(--gc-size-4); border-radius: var(--gc-size-4); color: var(--gc-tx2); font-size: var(--gc-size-11); white-space: nowrap; pointer-events: none; }
-.node-canvas-wire-label, .node-canvas-forward-label { position: absolute; display: flex; align-items: center; justify-content: center; box-sizing: border-box; transform: translate(-50%, -50%); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-9); background: var(--gc-elev); color: var(--gc-tx2); font-family: monospace; font-size: var(--gc-size-11); line-height: var(--gc-size-14); white-space: nowrap; pointer-events: none; }
 .node-canvas-minimap { position: absolute; right: var(--gc-size-12); bottom: var(--gc-size-12); z-index: 2; }
 .node-canvas-tools { position: absolute; left: var(--gc-size-12); bottom: var(--gc-size-12); }
 .node-canvas-creator { width: var(--gc-size-260); max-height: calc(100vh - 2 * var(--gc-size-12)); overflow: auto; padding: var(--gc-size-12); }

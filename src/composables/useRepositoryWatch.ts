@@ -77,6 +77,10 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
     lastSequence = 0
     await remove(previous, requestEpoch)
     if (!active || requestEpoch !== epoch || repoPath.value === null || stopListening === undefined) return
+    const tab = store.resolveTab(tabId)
+    if (tab !== null && (tab.state.loadState === 'error' && tab.state.error !== null
+      && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(tab.state.error.code)
+      || tab.state.refreshError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(tab.state.refreshError.code))) return
     const path = repoPath.value
     const generation = revision.value
     setStatus({ kind: 'starting', message: REPOSITORY_WATCH_COPY.starting })

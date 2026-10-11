@@ -157,3 +157,15 @@ it('journals a store error toast once with a typed source identity', () => {
   expect(toasts.items).toHaveLength(1)
   expect(messages.items).toMatchObject([{ identity: { kind: 'toast', subject: 'repository:load' }, detail: 'index locked' }])
 })
+
+it('collapses identical codes and messages across call sites into one toast', () => {
+  const messages = useMessagesStore()
+  const toasts = useToastStore()
+  for (const key of ['status', 'graph', 'branches']) messages.add({ key,
+    failure: { kind: key, code: 'repository_not_in_session' }, severity: 'error',
+    source: key, text: 'Repository access is unavailable in this session.' })
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]?.count).toBe(3)
+  expect(toasts.items).toHaveLength(1)
+  expect(toasts.items[0]?.message).toContain('Repeated 3 times')
+})

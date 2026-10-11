@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "854bc27a9b62281a487765a45fe5b9517697a1b2",
-  "commandCount": 381,
+  "baselineCommit": "8abb6c6bcd78a37aaa4ec06e49f165e97f97a4c3",
+  "commandCount": 388,
   "commands": [
     "list_flows",
     "list_flow_executions",
@@ -56,11 +56,15 @@
     "read_agent_artifact_chunk",
     "get_model_provider_snapshot",
     "get_agent_settings_status",
+    "begin_model_provider_login",
+    "poll_model_provider_login",
+    "cancel_model_provider_login",
     "add_model_provider_account",
     "remove_model_provider_account",
     "reorder_model_provider_accounts",
     "set_model_provider_account_enabled",
     "set_model_provider_account_concurrency",
+    "rename_model_provider_account",
     "get_agent_session_description",
     "list_agent_runs",
     "get_agent_run_stats",
@@ -92,6 +96,7 @@
     "open_issue_tracker_issue",
     "connect_provider",
     "list_provider_accounts",
+    "retry_credential_store",
     "disconnect_provider",
     "map_provider_repository",
     "map_linked_provider_repository",
@@ -296,6 +301,8 @@
     "get_worktree_states",
     "get_worktree_view_state",
     "patch_worktree_view_state",
+    "get_signing_settings",
+    "set_global_signing_value",
     "get_app_settings",
     "save_app_settings",
     "get_workspace_session",
@@ -385,6 +392,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 272836,
-  "sha256": "01ab4ba9d819f88dd40777dd4dcf8ee156408dfc02d02df515ccbc9b1ba9d441"
+  "byteLength": 278790,
+  "sha256": "369655be81d00fc24fd929de7d61fcf3fa66d882b77214f9bad3a78d0e4f41b3"
 }

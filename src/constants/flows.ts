@@ -30,6 +30,7 @@ export const FLOW_CANVAS = {
   backLaneGap: 28,
   routeMargin: 16,
   routeChannel: 20,
+  forwardGutter: 8,
   labelGap: 8,
   zoomFactor: 1.2,
   percent: 100,

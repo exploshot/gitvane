@@ -3,7 +3,8 @@ import { CANVAS_EDGE_LABEL } from '@/constants/canvas'
 import type { NodeCanvasGraph, NodeCanvasNode } from '@/types/nodeCanvas'
 
 export interface FlowPoint { x: number; y: number }
-export interface FlowRoute { id: string; points: FlowPoint[]; label: FlowPoint; back: boolean }
+export interface FlowLabel extends FlowPoint { width: number; height: number }
+export interface FlowRoute { id: string; points: FlowPoint[]; label: FlowLabel; back: boolean }
 export interface FlowLayout { positions: Map<string, FlowPoint>; routes: FlowRoute[]; bounds: { left: number; top: number; width: number; height: number }; width: number; height: number }
 
 export function flowRoutePath(points: readonly { x: number; y: number }[] | undefined): string {
@@ -93,8 +94,8 @@ export function layoutFlow(graph: NodeCanvasGraph): FlowLayout {
 export function routeFlow(graph: NodeCanvasGraph): Omit<FlowLayout, 'positions'> {
   const nodes = new Map(graph.nodes.map(node => [node.id, node]))
   const routes: FlowRoute[] = []
-  const labels: { x: number; y: number; width: number }[] = []
-  let upperLanes = 0
+  const labels: FlowLabel[] = []
+  const nodeBottom = Math.max(...graph.nodes.map(node => node.y + flowNodeHeight(node)))
   let lowerLanes = 0
   const overlaps = (x: number, y: number, width: number): boolean => graph.nodes.some(node =>
     x + width / 2 > node.x && x - width / 2 < node.x + FLOW_CANVAS.nodeWidth
@@ -108,7 +109,12 @@ export function routeFlow(graph: NodeCanvasGraph): Omit<FlowLayout, 'positions'>
     const rightTarget = nodes.get(right.to)
     const leftSpan = leftSource === undefined || leftTarget === undefined ? 0 : Math.abs(leftSource.x - leftTarget.x)
     const rightSpan = rightSource === undefined || rightTarget === undefined ? 0 : Math.abs(rightSource.x - rightTarget.x)
-    return leftSpan - rightSpan
+    const leftBack = leftSource !== undefined && leftTarget !== undefined
+      && leftTarget.x <= leftSource.x + FLOW_CANVAS.nodeWidth + FLOW_CANVAS.routeChannel
+    const rightBack = rightSource !== undefined && rightTarget !== undefined
+      && rightTarget.x <= rightSource.x + FLOW_CANVAS.nodeWidth + FLOW_CANVAS.routeChannel
+    if (leftBack !== rightBack) return leftBack ? -1 : 1
+    return leftSpan - rightSpan || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
   })
   for (const edge of orderedEdges) {
     const source = nodes.get(edge.from)
@@ -125,56 +131,40 @@ export function routeFlow(graph: NodeCanvasGraph): Omit<FlowLayout, 'positions'>
     let label: FlowPoint
     if (reverse || distant) {
       const startX = start.x + FLOW_CANVAS.routeMargin
-      const endX = Math.max(0, end.x - FLOW_CANVAS.routeMargin)
-      const spanLeft = Math.min(startX, endX)
-      const spanRight = Math.max(startX, endX)
-      const crossingNodes = graph.nodes.filter(node => node.x < spanRight
-        && node.x + FLOW_CANVAS.nodeWidth > spanLeft)
-      const spanNodes = crossingNodes.length > 0 ? crossingNodes : [source, target]
-      const spanTop = Math.min(...spanNodes.map(node => node.y))
-      const spanBottom = Math.max(...spanNodes.map(node => node.y + flowNodeHeight(node)))
-      const corridorTop = target.y + flowNodeHeight(target)
-      const corridorBottom = source.y
-      const corridorY = (corridorTop + corridorBottom) / 2
-      const corridorClear = edge.port === 'failed' && source.x === target.x
-        && corridorBottom - corridorTop >= CANVAS_EDGE_LABEL.height
-        && !overlaps((startX + endX) / 2, corridorY, width)
-      const preferUpper = edge.port !== 'exhausted' && edge.port !== 'changes_needed' && edge.port !== 'passed'
-      const upper = preferUpper && spanTop - FLOW_CANVAS.backLaneGap * (upperLanes + 1)
-        >= FLOW_CANVAS.fitPadding + CANVAS_EDGE_LABEL.height / 2
-      if (!corridorClear) {
-        if (upper) upperLanes += 1
-        else lowerLanes += 1
-      }
-      const laneY = corridorClear ? corridorY : upper
-        ? spanTop - FLOW_CANVAS.backLaneGap * upperLanes
-        : spanBottom + FLOW_CANVAS.backLaneGap * lowerLanes
-      points = [start, { x: startX, y: start.y }, { x: startX, y: laneY },
-        { x: endX, y: laneY }, { x: endX, y: end.y }, end]
-      label = { x: (startX + endX) / 2, y: laneY }
-    } else {
-      const startX = start.x + FLOW_CANVAS.routeMargin
       const endX = end.x - FLOW_CANVAS.routeMargin
       const centerX = (startX + endX) / 2
-      const laneY = start.y === end.y ? start.y : (start.y + end.y) / 2
-      let labelY = laneY
-      while (overlaps(centerX, labelY, width)) labelY -= CANVAS_EDGE_LABEL.height + FLOW_CANVAS.labelGap
-      points = start.y === end.y ? [start, end]
-        : [start, { x: startX, y: start.y }, { x: startX, y: laneY },
-          { x: endX, y: laneY }, { x: endX, y: end.y }, end]
-      label = { x: centerX, y: labelY }
+      lowerLanes += 1
+      let laneY = nodeBottom + FLOW_CANVAS.backLaneGap * lowerLanes
+      while (!reverse && overlaps(centerX, laneY, width)) {
+        lowerLanes += 1
+        laneY = nodeBottom + FLOW_CANVAS.backLaneGap * lowerLanes
+      }
+      points = [start, { x: startX, y: start.y }, { x: startX, y: laneY },
+        { x: endX, y: laneY }, { x: endX, y: end.y }, end]
+      label = { x: centerX, y: laneY }
+    } else {
+      const startX = start.x + FLOW_CANVAS.forwardGutter
+      const endX = end.x - FLOW_CANVAS.forwardGutter
+      const centerX = (startX + endX) / 2
+      let laneY = Math.max(source.y + flowNodeHeight(source), target.y + flowNodeHeight(target))
+        + CANVAS_EDGE_LABEL.height / 2 + FLOW_CANVAS.labelGap
+      while (overlaps(centerX, laneY, width)) laneY += CANVAS_EDGE_LABEL.height + FLOW_CANVAS.labelGap
+      points = [start, { x: startX, y: start.y }, { x: startX, y: laneY },
+        { x: endX, y: laneY }, { x: endX, y: end.y }, end]
+      label = { x: centerX, y: laneY }
     }
-    labels.push({ ...label, width })
-    routes.push({ id: edge.id, points, label, back: reverse })
+    const sizedLabel = { ...label, width, height: CANVAS_EDGE_LABEL.height }
+    labels.push(sizedLabel)
+    routes.push({ id: edge.id, points, label: sizedLabel, back: reverse })
   }
   const left = graph.nodes.length === 0 ? 0 : Math.min(...graph.nodes.map(node => node.x),
     ...routes.flatMap(route => route.points.map(point => point.x)), ...labels.map(label => label.x - label.width / 2))
   const topEdge = graph.nodes.length === 0 ? 0 : Math.min(...graph.nodes.map(node => node.y),
-    ...routes.flatMap(route => route.points.map(point => point.y)), ...labels.map(label => label.y - CANVAS_EDGE_LABEL.height / 2))
+    ...routes.flatMap(route => route.points.map(point => point.y)), ...labels.map(label => label.y - label.height / 2))
   const right = Math.max(FLOW_CANVAS.nodeWidth, ...graph.nodes.map(node => node.x + FLOW_CANVAS.nodeWidth),
     ...routes.flatMap(route => route.points.map(point => point.x)), ...labels.map(label => label.x + label.width / 2))
   const bottomEdge = Math.max(FLOW_CANVAS.nodeHeight, ...graph.nodes.map(node => node.y + flowNodeHeight(node)),
-    ...routes.flatMap(route => route.points.map(point => point.y)), ...labels.map(label => label.y + CANVAS_EDGE_LABEL.height / 2))
+    ...routes.flatMap(route => route.points.map(point => point.y)), ...labels.map(label => label.y + label.height / 2))
   return { routes, bounds: { left, top: topEdge, width: right - left, height: bottomEdge - topEdge },
     width: right + FLOW_CANVAS.fitPadding, height: bottomEdge + FLOW_CANVAS.fitPadding }
 }

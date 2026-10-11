@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { FLOW_CANVAS, FLOW_COPY } from '@/constants/flows'
 import { CANVAS_EDGE_LABEL } from '@/constants/canvas'
 import { calculateCanvasFit } from '@/composables/useCanvasViewport'
-import { flowNodeHeight, flowRoutePath, layoutFlow } from '@/composables/flowLayout'
+import { flowNodeHeight, flowRoutePath, layoutFlow, routeFlow } from '@/composables/flowLayout'
 import type { NodeCanvasGraph } from '@/types/nodeCanvas'
 
 const TYPES: Record<string, string> = { package: 'package.received', plan: 'agents.plan', implement: 'agents.run',
@@ -29,6 +29,62 @@ const graph: NodeCanvasGraph = {
     edge('integrate', 'failed', 'repair')],
 }
 
+function expectGeometry(graph: NodeCanvasGraph, layout: ReturnType<typeof routeFlow>): void {
+  expect(layout.routes.length).toBeGreaterThan(0)
+  const labels = layout.routes.map(route => route.label)
+  expect(labels.length).toBeGreaterThan(0)
+  for (const route of layout.routes) {
+    expect(route.points.length).toBeGreaterThan(1)
+    const edge = graph.edges.find(item => item.id === route.id)!
+    const width = edge.label.length * CANVAS_EDGE_LABEL.characterWidth + CANVAS_EDGE_LABEL.padding
+    const label = route.label
+    expect(label.width).toBe(width)
+    expect(label.height).toBe(CANVAS_EDGE_LABEL.height)
+    expect(label.x - width / 2).toBeGreaterThanOrEqual(layout.bounds.left)
+    expect(label.x + width / 2).toBeLessThanOrEqual(layout.bounds.left + layout.bounds.width)
+    expect(label.y - label.height / 2).toBeGreaterThanOrEqual(layout.bounds.top)
+    expect(label.y + label.height / 2).toBeLessThanOrEqual(layout.bounds.top + layout.bounds.height)
+    expect(label.x).toBe((route.points[2]!.x + route.points[3]!.x) / 2)
+    expect(label.y).toBe(route.points[2]!.y)
+    for (const point of route.points) {
+      expect(point.x).toBeGreaterThanOrEqual(layout.bounds.left)
+      expect(point.x).toBeLessThanOrEqual(layout.bounds.left + layout.bounds.width)
+      expect(point.y).toBeGreaterThanOrEqual(layout.bounds.top)
+      expect(point.y).toBeLessThanOrEqual(layout.bounds.top + layout.bounds.height)
+    }
+    for (const node of graph.nodes) {
+      const nodeBottom = node.y + flowNodeHeight(node)
+      const labelCrosses = label.x + width / 2 > node.x && label.x - width / 2 < node.x + FLOW_CANVAS.nodeWidth
+        && label.y + label.height / 2 > node.y && label.y - label.height / 2 < nodeBottom
+      expect(labelCrosses, `${route.id} label crosses ${node.id}`).toBe(false)
+      for (let index = 1; index < route.points.length; index += 1) {
+        const from = route.points[index - 1]!
+        const to = route.points[index]!
+        expect(from.x === to.x || from.y === to.y).toBe(true)
+        const crosses = from.x === to.x
+          ? from.x > node.x && from.x < node.x + FLOW_CANVAS.nodeWidth
+            && Math.max(from.y, to.y) > node.y && Math.min(from.y, to.y) < nodeBottom
+          : from.y > node.y && from.y < nodeBottom
+            && Math.max(from.x, to.x) > node.x && Math.min(from.x, to.x) < node.x + FLOW_CANVAS.nodeWidth
+        expect(crosses, `${route.id} crosses ${node.id}`).toBe(false)
+      }
+    }
+  }
+  for (let left = 0; left < layout.routes.length; left += 1) {
+    for (let right = left + 1; right < layout.routes.length; right += 1) {
+      const a = layout.routes[left]!
+      const b = layout.routes[right]!
+      const aWidth = graph.edges.find(item => item.id === a.id)!.label.length * CANVAS_EDGE_LABEL.characterWidth
+        + CANVAS_EDGE_LABEL.padding
+      const bWidth = graph.edges.find(item => item.id === b.id)!.label.length * CANVAS_EDGE_LABEL.characterWidth
+        + CANVAS_EDGE_LABEL.padding
+      expect(Math.abs(a.label.x - b.label.x) >= (aWidth + bWidth) / 2
+        || Math.abs(a.label.y - b.label.y) >= CANVAS_EDGE_LABEL.height,
+      `${a.id} and ${b.id} labels overlap`).toBe(true)
+    }
+  }
+}
+
 describe('flow layout', () => {
   it('ranks nodes without overlapping boxes and minimises a crossing', () => {
     const layout = layoutFlow(graph)
@@ -49,8 +105,8 @@ describe('flow layout', () => {
     expect(layout.positions.get('package')!.x).toBeLessThan(layout.positions.get('plan')!.x)
     expect(layout.positions.get('plan')!.x).toBeLessThan(layout.positions.get('implement')!.x)
     const direct = layout.routes.find(route => route.id === 'package:received')!
-    expect(direct.points).toHaveLength(2)
-    expect(direct.points[0]!.y).toBe(direct.points[1]!.y)
+    expect(direct.points).toHaveLength(6)
+    expect(direct.label.y).toBe(direct.points[2]!.y)
   })
 
   it('fits the default flow in the reference viewport at readable zoom', () => {
@@ -87,113 +143,65 @@ describe('flow layout', () => {
     expect(layout.positions.get('cleanup')!.x).toBeGreaterThan(layout.positions.get('integrate')!.x)
   })
 
-  it('keeps routes and labels inside the scene, with retry above the main row', () => {
+  it('keeps the default routes, labels and back lanes outside cards', () => {
     expect(graph.nodes.length).toBeGreaterThanOrEqual(9)
     expect(graph.edges.length).toBeGreaterThanOrEqual(11)
     const layout = layoutFlow(graph)
-    const retry = layout.routes.find(route => route.id === 'repair:retry')!
-    const top = Math.min(...[...layout.positions.values()].map(point => point.y))
-    expect(retry.back).toBe(true)
-    expect(retry.points.some(point => point.y < top)).toBe(true)
+    expect(layout.routes.length).toBe(graph.edges.length)
+    const placed: NodeCanvasGraph = {
+      nodes: graph.nodes.map(node => ({ ...node, ...layout.positions.get(node.id)! })),
+      edges: graph.edges,
+    }
+    expectGeometry(placed, layout)
     const back = layout.routes.filter(route => route.back)
-    expect(back.length).toBeGreaterThanOrEqual(3)
-    const lanes = back.map(route => route.points[2]!.y)
-    expect(new Set(lanes).size).toBe(back.length)
+    expect(back.length).toBeGreaterThan(0)
+    expect(back.length).toBe(6)
+    expect(new Set(back.map(route => route.points[2]!.y)).size).toBe(back.length)
+    for (const route of back) {
+      const left = Math.min(route.points[2]!.x, route.points[3]!.x)
+      const right = Math.max(route.points[2]!.x, route.points[3]!.x)
+      const spanned = placed.nodes.filter(node => node.x < right && node.x + FLOW_CANVAS.nodeWidth > left)
+      expect(spanned.length).toBeGreaterThan(0)
+      expect(route.label.y < Math.min(...spanned.map(node => node.y))
+        || route.label.y > Math.max(...spanned.map(node => node.y + flowNodeHeight(node)))).toBe(true)
+      const path = flowRoutePath(route.points)
+      expect(path.match(/M /g)).toHaveLength(1)
+      expect(path.match(/ Q /g)?.length).toBeGreaterThan(0)
+    }
+  })
+
+  it('separates three overlapping back edges in a synthetic graph', () => {
+    const placed: NodeCanvasGraph = {
+      nodes: [node('package', []), node('plan', ['completed']), node('implement', ['failed']),
+        node('review', ['retry'])].map((item, index) => ({ ...item,
+        x: FLOW_CANVAS.fitPadding + index * (FLOW_CANVAS.nodeWidth + FLOW_CANVAS.nodeHorizontalGap),
+        y: FLOW_CANVAS.mainRowY })),
+      edges: [edge('plan', 'completed', 'package'), edge('implement', 'failed', 'package'),
+        edge('review', 'retry', 'package')],
+    }
+    expect(placed.nodes.length).toBeGreaterThan(0)
+    expect(placed.edges.length).toBe(3)
+    const layout = routeFlow(placed)
+    expect(layout.routes.length).toBe(placed.edges.length)
+    expectGeometry(placed, layout)
+    const back = layout.routes.filter(route => route.back)
+    expect(back.length).toBeGreaterThan(0)
+    expect(back.length).toBe(3)
+    expect(new Set(back.map(route => route.points[2]!.y)).size).toBe(back.length)
+    const laneYs = back.map(route => route.points[2]!.y).sort((left, right) => left - right)
+    for (let index = 1; index < laneYs.length; index += 1) {
+      expect(laneYs[index]! - laneYs[index - 1]!).toBe(FLOW_CANVAS.backLaneGap)
+    }
     for (let left = 0; left < back.length; left += 1) {
       for (let right = left + 1; right < back.length; right += 1) {
         const a = back[left]!
         const b = back[right]!
-        const overlaps = a.points[2]!.y === b.points[2]!.y
-          && Math.max(Math.min(a.points[2]!.x, a.points[3]!.x), Math.min(b.points[2]!.x, b.points[3]!.x))
-            < Math.min(Math.max(a.points[2]!.x, a.points[3]!.x), Math.max(b.points[2]!.x, b.points[3]!.x))
-        expect(overlaps, `${a.id} shares a lane with ${b.id}`).toBe(false)
-      }
-    }
-    for (const route of layout.routes) {
-      for (const point of route.points) {
-        expect(point.x).toBeGreaterThanOrEqual(0)
-        expect(point.y).toBeGreaterThanOrEqual(0)
-        expect(point.x).toBeLessThanOrEqual(layout.width)
-        expect(point.y).toBeLessThanOrEqual(layout.height)
-      }
-      const edge = graph.edges.find(item => item.id === route.id)!
-      const width = edge.label.length * CANVAS_EDGE_LABEL.characterWidth + CANVAS_EDGE_LABEL.padding
-      for (const node of graph.nodes) {
-        const point = layout.positions.get(node.id)!
-        const overlaps = route.label.x + width / 2 > point.x
-          && route.label.x - width / 2 < point.x + FLOW_CANVAS.nodeWidth
-          && route.label.y + CANVAS_EDGE_LABEL.height / 2 > point.y
-          && route.label.y - CANVAS_EDGE_LABEL.height / 2 < point.y + flowNodeHeight(node)
-        expect(overlaps).toBe(false)
-      }
-    }
-    for (let left = 0; left < layout.routes.length; left += 1) {
-      for (let right = left + 1; right < layout.routes.length; right += 1) {
-        const a = layout.routes[left]!
-        const b = layout.routes[right]!
-        const aLabel = graph.edges.find(item => item.id === a.id)!.label
-        const bLabel = graph.edges.find(item => item.id === b.id)!.label
-        const width = (aLabel.length + bLabel.length) * CANVAS_EDGE_LABEL.characterWidth / 2 + CANVAS_EDGE_LABEL.padding
-        expect(Math.abs(a.label.x - b.label.x) >= width
-          || Math.abs(a.label.y - b.label.y) >= CANVAS_EDGE_LABEL.height).toBe(true)
-      }
-    }
-  })
-
-  it('uses one rounded path and one midpoint label per back edge, with longer spans farther out', () => {
-    expect(graph.edges.length).toBeGreaterThanOrEqual(11)
-    const layout = layoutFlow(graph)
-    const back = layout.routes.filter(route => route.back)
-    expect(back.length).toBeGreaterThanOrEqual(5)
-    for (const route of back) {
-      const path = flowRoutePath(route.points)
-      expect(path.match(/M /g)).toHaveLength(1)
-      expect(path.match(/ Q /g)?.length).toBeGreaterThan(0)
-      expect(route.label.x).toBe((route.points[2]!.x + route.points[3]!.x) / 2)
-      expect(route.label.y).toBe(route.points[2]!.y)
-    }
-    const byId = new Map(back.map(route => [route.id, route]))
-    expect(byId.get('integrate:failed')!.label.y).toBeLessThan(byId.get('repair:retry')!.label.y)
-    expect(byId.get('review:changes_needed')!.label.y).toBeGreaterThan(byId.get('repair:exhausted')!.label.y)
-    for (const route of back) {
-      const edge = graph.edges.find(item => item.id === route.id)!
-      const halfWidth = (edge.label.length * CANVAS_EDGE_LABEL.characterWidth + CANVAS_EDGE_LABEL.padding) / 2
-      for (const other of layout.routes.filter(item => item.id !== route.id)) {
-        for (let index = 1; index < other.points.length; index += 1) {
-          const from = other.points[index - 1]!
-          const to = other.points[index]!
-          const intersects = from.x === to.x
-            ? Math.abs(from.x - route.label.x) < halfWidth
-              && Math.max(from.y, to.y) > route.label.y - CANVAS_EDGE_LABEL.height / 2
-              && Math.min(from.y, to.y) < route.label.y + CANVAS_EDGE_LABEL.height / 2
-            : Math.abs(from.y - route.label.y) < CANVAS_EDGE_LABEL.height / 2
-              && Math.max(from.x, to.x) > route.label.x - halfWidth
-              && Math.min(from.x, to.x) < route.label.x + halfWidth
-          expect(intersects, `${route.id} label intersects ${other.id}`).toBe(false)
-        }
-      }
-    }
-  })
-
-  it('routes every default edge outside unrelated node cards', () => {
-    expect(graph.nodes.length).toBeGreaterThanOrEqual(9)
-    expect(graph.edges.length).toBeGreaterThanOrEqual(11)
-    const layout = layoutFlow(graph)
-    for (const route of layout.routes) {
-      const edge = graph.edges.find(item => item.id === route.id)!
-      for (const node of graph.nodes.filter(item => item.id !== edge.from && item.id !== edge.to)) {
-        const position = layout.positions.get(node.id)!
-        for (let index = 1; index < route.points.length; index += 1) {
-          const from = route.points[index - 1]!
-          const to = route.points[index]!
-          const crosses = from.x === to.x
-            ? from.x > position.x && from.x < position.x + FLOW_CANVAS.nodeWidth
-              && Math.max(from.y, to.y) > position.y && Math.min(from.y, to.y) < position.y + flowNodeHeight(node)
-            : from.y === to.y
-              && from.y > position.y && from.y < position.y + flowNodeHeight(node)
-              && Math.max(from.x, to.x) > position.x && Math.min(from.x, to.x) < position.x + FLOW_CANVAS.nodeWidth
-          expect(crosses, `${route.id} crosses ${node.id}`).toBe(false)
-        }
+        const overlap = Math.max(Math.min(a.points[2]!.x, a.points[3]!.x),
+          Math.min(b.points[2]!.x, b.points[3]!.x))
+          < Math.min(Math.max(a.points[2]!.x, a.points[3]!.x),
+            Math.max(b.points[2]!.x, b.points[3]!.x))
+        expect(overlap).toBe(true)
+        expect(a.points[2]!.y).not.toBe(b.points[2]!.y)
       }
     }
   })

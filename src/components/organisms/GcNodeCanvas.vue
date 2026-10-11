@@ -15,6 +15,7 @@ import { CANVAS_ARROW, CANVAS_KEYBOARD, CANVAS_MINIMAP, CANVAS_OVERLAY_INSET } f
 import { FLOW_CANVAS, FLOW_COPY, FLOW_GROUPS, FLOW_NODE_TYPES } from '@/constants/flows'
 import type { NodeCanvasGraph, NodeCanvasNode } from '@/types/nodeCanvas'
 import { flowEntryNode, flowNodeHeight, flowPortOffset, flowRoutePath, routeFlow } from '@/composables/flowLayout'
+import type { FlowLabel } from '@/composables/flowLayout'
 
 const props = defineProps<{
   graph: NodeCanvasGraph
@@ -151,7 +152,7 @@ function portY(node: NodeCanvasNode, index: number): number {
 
 function edgePath(id: string): string { return flowRoutePath(routes.value.get(id)?.points) }
 
-function edgeLabel(id: string): { x: number; y: number } | undefined {
+function edgeLabel(id: string): FlowLabel | undefined {
   return routes.value.get(id)?.label
 }
 
@@ -493,8 +494,9 @@ function centerFromMinimap(point: { x: number; y: number }): void {
         <span v-for="(output, index) in mode === 'view' ? node.outputs : []" :key="output.id"
           class="node-canvas-output-label" :style="{ top: `${flowNodeHeight(node) / 2 + flowPortOffset(node, index)}px` }">{{ output.label }}</span>
       </article>
-      <span v-for="edge in graph.edges.filter(item => routes.get(item.id)?.back)" :key="edge.id"
-        class="node-canvas-wire-label" :style="{ left: `${edgeLabel(edge.id)?.x}px`, top: `${edgeLabel(edge.id)?.y}px` }">{{ edge.label }}</span>
+      <span v-for="edge in graph.edges.filter(item => routes.has(item.id))" :key="edge.id"
+        :class="routes.get(edge.id)?.back ? 'node-canvas-wire-label' : 'node-canvas-forward-label'"
+        :style="{ left: `${edgeLabel(edge.id)?.x}px`, top: `${edgeLabel(edge.id)?.y}px`, width: `${edgeLabel(edge.id)?.width}px`, height: `${edgeLabel(edge.id)?.height}px` }">{{ edge.label }}</span>
       <div
         v-if="box && mode === 'edit'"
         class="node-canvas-selection"
@@ -559,7 +561,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
 .node-canvas-port.output { right: calc(-1 * var(--flow-port-size) / 2); }
 .node-canvas-port.output span { position: absolute; right: calc(100% + var(--gc-size-8)); padding: var(--gc-size-2) var(--gc-size-4); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx2); font-size: var(--gc-size-11); white-space: nowrap; }
 .node-canvas-output-label { position: absolute; right: var(--gc-size-12); transform: translateY(-50%); padding: var(--gc-size-2) var(--gc-size-4); border-radius: var(--gc-size-4); color: var(--gc-tx2); font-size: var(--gc-size-11); white-space: nowrap; pointer-events: none; }
-.node-canvas-wire-label { position: absolute; transform: translate(-50%, -50%); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-9); background: var(--gc-elev); color: var(--gc-tx2); padding: var(--gc-size-2) var(--gc-size-6); font-size: var(--gc-size-11); line-height: var(--gc-size-14); white-space: nowrap; pointer-events: none; }
+.node-canvas-wire-label, .node-canvas-forward-label { position: absolute; display: flex; align-items: center; justify-content: center; box-sizing: border-box; transform: translate(-50%, -50%); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-9); background: var(--gc-elev); color: var(--gc-tx2); font-family: monospace; font-size: var(--gc-size-11); line-height: var(--gc-size-14); white-space: nowrap; pointer-events: none; }
 .node-canvas-minimap { position: absolute; right: var(--gc-size-12); bottom: var(--gc-size-12); z-index: 2; }
 .node-canvas-tools { position: absolute; left: var(--gc-size-12); bottom: var(--gc-size-12); }
 .node-canvas-creator { position: absolute; left: var(--gc-size-12); bottom: var(--gc-size-56); width: var(--gc-size-260); max-height: 60%; overflow: auto; padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); box-shadow: 0 var(--gc-size-4) var(--gc-size-16) var(--gc-shadow); }

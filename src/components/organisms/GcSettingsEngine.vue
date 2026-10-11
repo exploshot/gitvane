@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, onMounted, ref, watch } from 'vue'
 
 import GcSettingsCheckbox from '@/components/atoms/GcSettingsCheckbox.vue'
@@ -19,7 +18,7 @@ import type { BranchIntegrationDefault } from '@/types/generated/bindings'
 const repository = useRepositoryStore()
 const settings = useSettingsStore()
 const actions = useRepositoryCommands()
-const { busy, pending, error, remotes, remotesLoading, remotesLoaded, fetchOutcome, pushOutcome, pushWarnings } = actions
+const { busy, pending, error, remotes, remotesLoading, remotesLoaded, fetchOutcome, pushOutcome } = actions
 useBackgroundStatusTask({ kind: 'component-progress', active: () => remotesLoading.value,
   repoPath: () => repository.repoPath, subject: () => copy.loading,
   failure: () => error.value })
@@ -28,11 +27,11 @@ const prune = ref<boolean>(ENGINE_FETCH_DEFAULTS.prune)
 const downloadTags = ref<boolean>(ENGINE_FETCH_DEFAULTS.downloadTags)
 
 const branchName = computed(() => repository.currentBranch?.name ?? null)
-const branchLabel = computed(() => repositoryBranchLabel(
-  repository.loadState === 'error' || repository.branchLoadError !== null,
+const branchLabel = computed(() => repository.loadState === 'error' || repository.branchLoadError !== null ? '' : repositoryBranchLabel(
+  false,
   repository.branchesLoaded,
   branchName.value,
-  { unavailable: copy.repositoryUnavailable, loading: copy.branchLoading, detached: copy.detached },
+  { unavailable: copy.branchLoading, loading: copy.branchLoading, detached: copy.detached },
 ))
 const remotesUnavailable = computed(() => repository.loadState === 'error' || repository.branchLoadError !== null || repository.remoteEntriesError !== null)
 const remotesRetryable = computed(() => remotesUnavailable.value || (error.value !== null && !remotesLoaded.value && !remotesLoading.value))
@@ -107,7 +106,6 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
       </div>
     </GcSettingsGroup>
     <GcSettingsGroup :title="copy.remotesGroup">
-      <p v-if="remotesUnavailable" class="gc-settings-row gc-settings-description" role="status">{{ copy.repositoryUnavailable }}</p>
       <div v-for="entry in remotes" :key="entry.name" class="gc-settings-row" data-settings-engine-remote>
         <span class="gc-settings-label">{{ entry.name }}</span>
         <span class="gc-settings-value">{{ entry.sanitizedUrl }}</span>
@@ -133,8 +131,7 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
       <GcSettingsRow :label="copy.push" :description="branchName === null && repository.branchesLoaded && !remotesUnavailable ? copy.detachedHint : copy.pushHint">
         <button type="button" class="gc-settings-button" data-settings-engine-push :disabled="blocked || branchName === null" @click="runPush">{{ copy.push }}</button>
       </GcSettingsRow>
-      <p v-if="error && remotesRetryable" class="gc-settings-row gc-settings-description" role="alert">{{ error }}</p>
-      <GcMessageRelay v-else-if="error" :message="error" />
+
     </GcSettingsGroup>
     <GcSettingsGroup v-if="fetchOutcome" :title="copy.fetchResult">
       <div class="gc-settings-row"><span class="gc-settings-label">{{ copy.remote }}</span><span class="gc-settings-value" data-settings-engine-fetched-remote>{{ fetchOutcome.remoteName }}</span></div>
@@ -157,7 +154,6 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
         <span class="gc-settings-label">{{ copy.advertisedOid }}</span>
         <span class="gc-settings-value" data-settings-engine-advertised-oid>{{ pushOutcome.advertisedRemoteOid ?? copy.advertisedUnknown }}</span>
       </div>
-      <p v-for="warning in pushWarnings" :key="warning" class="gc-settings-row gc-settings-description" data-settings-engine-push-warning>{{ warning }}</p>
     </GcSettingsGroup>
   </template>
 </template>

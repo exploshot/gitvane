@@ -19,7 +19,7 @@ describe('GcSettingsLiveEffect', () => {
     expect(wrapper.text()).not.toContain(SETTINGS_ENGINE_COPY.detached)
     repository.branchLoadError = { code: 'repository_not_in_session', message: 'Session lost' }
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain(SETTINGS_ENGINE_COPY.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(SETTINGS_ENGINE_COPY.repositoryUnavailable)
     expect(wrapper.text()).not.toContain(SETTINGS_ENGINE_COPY.detached)
   })
 })

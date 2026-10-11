@@ -9,6 +9,7 @@ import {
   SAVED_PR_VIEW_RAW_QUERY_MAX_CHARS,
 } from '@/constants/savedPrViews'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import { useMessagesStore } from '@/stores/messages'
 import {
   SAVED_PR_VIEW_ACCOUNT_ID,
   customView,
@@ -69,8 +70,9 @@ describe('GcSavedPrViewEditor', () => {
     const { wrapper } = mountEditor(null)
     await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
     await flushPromises()
-    expect(wrapper.get('[data-ui="editor.preview-error"]').text()).toBe(SAVED_PR_VIEW_COPY.previewFailed)
-    expect(wrapper.get('[data-ui="editor.preview"]').text()).not.toBe(SAVED_PR_VIEW_COPY.previewEmpty)
+    expect(wrapper.find('[data-ui="editor.preview-error"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="editor.preview"]').text()).toBe(SAVED_PR_VIEW_COPY.previewEmpty)
+    expect(useMessagesStore().items.some(item => item.text === SAVED_PR_VIEW_COPY.previewFailed)).toBe(true)
   })
 
   it('shows the authentication message when the preview session expires', async () => {
@@ -81,8 +83,9 @@ describe('GcSavedPrViewEditor', () => {
     await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
     await flushPromises()
 
-    expect(wrapper.get('[data-ui="editor.preview-error"]').text()).toBe(SAVED_PR_VIEW_COPY.authenticationFailed)
-    expect(wrapper.get('[data-ui="editor.preview"]').text()).toBe(SAVED_PR_VIEW_COPY.authenticationFailed)
+    expect(wrapper.find('[data-ui="editor.preview-error"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="editor.preview"]').text()).toBe(SAVED_PR_VIEW_COPY.previewEmpty)
+    expect(useMessagesStore().items.some(item => item.text === SAVED_PR_VIEW_COPY.authenticationFailed)).toBe(true)
   })
 
   it('previews the match count for the opened draft and again after the draft changes', async () => {

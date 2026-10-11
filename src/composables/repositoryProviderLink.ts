@@ -8,6 +8,7 @@ import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPO
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
+import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
 import type { LinkedProviderRepository } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
@@ -109,9 +110,20 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
       const link = await resolveRepositoryProviderLink(path)
       if (owner !== generation) return
       if (link.kind === 'connected') accountId.value = link.repository.providerAccountId
-      else if (link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization') failure.value = link.message
+      else if (link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization') {
+        failure.value = link.message
+        useMessagesStore().add({ key: `repository-provider-link:${path}`,
+          identity: { kind: 'repository-provider-link', subject: path }, severity: 'error',
+          source: SAVED_PR_VIEW_COPY.accountFailed, text: link.message })
+      }
     } catch (reason: unknown) {
-      if (owner === generation) failure.value = errorMessage(reason, SAVED_PR_VIEW_COPY.accountFailed)
+      if (owner === generation) {
+        const message = errorMessage(reason, SAVED_PR_VIEW_COPY.accountFailed)
+        failure.value = message
+        useMessagesStore().add({ key: `repository-provider-link:${path}`,
+          identity: { kind: 'repository-provider-link', subject: path }, severity: 'error',
+          source: SAVED_PR_VIEW_COPY.accountFailed, text: message })
+      }
     }
   }
 

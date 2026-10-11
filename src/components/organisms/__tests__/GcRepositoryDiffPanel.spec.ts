@@ -73,7 +73,7 @@ describe('repository diff context', () => {
     expect(wrapper.find('[data-ui="repo.diff.loading"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="repo.diff.refreshing"]').exists()).toBe(false)
     await wrapper.setProps({ loading: false, error: { code: 'diff', message: 'Comparison unavailable' } })
-    expect(wrapper.get('[data-ui="repo.diff.error"]').text()).toContain('Comparison unavailable')
+    expect(wrapper.text()).not.toContain('Comparison unavailable')
     expect(wrapper.findComponent(GcVirtualDiff).exists()).toBe(false)
   })
 

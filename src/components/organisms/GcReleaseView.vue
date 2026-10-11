@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { RELEASE_COPY, RELEASE_EXPORT_FILENAME, RELEASE_EXPORT_MIME } from '@/constants/releases'
 import { commands } from '@/types/generated/bindings'
 import type { ChangelogReport } from '@/types/generated/bindings'
@@ -51,7 +51,11 @@ useBackgroundStatusTask({
   repoPath: () => props.repoPath,
   subject: () => RELEASE_COPY.progress,
   identityKey: () => `${fromRef.value}..${toRef.value}`,
-  failure: () => state.value === 'unavailable' ? error.value : null,
+})
+const backgroundTasks = useBackgroundTasksStore()
+watch(error, message => {
+  if (message !== null) backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
+    subject: RELEASE_COPY.progress, identityKey: `${fromRef.value}..${toRef.value}` }, message, null)
 })
 
 watch(() => [props.open, props.repoPath, ...tagNames.value], () => {
@@ -151,7 +155,7 @@ function exportMarkdown(): void {
         <GcButton data-ui="release-load" :disabled="repoPath === null || tagNames.length < 2 || state === 'loading'" @click="load">{{ RELEASE_COPY.load }}</GcButton>
       </form>
       <p v-if="tagNames.length < 2" data-ui="release-no-tags">{{ RELEASE_COPY.noTags }}</p>
-      <p v-if="state === 'unavailable'" role="status" data-ui="release-unavailable">{{ error }}</p>
+      
       <template v-if="state === 'ready' && report !== null">
         <p v-if="report.groups.length === 0" data-ui="release-empty">{{ RELEASE_COPY.empty }}</p>
         <section v-if="report.breakingChanges.length > 0" data-ui="release-breaking">
@@ -168,7 +172,6 @@ function exportMarkdown(): void {
           <GcButton data-ui="release-copy" @click="copyMarkdown">{{ RELEASE_COPY.copy }}</GcButton>
           <GcButton data-ui="release-export" @click="exportMarkdown">{{ RELEASE_COPY.export }}</GcButton>
         </div>
-        <GcMessageRelay v-if="actionError !== null" :message="actionError" />
       </template>
     </div>
   </GcModal>

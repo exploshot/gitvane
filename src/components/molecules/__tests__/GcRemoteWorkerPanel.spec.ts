@@ -1,10 +1,11 @@
+import { useMessagesStore } from '@/stores/messages'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, expect, it, vi } from 'vitest'
 import GcRemoteWorkerPanel from '@/components/molecules/GcRemoteWorkerPanel.vue'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { WORKER_COPY, workerOutcomeLabel } from '@/constants/remoteWorkers'
+import { WORKER_COPY } from '@/constants/remoteWorkers'
 import type { RemoteWorkerOutcome } from '@/types/generated/bindings'
 
 beforeEach(() => { setActivePinia(createPinia()) })
@@ -40,7 +41,8 @@ it('renders an invalid worker frame without owning its background task', async (
   await flushPromises()
 
   expect(workers.runs.repo?.outcome).toBeNull()
-  expect(wrapper.get('[role="alert"]').text()).toContain(WORKER_COPY.invalid)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  expect(useMessagesStore().items.some(item => item.text.includes(WORKER_COPY.invalid))).toBe(true)
   wrapper.unmount()
 })
 
@@ -64,7 +66,7 @@ it.each([
   workers.runs.repo!.outcome = outcome
   await flushPromises()
 
-  expect(wrapper.get('[role="status"]').text()).toBe(workerOutcomeLabel(outcome))
+  expect(wrapper.find('[role="status"]').exists()).toBe(false)
   wrapper.unmount()
 })
 

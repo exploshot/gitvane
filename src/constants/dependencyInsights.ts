@@ -270,7 +270,7 @@ export function dependencyDefinitionSections(
         { id: 'source', label: DEPENDENCY_DETAIL_COPY.source, value: insight === null ? unknown : DEPENDENCY_DETAIL_COPY.osvBulkExport },
         { id: 'revision', label: DEPENDENCY_DETAIL_COPY.revision, value: insight?.provenance.bundleRevisionSha256 ?? unknown, monospace: true },
         { id: 'fetched', label: DEPENDENCY_DETAIL_COPY.fetched, value: insight === null ? unknown : dependencyFetchedAt(insight.provenance.fetchedAtMillis) },
-        { id: 'freshness', label: DEPENDENCY_DETAIL_COPY.freshness, value: insight === null ? unknown : DEPENDENCY_DETAIL_COPY[insight.provenance.freshness] },
+        { id: 'freshness', label: DEPENDENCY_DETAIL_COPY.freshness, value: insight === null ? unknown : insight.provenance.freshness === 'fresh' ? DEPENDENCY_DETAIL_COPY.fresh : '' },
       ],
     },
   }

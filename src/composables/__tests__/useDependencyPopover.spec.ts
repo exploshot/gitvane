@@ -1,4 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { effectScope, ref } from 'vue'
 import { useDependencyPopover } from '@/composables/useDependencyPopover'
 import { DEPENDENCY_POPOVER } from '@/constants/dependencyPopover'
@@ -14,6 +15,7 @@ const insight: DependencyInsight = {
 }
 const decoration: DecorationSpan = { identity, version: '1.0.0', content: 'example', lineByteStart: 0, span: { byteStart: 0, byteEnd: 7, line: 1, column: 1 } }
 const cleanups: Array<() => void> = []
+beforeEach(() => { setActivePinia(createPinia()) })
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   vi.useRealTimers()

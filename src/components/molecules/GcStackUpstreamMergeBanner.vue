@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { STACK_COPY } from '@/constants/stacks'
 import { STACK_MERGE_KIND_LABELS, STACK_MODE_COPY } from '@/constants/stackModes'
-import { stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
+import { upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
 
 const props = defineProps<{ repoPath: string | null }>()
 const emit = defineEmits<{ continueScan: [] }>()
@@ -34,15 +33,6 @@ const reparentBusy = computed(() => state.value?.upstreamMergeReparentBusy === t
 const reparentLabel = computed(() => banner.value === null
   ? ''
   : STACK_COPY.upstreamMergeReparentAction(banner.value.edge.childBranch, banner.value.newBaseBranch))
-const reparentError = computed(() => {
-  const error = state.value?.upstreamMergeReparentError ?? null
-  return error === null ? null : stackRefusalMessage(error)
-})
-const reparentedNotice = computed(() => {
-  const edge = state.value?.upstreamMergeReparentedEdge ?? null
-  return edge === null ? null : STACK_COPY.upstreamMergeReparented(edge.childBranch, edge.parentBranch)
-})
-
 async function reparent(): Promise<void> {
   const repoPath = props.repoPath
   if (repoPath === null) return
@@ -94,14 +84,8 @@ function dismiss(): void {
       </details>
     </div>
   </div>
-  <GcMessageRelay v-if="reparentError !== null" :message="`${STACK_COPY.upstreamMergeReparentFailed} ${reparentError}`" />
-  <GcMessageRelay v-if="reparentedNotice !== null" severity="info" :message="reparentedNotice" />
-  <div v-if="state?.upstreamMergeError" role="alert" class="flex items-center gap-gc-8 border-b border-bd px-gc-12 py-gc-8">
-    <p data-stack-upstream-merge-error class="min-w-0 flex-1 text-gc-12 text-tx3">{{ STACK_COPY.upstreamMergeCheckFailed }} {{ stackRefusalMessage(state.upstreamMergeError) }}</p>
-    <GcButton data-stack-retry-upstream-merge @click="emit('continueScan')">{{ STACK_COPY.upstreamMergeCheckRetry }}</GcButton>
-  </div>
+  <div v-if="state?.upstreamMergeError"><GcButton data-stack-retry-upstream-merge @click="emit('continueScan')">{{ STACK_COPY.upstreamMergeCheckRetry }}</GcButton></div>
   <div v-if="state?.upstreamMergeScanIncomplete" role="status" class="flex items-center gap-gc-8 border-b border-bd px-gc-12 py-gc-8">
-    <p data-stack-upstream-merge-incomplete class="min-w-0 flex-1 text-gc-12 text-tx3">{{ STACK_COPY.upstreamMergeScanIncomplete }}</p>
     <GcButton data-stack-continue-upstream-merge-scan @click="emit('continueScan')">{{ STACK_COPY.upstreamMergeScanContinue }}</GcButton>
   </div>
 </template>

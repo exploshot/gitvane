@@ -17,6 +17,7 @@ import { COMMIT_HOVER } from '@/constants/commitHover'
 import { REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY } from '@/constants/repositoryIssues'
 import { useToastStore } from '@/stores/toasts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import type { IssueReference } from '@/composables/issueReferences'
 import type { ProviderReviewDetail, TrackerIssueOutcome } from '@/types/generated/bindings'
@@ -177,7 +178,7 @@ describe('workspace issue integration', () => {
     await wrapper.get('.issue-pill').trigger('focus')
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
     await flushPromises()
-    expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain(ISSUE_HOVER_COPY.unavailable)
+    expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain(ISSUE_HOVER_COPY.unavailable)
     expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain('Preview denied by tracker')
     expect(useToastStore().items).toEqual([])
     ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data: { kind: 'found', issue: {
@@ -208,7 +209,7 @@ describe('workspace issue integration', () => {
     await wrapper.get('.issue-pill').trigger('focus')
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
     await flushPromises()
-    expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain(ISSUE_HOVER_COPY.unavailable)
+    expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain(ISSUE_HOVER_COPY.unavailable)
     expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
     workspace.tabs = workspace.tabs.map(tab => tab.id === 'two' ? { ...tab, available: false } : tab)
     workspace.activeTabId = 'two'
@@ -319,7 +320,8 @@ describe('workspace issue integration', () => {
     ipc.getIssueTrackerPreview.mockImplementation((_path: string, connectionId: string, issueId: string) => Promise.resolve({ status: 'ok', data: { kind: 'notFound', connectionId, issueId } }))
     await wrapper.findAll('.issue-pill')[1]!.trigger('focus')
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
-    expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain(ISSUE_HOVER_COPY.notFound)
+    expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain(ISSUE_HOVER_COPY.notFound)
+    expect(useMessagesStore().items.some(item => item.text === ISSUE_HOVER_COPY.notFound)).toBe(true)
   })
   it('discards a pending preview on repository and configuration changes', async () => {
     let resolve!: (value: { status: 'ok'; data: TrackerIssueOutcome }) => void
@@ -459,7 +461,7 @@ it('shows GitHub issue chips in a PR title and opens their provider hovercard', 
   await wrapper.get('.issue-pill').trigger('focus')
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   await flushPromises()
-  expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain(ISSUE_HOVER_COPY.unavailable)
+  expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain(ISSUE_HOVER_COPY.unavailable)
   expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain('private provider error')
   expect(useToastStore().items).toEqual([])
   expect(JSON.stringify(useToastStore().items)).not.toContain('private provider error')
@@ -517,7 +519,7 @@ it('shows an unavailable PR issue hover without a toast when its provider reposi
   await wrapper.get('.issue-pill').trigger('focus')
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   await flushPromises()
-  expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain(ISSUE_HOVER_COPY.unavailable)
+  expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain(ISSUE_HOVER_COPY.unavailable)
   expect(ipc.getProviderIssue).not.toHaveBeenCalled()
   expect(useToastStore().items).toHaveLength(0)
 })
@@ -543,7 +545,7 @@ it('shows an unavailable PR issue hover when the old project path now belongs to
   await wrapper.get('.issue-pill').trigger('focus')
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   await flushPromises()
-  expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain(ISSUE_HOVER_COPY.unavailable)
+  expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain(ISSUE_HOVER_COPY.unavailable)
   expect(ipc.getProviderIssue).not.toHaveBeenCalled()
   expect(useToastStore().items).toHaveLength(0)
 })
@@ -569,7 +571,7 @@ it('keeps a linked repository issue unavailable when its numeric project id was 
   await wrapper.get('.issue-pill').trigger('focus')
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   await flushPromises()
-  expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain(ISSUE_HOVER_COPY.unavailable)
+  expect(document.querySelector('[data-issue-hovercard]')?.textContent).not.toContain(ISSUE_HOVER_COPY.unavailable)
   expect(ipc.getProviderIssue).not.toHaveBeenCalled()
   expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
   expect(useToastStore().items).toHaveLength(0)

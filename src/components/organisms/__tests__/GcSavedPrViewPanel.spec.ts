@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcSavedPrViewPanel from '@/components/organisms/GcSavedPrViewPanel.vue'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import {
   SAVED_PR_VIEW_ACCOUNT_ID,
@@ -85,10 +86,9 @@ describe('GcSavedPrViewPanel', () => {
     expect(store.rejected.length).toBeGreaterThan(0)
     expect(rejected).toHaveLength(store.rejected.length)
     expect(rejected.at(0)?.attributes('data-origin')).toBe('preset')
-    expect(rejected.at(0)?.find('[data-ui="saved-pr-views.row.invalid-filter"]').text())
-      .toBe(SAVED_PR_VIEW_COPY.invalidFilter)
-    expect(rejected.at(0)?.find('[data-ui="saved-pr-views.row.reason"]').text())
-      .toBe(SAVED_PR_VIEW_COPY.invalidFilterDetail('assignee'))
+    expect(rejected.at(0)?.find('[data-ui="saved-pr-views.row.invalid-filter"]').exists()).toBe(false)
+    expect(rejected.at(0)?.find('[data-ui="saved-pr-views.row.reason"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === SAVED_PR_VIEW_COPY.invalidFilterDetail('assignee'))).toBe(true)
     expect(rejected.at(0)?.find('[data-ui="saved-pr-views.row.edit"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="saved-pr-views.row.not-evaluable"]').exists()).toBe(false)
   })
@@ -107,7 +107,7 @@ describe('GcSavedPrViewPanel', () => {
     expect(wrapper.get('[data-ui="saved-pr-views.editor.name"]').element).toHaveProperty('value', 'Preset 0')
     expect(wrapper.findAll('[data-ui="saved-pr-views.editor.clause"]')).toHaveLength(1)
     expect(wrapper.get('[data-ui="saved-pr-views.editor.clause.state"]').element).toHaveProperty('value', 'open')
-    expect(wrapper.get('[data-ui="saved-pr-views.editor.invalid-clause"]').text()).toContain(SAVED_PR_VIEW_COPY.invalidClause)
+    expect(wrapper.get('[data-ui="saved-pr-views.editor.invalid-clause"]').text()).not.toContain(SAVED_PR_VIEW_COPY.invalidClause)
     expect(wrapper.get('[data-ui="saved-pr-views.editor.submit"]').attributes('disabled')).toBeDefined()
 
     await wrapper.get('[data-ui="saved-pr-views.editor.invalid-clause.remove"]').trigger('click')
@@ -193,8 +193,8 @@ describe('GcSavedPrViewPanel', () => {
     const { wrapper, store } = await mountPanel()
 
     expect(store.entries.length).toBeGreaterThan(1)
-    expect(wrapper.get('[data-ui="saved-pr-views.truncated"]').text())
-      .toBe(SAVED_PR_VIEW_COPY.truncated(store.limit))
+    expect(wrapper.find('[data-ui="saved-pr-views.truncated"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === SAVED_PR_VIEW_COPY.truncated(store.limit))).toBe(true)
     const moves = wrapper.findAll('[data-ui="saved-pr-views.row.move-down"]')
     expect(moves).toHaveLength(store.entries.length)
     expect(moves.every(button => button.attributes('disabled') !== undefined)).toBe(true)
@@ -209,8 +209,8 @@ describe('GcSavedPrViewPanel', () => {
 
     const counts = wrapper.findAll('[data-ui="saved-pr-views.row.count"]')
     expect(store.views.length).toBeGreaterThan(0)
-    expect(counts).toHaveLength(store.views.length)
-    expect(counts.at(0)?.text()).toBe(SAVED_PR_VIEW_COPY.matchesTruncated(2000))
+    expect(counts).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.text === SAVED_PR_VIEW_COPY.matchesTruncated(2000))).toBe(true)
   })
 
   it('selects a view on Enter and marks it selected', async () => {

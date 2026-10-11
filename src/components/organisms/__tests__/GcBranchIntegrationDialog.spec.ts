@@ -346,7 +346,8 @@ describe('branch integration copy', () => {
 
     const expected = 'Fast-forward is not possible: main is not a strict ancestor of feature.'
     expect(integration.error).toBe(expected)
-    expect(dialog.get('[role="alert"]').text()).toBe(expected)
+    expect(dialog.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === expected)).toBe(true)
     expect(commands.integrateBranches).not.toHaveBeenCalled()
     expect(useRepositoryStore().refreshRepository).not.toHaveBeenCalled()
     expect(integration.pending).toBe(false)

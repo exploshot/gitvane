@@ -11,6 +11,7 @@ import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
@@ -71,6 +72,16 @@ async function mountInbox(attachTo?: Element) {
 }
 
 describe('GcPullRequestInbox', () => {
+  it('publishes one message and one toast for a failed inbox load', async () => {
+    mockCommands.listPullRequestInbox.mockResolvedValue({
+      status: 'error', error: { code: 'provider', message: 'Upstream unavailable' },
+    })
+    await mountInbox()
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.text).toBe(PR_INBOX_COPY.operationFailed)
+    expect(useToastStore().items).toHaveLength(1)
+    expect(useToastStore().items[0]?.message).toBe(PR_INBOX_COPY.operationFailed)
+  })
   it('tracks one inbox load without rendering inline loading copy', async () => {
     const wrapper = await mountInbox()
     const store = usePullRequestInboxStore()
@@ -94,7 +105,8 @@ describe('GcPullRequestInbox', () => {
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [measured])))
     const wrapper = await mountInbox()
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(1)
-    expect(wrapper.get('[data-ui="pr-inbox.ci"]').text()).toBe(PR_INBOX_COPY.ciStatus('failure'))
+    expect(wrapper.find('[data-ui="pr-inbox.ci"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === PR_INBOX_COPY.ciStatus('failure'))).toBe(true)
     expect(wrapper.get('[data-ui="pr-inbox.change-size"]').text()).toBe(PR_INBOX_COPY.changeSize(14, 3))
   })
   it('shows GitLab file count when cached line counts are unknown', async () => {
@@ -124,18 +136,22 @@ describe('GcPullRequestInbox', () => {
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', rows, [inboxAccountStatus({ teamMembership })])))
     const wrapper = await mountInbox()
     const notices = wrapper.findAll('[data-ui="pr-inbox.team-membership"]')
-    expect(notices).toHaveLength(1)
-    expect(notices[0]?.text()).toBe(`reviewer: ${expected}`)
+    if (teamMembership.kind === 'current') {
+      expect(notices).toHaveLength(1)
+      expect(notices[0]?.text()).toBe(`reviewer: ${expected}`)
+    } else {
+      expect(notices).toHaveLength(0)
+      expect(useMessagesStore().items.some(item => item.text === expected)).toBe(true)
+    }
   })
 
-  it('labels the GitLab verdict limit from provider kind', async () => {
+  it('keeps GitLab verdict limitations out of the inbox', async () => {
     useProvidersStore().accounts = [account, {
       ...account, connectionId: 'opaque-connection', kind: 'gitLab', login: 'gitlab-reviewer',
     }]
     const wrapper = await mountInbox()
     const notices = wrapper.findAll('[data-ui="pr-inbox.gitlab-verdict"]')
-    expect(notices).toHaveLength(1)
-    expect(notices[0]?.text()).toBe(`gitlab-reviewer: ${PR_INBOX_COPY.gitLabVerdictUnavailable}`)
+    expect(notices).toHaveLength(0)
   })
 
   it('renders all and both buckets and tags every row with its source repository', async () => {
@@ -210,7 +226,7 @@ describe('GcPullRequestInbox', () => {
     await usePullRequestInboxStore().selectDashboardBucket('reviewRequested')
     await flushPromises()
 
-    expect(wrapper.get('[data-ui="pr-inbox.load-error"]').text()).toContain(PR_INBOX_COPY.operationFailed)
+    expect(wrapper.get('[data-ui="pr-inbox.load-error"]').text()).not.toContain(PR_INBOX_COPY.operationFailed)
     expect(wrapper.get('[data-ui="pr-inbox.load-error"]').text()).not.toContain('Provider outage details')
     expect(wrapper.findAll('[data-ui="pr-inbox.load-error"]').at(0)?.text()).not.toContain('No open pull requests')
     expect(wrapper.findAll('[data-ui="pr-inbox.retry"]')).toHaveLength(1)
@@ -287,20 +303,19 @@ describe('GcPullRequestInbox', () => {
     expect(countFailureToast?.message).not.toContain('Count failed')
   })
 
-  it('shows one reconnect row per restored account and a failure banner per failed account', async () => {
+  it('shows one reconnect row per restored account and records a failed account', async () => {
     const wrapper = await mountInbox()
     const reconnect = wrapper.findAll('[data-ui="pr-inbox.reconnect-row"]')
-    expect(reconnect).toHaveLength(2)
-    expect(reconnect.map((row) => row.text())).toEqual([
-      PR_INBOX_COPY.reconnect, PR_INBOX_COPY.reconnect,
-    ])
-    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(1)
+    expect(reconnect).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.text === PR_INBOX_COPY.reconnect)).toHaveLength(2)
+    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.identity?.kind === 'pr-inbox-account')).toBe(true)
   })
 
   it.each([
     [503, 'sync failed (provider_response, HTTP 503): Provider temporarily unavailable'],
     [null, 'sync failed (provider_response): Provider temporarily unavailable'],
-  ])('names the provider cause in the failure line when the status is %s', async (statusCode, expected) => {
+  ])('records the provider cause in the message centre when the status is %s', async (statusCode, expected) => {
     const cause = { code: 'provider_response', statusCode, message: 'Provider temporarily unavailable' }
     const providerFailure = {
       connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored',
@@ -309,13 +324,12 @@ describe('GcPullRequestInbox', () => {
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', rows, [providerFailure])))
 
     const wrapper = await mountInbox()
-    const failures = wrapper.findAll('[data-ui="pr-inbox.failed"]')
-    expect(failures).toHaveLength(1)
     expect(providerFailureCopy(cause)).toBe(expected)
-    expect(failures.at(0)?.text()).toBe(`reviewer: ${PR_INBOX_COPY.failed(expected)}`)
+    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.text === PR_INBOX_COPY.failed(expected))).toBe(true)
   })
 
-  it('shows the stable error variant in the failure line', async () => {
+  it('records the stable error variant in the message centre', async () => {
     const cause = { code: 'store', statusCode: null, message: 'pull request sync failed with an unclassified error' }
     const storeFailure = {
       connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored',
@@ -325,16 +339,16 @@ describe('GcPullRequestInbox', () => {
 
     const wrapper = await mountInbox()
 
-    expect(wrapper.get('[data-ui="pr-inbox.failed"]').text()).toBe(
-      `reviewer: ${PR_INBOX_COPY.failed('sync failed (store): pull request sync failed with an unclassified error')}`,
-    )
+    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.text ===
+      PR_INBOX_COPY.failed('sync failed (store): pull request sync failed with an unclassified error'))).toBe(true)
   })
 
   it('reports an account with no stored sweep status as never synced', async () => {
     const wrapper = await mountInbox()
     const neverSynced = wrapper.findAll('[data-ui="pr-inbox.never-synced-row"]')
-    expect(neverSynced).toHaveLength(1)
-    expect(neverSynced.at(0)?.text()).toBe(PR_INBOX_COPY.neverSynced)
+    expect(neverSynced).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.text === PR_INBOX_COPY.neverSynced)).toBe(true)
   })
 
   it('shows an unavailable bucket instead of an empty result after a first refresh fails', async () => {
@@ -346,9 +360,10 @@ describe('GcPullRequestInbox', () => {
 
     const wrapper = await mountInbox()
 
-    expect(wrapper.get('[data-ui="pr-inbox.unavailable"]').text()).toContain(PR_INBOX_COPY.unavailable)
-    expect(wrapper.get('[data-ui="pr-inbox.unavailable"]').text()).toContain(PR_INBOX_COPY.unavailableDetail)
-    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(1)
+    expect(wrapper.get('[data-ui="pr-inbox.unavailable"]').text()).not.toContain(PR_INBOX_COPY.unavailable)
+    expect(wrapper.get('[data-ui="pr-inbox.unavailable"]').text()).not.toContain(PR_INBOX_COPY.unavailableDetail)
+    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.identity?.kind === 'pr-inbox-account')).toBe(true)
     expect(wrapper.text()).not.toContain(PR_INBOX_COPY.empty)
   })
 
@@ -361,8 +376,9 @@ describe('GcPullRequestInbox', () => {
 
     const wrapper = await mountInbox()
 
-    expect(wrapper.get('[data-ui="pr-inbox.unavailable"]').text()).toContain(PR_INBOX_COPY.unavailable)
-    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(1)
+    expect(wrapper.get('[data-ui="pr-inbox.unavailable"]').text()).not.toContain(PR_INBOX_COPY.unavailable)
+    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.identity?.kind === 'pr-inbox-account')).toBe(true)
     expect(wrapper.text()).not.toContain(PR_INBOX_COPY.empty)
   })
 
@@ -393,7 +409,8 @@ describe('GcPullRequestInbox', () => {
     const wrapper = await mountInbox()
 
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(1)
-    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.identity?.kind === 'pr-inbox-account')).toBe(true)
     expect(wrapper.find('[data-ui="pr-inbox.unavailable"]').exists()).toBe(false)
   })
 

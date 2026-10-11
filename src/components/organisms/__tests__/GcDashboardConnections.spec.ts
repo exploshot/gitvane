@@ -1,3 +1,4 @@
+import { useMessagesStore } from '@/stores/messages'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
@@ -114,7 +115,7 @@ describe('GcDashboardConnections', () => {
     store.pages.authored = inboxPage('authored', [], [inboxAccountStatus({ state: { kind: 'reconnectRequired' } })])
     await wrapper.vm.$nextTick()
     const group = wrapper.get('[data-pr-bucket="authored"]')
-    expect(group.text()).toContain(DASHBOARD_PR_COPY.reconnect)
+    expect(group.text()).not.toContain(DASHBOARD_PR_COPY.reconnect)
     expect(group.text()).not.toContain(DASHBOARD_PR_COPY.empty.authored)
   })
 
@@ -124,8 +125,10 @@ describe('GcDashboardConnections', () => {
     store.pages.authored = inboxPage('authored', [row])
     store.syncError = 'Provider unavailable'
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('[role="alert"]').text()).toContain(DASHBOARD_PR_COPY.refreshFailed)
-    expect(wrapper.get('details').text()).toContain('Provider unavailable')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text.includes(DASHBOARD_PR_COPY.refreshFailed))).toBe(true)
+    expect(wrapper.text()).not.toContain('Provider unavailable')
+    expect(useMessagesStore().items.some(item => item.detail?.includes('Provider unavailable'))).toBe(true)
     await wrapper.get('.dashboard-pr-row').trigger('click')
     expect(open).toHaveBeenCalledWith(row)
   })

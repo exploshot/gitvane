@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { onBeforeUnmount, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -21,6 +20,8 @@ useBackgroundStatusTask({
   repoPath: () => props.repoPath,
   subject: () => copy.loading,
   identityKey: () => props.repository === null ? null : `${props.repository.connectionId}:${props.repository.remoteId}:${props.number}`,
+  failure: () => failure.value?.message ?? (props.repository !== null && result.value.kind === 'unavailable'
+    ? copy.unavailable[result.value.data.reason] : null),
 })
 
 async function refresh(): Promise<void> {
@@ -64,10 +65,7 @@ onBeforeUnmount(() => { generation += 1 })
       <GcButton size="row" :disabled="loading || repository === null" @click="refresh">{{ copy.refresh }}</GcButton>
     </header>
     <template v-if="!loading">
-      <GcMessageRelay v-if="failure !== null" :message="`${failure.code}: ${failure.message}`" />
-      <p v-else-if="result.kind === 'unavailable'" role="status" data-ui="ci-insights.unavailable">
-        {{ copy.unavailable[result.data.reason] }}
-      </p>
+      <div v-if="result.kind === 'unavailable'" data-ui="ci-insights.unavailable" />
       <template v-else>
         <p data-ui="ci-insights.sample">{{ copy.attempts(result.data.observedAttempts) }} · {{ result.data.branch }}</p>
         <h4>{{ copy.flakyChecks }}</h4>

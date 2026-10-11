@@ -73,14 +73,11 @@ const {
   editingCommentId,
   actionError,
   draftRecord,
-  draftsUnavailable,
   draftsSaving,
-  draftLocked,
   commentActionsDisabled,
   lineKey,
   commentLineLabel,
   commentAffordanceLabel,
-  commentActionTitle,
   commentsFor,
   publishedThreadFor,
   lineHasExpandedContent,
@@ -437,14 +434,7 @@ function downloadPatch(): void {
       </div>
       <div class="ml-auto flex items-center gap-gc-8">
         <span
-          v-if="draftsUnavailable"
-          class="text-gc-11 text-tx3"
-          role="status"
-        >
-          {{ draftRecord?.error ?? draftCopy.unavailable }}
-        </span>
-        <span
-          v-else-if="draftRecord?.syncState === 'saved'"
+          v-if="draftRecord?.syncState === 'saved'"
           class="text-gc-11 text-tx3"
           role="status"
         >
@@ -642,8 +632,6 @@ function downloadPatch(): void {
                         class="line-comment-affordance"
                         :aria-disabled="commentActionsDisabled ? 'true' : undefined"
                         :aria-label="commentAffordanceLabel(selectedFile.path, line)"
-                        :aria-description="commentActionsDisabled ? commentActionTitle() : undefined"
-                        :title="commentActionTitle()"
                         @click="openComposer(line, $event)"
                       >
                         {{ REVIEW_DIFF_COPY.addCommentGlyph }}
@@ -663,9 +651,7 @@ function downloadPatch(): void {
                           :pr-author="prAuthor ?? ''"
                           :resolved="publishedThreadFor(selectedFile.path, line).some(comment => comment.resolved === true)"
                           resolve-disabled
-                          :resolve-disabled-reason="draftCopy.resolveUnsupported"
                           :reply-disabled="commentActionsDisabled"
-                          :reply-disabled-reason="draftsUnavailable ? (draftRecord?.error ?? draftCopy.unavailable) : draftCopy.unconfirmedTitle"
                           :replying="replyingKey === lineKey(line)"
                           @start-reply="openReply(line)"
                           @cancel-reply="closeReply"
@@ -686,7 +672,6 @@ function downloadPatch(): void {
                               :saving="draftsSaving"
                               :save-label="draftCopy.saveDraft"
                               :disabled="commentActionsDisabled"
-                              :disabled-reason="draftsUnavailable ? (draftRecord?.error ?? draftCopy.unavailable) : (draftLocked ? draftCopy.unconfirmedTitle : undefined)"
                               @save="body => saveEditComment(comment.id, body)"
                               @cancel="cancelEditComment"
                             />
@@ -726,7 +711,6 @@ function downloadPatch(): void {
                           :saving="draftsSaving"
                           :save-label="draftCopy.addComment"
                           :disabled="commentActionsDisabled"
-                          :disabled-reason="commentActionTitle()"
                           @save="saveActiveLineComment"
                           @update:body="setComposerBody(selectedFile.path, line, $event)"
                           @cancel="discardComposer"

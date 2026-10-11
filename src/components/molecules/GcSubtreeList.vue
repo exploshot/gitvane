@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { reactive, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -8,7 +7,7 @@ import { SUBMODULE_COPY as copy, SUBTREE_DEFAULT_REF } from '@/constants/submodu
 import { validateSubtreeRemoteUrl } from '@/composables/useSubmodules'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import type { IpcError, SubtreeEntry } from '@/types/generated/bindings'
-import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const props = defineProps<{
   namespace: string
@@ -17,20 +16,15 @@ const props = defineProps<{
   subtreeState: SubmoduleLoadState
   subtreeError: IpcError | null
   isPullPending: (prefix: string) => boolean
-  actionError: IpcError | null
   repoPath?: string | null
 }>()
 const emit = defineEmits<{ pull: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean] }>()
-const messages = useMessagesStore()
-watch(() => props.actionError?.message, failure => {
-  if (failure) messages.add({ key: `${props.repoPath}:${failure}`, severity: 'error', source: copy.subtreesHeading, text: failure })
-}, { immediate: true })
+const tasks = useBackgroundTasksStore()
 
 interface SubtreeFormState {
   remoteUrl: string
   ref: string
   squash: boolean
-  validationError: string | null
 }
 
 const stateByPrefix = reactive<Record<string, SubtreeFormState>>(Object.create(null) as Record<string, SubtreeFormState>)
@@ -48,7 +42,7 @@ watch([() => props.repoPath, () => props.subtrees], ([repoPath, list]) => {
     awaitingSubtreeRefresh = !listChanged
   } else if (listChanged && awaitingSubtreeRefresh) {
     for (const [key, state] of Object.entries(stateByPrefix)) {
-      if (state.remoteUrl === '' && state.ref === SUBTREE_DEFAULT_REF && !state.squash && state.validationError === null) delete stateByPrefix[key]
+      if (state.remoteUrl === '' && state.ref === SUBTREE_DEFAULT_REF && !state.squash) delete stateByPrefix[key]
     }
     awaitingSubtreeRefresh = false
   }
@@ -60,7 +54,6 @@ watch([() => props.repoPath, () => props.subtrees], ([repoPath, list]) => {
       remoteUrl: (!repoChanged || listChanged) && hint !== null && validateSubtreeRemoteUrl(hint) === null ? hint : '',
       ref: SUBTREE_DEFAULT_REF,
       squash: false,
-      validationError: null,
     }
   }
 }, { immediate: true })
@@ -69,18 +62,19 @@ function pull(subtree: SubtreeEntry): void {
   if (props.isPullPending(subtree.prefix)) return
   const state = stateByPrefix[subtree.prefix]
   const validation = validateSubtreeRemoteUrl(state.remoteUrl)
-  state.validationError = validation
-  if (validation !== null) return
+  if (validation !== null) {
+    tasks.recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
+      subject: copy.subtreesHeading, identityKey: subtree.prefix }, validation, null, true)
+    return
+  }
   emit('pull', subtree.prefix, state.remoteUrl, state.ref, state.squash)
 }
 </script>
 
 <template>
   <template v-if="subtreeState !== 'loading' && subtreeState !== 'idle'">
-    <GcMessageRelay v-if="subtreeError" :message="subtreeError.message" />
-    <p v-else-if="subtrees.length === 0 && subtreeComplete !== false" :data-ui="`${namespace}.subtrees-empty`" class="text-tx3">{{ copy.subtreesEmpty }}</p>
+    <p v-if="subtrees.length === 0 && subtreeComplete !== false && subtreeError === null" :data-ui="`${namespace}.subtrees-empty`" class="text-tx3">{{ copy.subtreesEmpty }}</p>
     <template v-else>
-      <p v-if="subtreeComplete === false" role="status" :data-ui="`${namespace}.subtrees-incomplete`" class="text-tx3">{{ copy.subtreesIncomplete }}</p>
       <ul>
         <li v-for="subtree in subtrees" :key="subtree.prefix" :data-ui="`${namespace}.subtree`" class="flex flex-col gap-gc-2 py-gc-2">
           <span :data-ui="`${namespace}.subtree-prefix`" class="overflow-wrap-anywhere text-tx">{{ subtree.prefix }}</span>
@@ -128,7 +122,7 @@ function pull(subtree: SubtreeEntry): void {
               @click="pull(subtree)"
             >{{ copy.subtreePull }}</GcButton>
           </div>
-          <p v-if="stateByPrefix[subtree.prefix].validationError" role="alert" :data-ui="`${namespace}.subtree-pull-validation-error`" class="break-words text-red">{{ stateByPrefix[subtree.prefix].validationError }}</p>
+
         </li>
       </ul>
     </template>

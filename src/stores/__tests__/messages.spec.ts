@@ -1,9 +1,11 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, expect, it, vi } from 'vitest'
 
-import { MESSAGE_DEDUPE_MS, MESSAGE_LIMIT } from '@/constants/messages'
+import { MESSAGE_LIMIT } from '@/constants/messages'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
+
+const MESSAGE_REPEAT_INTERVAL_MS = 30_000
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -16,7 +18,7 @@ it('deduplicates errors within the window and updates one toast', () => {
   const toasts = useToastStore()
   const input = { key: 'repo:failure', severity: 'error' as const, source: 'Repository', text: 'Failure' }
   messages.add(input)
-  vi.advanceTimersByTime(MESSAGE_DEDUPE_MS - 1)
+  vi.advanceTimersByTime(MESSAGE_REPEAT_INTERVAL_MS - 1)
   messages.add({ ...input, source: 'Branches', text: 'Branches failed' })
   expect(messages.items).toHaveLength(1)
   expect(messages.items[0]?.count).toBe(2)
@@ -29,14 +31,14 @@ it('deduplicates errors within the window and updates one toast', () => {
   expect(messages.unread.error).toBe(1)
 })
 
-it('starts a new history entry after the window and bounds retained messages', () => {
+it('keeps one entry for a source identity across time and bounds retained messages', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
   const input = { key: 'repo:failure', severity: 'info' as const, source: 'Repository', text: 'Failure' }
   messages.add(input)
-  vi.advanceTimersByTime(MESSAGE_DEDUPE_MS)
+  vi.advanceTimersByTime(MESSAGE_REPEAT_INTERVAL_MS)
   messages.add(input)
-  expect(messages.items).toHaveLength(2)
+  expect(messages.items).toHaveLength(1)
   for (let index = 0; index < MESSAGE_LIMIT; index += 1) {
     messages.add({ ...input, key: `info:${index}` })
   }
@@ -63,7 +65,7 @@ it('keeps different operation keys separate despite identical text', () => {
   const messages = useMessagesStore()
   const toasts = useToastStore()
   messages.add({ key: 'repository:scheduler', severity: 'error', source: 'Repository', text: 'scheduler saturated' })
-  vi.advanceTimersByTime(MESSAGE_DEDUPE_MS - 1)
+  vi.advanceTimersByTime(MESSAGE_REPEAT_INTERVAL_MS - 1)
   messages.add({ key: 'graph:scheduler', severity: 'error', source: 'Graph', text: 'scheduler saturated' })
   expect(messages.items).toHaveLength(2)
   expect(messages.items.map(item => item.key)).toEqual(['repository:scheduler', 'graph:scheduler'])
@@ -83,8 +85,40 @@ it('increments a repeated key even when its text or severity changes', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
   messages.add({ key: 'sync:failure', severity: 'warning', source: 'Sync', text: 'Unavailable' })
-  vi.advanceTimersByTime(MESSAGE_DEDUPE_MS - 1)
+  vi.advanceTimersByTime(MESSAGE_REPEAT_INTERVAL_MS - 1)
   messages.add({ key: 'sync:failure', severity: 'error', source: 'Sync', text: 'Still unavailable' })
   expect(messages.items).toHaveLength(1)
   expect(messages.items[0]).toMatchObject({ count: 2, severity: 'error', text: 'Still unavailable' })
+})
+
+it('updates one message and one toast for a repeated source identity', () => {
+  vi.useFakeTimers()
+  const messages = useMessagesStore()
+  const toasts = useToastStore()
+  messages.add({ key: 'first', identity: { kind: 'component-progress', subject: '/linked' },
+    severity: 'error', source: 'Worktree', text: 'First failure' })
+  const messageId = messages.items[0]?.id
+  const toastId = toasts.items[0]?.id
+  vi.advanceTimersByTime(MESSAGE_REPEAT_INTERVAL_MS)
+  messages.add({ key: 'second', identity: { kind: 'component-progress', subject: '/linked' },
+    severity: 'error', source: 'Worktree', text: 'Second failure' })
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]).toMatchObject({ id: messageId, count: 2, text: 'Second failure' })
+  expect(toasts.items).toHaveLength(1)
+  expect(toasts.items[0]?.id).toBe(toastId)
+  expect(toasts.sequence).toBe(toastId)
+  toasts.dismiss(toastId!)
+  messages.add({ key: 'third', identity: { kind: 'component-progress', subject: '/linked' },
+    severity: 'error', source: 'Worktree', text: 'Third failure' })
+  expect(messages.items).toMatchObject([{ id: messageId, count: 3, text: 'Third failure' }])
+  expect(toasts.items).toHaveLength(0)
+  expect(toasts.sequence).toBe(toastId)
+})
+
+it('journals a store error toast once with a typed source identity', () => {
+  const toasts = useToastStore()
+  const messages = useMessagesStore()
+  toasts.show({ key: 'repository:load', kind: 'error', message: 'Could not load repository', details: 'index locked' })
+  expect(toasts.items).toHaveLength(1)
+  expect(messages.items).toMatchObject([{ identity: { kind: 'toast', subject: 'repository:load' }, detail: 'index locked' }])
 })

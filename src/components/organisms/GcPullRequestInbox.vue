@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { storeToRefs } from 'pinia'
 import { computed, onMounted, ref, watch } from 'vue'
 
@@ -14,29 +13,26 @@ import { PR_REVIEW_DECISION_COPY, PR_REVIEW_DECISION_TONE } from '@/constants/pu
 import {
   PR_INBOX_BUCKET_COPY,
   PR_INBOX_BUCKETS,
+  PR_INBOX_CI_FAILURE_STATES,
   PR_INBOX_COPY as copy,
   PR_INBOX_FILTER_NAME_MAX_LENGTH,
   PR_INBOX_FILTER_TEXT_MAX_LENGTH,
   PR_INBOX_OVERSCAN_ROWS,
   PR_INBOX_ROW_HEIGHT_PX,
-  PR_INBOX_STALE_REASON_COPY,
-  providerFailureCopy,
 } from '@/constants/pullRequestInbox'
 import { useProvidersStore } from '@/stores/providers'
-import { useMessagesStore } from '@/stores/messages'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import type { PrInboxAccountStatus } from '@/types/generated/bindings'
 
 const store = usePullRequestInboxStore()
-const messages = useMessagesStore()
 const {
-  bucket, rows, counts, loading, syncing, error, statusRefreshError, syncError, accountStatuses, reconnectAccounts, neverSyncedAccounts, failedAccounts,
-  accountTruncated, page, filter, filterFields, savedFilterId, savedFilters, rejectedFilterCount, pendingSaveCount,
-  rankingError, hiddenCount,
+  bucket, rows, counts, loading, syncing, error, statusRefreshError, accountStatuses, neverSyncedAccounts, failedAccounts,
+  accountTruncated, filter, filterFields, savedFilterId, savedFilters, pendingSaveCount,
+  hiddenCount,
 } = storeToRefs(store)
 const { accounts } = storeToRefs(useProvidersStore())
 useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value,
-  subject: () => copy.loading, failure: () => error.value })
+  subject: () => copy.loading })
 
 const titleText = ref('')
 const repositoryText = ref('')
@@ -58,7 +54,6 @@ const { containerRef, visibleItems, range, totalHeightPx, onScroll } = useFixedR
   inboxRows, PR_INBOX_ROW_HEIGHT_PX, PR_INBOX_OVERSCAN_ROWS,
 )
 
-const editable = computed(() => filterFields.value !== null)
 const activeFilterChips = computed(() => {
   const fields = filterFields.value
   if (fields === null) return [{ id: 'unsupported' as const, label: copy.unsupportedFilterChip }]
@@ -72,29 +67,11 @@ const activeFilterCount = computed(() => activeFilterChips.value.length)
 const hasUnavailableResults = computed(() =>
   failedAccounts.value.length > 0 || neverSyncedAccounts.value.length > 0 || accountTruncated.value)
 const displayedError = computed(() => error.value ?? statusRefreshError.value)
-watch(displayedError, failure => {
-  if (failure !== null) messages.add({ key: 'pr-inbox:refresh', severity: 'error', source: copy.tabs, text: failure })
-})
-watch(syncError, failure => {
-  if (failure !== null) messages.add({ key: 'pr-inbox:sync', severity: 'error', source: copy.tabs, text: copy.syncFailed(failure) })
-})
 const teamStatuses = computed(() => accountStatuses.value.filter((status) =>
   (bucket.value === null || status.bucket === bucket.value) && status.teamMembership !== null && status.teamMembership !== undefined))
-const pageTruncated = computed(() => bucket.value === null
-  ? store.pages.authored?.truncated || store.pages.reviewRequested?.truncated
-  : page.value?.truncated)
-const gitLabAccounts = computed(() => accounts.value.filter((account) => account.kind === 'gitLab'))
 
 function accountLabel(connectionId: string): string | undefined {
   return accounts.value.find((account) => account.connectionId === connectionId)?.login
-}
-
-function failureLine(status: PrInboxAccountStatus): string {
-  if (status.state.kind !== 'failed') return ''
-  const reason = status.state.reason
-  return copy.failed(typeof reason === 'string'
-    ? PR_INBOX_STALE_REASON_COPY[reason]
-    : providerFailureCopy(reason.provider))
 }
 
 function teamLine(status: PrInboxAccountStatus): string {
@@ -218,20 +195,7 @@ async function saveFilter(): Promise<void> {
       <GcButton data-ui="pr-inbox.refresh" :disabled="syncing" @click="store.sweep()">{{ syncing ? copy.syncing : copy.refresh }}</GcButton>
     </div>
 
-    <p v-if="!editable" role="status" class="pr-inbox-note">{{ copy.unsupportedFilter }}</p>
-    <p v-if="rejectedFilterCount > 0" role="status" class="pr-inbox-note">{{ copy.rejectedFilters(rejectedFilterCount) }}</p>
-    <GcMessageRelay v-if="rankingError !== null" :message="rankingError" />
-    <ul v-if="reconnectAccounts.length > 0" class="pr-inbox-note" data-ui="pr-inbox.reconnect">
-      <li v-for="status in reconnectAccounts" :key="status.connectionId" data-ui="pr-inbox.reconnect-row"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ copy.reconnect }}</li>
-    </ul>
-    <ul v-if="neverSyncedAccounts.length > 0" class="pr-inbox-note" data-ui="pr-inbox.never-synced">
-      <li v-for="status in neverSyncedAccounts" :key="status.connectionId" data-ui="pr-inbox.never-synced-row"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ copy.neverSynced }}</li>
-    </ul>
-    <p v-for="status in failedAccounts" :key="status.connectionId" role="alert" class="pr-inbox-note" data-ui="pr-inbox.failed"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ failureLine(status) }}</p>
-    <p v-for="status in teamStatuses" :key="`${status.connectionId}:${status.bucket}`" role="status" class="pr-inbox-note" data-ui="pr-inbox.team-membership"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ teamLine(status) }}</p>
-    <p v-for="account in gitLabAccounts" :key="account.connectionId" role="status" class="pr-inbox-note" data-ui="pr-inbox.gitlab-verdict">{{ account.login }}: {{ copy.gitLabVerdictUnavailable }}</p>
-    <p v-if="accountTruncated" role="status" class="pr-inbox-note">{{ copy.accountTruncated }}</p>
-    <p v-if="pageTruncated" role="status" class="pr-inbox-note" data-ui="pr-inbox.truncated">{{ copy.truncated }}</p>
+    <p v-for="status in teamStatuses.filter(entry => entry.teamMembership?.kind === 'current' || entry.teamMembership?.kind === 'refreshed')" :key="`${status.connectionId}:${status.bucket}`" role="status" class="pr-inbox-note" data-ui="pr-inbox.team-membership"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ teamLine(status) }}</p>
 
     <div v-if="activeFilterChips.length > 0" class="pr-inbox-active-filters" data-ui="pr-inbox.active-filters" :aria-label="copy.filters">
       <button
@@ -250,10 +214,9 @@ async function saveFilter(): Promise<void> {
 
     <div v-if="rows.length === 0 && loading" />
     <div v-else-if="rows.length === 0 && displayedError !== null" class="pr-inbox-load-error" data-ui="pr-inbox.load-error">
-      <GcEmptyState icon="failed" :line="displayedError" :detail="copy.unavailableDetail" />
       <GcButton data-ui="pr-inbox.retry" variant="secondary" @click="store.load()">{{ copy.refresh }}</GcButton>
     </div>
-    <GcEmptyState v-else-if="rows.length === 0 && hasUnavailableResults" icon="failed" :line="copy.unavailable" :detail="copy.unavailableDetail" data-ui="pr-inbox.unavailable" />
+    <div v-else-if="rows.length === 0 && hasUnavailableResults" data-ui="pr-inbox.unavailable" />
     <GcEmptyState v-else-if="rows.length === 0" icon="pullRequests" :line="copy.empty" :detail="copy.emptyDetail" />
     <div v-else ref="containerRef" data-ui="pr-inbox.scroll" class="relative flex-1 overflow-y-auto" @scroll="onScroll">
       <ul class="relative" :style="{ height: `${totalHeightPx}px` }">
@@ -276,7 +239,7 @@ async function saveFilter(): Promise<void> {
                 <span data-ui="pr-inbox.repository">{{ row.repositoryFullPath }}</span>
                 <span>{{ row.pullRequest.author ?? copy.unknownAuthor }}</span>
                 <span v-if="row.pullRequest.providerUpdatedAt !== null" data-ui="pr-inbox.updated">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
-                <span v-if="row.ciStatus !== null" data-ui="pr-inbox.ci">{{ copy.ciStatus(row.ciStatus) }}</span>
+                <span v-if="row.ciStatus !== null && !PR_INBOX_CI_FAILURE_STATES.has(row.ciStatus)" data-ui="pr-inbox.ci">{{ copy.ciStatus(row.ciStatus) }}</span>
                 <span v-if="row.additions !== null && row.deletions !== null" data-ui="pr-inbox.change-size">{{ copy.changeSize(row.additions, row.deletions) }}</span>
                 <span v-else-if="row.changeSizeTooLarge" data-ui="pr-inbox.change-size-too-large">{{ copy.changeSizeTooLarge }}</span>
                 <span v-else-if="row.changesCount !== null" data-ui="pr-inbox.file-count">{{ copy.fileCount(row.changesCount) }}</span>

@@ -14,7 +14,7 @@ defineProps<{ attentionOnly: boolean; bucket: PrInboxBucket | null }>()
 defineEmits<{ repositories: []; attention: []; reviews: [bucket: PrInboxBucket] }>()
 
 const { rows, refreshing } = storeToRefs(useDashboardRepositoriesStore())
-const { pages, loading, syncing, error, syncError } = storeToRefs(useDashboardPullRequestsStore())
+const { pages, error, syncError } = storeToRefs(useDashboardPullRequestsStore())
 const { accounts } = storeToRefs(useProvidersStore())
 const { items, valid, hasStatus } = useDashboardAttention()
 const readyCount = computed(() => rows.value.filter(row => row.phase === 'ready' && row.summary !== null).length)
@@ -27,7 +27,7 @@ const attention = computed(() => attentionChip({
 
 function reviewSummary(bucket: PrInboxBucket) {
   const page = pages.value[bucket]
-  if (page === null) return { value: copy.unknown, detail: loading.value || syncing.value ? copy.unknown : copy.unavailable }
+  if (page === null) return { value: copy.unknown, detail: copy.unknown }
   const coverage = page.accounts.filter(account => account.bucket === null || account.bucket === bucket)
   const incomplete = error.value !== null || syncError.value !== null || coverage.length === 0 || coverage.some(account => account.state.kind !== 'complete'
     || (bucket === 'reviewRequested' && (account.teamMembership?.kind === 'unavailable' || account.teamMembership?.kind === 'refreshFailed')))

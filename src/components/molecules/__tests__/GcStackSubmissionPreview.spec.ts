@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import GcStackSubmissionPreview from '@/components/molecules/GcStackSubmissionPreview.vue'
-import { STACK_MODE_COPY, STACK_UNPROJECTED_LABELS } from '@/constants/stackModes'
+import { STACK_MODE_COPY } from '@/constants/stackModes'
 import { STACK_COPY } from '@/constants/stacks'
 import type {
   StackProviderBinding,
@@ -75,7 +75,7 @@ describe('GcStackSubmissionPreview', () => {
     expect(wrapper.get('[data-stack-submission-provider-actions]').text()).toContain('Create PR for feature/a targeting main')
   })
 
-  it('renders a lease rejection with both OIDs and the inconsistent pull requests', () => {
+  it('keeps a lease rejection out of the component', () => {
     const receipt = receiptFixture({
       kind: 'rejected',
       firstRejection: {
@@ -93,13 +93,11 @@ describe('GcStackSubmissionPreview', () => {
       props: { preview: null, receipt, busy: false },
     })
 
-    expect(wrapper.text()).toContain('c'.repeat(40))
-    expect(wrapper.text()).toContain('e'.repeat(40))
-    expect(wrapper.text()).toContain('owner/repo#17')
-    expect(wrapper.text()).toContain('Retarget feature/b')
+    expect(wrapper.find('[data-stack-submission-receipt]').exists()).toBe(false)
+    expect(wrapper.text()).toBe('')
   })
 
-  it('renders an uncertain delivery naming the unconfirmed action', () => {
+  it('keeps uncertain delivery details out of the component', () => {
     const receipt = receiptFixture({
       kind: 'uncertain',
       delivery: {
@@ -115,8 +113,8 @@ describe('GcStackSubmissionPreview', () => {
       props: { preview: null, receipt, busy: false },
     })
 
-    expect(wrapper.text()).toContain(STACK_COPY.submissionCheckProvider)
-    expect(wrapper.text()).toContain('Retarget feature/b')
+    expect(wrapper.find('[data-stack-submission-receipt]').exists()).toBe(false)
+    expect(wrapper.text()).toBe('')
   })
 
   it('renders an absent remote tip distinctly from an OID', () => {
@@ -143,7 +141,7 @@ describe('GcStackSubmissionPreview', () => {
     expect(wrapper.get('[data-stack-observed-branch="feature/a"]').text()).toBe('e'.repeat(40))
   })
 
-  it('renders native and base chains with every unprojected reason', () => {
+  it('renders native and base chains without projection warnings', () => {
     const preview = previewFixture()
     preview.providerProjection.nativeChains = [{ bottomToTopBranches: ['feature/a', 'feature/b'] }]
     preview.providerProjection.baseChains = [{ bottomToTopBranches: ['feature/a', 'feature/c'] }]
@@ -157,14 +155,8 @@ describe('GcStackSubmissionPreview', () => {
 
     expect(wrapper.get('[data-stack-native-chains]').text()).toContain(['feature/a', 'feature/b'].join(STACK_MODE_COPY.chainSeparator))
     expect(wrapper.get('[data-stack-base-chains]').text()).toContain(['feature/a', 'feature/c'].join(STACK_MODE_COPY.chainSeparator))
-    const rows = wrapper.findAll('[data-stack-unprojected-edges] tbody tr')
-    expect(rows).toHaveLength(3)
-    preview.providerProjection.unprojectedEdges.forEach((edge, index) => {
-      expect(rows[index].text()).toContain(edge.childBranch)
-      expect(rows[index].text()).toContain(edge.parentBranch)
-      expect(rows[index].text()).toContain(STACK_UNPROJECTED_LABELS[edge.reason])
-    })
-    expect(wrapper.get('[data-stack-rejected-overrides]').text()).toContain('Child is a join')
+    expect(wrapper.find('[data-stack-unprojected-edges]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-rejected-overrides]').exists()).toBe(false)
   })
 
   it('emits confirmation and cancel and disables both while busy', async () => {

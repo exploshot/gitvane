@@ -7,8 +7,7 @@ import GcAgentInspector from '@/components/organisms/GcAgentInspector.vue'
 import GcAgentWorkerConsole from '@/components/organisms/GcAgentWorkerConsole.vue'
 import { deriveAgentMap } from '@/composables/useAgentMap'
 import type { AgentMapFlowExecution } from '@/composables/useAgentMap'
-import { AGENT_MAP_COPY, AGENT_MAP_LAYOUT, AGENT_RUN_COPY, AGENT_WORKBENCH_COPY } from '@/constants/agentRuns'
-import { FLOW_COPY } from '@/constants/flows'
+import { AGENT_MAP_COPY, AGENT_MAP_LAYOUT, AGENT_WORKBENCH_COPY } from '@/constants/agentRuns'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import type { AgentRunsPhase } from '@/stores/agentRuns'
 import type { AgentRun, AgentRunDetail, AgentRunId, AgentWorktreeOwnership } from '@/types/generated/bindings'
@@ -77,8 +76,7 @@ function selectNode(id: string): void {
         <h3>{{ AGENT_WORKBENCH_COPY.mapTitle }}</h3>
       </div>
     </div>
-    <GcEmptyState v-if="phase === 'repositoryUnavailable' || phase === 'authorization' || phase === 'error' || flowUnavailable" icon="warning"
-      :line="phase === 'authorization' ? AGENT_RUN_COPY.authorization : flowUnavailable ? FLOW_COPY.executionUnavailable : AGENT_RUN_COPY.unavailable" />
+    <div v-if="phase === 'repositoryUnavailable' || phase === 'authorization' || phase === 'error' || flowUnavailable" />
     <div v-else-if="phase === 'ready'" class="agents-map-main">
       <div class="agents-map-surface" data-ui="agent-workspace.map.nodes">
         <slot name="canvas" :graph="graph" :selected-id="selectedId" :select="selectNode">
@@ -121,8 +119,8 @@ function selectNode(id: string): void {
                 <ul>
                   <li v-for="owner in owners" :key="owner.worktree.path">
                     <div class="agents-map-node worktree">
-                      <strong>{{ owner.worktree.branchName === null ? AGENT_MAP_COPY.unavailableWorktree : visibleRepositoryText(owner.worktree.branchName) }}</strong>
-                      <span>{{ owner.owner?.runId.slice(0, AGENT_MAP_LAYOUT.shortId) ?? AGENT_MAP_COPY.unavailableWorktree }}</span>
+                      <strong>{{ owner.worktree.branchName === null ? '' : visibleRepositoryText(owner.worktree.branchName) }}</strong>
+                      <span>{{ owner.owner?.runId.slice(0, AGENT_MAP_LAYOUT.shortId) ?? '' }}</span>
                     </div>
                   </li>
                 </ul>
@@ -154,7 +152,7 @@ function selectNode(id: string): void {
     </div>
     <GcAgentWorkerConsole v-if="phase === 'ready' && selectedRunId !== null" :key="selectedRunId" context="map"
       :run-id="selectedRunId" :history-phase="historyPhase" :log="recordedLog"
-      :partial="partialHistory" :artifact-count="detail?.artifacts.length ?? 0"
+      :partial="partialHistory"
       :loading-more="loadingMore" :run-unavailable="selectedRunUnavailable" @load-more="emit('loadMore')" />
   </GcIsland>
 </template>

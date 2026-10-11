@@ -146,7 +146,7 @@ describe('dependency definition surfaces', () => {
     const failed = wrapper.get('[data-advisory-configuration]')
     expect(failed.attributes('data-state')).toBe('failed')
     expect(failed.attributes('data-state')).not.toBe(unconfiguredState)
-    expect(failed.text()).toContain(ADVISORY_CONFIGURATION_COPY.failed.title)
+    expect(failed.text()).not.toContain(ADVISORY_CONFIGURATION_COPY.failed.title)
     expect(failed.text()).not.toContain(ADVISORY_CONFIGURATION_COPY.notConfigured.title)
     expect(failed.get('svg').html()).not.toBe(unconfiguredIcon)
     expect(failed.classes()).not.toContain(GREEN_CLASS)

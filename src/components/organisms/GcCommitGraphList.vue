@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useGraphHover } from '@/composables/useGraphHover'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
@@ -26,10 +27,10 @@ import type { BranchRef, CommitNode, GraphLayoutRow } from '@/types/generated/bi
 const props = withDefaults(defineProps<{
   commits: readonly CommitNode[]; layout: readonly GraphLayoutRow[]; refsBySha: ReadonlyMap<string, BranchRef[]>; selectedSha: string | null; now: number
   repositoryKey?: string | null; contextKey?: string | null; worktreeBranches?: readonly GraphRefWorktree[]; refActionPending?: boolean; refActionError?: string | null
-  suppressRevealNotice?: boolean; revealTarget?: GraphRevealTarget | null; worktrees?: readonly GraphWorktree[]; selectedWorktree?: string | null; query?: string; widths?: GraphColumnWidths
+  revealTarget?: GraphRevealTarget | null; worktrees?: readonly GraphWorktree[]; selectedWorktree?: string | null; query?: string; widths?: GraphColumnWidths
   pinnedRef?: string | null; pinnedSha?: string | null; canLoadMore?: boolean; loadingMore?: boolean; searchComplete?: boolean
   reorderableShas?: ReadonlySet<string>; reorderReason?: string | null; compareSha?: string | null; selectionShas?: ReadonlySet<string>
-}>(), { compareSha: null, selectionShas: () => new Set<string>(), repositoryKey: null, contextKey: null, worktreeBranches: () => [], refActionPending: false, refActionError: null, suppressRevealNotice: false, revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), pinnedRef: null, pinnedSha: null, canLoadMore: false, loadingMore: false, searchComplete: true, reorderableShas: () => new Set<string>(), reorderReason: null })
+}>(), { compareSha: null, selectionShas: () => new Set<string>(), repositoryKey: null, contextKey: null, worktreeBranches: () => [], refActionPending: false, refActionError: null, revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), pinnedRef: null, pinnedSha: null, canLoadMore: false, loadingMore: false, searchComplete: true, reorderableShas: () => new Set<string>(), reorderReason: null })
 const emit = defineEmits<{ switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; select: [sha: string]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; railWidth: [width: number]; scrollbarWidth: [width: number]; overflowLanes: [count: number]; loadMore: []; reorder: [drop: HistoryReorderDrop] }>()
 const containerRef = ref<HTMLElement | null>(null)
 const commitHover = ref<InstanceType<typeof GcCommitHoverHost> | null>(null)
@@ -37,7 +38,6 @@ const commitCardSha = ref<string | null>(null)
 const scrollTop = ref(0)
 const viewportHeight = ref(0)
 let pendingReveal = false
-const revealUnavailable = ref(false)
 const baseRows = computed(() => graphDisplayRows(props.commits, new Map(), props.worktrees, props.layout))
 let previousBaseRows: GraphDisplayRow[] | null = null
 let previousDisplayRows: GraphDisplayRow[] | null = null
@@ -47,6 +47,10 @@ const displayRows = computed(() => {
   previousBaseRows = base
   previousDisplayRows = rows
   return rows
+})
+watch(() => props.query.trim().length > 0 && !props.searchComplete, incomplete => {
+  if (incomplete) useBackgroundTasksStore().warn({ kind: 'component-progress', repoPath: props.repositoryKey,
+    subject: GRAPH_WORKSPACE_COPY.history, identityKey: props.query }, GRAPH_WORKSPACE_COPY.searchIncomplete)
 })
 const worktreePathsByHead = computed(() => {
   const byHead = new Map<string, string[]>()
@@ -69,7 +73,8 @@ function revealSelection(): void {
     const head = props.worktrees.find(tree => tree.path === target.path)?.headOid
     index = displayRows.value.findIndex(row => row.kind === 'commit' && row.commit.sha === head)
   }
-  revealUnavailable.value = index < 0
+  if (index < 0) useBackgroundTasksStore().warn({ kind: 'component-progress', repoPath: props.repositoryKey,
+    subject: GRAPH_WORKSPACE_COPY.history, identityKey: JSON.stringify(target) }, GRAPH_WORKSPACE_COPY.revealUnavailable)
   if (index < 0 || viewportHeight.value <= 0 || containerRef.value === null) return
   pendingReveal = false
   const contextAbove = Math.min(COMMIT_ROW_HEIGHT_PX, Math.max(0, (viewportHeight.value - COMMIT_ROW_HEIGHT_PX) / 2))
@@ -167,7 +172,6 @@ watch(() => props.query, () => {
 })
 watch(() => props.revealTarget, target => {
   pendingReveal = target !== null
-  revealUnavailable.value = false
   revealSelection()
 }, { flush: 'post', immediate: true })
 watch([displayRows, viewportHeight], revealSelection, { flush: 'post' })
@@ -258,10 +262,8 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
   <div ref="containerRef" data-ui="history-scroll" class="relative h-full overflow-y-auto focus-visible:outline focus-visible:outline-ac"
     role="grid" aria-multiselectable="true" :aria-colcount="GRAPH_COLUMN_IDS.length" :aria-rowcount="displayRows.length" :tabindex="displayRows.length > 0 && !focusedRowMounted ? 0 : -1" :aria-label="GRAPH_WORKSPACE_COPY.history" :aria-description="`${HISTORY_REORDER_COPY.holdControl} ${HISTORY_REORDER_COPY.keyboard}`"
     @scroll="hover.leave(); onScroll($event)" @keydown="onKeydown" @focusin="onFocusIn" @dragstart="onDragStart" @dragover="onDragOver" @drop="onDrop" @dragend="onDragEnd">
-    <p v-if="dragSource !== null" role="status" data-reorder-status class="sticky top-0 z-20 h-0 text-gc-12" :class="dragReason === null ? 'text-ac2' : 'text-red'"><span class="absolute bg-panel p-gc-8">{{ dragReason ?? HISTORY_REORDER_COPY.drop }} {{ HISTORY_REORDER_COPY.keyboard }}</span></p>
-    <p v-if="revealUnavailable && !suppressRevealNotice" role="status" class="sticky top-0 z-10 h-0 text-gc-12 text-tx2"><span class="absolute bg-panel p-gc-8">{{ GRAPH_WORKSPACE_COPY.revealUnavailable }}</span></p>
-    <p v-if="query.trim() && !searchComplete" role="status" class="p-gc-14 text-gc-12 text-tx2">{{ GRAPH_WORKSPACE_COPY.searchIncomplete }}</p>
-    <p v-else-if="query.trim() && displayRows.length === 0" role="status" class="p-gc-14 text-gc-12 text-tx2">{{ GRAPH_WORKSPACE_COPY.noMatches }}</p>
+    <p v-if="dragSource !== null" role="status" data-reorder-status class="sticky top-0 z-20 h-0 text-gc-12" :class="dragReason === null ? 'text-ac2' : 'text-red'"><span class="absolute bg-panel p-gc-8">{{ HISTORY_REORDER_COPY.drop }} {{ HISTORY_REORDER_COPY.keyboard }}</span></p>
+    <p v-if="query.trim() && displayRows.length === 0" role="status" class="p-gc-14 text-gc-12 text-tx2">{{ GRAPH_WORKSPACE_COPY.noMatches }}</p>
     <div data-ui="history-content" class="relative" :style="{ height: `${totalHeightPx}px` }">
       <div v-if="dragTarget !== null" data-reorder-indicator class="pointer-events-none absolute inset-x-0 z-20 border-t-2" :class="dragReason === null ? 'border-ac' : 'border-red'" :style="{ top: `${(dragTarget.index + (dragTarget.before ? 0 : 1)) * COMMIT_ROW_HEIGHT_PX}px` }" />
       <GcCommitGraphCanvas aria-hidden="true" :dimmed-shas="hover.dimmed.value" :dim-unrelated="hover.dimUnrelated.value" :ancestry="hover.ancestry.value" :rows="visibleGraphRows" :edge-rows="edgeRows" :row-height="COMMIT_ROW_HEIGHT_PX" :row-offset="visibleRange.first" :lane-count="laneCount"

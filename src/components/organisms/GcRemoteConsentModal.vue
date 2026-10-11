@@ -9,6 +9,7 @@ import { REMOTE_CONSENT_COPY as copy, remoteConsentCleanupCopy, remoteConsentPre
 import { UI_LOCALE } from '@/constants/locale'
 import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { RemoteDeploymentTarget } from '@/types/generated/bindings'
 
 const props = defineProps<{ open: boolean; target: RemoteDeploymentTarget | null; reapproval: boolean }>()
@@ -16,7 +17,12 @@ const emit = defineEmits<{ approve: []; decline: [] }>()
 
 const { preparing, request, prepareError, prepare, invalidatePrepare, matchesRequest, granting, grantError, grant } = useRemoteDeploymentConsent()
 const messages = useMessagesStore()
-const digestFeedback = ref<Record<string, 'idle' | 'copied' | 'failed'>>({})
+watch(prepareError, error => {
+  if (error !== null) useBackgroundTasksStore().recordFailure({ kind: 'component-progress',
+    subject: copy.title, identityKey: props.target === null ? null : remoteDeploymentConsentKey(props.target),
+    detail: error.message }, `${copy.prepareFailedPrefix}${remoteConsentPrepareErrorMessage(error)}`, null)
+})
+const digestFeedback = ref<Record<string, 'idle' | 'copied'>>({})
 let approvalGeneration = 0
 
 const title = computed(() => props.reapproval ? copy.reapprovalTitle : copy.title)
@@ -48,7 +54,8 @@ async function copyDigest(sha256: string): Promise<void> {
     await navigator.clipboard.writeText(sha256)
     digestFeedback.value = { ...digestFeedback.value, [sha256]: 'copied' }
   } catch {
-    digestFeedback.value = { ...digestFeedback.value, [sha256]: 'failed' }
+    useBackgroundTasksStore().recordFailure({ kind: 'component-progress', subject: copy.copyDigest,
+      identityKey: sha256 }, copy.digestCopyFailed, null)
   }
 }
 
@@ -76,10 +83,7 @@ async function onApprove(): Promise<void> {
 
       <p v-if="preparing" role="status" data-ui="remote-consent.preparing" class="text-gc-12 text-tx2">{{ copy.preparing }}</p>
 
-      <div v-else-if="prepareError !== null" role="alert" data-ui="remote-consent.prepare-error" class="flex flex-col gap-gc-6 text-gc-12 text-red">
-        <p>{{ copy.prepareFailedPrefix }}{{ remoteConsentPrepareErrorMessage(prepareError) }}</p>
-        <GcButton data-ui="remote-consent.retry" variant="secondary" @click="retryPrepare">{{ copy.retry }}</GcButton>
-      </div>
+      <div v-else-if="prepareError !== null"><GcButton data-ui="remote-consent.retry" variant="secondary" @click="retryPrepare">{{ copy.retry }}</GcButton></div>
 
       <template v-else-if="request !== null">
         <section data-ui="remote-consent.destination" class="flex flex-col gap-gc-4">
@@ -120,7 +124,7 @@ async function onApprove(): Promise<void> {
                 >
                   <GcIcon :name="digestFeedback[artifact.sha256] === 'copied' ? 'check' : 'copy'" size="tiny" />
                 </button>
-                <span role="status" class="text-gc-10 text-tx3">{{ digestFeedback[artifact.sha256] === 'copied' ? copy.digestCopied : digestFeedback[artifact.sha256] === 'failed' ? copy.digestCopyFailed : '' }}</span>
+                <span v-if="digestFeedback[artifact.sha256] === 'copied'" role="status" class="text-gc-10 text-tx3">{{ copy.digestCopied }}</span>
               </dd>
               <dt class="text-tx3">{{ copy.artifactSize }}</dt><dd class="text-tx">{{ artifact.byteLength.toLocaleString(UI_LOCALE) }} {{ copy.bytesSuffix }}</dd>
             </dl>

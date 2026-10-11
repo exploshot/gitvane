@@ -244,7 +244,6 @@ onScopeDispose(() => { generation += 1 })
                 :class="group.comparison === 'workdirToIndex' ? 'changes-file-action-stage' : 'changes-file-action-unstage'"
                 :disabled="stagingEnabled !== true || bulkPending || group.updating?.has(row.path) === true"
                 :aria-label="group.comparison === 'workdirToIndex' ? STAGING_COPY.stageFile(row.path) : STAGING_COPY.unstageFile(row.path)"
-                :title="stagingEnabled === true ? undefined : CONTEXT_MENU_COPY.unavailable.historyReadOnly"
                 :data-staging-verb="group.comparison === 'workdirToIndex' ? 'stage' : 'unstage'"
                 @click="chooseFileAction(group.comparison === 'workdirToIndex' ? 'stage' : 'unstage', row.path, group.comparison)"
               >{{ group.comparison === 'workdirToIndex' ? STAGING_COPY.stageGlyph : STAGING_COPY.unstageGlyph }}</button>
@@ -253,10 +252,7 @@ onScopeDispose(() => { generation += 1 })
         </div>
         <p v-if="!group.loading && group.rows.length === 0 && group.error === null" class="changes-message" data-changes-empty>{{ query.trim() ? FILE_SEARCH_COPY.empty : group.empty }}</p>
       </div>
-      <div v-if="group.error" class="changes-error" role="alert">
-        <span>{{ group.error }}</span>
-        <button type="button" @click="loadPeer">{{ copy.retry }}</button>
-      </div>
+      <div v-if="group.error" class="changes-error"><button type="button" @click="loadPeer">{{ copy.retry }}</button></div>
     </section>
   </div>
 </template>

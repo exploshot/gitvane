@@ -7,7 +7,7 @@ import type { DependencyPopoverFailure, DependencyPopoverTarget } from '@/compos
 import type { ReviewCanvasRect } from '@/composables/useReviewCanvasViewport'
 import {
   DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY, DEPENDENCY_DETAIL_COPY,
-  DEPENDENCY_SECTION_HEADING_CLASSES, dependencyAdvisoryLinks, dependencyDefinitionSections, dependencyFailureReason,
+  DEPENDENCY_SECTION_HEADING_CLASSES, dependencyAdvisoryLinks, dependencyDefinitionSections,
 } from '@/constants/dependencyInsights'
 import { DEPENDENCY_POPOVER, DEPENDENCY_POPOVER_COPY as copy, DEPENDENCY_POPOVER_ICONS } from '@/constants/dependencyPopover'
 
@@ -50,8 +50,8 @@ const releaseStatus = computed(() => {
   if (props.loading || props.failure || props.insight === null) return copy.releaseUnknown
   switch (props.insight.releases.state) {
     case 'known': return copy.known
-    case 'offline': return copy.offline
-    case 'unsupported': return copy.unsupported
+    case 'offline': return copy.releaseUnknown
+    case 'unsupported': return copy.releaseUnknown
     case 'unknown': return copy.releaseUnknown
     default: return copy.releaseUnknown
   }
@@ -156,21 +156,7 @@ onBeforeUnmount(() => {
             class="flex items-start gap-gc-6 leading-gc-description"
           >
             <GcIcon :name="DEPENDENCY_POPOVER_ICONS[status]" />
-            {{ DEPENDENCY_STATUS_COPY[status] }}
-          </p>
-          <p
-            v-if="dependencyFailureReason(insight ?? null) !== null"
-            data-failure-reason
-            class="leading-gc-description text-tx3"
-          >
-            {{ dependencyFailureReason(insight ?? null) }}
-          </p>
-          <p
-            v-if="insight?.unsupportedReason"
-            data-unsupported-reason
-            class="leading-gc-description text-tx3"
-          >
-            {{ insight.unsupportedReason }}
+            {{ status === 'clear' ? DEPENDENCY_STATUS_COPY.clear : '' }}
           </p>
         </section>
         <GcDefinitionList

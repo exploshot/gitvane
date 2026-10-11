@@ -96,14 +96,11 @@ const {
   editingCommentId,
   actionError,
   draftRecord,
-  draftsUnavailable,
   draftsSaving,
-  draftLocked,
   commentActionsDisabled,
   lineKey,
   commentLineLabel,
   commentAffordanceLabel,
-  commentActionTitle,
   commentsFor,
   publishedThreadFor,
   lineHasExpandedContent,
@@ -125,12 +122,6 @@ watch(actionError, failure => {
 
 const commentingEnabled = computed(() => props.reviewTabId !== null && props.baseOid !== null && props.headOid !== null)
 const activeLine = computed(() => commentingPath.value === props.path ? commentingLine.value : null)
-const replyDisabledReason = computed(() => draftsUnavailable.value
-  ? draftRecord.value?.error ?? draftCopy.unavailable
-  : draftCopy.unconfirmedTitle)
-const editDisabledReason = computed(() => draftsUnavailable.value
-  ? draftRecord.value?.error ?? draftCopy.unavailable
-  : draftLocked.value ? draftCopy.unconfirmedTitle : undefined)
 const composerStatusLabel = computed(() => draftsSaving.value
   ? draftCopy.saving
   : draftRecord.value?.syncState === 'saved' ? draftCopy.saved : undefined)
@@ -212,8 +203,6 @@ function publishedResolved(line: DiffLine): boolean {
             class="line-comment-affordance"
             :aria-disabled="commentActionsDisabled ? 'true' : undefined"
             :aria-label="commentAffordanceLabel(path, line)"
-            :aria-description="commentActionsDisabled ? commentActionTitle() : undefined"
-            :title="commentActionTitle()"
             @click="onAffordanceClick(line, $event)"
           >
             <GcIcon
@@ -236,9 +225,7 @@ function publishedResolved(line: DiffLine): boolean {
               :pr-author="prAuthor"
               :resolved="publishedResolved(line)"
               resolve-disabled
-              :resolve-disabled-reason="draftCopy.resolveUnsupported"
               :reply-disabled="commentActionsDisabled"
-              :reply-disabled-reason="replyDisabledReason"
               :replying="replyingKey === lineKey(line)"
               @start-reply="openReply(line)"
               @cancel-reply="closeReply"
@@ -259,7 +246,6 @@ function publishedResolved(line: DiffLine): boolean {
                   :saving="draftsSaving"
                   :save-label="draftCopy.saveDraft"
                   :disabled="commentActionsDisabled"
-                  :disabled-reason="editDisabledReason"
                   @save="body => saveEditComment(comment.id, body)"
                   @cancel="cancelEditComment"
                 />
@@ -299,7 +285,6 @@ function publishedResolved(line: DiffLine): boolean {
               :saving="draftsSaving"
               :save-label="draftCopy.addComment"
               :disabled="commentActionsDisabled"
-              :disabled-reason="commentActionTitle()"
               @save="saveActiveComposerComment"
               @update:body="setComposerBody(path, line, $event)"
               @cancel="discardComposer"

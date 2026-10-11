@@ -18,6 +18,7 @@ import { classifyProviderRepositoryError } from '@/composables/providerRepositor
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
 import { useToastStore } from '@/stores/toasts'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/api/ipcCommands'
 import type { ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview } from '@/types/generated/bindings'
@@ -26,6 +27,7 @@ const props = defineProps<{ view: string }>()
 const workspace = useWorkspaceStore()
 const tracker = useIssueTrackerStore()
 const toast = useToastStore()
+const backgroundTasks = useBackgroundTasksStore()
 const { bindings } = storeToRefs(tracker)
 const retainedBindings = ref<{ tabId: string; repoPath: string; bindings: RepositoryTrackerBinding[] } | null>(null)
 const provider = ref<IssueProviderContext | null>(null)
@@ -249,8 +251,13 @@ provide(ISSUE_HOVER_CONTEXT, {
 })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => hover.loading.value,
   repoPath: () => path.value, subject: () => ISSUE_HOVER_COPY.loading,
-  identityKey: () => JSON.stringify([context.value, hover.target.value?.reference]),
-  failure: () => hover.outcome.value?.kind === 'unavailable' ? ISSUE_HOVER_COPY.unavailable : null })
+  identityKey: () => JSON.stringify([context.value, hover.target.value?.reference]) })
+watch(() => hover.outcome.value, outcome => {
+  if (outcome?.kind !== 'notFound' && outcome?.kind !== 'signInRequired') return
+  backgroundTasks.warn({ kind: 'component-progress', repoPath: path.value,
+    subject: ISSUE_HOVER_COPY.loading, identityKey: JSON.stringify([context.value, outcome.connectionId, outcome.issueId]) },
+  outcome.kind === 'notFound' ? ISSUE_HOVER_COPY.notFound : ISSUE_HOVER_COPY.signInRequired)
+})
 provide(REVIEW_ISSUE_REPOSITORY_CONTEXT, { reviewing, repositoryTabs, reviewRepository })
 async function open(reference: IssueHoverReference): Promise<void> {
   const repoPath = path.value

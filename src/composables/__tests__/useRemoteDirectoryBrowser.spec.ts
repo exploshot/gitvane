@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 
 import { REMOTE_DIRECTORY_CACHE_LIMIT, useRemoteDirectoryBrowser } from '@/composables/useRemoteDirectoryBrowser'
 
@@ -9,7 +10,7 @@ vi.mock('@/types/generated/bindings', async () => {
   return { commands: buildIpcCommands({ listRemoteDirectory: mockCommands.listRemoteDirectory }) }
 })
 
-beforeEach(() => { mockCommands.listRemoteDirectory.mockReset() })
+beforeEach(() => { setActivePinia(createPinia()); mockCommands.listRemoteDirectory.mockReset() })
 
 function listingOf(path: string, names: string[] = []) {
   return {

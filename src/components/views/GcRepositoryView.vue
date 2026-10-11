@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { TOAST_COPY, useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { commitDiffTarget, isWorkingDiffTarget } from '@/composables/useDiffTarget'
@@ -8,8 +7,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId,
 
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
-import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY, SHELL_COPY } from '@/constants/copy'
-import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
+import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -129,9 +127,6 @@ const { repositorySurface: surface, managingWorktrees } = storeToRefs(shell)
 const workspace = useWorkspaceStore()
 const navigation = useRepositoryNavigation()
 const picker = useOpenRepository()
-watch(picker.error, failure => {
-  if (failure) messageStore.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
-})
 const recentRepositories = useRecentRepositories()
 const sessionGrantRequired = computed(() => repository.error?.code === 'repository_not_in_session')
 const remoteRepository = computed(() => isRemoteRepository(repoPath.value))
@@ -143,12 +138,6 @@ const repositoryFailure = computed(() => {
 const repositoryUnavailable = computed(() => (remoteRepository.value && sessionGrantRequired.value)
   || (repositoryFailure.value !== null && repositoryFailure.value !== undefined
     && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repositoryFailure.value.code)))
-const unavailableMessage = computed(() => {
-  const failure = repositoryFailure.value
-  if (remoteRepository.value) return failure?.message ?? REPOSITORY_COPY.unavailableDetail
-  const code = sessionGrantRequired.value ? repository.error?.code : failure?.code
-  return (code === undefined ? undefined : REPOSITORY_UNAVAILABLE_COPY[code]) ?? REPOSITORY_COPY.unavailableDetail
-})
 async function removeUnavailableRepository(): Promise<void> {
   const path = repoPath.value
   if (path === null) return
@@ -1122,19 +1111,12 @@ watch(tab, async value => {
 </script>
 
 <template>
-  <div v-if="repository.ipcContractState === 'bindings-out-of-date'" data-ui="repo.bindings-out-of-date" role="alert" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
-    <h2>{{ IPC_CONTRACT_COPY.heading }}</h2>
-    <p>{{ IPC_CONTRACT_COPY.recovery }}</p>
-  </div>
+  <template v-if="repository.ipcContractState === 'bindings-out-of-date'"></template>
   <div v-else-if="sessionGrantRequired && !remoteRepository" data-ui="repo.session-grant" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
-    <h2>{{ REPOSITORY_COPY.unavailableHeading }}</h2>
-    <p role="alert">{{ unavailableMessage }}</p>
     <p class="break-all" data-ui="repo.unavailable-path">{{ repoPath }}</p>
     <button type="button" data-ui="repo.grant-action" class="gc-settings-button" :disabled="picker.opening.value" @click="reopenRepository">{{ REPOSITORY_COPY.sessionGrantAction }}</button>
   </div>
   <div v-else-if="repositoryUnavailable" data-ui="repo.unavailable" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
-    <h2>{{ REPOSITORY_COPY.unavailableHeading }}</h2>
-    <p role="alert">{{ unavailableMessage }}</p>
     <p class="break-all">{{ repoPath }}</p>
     <GcRemoteConnectionBanner :repo-path="repoPath" :unavailable-reason="repositoryFailure?.code ?? null" />
     <div class="flex gap-gc-8">
@@ -1158,7 +1140,7 @@ watch(tab, async value => {
         <GcRepositoryCommands ref="repositoryCommands" inline-commit :compact="compactHeader" :locked="rebaseMode" @focus-commit="focusCommit"
           @rebase-interactive="modes.openInteractiveRebase()" @compare-with-current="modes.compareWithCurrent()" />
       </div>
-      <button v-if="!compactHeader" :title="copy.settings" class="remote-label" @click="settingsOpen = true"><GcIcon name="remote" size="branch" />{{ repository.loadState === 'error' || repository.branchLoadError || repository.remoteEntriesError ? copy.repositoryUnavailable : remoteNames.join(', ') || (repository.remoteEntriesLoaded ? copy.noRemotes : copy.unknownCount) }}</button>
+      <button v-if="!compactHeader" :title="copy.settings" class="remote-label" @click="settingsOpen = true"><GcIcon name="remote" size="branch" />{{ repository.loadState === 'error' || repository.branchLoadError || repository.remoteEntriesError ? copy.unknownCount : remoteNames.join(', ') || (repository.remoteEntriesLoaded ? copy.noRemotes : copy.unknownCount) }}</button>
       <button data-ui="repo.settings.open" :aria-label="copy.settings" @click="settingsOpen = true"><GcIcon name="settings" size="control" /></button>
     </GcWorkspaceToolbar>
     <GcRepositoryOperationBanner v-if="operation !== null" :operation="operation"
@@ -1174,7 +1156,6 @@ watch(tab, async value => {
           : BRANCH_INTEGRATION_COPY.recoveryWorktreeUnavailable(session.request.sourceRef, session.request.targetRef) }}
       </button>
     </div>
-    <p v-if="branchIntegration.recoveryUnavailable === 'remoteRepository'" role="status" data-integration-recovery-unavailable class="px-gc-8 text-tx3">{{ BRANCH_INTEGRATION_COPY.recoveryRemoteUnavailable }}</p>
     <GcRepositorySettings
       v-if="settingsOpen"
       :submodules="submoduleEntries" :submodule-state="submoduleListState" :submodule-error="submoduleListError"
@@ -1197,7 +1178,7 @@ watch(tab, async value => {
             :submodule-issues="submoduleIssues"
             :submodule-truncation="submoduleTruncation" :selected-submodule="submodulePath"
             :subtrees="submoduleSubtrees" :subtree-complete="submoduleSubtreeComplete" :subtree-state="submoduleSubtreeState" :subtree-error="submoduleSubtreeError"
-            :is-subtree-pull-pending="isSubtreePullPending" :subtree-action-error="submoduleActionError" :is-add-subtree-pending="isAddSubtreePending"
+            :is-subtree-pull-pending="isSubtreePullPending" :is-add-subtree-pending="isAddSubtreePending"
             :stashes="stashEntries" :stash-state="stashListState" :stash-error="stashListError"
             :is-stash-action-pending="isStashActionPending" :stash-action-error="stashMutationError" :is-save-stash-pending="isSaveStashPending"
             :stash-save-dialog-open="stashSaveDialogOpen" @close-stash-save="stashSaveDialogOpen = false"
@@ -1247,7 +1228,7 @@ watch(tab, async value => {
               :subtrees="submoduleSubtrees" :subtree-complete="submoduleSubtreeComplete" :subtree-state="submoduleSubtreeState" :subtree-error="submoduleSubtreeError"
               :repo-path="repoPath"
               :is-subtree-pull-pending="isSubtreePullPending"
-              :action-pending="submoduleActionPending" :action-error="submoduleActionError"
+              :action-pending="submoduleActionPending"
               @close="submodules.clearInspection()" @retry="retrySubmodule" @open="openSubmodule"
               @init="initSubmodule" @sync-url="syncSubmoduleUrl" @update="updateSubmodule" @remove="removeSubmodule"
               @pull-subtree="pullSubtree" />
@@ -1258,7 +1239,6 @@ watch(tab, async value => {
             </template>
             <GcCommitDetailPanel v-else-if="selectedSha !== null" :now="now" :inline-diff="false" :scroll-container="inspectorContent" @select-file="acceptSelection(); diffClosed = false" @navigate="selectRef" />
             <template v-if="inspectionPath !== null || selectedSha === null">
-              <GcMessageRelay v-if="inspectionError || inspectionPath === null && diffError" :message="(inspectionError ?? diffError)?.message" />
               <button v-if="inspectionError || inspectionPath === null && diffError" class="inspection-note" @click="inspectionPath ? retryInspection() : repository.loadDiff(true)">{{ copy.retry }}</button>
               <GcWorkingChangesLists v-if="(tab !== 'changes' || inspectionPath !== null) && (inspectionPath !== null ? inspectionOperationPath : repoPath) !== null" v-model:query="fileQuery"
                 :repo-path="(inspectionPath !== null ? inspectionOperationPath : repoPath)!" :active-comparison="workingComparison" :entries="inspectorEntries"

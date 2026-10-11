@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
-import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS,
@@ -196,7 +195,7 @@ it('keeps a missing review account explanation on its recovery card without publ
   useReviewTabsStore().register('provider-tab', review)
   const wrapper = shallowMount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
   await flushPromises()
-  expect(wrapper.get('.recovery[role="alert"]').text()).toContain(REVIEW_TAB_COPY.unavailable)
+  expect(wrapper.find('.recovery[role="alert"]').exists()).toBe(false)
   expect(useMessagesStore().items).toHaveLength(0)
   wrapper.unmount()
 })
@@ -1185,7 +1184,7 @@ describe('review analysis store', () => {
     }])
   })
 
-  it('keeps provider error text out of the toast', async () => {
+  it('keeps the provider summary in the toast and the diagnostic in message detail', async () => {
     const providerMessage = 'provider secret from an IPC failure'
     mockCommands.analyzePullRequest.mockResolvedValueOnce({
       status: 'error', error: { code: 'provider', message: providerMessage },
@@ -1194,8 +1193,30 @@ describe('review analysis store', () => {
     await store.analyze(review, headOid)
     const toast = useToastStore().items[0]
     expect(toast?.message).toBe(REVIEW_ANALYSIS_COPY.providerFailed)
-    expect(toast?.details).toBeUndefined()
-    expect(JSON.stringify(toast)).not.toContain(providerMessage)
+    expect(useMessagesStore().items[0]?.detail).toBe(providerMessage)
+  })
+
+  it('shows a non-repository backend diagnostic in the message detail', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const diagnostic = 'Storage volume is unavailable'
+    mockCommands.analyzePullRequest.mockResolvedValueOnce({
+      status: 'error', error: { code: 'store', message: diagnostic },
+    })
+    const store = useReviewAnalysisStore()
+    store.updateFailureToast({ kind: 'mount' })
+    await store.analyze(review, headOid)
+    expect(store.active.errorDetails).toBe(diagnostic)
+    expect(useMessagesStore().items).toMatchObject([{
+      text: REVIEW_ANALYSIS_COPY.storageFailed, detail: diagnostic,
+    }])
+    expect(useToastStore().items).toMatchObject([{
+      message: REVIEW_ANALYSIS_COPY.storageFailed, details: diagnostic,
+    }])
+    const footer = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
+    await footer.get('[data-ui="messages.trigger"]').trigger('click')
+    expect(document.body.querySelector('[data-ui="messages.panel"]')?.textContent).toContain(diagnostic)
+    footer.unmount()
   })
 })
 

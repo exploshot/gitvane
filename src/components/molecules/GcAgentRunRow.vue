@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
-import { AGENT_RUN_COPY, agentRunUnavailableReason } from '@/constants/agentRuns'
+import { AGENT_RUN_COPY } from '@/constants/agentRuns'
 import type { AgentRun, AgentRunId } from '@/types/generated/bindings'
 
 defineProps<{ run: AgentRun; busy: boolean }>()
@@ -13,7 +13,6 @@ const isIdle = (run: AgentRun): boolean => String(run.state) === 'idle'
     <div class="min-w-0">
       <p class="truncate text-gc-13 text-tx1">{{ run.runId }}</p>
       <p v-if="run.worktreePath" class="truncate text-gc-11_5 text-tx3">{{ run.worktreePath }}</p>
-      <p v-if="agentRunUnavailableReason(run.failure)" class="text-gc-11_5 text-tx3" data-ui="agent-runs.unavailable-reason">{{ agentRunUnavailableReason(run.failure) }}</p>
       <p v-if="run.state === 'waitingForAccount' && run.waitingResetAtMs !== null" class="text-gc-11_5 text-tx3" data-ui="agent-runs.waiting-reset">
         {{ AGENT_RUN_COPY.waitingForAccount }} · {{ AGENT_RUN_COPY.resetAt }}: {{ new Date(run.waitingResetAtMs).toLocaleString() }}
       </p>

@@ -159,9 +159,17 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (clearFailures) failures.value = failures.value.filter(failure => !owns(failure))
   }
 
-  function recordFailure(start: BackgroundTaskStart, message: string, retry: BackgroundTaskRetry | null): BackgroundFailureId {
-    useMessagesStore().add({ key: JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey, message]),
-      severity: 'error', source: MESSAGE_COPY.backgroundSource, text: message })
+  function recordFailure(start: BackgroundTaskStart, message: string, retry: BackgroundTaskRetry | null,
+    publishMessage = true): BackgroundFailureId {
+    if (publishMessage) useMessagesStore().add({ key: JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey]),
+      identity: { kind: start.kind,
+        subject: JSON.stringify([start.repoPath ?? null, start.subject ?? null, start.identityKey ?? null]) },
+      severity: 'error', source: MESSAGE_COPY.backgroundSource, text: message,
+      action: retry === null ? undefined : {
+        label: BACKGROUND_TASK_COPY.retry,
+        disabled: () => !retry.available(),
+        run: async () => { retry.run() },
+      } })
     const failure: BackgroundTaskFailure = {
       id: ++nextId, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
       identityKey: start.identityKey ?? null, detail: start.detail ?? null,
@@ -172,9 +180,17 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     return failure.id
   }
 
-  function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null): BackgroundFailureId | null {
+  function warn(start: BackgroundTaskStart, message: string): void {
+    const subject = JSON.stringify([start.repoPath ?? null, start.subject ?? null, start.identityKey ?? null])
+    useMessagesStore().add({ key: JSON.stringify([start.kind, subject]),
+      identity: { kind: start.kind, subject }, severity: 'warning',
+      source: MESSAGE_COPY.backgroundSource, text: message, detail: start.detail ?? undefined })
+  }
+
+  function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null,
+    publishMessage = true): BackgroundFailureId | null {
     const task = remove(id)
-    return task === undefined ? null : recordFailure(task, message, retry)
+    return task === undefined ? null : recordFailure(task, message, retry, publishMessage)
   }
 
   function cancel(id: BackgroundTaskId): void {
@@ -210,5 +226,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
   }
 
-  return { tasks, failures, running, begin, report, describe, settle, abandon, abandonOwner, fail, recordFailure, cancel, dismiss, retry, track }
+  return { tasks, failures, running, begin, report, describe, settle, abandon, abandonOwner, fail, warn, recordFailure, cancel, dismiss, retry, track }
 })

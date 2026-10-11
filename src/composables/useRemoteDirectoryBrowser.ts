@@ -4,6 +4,7 @@ import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_SCHEMA_VERSION } from '@/constants/
 import { commands } from '@/api/ipcCommands'
 import type { IpcErrorCode, RemoteDirectoryListing, RemoteDirectoryRequest } from '@/types/generated/bindings'
 import { toIpcError } from '@/utils/ipcError'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 export interface RemoteHostCoordinates {
   host: string
@@ -24,6 +25,7 @@ export function useRemoteDirectoryBrowser() {
   const listing = ref<RemoteDirectoryListing | null>(null)
   const errorMessage = ref<string | null>(null)
   const errorCode = ref<IpcErrorCode | null>(null)
+  const backgroundTasks = useBackgroundTasksStore()
 
   const cache = new Map<string, RemoteDirectoryListing>()
   let requestSequence = 0
@@ -82,6 +84,8 @@ export function useRemoteDirectoryBrowser() {
       state.value = 'error'
       errorMessage.value = failure.message
       errorCode.value = failure.code
+      backgroundTasks.recordFailure({ kind: 'component-progress', subject: REMOTE_CONNECT_COPY.pickerFailureFallback,
+        identityKey: key }, failure.message, null)
       return
     }
     if (sequence !== requestSequence) return
@@ -89,12 +93,16 @@ export function useRemoteDirectoryBrowser() {
       state.value = 'error'
       errorMessage.value = result.error.message
       errorCode.value = result.error.code
+      backgroundTasks.recordFailure({ kind: 'component-progress', subject: REMOTE_CONNECT_COPY.pickerFailureFallback,
+        identityKey: key }, result.error.message, null)
       return
     }
     cacheListing(key, result.data)
     cacheListing(cacheKey(coordinates, result.data.path), result.data)
     listing.value = result.data
     state.value = 'loaded'
+    if (result.data.truncated) backgroundTasks.warn({ kind: 'component-progress',
+      subject: REMOTE_CONNECT_COPY.pickerFailureFallback, identityKey: key }, REMOTE_CONNECT_COPY.pickerTruncated)
   }
 
   return { state, listing, errorMessage, errorCode, list, reset }

@@ -55,7 +55,8 @@ describe('GcRepositorySwitchers', () => {
 
     store.branchLoadError = { code: 'repository_not_in_session', message: 'Session lost' }
     await flushPromises()
-    expect(wrapper.get('[data-ui="branch.switch"]').text()).toContain(SWITCHER_COPY.branchesUnavailable)
+    expect(wrapper.get('[data-ui="branch.switch"]').text()).toContain(SWITCHER_COPY.branches)
+    expect(wrapper.text()).not.toContain('Session lost')
     expect(wrapper.text()).not.toContain(SWITCHER_COPY.detached)
   })
 
@@ -63,7 +64,8 @@ describe('GcRepositorySwitchers', () => {
     const { wrapper, store } = mountSwitchers()
     store.$patch({ branches: [], branchLoadError: { code: 'git', message: 'Branch scan failed' } })
     await wrapper.get('[data-ui="branch.switch"]').trigger('click')
-    expect(popup().querySelector('[role="alert"]')?.textContent).toContain('Branch scan failed')
+    expect(popup().querySelector('[role="alert"]')).toBeNull()
+    expect(popup().textContent).not.toContain('Branch scan failed')
     expect(popup().textContent).not.toContain(SWITCHER_COPY.noBranches)
     expect(popup().querySelectorAll('[data-branch-target]')).toHaveLength(0)
   })

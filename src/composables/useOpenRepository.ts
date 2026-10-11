@@ -6,6 +6,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import type { OpenRepositoryPathResult } from '@/composables/useRepositoryNavigation'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/api/ipcCommands'
@@ -15,6 +16,14 @@ export function useOpenRepository() {
   const opening = toRef(useShellStore(), 'repositoryPickerOpen')
   const error = ref<string | null>(null)
   const openResult = ref<'idle' | 'pending' | 'opened' | 'cancelled' | 'failed'>('idle')
+
+  function fail(message: string, subject: string): void {
+    error.value = message
+    openResult.value = 'failed'
+    useMessagesStore().add({ key: `repository-open:${subject}`,
+      identity: { kind: 'repository-open', subject }, severity: 'error',
+      source: REPOSITORY_COPY.unavailableHeading, text: message })
+  }
 
   async function waitForRepository(path: string): Promise<OpenRepositoryPathResult> {
     const workspace = useWorkspaceStore()
@@ -81,8 +90,7 @@ export function useOpenRepository() {
     try {
       const result = await commands.openRepository()
       if (result.status === 'error') {
-        error.value = result.error.message
-        openResult.value = 'failed'
+        fail(result.error.message, expectedPath ?? '')
         return
       }
       const endpoint = result.data
@@ -91,20 +99,17 @@ export function useOpenRepository() {
         return
       }
       if (endpoint.kind !== 'local' || endpoint.path.length === 0) {
-        error.value = REPOSITORY_COPY.invalidSelection
-        openResult.value = 'failed'
+        fail(REPOSITORY_COPY.invalidSelection, expectedPath ?? '')
         return
       }
       if (expectedPath !== undefined) {
         const resolved = await commands.canonicalizeRepositoryPath(expectedPath)
         if (resolved.status === 'error') {
-          error.value = resolved.error.message
-          openResult.value = 'failed'
+          fail(resolved.error.message, expectedPath)
           return
         }
         if (canonicalRepositoryPath(endpoint.path) !== canonicalRepositoryPath(resolved.data)) {
-          error.value = REPOSITORY_COPY.grantPathMismatch
-          openResult.value = 'failed'
+          fail(REPOSITORY_COPY.grantPathMismatch, expectedPath)
           return
         }
       }
@@ -118,8 +123,7 @@ export function useOpenRepository() {
       }
       openResult.value = 'opened'
     } catch (reason: unknown) {
-      error.value = errorMessage(reason, REPOSITORY_COPY.pickerFailed)
-      openResult.value = 'failed'
+      fail(errorMessage(reason, REPOSITORY_COPY.pickerFailed), expectedPath ?? '')
     } finally {
       opening.value = false
     }

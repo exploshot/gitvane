@@ -51,10 +51,6 @@ onMounted(() => { void providers.loadAccounts() })
     <div class="provider-content" data-ui="provider.content" style="overflow: hidden;">
       <GcLocalPullRequests />
       <section v-if="providers.unavailable.length" class="provider-unavailable" role="status">
-        <h2>{{ copy.unavailableAccount }}</h2>
-        <div v-for="entry in providers.unavailable" :key="entry.connectionId">
-          <p>{{ entry.connectionId }}: {{ copy.accountRestoreFailed }}</p>
-        </div>
         <GcButton :disabled="providers.busy" @click="providers.loadAccounts()">{{ copy.retryAccounts }}</GcButton>
       </section>
       <GcCard v-if="!providers.accounts.length && !providers.accountsLoading">

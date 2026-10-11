@@ -22,17 +22,21 @@ import {
   PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY,
   PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY,
   PR_INBOX_BUCKETS,
+  PR_INBOX_CI_FAILURE_STATES,
   PR_INBOX_DEFAULT_BUCKET,
   PR_INBOX_FIRST_SORT_ORDER,
   PR_INBOX_LOAD_ERROR_TOAST_KEY,
   PR_INBOX_POLL,
   PR_INBOX_SERVER_STAMPED_AT,
   PR_INBOX_SORT_ORDER_STEP,
+  PR_INBOX_STALE_REASON_COPY,
   PR_INBOX_SYNC_ERROR_TOAST_KEY,
   PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY,
+  providerFailureCopy,
 } from '@/constants/pullRequestInbox'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import { useMessagesStore } from '@/stores/messages'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -46,6 +50,41 @@ import type {
   RankedInboxRow,
   SavedPrInboxFilterDto,
 } from '@/types/generated/bindings'
+
+function publishAccountFailures(pages: readonly PrInboxPage[]): void {
+  const messages = useMessagesStore()
+  for (const status of pages.flatMap(page => page.accounts)) {
+    const subject = JSON.stringify([status.connectionId, status.bucket])
+    if (status.state.kind === 'failed') {
+      const reason = status.state.reason
+      messages.add({ key: subject, identity: { kind: 'pr-inbox-account', subject },
+        severity: 'error', source: PR_INBOX_COPY.tabs,
+        text: PR_INBOX_COPY.failed(typeof reason === 'string'
+          ? PR_INBOX_STALE_REASON_COPY[reason] : providerFailureCopy(reason.provider)) })
+    } else if (status.state.kind === 'reconnectRequired' || status.state.kind === 'neverSynced' || status.state.kind === 'truncated') {
+      messages.add({ key: subject, identity: { kind: 'pr-inbox-account', subject },
+        severity: 'warning', source: PR_INBOX_COPY.tabs,
+        text: status.state.kind === 'reconnectRequired' ? PR_INBOX_COPY.reconnect
+          : status.state.kind === 'neverSynced' ? PR_INBOX_COPY.neverSynced : PR_INBOX_COPY.accountTruncated })
+    }
+    if (status.teamMembership?.kind === 'refreshFailed' || status.teamMembership?.kind === 'unavailable') {
+      const teamSubject = `${subject}:team-membership`
+      messages.add({ key: teamSubject, identity: { kind: 'pr-inbox-account', subject: teamSubject },
+        severity: 'warning', source: PR_INBOX_COPY.tabs,
+        text: status.teamMembership.kind === 'refreshFailed' ? PR_INBOX_COPY.teamRefreshFailed : PR_INBOX_COPY.teamUnavailable })
+    }
+  }
+}
+
+function publishCiFailures(pages: readonly PrInboxPage[]): void {
+  const messages = useMessagesStore()
+  for (const row of pages.flatMap(page => page.items)) {
+    if (row.ciStatus === null || !PR_INBOX_CI_FAILURE_STATES.has(row.ciStatus)) continue
+    const subject = inboxRowIdentity(row)
+    messages.add({ key: `pr-inbox-ci:${subject}`, identity: { kind: 'pr-inbox-load', subject: `ci:${subject}` },
+      severity: 'error', source: PR_INBOX_COPY.tabs, text: PR_INBOX_COPY.ciStatus(row.ciStatus) })
+  }
+}
 
 export interface PrInboxFilterFields {
   title: string
@@ -228,6 +267,10 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         const [lastUsed, saved] = await Promise.all([getPrInboxLastUsedFilter(), listSavedPrInboxFilters()])
         this.savedFilters = saved.filters
         this.rejectedFilterCount = saved.rejected.length
+        if (saved.rejected.length > 0) useMessagesStore().add({ key: 'pr-inbox-rejected-filters',
+          identity: { kind: 'pr-inbox-load', subject: 'saved-filters:rejected' },
+          severity: 'warning', source: PR_INBOX_COPY.tabs,
+          text: PR_INBOX_COPY.rejectedFilters(saved.rejected.length) })
         if (lastUsed !== null && revision === this.selectionRevision) {
           this.bucket = lastUsed.bucket
           this.filter = lastUsed.filter
@@ -256,6 +299,12 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           listPullRequestInbox({ bucket: selected, filter, limit: PR_INBOX_LIST_LIMIT })))
         if (generation !== this.generation) return
         for (const page of pages) this.pages[page.bucket] = page
+        publishAccountFailures(pages)
+        publishCiFailures(pages)
+        for (const page of pages) if (page.truncated) useMessagesStore().add({
+          key: `pr-inbox-truncated:${page.bucket}`,
+          identity: { kind: 'pr-inbox-load', subject: `${page.bucket}:truncated` },
+          severity: 'warning', source: PR_INBOX_COPY.tabs, text: PR_INBOX_COPY.truncated })
         this.error = null
         const page = pages[0]!
         if (this.filter.query === null && this.filter.includeDrafts) {
@@ -306,6 +355,8 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           if (generation === this.generation && bucket === this.bucket) {
             this.rankedRows = []
             this.rankingError = PR_INBOX_COPY.operationFailed
+            useMessagesStore().add({ key: 'pr-inbox-ranking', identity: { kind: 'pr-inbox-ranking', subject: bucket ?? 'all' },
+              severity: 'error', source: PR_INBOX_COPY.tabs, text: this.rankingError })
           }
         }
       } catch (reason: unknown) {
@@ -313,7 +364,9 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           const message = reason instanceof PullRequestInboxApiError && reason.ipcError.code === 'validation'
             ? PR_INBOX_COPY.invalidPayload : PR_INBOX_COPY.operationFailed
           this.error = message
-          useToastStore().show({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY, kind: 'error', message })
+          useMessagesStore().add({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY,
+            identity: { kind: 'pr-inbox-load', subject: bucket ?? 'all' },
+            severity: 'error', source: PR_INBOX_COPY.tabs, text: message })
         }
       } finally {
         if (generation === this.generation) this.loading = false
@@ -336,11 +389,15 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           nextPages[page.bucket] = { ...current, accounts: page.accounts }
         }
         this.pages = nextPages
+        publishAccountFailures(pages)
         this.statusRefreshError = null
       } catch (reason: unknown) {
         if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return
         this.statusRefreshError = reason instanceof PullRequestInboxApiError && reason.ipcError.code === 'validation'
           ? PR_INBOX_COPY.invalidPayload : PR_INBOX_COPY.operationFailed
+        useMessagesStore().add({ key: 'pr-inbox-status-refresh',
+          identity: { kind: 'pr-inbox-status-refresh', subject: bucket ?? 'all' },
+          severity: 'error', source: PR_INBOX_COPY.tabs, text: this.statusRefreshError })
       }
     },
     async sweep(): Promise<void> {
@@ -353,7 +410,9 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         useToastStore().remove(PR_INBOX_SYNC_ERROR_TOAST_KEY)
       } catch {
         this.syncError = PR_INBOX_COPY.operationFailed
-        useToastStore().show({ key: PR_INBOX_SYNC_ERROR_TOAST_KEY, kind: 'error', message: PR_INBOX_COPY.operationFailed })
+        useMessagesStore().add({ key: PR_INBOX_SYNC_ERROR_TOAST_KEY,
+          identity: { kind: 'pr-inbox-sync', subject: 'all' },
+          severity: 'error', source: PR_INBOX_COPY.tabs, text: PR_INBOX_COPY.syncFailed(this.syncError) })
       } finally {
         this.syncing = false
       }

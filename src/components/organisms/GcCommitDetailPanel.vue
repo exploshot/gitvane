@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import { storeToRefs } from 'pinia'
 import { computed, onScopeDispose, ref, watch } from 'vue'
@@ -127,8 +126,6 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
 </script>
 
 <template>
-  <GcMessageRelay v-if="commitDiffError" :message="`${commitDiffError.code}: ${commitDiffError.message}`" />
-  <GcMessageRelay v-if="workdirFileError" :message="`${workdirFileError.code}: ${workdirFileError.message}`" />
   <aside
     ref="fileList"
     class="flex w-gc-392 shrink-0 flex-col overflow-y-auto border-l border-bd bg-panel"
@@ -136,7 +133,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
     <div v-if="selectedCommit === undefined">
       <GcEmptyState
         icon="clock"
-        :line="selectedSha === null ? REPOSITORY_COPY.noSelection : REPOSITORY_INSPECTOR_COPY.selectedCommitUnavailable"
+        :line="selectedSha === null ? REPOSITORY_COPY.noSelection : ''"
         :detail="selectedSha === null ? undefined : REPOSITORY_INSPECTOR_COPY.selectedCommitGuidance"
       />
       <p v-if="selectedSha !== null" class="break-all px-gc-16 pb-gc-12 font-mono text-gc-11_5 text-tx2">{{ selectedSha }}</p>

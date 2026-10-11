@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, ref, watch } from 'vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { ISSUE_TRACKER_COPY as copy, ISSUE_TRACKER_LIMITS as limits } from '@/constants/issueTracker'
@@ -63,18 +62,10 @@ function prefixes(connectionId: string): void {
 <template>
   <section class="issue-settings" :aria-label="copy.title" :aria-busy="tracker.loading || tracker.pending">
     <h3>{{ copy.title }}</h3>
-    <p v-if="validation" role="alert">{{ validation }}</p>
-    <p v-if="tracker.error" role="alert">{{ tracker.error }}</p>
+
+    
     <button v-if="tracker.error" :disabled="tracker.pending" @click="tracker.load">{{ copy.retry }}</button>
-    <GcMessageRelay v-if="tracker.notice" severity="info" :message="tracker.notice" />
-    <aside v-if="tracker.recovery" role="alert" class="partial">
-      <strong>{{ copy.partial }}</strong>
-      <p>{{ tracker.recovery.connection.label }} · {{ tracker.recovery.connection.baseUrl }}</p>
-      <p>{{ tracker.recovery.metadataError.message }}</p>
-      <p v-if="tracker.recovery.cleanupError">{{ tracker.recovery.cleanupError.message }}</p>
-      <button :disabled="tracker.pending" @click="tracker.disconnect(tracker.recovery.connection)">{{ copy.cleanup }}</button>
-      <button :disabled="tracker.pending" @click="edit(tracker.recovery.connection)">{{ copy.retry }}</button>
-    </aside>
+    <div v-if="tracker.recovery"><button :disabled="tracker.pending" @click="tracker.disconnect(tracker.recovery.connection)">{{ copy.cleanup }}</button><button :disabled="tracker.pending" @click="edit(tracker.recovery.connection)">{{ copy.retry }}</button></div>
     <form @submit.prevent="connect">
       <select :value="selectedId" :disabled="tracker.pending" :aria-label="copy.title" @change="edit(tracker.connections.find(connection => connection.connectionId === ($event.target as HTMLSelectElement).value))">
         <option value="">{{ copy.add }}</option><option v-for="connection in tracker.connections" :key="connection.connectionId" :value="connection.connectionId">{{ connection.label }}</option>

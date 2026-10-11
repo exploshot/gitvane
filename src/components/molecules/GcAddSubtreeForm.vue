@@ -4,6 +4,7 @@ import { ref } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { validateAddSubtreeInput } from '@/composables/useSubmodules'
 import { SUBMODULE_COPY, SUBTREE_DEFAULT_REF } from '@/constants/submodules'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const props = defineProps<{ namespace: string, pending: boolean }>()
 const emit = defineEmits<{ submit: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean] }>()
@@ -12,20 +13,22 @@ const prefix = ref('')
 const remoteUrl = ref('')
 const gitRef = ref(SUBTREE_DEFAULT_REF)
 const squash = ref(false)
-const validationError = ref<string | null>(null)
+const tasks = useBackgroundTasksStore()
 
 function reset(): void {
   prefix.value = ''
   remoteUrl.value = ''
   gitRef.value = SUBTREE_DEFAULT_REF
   squash.value = false
-  validationError.value = null
 }
 
 function submit(): void {
   const validation = validateAddSubtreeInput(prefix.value, remoteUrl.value)
-  validationError.value = validation
-  if (validation !== null) return
+  if (validation !== null) {
+    tasks.recordFailure({ kind: 'component-progress', subject: SUBMODULE_COPY.addSubtreeHeading,
+      identityKey: props.namespace }, validation, null, true)
+    return
+  }
   emit('submit', prefix.value, remoteUrl.value, gitRef.value.length === 0 ? SUBTREE_DEFAULT_REF : gitRef.value, squash.value)
 }
 
@@ -34,7 +37,7 @@ defineExpose({ reset })
 
 <template>
   <form :data-ui="props.namespace" :aria-label="SUBMODULE_COPY.addSubtreeHeading" class="add-subtree-form" @submit.prevent="submit">
-    <p v-if="validationError" role="alert" :data-ui="`${props.namespace}.validation-error`" class="text-red">{{ validationError }}</p>
+
     <label>
       {{ SUBMODULE_COPY.addSubtreePrefixLabel }}
       <input v-model="prefix" type="text" :data-ui="`${props.namespace}.prefix`" :disabled="pending">

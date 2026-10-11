@@ -55,16 +55,15 @@ export function useGlobalSearch() {
   const commandMode = computed(() => query.value.startsWith(GLOBAL_SEARCH_COMMAND_PREFIX))
   const searchQuery = computed(() => commandMode.value ? query.value.slice(GLOBAL_SEARCH_COMMAND_PREFIX.length) : query.value)
 
-  function commandUnavailable(id: GlobalSearchCommandId): string | null {
-    if (id === 'density') return settings.loaded && !settings.busy ? null : GLOBAL_SEARCH_COPY.unavailableSettings
-    if (id === 'settings' || id === 'shortcuts' || id === 'home' || id === 'pullRequests' || id === 'agents') return null
-    if (id === 'repository') return repoPath.value === null ? GLOBAL_SEARCH_COPY.unavailableRepository : null
-    const reason = repositoryActionUnavailability(shell, id)
-    return reason === null ? null : GLOBAL_SEARCH_COPY.unavailability[reason]
+  function commandUnavailable(id: GlobalSearchCommandId): boolean {
+    if (id === 'density') return !settings.loaded || settings.busy
+    if (id === 'settings' || id === 'shortcuts' || id === 'home' || id === 'pullRequests' || id === 'agents') return false
+    if (id === 'repository') return repoPath.value === null
+    return repositoryActionUnavailability(shell, id) !== null
   }
 
   function activateCommand(id: GlobalSearchCommandId): boolean | Promise<boolean> {
-    if (commandUnavailable(id) !== null) return false
+    if (commandUnavailable(id)) return false
     if (id === 'settings') { shell.openSettings(); return true }
     if (id === 'shortcuts') { shell.shortcutsModalOpen = true; return true }
     if (id === 'home' || id === 'pullRequests' || id === 'agents' || id === 'repository') {
@@ -152,8 +151,8 @@ export function useGlobalSearch() {
       return {
         id: `action:${command.id}`,
         label: GLOBAL_SEARCH_COPY.commandActions[command.id],
-        detail: unavailable ?? GLOBAL_SEARCH_COPY.sections.actions,
-        disabled: unavailable !== null,
+        detail: GLOBAL_SEARCH_COPY.sections.actions,
+        disabled: unavailable,
         shortcut: command.shortcut,
         activate: () => activateCommand(command.id),
       }

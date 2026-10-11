@@ -52,7 +52,6 @@ const PICKER_ERROR_SELECTOR = '[data-ui="workspace-tab-error"]'
 const ALERT_SELECTOR = '[role="alert"]'
 const SINGLE_PICKER_ATTEMPT = 1
 const RETRIED_PICKER_ATTEMPTS = 2
-const PICKER_ERROR_COUNT = 1
 const NO_PICKER_ERROR_COUNT = 0
 const OPENED_TAB_COUNT_DELTA = 1
 const EMPTY_SELECTION = ''
@@ -273,7 +272,7 @@ describe('GcWorkspaceTabs', () => {
     await nextTick()
     const item = document.querySelector<HTMLButtonElement>(`[role="menuitem"][data-tab-id="${target.id}"]`)
     if (item === null) throw new Error('Missing unavailable tab menu item')
-    expect(item.textContent).toContain(WORKSPACE_TAB_COPY.unavailableLabel)
+    expect(item.textContent?.trim()).toBe(target.label)
     expect(item.title).toBe(target.label)
     expect(item.disabled).toBe(false)
     await new DOMWrapper(item).trigger('click')
@@ -569,8 +568,9 @@ describe('GcWorkspaceTabs', () => {
     await flushPromises()
 
     expect(openRepository.mock.calls.length - callsBefore).toBe(SINGLE_PICKER_ATTEMPT)
-    expect(wrapper.get(PICKER_ERROR_SELECTOR).text()).toBe(REPOSITORY_COPY.invalidSelection)
-    expect(wrapper.findAll(ALERT_SELECTOR)).toHaveLength(PICKER_ERROR_COUNT)
+    expect(wrapper.find(PICKER_ERROR_SELECTOR).exists()).toBe(false)
+    expect(useMessagesStore().items.at(-1)?.text).toBe(REPOSITORY_COPY.invalidSelection)
+    expect(wrapper.findAll(ALERT_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
     expect(context(shell, workspace)).toEqual(before)
   })
 

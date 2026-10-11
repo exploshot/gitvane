@@ -2,7 +2,6 @@
 import { computed } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import { savedPrViewPredicateLabel } from '@/composables/savedPrViewFilter'
 import type { SavedPrViewEntry } from '@/composables/savedPrViewOrder'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import type { SavedPrViewMatchPreview } from '@/types/generated/bindings'
@@ -32,20 +31,9 @@ const emit = defineEmits<{
   move: [offset: number]
 }>()
 
-const rejectionDetail = computed<string | null>(() => {
-  if (props.entry.kind !== 'rejected') return null
-  const reason = props.entry.rejection.reason
-  if (reason.kind === 'undecodable') return SAVED_PR_VIEW_COPY.undecodable
-  const predicate = savedPrViewPredicateLabel(reason) ?? SAVED_PR_VIEW_COPY.unknownPredicate
-  return SAVED_PR_VIEW_COPY.invalidFilterDetail(predicate)
-})
-
 const matchLabel = computed<string | null>(() => {
   const preview = props.preview
-  if (preview === null) return null
-  return preview.truncated
-    ? SAVED_PR_VIEW_COPY.matchesTruncated(preview.limit)
-    : SAVED_PR_VIEW_COPY.matches(preview.matched)
+  return preview === null || preview.truncated ? null : SAVED_PR_VIEW_COPY.matches(preview.matched)
 })
 </script>
 
@@ -65,7 +53,6 @@ const matchLabel = computed<string | null>(() => {
       :aria-selected="selected"
       :aria-setsize="setSize"
       :aria-posinset="position"
-      :aria-describedby="rejectionDetail === null ? undefined : `${namespace}-reason-${entry.id}`"
       :tabindex="active ? 0 : -1"
       class="saved-view-select"
       :class="selected ? 'saved-view-select-active' : ''"
@@ -75,18 +62,7 @@ const matchLabel = computed<string | null>(() => {
       <GcIcon v-if="entry.kind === 'rejected'" name="warning" size="branch" class="saved-view-warning" />
       <span class="saved-view-name">{{ entry.name }}</span>
       <span v-if="matchLabel !== null" :data-ui="`${namespace}.row.count`" class="saved-view-count">{{ matchLabel }}</span>
-      <span
-        v-else-if="entry.kind === 'rejected'"
-        :data-ui="`${namespace}.row.invalid-filter`"
-        class="saved-view-count"
-      >{{ SAVED_PR_VIEW_COPY.invalidFilter }}</span>
     </button>
-    <p
-      v-if="rejectionDetail !== null"
-      :id="`${namespace}-reason-${entry.id}`"
-      :data-ui="`${namespace}.row.reason`"
-      class="saved-view-reason"
-    >{{ rejectionDetail }}</p>
     <div v-if="confirmingRemoval" :data-ui="`${namespace}.row.remove-confirm`" class="saved-view-actions">
       <span class="saved-view-confirm-text">{{ SAVED_PR_VIEW_COPY.removeConfirm }}</span>
       <button type="button" :data-ui="`${namespace}.row.remove-confirm-yes`" :disabled="busy" class="saved-view-action" @click="emit('confirmRemove')">{{ SAVED_PR_VIEW_COPY.removeConfirmYes }}</button>

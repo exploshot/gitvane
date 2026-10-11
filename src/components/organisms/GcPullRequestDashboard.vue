@@ -17,8 +17,6 @@ import {
   PR_FILTER_PILLS,
   PR_SEARCH_DEBOUNCE_MS,
   PR_SORT_OPTIONS,
-  PR_STALE_REASON_COPY,
-  PR_SYNC_STATUS_COPY,
 } from '@/constants/pullRequestDashboard'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import type { PrFilterPillId } from '@/constants/pullRequestDashboard'
@@ -90,22 +88,16 @@ function freshnessLabel(value: PrCacheFreshness | null): string | null {
   switch (value.kind) {
     case 'fresh':
       return PR_DASHBOARD_COPY.fresh(relativeLong(value.fetchedAt, now.value))
-    case 'stale': {
-      const reason = PR_STALE_REASON_COPY[value.reason]
-      if (value.fetchedAt === null) return PR_DASHBOARD_COPY.staleUnknown(reason)
-      return PR_DASHBOARD_COPY.stale(relativeLong(value.fetchedAt, now.value), reason)
-    }
+    case 'stale':
+      return value.fetchedAt === null ? PR_DASHBOARD_COPY.notSynced : PR_DASHBOARD_COPY.fresh(relativeLong(value.fetchedAt, now.value))
     case 'offline':
-      return PR_DASHBOARD_COPY.offline
+      return PR_DASHBOARD_COPY.notSynced
   }
 }
 
 const syncTooltip = computed(() => {
   const parts = [freshnessLabel(freshness.value) ?? PR_DASHBOARD_COPY.notSynced]
   if (syncState.value === 'syncing') parts.push(PR_DASHBOARD_COPY.syncing)
-  if (syncError.value !== null) parts.push(syncError.value)
-  if (syncUnsupported.value) parts.push(PR_DASHBOARD_COPY.syncUnsupported)
-  if (syncStatus.value !== null && syncStatus.value !== 'complete') parts.push(PR_SYNC_STATUS_COPY[syncStatus.value])
   return parts.join('\n')
 })
 const syncIndicator = computed(() => syncState.value === 'error' || syncStatus.value === 'failed' || syncUnsupported.value

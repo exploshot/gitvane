@@ -1,3 +1,4 @@
+import { useMessagesStore } from '@/stores/messages'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -99,9 +100,9 @@ describe('GcCommitComposer', () => {
       suggestedScope: null, warnings: [],
     } }).mockImplementationOnce(() => new Promise<never>(() => {}))
     const { wrapper } = composer()
-    await vi.waitFor(() => expect(wrapper.find(field('insightsUnavailable')).exists()).toBe(true))
+    await vi.waitFor(() => expect(useMessagesStore().items.some(item => item.text === copy.messageInsightsUnavailable)).toBe(true))
     await wrapper.get(field('summary')).setValue('Changed subject')
-    expect(wrapper.find(field('insightsUnavailable')).exists()).toBe(true)
+    expect(wrapper.find(field('insightsUnavailable')).exists()).toBe(false)
   })
 
   it('shows a typed insight scope refusal as an error', async () => {
@@ -109,9 +110,9 @@ describe('GcCommitComposer', () => {
       code: 'repository_not_in_session', message: 'Repository is not open in this session',
     } })
     const { wrapper } = composer()
-    await vi.waitFor(() => expect(wrapper.find(field('insightsError')).exists()).toBe(true))
+    await vi.waitFor(() => expect(useMessagesStore().items.some(item => item.text.includes('not open in this session'))).toBe(true))
     expect(wrapper.find(field('insightsUnavailable')).exists()).toBe(false)
-    expect(wrapper.get(field('insightsError')).text()).toContain('not open in this session')
+    expect(wrapper.find(field('insightsError')).exists()).toBe(false)
   })
 
   it('refreshes the type and scope suggestion as staged paths change without editing the subject', async () => {
@@ -169,8 +170,8 @@ describe('GcCommitComposer', () => {
     const { wrapper } = composer()
     await vi.waitFor(() => expect(wrapper.find(field('suggestion')).exists()).toBe(true))
     await wrapper.get(field('summary')).setValue('Plain subject')
-    await vi.waitFor(() => expect(wrapper.find(field('messageWarning')).exists()).toBe(true))
-    expect(wrapper.get(field('messageWarning')).text()).toBe(copy.messageExpectedConventional)
+    await vi.waitFor(() => expect(useMessagesStore().items.some(item => item.text === copy.messageExpectedConventional)).toBe(true))
+    expect(wrapper.find(field('messageWarning')).exists()).toBe(false)
     expect(wrapper.get(field('submit')).attributes('disabled')).toBeUndefined()
     await wrapper.get(field('suggestion')).find('button').trigger('click')
     expect(value(wrapper, 'summary')).toBe('feat(editor): Plain subject')
@@ -242,7 +243,7 @@ describe('GcCommitComposer', () => {
       suggestedScope: null, warnings: [],
     } })
     const { wrapper } = composer()
-    await vi.waitFor(() => expect(wrapper.find(field('insightsUnavailable')).exists()).toBe(true))
+    await vi.waitFor(() => expect(useMessagesStore().items.some(item => item.text === copy.messageInsightsUnavailable)).toBe(true))
     await wrapper.get(field('summary')).setValue('Commit anyway')
     expect(wrapper.get(field('submit')).attributes('disabled')).toBeUndefined()
     expect(wrapper.find(field('messageWarning')).exists()).toBe(false)
@@ -252,7 +253,7 @@ describe('GcCommitComposer', () => {
     const context = setup()
     context.repository.$patch({ repoPath: null, loadState: 'error', status: null })
     const wrapper = mountComposer(context.pinia)
-    expect(wrapper.get(field('insightsUnavailable')).text()).toBe(copy.messageInsightsUnavailable)
+    expect(wrapper.find(field('insightsUnavailable')).exists()).toBe(false)
     expect(commands.getMessageInsights).not.toHaveBeenCalled()
   })
 
@@ -414,7 +415,8 @@ describe('GcCommitComposer', () => {
     else commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: { name: '', email: configured.email } })
     const { wrapper } = composer()
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toContain(copy.identityFailed)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text.includes(copy.identityFailed))).toBe(true)
     expect(wrapper.get('details').attributes('open')).toBeDefined()
     expect(value(wrapper, 'authorEmail')).toBe('')
     expect(wrapper.get(field('submit')).attributes('disabled')).toBeDefined()
@@ -608,7 +610,8 @@ describe('commit draft receipt', () => {
     expect(commands.createCommit).toHaveBeenCalledTimes(1)
     expect(context.workspace.commitDrafts[context.tab]).toBeUndefined()
     expect(value(wrapper, 'summary')).toBe('')
-    expect(wrapper.text()).toContain(copy.refreshFailed)
+    expect(wrapper.text()).not.toContain(copy.refreshFailed)
+    expect(useMessagesStore().items.some(item => item.text === copy.refreshFailed)).toBe(true)
   })
 })
 

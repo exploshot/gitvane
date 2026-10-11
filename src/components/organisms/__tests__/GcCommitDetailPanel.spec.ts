@@ -137,8 +137,8 @@ describe('GcCommitDetailPanel', () => {
 
     store.$patch({ commitDiffLoadState: 'error', commitDiffError: diffFailure })
     await nextTick()
-    expect(wrapper.text()).toContain(diffFailure.code)
-    expect(wrapper.text()).toContain(diffFailure.message)
+    expect(wrapper.text()).not.toContain(diffFailure.code)
+    expect(wrapper.text()).not.toContain(diffFailure.message)
     expect(wrapper.findAllComponents(GcCommitFileRow)).toHaveLength(0)
   })
 

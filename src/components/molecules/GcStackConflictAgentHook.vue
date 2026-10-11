@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, onUnmounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -248,7 +247,5 @@ function mergedPreview(resolution: ConflictResolution): string | null {
         <GcButton data-stack-conflict-agent-reject :disabled="busy" @click="reject">{{ copy.reject }}</GcButton>
       </div>
     </template>
-    <GcMessageRelay v-if="error" :message="error" />
-    <GcMessageRelay v-if="notice" severity="info" :message="notice" />
   </section>
 </template>

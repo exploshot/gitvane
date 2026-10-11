@@ -140,7 +140,8 @@ describe('GcPullRequestList', () => {
     await wrapper.vm.$nextTick()
 
     expect(store.emptyState).toBe(kind)
-    expect(wrapper.text()).toContain(expectedText)
+    if (kind === 'noOpenPrs' || kind === 'filteredOut') expect(wrapper.text()).toContain(expectedText)
+    else expect(wrapper.text()).not.toContain(expectedText)
   })
 
   it('NGG-1671 names the repository in the sync failure and offers Retry', async () => {
@@ -149,7 +150,7 @@ describe('GcPullRequestList', () => {
     const refresh = vi.spyOn(store, 'refresh').mockResolvedValue()
     await wrapper.vm.$nextTick()
 
-    expect(wrapper.text()).toContain(PR_DASHBOARD_COPY.syncErrorFor(repository.fullPath))
+    expect(wrapper.text()).not.toContain(PR_DASHBOARD_COPY.syncErrorFor(repository.fullPath))
     const retry = wrapper.find('[data-ui="pull-request-list.retry-sync"]')
     expect(retry.exists()).toBe(true)
     expect(retry.text()).toBe(PR_DASHBOARD_COPY.retrySync)
@@ -217,7 +218,7 @@ describe('GcPullRequestList', () => {
     expect(rows[0]?.text()).toContain(PR_STATE_COPY[state])
     expect(rows[0]?.text()).toContain('octocat')
     expect(rows[0]?.text()).toContain('maintenance')
-    expect(rows[0]?.text()).toContain(PR_DASHBOARD_COPY.activityUnavailable)
+    expect(rows[0]?.text()).not.toContain(PR_DASHBOARD_COPY.activityUnavailable)
     expect(rows[0]?.text()).toContain('aaaaaaa')
   })
 
@@ -229,7 +230,7 @@ describe('GcPullRequestList', () => {
       const rows = wrapper.findAll('[data-pr-id]')
       expect(rows.length).toBe(1)
       expect(rows[0]?.text()).toContain(label)
-      expect(rows[0]?.text()).toContain(PR_DASHBOARD_COPY.checksUnavailable)
+      expect(rows[0]?.text()).not.toContain(PR_DASHBOARD_COPY.checksUnavailable)
     },
   )
 
@@ -262,8 +263,8 @@ describe('GcPullRequestList', () => {
     await wrapper.vm.$nextTick()
 
     await wrapper.get('[data-pr-id]').trigger('click')
-    expect(wrapper.get('[data-ui="pull-request-preview"]').text()).toContain(PR_DASHBOARD_COPY.descriptionUnavailable)
-    expect(wrapper.get('[data-ui="pull-request-preview"]').text()).toContain(PR_DASHBOARD_COPY.reviewerUnavailable)
+    expect(wrapper.get('[data-ui="pull-request-preview"]').text()).not.toContain(PR_DASHBOARD_COPY.descriptionUnavailable)
+    expect(wrapper.get('[data-ui="pull-request-preview"]').text()).not.toContain(PR_DASHBOARD_COPY.reviewerUnavailable)
     expect(openReview).not.toHaveBeenCalled()
     await wrapper.get('[data-ui="pull-request-preview.open-review"]').trigger('click')
     expect(openReview).toHaveBeenCalledOnce()
@@ -287,9 +288,9 @@ describe('GcPullRequestList', () => {
     expect(preview.text()).toContain('Ship the finished feature')
     expect(preview.text()).toContain('All checks passed')
     expect(preview.text()).toContain('octocat-reviewer')
-    expect(preview.text()).not.toContain(PR_DASHBOARD_COPY.descriptionUnavailable)
-    expect(preview.text()).not.toContain(PR_DASHBOARD_COPY.checksUnavailable)
-    expect(preview.text()).not.toContain(PR_DASHBOARD_COPY.reviewerUnavailable)
+    expect(preview.text()).not.not.toContain(PR_DASHBOARD_COPY.descriptionUnavailable)
+    expect(preview.text()).not.not.toContain(PR_DASHBOARD_COPY.checksUnavailable)
+    expect(preview.text()).not.not.toContain(PR_DASHBOARD_COPY.reviewerUnavailable)
   })
 
   it('clears a selected preview when the repository changes', async () => {

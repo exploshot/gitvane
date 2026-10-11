@@ -236,14 +236,8 @@ const actionLabel = computed(() => {
   return props.analysis === null ? REVIEW_ANALYSIS_COPY.analyze : REVIEW_ANALYSIS_COPY.reanalyze
 })
 const actionDisabled = computed(() => busy.value || props.recovering)
-const emptyLine = computed(() => props.repositoryUnavailable ? REVIEW_ANALYSIS_COPY.noPlanTitle
-  : props.analysis === null
-  ? (props.error === null ? REVIEW_ANALYSIS_COPY.noPlanTitle : REVIEW_ANALYSIS_COPY.unavailableTitle)
-  : copy.noSteps)
-const emptyDetail = computed(() => props.repositoryUnavailable ? props.error ?? undefined
-  : props.analysis === null
-  ? (props.error === null ? REVIEW_ANALYSIS_COPY.noPlanBody : REVIEW_ANALYSIS_COPY.unavailableBody)
-  : undefined)
+const emptyLine = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanTitle : copy.noSteps)
+const emptyDetail = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanBody : undefined)
 
 function primaryAction(): void {
   if (props.recovery === 'linkLocalRepository') emit('linkRepository')
@@ -912,7 +906,6 @@ defineExpose({
       </div>
       <div v-else-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
         class="review-constellation-empty">
-        <p v-if="pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1]">{{ copy.pageUnavailable }}</p>
         <GcButton v-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'retry'" @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.pageRetry }}</GcButton>
         <GcButton v-else-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'reanalyze'" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.reanalyze }}</GcButton>
       </div>
@@ -1067,7 +1060,6 @@ defineExpose({
                     data-review-canvas-diff
                     :aria-busy="!props.fileDiffs[placed.card.fileId]?.error && (props.fileDiffs[placed.card.fileId]?.loading || diffFor(placed.card.fileId) === null)"
                   >
-                    <p v-if="props.fileDiffs[placed.card.fileId]?.error" role="status">{{ nodeCopy.diffUnavailable }}</p>
                     <div v-else-if="diffFor(placed.card.fileId) === null" class="review-canvas-expanded-pending" :aria-label="nodeCopy.diffLoading">
                       <span v-for="line in REVIEW_CANVAS_CARD_PREVIEW_LINES" :key="line" class="review-canvas-expanded-skeleton-line" aria-hidden="true" />
                     </div>

@@ -58,7 +58,8 @@ describe('GcCiInsights', () => {
     } } })
     await flushPromises()
     expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('The provider is unavailable')
+    expect(wrapper.text()).not.toContain('The provider is unavailable')
+    expect(useMessagesStore().items.some(item => item.text.includes('provider is unavailable'))).toBe(true)
     expect(wrapper.find('[data-ui="ci-insights.sample"]').exists()).toBe(false)
   })
 
@@ -111,7 +112,7 @@ describe('GcCiInsights', () => {
     } })
     const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
     await flushPromises()
-    expect(wrapper.find('[data-ui="ci-insights.unavailable"]').text()).toContain('remote session')
+    expect(wrapper.find('[data-ui="ci-insights.unavailable"]').text()).not.toContain('remote session')
     expect(wrapper.find('[data-ui="ci-insights.failure"]').exists()).toBe(false)
   })
 
@@ -123,7 +124,7 @@ describe('GcCiInsights', () => {
       const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
       await flushPromises()
       expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(true)
-      expect(wrapper.find('[data-ui="ci-insights.unavailable"]').text()).toContain('remote session')
+      expect(wrapper.find('[data-ui="ci-insights.unavailable"]').text()).not.toContain('remote session')
       expect(wrapper.find('[data-ui="ci-insights.failure"]').exists()).toBe(false)
     },
   )

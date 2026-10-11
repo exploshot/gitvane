@@ -114,9 +114,9 @@ it.each([
 
   expect(store.ipcContractState).toBe('bindings-out-of-date')
   expect(store.loadState).toBe('error')
-  expect(graphView.get('[role="alert"]').text()).toContain(IPC_CONTRACT_COPY.heading)
-  expect(graphView.get('[role="alert"]').text()).toContain(IPC_CONTRACT_COPY.recovery)
-  expect(statusPanel.get('[role="alert"]').text()).toContain(IPC_CONTRACT_COPY.heading)
+  expect(graphView.find('[role="alert"]').exists()).toBe(false)
+  expect(statusPanel.find('[role="alert"]').exists()).toBe(false)
+  expect(useMessagesStore().items.some(item => item.text.includes(IPC_CONTRACT_COPY.recovery))).toBe(true)
   expect(graphView.find('[data-ui="graph.retry"]').exists()).toBe(false)
   graphView.unmount()
   statusPanel.unmount()

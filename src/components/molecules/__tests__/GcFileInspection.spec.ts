@@ -1,3 +1,4 @@
+import { useMessagesStore } from '@/stores/messages'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -49,7 +50,8 @@ describe('GcFileInspection', () => {
     const wrapper = mount(GcFileInspection, { props: selected })
     await wrapper.setProps({ repoPath: null })
     await wrapper.findAll('button').find(button => button.text() === 'Blame')?.trigger('click')
-    expect(wrapper.get('[role="alert"]').text()).toBe('File inspection is unavailable.')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === 'File inspection is unavailable.')).toBe(true)
     expect(commands.getFileBlame).not.toHaveBeenCalled()
   })
 

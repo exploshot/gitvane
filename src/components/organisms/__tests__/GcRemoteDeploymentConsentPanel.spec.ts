@@ -74,7 +74,7 @@ describe('GcRemoteDeploymentConsentPanel', () => {
     listRemoteDeploymentConsent.mockResolvedValue({ status: 'error', error: IPC_ERROR })
     const wrapper = mountPanel()
     await flushPromises()
-    expect(wrapper.get('[data-ui="remote-consent-grants.error"]').text()).toContain(IPC_ERROR.message)
+    expect(wrapper.find('[data-ui="remote-consent-grants.error"]').exists()).toBe(false)
     expect(useMessagesStore().items.at(-1)?.text).toBe(IPC_ERROR.message)
     expect(wrapper.find('[data-ui="remote-consent-grants.empty"]').exists()).toBe(false)
   })

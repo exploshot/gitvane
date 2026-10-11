@@ -65,6 +65,7 @@ export const LOCAL_PULL_REQUEST_COPY = {
   checkTimedOut: 'Timed out',
   checkLaunchFailed: 'Could not start',
   checkUnavailable: 'Unavailable',
+  checkFailure: (name: string, status: string) => `${name}: ${status}`,
   checkExitCode: 'Exit code',
   checkVmUnavailable: 'Local checks are unavailable because the VM is not configured.',
   checkGuestTaskUnsupported: 'Local checks are unavailable until guest commands are supported.',

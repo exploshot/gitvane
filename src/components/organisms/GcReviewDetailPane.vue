@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -8,6 +7,7 @@ import GcPaneSplitter from '@/components/atoms/GcPaneSplitter.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import GcDependencyDetailPane from '@/components/organisms/GcDependencyDetailPane.vue'
 import GcReviewSectionContext from '@/components/molecules/GcReviewSectionContext.vue'
 import GcReviewCommentableDiff from '@/components/molecules/GcReviewCommentableDiff.vue'
@@ -129,6 +129,11 @@ const contextNote = computed(() => {
   const reason = diff.contextUnavailableReason
   return reason === null ? null : REVIEW_DETAIL_PANE_COPY.contextUnavailable(reason)
 })
+const backgroundTasks = useBackgroundTasksStore()
+watch(contextNote, message => {
+  if (message !== null) backgroundTasks.warn({ kind: 'component-progress', subject: REVIEW_ANALYSIS_COPY.title,
+    identityKey: JSON.stringify([props.viewerKey, props.diff?.newPath ?? props.diff?.oldPath]) }, message)
+}, { immediate: true })
 
 function onSplitterWidth(px: number): void {
   layout.setWidth(px, containerRef.value?.offsetParent?.clientWidth ?? REVIEW_DETAIL_PANE_MAX_WIDTH_PX)
@@ -211,7 +216,6 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
     @animationend="onAnimationEnd"
     @keydown="onKeydown"
   >
-    <GcMessageRelay v-if="layout.persistenceError.value" :message="layout.persistenceError.value" />
     <GcPaneSplitter
       v-if="!layout.collapsed.value"
       :width="layout.width.value"
@@ -313,17 +317,7 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
         <slot name="content">
           <GcReviewSectionContext v-if="analysis && reviewNodeId" :analysis="analysis" :node-id="reviewNodeId" @select-node="emit('selectNode', $event)" />
           <div v-if="loading" class="review-detail-pane-placeholder" aria-hidden="true" />
-          <div
-            v-else-if="error !== null"
-            class="review-detail-pane-error"
-            role="alert"
-          >
-            <p class="review-detail-pane-error-title">
-              {{ REVIEW_DETAIL_PANE_COPY.errorTitle }}
-            </p>
-            <p>{{ error }}</p>
-            <div class="review-detail-pane-error-actions">
-              <GcButton
+          <div v-else-if="error !== null" class="review-detail-pane-error"><GcButton
                 v-if="recovery === 'syncAndRetry'"
                 size="row"
                 variant="primary"
@@ -331,21 +325,18 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
                 @click="emit('recover')"
               >
                 {{ recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry }}
-              </GcButton>
-              <GcButton
+              </GcButton><GcButton
                 size="row"
                 variant="secondary"
                 :disabled="recovering"
                 @click="emit('retry')"
               >
                 {{ REVIEW_DETAIL_PANE_COPY.retry }}
-              </GcButton>
-            </div>
-          </div>
+              </GcButton></div>
           <GcEmptyState
             v-else-if="diff === null"
             :icon="REVIEW_ANALYSIS_ICONS.diffPlaceholder"
-            :line="REVIEW_ANALYSIS_COPY.exactDiffUnavailable"
+            :line="''"
             :detail="REVIEW_DETAIL_PANE_COPY.empty"
           />
           <template v-else>
@@ -365,12 +356,6 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
               class="review-detail-pane-note"
             >
               {{ statusNote }}
-            </p>
-            <p
-              v-if="contextNote !== null"
-              class="review-detail-pane-note"
-            >
-              {{ contextNote }}
             </p>
             <p
               v-if="diff.binary"

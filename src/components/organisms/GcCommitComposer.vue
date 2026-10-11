@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, ref, watch } from 'vue'
 import { commands } from '@/types/generated/bindings'
 import type { MessageInsights, MessageUnavailableReason, MessageWarning } from '@/types/generated/bindings'
@@ -8,6 +7,7 @@ import GcSettingsCheckbox from '@/components/atoms/GcSettingsCheckbox.vue'
 import GcCouplingWarnings from '@/components/molecules/GcCouplingWarnings.vue'
 import { useCommitIdentity } from '@/composables/useCommitIdentity'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { COMMIT_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { MESSAGE_INSIGHTS_DEBOUNCE_MS, MESSAGE_INSIGHTS_RETRY_MS, REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
@@ -29,13 +29,11 @@ function ticketPrefix(subject: string): string {
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })
 const emit = defineEmits<{ committed: [] }>()
 const repository = useRepositoryStore()
+const tasks = useBackgroundTasksStore()
 const messages = useMessagesStore()
 const workspace = useWorkspaceStore()
 const actions = useRepositoryCommands()
-const { pending, busy, error, notice, commitOutput, stagedCount } = actions
-watch(error, failure => {
-  if (failure) messages.add({ key: `${repository.repoPath}:${failure}`, severity: 'error', source: copy.commit, text: failure })
-})
+const { pending, busy, error, notice, stagedCount } = actions
 watch(notice, message => {
   if (message) messages.add({ key: `${repository.repoPath}:${message}`, severity: 'info', source: copy.commit, text: message })
 })
@@ -53,7 +51,8 @@ const insightsUnavailable = ref<MessageUnavailableReason | null>(null)
 const insightsError = ref<string | null>(null)
 const insightsLoading = ref(false)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => insightsLoading.value,
-  repoPath: () => repository.repoPath, subject: () => copy.loadingMessageInsights })
+  repoPath: () => repository.repoPath, subject: () => copy.loadingMessageInsights,
+  failure: () => insightsError.value })
 const suggestion = computed(() => {
   const report = insights.value
   if (report?.availability !== 'available' || !report.conventional || report.suggestedType === null) return null
@@ -71,6 +70,14 @@ function warningText(warning: MessageWarning): string {
     case 'expectedTicketSuffix': return copy.messageExpectedTicketSuffix
   }
 }
+watch(messageWarnings, warnings => {
+  for (const warning of warnings) tasks.warn({ kind: 'component-progress', repoPath: repository.repoPath,
+    subject: copy.loadingMessageInsights, identityKey: warning }, warningText(warning))
+})
+watch(insightsUnavailable, reason => {
+  if (reason !== null) tasks.warn({ kind: 'component-progress', repoPath: repository.repoPath,
+    subject: copy.loadingMessageInsights, identityKey: reason }, copy.messageInsightsUnavailable)
+})
 const description = ref('')
 const amend = ref(false)
 const amendHeadSha = ref<string | null>(null)
@@ -86,6 +93,18 @@ const stagedPaths = computed(() => couplingFilePaths(repository.status?.entries
     renamed: entry.indexStatus === COUPLING_RENAMED_FILE_KIND })) ?? []))
 const amendUnknownTarget = computed(() => amend.value && headSha.value === null)
 const amendBlocked = computed(() => amend.value && (amendStale.value || amendUnknownTarget.value))
+watch(amend, enabled => {
+  if (enabled) tasks.warn({ kind: 'component-progress', repoPath: repository.repoPath,
+    subject: copy.amend, identityKey: 'amend' }, copy.amendWarning)
+})
+watch(amendStale, stale => {
+  if (stale) tasks.recordFailure({ kind: 'component-progress', repoPath: repository.repoPath,
+    subject: copy.amend, identityKey: 'stale' }, copy.amendHeadChanged, null, true)
+})
+watch(amendUnknownTarget, unknown => {
+  if (unknown) tasks.recordFailure({ kind: 'component-progress', repoPath: repository.repoPath,
+    subject: copy.amend, identityKey: 'unknown' }, copy.amendHeadUnknown, null, true)
+})
 const commitBlocked = computed(() => !props.active || busy.value || identityLoading.value || amendBlocked.value
   || (!amend.value && stagedCount.value === 0) || !summary.value.trim() || !name.value.trim() || !email.value.trim())
 // see NGG-136: retention is tab-scoped; a composer whose live tab does not yet
@@ -286,20 +305,13 @@ defineExpose({ focus })
     <GcCouplingWarnings v-if="stagedPaths.length > 0" :repo-path="repository.repoPath"
       :paths="stagedPaths" context="commit" />
     <p v-if="stagedCount === 0 && !amend">{{ copy.noStaged }}</p>
-    <GcMessageRelay v-if="commitOutput.length" :message="commitOutput.join('')" severity="info" />
     <label>{{ copy.summary }}<input ref="summaryInput" v-model="summary" data-ui="commit.summary" required :disabled="pending || !active" @input="onDraftInput"></label>
-    <p v-if="insightsUnavailable !== null || insights?.availability === 'unavailable'" data-ui="commit.insightsUnavailable">{{ copy.messageInsightsUnavailable }}</p>
-    <GcMessageRelay v-if="insightsError !== null" :message="insightsError" />
     <div v-if="suggestion" data-ui="commit.suggestion">
       <span>{{ copy.messageSuggestion(suggestion, insights?.suggestedScope ?? null) }}</span>
       <button type="button" :disabled="pending || !active" @click="applySuggestion">{{ copy.applyMessageSuggestion }}</button>
     </div>
-    <p v-for="warning in messageWarnings" :key="warning" data-ui="commit.messageWarning">{{ warningText(warning) }}</p>
     <label>{{ copy.description }}<textarea v-model="description" data-ui="commit.description" rows="3" :disabled="pending || !active" @input="onDraftInput" /></label>
     <label class="checkbox"><GcSettingsCheckbox :model-value="amend" data-ui="commit.amend" :label="copy.amend" :disabled="pending || !active || (!repository.status?.headSha && !amend)" @update:model-value="onAmendChange" />{{ copy.amend }}</label>
-    <p v-if="amend && !amendBlocked">{{ copy.amendWarning }}</p>
-    <p v-if="amendStale" role="alert" class="command-error" data-ui="commit.amendStale">{{ copy.amendHeadChanged }}</p>
-    <p v-else-if="amendUnknownTarget" role="alert" class="command-error" data-ui="commit.amendUnknown">{{ copy.amendHeadUnknown }}</p>
     <button v-if="amendStale" type="button" data-ui="commit.amendRetarget" :disabled="pending || !active || !repository.status?.headSha" @click="retargetAmend">{{ copy.amendRetarget }}</button>
     <p v-else-if="!editing && name && email" data-ui="commit.identity">{{ copy.identity(name, email) }}</p>
     <details :open="optionsOpen" @toggle="toggleOptions">
@@ -311,7 +323,7 @@ defineExpose({ focus })
         <label>{{ copy.authorEmail }}<input v-model="email" data-ui="commit.authorEmail" type="email" required :disabled="pending || identityLoading || !active" @input="onAuthorInput"></label>
       </div>
       <p>{{ copy.authorHint }}</p>
-      <p v-if="identityError" role="alert" class="command-error">{{ copy.identityFailed }} {{ identityError }}</p>
+
     </details>
     <button class="command-submit" data-ui="commit.submit" type="submit" :disabled="commitBlocked">{{ amend ? copy.amend : copy.commit }}</button>
   </form>

@@ -132,7 +132,7 @@ watch(repoPath, (path) => {
           <option v-for="branch in branches" :key="branch.fullName" :value="branch.name">{{ branch.name }}</option>
         </select>
       </label>
-      <p v-if="baseRef === headRef && baseRef.length > 0" role="alert">{{ copy.sameBranch }}</p>
+
       <div class="local-pr-form-actions">
         <GcButton @click="closeDialog">{{ copy.cancel }}</GcButton>
         <GcButton variant="primary" :disabled="!canCreate" @click="create">{{ copy.create }}</GcButton>
@@ -156,6 +156,5 @@ watch(repoPath, (path) => {
 .local-pr-form { display: grid; min-width: min(26rem, 80vw); gap: var(--gc-size-12); }
 .local-pr-form label { display: grid; gap: var(--gc-size-6); font-size: var(--gc-size-12); }
 .local-pr-form input, .local-pr-form select { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-bg); padding: var(--gc-size-8); color: var(--gc-tx); }
-.local-pr-form [role='alert'] { color: var(--gc-red); font-size: var(--gc-size-12); }
 .local-pr-form-actions { display: flex; justify-content: flex-end; gap: var(--gc-size-8); }
 </style>

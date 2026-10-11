@@ -70,6 +70,12 @@ function onKeydown(event: KeyboardEvent): void {
   trapTab(panel.value, event)
 }
 
+async function clearAll(): Promise<void> {
+  store.clear()
+  await nextTick()
+  panel.value?.focus()
+}
+
 async function copyDetail(item: Message): Promise<void> {
   try {
     await navigator.clipboard.writeText(item.detail ?? item.text)
@@ -108,7 +114,7 @@ onBeforeUnmount(removeListeners)
       >
         <div class="flex items-center justify-between px-gc-4 pb-gc-6">
           <h2 :id="headingId" class="text-gc-11 font-semibold uppercase text-tx3">{{ copy.heading }}</h2>
-          <button v-if="items.length > 0" type="button" data-ui="messages.clear" class="gc-settings-button" @click="store.clear()">{{ copy.clear }}</button>
+          <button v-if="items.length > 0" type="button" data-ui="messages.clear" class="gc-settings-button" @click="clearAll">{{ copy.clear }}</button>
         </div>
         <p v-if="items.length === 0" class="px-gc-4 py-gc-6 text-tx3" data-ui="messages.empty">{{ copy.empty }}</p>
         <ul v-else class="flex flex-col gap-gc-2">

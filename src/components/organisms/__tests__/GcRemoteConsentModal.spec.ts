@@ -4,6 +4,7 @@ import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRemoteConsentModal from '@/components/organisms/GcRemoteConsentModal.vue'
+import { useMessagesStore } from '@/stores/messages'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
@@ -94,7 +95,8 @@ describe('GcRemoteConsentModal', () => {
     })
     const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
     await flushPromises()
-    const error = wrapper.get('[data-ui="remote-consent.prepare-error"]').text()
+    expect(wrapper.find('[data-ui="remote-consent.prepare-error"]').exists()).toBe(false)
+    const error = useMessagesStore().items.at(-1)?.text ?? ''
     expect(error).toContain('host key')
     expect(error).toContain('SSH agent')
     expect(error).not.toContain('Some(255)')
@@ -111,7 +113,8 @@ describe('GcRemoteConsentModal', () => {
     })
     const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
     await flushPromises()
-    const error = wrapper.get('[data-ui="remote-consent.prepare-error"]').text()
+    expect(wrapper.find('[data-ui="remote-consent.prepare-error"]').exists()).toBe(false)
+    const error = useMessagesStore().items.at(-1)?.text ?? ''
     expect(error).toContain('deployment safety checks')
     expect(error).not.toContain('host key')
     expect(error).not.toContain('SSH agent')
@@ -129,7 +132,8 @@ describe('GcRemoteConsentModal', () => {
     })
     const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
     await flushPromises()
-    const error = wrapper.get('[data-ui="remote-consent.prepare-error"]').text()
+    expect(wrapper.find('[data-ui="remote-consent.prepare-error"]').exists()).toBe(false)
+    const error = useMessagesStore().items.at(-1)?.text ?? ''
     expect(error).toContain('timed out')
     expect(error).not.toContain('Capability')
   })
@@ -145,7 +149,8 @@ describe('GcRemoteConsentModal', () => {
     })
     const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
     await flushPromises()
-    const error = wrapper.get('[data-ui="remote-consent.prepare-error"]').text()
+    expect(wrapper.find('[data-ui="remote-consent.prepare-error"]').exists()).toBe(false)
+    const error = useMessagesStore().items.at(-1)?.text ?? ''
     expect(error).toContain('unexpected capability output')
     expect(error).toContain('shell startup (rc) files')
     expect(error).not.toContain('only to 64-bit Linux')

@@ -1,5 +1,4 @@
 export const MESSAGE_LIMIT = 100
-export const MESSAGE_DEDUPE_MS = 30_000
 
 export const MESSAGE_COPY = {
   heading: 'Messages',

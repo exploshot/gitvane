@@ -24,7 +24,6 @@ const maximumHeight = ref(0)
 const issue = computed(() => props.outcome?.kind === 'found' ? props.outcome.issue : null)
 const issueReference = computed(() => issue.value === null ? props.target.reference : { connectionId: issue.value.connectionId, issueId: issue.value.issueId })
 const providerIssue = computed(() => props.outcome?.kind === 'provider' ? props.outcome.issue : null)
-const status = computed(() => props.outcome?.kind === 'notFound' ? copy.notFound : props.outcome?.kind === 'signInRequired' ? copy.signInRequired : copy.unavailable)
 function age(value: number): string {
   return relativeLong(Math.floor(value / MILLISECONDS_PER_SECOND), Date.now())
 }
@@ -82,7 +81,7 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
         <p>{{ providerIssue.source === ISSUE_RELATION_SOURCE_IDS.github ? REPOSITORY_ISSUES_COPY.github : REPOSITORY_ISSUES_COPY.gitlab }}</p>
         <GcIssueFields :issue="providerIssue" />
         <div><p class="text-gc-10 text-tx3">{{ copy.description }}</p><div v-if="providerIssue.details?.description ?? providerIssue.description" v-html="renderSafeMarkdown(providerIssue.details?.description ?? providerIssue.description ?? '')" /><p v-else>{{ REPOSITORY_ISSUES_COPY.noDescription }}</p></div>
-        <div><p class="text-gc-10 text-tx3">{{ copy.comments }}</p><ul v-if="providerIssue.details?.comments?.length"><li v-for="(comment, index) in providerIssue.details?.comments ?? []" :key="index"><strong>{{ comment.author ?? REPOSITORY_ISSUES_COPY.unknownAuthor }}</strong> · {{ age(comment.createdAtMillis) }}<div v-html="renderSafeMarkdown(comment.body)" /></li></ul><p v-else>{{ providerIssue.details?.comments ? REPOSITORY_ISSUES_COPY.emptyComments : REPOSITORY_ISSUES_COPY.commentsUnavailable }}</p></div>
+        <div><p class="text-gc-10 text-tx3">{{ copy.comments }}</p><ul v-if="providerIssue.details?.comments?.length"><li v-for="(comment, index) in providerIssue.details?.comments ?? []" :key="index"><strong>{{ comment.author ?? REPOSITORY_ISSUES_COPY.unknownAuthor }}</strong> · {{ age(comment.createdAtMillis) }}<div v-html="renderSafeMarkdown(comment.body)" /></li></ul><p v-else-if="providerIssue.details?.comments">{{ REPOSITORY_ISSUES_COPY.emptyComments }}</p></div>
         <div v-if="providerIssue.details?.customFields?.length"><p class="text-gc-10 text-tx3">{{ REPOSITORY_ISSUES_COPY.customFields }}</p><dl><div v-for="field in providerIssue.details?.customFields ?? []" :key="field.name"><dt>{{ field.name }}</dt><dd>{{ field.values.join(', ') }}</dd></div></dl></div>
         <div v-if="providerIssue.details?.linkedIssues?.length"><p class="text-gc-10 text-tx3">{{ copy.linkedIssues }}</p><ul><li v-for="link in providerIssue.details?.linkedIssues ?? []" :key="link.id">{{ sourceName(link.source) }} · {{ link.title }}</li></ul></div>
         <div v-if="providerIssue.details?.linkedPullRequests?.length"><p class="text-gc-10 text-tx3">{{ copy.linkedPullRequests }}</p><ul><li v-for="link in providerIssue.details?.linkedPullRequests ?? []" :key="link.id">{{ sourceName(link.source) }} · {{ link.title }}</li></ul></div>
@@ -97,7 +96,7 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
           class="block rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev"
           @click="emit('open', { connectionId: source.issue.connectionId, issueId: source.issue.issueId })">{{ source.label }} · {{ source.issue.summary }}</button>
       </div>
-      <div v-else class="p-gc-14 text-tx2"><p v-if="!loading" role="status">{{ status }}</p><div v-if="loading" class="issue-skeleton" aria-hidden="true"><span /><span /><span /></div></div>
+      <div v-else class="p-gc-14 text-tx2"><div v-if="loading" class="issue-skeleton" aria-hidden="true"><span /><span /><span /></div></div>
     </section>
   </Teleport>
 </template>

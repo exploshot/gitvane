@@ -11,11 +11,13 @@ import GcRebaseModeBar from '@/components/organisms/GcRebaseModeBar.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import { REBASE_MODE_SURFACE, REPOSITORY_HEADER_COMPACT_BELOW_PX, REPOSITORY_HEADER_COPY, REPOSITORY_VIEW_TABS } from '@/constants/repositoryHeader'
 import { CONFLICT_COPY } from '@/constants/conflict'
+import { INDEX_COPY } from '@/constants/indexedHistory'
 import { COMMIT_ACTION_IDS } from '@/constants/commitActions'
 import { DETAIL_SHA_LENGTH, REF_ICONS, REPOSITORY_SURFACES } from '@/constants/repositoryView'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { useShellStore } from '@/stores/shell'
 import type { StatusEntry } from '@/types/generated/bindings'
 import { commitRange, type CommitRangeResult } from '@/utils/commitSelection'
@@ -88,7 +90,7 @@ function mountView(entries: StatusEntry[] = []) {
     attachTo: document.body,
     global: { plugins: [pinia], stubs: { GcCommitGraphList: true, GcIndexedCommitGraph: IndexedGraphStub } },
   })
-  return { wrapper, repository, shell: useShellStore(pinia), rebase: useRebaseStore(pinia) }
+  return { wrapper, repository, pinia, shell: useShellStore(pinia), rebase: useRebaseStore(pinia) }
 }
 
 async function openBranchMenu(wrapper: ReturnType<typeof mountView>['wrapper']): Promise<void> {
@@ -317,7 +319,7 @@ describe('merged repository header', () => {
 
   it('shows a typed unavailable state when an indexed Shift range cannot be resolved', async () => {
     indexedRangeResult = { status: 'unresolved', reason: 'index-unavailable' }
-    const { wrapper, repository } = mountView()
+    const { wrapper, repository, pinia } = mountView()
     await flushPromises()
     repository.selectedSha = HEAD_SHA
     await nextTick()
@@ -325,13 +327,13 @@ describe('merged repository header', () => {
     graph.element.addEventListener('click', () => graph.vm.$emit('select', rootCommit.sha))
     graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
     await flushPromises()
-    expect(wrapper.get('[data-ui="history-selection.unavailable"]').attributes('data-reason')).toBe('index-unavailable')
+    expect(useMessagesStore(pinia).items.some(item => item.text === INDEX_COPY.rangeUnavailable)).toBe(true)
     expect(graph.props('selectionShas')?.size).toBe(0)
     expect(wrapper.find('[data-ui="repo.history.compare"]').exists()).toBe(false)
   })
 
   it('clears an earlier comparison when a later indexed Shift range is unavailable', async () => {
-    const { wrapper, repository } = mountView()
+    const { wrapper, repository, pinia } = mountView()
     await flushPromises()
     expect(repository.commitGraph.length).toBeGreaterThan(0)
     repository.selectedSha = HEAD_SHA
@@ -347,7 +349,7 @@ describe('merged repository header', () => {
     indexedRangeResult = { status: 'unresolved', reason: 'index-unavailable' }
     graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
     await flushPromises()
-    expect(wrapper.get('[data-ui="history-selection.unavailable"]').attributes('data-reason')).toBe('index-unavailable')
+    expect(useMessagesStore(pinia).items.some(item => item.text === INDEX_COPY.rangeUnavailable)).toBe(true)
     expect((graph.props('selectionShas') as ReadonlySet<string>).size).toBe(0)
     expect(graph.props('compareSha')).toBeNull()
     expect(wrapper.find('[data-ui="repo.history.compare"]').exists()).toBe(false)

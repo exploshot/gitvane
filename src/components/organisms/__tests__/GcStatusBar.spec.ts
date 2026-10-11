@@ -12,15 +12,12 @@ import { SHELL_COPY } from '@/constants/copy'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { keyboardShortcutChord, KEYBOARD_SHORTCUTS_COPY, OPEN_SHORTCUTS_MODAL_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
+import { SETTINGS_COPY } from '@/constants/settings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
-
-const SESSION_NOTICE_SELECTOR = '[data-ui="session-degraded-notice"]'
-const SESSION_ACTION_SELECTOR = '[data-ui="session-degraded-action"]'
-const SESSION_DISMISS_SELECTOR = '[data-ui="session-degraded-dismiss"]'
 
 enableAutoUnmount(afterEach)
 
@@ -65,7 +62,7 @@ describe('GcStatusBar', () => {
     repository.branchLoadError = { code: 'repository_not_in_session', message: 'Session lost' }
     await nextTick()
 
-    expect(wrapper.text()).toContain(WORKBENCH_COPY.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(WORKBENCH_COPY.repositoryUnavailable)
     expect(wrapper.text()).not.toContain(SHELL_COPY.detached)
   })
 
@@ -80,7 +77,7 @@ describe('GcStatusBar', () => {
     })
     const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
 
-    expect(wrapper.text()).toContain(WORKBENCH_COPY.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(WORKBENCH_COPY.repositoryUnavailable)
     expect(wrapper.findComponent(GcBranchChip).exists()).toBe(false)
   })
 
@@ -94,44 +91,34 @@ describe('GcStatusBar', () => {
     expect(shell.shortcutsModalOpen).toBe(true)
   })
 
-  it('surfaces a degraded session indicator shell-wide and clears it once persistence recovers', async () => {
+  it('journals a degraded session with a recovery action', async () => {
     const pinia = createPinia()
     const settings = useSettingsStore(pinia)
-    const shell = useShellStore(pinia)
+    const messages = useMessagesStore(pinia)
     const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
-
-    expect(wrapper.find(SESSION_NOTICE_SELECTOR).exists()).toBe(false)
 
     settings.reportSessionError()
     await nextTick()
 
-    const notice = wrapper.get(SESSION_NOTICE_SELECTOR)
-    expect(notice.text()).toContain(SHELL_COPY.sessionDegraded)
-
-    expect(shell.activeView).not.toBe('settings')
-    await notice.get(SESSION_ACTION_SELECTOR).trigger('click')
-    expect(shell.activeView).toBe('settings')
+    expect(messages.items.at(-1)?.text).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(messages.items.at(-1)?.action?.label).toBe(SETTINGS_COPY.retrySession)
+    expect(wrapper.text()).not.toContain(SETTINGS_COPY.sessionPersistenceFailed)
 
     settings.clearSessionError()
     await nextTick()
-    expect(wrapper.find(SESSION_NOTICE_SELECTOR).exists()).toBe(false)
   })
 
-  it('dismisses the degraded session indicator independently of the action control', async () => {
+  it('updates one message when session persistence fails again', async () => {
     const pinia = createPinia()
     const settings = useSettingsStore(pinia)
+    const messages = useMessagesStore(pinia)
     const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
 
     settings.reportSessionError()
+    settings.reportSessionError()
     await nextTick()
-    expect(wrapper.find(SESSION_NOTICE_SELECTOR).exists()).toBe(true)
-
-    await wrapper.get(SESSION_DISMISS_SELECTOR).trigger('click')
-    await nextTick()
-
-    expect(wrapper.find(SESSION_NOTICE_SELECTOR).exists()).toBe(false)
-    expect(settings.sessionError).not.toBeNull()
-    expect(settings.sessionNoticeDismissed).toBe(true)
+    expect(messages.items.filter(item => item.text === SETTINGS_COPY.sessionPersistenceFailed)).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(SETTINGS_COPY.sessionPersistenceFailed)
   })
 })
 

@@ -1,3 +1,4 @@
+import { useMessagesStore } from '@/stores/messages'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { nextTick } from 'vue'
@@ -63,8 +64,8 @@ describe('GcSettingsEngine', () => {
     repository.branchLoadError = { code: 'repository_not_in_session', message: 'Session lost' }
     repository.remoteEntriesError = { code: 'repository_not_in_session', message: 'Session lost' }
     await nextTick()
-    expect(wrapper.get('[data-settings-engine-branch]').text()).toBe(SETTINGS_ENGINE_COPY.repositoryUnavailable)
-    expect(wrapper.text()).toContain(SETTINGS_ENGINE_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-settings-engine-branch]').text()).toBe('')
+    expect(wrapper.text()).not.toContain(SETTINGS_ENGINE_COPY.repositoryUnavailable)
     expect(wrapper.text()).not.toContain(SETTINGS_ENGINE_COPY.noRemotes)
   })
 
@@ -187,8 +188,8 @@ describe('GcSettingsEngine', () => {
     } })
     await wrapper.get('[data-settings-engine-push]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-settings-engine-push-warning]').text()).toContain(path)
-    expect(wrapper.get('[data-settings-engine-push-warning]').text()).toContain('ignored because')
+    expect(wrapper.find('[data-settings-engine-push-warning]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text.includes(path) && item.text.includes('ignored because'))).toBe(true)
   })
 
   it('shows a stale tracking ref warning after a successful push', async () => {
@@ -200,7 +201,7 @@ describe('GcSettingsEngine', () => {
     } })
     await wrapper.get('[data-settings-engine-push]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-settings-engine-push-warning]').text()).toContain('local remote-tracking ref is stale')
+    expect(wrapper.find('[data-settings-engine-push-warning]').exists()).toBe(false)
   })
 
   it('refuses to push a detached HEAD while still allowing a fetch', async () => {
@@ -220,7 +221,8 @@ describe('GcSettingsEngine', () => {
     const { wrapper } = mountEngine()
     await flushPromises()
     expect(wrapper.findAll(remoteSelector)).toHaveLength(0)
-    expect(wrapper.get('[role="alert"]').text()).toBe('Remote config unreadable')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === 'Remote config unreadable')).toBe(true)
     expect(wrapper.text()).not.toContain(SETTINGS_ENGINE_COPY.noRemotes)
     mocks.listRemotes.mockResolvedValueOnce({ status: 'ok', data: [origin] })
     await wrapper.get('[data-settings-engine-retry]').trigger('click')
@@ -314,6 +316,7 @@ describe('GcSettingsEngine', () => {
     await wrapper.get('[data-settings-engine-push]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-settings-engine-local-oid]').exists()).toBe(false)
-    expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.severity === 'error')).toBe(true)
   })
 })

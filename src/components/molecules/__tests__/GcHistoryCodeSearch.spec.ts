@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcHistoryCodeSearch from '@/components/molecules/GcHistoryCodeSearch.vue'
 import { HISTORY_SEARCH_COPY } from '@/constants/historySearch'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 
 const commands = vi.hoisted(() => ({ issueJobSequence: vi.fn(), getJobProgress: vi.fn(), cancelJob: vi.fn() }))
 const api = vi.hoisted(() => ({ searchHistory: vi.fn() }))
@@ -66,17 +67,19 @@ it('clears stale hits and renders unavailable when the repository disappears', a
   expect(wrapper.find(`[data-history-hit="${sha}"]`).exists()).toBe(true)
   await wrapper.setProps({ repoPath: null, available: false })
   expect(wrapper.find(`[data-history-hit="${sha}"]`).exists()).toBe(false)
-  expect(wrapper.get('[role="status"]').text()).toContain('unavailable')
+  expect(wrapper.find('[role="status"]').exists()).toBe(false)
 })
 
 it('rejects malformed search results without showing misleading hits', async () => {
   api.searchHistory.mockResolvedValue({ status: 'ok', data: { hits: [{ sha: '../wrong', summary: 'Wrong' }], examined: 1, truncated: false } })
-  const wrapper = mount(GcHistoryCodeSearch, { props: { repoPath: '/repo', available: true }, global: { plugins: [createPinia()] } })
+  const pinia = createPinia()
+  const wrapper = mount(GcHistoryCodeSearch, { props: { repoPath: '/repo', available: true }, global: { plugins: [pinia] } })
   await wrapper.get('[data-ui="history-search.pattern"]').setValue('code')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
   expect(wrapper.find('[data-history-hit]').exists()).toBe(false)
-  expect(wrapper.get('[role="status"]').text()).toContain('unavailable')
+  expect(wrapper.find('[role="status"]').exists()).toBe(false)
+  expect(useMessagesStore(pinia).items.some(item => item.text === HISTORY_SEARCH_COPY.invalidResult)).toBe(true)
 })
 
 it('cancels a running job and ignores its late result', async () => {

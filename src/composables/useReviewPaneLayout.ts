@@ -2,6 +2,7 @@ import { ref, watch } from 'vue'
 import type { Ref } from 'vue'
 
 import { readStoredJson, writeStoredJson } from '@/utils/storedJson'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import {
   REVIEW_DETAIL_PANE_COPY,
   REVIEW_DETAIL_PANE_DEFAULT_WIDTH_PX,
@@ -66,10 +67,14 @@ export function useReviewPaneLayout(viewerKey: () => string): ReviewPaneLayout {
   }, { immediate: true })
 
   function persist(): void {
-    const saved = writeStoredLayout(viewerKey(), {
+    const key = viewerKey()
+    const saved = writeStoredLayout(key, {
       width: width.value, collapsed: collapsed.value, maximized: maximized.value,
     })
     persistenceError.value = saved ? null : REVIEW_DETAIL_PANE_COPY.persistenceFailed
+    if (!saved) useBackgroundTasksStore().recordFailure({ kind: 'component-progress',
+      subject: REVIEW_DETAIL_PANE_COPY.persistenceFailed, identityKey: key },
+      REVIEW_DETAIL_PANE_COPY.persistenceFailed, null, true)
   }
 
   function setWidth(px: number, containerWidth: number): void {

@@ -3,8 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { getAgentRunDetail, getModelPoolObservability, readAgentArtifactChunk } from '@/api/agentRuns'
 import {
   AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS,
@@ -16,6 +16,15 @@ import type { AgentArtifact, AgentRunDetail, AgentRunId, LimitSignal, ModelPoolO
 const props = defineProps<{ runId: AgentRunId; revision: number }>()
 const emit = defineEmits<{ state: [value: { phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }] }>()
 const detail = ref<AgentRunDetail | null>(null)
+const backgroundTasks = useBackgroundTasksStore()
+watch(detail, value => {
+  if (value === null) return
+  if (value.worktreeAvailability === 'removed' || value.worktreeAvailability === 'missing' || value.worktreeAvailability === 'unavailable') {
+    backgroundTasks.warn({ kind: 'agentRuns', subject: AGENT_RUN_COPY.history,
+      identityKey: `${value.run.runId}:worktree` },
+    value.worktreeAvailability === 'removed' ? AGENT_RUN_COPY.worktreeRemoved : AGENT_RUN_COPY.worktreeMissing)
+  }
+})
 const phase = ref<'loading' | 'ready' | 'unavailable' | 'error'>('loading')
 const loadingMore = ref(false)
 const error = ref<string | null>(null)
@@ -197,21 +206,17 @@ onBeforeUnmount(() => {
   <GcCard class="p-gc-14" data-ui="agent-history.panel">
     <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_RUN_COPY.history }}</h2>
     <div v-if="phase === 'loading'" />
-    <GcEmptyState v-else-if="phase === 'unavailable'" icon="warning" :line="AGENT_RUN_COPY.historyUnavailable" :detail="AGENT_RUN_COPY.historyUnavailableDetail" />
+    <div v-else-if="phase === 'unavailable'" />
     <div v-else-if="phase === 'error'" data-ui="agent-history.error">
-      <p>{{ AGENT_RUN_COPY.historyFailed }}</p>
       <GcButton @click="load()">{{ AGENT_RUN_COPY.historyRetry }}</GcButton>
     </div>
     <div v-else-if="detail" data-ui="agent-history.ready">
-      <p class="text-gc-12 text-tx2">{{ detail.run.state }} · {{ detail.run.runId }}</p>
-      <p v-if="detail.worktreeAvailability === 'removed'" data-ui="agent-history.worktree-removed">{{ AGENT_RUN_COPY.worktreeRemoved }}</p>
-      <p v-else-if="detail.worktreeAvailability === 'missing' || detail.worktreeAvailability === 'unavailable'"
-        data-ui="agent-history.worktree-missing">{{ AGENT_RUN_COPY.worktreeMissing }}</p>
+      <p class="text-gc-12 text-tx2">{{ detail.run.state === 'failed' || detail.run.state === 'recoveryBlocked' ? '' : detail.run.state }} · {{ detail.run.runId }}</p>
       <h3 class="mt-gc-12 text-gc-12 font-semibold">{{ AGENT_RUN_COPY.steps }}</h3>
       <p v-if="detail.steps.length === 0">{{ AGENT_RUN_COPY.noSteps }}</p>
       <ol v-else data-ui="agent-history.steps">
         <li v-for="step in detail.steps" :key="step.sequence" class="py-gc-4 text-gc-12">
-          {{ step.sequence }} · {{ step.kind }} · {{ step.state }}
+          {{ step.sequence }} · {{ step.kind }} · {{ step.state === 'failed' ? '' : step.state }}
         </li>
       </ol>
       <h3 class="mt-gc-12 text-gc-12 font-semibold">{{ AGENT_RUN_COPY.artifacts }}</h3>
@@ -223,13 +228,11 @@ onBeforeUnmount(() => {
         </li>
       </ul>
       <GcButton v-if="detail.nextStepSequence !== null || detail.nextArtifactId !== null" :disabled="loadingMore" @click="load(false)">{{ AGENT_RUN_COPY.moreHistory }}</GcButton>
-      <GcMessageRelay v-if="error" :message="error" />
     </div>
     <section class="mt-gc-12" data-ui="agent-history.pool">
       <h3 class="text-gc-12 font-semibold">{{ AGENT_RUN_COPY.poolHistory }}</h3>
       <GcEmptyState v-if="poolPhase === 'loading'" icon="spinner" :line="AGENT_RUN_COPY.poolLoading" />
       <div v-else-if="poolPhase === 'unavailable'" data-ui="agent-history.pool-unavailable">
-        <p>{{ AGENT_RUN_COPY.poolUnavailable }}</p>
         <GcButton size="row" @click="loadPool()">{{ AGENT_RUN_COPY.poolRetry }}</GcButton>
       </div>
       <div v-else-if="availablePool" data-ui="agent-history.pool-ready">
@@ -252,7 +255,6 @@ onBeforeUnmount(() => {
           <li v-for="account in availablePool.accounts" :key="account.accountId" class="border-b border-bd py-gc-8 text-gc-12">
             <p class="font-semibold">{{ account.accountId }}</p>
             <p>{{ AGENT_RUN_COPY.poolWindowStart }}: {{ formatTime(account.windowStartMs) }} · {{ AGENT_RUN_COPY.poolLeases }}: {{ account.leaseCount }}</p>
-            <p>{{ AGENT_RUN_COPY.poolRateFailures }}: {{ account.rateFailures }} · {{ AGENT_RUN_COPY.poolSpendCapFailures }}: {{ account.spendCapFailures }} · {{ AGENT_RUN_COPY.poolQuotaFailures }}: {{ account.quotaFailures }} · {{ AGENT_RUN_COPY.poolUnknownFailures }}: {{ account.unknownFailures }}</p>
             <p>{{ AGENT_RUN_COPY.poolObservedReset }}: {{ formatTime(account.observedResetAtMs) }}</p>
           </li>
         </ul>

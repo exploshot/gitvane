@@ -1,3 +1,4 @@
+import { useMessagesStore } from '@/stores/messages'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -80,11 +81,11 @@ describe('Dashboard attention', () => {
     const { wrapper, repository } = attention()
     repository.status = null
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.unavailable)
+    expect(wrapper.text()).not.toContain(DASHBOARD_ATTENTION_COPY.unavailable)
     expect(wrapper.text()).not.toContain(DASHBOARD_POLISH_COPY.caughtUp)
     repository.status = { head: 'main', headSha: null, detached: false, entries: [null] as unknown as StatusEntry[] }
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.unavailable)
+    expect(wrapper.text()).not.toContain(DASHBOARD_ATTENTION_COPY.unavailable)
     expect(wrapper.findAll('li')).toHaveLength(0)
   })
 
@@ -95,7 +96,7 @@ describe('Dashboard attention', () => {
     expect(dashboard.rows[0]?.phase).toBe('stale')
     expect(dashboard.statusIssues).toHaveLength(0)
     expect(dashboard.rows[0]?.detail).toBe('Status refresh failed')
-    expect(wrapper.text()).not.toContain(DASHBOARD_ATTENTION_COPY.showIncomplete(1))
+    expect(wrapper.text()).not.toContain(DASHBOARD_ATTENTION_COPY.showIncomplete)
     expect(wrapper.text()).not.toContain(DASHBOARD_POLISH_COPY.caughtUp)
   })
 
@@ -256,7 +257,8 @@ describe('Dashboard attention', () => {
 
     expect(repository.loadRepository).toHaveBeenCalledWith(path, expect.any(String))
     expect(shell.activeView).toBe('home')
-    expect(wrapper.get('[role="alert"]').text()).toBe('Branches unreadable')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === 'Branches unreadable')).toBe(true)
     expect(toasts.items[0]?.message).toBe('Branches unreadable')
     expect(toasts.items[0]?.kind).toBe('error')
   })
@@ -273,7 +275,8 @@ describe('Dashboard attention', () => {
     await flushPromises()
 
     expect(shell.activeView).toBe('home')
-    expect(wrapper.get('[role="alert"]').text()).toBe('Disk unavailable')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === 'Disk unavailable')).toBe(true)
     expect(toasts.items).toHaveLength(1)
     expect(toasts.items[0]?.kind).toBe('error')
     expect(toasts.items[0]?.message).toBe('Disk unavailable')
@@ -290,7 +293,8 @@ describe('Dashboard attention', () => {
 
     expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(1)
     expect(shell.activeView).toBe('home')
-    expect(wrapper.get('[role="alert"]').text()).toBe('Status read failed')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === 'Status read failed')).toBe(true)
     expect(toasts.items).toHaveLength(1)
     expect(toasts.items[0]?.kind).toBe('error')
     expect(toasts.items[0]?.message).toBe('Status read failed')
@@ -322,7 +326,8 @@ describe('Dashboard attention', () => {
     expect(shell.activeView).toBe('home')
     expect(toasts.items).toHaveLength(1)
     expect(toasts.items[0]?.kind).toBe('error')
-    expect(wrapper.get('[role="alert"]').text()).toBe(DASHBOARD_ATTENTION_COPY.openFailed)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === DASHBOARD_ATTENTION_COPY.openFailed)).toBe(true)
   })
 
   it('shows the load status error even when repository loading reports ready', async () => {
@@ -351,7 +356,8 @@ describe('Dashboard attention', () => {
     expect(shell.activeView).toBe('home')
     expect(toasts.items).toHaveLength(1)
     expect(toasts.items[0]?.message).toBe('Working tree unreadable')
-    expect(wrapper.get('[role="alert"]').text()).toBe('Working tree unreadable')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === 'Working tree unreadable')).toBe(true)
   })
 
   it('makes a detached HEAD inspectable without changing the selected commit', async () => {

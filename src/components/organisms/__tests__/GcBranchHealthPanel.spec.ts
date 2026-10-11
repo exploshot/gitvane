@@ -5,6 +5,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import GcBranchHealthPanel from '@/components/organisms/GcBranchHealthPanel.vue'
 import { BRANCH_HEALTH_COPY, DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import type { BranchHygieneVerdict } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ classifyBranchHygiene: vi.fn(), removeBranchAndWorktree: vi.fn() }))
@@ -59,7 +60,8 @@ it('lists ranked health and opens a branch in the graph while protecting worktre
   const wrapper = mountPanel()
   await flushPromises()
   expect(commands.classifyBranchHygiene).toHaveBeenCalledWith('/repo', 'refs/heads/main', DEFAULT_STALE_AFTER_DAYS)
-  expect(wrapper.text()).toContain(BRANCH_HEALTH_COPY.stale)
+  expect(wrapper.text()).not.toContain(BRANCH_HEALTH_COPY.stale)
+  expect(useMessagesStore().items.some(item => item.text === BRANCH_HEALTH_COPY.reason.stale)).toBe(true)
   expect(wrapper.findAll('button[aria-label^="Open "]').map(button => button.text())).toEqual(['old', 'linked', 'recent', 'main'])
   expect(wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.select('linked')}"]`).attributes('disabled')).toBeDefined()
   expect(wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.select('main')}"]`).attributes('disabled')).toBeDefined()
@@ -140,11 +142,12 @@ it('renders an unavailable state for missing and failed repositories', async () 
   const missing = mountPanel(null)
   await flushPromises()
   expect(commands.classifyBranchHygiene).not.toHaveBeenCalled()
-  expect(missing.text()).toContain(BRANCH_HEALTH_COPY.unavailable)
+  expect(missing.text()).not.toContain(BRANCH_HEALTH_COPY.unavailable)
   missing.unmount()
   commands.classifyBranchHygiene.mockResolvedValue({ status: 'error', error: { code: 'repository_not_in_session', message: 'Session unavailable' } })
   const failed = mountPanel()
   await flushPromises()
-  expect(failed.text()).toContain('Session unavailable')
+  expect(failed.text()).not.toContain('Session unavailable')
+  expect(useMessagesStore().items.some(item => item.text === 'Session unavailable')).toBe(true)
   expect(commands.classifyBranchHygiene).toHaveBeenCalledTimes(1)
 })

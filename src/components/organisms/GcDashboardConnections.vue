@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -107,11 +106,7 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
       <button type="button" :aria-pressed="bucket === 'reviewRequested'" @click="emit('update:bucket', 'reviewRequested')">{{ DASHBOARD_POLISH_COPY.reviewRequests }}</button>
       <button type="button" :aria-pressed="bucket === 'authored'" @click="emit('update:bucket', 'authored')">{{ DASHBOARD_POLISH_COPY.authoredRequests }}</button>
     </div>
-    <div v-if="error || syncError" role="alert" class="border-t border-bd px-gc-16 py-gc-12 text-gc-12 text-tx2">
-      <p>{{ error ? copy.unavailable : copy.refreshFailed }}</p>
-      <p class="mt-gc-8 break-words">{{ error ?? syncError }}</p>
-    </div>
-    <GcMessageRelay v-if="eventError" :message="eventError" />
+
     <div ref="groupsElement" class="dashboard-pr-groups" :class="{ 'dashboard-pr-groups-filtered': bucket !== null }">
       <section v-for="group in groups" :key="group.bucket" class="dashboard-pr-group" :data-pr-bucket="group.bucket">
         <h3 tabindex="-1" class="dashboard-pr-heading px-gc-16 py-gc-12 text-gc-12 font-semibold text-tx focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-ac">{{ copy.heading[group.bucket] }}</h3>
@@ -137,7 +132,6 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
             </li>
           </ul>
           <p v-else-if="group.page && !group.notice && !error && !syncError" class="text-gc-12 text-tx2">{{ copy.empty[group.bucket] }}</p>
-          <p v-if="group.notice" class="mt-gc-8 text-gc-12 text-tx2">{{ group.notice }}</p>
         </div>
       </section>
     </div>

@@ -1,3 +1,4 @@
+import { useMessagesStore } from '@/stores/messages'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -107,7 +108,7 @@ describe('repository command panels', () => {
     repository.branchLoadError = { code: 'repository_not_in_session', message: 'Session lost' }
     repository.remoteEntriesError = { code: 'repository_not_in_session', message: 'Session lost' }
     await flushPromises()
-    expect(wrapper.get('.command-panel').text()).toContain(copy.repositoryUnavailable)
+    expect(wrapper.get('.command-panel').text()).not.toContain(copy.repositoryUnavailable)
     expect(wrapper.get('.command-panel').text()).not.toContain(copy.noRemotes)
     expect(wrapper.get('.command-panel').text()).not.toContain(copy.detached)
   })
@@ -193,7 +194,8 @@ describe('repository command panels', () => {
     expect(commands.createBranch).toHaveBeenCalledTimes(1)
     complete({ status: 'error', error: { code: 'git', message: 'Operation refused' } })
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toBe('Operation refused')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === 'Operation refused')).toBe(true)
   })
 
   it('keeps the panel inside a narrow viewport and follows its anchor on outer scrolling', async () => {

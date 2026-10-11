@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, nextTick, ref, useId, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -12,7 +11,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useSshConfigHosts } from '@/composables/useSshConfigHosts'
 import {
   deriveRemoteRepositoryLabel, describeSshConfigHost, REMOTE_CONNECT_COPY as copy,
-  REMOTE_CONNECT_PORT, remoteConnectFailureDetails, SSH_CONFIG_PORT, SSH_HOST_FILTER_MIN_COUNT,
+  REMOTE_CONNECT_PORT, SSH_CONFIG_PORT, SSH_HOST_FILTER_MIN_COUNT,
 } from '@/constants/remoteConnect'
 import { buildRemoteDeploymentTarget } from '@/constants/remoteDeploymentConsent'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
@@ -50,7 +49,6 @@ const clones = useRemoteCloneStore()
 const navigation = useRepositoryNavigation()
 const sshHosts = useSshConfigHosts()
 
-const errorId = `remote-connect-error-${useId()}`
 const hostsHeadingId = `remote-connect-hosts-heading-${useId()}`
 const detailsHeadingId = `remote-connect-details-heading-${useId()}`
 const manualHeadingId = `remote-connect-manual-heading-${useId()}`
@@ -90,12 +88,6 @@ const pathFieldCoordinates = computed<RemoteHostCoordinates | null>(() => {
   return null
 })
 
-const errorMessage = computed(() => {
-  if (connections.validationFailure !== null) return connections.validationFailure.message
-  if (connections.connectFailure !== null) return remoteConnectFailureDetails(connections.connectFailure)
-  return connections.connectError
-})
-
 // see NGG-277: these are the only two failures a consent modal can resolve -
 // every other RemoteConnectFailureCode dead-ends here same as before.
 const consentFailureCode = computed<'consentMissing' | 'consentArtifactUnapproved' | null>(() => {
@@ -120,10 +112,6 @@ async function approveConsent(): Promise<void> {
   showConsentModal.value = false
   consentTarget.value = null
   await attemptConnect()
-}
-
-function describedBy(field: RemoteConnectValidationField): string | undefined {
-  return connections.validationFailure?.field === field ? errorId : undefined
 }
 
 function invalid(field: RemoteConnectValidationField): boolean {
@@ -249,11 +237,7 @@ defineExpose({ show, close })
           {{ copy.hostsLoading }}
         </p>
 
-        <div v-else-if="sshHosts.state.value === 'error'" role="alert" data-ui="remote-connect.hosts-error" class="flex flex-col gap-gc-6 rounded-gc-6 border border-bd bg-elev p-gc-10 text-gc-12">
-          <div class="flex items-center gap-gc-6 text-tx"><GcIcon name="warning" size="control" />{{ copy.hostsReadFailed }}</div>
-          <p class="text-tx2">{{ sshHosts.error.value }}</p>
-          <button type="button" data-ui="remote-connect.hosts-retry" class="self-start text-ac" @click="sshHosts.load">{{ copy.retry }}</button>
-        </div>
+        <div v-else-if="sshHosts.state.value === 'error'"><button type="button" data-ui="remote-connect.hosts-retry" class="self-start text-ac" @click="sshHosts.load">{{ copy.retry }}</button></div>
 
         <template v-else>
           <p v-if="sshHosts.hosts.value.length === 0" data-ui="remote-connect.hosts-empty" class="rounded-gc-6 border border-bd bg-elev p-gc-10 text-gc-12 text-tx2">
@@ -314,7 +298,7 @@ defineExpose({ show, close })
           <label class="flex flex-col gap-gc-4">{{ copy.path }}
             <GcRemoteDirectoryPathField
               ref="pathField" v-model="path" :disabled="connections.connecting" :invalid="invalid('path')"
-              :described-by="describedBy('path')" :placeholder="copy.pathPlaceholder" data-ui="remote-connect.path"
+              :placeholder="copy.pathPlaceholder" data-ui="remote-connect.path"
               :coordinates="pathFieldCoordinates"
             />
           </label>
@@ -322,12 +306,11 @@ defineExpose({ show, close })
             <input
               :value="label" type="text" required :placeholder="copy.labelPlaceholder" :disabled="connections.connecting"
               @input="onLabelInput"
-              data-ui="remote-connect.label" :aria-invalid="invalid('label')" :aria-describedby="describedBy('label')"
+              data-ui="remote-connect.label" :aria-invalid="invalid('label')"
               class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
             >
           </label>
-          <p v-if="connections.validationFailure !== null || consentFailureCode !== null" role="alert" data-ui="remote-connect.error" class="text-gc-12 text-red">{{ errorMessage }}</p>
-          <GcMessageRelay v-else-if="errorMessage !== null" :message="errorMessage" />
+
           <button v-if="consentFailureCode !== null" type="button" data-ui="remote-connect.review-consent" class="self-start text-gc-12 text-ac" @click="openConsent">{{ copy.reviewApproval }}</button>
           <div class="flex gap-gc-8">
             <button type="button" data-ui="remote-connect.cancel" :disabled="connections.connecting" class="rounded-gc-6 border border-bd p-gc-8 text-tx2" @click="close">{{ copy.cancel }}</button>
@@ -348,7 +331,6 @@ defineExpose({ show, close })
           <h3 :id="manualHeadingId" class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.manualEntryHeading }}</h3>
           <button type="button" data-ui="remote-connect.back-to-hosts" class="text-gc-11_5 text-ac" @click="backToHosts">{{ copy.backToHosts }}</button>
         </div>
-        <p class="text-gc-11_5 text-tx2">{{ copy.unavailableHint }}</p>
         <form class="flex min-w-0 flex-col gap-gc-12" data-ui="remote-connect.form" @submit.prevent="submit">
           <p v-if="emptyCatalog" role="status" data-ui="remote-connect.catalog-empty" class="rounded-gc-6 border border-bd bg-elev p-gc-10 text-gc-12 text-tx2">
             {{ copy.catalogEmpty }}
@@ -356,28 +338,28 @@ defineExpose({ show, close })
           <label class="flex flex-col gap-gc-4">{{ copy.host }}
             <input
               ref="manualHostInput" v-model.trim="manualHost" type="text" required :placeholder="copy.hostPlaceholder" :disabled="connections.connecting"
-              data-ui="remote-connect.host" :aria-invalid="invalid('host')" :aria-describedby="describedBy('host')"
+              data-ui="remote-connect.host" :aria-invalid="invalid('host')"
               class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
             >
           </label>
           <label class="flex flex-col gap-gc-4">{{ copy.user }}
             <input
               v-model.trim="manualUser" type="text" :placeholder="copy.userPlaceholder" :disabled="connections.connecting"
-              data-ui="remote-connect.user" :aria-invalid="invalid('user')" :aria-describedby="describedBy('user')"
+              data-ui="remote-connect.user" :aria-invalid="invalid('user')"
               class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
             >
           </label>
           <label class="flex flex-col gap-gc-4">{{ copy.port }}
             <input
               v-model.number="manualPort" type="number" :min="REMOTE_CONNECT_PORT.min" :max="REMOTE_CONNECT_PORT.max" :placeholder="copy.portPlaceholder" :disabled="connections.connecting"
-              data-ui="remote-connect.port" :aria-invalid="invalid('port')" :aria-describedby="describedBy('port')"
+              data-ui="remote-connect.port" :aria-invalid="invalid('port')"
               class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
             >
           </label>
           <label class="flex flex-col gap-gc-4">{{ copy.path }}
             <GcRemoteDirectoryPathField
               ref="pathField" v-model="path" :disabled="connections.connecting" :invalid="invalid('path')"
-              :described-by="describedBy('path')" :placeholder="copy.pathPlaceholder" data-ui="remote-connect.path"
+              :placeholder="copy.pathPlaceholder" data-ui="remote-connect.path"
               :coordinates="pathFieldCoordinates"
             />
           </label>
@@ -385,12 +367,11 @@ defineExpose({ show, close })
             <input
               :value="label" type="text" required :placeholder="copy.labelPlaceholder" :disabled="connections.connecting"
               @input="onLabelInput"
-              data-ui="remote-connect.label" :aria-invalid="invalid('label')" :aria-describedby="describedBy('label')"
+              data-ui="remote-connect.label" :aria-invalid="invalid('label')"
               class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
             >
           </label>
-          <p v-if="connections.validationFailure !== null || consentFailureCode !== null" role="alert" data-ui="remote-connect.error" class="text-gc-12 text-red">{{ errorMessage }}</p>
-          <GcMessageRelay v-else-if="errorMessage !== null" :message="errorMessage" />
+
           <button v-if="consentFailureCode !== null" type="button" data-ui="remote-connect.review-consent" class="self-start text-gc-12 text-ac" @click="openConsent">{{ copy.reviewApproval }}</button>
           <div class="flex gap-gc-8">
             <button type="button" data-ui="remote-connect.cancel" :disabled="connections.connecting" class="rounded-gc-6 border border-bd p-gc-8 text-tx2" @click="close">{{ copy.cancel }}</button>

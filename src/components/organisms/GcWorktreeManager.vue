@@ -7,7 +7,6 @@ import GcCard from '@/components/atoms/GcCard.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
-import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
 import GcWorktreeConfirmation from '@/components/molecules/GcWorktreeConfirmation.vue'
 import GcWorktreeStatus from '@/components/molecules/GcWorktreeStatus.vue'
@@ -17,7 +16,7 @@ import { AGENT_LEASE_COPY, formatLeaseRemaining, isStoppableAgentLease, leaseSta
 import { CONTEXT_MENU_COPY, conditionalItem } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
-import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
+import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useClock } from '@/composables/useClock'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useRepositoryStore } from '@/stores/repository'
@@ -200,7 +199,7 @@ function requestBreakLease(leaseId: string): void {
         </GcButton>
       </div>
       <p v-if="repoPath === null" class="text-tx3">{{ WORKTREE_COPY.idle }}</p>
-      <p v-else-if="loadState === 'error'" role="status" class="text-tx3">{{ WORKTREE_COPY.repositoryUnavailable }}</p>
+      <div v-else-if="loadState === 'error'" />
       <p v-else-if="!repositoryReady" role="status" class="text-tx3">{{ WORKTREE_COPY.repositoryLoading }}</p>
       <template v-else>
         <form class="flex flex-col gap-gc-8" @submit.prevent="createWorktree">
@@ -260,9 +259,8 @@ function requestBreakLease(leaseId: string): void {
                   <GcStatusPill v-if="entry.row.state?.isCurrent" tone="passed" :label="WORKTREE_COPY.current" data-worktree-state="current" />
                   <GcStatusPill v-if="entry.row.worktree.locked" tone="neutral" :label="WORKTREE_COPY.locked" data-worktree-state="locked" />
                   <GcStatusPill v-if="entry.row.worktree.prunable" tone="neutral" :label="WORKTREE_COPY.prunable" data-worktree-state="prunable" />
-                  <GcStatusPill v-if="entry.row.worktree.unavailableReason != null" tone="failed" :label="WORKTREE_COPY.unavailable" data-worktree-state="unavailable" />
+                  <GcStatusPill v-if="entry.row.worktree.unavailableReason != null" tone="failed" label="" data-worktree-state="unavailable" />
                 </div>
-                <p v-if="entry.row.worktree.unavailableReason != null" role="status" class="text-red">{{ WORKTREE_UNAVAILABLE_REASON_COPY[entry.row.worktree.unavailableReason] }}</p>
                 <div v-if="entry.lease !== null" data-ui="worktree-lease-badge" :data-lease-status="entry.lease.status" class="flex flex-col gap-gc-4 rounded-gc-8 border border-ac bg-acbg p-gc-8">
                   <GcStatusPill :tone="leaseStatusTone(entry.lease.status)" :label="AGENT_LEASE_COPY.statusTag(entry.lease.status)" data-worktree-state="leased" />
                   <p data-ui="worktree-lease-owner" class="text-gc-11 text-tx2">{{ AGENT_LEASE_COPY.owner(entry.lease.owner) }}</p>
@@ -274,10 +272,8 @@ function requestBreakLease(leaseId: string): void {
                 </div>
                 <GcRemoteWorkerPanel v-if="repoPath !== null && remoteConnections.recordFor(repoPath) !== null && entry.row.state?.isCurrent === true"
                   :endpoint="repoPath" :worktree-path="entry.row.worktree.path" :blocked="entry.blockedReason !== null || busy" />
-                <GcTooltip v-if="entry.blockedReason !== null && canPrepareRemoval(entry.row)"
-                  v-slot="{ describedBy }" :text="entry.blockedReason">
-                  <GcButton data-worktree-remove disabled :aria-describedby="describedBy">{{ WORKTREE_COPY.remove }}</GcButton>
-                </GcTooltip>
+                <GcButton v-if="entry.blockedReason !== null && canPrepareRemoval(entry.row)"
+                  data-worktree-remove disabled>{{ WORKTREE_COPY.remove }}</GcButton>
                 <GcButton
                   v-else-if="canPrepareRemoval(entry.row)"
                   data-worktree-remove
@@ -286,10 +282,7 @@ function requestBreakLease(leaseId: string): void {
                 >
                   {{ WORKTREE_COPY.remove }}
                 </GcButton>
-                <div v-if="entry.row.error" role="alert" class="text-red">
-                  <p>{{ WORKTREE_COPY.unavailable }}</p>
-                  <p>{{ entry.row.error.message }}</p>
-                </div>
+
               </div>
               <GcWorktreeStatus v-if="entry.row.state !== null && entry.row.worktree.unavailableReason == null" :status="entry.row.state.status" />
               </div>

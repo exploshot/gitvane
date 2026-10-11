@@ -222,10 +222,8 @@ defineExpose({ show, close, reopenOnRemoteTab })
             </div>
           </div>
 
-          <p v-if="url.length > 0 && !urlValid" role="alert" data-ui="clone-modal.local-url-invalid" class="text-gc-12 text-red">{{ remoteCopy.urlInvalid }}</p>
-          <p v-if="destination.length > 0 && !destinationValid" role="alert" data-ui="clone-modal.local-destination-invalid" class="text-gc-12 text-red">
-            {{ LOCAL_CLONE_COPY.destinationInvalid }}
-          </p>
+
+          
 
           <div class="flex gap-gc-8">
             <GcButton data-ui="clone-modal.close" variant="secondary" @click="close">{{ remoteCopy.close }}</GcButton>
@@ -278,10 +276,8 @@ defineExpose({ show, close, reopenOnRemoteTab })
             >
           </label>
 
-          <p v-if="url.length > 0 && !urlValid" role="alert" data-ui="clone-modal.remote-url-invalid" class="text-gc-12 text-red">{{ remoteCopy.urlInvalid }}</p>
-          <p v-if="destination.length > 0 && !destinationValid" role="alert" data-ui="clone-modal.remote-destination-invalid" class="text-gc-12 text-red">
-            {{ remoteCopy.destinationInvalid }}
-          </p>
+
+          
 
           <div class="flex gap-gc-8">
             <GcButton data-ui="clone-modal.close" variant="secondary" @click="close">{{ remoteCopy.close }}</GcButton>

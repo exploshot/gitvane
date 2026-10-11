@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, nextTick, ref, watch } from 'vue'
 
 import { isRecord } from '@/composables/validation'
@@ -9,8 +8,9 @@ import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import { computeStackLaneLayout } from '@/composables/stackLaneLayout'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
-import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_BRANCH_UNAVAILABLE_COPY, STACK_VERDICT_EXPLAINERS, STACK_STEP_LABELS, STACK_ACTION_LABELS, STACK_OUTCOME_COLORS, STACK_VERDICT_COLORS, STACK_ACTIVITY_LABELS, STACK_ACTIVITY_STATE_LABELS } from '@/constants/stackView'
+import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_STEP_LABELS, STACK_ACTION_LABELS, STACK_OUTCOME_COLORS, STACK_VERDICT_COLORS, STACK_ACTIVITY_LABELS, STACK_ACTIVITY_STATE_LABELS } from '@/constants/stackView'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -26,7 +26,7 @@ import GcConflictResolutionPanel from '@/components/organisms/GcConflictResoluti
 import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
 import { STACK_OUTCOME_LABELS } from '@/constants/stackView'
 import { relativeShort } from '@/composables/useRelativeTime'
-import { isStackScopeExclusion, computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackTreeNodes, stackNodeDepth, stackRootLabel, resolutionDetailForBranch, resolutionTierForBranch, skippedStackBranches, stackRestoreMovedRefCount } from '@/composables/useStackPlan'
+import { isStackScopeExclusion, computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackTreeNodes, stackNodeDepth, stackRootLabel, resolutionDetailForBranch, resolutionTierForBranch, skippedStackBranches } from '@/composables/useStackPlan'
 import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_ABORTABLE_OPERATION_STATES,
@@ -39,14 +39,13 @@ import {
   STACK_OPERATION_STATE_TONES,
   STACK_OPERATION_HISTORY_LIMIT,
   STACK_RESTORE_POINT_CHECKOUT_STALE,
-  STACK_RESTORE_POINT_REFUSAL_COPY,
   STACK_SHORT_OID_LENGTH,
   STACK_UNDOABLE_OPERATION_STATES,
 } from '@/constants/stacks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useProvidersStore } from '@/stores/providers'
 import { openChangeRequestInBrowser } from '@/api/remoteBranchReview'
-import { isStaleCheckoutRefusal, stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
+import { isStaleCheckoutRefusal, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
 import type { IpcError, StackProviderProjection, Stack, StackBranchSummary, StackMergeBaseCollapse, StackNavigationJoin, StackNodePreviewVerdict, StackNodeOutcome, StackOperation, StackResolutionDetail, StackResolutionTier } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null }>()
@@ -58,11 +57,6 @@ const providers = useProvidersStore()
 const state = computed(() => stacks.stateFor(props.repoPath))
 const repositoryReady = computed(() => props.repoPath !== null && repository.repoPath === props.repoPath && repository.loadState === 'ready'
   && state.value.repositoryUnavailableError === null)
-const repositoryUnavailableCopy = computed(() => {
-  if (props.repoPath === null) return STACK_COPY.idle
-  if (repository.repoPath === props.repoPath && repository.loadState === 'loading') return STACK_ROW_COPY.unavailable
-  return STACK_VIEW_COPY.repositoryUnavailable
-})
 const stack = computed(() => repositoryReady.value ? stacks.selectedStack(props.repoPath) : null)
 const visibleStacks = computed(() => repositoryReady.value && state.value.loadState === 'ready'
   ? state.value.stacks.filter((candidate) => candidate.nodes.length > 0) : [])
@@ -88,8 +82,6 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.
   repoPath: () => props.repoPath, subject: () => STACK_COPY.restorePointsLoading })
 const branchSummaries = computed(() => new Map(state.value.branchSummaries.map((row) => [row.branchName, row])))
 const expandedCommits = ref<string[]>([])
-const rowErrors = ref<Record<string, string>>({})
-const rowNotices = ref<Record<string, string>>({})
 const summaryCounts = computed(() => {
   const outcomes = stack.value === null ? [] : state.value.reconciliationByStack[stack.value.id] ?? []
   return {
@@ -105,13 +97,9 @@ useBackgroundStatusTask({ kind: 'component-progress',
   repoPath: () => props.repoPath, subject: () => STACK_ROW_COPY.checkingStates,
   identityKey: () => stack.value?.id ?? null,
   failure: () => stack.value === null ? null : state.value.reconciliationErrors[stack.value.id]?.message ?? null })
-const branchSummaryPartial = computed(() => state.value.branchSummaries.some((row) => row.unavailable !== null ||
-  (stack.value?.nodes.find((node) => node.branchName === row.branchName)?.providerBinding != null && row.pullRequest === null)))
 watch([() => props.repoPath, () => stack.value?.id, () => props.repoPath === null ? null : stacks.revisions[props.repoPath],
   () => state.value.repositoryLoadGeneration], ([repoPath]) => {
   expandedCommits.value = []
-  rowErrors.value = {}
-  rowNotices.value = {}
   if (repoPath !== null && state.value.loadState === 'ready' && stack.value !== null) {
     void stacks.readBranchSummaries(repoPath, stack.value)
   }
@@ -125,19 +113,6 @@ function rowOutcome(branchName: string): StackNodeOutcome['kind'] | null {
   return stack.value === null ? null : state.value.reconciliationByStack[stack.value.id]?.find((entry) => entry.branchName === branchName)?.outcome.kind ?? null
 }
 
-function stateExplanation(branchName: string): string | null {
-  if (showRestackPreview.value) {
-    const verdict = nodeVerdict(branchName)
-    if (verdict !== null && nodeOutcome(branchName) === null) return STACK_VERDICT_EXPLAINERS[verdict]
-  }
-  const outcome = rowOutcome(branchName)
-  if (outcome === null) return null
-  if ((outcome === 'tipMovedExternally' || outcome === 'parentMovedAndTipMovedExternally') && rowSummary(branchName)?.canAdoptTip === false) {
-    return STACK_ROW_COPY.tipRewritten
-  }
-  return STACK_ROW_COPY[outcome]
-}
-
 function toggleCommits(branchName: string): void {
   expandedCommits.value = expandedCommits.value.includes(branchName)
     ? expandedCommits.value.filter((name) => name !== branchName)
@@ -146,9 +121,9 @@ function toggleCommits(branchName: string): void {
 
 async function checkoutStackBranch(branchName: string): Promise<void> {
   if (mutationBusy.value) return
-  delete rowErrors.value[branchName]
   if (!await repository.checkoutBranch(branchName)) {
-    rowErrors.value[branchName] = STACK_ROW_COPY.checkoutFailed
+    useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
+      subject: STACK_ROW_COPY.checkout, identityKey: branchName }, STACK_ROW_COPY.checkoutFailed, null)
     return
   }
   if (props.repoPath !== null && stack.value !== null) await stacks.readBranchSummaries(props.repoPath, stack.value)
@@ -174,14 +149,19 @@ async function resolveRowConflict(branchName: string): Promise<void> {
 
 function openHistory(branchName: string): void {
   const tip = rowSummary(branchName)?.tipOid
-  if (tip === null || tip === undefined) { rowErrors.value[branchName] = STACK_ROW_COPY.historyUnavailable; return }
+  if (tip === null || tip === undefined) {
+    useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
+      subject: STACK_ROW_COPY.openHistory, identityKey: branchName }, STACK_ROW_COPY.historyUnavailable, null)
+    return
+  }
   emit('openHistory', tip)
 }
 
 function openDiff(branchName: string): void {
   const row = rowSummary(branchName)
   if (row === null || row.tipOid === null || row.baseOid === null) {
-    rowErrors.value[branchName] = STACK_ROW_COPY.diffUnavailable
+    useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
+      subject: STACK_ROW_COPY.openDiff, identityKey: branchName }, STACK_ROW_COPY.diffUnavailable, null)
     return
   }
   emit('openDiff', row.baseOid, row.tipOid)
@@ -191,31 +171,32 @@ async function openPullRequest(branchName: string): Promise<void> {
   const binding = stack.value?.nodes.find((node) => node.branchName === branchName)?.providerBinding
   if (binding === null || binding === undefined) return
   const account = providers.accounts.find((candidate) => candidate.kind === binding.provider && candidate.providerAccountId === binding.accountId)
-  if (account === undefined) { rowErrors.value[branchName] = STACK_ROW_COPY.prOpenFailed; return }
+  if (account === undefined) {
+    useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
+      subject: STACK_ROW_COPY.openPullRequest, identityKey: branchName }, STACK_ROW_COPY.prOpenFailed, null)
+    return
+  }
   try {
     await openChangeRequestInBrowser(account.connectionId, binding.remoteRepositoryId, binding.changeRequestNumber)
   } catch {
-    rowErrors.value[branchName] = STACK_ROW_COPY.prOpenFailed
+    useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
+      subject: STACK_ROW_COPY.openPullRequest, identityKey: branchName }, STACK_ROW_COPY.prOpenFailed, null)
   }
 }
 
 async function copyBranchName(branchName: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(branchName)
-    delete rowErrors.value[branchName]
-    rowNotices.value[branchName] = STACK_ROW_COPY.copied
   } catch {
-    delete rowNotices.value[branchName]
-    rowErrors.value[branchName] = STACK_ROW_COPY.copyFailed
+    useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
+      subject: STACK_ROW_COPY.copyName, identityKey: branchName }, STACK_ROW_COPY.copyFailed, null)
   }
 }
 const nativeChildByBranch = ref<StackProviderProjection['nativeChildByBranch']>({})
-const projectionError = ref<IpcError | null>(null)
 watch([() => props.repoPath, stack, () => state.value.repositoryLoadGeneration], async ([repoPath, candidate], _, onCleanup) => {
   let current = true
   onCleanup(() => { current = false })
   nativeChildByBranch.value = {}
-  projectionError.value = null
   if (repoPath === null || candidate === null || state.value.loadState !== 'ready') return
   const repositoryLoadGeneration = stacks.stateFor(repoPath).repositoryLoadGeneration
   try {
@@ -224,14 +205,14 @@ watch([() => props.repoPath, stack, () => state.value.repositoryLoadGeneration],
     if (result.status === 'error') throw result.error
     if (result.data.stackId !== candidate.id || !isRecord(result.data.nativeChildByBranch) ||
       !Object.values(result.data.nativeChildByBranch).every((child) => typeof child === 'string')) {
-      projectionError.value = stacks.recordRepositoryFailure(repoPath,
+      stacks.recordRepositoryFailure(repoPath,
         { code: 'validation', message: STACK_COPY.ipcFailed }, repositoryLoadGeneration)
       return
     }
     nativeChildByBranch.value = result.data.nativeChildByBranch
   } catch (reason: unknown) {
     if (current && stacks.stateFor(repoPath).repositoryLoadGeneration === repositoryLoadGeneration) {
-      projectionError.value = stacks.recordRepositoryFailure(repoPath, reason, repositoryLoadGeneration)
+      stacks.recordRepositoryFailure(repoPath, reason, repositoryLoadGeneration)
     }
   }
 }, { immediate: true, deep: true })
@@ -258,12 +239,8 @@ const createStackOpen = ref(false)
 const createStackName = ref('')
 const createStackTrunk = ref('')
 const createStackBranch = ref('')
-const createStackAttempted = ref(false)
-const createStackLocalError = ref<string | null>(null)
 const createStackBranches = computed(() => repositoryReady.value && repository.branchesLoaded && repository.branchLoadError === null
   ? repository.localBranches.map((branch) => branch.name) : [])
-const createStackAvailabilityCopy = computed(() => !repository.branchesLoaded || repository.branchLoadError !== null
-  ? STACK_VIEW_COPY.repositoryUnavailable : STACK_VIEW_COPY.createStackNoBranches)
 const createStackInitialBranches = computed(() => createStackBranches.value.filter((branch) =>
   branch !== createStackTrunk.value && !state.value.stacks.some((candidate) => candidate.nodes.some((node) => node.branchName === branch))))
 watch(createStackTrunk, () => {
@@ -278,38 +255,28 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.
 function openCreateStack(): void {
   createStackOpen.value = true
   createStackName.value = ''
-  createStackAttempted.value = false
-  createStackLocalError.value = null
   createStackTrunk.value = stack.value?.trunkBranch ?? createStackBranches.value[0] ?? ''
   createStackBranch.value = createStackInitialBranches.value[0] ?? ''
 }
 
 async function submitCreateStack(): Promise<void> {
   if (props.repoPath === null || !repositoryReady.value) return
-  createStackAttempted.value = true
   const name = createStackName.value.trim()
   if (name.length === 0) {
-    createStackLocalError.value = STACK_VIEW_COPY.createStackNameRequired
+    useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
+      subject: STACK_VIEW_COPY.createStackProgress, identityKey: 'name' }, STACK_VIEW_COPY.createStackNameRequired, null)
     return
   }
   if (!createStackBranches.value.includes(createStackTrunk.value) ||
     !createStackInitialBranches.value.includes(createStackBranch.value)) {
-    createStackLocalError.value = STACK_VIEW_COPY.createStackBranchRequired
+    useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
+      subject: STACK_VIEW_COPY.createStackProgress, identityKey: 'branch' }, STACK_VIEW_COPY.createStackBranchRequired, null)
     return
   }
-  createStackLocalError.value = null
   if (await stacks.createStack(props.repoPath, name, createStackTrunk.value, createStackBranch.value)) {
     createStackOpen.value = false
   }
 }
-const createStackErrorMessage = computed(() => {
-  const error = state.value.createError
-  if (error?.refusal?.kind === 'stack' && error.refusal.reason === 'branchInTwoStacks') {
-    return STACK_VIEW_COPY.createStackDuplicate
-  }
-  return errorMessage(error) ?? STACK_VIEW_COPY.createStackFailed
-})
-const importStackUnavailable = ref(false)
 const previewDismissed = ref(false)
 const resolverOpen = ref(false)
 const showRestackPreview = computed(() => state.value.preview !== null && !previewDismissed.value && state.value.submissionPreview === null && state.value.submissionPreviewState !== 'loading')
@@ -361,7 +328,7 @@ async function saveStackName(): Promise<void> {
 
 function stackFork(candidate: Stack): string {
   const root = candidate.edges.find((edge) => edge.primary && edge.parentBranch === candidate.trunkBranch)
-  return root?.forkOid.slice(0, STACK_SHORT_OID_LENGTH) ?? STACK_ROW_COPY.unavailable
+  return root?.forkOid.slice(0, STACK_SHORT_OID_LENGTH) ?? ''
 }
 
 function stackHealth(candidate: Stack): 'healthy' | 'attention' | 'unavailable' {
@@ -378,16 +345,16 @@ function branchParent(branchName: string): { name: string; fork: string } | null
   return edge === undefined ? null : { name: edge.parentBranch, fork: edge.forkOid.slice(0, STACK_SHORT_OID_LENGTH) }
 }
 
-function pullRequestStatus(branchName: string): { label: string; tone: 'passed' | 'neutral' | 'draft' } {
+function pullRequestStatus(branchName: string): { label: string; tone: 'passed' | 'neutral' | 'draft'; unavailable: boolean } {
   const binding = stack.value?.nodes.find((node) => node.branchName === branchName)?.providerBinding
-  if (binding === null || binding === undefined) return { label: STACK_VIEW_COPY.noPullRequest, tone: 'draft' }
+  if (binding === null || binding === undefined) return { label: STACK_VIEW_COPY.noPullRequest, tone: 'draft', unavailable: false }
   const row = state.value.branchSummaryState === 'ready' ? rowSummary(branchName) : null
   const summary = row !== null && row.unavailable === null ? row.pullRequest : null
-  if (summary === null || summary === undefined || summary.stale) return { label: STACK_ROW_COPY.prUnavailable, tone: 'neutral' }
+  if (summary === null || summary === undefined || summary.stale) return { label: '', tone: 'neutral', unavailable: true }
   const ciPassed = summary.ciStatus === 'passed'
   return {
     label: STACK_VIEW_COPY.pullRequestChip(binding.changeRequestNumber, summary.state, ciPassed ? STACK_VIEW_COPY.ciShort : null),
-    tone: summary.state === 'open' && ciPassed ? 'passed' : 'neutral',
+    tone: summary.state === 'open' && ciPassed ? 'passed' : 'neutral', unavailable: false,
   }
 }
 
@@ -395,9 +362,9 @@ function pullRequestDetail(branchName: string): { label: string; tone: 'passed' 
   const binding = stack.value?.nodes.find((node) => node.branchName === branchName)?.providerBinding
   if (binding === null || binding === undefined) return { label: STACK_VIEW_COPY.noPullRequest, tone: 'draft' }
   const status = pullRequestStatus(branchName)
-  if (status.label === STACK_ROW_COPY.prUnavailable) return status
+  if (status.unavailable) return status
   const summary = rowSummary(branchName)?.pullRequest
-  if (summary === null || summary === undefined) return { label: STACK_ROW_COPY.prUnavailable, tone: 'neutral' }
+  if (summary === null || summary === undefined) return { label: '', tone: 'neutral' }
   return { label: STACK_VIEW_COPY.pullRequestDetail(binding.changeRequestNumber, summary.state, summary.ciStatus === 'passed'), tone: status.tone }
 }
 
@@ -419,7 +386,7 @@ function toggleOperation(entryId: string): void {
 }
 
 function relativeTimestamp(milliseconds: number): string {
-  if (dateTime(milliseconds) === undefined) return STACK_ROW_COPY.unavailable
+  if (dateTime(milliseconds) === undefined) return ''
   return relativeShort(Math.floor(milliseconds / MILLISECONDS_PER_SECOND), Date.now())
 }
 
@@ -431,8 +398,10 @@ function dateTime(milliseconds: number): string | undefined {
 async function openImport(): Promise<void> {
   if (props.repoPath === null) return
   await stacks.detectImportable(props.repoPath)
-  importStackUnavailable.value = state.value.importDetection.kind !== 'importable'
-  if (!importStackUnavailable.value) importReview.value = true
+  if (state.value.importDetection.kind === 'importable') importReview.value = true
+  else if (state.value.importDetectionError === null) useBackgroundTasksStore().warn({
+    kind: 'component-progress', repoPath: props.repoPath, subject: STACK_VIEW_COPY.importUnavailable,
+  }, STACK_VIEW_COPY.importUnavailable)
 }
 
 
@@ -474,6 +443,11 @@ const branchTips = computed<ReadonlyMap<string, string>>(() =>
 const trunkAvailable = computed(() => stack.value !== null && repository.repoPath === props.repoPath
   && repository.loadState === 'ready' && repository.branchesLoaded && repository.branchLoadError === null
   && branchTips.value.has(stack.value.trunkBranch))
+watch([trunkAvailable, stack, () => state.value.loadState], ([available, candidate, loadState]) => {
+  if (props.repoPath === null || candidate === null || candidate.nodes.length > 0 || available || loadState !== 'ready') return
+  useBackgroundTasksStore().warn({ kind: 'component-progress', repoPath: props.repoPath,
+    subject: STACK_VIEW_COPY.stackOverview, identityKey: candidate.id }, STACK_VIEW_COPY.trunkUnavailable)
+})
 
 watch(branchTips, () => {
   if (props.repoPath !== null && stack.value !== null) void stacks.readBranchSummaries(props.repoPath, stack.value)
@@ -488,7 +462,6 @@ watch(() => props.repoPath, async (repoPath, _, onCleanup) => {
   onCleanup(() => { current = false })
   importReview.value = false
   createStackOpen.value = false
-  importStackUnavailable.value = false
   if (repoPath === null) {
     showRecoveries.value = false
     return
@@ -525,7 +498,6 @@ watch(() => stack.value?.id, () => {
   previewDismissed.value = false
   resolverOpen.value = false
   createStackOpen.value = false
-  importStackUnavailable.value = false
 }, { immediate: true, flush: 'post' })
 watch(() => state.value.preview, () => { previewDismissed.value = false })
 
@@ -557,18 +529,7 @@ const canUndo = computed(() => operation.value?.kind === 'restack'
   && STACK_UNDOABLE_OPERATION_STATES.includes(operation.value.state.kind)
   && restoredOperationId.value !== operation.value.id)
 const mutationBusy = computed(() => state.value.adoptionBusy || state.value.applyBusy || state.value.operationBusy || state.value.restoreBusy || state.value.checkoutRefreshBusy || state.value.submissionBusy || state.value.renameBusy || state.value.branchActionBusy !== null)
-const restoredNotice = computed(() => {
-  const restore = state.value.restore
-  if (restore === null) return null
-  const movedRefCount = stackRestoreMovedRefCount(restore)
-  return movedRefCount === 0 ? STACK_COPY.undoRestoredNone : STACK_COPY.undoRestored(movedRefCount)
-})
 const staleCheckoutRefused = computed(() => isStaleCheckoutRefusal(state.value.restoreError))
-const checkoutRefreshedNotice = computed(() => {
-  const refresh = state.value.checkoutRefresh
-  return refresh === null ? null : STACK_COPY.refreshCheckoutDone(refresh.refreshedCheckouts.length)
-})
-
 watch(() => operation.value?.id ?? null, () => {
   confirmingUndo.value = false
   confirmingCheckoutRefresh.value = false
@@ -650,10 +611,6 @@ function operationLabel(candidate: StackOperation): string {
     return STACK_COPY.completedWithSkipped(skipped.roots.join(', '), skipped.branches.size - skipped.roots.length)
   }
   return STACK_OPERATION_STATE_LABELS[candidate.state.kind]
-}
-
-function errorMessage(error: IpcError | null): string | null {
-  return error === null ? null : stackRefusalMessage(error)
 }
 
 function selectRecovery(entry: StackOperation): void {
@@ -768,7 +725,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
 <template>
   <section :aria-label="STACK_COPY.heading" class="sp-shell" :class="{ 'is-trunk-only': stack?.nodes.length === 0 }">
     <GcIsland as="aside" class="sp-rail">
-      <div class="sp-list-head"><GcSectionLabel :label="STACK_VIEW_COPY.stacks" /><span class="font-mono text-gc-11 text-tx3">{{ repositoryReady && state.loadState === 'ready' ? visibleStacks.length : STACK_ROW_COPY.unavailable }}</span></div>
+      <div class="sp-list-head"><GcSectionLabel :label="STACK_VIEW_COPY.stacks" /><span class="font-mono text-gc-11 text-tx3">{{ repositoryReady && state.loadState === 'ready' ? visibleStacks.length : '' }}</span></div>
             <nav :aria-label="STACK_LIST_LABEL" data-ui="stacks.list" class="flex flex-col gap-gc-10">
               <GcIsland as="button"
                 v-for="candidate in visibleStacks" :key="candidate.id" type="button"
@@ -777,7 +734,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                 :class="candidate.id === stack?.id ? 'is-selected text-tx' : 'text-tx2'"
                 @click="selectStack(candidate.id)"
               >
-                <span class="sp-card-top"><strong class="truncate">{{ stackTitle(candidate) }}</strong><span class="sp-health-dot" :class="{ 'is-healthy': stackHealth(candidate) === 'healthy', 'is-unavailable': stackHealth(candidate) === 'unavailable' }" :aria-label="stackHealth(candidate) === 'healthy' ? STACK_VIEW_COPY.healthy : stackHealth(candidate) === 'attention' ? STACK_VIEW_COPY.needsAttention : STACK_VIEW_COPY.healthUnavailable" /></span>
+                <span class="sp-card-top"><strong class="truncate">{{ stackTitle(candidate) }}</strong><span class="sp-health-dot" :class="{ 'is-healthy': stackHealth(candidate) === 'healthy', 'is-unavailable': stackHealth(candidate) === 'unavailable' }" :aria-label="stackHealth(candidate) === 'healthy' ? STACK_VIEW_COPY.healthy : undefined" /></span>
                 <span v-if="candidate.displayName === null && stackRootLabel(candidate)" data-stack-root class="sp-card-trunk">{{ stackRootLabel(candidate) }}</span>
                 <span data-stack-trunk class="sp-card-trunk">{{ STACK_VIEW_COPY.trunkCard(candidate.trunkBranch) }}</span>
                 <span class="sp-card-meta"><span class="sp-kind">{{ provenanceLabel(candidate) }}</span><span class="sp-kind">{{ shapeLabel(candidate) }}</span><span>{{ STACK_COPY.nodeCount(candidate.nodes.length) }}</span></span>
@@ -790,9 +747,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
       <GcStackRecoveryBanner v-if="repositoryReady && state.discoveryState === 'available'" :repo-path="repoPath" @review="showRecoveries = true" />
             <div v-if="repositoryReady && showRecoveries && state.discoveryState === 'available'" data-ui="stacks.recoveries" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
               <GcSectionLabel :label="STACK_COPY.recoveryBannerHeading" />
-              <p v-if="state.recoveryLoadState === 'error'" role="alert" data-stack-recovery-load-error class="text-gc-12 text-red">
-                {{ errorMessage(state.recoveryError) ?? STACK_COPY.recoveryLoadFailed }}
-              </p>
+
               <div v-for="group in recoveries" :key="group.heading" class="flex flex-col gap-gc-4">
                 <h3 class="text-gc-11_5 font-semibold uppercase text-tx3">{{ group.heading }}</h3>
                 <button
@@ -810,20 +765,9 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
     <GcIsland as="main" class="sp-main">
       <div id="stack-import-review" />
       <div v-show="!importReview || !repositoryReady" class="sp-main-content">
-      <GcEmptyState v-if="!repositoryReady" icon="branch" :line="repositoryUnavailableCopy" data-stack-unavailable />
-          <p v-else-if="state.loadState === 'error'" role="alert" data-stack-load-error class="text-gc-13 text-red">
-            {{ errorMessage(state.loadError) ?? STACK_COPY.loadFailed }}
-          </p>
-          <GcMessageRelay v-if="state.loadState === 'error' && restoredNotice !== null" severity="info" :message="restoredNotice" />
-          <div v-if="state.loadState === 'ready' && state.discoveryState === 'available' && state.discoveryRejected.length > 0" role="status" data-stack-discovery-rejected>
-            <p>{{ STACK_COPY.discoveryRejected }}</p>
-            <ul><li v-for="(candidate, index) in state.discoveryRejected" :key="index">
-              {{ candidate.branchNames.join(', ') }}: {{ candidate.reason }}
-            </li></ul>
-          </div>
-          <p v-if="state.loadState === 'ready' && state.discoveryState === 'repositoryUnavailable'" role="status" data-stack-discovery-unavailable>
-            {{ STACK_COPY.discoveryRepositoryUnavailable }}
-          </p>
+      <GcEmptyState v-if="!repositoryReady" icon="branch" :line="STACK_COPY.idle" data-stack-unavailable />
+          <template v-else-if="state.loadState === 'error'"></template>
+          <div v-if="state.loadState === 'ready' && state.discoveryState === 'repositoryUnavailable'" data-stack-discovery-unavailable />
           <section v-if="state.loadState === 'ready' && state.discoveryState === 'available' && state.discoveryCandidates.length > 0" data-stack-candidates>
             <h3>{{ STACK_COPY.discoveryCandidates }}</h3>
             <div v-for="candidate in state.discoveryCandidates" :key="candidate.stack.id" :data-stack-candidate="candidate.stack.id">
@@ -842,7 +786,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
             :line="state.importDetection.kind === 'importable' ? STACK_COPY.emptyWithImportOffer : STACK_COPY.empty"
             data-stack-empty
           />
-          <GcEmptyState v-if="state.loadState === 'ready' && stack?.nodes.length === 0 && !trunkAvailable" icon="branch" :line="STACK_VIEW_COPY.trunkUnavailable" data-stack-trunk-unavailable />
+          <GcEmptyState v-if="state.loadState === 'ready' && stack?.nodes.length === 0 && !trunkAvailable" icon="branch" line="" data-stack-trunk-unavailable />
           <GcIsland v-else-if="state.loadState === 'ready' && stack?.nodes.length === 0" class="sp-trunk-empty" data-stack-trunk-empty>
             <div class="sp-empty-top"><GcSectionLabel :label="STACK_VIEW_COPY.stackOverview" /><GcRefChip :label="stack.trunkBranch" tone="trunk" /></div>
             <div class="sp-empty-hero"><div class="sp-empty-copy">
@@ -854,7 +798,6 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                 <GcButton data-stack-import variant="secondary" @click="openImport">{{ STACK_VIEW_COPY.importStack }}</GcButton>
               </div>
               <p class="sp-import-hint">{{ STACK_VIEW_COPY.importHint }}</p>
-              <p v-if="importStackUnavailable" data-stack-import-unavailable>{{ STACK_VIEW_COPY.importUnavailable }}</p>
             </div>
               <div class="sp-trunk-illustration" aria-hidden="true">
                 <svg viewBox="0 0 210 210" fill="none">
@@ -874,10 +817,6 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
         <label>{{ STACK_VIEW_COPY.createStackName }}<input v-model="createStackName" data-stack-create-name :disabled="state.createBusy" /></label>
         <label>{{ STACK_VIEW_COPY.createStackTrunk }}<select v-model="createStackTrunk" data-stack-create-trunk :disabled="state.createBusy || createStackBranches.length === 0"><option v-for="branch in createStackBranches" :key="branch" :value="branch">{{ branch }}</option></select></label>
         <label>{{ STACK_VIEW_COPY.createStackInitialBranch }}<select v-model="createStackBranch" data-stack-create-branch :disabled="state.createBusy || createStackInitialBranches.length === 0"><option v-for="branch in createStackInitialBranches" :key="branch" :value="branch">{{ branch }}</option></select></label>
-        <p v-if="createStackInitialBranches.length === 0" data-stack-create-unavailable>{{ createStackAvailabilityCopy }}</p>
-        <p v-if="createStackLocalError !== null" role="alert" data-stack-create-error>{{ createStackLocalError }}</p>
-        <p v-else-if="createStackAttempted && state.createError?.refusal?.kind === 'stack' && state.createError.refusal.reason === 'branchInTwoStacks'" role="alert" data-stack-create-error>{{ createStackErrorMessage }}</p>
-        <GcMessageRelay v-else-if="createStackAttempted && state.createError !== null" :message="createStackErrorMessage" />
         <GcButton data-stack-create-save variant="primary" :disabled="state.createBusy || createStackInitialBranches.length === 0" @click="submitCreateStack">{{ STACK_VIEW_COPY.createStackSave }}</GcButton>
         <GcButton data-stack-create-cancel variant="ghost" :disabled="state.createBusy" @click="createStackOpen = false">{{ STACK_VIEW_COPY.createStackCancel }}</GcButton>
       </form>
@@ -889,8 +828,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
         </div>
         <div class="sp-title-name"><h2>{{ stackTitle(stack) }}</h2><GcButton data-stack-rename variant="ghost" :disabled="mutationBusy" @click="beginRename">{{ STACK_VIEW_COPY.renameStack }}</GcButton></div>
         <div v-if="editingTitle" class="sp-name-editor"><label for="stack-display-name">{{ STACK_VIEW_COPY.nameLabel }}</label><input id="stack-display-name" v-model="titleDraft" data-stack-name-input :disabled="state.renameBusy" @keydown.enter.prevent="saveStackName"><GcButton data-stack-rename-save :disabled="state.renameBusy" @click="saveStackName">{{ STACK_VIEW_COPY.saveName }}</GcButton><GcButton data-stack-rename-cancel variant="ghost" :disabled="state.renameBusy" @click="editingTitle = false">{{ STACK_VIEW_COPY.cancelName }}</GcButton></div>
-        <p v-if="editingTitle && titleRequired" role="alert" data-stack-name-required>{{ STACK_VIEW_COPY.nameRequired }}</p>
-        <GcMessageRelay v-if="editingTitle && renameAttempted && state.renameError" :message="STACK_VIEW_COPY.renameFailed" />
+
         <p class="sp-subtitle">{{ STACK_VIEW_COPY.builtOn(stack.trunkBranch, stack.nodes.length, stackFork(stack)) }}</p>
         <div class="sp-mode-row"><GcSettingsSegmented :label="STACK_VIEW_COPY.mode" :model-value="presentationMode" :options="modeOptions" @update:model-value="chooseMode" /><GcSectionLabel :label="STACK_ROW_COPY.summary" /></div>
         <div class="sp-summary" role="status" data-stack-summary>
@@ -918,15 +856,12 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
           <GcButton data-stack-check-merges variant="ghost" :disabled="mutationBusy" @click="continueUpstreamMergeScan">{{ STACK_VIEW_COPY.checkMerges }}</GcButton>
           <GcButton data-stack-more class="sp-more" variant="secondary" :aria-label="STACK_VIEW_COPY.moreActions" @click="showRecoveries = !showRecoveries">{{ STACK_VIEW_COPY.moreGlyph }}</GcButton>
         </div></GcIsland>
-        <p v-if="state.branchSummaryState === 'error'" role="alert" data-stack-row-load-error class="text-gc-12 text-red">{{ STACK_ROW_COPY.branchDetailsError }}</p>
+
         <GcButton v-if="state.branchSummaryState === 'error'" data-stack-row-retry @click="repoPath !== null && stacks.readBranchSummaries(repoPath, stack)">{{ STACK_ROW_COPY.retry }}</GcButton>
-        <p v-if="branchSummaryPartial" role="status" data-stack-row-partial>{{ STACK_ROW_COPY.partial }}</p>
-        <GcMessageRelay v-if="visibleReconciliationError !== null" :message="errorMessage(visibleReconciliationError)" />
         <p v-if="showRestackPreview && state.preview?.rootBranch" data-stack-preview-scope>{{ STACK_VIEW_COPY.subtreeScope(state.preview.rootBranch) }}</p>
         <p v-if="state.submissionPreview?.rootBranch" data-stack-submission-scope>{{ STACK_VIEW_COPY.subtreeScope(state.submissionPreview.rootBranch) }}</p>
         <GcStackUpstreamMergeBanner v-if="state.submissionPreview === null && (state.upstreamMergeBanner === null || state.upstreamMergeBanner.stackId === stack.id)" :repo-path="repoPath" @continue-scan="continueUpstreamMergeScan" />
 
-          <GcMessageRelay v-if="projectionError !== null" :message="errorMessage(projectionError)" />
           <GcIsland class="sp-lanes" :data-stack-mode="presentationMode"><div class="sp-branches-head"><strong>{{ STACK_VIEW_COPY.branches }}</strong><span>{{ STACK_VIEW_COPY.branchHint }}</span></div><GcStackLaneGraph :stack="stack" :canonical-step-order="canonicalStepOrder" :native-child-by-branch="presentationMode === 'native' ? nativeChildByBranch : {}" :selected-branch="selectedBranch" :current-branch="state.branchSummaries.find((row) => row.checkedOut)?.branchName ?? null" :node-colors="nodeColors" :expanded-branches="expandedCommits" :compact="presentationMode === 'native'" :show-step="false" :show-legend="false" :overview="presentationMode === 'tree'" @select="selectedBranch = $event">
             <template #state="{ row }">
               <GcStackNodeRow v-if="row.node !== null" compact :branch-name="row.branchName" :verdict="!showRestackPreview || nodeOutcome(row.branchName) !== null ? null : nodeVerdict(row.branchName)"
@@ -944,22 +879,19 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               <span v-if="row.node !== null && branchParent(row.branchName) !== null" :title="branchParent(row.branchName)?.name">{{ STACK_VIEW_COPY.parentBase(branchParent(row.branchName)!.name, branchParent(row.branchName)!.fork) }}</span>
               <span v-else>{{ STACK_VIEW_COPY.forkPoint(stackFork(stack)) }}</span>
             </template>
-            <template #tip="{ row }">{{ row.node === null ? stackFork(stack) : rowSummary(row.branchName)?.tipOid?.slice(0, STACK_SHORT_OID_LENGTH) ?? STACK_ROW_COPY.unavailable }}</template>
+            <template #tip="{ row }">{{ row.node === null ? stackFork(stack) : rowSummary(row.branchName)?.tipOid?.slice(0, STACK_SHORT_OID_LENGTH) ?? '' }}</template>
             <template #ahead-behind="{ row }"><span v-if="row.node !== null && rowSummary(row.branchName)?.unavailable === null">{{ STACK_VIEW_COPY.aheadBehindCompact(rowSummary(row.branchName)!.ahead, rowSummary(row.branchName)!.behind) }}</span></template>
             <template #details="{ row }">
               <div v-if="row.node !== null" class="sp-row-details" :data-stack-row-details="row.branchName">
                 <div class="sp-row-meta">
-                  <span :title="rowSummary(row.branchName)?.tipOid ?? undefined">{{ STACK_VIEW_COPY.tip }} {{ rowSummary(row.branchName)?.tipOid?.slice(0, STACK_SHORT_OID_LENGTH) ?? STACK_ROW_COPY.unavailable }}</span>
+                  <span :title="rowSummary(row.branchName)?.tipOid ?? undefined">{{ STACK_VIEW_COPY.tip }} {{ rowSummary(row.branchName)?.tipOid?.slice(0, STACK_SHORT_OID_LENGTH) ?? '' }}</span>
                   <GcStatusPill v-if="rowSummary(row.branchName)?.checkedOut" tone="passed" :label="STACK_ROW_COPY.checkedOut" />
                   <span v-if="rowSummary(row.branchName) && rowSummary(row.branchName)?.unavailable === null" data-stack-ahead-behind>{{ STACK_ROW_COPY.aheadBehind(rowSummary(row.branchName)!.ahead, rowSummary(row.branchName)!.behind) }}</span>
                   <span v-if="rowSummary(row.branchName) && rowSummary(row.branchName)?.unavailable === null" data-stack-change-size>{{ STACK_ROW_COPY.changeSize(rowSummary(row.branchName)!.filesChanged, rowSummary(row.branchName)!.additions, rowSummary(row.branchName)!.deletions) }}</span>
-                  <span v-if="row.node.providerBinding && pullRequestStatus(row.branchName).label !== STACK_ROW_COPY.prUnavailable" data-stack-pr-state>{{ row.node.providerBinding.provider }} #{{ row.node.providerBinding.changeRequestNumber }} · {{ rowSummary(row.branchName)?.pullRequest?.state }}</span>
-                  <span v-if="pullRequestStatus(row.branchName).label !== STACK_ROW_COPY.prUnavailable && rowSummary(row.branchName)?.pullRequest?.ciStatus" data-stack-pr-ci>{{ STACK_ROW_COPY.ci(rowSummary(row.branchName)!.pullRequest!.ciStatus!) }}</span>
-                  <span v-if="pullRequestStatus(row.branchName).label !== STACK_ROW_COPY.prUnavailable && rowSummary(row.branchName)?.pullRequest?.reviewDecision" data-stack-pr-review>{{ STACK_ROW_COPY.review(rowSummary(row.branchName)!.pullRequest!.reviewDecision!) }}</span>
-                  <span v-if="rowSummary(row.branchName)?.pullRequest?.stale" data-stack-pr-stale>{{ STACK_ROW_COPY.prStale }}</span>
-                  <span v-if="row.node.providerBinding && pullRequestStatus(row.branchName).label === STACK_ROW_COPY.prUnavailable" data-stack-pr-unavailable>{{ STACK_ROW_COPY.prUnavailable }}</span>
+                  <span v-if="row.node.providerBinding && !pullRequestStatus(row.branchName).unavailable" data-stack-pr-state>{{ row.node.providerBinding.provider }} #{{ row.node.providerBinding.changeRequestNumber }} · {{ rowSummary(row.branchName)?.pullRequest?.state }}</span>
+                  <span v-if="!pullRequestStatus(row.branchName).unavailable && rowSummary(row.branchName)?.pullRequest?.ciStatus" data-stack-pr-ci>{{ STACK_ROW_COPY.ci(rowSummary(row.branchName)!.pullRequest!.ciStatus!) }}</span>
+                  <span v-if="!pullRequestStatus(row.branchName).unavailable && rowSummary(row.branchName)?.pullRequest?.reviewDecision" data-stack-pr-review>{{ STACK_ROW_COPY.review(rowSummary(row.branchName)!.pullRequest!.reviewDecision!) }}</span>
                 </div>
-                <p v-if="stateExplanation(row.branchName)" class="sp-row-explanation" :data-stack-state-explanation="row.branchName">{{ stateExplanation(row.branchName) }}</p>
                 <div class="sp-row-actions">
                   <GcButton :data-stack-checkout="row.branchName" size="row" variant="ghost" :disabled="mutationBusy || rowSummary(row.branchName)?.checkedOut" @click.stop="checkoutStackBranch(row.branchName)">{{ STACK_ROW_COPY.checkout }}</GcButton>
                   <GcButton :data-stack-restack="row.branchName" size="row" variant="ghost" :disabled="mutationBusy || previewBusy" @click.stop="buildPreview(row.branchName)">{{ STACK_ROW_COPY.restack }}</GcButton>
@@ -970,33 +902,25 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                   <GcButton :data-stack-diff="row.branchName" size="row" variant="ghost" :disabled="rowSummary(row.branchName)?.tipOid == null || rowSummary(row.branchName)?.baseOid == null || rowSummary(row.branchName)?.unavailable !== null" @click.stop="openDiff(row.branchName)">{{ STACK_ROW_COPY.openDiff }}</GcButton>
                   <GcButton v-if="row.node.providerBinding" :data-stack-open-pr="row.branchName" size="row" variant="ghost" @click.stop="openPullRequest(row.branchName)">{{ STACK_ROW_COPY.openPullRequest }}</GcButton>
                   <GcButton :data-stack-copy="row.branchName" size="row" variant="ghost" @click.stop="copyBranchName(row.branchName)">{{ STACK_ROW_COPY.copyName }}</GcButton>
-                  <GcButton :data-stack-toggle-commits="row.branchName" size="row" variant="ghost" :aria-expanded="expandedCommits.includes(row.branchName)" :disabled="!rowSummary(row.branchName) || rowSummary(row.branchName)?.unavailable !== null" @click.stop="toggleCommits(row.branchName)">{{ expandedCommits.includes(row.branchName) ? STACK_ROW_COPY.hideCommits : STACK_ROW_COPY.showCommits }} · {{ rowSummary(row.branchName)?.unavailable === null ? STACK_ROW_COPY.commits(rowSummary(row.branchName)!.ahead) : STACK_ROW_COPY.unavailable }}</GcButton>
+                  <GcButton :data-stack-toggle-commits="row.branchName" size="row" variant="ghost" :aria-expanded="expandedCommits.includes(row.branchName)" :disabled="!rowSummary(row.branchName) || rowSummary(row.branchName)?.unavailable !== null" @click.stop="toggleCommits(row.branchName)">{{ expandedCommits.includes(row.branchName) ? STACK_ROW_COPY.hideCommits : STACK_ROW_COPY.showCommits }}<template v-if="rowSummary(row.branchName)?.unavailable === null"> · {{ STACK_ROW_COPY.commits(rowSummary(row.branchName)!.ahead) }}</template></GcButton>
                 </div>
                 <div v-if="expandedCommits.includes(row.branchName)" class="sp-row-commits" :data-stack-commits="row.branchName">
                   <ol><li v-for="commit in rowSummary(row.branchName)?.commits ?? []" :key="commit.oid"><button type="button" @click.stop="emit('openHistory', commit.oid)"><code>{{ commit.oid.slice(0, STACK_SHORT_OID_LENGTH) }}</code> {{ commit.subject }}</button></li></ol>
                   <p v-if="rowSummary(row.branchName)?.commitsTruncated">{{ STACK_ROW_COPY.moreCommits }}</p>
                 </div>
-                <p v-if="rowSummary(row.branchName)?.unavailable" role="alert" :data-stack-row-error="row.branchName">{{ STACK_BRANCH_UNAVAILABLE_COPY[rowSummary(row.branchName)!.unavailable!] }}</p>
-                <GcMessageRelay v-if="state.branchActionErrors[row.branchName]" :message="errorMessage(state.branchActionErrors[row.branchName])" />
-                <GcMessageRelay v-if="rowErrors[row.branchName]" :message="rowErrors[row.branchName]" />
-                <GcMessageRelay v-if="rowNotices[row.branchName]" severity="info" :message="rowNotices[row.branchName]" />
+
               </div>
               <span v-else />
             </template>
           </GcStackLaneGraph></GcIsland>
-              <GcMessageRelay v-if="state.joinNavigationError" :message="`${STACK_COPY.joinNavigationFailed} ${errorMessage(state.joinNavigationError)}`" />
 
-              <GcMessageRelay v-if="state.previewError" :message="errorMessage(state.previewError)" />
 
               <GcStackRestackPreview
                 v-if="state.preview !== null && showRestackPreview" :stack="stack" :preview="state.preview"
                 :next-steps="nextSteps" :applying="state.applyBusy" :blocked="mutationBusy" :branch-tips="branchTips"
                 @apply="applyRestack" @cancel="previewDismissed = true"
               />
-              <GcMessageRelay v-if="state.applyError" :message="`${STACK_COPY.applyFailed} ${errorMessage(state.applyError)}`" />
 
-              <GcMessageRelay v-if="state.submissionPreviewError" :message="`${STACK_COPY.submissionPreviewFailed} ${errorMessage(state.submissionPreviewError)}`" />
-              <GcMessageRelay v-if="state.submissionError" :message="errorMessage(state.submissionError)" />
               <GcStackSubmissionPreview
                 v-if="state.submissionPreview !== null || state.submissionReceipt !== null"
                 :preview="state.submissionPreview" :receipt="state.submissionReceipt" :busy="state.submissionBusy"
@@ -1060,7 +984,6 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                   <p>{{ STACK_VIEW_COPY.worktree }}: <code>{{ selectedPause.worktreePath }}</code></p>
                   <h4>{{ STACK_VIEW_COPY.conflicts }}</h4>
                   <ul><li v-for="path in selectedPause.conflictedPaths" :key="path">{{ path }}</li></ul>
-                  <h4>{{ STACK_VIEW_COPY.blocked }}</h4>
                   <ul><li v-for="branch in selectedPause.blockedDescendants" :key="branch">{{ branch }}</li></ul>
                   <GcButton data-stack-open-resolver :aria-expanded="resolverOpen" @click="resolverOpen = !resolverOpen">{{ STACK_VIEW_COPY.resolver }}</GcButton>
                 </div>
@@ -1083,7 +1006,6 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               <GcButton v-if="canCleanUp" data-stack-cleanup :disabled="state.operationBusy" @click="abortOperation">
                 {{ state.operationBusy ? STACK_COPY.cleaningUp : STACK_COPY.cleanUp }}
               </GcButton>
-              <GcMessageRelay v-if="operation?.kind === 'restack' && state.operationError" :message="errorMessage(state.operationError)" />
 
               <template v-if="canUndo">
                 <GcButton
@@ -1105,7 +1027,6 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
             </div>
 
       </div>
-    <GcMessageRelay v-if="restoredNotice !== null" severity="info" :message="restoredNotice" />
     </GcIsland>
     <GcIsland v-if="repositoryReady && state.loadState === 'ready'" as="aside" class="sp-inspector">
 
@@ -1122,8 +1043,8 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               <dt>{{ STACK_VIEW_COPY.children }}</dt><dd>{{ selectedChildren.join(', ') }}</dd>
               <dt>{{ STACK_VIEW_COPY.subtree }}</dt><dd>{{ selectedSubtreeSize }}</dd>
               <dt>{{ STACK_VIEW_COPY.pullRequest }}</dt><dd><GcStatusPill :tone="pullRequestDetail(selectedNode.branchName).tone" :label="pullRequestDetail(selectedNode.branchName).label" /></dd>
-              <dt>{{ STACK_VIEW_COPY.base }}</dt><dd>{{ selectedNode.providerBinding?.targetBranch ?? STACK_ROW_COPY.unavailable }}</dd>
-              <dt>{{ STACK_VIEW_COPY.aheadBehind }}</dt><dd>{{ rowSummary(selectedNode.branchName)?.unavailable === null ? `${rowSummary(selectedNode.branchName)!.ahead} / ${rowSummary(selectedNode.branchName)!.behind}` : STACK_ROW_COPY.unavailable }}</dd>
+              <dt>{{ STACK_VIEW_COPY.base }}</dt><dd>{{ selectedNode.providerBinding?.targetBranch ?? '' }}</dd>
+              <dt>{{ STACK_VIEW_COPY.aheadBehind }}</dt><dd>{{ rowSummary(selectedNode.branchName)?.unavailable === null ? `${rowSummary(selectedNode.branchName)!.ahead} / ${rowSummary(selectedNode.branchName)!.behind}` : '' }}</dd>
             </dl>
             <details class="sp-detail-actions"><summary>{{ STACK_VIEW_COPY.branchActions }}</summary><div class="sp-tools">
               <GcButton data-stack-restack-subtree :disabled="previewBusy || mutationBusy" @click="buildPreview(selectedNode.branchName)">{{ STACK_VIEW_COPY.restackSubtree }}</GcButton>
@@ -1149,7 +1070,6 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
           </ol>
           <p class="sp-operations-footer">{{ STACK_VIEW_COPY.restorePointNote }}</p>
         </GcIsland>
-          <GcMessageRelay v-if="state.restoreError" :message="`${STACK_COPY.undoFailed} ${errorMessage(state.restoreError)}`" />
           <template v-if="staleCheckoutRefused">
             <GcButton
               v-if="!confirmingCheckoutRefresh" data-stack-refresh-checkout :disabled="mutationBusy"
@@ -1167,13 +1087,9 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               </div>
             </div>
           </template>
-          <GcMessageRelay v-if="checkoutRefreshedNotice !== null" severity="info" :message="checkoutRefreshedNotice" />
-          <GcMessageRelay v-if="state.checkoutRefreshError" :message="`${STACK_COPY.refreshCheckoutFailed} ${errorMessage(state.checkoutRefreshError)}`" />
           <GcIsland data-stack-restore-points class="sp-detail flex flex-col gap-gc-8">
             <GcSectionLabel :label="STACK_COPY.restorePointsHeading" />
-            <p v-if="state.restorePointLoadState === 'error'" role="alert" data-stack-restore-points-error class="text-gc-12 text-red">
-              {{ errorMessage(state.restorePointError) ?? STACK_COPY.restorePointsLoadFailed }}
-            </p>
+            <template v-if="state.restorePointLoadState === 'error'"></template>
             <p v-else-if="state.restorePointLoadState === 'ready' && state.restorePoints.length === 0" data-stack-restore-points-empty class="text-gc-12 text-tx2">
               {{ STACK_COPY.restorePointsEmpty }}
             </p>
@@ -1190,10 +1106,6 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                 <summary>{{ STACK_VIEW_COPY.showBranches(point.branches.length) }}</summary>
                 <ul><li v-for="branch in point.branches" :key="branch.branchName" class="text-gc-12 font-mono text-tx2">{{ STACK_COPY.restorePointBranch(branch.branchName, branch.targetOid.slice(0, STACK_SHORT_OID_LENGTH)) }}</li></ul>
               </details>
-              <GcMessageRelay v-if="state.restorePointOperationErrors[point.operationId]" :message="errorMessage(state.restorePointOperationErrors[point.operationId] ?? null)" />
-              <p v-if="point.status.kind === 'refused'" data-stack-restore-refused class="text-gc-12 text-tx2">
-                {{ STACK_RESTORE_POINT_REFUSAL_COPY[point.status.reason] }}
-              </p>
               <div v-if="point.status.kind === 'restorable' && !state.restorePointOperationErrors[point.operationId] && confirmingRestorePointId === point.operationId" data-stack-restore-confirm class="flex flex-col gap-gc-6">
                 <p class="text-gc-12 text-tx2">{{ STACK_COPY.undoConfirmQuestion }}</p>
                 <div class="flex gap-gc-8">

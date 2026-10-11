@@ -4,9 +4,10 @@ import { toIpcError } from '@/utils/ipcError'
 import { isRebaseAction, isRebaseExecution, isRebasePlan } from '@/composables/useRebasePlan'
 import { isRebaseRecovery, partitionRebaseRecoveryListing } from '@/composables/useRebaseRecovery'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
-import { REBASE_COPY } from '@/constants/rebase'
+import { REBASE_COPY, REBASE_RECOVERY_UNAVAILABLE_REASONS } from '@/constants/rebase'
 import { NO_TAB_INDEX, SINGLE_TAB_REMOVAL } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import type { TabId } from '@/stores/workspace'
 import { commands } from '@/api/ipcCommands'
 import type { IpcError, RebaseExecution, RebasePlan, RebasePause, RebaseRecovery, RebaseRecoveryUnavailable } from '@/types/generated/bindings'
@@ -115,6 +116,12 @@ export const useRebaseStore = defineStore('rebase', {
           } else {
             session.recoveries = listing.available
             session.unavailableRecoveries = listing.unavailable
+            for (const recovery of listing.unavailable) useMessagesStore().add({
+              key: `rebase-recovery:${repoPath}:${recovery.registrationPath}`,
+              identity: { kind: 'rebase-recovery', subject: `${repoPath}:${recovery.registrationPath}` },
+              severity: 'warning', source: REBASE_COPY.recoveries,
+              text: REBASE_RECOVERY_UNAVAILABLE_REASONS[recovery.reason], detail: recovery.detail,
+            })
             session.recoveryState = 'ready'
             const currentPath = session.execution?.pause?.sequencerPath
             const current = listing.available.find(recovery => recovery.execution.pause?.sequencerPath === currentPath)
@@ -150,6 +157,9 @@ export const useRebaseStore = defineStore('rebase', {
       const pause = session.recovery?.execution.pause
       if (session.busy || session.recoveryState !== 'ready' || session.recovery?.canAbort !== true || !pause) return
       session.abortConfirmation = { pause: { ...pause }, generation: session.generation, recoveryGeneration: session.recoveryGeneration }
+      useMessagesStore().add({ key: `rebase-abort:${repoPath}`,
+        identity: { kind: 'rebase-recovery', subject: `${repoPath}:abort` }, severity: 'warning',
+        source: REBASE_COPY.heading, text: REBASE_COPY.abortWarning })
     },
     cancelAbort(repoPath: string): void { this.sessionFor(repoPath).abortConfirmation = null },
     requestPlan(repoPath: string, base: RebaseBase, explicit: boolean): RebasePlanRequest {

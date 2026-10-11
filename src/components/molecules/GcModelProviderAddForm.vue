@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import GcSettingsSelect from '@/components/atoms/GcSettingsSelect.vue'
 import GcSettingsTextInput from '@/components/atoms/GcSettingsTextInput.vue'
 import { MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_ENDPOINT_PREFIX, MODEL_PROVIDER_MIN_CONCURRENCY, MODEL_PROVIDER_MS_PER_SECOND, MODEL_PROVIDER_TOOL_LABELS } from '@/constants/settings'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { AccountProfile, AccountToolKind, ModelProviderLane } from '@/types/generated/bindings'
 
 const props = defineProps<{ lane: ModelProviderLane; busy: boolean }>()
@@ -11,7 +12,7 @@ const tool = ref<AccountToolKind>('codex')
 const label = ref('')
 const reference = ref('')
 const concurrency = ref(String(MODEL_PROVIDER_MIN_CONCURRENCY))
-const validationError = ref<string | null>(null)
+const tasks = useBackgroundTasksStore()
 const tools = [
   { value: 'claude_code', label: MODEL_PROVIDER_TOOL_LABELS.claude_code },
   { value: 'codex', label: MODEL_PROVIDER_TOOL_LABELS.codex },
@@ -23,18 +24,16 @@ function add(): void {
   if (!name || (props.lane !== 'subscription' && !credentialValue)) return
   const concurrencyCap = Number(concurrency.value)
   if (!Number.isSafeInteger(concurrencyCap) || concurrencyCap < MODEL_PROVIDER_MIN_CONCURRENCY) {
-    validationError.value = copy.invalidConcurrency
+    tasks.recordFailure({ kind: 'component-progress', subject: copy.saveAccount,
+      identityKey: `${props.lane}:concurrency` }, copy.invalidConcurrency, null, true)
     return
   }
-  if (props.lane === 'local' && credentialValue.length <= MODEL_PROVIDER_ENDPOINT_PREFIX.length) {
-    validationError.value = copy.invalidEndpoint
+  if (props.lane === 'local' && (credentialValue.length <= MODEL_PROVIDER_ENDPOINT_PREFIX.length
+    || !credentialValue.startsWith(MODEL_PROVIDER_ENDPOINT_PREFIX))) {
+    tasks.recordFailure({ kind: 'component-progress', subject: copy.saveAccount,
+      identityKey: `${props.lane}:endpoint` }, copy.invalidEndpoint, null, true)
     return
   }
-  if (props.lane === 'local' && !credentialValue.startsWith(MODEL_PROVIDER_ENDPOINT_PREFIX)) {
-    validationError.value = copy.invalidEndpoint
-    return
-  }
-  validationError.value = null
   const credential: AccountProfile['credential'] = props.lane === 'subscription'
     ? { lane: 'subscription_profile' }
     : props.lane === 'apiKey'
@@ -59,7 +58,7 @@ function add(): void {
     <p v-if="lane === 'subscription'" class="gc-settings-description">{{ copy.subscriptionHelp }}</p>
     <p v-if="lane === 'apiKey'" class="gc-settings-description">{{ copy.credentialReferenceHelp }}</p>
     <p v-if="lane === 'local'" class="gc-settings-description">{{ copy.endpointHelp }}</p>
-    <p v-if="validationError" class="gc-settings-description" role="alert">{{ validationError }}</p>
+
     <button type="submit" class="gc-settings-button" :disabled="busy" data-model-provider-submit>{{ copy.saveAccount }}</button>
   </form>
 </template>

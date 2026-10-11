@@ -39,7 +39,7 @@ const maxHeight = ref<number>(geometry.maximumHeight)
 const panelId = `repository-switcher-${useId()}`
 const branchBusy = computed(() => repository.branchCheckoutPending || repository.loadState === 'loading' || picker.opening.value
   || repository.worktreeMutationPending || Object.values(repository.stagingPending).some(Boolean))
-const branchLabel = computed(() => repository.loadState === 'error' || repository.branchLoadError !== null ? copy.branchesUnavailable
+const branchLabel = computed(() => repository.loadState === 'error' || repository.branchLoadError !== null ? copy.branches
   : !repository.branchesLoaded ? copy.branches : repository.currentBranch?.name ?? copy.detached)
 const repositoryBusy = computed(() => picker.opening.value)
 const entries = computed(() => recent.displayRepositories.filter(entry => entry.path.toLocaleLowerCase().includes(query.value.toLocaleLowerCase())))
@@ -50,9 +50,7 @@ const branches = computed(() => repository.branchLoadError === null
 function recordFailure(source: string, failure: string | null | undefined): void {
   if (failure) messages.add({ key: `${repository.repoPath}:${failure}`, severity: 'error', source, text: failure })
 }
-watch(() => repository.branchCheckoutError?.message, failure => recordFailure(copy.branches, failure), { immediate: true })
 watch(worktreeOpenError, failure => recordFailure(copy.branches, failure))
-watch(() => picker.error.value, failure => recordFailure(copy.repositories, failure), { immediate: true })
 function occupiedPath(branch: BranchRef): string | null {
   if (branch.isHead) return null
   return repository.worktreeRows.find(row => row.worktree.branchName === branch.name && row.worktree.path !== repository.repoPath)?.worktree.path ?? null
@@ -153,7 +151,7 @@ onBeforeUnmount(removeListeners)
         <strong>{{ repository.repositoryName === null ? copy.noRepository : repository.repositoryName }}</strong><GcIcon name="chevron" size="tiny" />
       </button>
     </GcTooltip>
-    <GcTooltip v-slot="{ describedBy }" :text="`${copy.branches}\n${repository.branchLoadError?.message ?? branchLabel}`">
+    <GcTooltip v-slot="{ describedBy }" :text="`${copy.branches}\n${branchLabel}`">
       <button ref="branchButton" type="button" data-ui="branch.switch" class="branch-trigger" :aria-describedby="describedBy" :aria-label="copy.branches"
         aria-haspopup="dialog" :aria-expanded="active === 'branches'" :aria-controls="active === 'branches' ? panelId : undefined"
         :disabled="branchBusy || repository.loadState !== 'ready'" @click="toggle('branches')">

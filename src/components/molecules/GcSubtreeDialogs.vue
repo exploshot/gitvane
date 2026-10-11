@@ -6,14 +6,13 @@ import GcAddSubtreeForm from '@/components/molecules/GcAddSubtreeForm.vue'
 import GcSubtreeList from '@/components/molecules/GcSubtreeList.vue'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import { SUBMODULE_COPY } from '@/constants/submodules'
-import type { IpcError, SubtreeEntry } from '@/types/generated/bindings'
+import type { SubtreeEntry } from '@/types/generated/bindings'
 
 const props = defineProps<{
   repoPath: string | null
   subtrees: SubtreeEntry[]
   subtreeState: SubmoduleLoadState
   isPullPending: (prefix: string) => boolean
-  actionError: IpcError | null
   isAddPending: boolean
 }>()
 const emit = defineEmits<{
@@ -62,7 +61,7 @@ defineExpose({ openAdd, requestPull })
   <GcModal :open="pullEntry !== null" :title="SUBMODULE_COPY.subtreePull" @close="closePull">
     <GcSubtreeList v-if="pullEntry" :namespace="`${NAMESPACE}.pull-form`" :repo-path="pullRepoPath"
       :subtrees="[pullEntry]" subtree-state="ready" :subtree-error="null" :is-pull-pending="isPullPending"
-      :action-error="actionError" @pull="confirmPull" />
+      @pull="confirmPull" />
   </GcModal>
   <GcModal :open="addOpen" :title="SUBMODULE_COPY.addSubtreeHeading" role="dialog" @close="closeAdd">
     <GcAddSubtreeForm ref="addForm" :namespace="`${NAMESPACE}.add-form`" :pending="isAddPending" @submit="submitAdd" />

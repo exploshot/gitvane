@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, ref, watch } from 'vue'
-import { isUnimportableBranch } from '@/composables/stackLaneLayout'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
@@ -12,8 +10,6 @@ import {
   STACK_COPY,
   STACK_MEMBERSHIP_KEEP_LABELS,
   STACK_MEMBERSHIP_KEEP_OPTIONS,
-  STACK_IMPORT_VERIFICATION_REASON_LABELS,
-  STACK_UNIMPORTABLE_REASON_LABELS,
 } from '@/constants/stacks'
 import { stackRefusalMessage, useStacksStore } from '@/stores/stacks'
 import type { StackMembershipChoice, StackMembershipKeep } from '@/types/generated/bindings'
@@ -80,8 +76,6 @@ const reviewGraphs = computed(() => detection.value.kind === 'importable'
   ? detection.value.preview.stacks.map((stack) => ({
       stack, excluded: importOwnership.value.filter((entry) => entry.owner === stack.id).map((entry) => entry.item),
     })) : [])
-const unownedRecords = computed(() => importOwnership.value.filter((entry) => entry.owner === undefined).map((entry) => entry.item))
-const ownedRecords = computed(() => importOwnership.value.filter((entry) => entry.owner !== undefined).map((entry) => entry.item))
 
 const bindingHints = computed(() => detection.value.kind === 'importable'
   ? [...new Map(detection.value.preview.bindingHints.map((hint) => [JSON.stringify([hint.branchName, hint.changeRequestNumber]), hint])).values()] : [])
@@ -185,10 +179,7 @@ function dismissHandoff(): void {
           </div>
           <GcStackLaneGraph :stack="stack" :unimportable-items="excluded">
             <template #state="{ row }">
-              <span v-if="isUnimportableBranch(row.branchName, stack, excluded)" class="text-red">
-                {{ excluded.filter((item) => item.branchName === row.branchName).map((item) => STACK_UNIMPORTABLE_REASON_LABELS[item.reason]).join(', ') }}
-              </span>
-              <span v-else-if="row.node !== null">
+              <span v-if="row.node !== null">
                 <span v-if="alreadyImported(stack.id, row.branchName)" :data-stack-import-retained="row.branchName" class="ml-gc-4 text-tx3">{{ STACK_COPY.importPreviewAlreadyImported }}</span>
                 <span v-else-if="membershipChoices.some((choice) => choice.importedStackId === stack.id && choice.branchName === row.branchName)" class="text-amber">{{ membershipLabel(stack.id, row.branchName) }}</span>
                 <span v-else class="text-green">{{ STACK_IMPORT_VIEW_COPY.newBranch }}</span>
@@ -209,29 +200,6 @@ function dismissHandoff(): void {
           </GcStackLaneGraph>
         </section>
 
-        <section v-if="unownedRecords.length > 0" data-stack-import-unowned>
-          <h4>{{ STACK_IMPORT_VIEW_COPY.unowned }}</h4>
-          <ul>
-            <li v-for="item in unownedRecords" :key="JSON.stringify([item.branchName, item.parentBranch, item.reason])"
-              :data-stack-import-unimportable="item.branchName" :data-stack-import-unimportable-parent="item.parentBranch" class="stack-import-unimportable">
-              {{ item.branchName }} <span v-if="item.parentBranch !== null">{{ STACK_COPY.importParent(item.parentBranch, false) }}</span> — {{ STACK_UNIMPORTABLE_REASON_LABELS[item.reason] }}
-            </li>
-          </ul>
-        </section>
-
-        <template v-if="detection.preview.unimportable.length > 0">
-          <p data-stack-import-unimportable-count class="text-gc-12_5 text-tx2">
-            {{ STACK_COPY.importPreviewUnimportable(detection.preview.unimportable.length) }}
-          </p>
-          <ul class="flex flex-col gap-gc-4">
-            <li
-              v-for="item in ownedRecords" :key="JSON.stringify([item.branchName, item.parentBranch, item.reason])"
-              :data-stack-import-unimportable="item.branchName" :data-stack-import-unimportable-parent="item.parentBranch" class="stack-import-unimportable"
-            >
-              {{ item.branchName }} <span v-if="item.parentBranch !== null">{{ STACK_COPY.importParent(item.parentBranch, false) }}</span> — {{ STACK_UNIMPORTABLE_REASON_LABELS[item.reason] }}
-            </li>
-          </ul>
-        </template>
 
         <template v-if="detection.preview.bindingHints.length > 0">
           <p data-stack-import-binding-hint-count class="text-gc-12_5 text-tx2">
@@ -280,7 +248,6 @@ function dismissHandoff(): void {
           </GcButton>
           <GcButton data-stack-cancel-import-preview @click="showPreview = false">{{ STACK_COPY.importOfferDismiss }}</GcButton>
         </div>
-        <GcMessageRelay v-if="importError !== null" :message="`${STACK_COPY.importFailed} ${importError}`" />
       </section>
     </Teleport>
   </div>
@@ -288,22 +255,10 @@ function dismissHandoff(): void {
   <div v-else-if="state?.showHandoffNotice === true" role="status" data-ui="stacks.import-handoff" class="flex items-center gap-gc-8 border-b border-bd bg-passed px-gc-12 py-gc-8">
     <div class="min-w-0 flex-1 text-gc-12_5 text-tx">
       <p>{{ STACK_COPY.importHandoff(state.handoffTool !== null ? FOREIGN_STACK_TOOL_LABELS[state.handoffTool] : '') }}</p>
-      <p v-if="state.unverifiedImportHintCount > 0" data-stack-import-unverified-hints>
-        {{ STACK_COPY.importUnverifiedBindingHints(state.unverifiedImportHintCount) }}
-      </p>
-      <ul v-if="state.verificationIssues.length > 0" data-stack-import-verification-issues>
-        <li v-for="issue in state.verificationIssues" :key="`${issue.hint.branchName}:${issue.hint.changeRequestNumber}`">
-          {{ STACK_COPY.importPreviewBindingHint(issue.hint.branchName, issue.hint.changeRequestNumber) }}:
-          {{ STACK_IMPORT_VERIFICATION_REASON_LABELS[issue.reason] }}
-        </li>
-      </ul>
     </div>
     <GcButton data-stack-dismiss-handoff @click="dismissHandoff">{{ STACK_COPY.importHandoffDismiss }}</GcButton>
   </div>
-  <div v-if="state?.importDetectionError" role="alert" data-stack-import-detection-error class="flex items-center gap-gc-8 border-b border-bd px-gc-12 py-gc-8">
-    <p class="min-w-0 flex-1 text-gc-12 text-red">{{ STACK_COPY.importDetectionFailed }} {{ stackRefusalMessage(state.importDetectionError) }}</p>
-    <GcButton data-stack-retry-import-detection :disabled="state.importBusy || state.importDetectionBusy" @click="retryDetection">{{ STACK_COPY.importDetectionRetry }}</GcButton>
-  </div>
+  <div v-if="state?.importDetectionError"><GcButton data-stack-retry-import-detection :disabled="state.importBusy || state.importDetectionBusy" @click="retryDetection">{{ STACK_COPY.importDetectionRetry }}</GcButton></div>
 </template>
 
 <style scoped>
@@ -322,7 +277,6 @@ function dismissHandoff(): void {
 .stack-import-tree { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); overflow: auto; }
 .stack-import-tree-heading { display: flex; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-10) var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); font-size: var(--gc-size-11); color: var(--gc-tx3); }
 .stack-import-node-details { display: flex; flex-direction: column; gap: var(--gc-size-2); font-size: var(--gc-size-11); color: var(--gc-tx3); }
-.stack-import-unimportable { border-left: var(--gc-size-2) dashed var(--gc-red); padding: var(--gc-size-4) var(--gc-size-8); color: var(--gc-red); font-size: var(--gc-size-12); }
 .stack-import-choice { display: flex; align-items: center; gap: var(--gc-size-10); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); padding: var(--gc-size-8) var(--gc-size-10); min-height: var(--gc-size-40); cursor: pointer; }
 .stack-import-choice.selected { border-color: var(--gc-ac); background: var(--gc-panel); }
 </style>

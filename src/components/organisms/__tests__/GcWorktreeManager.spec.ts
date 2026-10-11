@@ -172,7 +172,7 @@ it('shows an unreadable linked worktree with its typed reason', async () => {
 
   const { wrapper } = await mountManager()
   const row = wrapper.get(`[data-worktree-path="${linked.path}"]`)
-  expect(row.get('[data-worktree-state="unavailable"]').text()).toBe(WORKTREE_COPY.unavailable)
+  expect(row.get('[data-worktree-state="unavailable"]').text()).toBe('')
   expect(row.text()).toContain(WORKTREE_COPY.permissionDenied)
   expect(row.find('[data-worktree-remove]').exists()).toBe(false)
   expect(row.find('[data-worktree-break-lease]').exists()).toBe(false)
@@ -238,7 +238,7 @@ describe('GcWorktreeManager', () => {
 
     expect(store.worktreeLoadState).toBe('ready')
     expect(store.worktreeRows).toHaveLength(records.length)
-    expect(wrapper.get('[role="status"]').text()).toBe(WORKTREE_COPY.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(WORKTREE_COPY.repositoryUnavailable)
     expect(wrapper.findAll('[data-worktree-path]')).toHaveLength(0)
     expect(wrapper.find('form').exists()).toBe(false)
     expect(button(wrapper, WORKTREE_COPY.refresh).attributes('disabled')).toBeDefined()
@@ -433,7 +433,8 @@ describe('GcWorktreeManager', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(commands.addWorktree).not.toHaveBeenCalled()
-    expect(wrapper.get('[role="alert"]').text()).toBe(WORKTREE_COPY.required)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === WORKTREE_COPY.required)).toBe(true)
   })
 
   it.each(['remove', 'prune'] as const)('names the exact path in %s confirmation and cancels without mutation IPC', async (kind) => {
@@ -497,8 +498,10 @@ describe('GcWorktreeManager', () => {
     await wrapper.get(`[data-worktree-path="${linked.path}"] [data-worktree-remove]`).trigger('click')
     await button(wrapper, WORKTREE_COPY.confirm).trigger('click')
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toBe(failure.message)
-    expect(wrapper.get('[role="alert"]').text()).toContain(failure.message)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === failure.message)).toBe(true)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text.includes(failure.message))).toBe(true)
     const rows = wrapper.findAll('[data-worktree-path]')
     expect(rows.length).toBeGreaterThan(0)
     expect(rows).toHaveLength(records.length)
@@ -572,7 +575,8 @@ describe('GcWorktreeManager', () => {
     const rows = wrapper.findAll('[data-worktree-path]')
     expect(rows.length).toBeGreaterThan(0)
     for (const row of rows) {
-      expect(row.get('[role="alert"]').text()).toContain(WORKTREE_UNAVAILABLE_REASON_COPY.missing)
+      expect(row.find('[role="alert"]').exists()).toBe(false)
+      expect(useMessagesStore().items.some(item => item.text.includes(WORKTREE_UNAVAILABLE_REASON_COPY.missing))).toBe(true)
       expect(row.find('[data-worktree-remove]').exists()).toBe(false)
     }
     expect(button(wrapper, WORKTREE_COPY.prune).attributes('disabled')).toBeUndefined()

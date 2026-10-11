@@ -105,7 +105,6 @@ const selectedIssueRepository = computed({
       </label>
     </div>
     <div v-if="detail && draftWarning && draftNotice" class="review-draft-warning" role="status">
-      <span>{{ draftNotice }}</span>
       <GcButton v-if="draftCanLink" @click="emit('linkRepository')">{{ REVIEW_ANALYSIS_COPY.linkLocalRepository }}</GcButton>
     </div>
     <details v-if="detail?.request.body" class="review-description">

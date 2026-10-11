@@ -9,15 +9,6 @@ import { useMessagesStore } from '@/stores/messages'
 beforeEach(() => setActivePinia(createPinia()))
 
 describe('GcPrFinishReviewModal', () => {
-  it('records submission failure while keeping summary validation inline', () => {
-    const wrapper = mount(GcPrFinishReviewModal, {
-      props: { open: true, comments: [], submitError: 'Submission failed' },
-      global: { stubs: { teleport: true } },
-    })
-    expect(useMessagesStore().items[0]?.text).toBe('Submission failed')
-    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-  })
-
   it('rejects summaries over the UTF-8 byte limit and permits the boundary', async () => {
     const wrapper = mount(GcPrFinishReviewModal, {
       props: { open: true, comments: [] },
@@ -27,7 +18,8 @@ describe('GcPrFinishReviewModal', () => {
     const submit = () => wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.submit)!
 
     await summary.setValue('é'.repeat(MAX_REVIEW_SUMMARY_BYTES / 2 + 1))
-    expect(wrapper.get('[data-ui="pr-finish-review-modal.summary-error"]').text()).toBe(REVIEW_DRAFT_COPY.summaryTooLong)
+    expect(wrapper.find('[data-ui="pr-finish-review-modal.summary-error"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === REVIEW_DRAFT_COPY.summaryTooLong)).toBe(true)
     expect(submit().attributes('disabled')).toBeDefined()
     await submit().trigger('click')
     expect(wrapper.emitted('submit')).toBeUndefined()

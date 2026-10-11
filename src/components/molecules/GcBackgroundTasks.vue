@@ -10,12 +10,11 @@ import {
 } from '@/constants/backgroundTasks'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS } from '@/constants/contextMenu'
-import { MIN_HIT_TARGET_CLASSES } from '@/constants/shell'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import type { BackgroundTask, BackgroundTaskFailure } from '@/stores/backgroundTasks'
+import type { BackgroundTask } from '@/stores/backgroundTasks'
 
 const store = useBackgroundTasksStore()
-const { running, failures } = storeToRefs(store)
+const { running } = storeToRefs(store)
 const open = ref(false)
 const trigger = ref<HTMLButtonElement | null>(null)
 const panel = ref<HTMLElement | null>(null)
@@ -31,21 +30,11 @@ let lastAnnouncedAt: number | null = null
 
 const current = computed(() => running.value[0] ?? null)
 const others = computed(() => Math.max(0, running.value.length - 1))
-const visible = computed(() => open.value || running.value.length > 0 || failures.value.length > 0)
-const summary = computed(() => {
-  const task = current.value
-  if (task !== null) return copy.announceRunning(label(task), others.value)
-  const failure = failures.value[0]
-  return failure === undefined ? copy.idle : failureLabel(failure)
-})
+const visible = computed(() => open.value || running.value.length > 0)
+const summary = computed(() => current.value === null ? copy.idle : copy.announceRunning(label(current.value), others.value))
 
 function label(task: { kind: BackgroundTaskKind; subject: string | null }): string {
   return copy.label(task.kind, task.subject)
-}
-
-function failureLabel(failure: BackgroundTaskFailure): string {
-  const base = copy.failed(failure.kind, failure.subject)
-  return failure.repoPath === null ? base : copy.inRepository(base, repositoryTabLabel(failure.repoPath))
 }
 
 function percent(task: BackgroundTask): number | null {
@@ -136,16 +125,6 @@ function onPanelKeydown(event: KeyboardEvent): void {
   trapTab(panel.value, event)
 }
 
-function retry(failure: BackgroundTaskFailure): void {
-  store.retry(failure.id)
-  panel.value?.focus()
-}
-
-function dismiss(failure: BackgroundTaskFailure): void {
-  store.dismiss(failure.id)
-  panel.value?.focus()
-}
-
 onBeforeUnmount(() => {
   removeListeners()
   if (announceTimer !== undefined) clearTimeout(announceTimer)
@@ -170,10 +149,6 @@ onBeforeUnmount(() => {
         </span>
         <span v-if="others > 0" class="font-mono text-tx2" data-ui="background-tasks.more">{{ copy.more(others) }}</span>
       </template>
-      <template v-else-if="failures.length > 0">
-        <GcIcon name="warning" size="tiny" class="text-red" aria-hidden="true" />
-        <span class="truncate text-red" data-ui="background-tasks.failed">{{ copy.failureCount(failures.length) }}</span>
-      </template>
       <GcIcon v-else name="check" size="tiny" aria-hidden="true" />
     </button>
     <span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-ui="background-tasks.announcement">{{ announcement }}</span>
@@ -192,7 +167,7 @@ onBeforeUnmount(() => {
         @keydown="onPanelKeydown"
       >
         <h2 :id="headingId" class="px-gc-4 pb-gc-6 text-gc-11 font-semibold uppercase text-tx3">{{ copy.heading }}</h2>
-        <p v-if="running.length === 0 && failures.length === 0" class="px-gc-4 py-gc-6 text-tx3" data-ui="background-tasks.idle">{{ copy.idle }}</p>
+        <p v-if="running.length === 0" class="px-gc-4 py-gc-6 text-tx3" data-ui="background-tasks.idle">{{ copy.idle }}</p>
         <ul v-if="running.length > 0" :aria-label="copy.running" class="flex flex-col gap-gc-2">
           <li v-for="task in running" :key="task.id" data-ui="background-tasks.task" class="flex flex-col gap-gc-4 rounded-gc-4 px-gc-4 py-gc-6">
             <div class="flex min-w-0 items-center gap-gc-6">
@@ -221,29 +196,6 @@ onBeforeUnmount(() => {
             </span>
           </li>
         </ul>
-        <template v-if="failures.length > 0">
-          <h3 class="px-gc-4 pb-gc-4 pt-gc-8 text-gc-11 font-semibold uppercase text-tx3">{{ copy.failures }}</h3>
-          <ul :aria-label="copy.failures" class="flex flex-col gap-gc-2">
-            <li v-for="failure in failures" :key="failure.id" data-ui="background-tasks.failure" class="flex flex-col gap-gc-4 rounded-gc-4 px-gc-4 py-gc-6">
-              <div class="flex min-w-0 items-center gap-gc-6">
-                <GcIcon name="warning" size="tiny" class="text-red" aria-hidden="true" />
-                <span class="min-w-0 flex-1 truncate" data-ui="background-tasks.failure-label">{{ copy.failed(failure.kind, failure.subject) }}</span>
-                <button
-                  v-if="failure.retry !== null" type="button" data-ui="background-tasks.retry" class="gc-settings-button shrink-0"
-                  :disabled="!failure.retry.available()" :title="failure.retry.available() ? undefined : copy.retryElsewhere"
-                  :aria-label="copy.retryTask(failureLabel(failure))" @click="retry(failure)"
-                >{{ copy.retry }}</button>
-                <button
-                  type="button" data-ui="background-tasks.dismiss" :class="[MIN_HIT_TARGET_CLASSES, 'text-tx3 hover:text-tx']"
-                  :aria-label="copy.dismissTask(failureLabel(failure))" @click="dismiss(failure)"
-                ><GcIcon name="close" size="tiny" aria-hidden="true" /></button>
-              </div>
-              <span v-if="failure.detail !== null" class="truncate font-mono text-gc-11 text-tx2" :title="failure.detail">{{ failure.detail }}</span>
-              <span v-if="failure.repoPath !== null" class="truncate text-gc-11 text-tx3" :title="repositoryDisplay(failure.repoPath).displayPath">{{ repositoryTabLabel(failure.repoPath) }}</span>
-              <span v-else-if="failure.subject !== null" class="truncate text-gc-11 text-tx3">{{ failure.subject }}</span>
-            </li>
-          </ul>
-        </template>
       </section>
     </Teleport>
   </span>

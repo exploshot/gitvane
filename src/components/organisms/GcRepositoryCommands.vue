@@ -18,6 +18,7 @@ import type { PullPolicy } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { SHELL_COPY } from '@/constants/copy'
 
 const props = withDefaults(defineProps<{ inlineCommit?: boolean; compact?: boolean; locked?: boolean }>(), { inlineCommit: false, compact: false, locked: false })
@@ -25,26 +26,32 @@ const emit = defineEmits<{ focusCommit: []; rebaseInteractive: []; compareWithCu
 
 const repository = useRepositoryStore()
 const messages = useMessagesStore()
+const backgroundTasks = useBackgroundTasksStore()
 const shell = useShellStore()
 const actions = useRepositoryCommands()
 const { pending, busy, error, notice, remotes, remotesLoading, remotesLoaded, deletableBranches, pullOutcome, pullJob } = actions
 const branchUnavailable = computed(() => repository.loadState === 'error' || repository.branchLoadError !== null)
-const branchLabel = computed(() => branchUnavailable.value ? copy.repositoryUnavailable : repository.currentBranch?.name ?? copy.detached)
+const branchLabel = computed(() => branchUnavailable.value ? '' : repository.currentBranch?.name ?? copy.detached)
 const remotesUnavailable = computed(() => repository.loadState === 'error' || repository.remoteEntriesError !== null || repository.branchLoadError !== null)
 const active = ref<RepositoryCommandKind | null>(null)
+watch(active, section => {
+  if (section === 'branch' && repository.repoPath !== null) messages.add({
+    key: `repository-branch-delete:${repository.repoPath}`,
+    identity: { kind: 'branch-delete', subject: repository.repoPath }, severity: 'warning',
+    source: SHELL_COPY.repository, text: copy.deleteWarning })
+})
 watch(error, failure => {
-  if (failure && failure !== copy.invalidInput) messages.add({ key: `${repository.repoPath}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
+  if (failure) backgroundTasks.recordFailure({ kind: 'component-progress',
+    repoPath: repository.repoPath, subject: SHELL_COPY.repository, identityKey: active.value }, failure, null)
 })
 watch(notice, message => {
   if (message) messages.add({ key: `${repository.repoPath}:${message}`, severity: 'info', source: SHELL_COPY.repository, text: message })
 })
 const pendingAction = ref<typeof active.value>(null)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => remotesLoading.value,
-  repoPath: () => repository.repoPath, subject: () => copy.loadingRemotes,
-  failure: () => error.value })
+  repoPath: () => repository.repoPath, subject: () => copy.loadingRemotes })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => pending.value && pendingAction.value === 'branch',
-  repoPath: () => repository.repoPath, subject: () => copy.working,
-  failure: () => error.value })
+  repoPath: () => repository.repoPath, subject: () => copy.working })
 const root = ref<HTMLElement | null>(null)
 const panel = ref<HTMLElement | null>(null)
 const trigger = ref<HTMLButtonElement | null>(null)
@@ -257,7 +264,7 @@ onBeforeUnmount(() => {
     </div>
     <section v-if="active" :id="panelId" ref="panel" class="command-panel" :style="panelStyle" :aria-label="copy[active]">
       <header><b>{{ copy[active] }}</b><button type="button" @click="close()">{{ copy.close }}</button></header>
-      <p v-if="error === copy.invalidInput" role="alert" class="command-error">{{ error }}</p>
+
       <GcCommitComposer v-if="active === 'commit'" />
       <template v-else-if="active === 'branch'">
         <form @submit.prevent="createBranch">
@@ -268,14 +275,13 @@ onBeforeUnmount(() => {
         </form>
         <form class="delete-branch" @submit.prevent="deleteBranch">
           <label>{{ copy.deleteBranch }}<select v-model="deleteTarget" :disabled="pending"><option value="" disabled>{{ copy.chooseBranch }}</option><option v-for="branch in deletableBranches" :key="branch.fullName" :value="branch.name">{{ branch.name }}</option></select></label>
-          <p>{{ copy.deleteWarning }}</p>
           <label class="checkbox"><input v-model="deleteConfirmed" type="checkbox" :disabled="pending || !deleteTarget">{{ copy.confirmDelete }}</label>
           <button class="command-submit" type="submit" :disabled="busy || !deleteTarget || !deleteConfirmed">{{ copy.deleteBranch }}</button>
         </form>
       </template>
       <form v-else-if="active === 'pull'" @submit.prevent="pullPolicy && actions.pull(pullPolicy)">
         <p>{{ copy.pullHint }}</p>
-        <p>{{ copy.pullCurrent }}: {{ branchUnavailable ? copy.repositoryUnavailable : !repository.branchesLoaded ? '' : repository.currentBranch?.name ?? copy.pullDetached }}</p>
+        <p>{{ copy.pullCurrent }}: {{ branchUnavailable ? '' : !repository.branchesLoaded ? '' : repository.currentBranch?.name ?? copy.pullDetached }}</p>
         <label>{{ copy.pullPolicy }}<select v-model="pullPolicy" required :disabled="pending" data-ui="repo.pull.policy">
           <option value="" disabled>{{ copy.choosePullPolicy }}</option>
           <option value="fastForwardOnly">{{ copy.fastForwardOnly }}</option>
@@ -292,7 +298,6 @@ onBeforeUnmount(() => {
         <button class="command-submit" type="submit" :disabled="busy || !pullPolicy || !repository.currentBranch" data-ui="repo.pull.submit">{{ copy.pull }}</button>
       </form>
       <form v-else @submit.prevent="active === 'fetch' ? actions.fetch(remote, prune, tags) : actions.push(remote)">
-        <p v-if="remotesUnavailable" role="status">{{ copy.repositoryUnavailable }}</p>
         <label>{{ copy.remote }}<select v-model="remote" required :disabled="pending || remotesLoading"><option value="" disabled>{{ copy.remote }}</option><option v-for="entry in remotes" :key="entry.name" :value="entry.name">{{ entry.name }} · {{ entry.sanitizedUrl }}</option></select></label>
         <p v-if="!remotesUnavailable && remotesLoaded && !remotesLoading && !error && !remotes.length">{{ copy.noRemotes }} <GcButton :disabled="busy" @click="actions.loadRemotes">{{ copy.retry }}</GcButton></p>
         <template v-if="active === 'fetch'">

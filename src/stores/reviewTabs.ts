@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { PROVIDER_COPY, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
+import { PROVIDER_COPY, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
 import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { providerReviewTaskKey, useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
@@ -7,14 +7,25 @@ import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { commands } from '@/api/ipcCommands'
-import type { DiffFileSummary, ProviderChangedFile, ProviderJobLog, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
+import type { DiffFileSummary, ProviderChangedFile, ProviderCheck, ProviderJobLog, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
 
 import { errorMessage } from '@/utils/ipcError'
 
 export type ReviewTabSection = 'files' | 'comments' | 'checks' | 'constellation'
+
+function publishProviderCheckFailures(id: string, checks: readonly ProviderCheck[]): void {
+  for (const check of checks) {
+    const outcome = check.conclusion ?? check.status
+    if (!PROVIDER_FAILURE_CHECK_OUTCOMES.has(outcome)) continue
+    const subject = JSON.stringify([id, check.id])
+    useMessagesStore().add({ key: `provider-check:${subject}`, identity: { kind: 'provider-check', subject },
+      severity: 'error', source: PROVIDER_COPY.checks, text: PROVIDER_COPY.checkFailure(check.name, outcome) })
+  }
+}
 
 export interface ReviewDraft { body: string; action: ProviderReviewAction; revision: number }
 export interface ReviewJobLogState { checkId: string | null; log: ProviderJobLog | null; loading: boolean; error: string | null }
@@ -160,6 +171,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (result.status === 'error') { current.error = result.error.message; return }
         if (result.data.checkId !== checkId) { current.error = PROVIDER_COPY.jobLogMismatch; return }
         current.log = result.data
+        if (result.data.truncated) useBackgroundTasksStore().warn({ kind: 'component-progress',
+          repoPath: null, subject: PROVIDER_COPY.jobLogLoading, identityKey: `${id}:${checkId}` }, PROVIDER_COPY.jobLogTruncated)
       } catch (reason: unknown) {
         if (this.records[id] === record && this.jobLogs[id] === current) current.error = errorMessage(reason, PROVIDER_COPY.jobLogFailed)
       } finally {
@@ -252,6 +265,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         }
         if (record.detail?.request.headOid !== result.data.request.headOid) delete this.jobLogs[id]
         record.detail = result.data
+        publishProviderCheckFailures(id, result.data.checks.items)
         for (const head of Object.keys(record.drafts)) {
           if (head !== result.data.request.headOid) delete record.drafts[head]
         }
@@ -342,7 +356,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         switch (page.kind) {
           case 'files': detail.files.items.push(...page.page.items); detail.files.nextCursor = page.page.nextCursor; break
           case 'comments': detail.comments.items.push(...page.page.items); detail.comments.nextCursor = page.page.nextCursor; break
-          case 'checks': detail.checks.items.push(...page.page.items); detail.checks.nextCursor = page.page.nextCursor; break
+          case 'checks': detail.checks.items.push(...page.page.items); detail.checks.nextCursor = page.page.nextCursor; publishProviderCheckFailures(id, page.page.items); break
           case 'statuses': detail.statuses.items.push(...page.page.items); detail.statuses.nextCursor = page.page.nextCursor; break
         }
         record.pageCounts[section]++

@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
-import { REPOSITORY_COPY } from '@/constants/copy'
 import { storeToRefs } from 'pinia'
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
@@ -37,7 +35,7 @@ const connections = useRemoteConnectionsStore()
 const { activeView } = storeToRefs(shell)
 const { tabs, activeTabId } = storeToRefs(workspace)
 const navigation = useRepositoryNavigation()
-const { openRepository, opening, error: openError } = useOpenRepository()
+const { openRepository, opening } = useOpenRepository()
 const drag = useWorkspaceTabDrag()
 
 const dashboardRef = ref<HTMLButtonElement | null>(null)
@@ -240,7 +238,6 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
           @click="selectTab(tab.id)"
         >
           <span>{{ tabDisplayLabel(tab) }}</span>
-          <span v-if="!tab.available" class="ml-gc-8 text-tx3">{{ WORKSPACE_TAB_COPY.unavailableLabel }}</span>
         </button>
       </template>
     </GcMenuButton>
@@ -271,8 +268,7 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
     >
       <GcIcon :name="NEW_TAB_ICON" size="branch" />
     </button>
-    <p v-if="openError === REPOSITORY_COPY.invalidSelection" role="alert" data-ui="workspace-tab-error">{{ openError }}</p>
-    <GcMessageRelay v-else-if="openError !== null" :message="openError" />
+
   </nav>
 </template>
 

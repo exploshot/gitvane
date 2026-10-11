@@ -4,7 +4,7 @@ import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcProviderIcon from '@/components/atoms/GcProviderIcon.vue'
 import GcProviderConnectionForm from '@/components/organisms/GcProviderConnectionForm.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { PROVIDER_CAPABILITY_LABELS, PROVIDER_COPY as copy } from '@/constants/providers'
+import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
 import type { ProviderConnectRequest } from '@/types/generated/bindings'
 
@@ -37,12 +37,11 @@ function toggleConnect(): void {
 
 <template>
   <GcSettingsGroup :title="copy.title">
-    <p v-if="providers.error" class="gc-settings-row gc-settings-description" role="alert">{{ providers.error }}</p>
+
     <template v-if="providers.unavailable.length">
       <div v-for="entry in providers.unavailable" :key="entry.connectionId" class="gc-settings-row" data-settings-accounts-unavailable>
         <div>
           <h4 class="gc-settings-label">{{ entry.connectionId }}</h4>
-          <p class="gc-settings-description">{{ entry.detail }}</p>
         </div>
         <button v-if="entry.canDisconnect" type="button" class="gc-settings-button" :disabled="providers.busy" @click="providers.disconnect(entry.connectionId)">{{ copy.disconnect }}</button>
       </div>
@@ -58,7 +57,6 @@ function toggleConnect(): void {
           <p class="gc-settings-description">{{ copy.accountWebOrigin(account.webOrigin) }}</p>
           <template v-if="account.compatibility">
             <p class="gc-settings-description" data-settings-accounts-compatibility>{{ copy.compatibilityVerdict[account.compatibility.verdict](account.compatibility.minimumVersion) }}</p>
-            <p v-if="account.compatibility.unavailableCapabilities.length" class="gc-settings-description" data-settings-accounts-unavailable-capabilities>{{ copy.unavailableCapabilities }}{{ account.compatibility.unavailableCapabilities.map(capability => PROVIDER_CAPABILITY_LABELS[capability]).join(copy.capabilitySeparator) }}</p>
           </template>
         </div>
       </div>

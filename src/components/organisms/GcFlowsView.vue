@@ -18,16 +18,16 @@ import {
   FLOW_DELIVERY_INTEGRATE,
   FLOW_MAX_PARALLEL_AGENTS, FLOW_MAX_POSITION, FLOW_MAX_RETRIES, FLOW_MAX_STEPS, FLOW_NODE_TYPES,
   FLOW_MAX_YAML_BYTES, FLOW_MILLIS_PER_SECOND, FLOW_PROVIDERS, FLOW_TABS, FLOW_VALIDATION_COPY, FLOW_WORKSPACE,
+  FLOW_FAILURE_STATES, visibleFlowState,
 } from '@/constants/flows'
 import { AGENT_BUS_COPY, AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus'
-import { AGENT_RUN_COPY, AGENT_RUN_SHORT_ID_LENGTH, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
+import { AGENT_RUN_SHORT_ID_LENGTH, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import type {
   AgentRun, AgentRunDetail, AgentRunId, BusConversationEntry, BusConversationReceipt, BusPrincipalId,
   FlowDefinition, FlowExecution, FlowNodeType, FlowRecord, FlowSimulation, FlowSummary,
 } from '@/types/generated/bindings'
 import type { NodeCanvasGraph, NodeCanvasNode, NodeCanvasState } from '@/types/nodeCanvas'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { useMessagesStore } from '@/stores/messages'
 
 type FlowTab = 'overview' | 'designer' | 'runs' | 'simulations' | 'versions'
 type FlowNode = FlowDefinition['nodes'][number]
@@ -64,7 +64,6 @@ function runTitle(run: AgentRun): string {
     AGENT_WORKBENCH_COPY.runKinds[run.kind], run.runId.slice(0, AGENT_RUN_SHORT_ID_LENGTH))
 }
 const backgroundTasks = useBackgroundTasksStore()
-const messages = useMessagesStore()
 
 const phase = ref<Phase>('loading')
 const summaries = ref<FlowSummary[]>([])
@@ -82,21 +81,29 @@ const importText = ref('')
 const yamlText = ref('')
 const yamlError = ref<string | null>(null)
 const operationError = ref<string | null>(null)
-const inlineOperationError = computed(() => operationError.value !== null
-  && (operationError.value === FLOW_COPY.unavailableDetail || Object.values(FLOW_VALIDATION_COPY).includes(operationError.value))
-  ? operationError.value : null)
 watch(operationError, error => {
-  if (error !== null && inlineOperationError.value === null) messages.add({
-    key: `flows:operation:${props.repositoryPath ?? ''}:${error}`, severity: 'error', source: FLOW_COPY.title, text: error,
-  })
+  if (error !== null) backgroundTasks.recordFailure({ kind: 'component-progress',
+    repoPath: props.repositoryPath, subject: FLOW_COPY.title, identityKey: 'operation' }, error, null)
 })
 const validationError = ref<string | null>(null)
+watch(validationError, error => {
+  if (error !== null) backgroundTasks.recordFailure({ kind: 'component-progress',
+    repoPath: props.repositoryPath, subject: FLOW_COPY.title, identityKey: 'validation' }, error, null)
+})
+watch(yamlError, error => {
+  if (error !== null) backgroundTasks.recordFailure({ kind: 'component-progress',
+    repoPath: props.repositoryPath, subject: FLOW_COPY.title, identityKey: 'yaml' }, error, null)
+})
 const validating = ref(false)
 const pending = ref(false)
 const versionYaml = ref<Record<number, string>>({})
 const choices = ref<Record<string, string>>({})
 const simulation = ref<FlowSimulation | null>(null)
 const executionList = ref<ExecutionListState>({ phase: 'loading' })
+watch(executionList, list => {
+  if (list.phase === 'unavailable') backgroundTasks.recordFailure({ kind: 'component-progress',
+    repoPath: props.repositoryPath, subject: FLOW_COPY.title, identityKey: 'execution-list' }, list.reason, null)
+})
 const openedExecution = ref<FlowExecution | null>(null)
 const selectedExecutionId = ref<string | null>(null)
 const linkedRunFlow = ref<{ runId: AgentRunId; flowId: string } | null>(null)
@@ -116,6 +123,12 @@ let busReceiptGeneration = 0
 const recordedRun = computed(() => props.showRun && props.runHistoryPhase === 'ready'
   && props.runId !== null && props.runId !== undefined && props.runDetail !== null
   && props.runDetail !== undefined && props.runDetail.run.runId === props.runId ? props.runDetail : null)
+watch(recordedRun, run => {
+  if (run !== null && (run.nextStepSequence !== null || run.nextArtifactId !== null)) {
+    backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
+      subject: FLOW_COPY.runState, identityKey: run.run.runId }, FLOW_COPY.partialRun)
+  }
+})
 const runInCurrentFlow = computed(() => {
   const runId = props.runId
   if (!props.showRun || !runId) return false
@@ -140,9 +153,17 @@ watch(() => [props.showRun, props.runId, props.busPrincipalId] as const, ([showR
     busReceipts.value = page.rows.flatMap(row => row.message.sender === runId
       ? row.delivery === null ? [] : [row.delivery]
       : row.receipts.filter(receipt => receipt.recipient === runId))
+    for (const receipt of busReceipts.value) if (receipt.refusalReason) backgroundTasks.recordFailure({
+      kind: 'component-progress', repoPath: props.repositoryPath, subject: FLOW_COPY.receipts,
+      identityKey: receipt.id,
+    }, receipt.refusalReason, null)
     busReceiptsPhase.value = 'ready'
   }).catch(() => {
-    if (generation === busReceiptGeneration) busReceiptsPhase.value = 'unavailable'
+    if (generation === busReceiptGeneration) {
+      busReceiptsPhase.value = 'unavailable'
+      backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: props.repositoryPath,
+        subject: FLOW_COPY.receipts, identityKey: runId }, FLOW_COPY.receiptsUnavailable, null)
+    }
   })
 }, { immediate: true })
 let validationGeneration = 0
@@ -160,6 +181,12 @@ const simulationEvents = computed(() => simulation.value?.events ?? [])
 const currentEvent = computed(() => simulationEvents.value[simulationStep.value] ?? null)
 const availableExecutions = computed(() => executionList.value.phase === 'available' && !runUnavailable.value
   ? executionList.value.executions : [])
+watch(availableExecutions, executions => {
+  for (const execution of executions) {
+    if (FLOW_FAILURE_STATES.has(execution.state)) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
+      subject: FLOW_COPY.execution, identityKey: execution.id }, FLOW_COPY.operationFailed)
+  }
+})
 const latestExecution = computed(() => availableExecutions.value[0] ?? null)
 const selectedExecution = computed(() => runUnavailable.value ? null
   : availableExecutions.value.find(item => item.id === selectedExecutionId.value)
@@ -302,11 +329,13 @@ async function refresh(): Promise<void> {
   try {
     summaries.value = await listFlows()
     phase.value = 'ready'
-  } catch {
+  } catch (reason: unknown) {
     summaries.value = []
     record.value = null
     draft.value = null
     phase.value = 'unavailable'
+    backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: props.repositoryPath,
+      subject: FLOW_COPY.title, identityKey: 'list' }, errorText(reason), null)
   }
 }
 
@@ -854,7 +883,7 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
         {{ runTitle(run) }}<small>{{ run.runId }}</small>
       </button>
       <p v-if="runs?.length === 0">
-        {{ runsPhase === 'ready' ? AGENT_WORKBENCH_COPY.noRuns : AGENT_RUN_COPY.unavailable }}
+        {{ runsPhase === 'ready' ? AGENT_WORKBENCH_COPY.noRuns : '' }}
       </p>
     </aside>
     <section v-if="showRun && runId && selectedExecution === null && (record === null || tab === 'runs') && (runInCurrentFlow || recordedRun)" class="flows-page flows-run" data-ui="flow.selected-run">
@@ -864,27 +893,25 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
         {{ AGENT_WORKBENCH_COPY.openWorkbench }}
       </GcButton>
       <p v-if="!runUnavailable && executionList.phase !== 'unavailable'">{{ FLOW_COPY.runUnlinked }}</p>
-      <GcEmptyState v-if="runUnavailable" icon="warning"
-        :line="runSelectionUnavailable ? AGENT_WORKSPACE_COPY.selectedRunUnavailable : runHistoryPhase === 'error' ? AGENT_WORKSPACE_COPY.failed : FLOW_COPY.runUnavailable" />
+      <div v-if="runUnavailable" />
       <GcEmptyState v-else-if="runHistoryPhase === 'loading'" icon="spinner" :line="AGENT_WORKSPACE_COPY.loading" />
-      <GcEmptyState v-else-if="executionList.phase === 'unavailable' && !recordedRun" icon="warning" :line="executionList.reason" />
+      <div v-else-if="executionList.phase === 'unavailable' && !recordedRun" />
       <template v-else-if="recordedRun">
-        <GcEmptyState v-if="executionList.phase === 'unavailable'" icon="warning" :line="executionList.reason" />
-        <p>{{ FLOW_COPY.runState }} · {{ recordedRun.run.state }}</p>
+        <div v-if="executionList.phase === 'unavailable'" />
+        <p>{{ FLOW_COPY.runState }} · {{ visibleFlowState(recordedRun.run.state) }}</p>
         <h4>{{ FLOW_COPY.executionPath }}</h4>
         <GcEmptyState v-if="recordedRun.steps.length === 0" icon="agents" :line="FLOW_COPY.noRecordedSteps" />
         <ol v-else data-ui="flow.run-steps">
           <li v-for="step in recordedRun.steps" :key="step.sequence">
-            {{ step.sequence }} · {{ step.kind }} · {{ step.state }} · {{ FLOW_COPY.attempt }} {{ step.attempt }}
+            {{ step.sequence }} · {{ step.kind }} · {{ visibleFlowState(step.state) }} · {{ FLOW_COPY.attempt }} {{ step.attempt }}
           </li>
         </ol>
         <h4>{{ FLOW_COPY.receipts }}</h4>
-        <GcEmptyState v-if="busReceiptsPhase === 'unavailable' || busReceiptsPhase === 'idle'" icon="warning" :line="FLOW_COPY.receiptsUnavailable" />
+        <div v-if="busReceiptsPhase === 'unavailable' || busReceiptsPhase === 'idle'" />
         <GcEmptyState v-else-if="busReceiptsPhase === 'ready' && busReceipts.length === 0" icon="agents" :line="FLOW_COPY.noReceipts" />
         <ul v-else-if="busReceiptsPhase === 'ready'" data-ui="flow.run-receipts">
           <li v-for="receipt in busReceipts" :key="receipt.id">
             {{ receipt.recipient }} · {{ AGENT_BUS_COPY.deliveryState[receipt.state] }}
-            <span v-if="receipt.refusalReason"> · {{ receipt.refusalReason }}</span>
           </li>
         </ul>
         <h4>{{ FLOW_COPY.artifacts }}</h4>
@@ -894,15 +921,11 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
             {{ artifact.kind }} · {{ artifact.id }} · {{ artifact.sizeBytes }} {{ FLOW_COPY.bytes }}
           </li>
         </ul>
-        <p v-if="recordedRun.nextStepSequence !== null || recordedRun.nextArtifactId !== null">
-          {{ FLOW_COPY.partialRun }}
-        </p>
       </template>
       <section class="agents-receipts">
         <h4>{{ AGENT_WORKSPACE_COPY.workspaceReceipts }}</h4>
         <p>{{ AGENT_WORKSPACE_COPY.workspaceReceiptsScope }}</p>
         <p v-if="workspaceReceiptsPhase === 'loading'">{{ AGENT_WORKSPACE_COPY.receiptsLoading }}</p>
-        <p v-else-if="workspaceReceiptsPhase !== 'ready'">{{ AGENT_WORKSPACE_COPY.receiptsUnavailable }}</p>
         <p v-else-if="workspaceReceipts.length === 0">{{ AGENT_WORKSPACE_COPY.noReceipts }}</p>
         <ul v-else data-ui="agent-workspace.flows.receipts">
           <li v-for="entry in workspaceReceipts" :key="entry.message.id">
@@ -916,7 +939,6 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
       </section>
     </section>
     <template v-if="phase === 'unavailable'">
-      <GcEmptyState icon="warning" :line="FLOW_COPY.unavailable" :detail="FLOW_COPY.unavailableDetail" />
       <GcButton @click="refresh">{{ FLOW_COPY.retry }}</GcButton>
     </template>
     <template v-else-if="phase === 'loading'">
@@ -930,7 +952,7 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
           <GcButton variant="primary" data-ui="flow.new" @click="nameDialog = true">{{ FLOW_COPY.newFlow }}</GcButton>
         </div>
       </header>
-      <p v-if="inlineOperationError" class="flows-error" role="alert">{{ inlineOperationError }}</p>
+
       <div v-if="nameDialog" class="flows-dialog">
         <label>{{ FLOW_COPY.newFlowName }}<input v-model="newName" data-ui="flow.new-name"></label>
         <GcButton @click="nameDialog = false">{{ FLOW_COPY.cancel }}</GcButton>
@@ -968,7 +990,7 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
           </button>
         </nav>
       </header>
-      <p v-if="inlineOperationError" class="flows-error" role="alert">{{ inlineOperationError }}</p>
+
       <div v-if="tab === 'overview'" class="flows-page">
         <p>{{ FLOW_COPY.subtitle }}</p>
         <div class="flows-overview-canvas"><GcNodeCanvas :graph="canvasGraph" mode="view" :selected-id="null" @select="selectedNodeId = $event" /></div>
@@ -981,20 +1003,18 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
             @click="startExecution">{{ FLOW_COPY.startExecution }}</GcButton>
         </div>
         <h3>{{ FLOW_COPY.latestExecution }}</h3>
-        <GcButton v-if="latestExecution" data-ui="flow.latest-execution" @click="openExecution(latestExecution.id)">{{ latestExecution.id }} · {{ latestExecution.state }}</GcButton>
-        <GcEmptyState v-else icon="agents" :line="runUnavailable ? FLOW_COPY.runUnavailable : executionList.phase === 'unavailable' ? executionList.reason : FLOW_COPY.noExecution" />
+        <GcButton v-if="latestExecution" data-ui="flow.latest-execution" @click="openExecution(latestExecution.id)">{{ latestExecution.id }} · {{ visibleFlowState(latestExecution.state) }}</GcButton>
+        <GcEmptyState v-else-if="!runUnavailable && executionList.phase !== 'unavailable'" icon="agents" :line="FLOW_COPY.noExecution" />
       </div>
       <div v-else-if="tab === 'runs'" class="flows-page">
         <h3>{{ FLOW_COPY.executions }}</h3>
-        <GcEmptyState v-if="runUnavailable" icon="warning" :line="FLOW_COPY.runUnavailable" />
-        <GcEmptyState v-else-if="executionList.phase === 'unavailable'" icon="warning" :line="executionList.reason" />
-        <GcEmptyState v-else-if="availableExecutions.length === 0 && selectedExecution === null" icon="agents" :line="FLOW_COPY.noExecution" />
+        <GcEmptyState v-if="!runUnavailable && executionList.phase !== 'unavailable' && availableExecutions.length === 0 && selectedExecution === null" icon="agents" :line="FLOW_COPY.noExecution" />
         <div v-if="!runUnavailable && (availableExecutions.length > 0 || selectedExecution !== null)" class="flows-executions"
           :class="{ 'flows-executions--opened': executionList.phase !== 'available' }" data-ui="flow.executions">
           <nav v-if="executionList.phase === 'available'" class="flows-execution-list">
             <button v-for="execution in availableExecutions" :key="execution.id" type="button" :data-execution="execution.id"
               :aria-current="selectedExecutionId === execution.id ? 'true' : undefined" @click="openExecution(execution.id)">
-              {{ execution.id }} · {{ FLOW_COPY.version }} {{ execution.version }} · {{ execution.state }}
+            {{ execution.id }} · {{ FLOW_COPY.version }} {{ execution.version }} · {{ visibleFlowState(execution.state) }}
             </button>
           </nav>
           <template v-if="selectedExecution">
@@ -1006,7 +1026,7 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
               <h4>{{ FLOW_COPY.nodeData }}</h4>
               <GcEmptyState v-if="!selectedExecutionNode" icon="file" :line="FLOW_COPY.noExecutionData" />
               <template v-else>
-                <strong>{{ selectedExecutionNode.nodeId }} · {{ selectedExecutionNode.state }}</strong>
+          <strong>{{ selectedExecutionNode.nodeId }} · {{ visibleFlowState(selectedExecutionNode.state) }}</strong>
                 <h5>{{ FLOW_COPY.inputPackage }}</h5>
                 <p>{{ selectedExecution.package.title }}</p>
                 <p>{{ selectedExecution.package.brief }}</p>
@@ -1019,7 +1039,7 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
                 <h5>{{ FLOW_COPY.gateResults }}</h5>
                 <ul><li v-for="(gate, index) in selectedExecutionNode.gateResults" :key="index">{{ gate }}</li></ul>
                 <h5>{{ FLOW_COPY.eventTimeline }}</h5>
-                <ol><li v-for="event in selectedExecutionEvents" :key="event.sequence">{{ event.sequence }} · {{ event.state }} · {{ event.outcome }}</li></ol>
+                <ol><li v-for="event in selectedExecutionEvents" :key="event.sequence">{{ event.sequence }} · {{ visibleFlowState(event.state) }} · {{ visibleFlowState(event.outcome) }}</li></ol>
                 <div v-if="selectedExecution.currentNodeId === selectedExecutionNode.nodeId
                   && !['completed', 'rejected', 'stopped'].includes(selectedExecution.state)" class="flows-actions">
                   <GcButton v-if="canResumeExecution(selectedExecution)" :disabled="checkpointPending" data-ui="flow.checkpoint-resume" @click="actOnCheckpoint('approve', selectedExecutionNode.nodeId)">{{ FLOW_COPY.resume }}</GcButton>
@@ -1059,7 +1079,7 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
           <GcEmptyState v-if="!simulation" icon="agents" :line="FLOW_COPY.simulationEmpty" />
           <template v-else>
             <GcButton :disabled="simulationStep === 0" @click="simulationStep -= 1">{{ FLOW_COPY.previous }}</GcButton>
-            <span data-ui="flow.simulation-step">{{ FLOW_COPY.step }} {{ simulationStep + 1 }} / {{ simulationEvents.length }} · {{ currentEvent?.node_id }} · {{ currentEvent?.outcome }}</span>
+            <span data-ui="flow.simulation-step">{{ FLOW_COPY.step }} {{ simulationStep + 1 }} / {{ simulationEvents.length }} · {{ currentEvent?.node_id }} · {{ visibleFlowState(currentEvent?.outcome) }}</span>
             <GcButton :disabled="simulationStep >= simulationEvents.length - 1" @click="simulationStep += 1">{{ FLOW_COPY.next }}</GcButton>
           </template>
         </div>
@@ -1074,10 +1094,10 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
           </div>
           <div class="flows-actions">
             <GcButton :disabled="pending" data-ui="flow.save-draft" @click="saveDraft">{{ FLOW_COPY.saveDraft }}</GcButton>
-            <GcButton variant="primary" :disabled="!canSaveVersion" :title="validationError ?? undefined" data-ui="flow.save-version" @click="saveVersion">{{ FLOW_COPY.saveVersion }}</GcButton>
+            <GcButton variant="primary" :disabled="!canSaveVersion" data-ui="flow.save-version" @click="saveVersion">{{ FLOW_COPY.saveVersion }}</GcButton>
           </div>
         </div>
-        <p v-if="validationError" class="flows-validation" role="status">{{ FLOW_COPY.validation }}: {{ validationError }}</p>
+        
         <div v-if="editor === 'visual'" class="flows-visual">
           <GcNodeCanvas :graph="canvasGraph" mode="edit" :selected-id="selectedNodeId"
             @select="selectedNodeId = $event" @move="moveNodes" @connect="connect" @delete-edge="deleteEdge"
@@ -1111,7 +1131,7 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
         </div>
         <div v-else class="flows-yaml">
           <textarea v-model="yamlText" :aria-label="FLOW_COPY.yaml" data-ui="flow.yaml-editor" />
-          <p v-if="yamlError" role="alert" class="flows-error">{{ yamlError }}</p>
+
           <GcButton variant="primary" data-ui="flow.yaml-apply" @click="applyYaml">{{ FLOW_COPY.applyYaml }}</GcButton>
         </div>
       </div>

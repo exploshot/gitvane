@@ -1,9 +1,10 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcSettingsAccounts from '@/components/organisms/GcSettingsAccounts.vue'
 import { PROVIDER_CAPABILITY_LABELS, PROVIDER_COPY as copy } from '@/constants/providers'
+import { useMessagesStore } from '@/stores/messages'
 
 const commands = vi.hoisted(() => ({
   listProviderAccounts: vi.fn(),
@@ -21,7 +22,9 @@ beforeEach(() => {
 })
 
 function mountAccounts() {
-  return mount(GcSettingsAccounts, { global: { plugins: [createPinia()] } })
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  return mount(GcSettingsAccounts, { global: { plugins: [pinia] } })
 }
 
 describe('GcSettingsAccounts', () => {
@@ -70,9 +73,9 @@ describe('GcSettingsAccounts', () => {
     const rows = wrapper.findAll('[data-settings-accounts-account]')
     expect(rows).toHaveLength(2)
     expect(rows[0]!.get('[data-settings-accounts-compatibility]').text()).toBe(copy.compatibilityVerdict.compatible('18.0'))
-    const unavailable = rows[0]!.get('[data-settings-accounts-unavailable-capabilities]').text()
-    expect(unavailable).toContain(PROVIDER_CAPABILITY_LABELS.reviewSummaries)
-    expect(unavailable).toContain(PROVIDER_CAPABILITY_LABELS.checkRuns)
+    expect(rows[0]!.find('[data-settings-accounts-unavailable-capabilities]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text.includes(PROVIDER_CAPABILITY_LABELS.reviewSummaries))).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text.includes(PROVIDER_CAPABILITY_LABELS.checkRuns))).toBe(true)
     expect(rows[1]!.find('[data-settings-accounts-compatibility]').exists()).toBe(false)
   })
 

@@ -12,7 +12,6 @@ defineEmits<{ review: [] }>()
 const stacks = useStacksStore()
 const state = computed(() => props.repoPath === null ? null : stacks.stateFor(props.repoPath))
 const count = computed(() => (state.value?.incompleteOperations.length ?? 0) + (state.value?.recoverableOperations.length ?? 0))
-const failed = computed(() => state.value?.recoveryLoadState === 'error')
 </script>
 
 <template>
@@ -24,7 +23,4 @@ const failed = computed(() => state.value?.recoveryLoadState === 'error')
     </div>
     <GcButton data-stack-review-recovery @click="$emit('review')">{{ STACK_COPY.recoveryBannerAction }}</GcButton>
   </div>
-  <p v-else-if="failed" role="alert" data-stack-recovery-error class="border-b border-bd px-gc-12 py-gc-8 text-gc-12 text-red">
-    {{ STACK_COPY.recoveryLoadFailed }}
-  </p>
 </template>

@@ -17,6 +17,8 @@ import { SAVED_PR_VIEW_COPY, SAVED_PR_VIEW_COUNT_BUDGET } from '@/constants/save
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
+import { savedPrViewPredicateLabel } from '@/composables/savedPrViewFilter'
 import type {
   PrQuery,
   SavedPrViewDto,
@@ -121,6 +123,23 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
         this.rejected = page.rejected
         this.limit = page.limit
         this.truncated = page.truncated
+        if (page.truncated) useMessagesStore().add({ key: `saved-pr-view:${accountId}:truncated`,
+          identity: { kind: 'saved-pr-view', subject: `${accountId}:truncated` },
+          severity: 'warning', source: SAVED_PR_VIEW_COPY.listLabel,
+          text: SAVED_PR_VIEW_COPY.truncated(page.limit) })
+        if (page.views.length > SAVED_PR_VIEW_COUNT_BUDGET) useMessagesStore().add({ key: `saved-pr-view:${accountId}:count-budget`,
+          identity: { kind: 'saved-pr-view', subject: `${accountId}:count-budget` },
+          severity: 'warning', source: SAVED_PR_VIEW_COPY.listLabel,
+          text: SAVED_PR_VIEW_COPY.countsTruncated(SAVED_PR_VIEW_COUNT_BUDGET) })
+        for (const rejected of page.rejected) {
+          const reason = rejected.reason
+          const predicate = savedPrViewPredicateLabel(reason) ?? SAVED_PR_VIEW_COPY.unknownPredicate
+          useMessagesStore().add({ key: `saved-pr-view:${accountId}:${rejected.id}`,
+            identity: { kind: 'saved-pr-view', subject: `${accountId}:${rejected.id}` },
+            severity: 'warning', source: SAVED_PR_VIEW_COPY.listLabel,
+            text: reason.kind === 'undecodable' ? SAVED_PR_VIEW_COPY.undecodable : SAVED_PR_VIEW_COPY.invalidFilterDetail(predicate),
+            detail: rejected.name })
+        }
         this.matchCounts = {}
         this.countError = null
         this.loadState = 'ready'
@@ -162,7 +181,13 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
           }
         }
         if (generation !== this.generation || loadGeneration !== this.loadGeneration || countGeneration !== this.countGeneration) return
-        if (preview !== null) counted[view.id] = preview
+        if (preview !== null) {
+          counted[view.id] = preview
+          if (preview.truncated) useMessagesStore().add({ key: `saved-pr-view:${accountId}:${view.id}:matches`,
+            identity: { kind: 'saved-pr-view', subject: `${accountId}:${view.id}:matches` },
+            severity: 'warning', source: SAVED_PR_VIEW_COPY.listLabel,
+            text: SAVED_PR_VIEW_COPY.matchesTruncated(preview.limit), detail: view.name })
+        }
       }
       if (generation !== this.generation || loadGeneration !== this.loadGeneration || countGeneration !== this.countGeneration) return
       this.matchCounts = counted

@@ -276,15 +276,19 @@ function failureSource(kind: (typeof REVIEW_FAILURE_SOURCE)[keyof typeof REVIEW_
   return JSON.stringify([kind, id])
 }
 
-function syncFailure(record: ReviewAnalysisRecord): void {
+function currentFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureState | undefined {
   const failures = Object.values(record.failures)
   const repositoryFailure = failures.find(failure => failure.repositoryUnavailable)
-  const current = repositoryFailure ?? failures.at(-1)
+  return repositoryFailure ?? failures.at(-1)
+}
+
+function syncFailure(record: ReviewAnalysisRecord): void {
+  const current = currentFailure(record)
   record.error = current?.message ?? null
   record.errorDetails = current?.details ?? null
   record.recovery = current?.recovery ?? null
   record.repositoryRefusal = current?.repositoryRefusal ?? null
-  record.repositoryUnavailable = repositoryFailure !== undefined
+  record.repositoryUnavailable = current?.repositoryUnavailable === true
 }
 
 function clearFailure(record: ReviewAnalysisRecord, source: string): boolean {
@@ -590,10 +594,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         && Object.keys(this.active.pageTaskIds).length === 0
         && (this.active.error !== null || Object.keys(this.active.pageErrors).length > 0)
         && useMessagesStore().items.some(item => item.id === toastId)
-      const detail = record.error === null ? record.pageErrorDetails[failedPages[0]!] :
-        record.repositoryRefusal === null ? undefined : record.errorDetails ?? undefined
+      const detail = record.error === null ? record.pageErrorDetails[failedPages[0]!] : record.errorDetails ?? undefined
       toastId = useMessagesStore().add({
         key: activeToastKey,
+        identity: { kind: 'review-analysis', subject: activeToastKey },
         severity: 'error',
         source: MESSAGE_COPY.operationSource,
         text: message,
@@ -642,7 +646,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             if (message !== null) tasks.fail(taskId, message, {
               available: () => this.activeReview !== null && sameReview(this.activeReview, review),
               run: () => { void this.retryTrackedAnalysis(review, headOid) },
-            })
+            }, !this.reviewViewMounted)
             else tasks.settle(taskId)
           }
         } finally {
@@ -968,7 +972,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             available: () => this.activeScopeKey === scopeKey && this.records[scopeKey] === record
               && record.manifest?.generation === manifest.generation,
             run: () => { void this.requestPage(ordinal, true) },
-          } : null)
+          } : null, !this.reviewViewMounted)
         }
       } finally {
         if (record.pageTaskIds[ordinal] === taskId) {

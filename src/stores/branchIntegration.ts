@@ -99,6 +99,10 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
       if (repoPath === null) return
       if (isRemoteRepository(repoPath)) {
         this.recoveryUnavailable = 'remoteRepository'
+        useMessagesStore().add({ key: `branch-integration-recovery:${repoPath}`,
+          identity: { kind: 'branch-integration-recovery', subject: repoPath },
+          severity: 'warning', source: BRANCH_INTEGRATION_COPY.recoveryFailed,
+          text: BRANCH_INTEGRATION_COPY.recoveryRemoteUnavailable })
         return
       }
       try {

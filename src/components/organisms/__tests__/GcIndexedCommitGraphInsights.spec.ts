@@ -147,7 +147,7 @@ it.each(['repository_not_found', 'remote_peer_closed'] as const)('shows %s from 
   await vi.advanceTimersByTimeAsync(0)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').text()).toBe('')
   expect(wrapper.find('[data-ui="graph-insights.error"]').exists()).toBe(false)
   expect(insights.dateMap).not.toHaveBeenCalled()
 })
@@ -169,7 +169,7 @@ it('shows repository loss from the indexed range as unavailable', async () => {
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').text()).toBe('')
   expect(insights.dateMap).not.toHaveBeenCalled()
 })
 
@@ -217,7 +217,7 @@ it('renders a typed unavailable heat outcome', async () => {
   await vi.advanceTimersByTimeAsync(0)
   await wrapper.get('[data-ui="graph-insights.metric"]').setValue('churn')
   await vi.advanceTimersByTimeAsync(100)
-  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').text()).toBe('')
 })
 
 it('removes loaded row heat after a later heat range becomes unavailable', async () => {
@@ -235,7 +235,7 @@ it('removes loaded row heat after a later heat range becomes unavailable', async
   expect(row.attributes('style')).toContain('linear-gradient')
   await vi.advanceTimersByTimeAsync(100)
   expect(insights.heatRange).toHaveBeenCalledTimes(2)
-  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').text()).toBe('')
   expect(row.attributes('style')).not.toContain('linear-gradient')
 })
 
@@ -259,7 +259,7 @@ it('removes row heat and date selection when a date read becomes unavailable', a
   expect(wrapper.get('[data-ui="indexed-history-track"]').attributes('style')).toContain(`height: ${2 * INDEX_ROW_HEIGHT}px`)
   await wrapper.get('[data-ui="graph-insights.to"]').setValue(String(MIDDLE_DATE_BIN))
   await vi.advanceTimersByTimeAsync(100)
-  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').text()).toBe('')
   expect(wrapper.get('[data-commit-sha="0000000000000000000000000000000000000000"]').attributes('style')).not.toContain('linear-gradient')
   expect(wrapper.get('[data-ui="indexed-history-track"]').attributes('style')).toContain(`height: ${commits.length * INDEX_ROW_HEIGHT}px`)
 })
@@ -271,7 +271,7 @@ it('renders a typed unavailable date map outcome', async () => {
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').text()).toBe('')
 })
 
 it('renders a typed unavailable date selection outcome', async () => {
@@ -283,7 +283,7 @@ it('renders a typed unavailable date selection outcome', async () => {
   await vi.advanceTimersByTimeAsync(0)
   await wrapper.get('[data-ui="graph-insights.to"]').setValue(String(MIDDLE_DATE_BIN))
   await vi.advanceTimersByTimeAsync(100)
-  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').attributes('role')).toBe('status')
+  expect(wrapper.get('[data-ui="graph-insights.unavailable"]').text()).toBe('')
 })
 
 it('keeps insights unavailable when the repository disappears', async () => {

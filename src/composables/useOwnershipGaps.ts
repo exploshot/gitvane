@@ -7,6 +7,7 @@ import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/consta
 import { isWatchBudgetError, watchRepositoryPath } from '@/composables/repositoryPathWatch'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import type { RepositoryTabSlice } from '@/stores/repository'
 
 export type OwnershipFreshness = { kind: 'live' } | { kind: 'degraded'; reason: OwnershipWatchReason }
@@ -120,6 +121,12 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
           pathAvailability.value = 'available'
         }
         result.value = response
+        if (response.state === 'repositoryUnavailable' || response.state === 'readError') useMessagesStore().add({
+          key: `review-ownership:${readPath}`,
+          identity: { kind: 'review-ownership', subject: readPath },
+          severity: 'warning', source: REVIEW_ANALYSIS_COPY.ownersTitle,
+          text: REVIEW_ANALYSIS_COPY.ownersUnavailable, detail: response.reason,
+        })
         const delay = response.state === 'indexBuilding' || response.state === 'snapshotReplaced'
           ? REVIEW_HOTSPOT_INDEX_POLL_MS
           : standalone || recoveringPath || listenerFailed || response.state === 'readError'
@@ -128,6 +135,10 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
       } catch {
         if (currentRequest === request) {
           result.value = { state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
+          useMessagesStore().add({ key: `review-ownership:${readPath}`,
+            identity: { kind: 'review-ownership', subject: readPath },
+            severity: 'warning', source: REVIEW_ANALYSIS_COPY.ownersTitle,
+            text: REVIEW_ANALYSIS_COPY.ownersUnavailable })
           timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)
         }
       }

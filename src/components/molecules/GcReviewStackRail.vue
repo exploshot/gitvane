@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed, ref, watch } from 'vue'
 
 import GcReviewKindBadge from '@/components/atoms/GcReviewKindBadge.vue'
@@ -158,7 +157,6 @@ watch(() => props.selectedStackId, (id) => {
 
 <template>
   <div ref="rail" class="review-stack-rail" role="group" :aria-label="copy.stackRail" :style="{ maxHeight: `${REVIEW_STACK_RAIL_MAX_HEIGHT_PX}px` }" @scroll="onScroll">
-    <GcMessageRelay v-if="marks.error" :message="marks.error" />
     <div v-if="windowStart" :style="{ height: `${windowStart * REVIEW_STACK_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
     <button
       v-for="row in visibleRows"
@@ -169,7 +167,7 @@ watch(() => props.selectedStackId, (id) => {
       :data-review-stack="row.id"
       :data-review-priority="row.priority"
       :aria-current="row.id === selectedStackId ? 'true' : undefined"
-      :aria-label="row.stack ? copy.selectStack(row.stack.title) : row.pending || pageLoading[row.index] ? row.summary?.title ?? row.id : pageRecoveries[row.index] === 'reanalyze' ? routeCopy.pageUnavailable : pageErrors[row.index] ? routeCopy.pageRetry : routeCopy.pageLoad"
+      :aria-label="row.stack ? copy.selectStack(row.stack.title) : row.pending || pageLoading[row.index] ? row.summary?.title ?? row.id : pageRecoveries[row.index] === 'reanalyze' || pageErrors[row.index] ? routeCopy.pageRetry : routeCopy.pageLoad"
       :aria-busy="row.stack === null && (row.pending || pageLoading[row.index])"
       :disabled="row.stack === null && (row.pending || pageRecoveries[row.index] === 'reanalyze')"
       :title="row.stack ? `${row.stack.title}\n${row.stack.explanation}` : row.summary?.title ?? row.id"
@@ -182,7 +180,7 @@ watch(() => props.selectedStackId, (id) => {
           <span class="review-stack-ordinal" aria-hidden="true">{{ row.ordinal }}</span>{{ row.stack?.title ?? row.summary?.title ?? row.id }}
         </span>
         <span v-if="row.stack && row.id === selectedStackId" class="review-stack-explanation" :title="row.stack.explanation">{{ row.stack.explanation }}</span>
-        <span v-if="row.stack === null && !row.pending && !pageLoading[row.index]" class="review-stack-counts" :title="pageErrors[row.index] ? routeCopy.pageUnavailable : routeCopy.pageLoad">{{ pageErrors[row.index] ? routeCopy.pageUnavailable : routeCopy.pageLoad }}</span>
+        <span v-if="row.stack === null && !row.pending && !pageLoading[row.index]" class="review-stack-counts" :title="routeCopy.pageLoad">{{ routeCopy.pageLoad }}</span>
         <span v-if="row.stack" class="review-stack-meta">
           <GcReviewPriorityBadge :priority="row.priority" />
           <span class="review-stack-counts" :title="copy.stackCounts(row.fileCount, row.changedLineCount)">{{ copy.stackCounts(row.fileCount, row.changedLineCount) }}</span>

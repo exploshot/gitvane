@@ -1,5 +1,7 @@
 import { defineStore } from 'pinia'
+import { MESSAGE_COPY } from '@/constants/messages'
 import { TOAST_COPY, TOAST_LIMIT } from '@/constants/toasts'
+import { useMessagesStore } from '@/stores/messages'
 export { TOAST_COPY, TOAST_SUCCESS_MS, TOAST_LIMIT } from '@/constants/toasts'
 
 export type ToastKind = 'error' | 'warning' | 'success'
@@ -9,6 +11,7 @@ export interface ToastInput {
   message: string
   details?: string
   action?: { label: string; run: () => Promise<void>; disabled?: () => boolean }
+  journaled?: boolean
 }
 export interface Toast extends ToastInput { id: number; busy: boolean }
 
@@ -16,7 +19,16 @@ export interface Toast extends ToastInput { id: number; busy: boolean }
 export const useToastStore = defineStore('toasts', {
   state: () => ({ items: [] as Toast[], sequence: 0 }),
   actions: {
+    update(input: ToastInput): void {
+      const toast = this.items.find(item => item.key === input.key)
+      if (toast !== undefined) Object.assign(toast, input)
+    },
     show(input: ToastInput): number {
+      if (!input.journaled && input.kind !== 'success') return useMessagesStore().add({
+        key: input.key, identity: { kind: 'toast', subject: input.key },
+        severity: input.kind, source: MESSAGE_COPY.operationSource,
+        text: input.message, detail: input.details, action: input.action,
+      })
       const id = ++this.sequence
       this.items = [...this.items.filter(item => item.key !== input.key), { ...input, id, busy: false }]
         .slice(-TOAST_LIMIT)

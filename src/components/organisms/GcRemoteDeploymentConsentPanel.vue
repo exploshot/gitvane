@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -9,14 +9,20 @@ import { formatGrantedAt } from '@/constants/repositoryGrants'
 import { REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY as copy, remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
 import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import type { RemoteDeploymentConsentGrant } from '@/types/generated/bindings'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const {
-  grants, unreadableCount, listing, listError, list, revokingKey, staleKey, revoke,
+  grants, listing, listError, list, revokingKey, staleKey, revoke,
 } = useRemoteDeploymentConsent()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => listing.value,
   subject: () => copy.loading, failure: () => listError.value?.message ?? null })
 const pendingRevoke = ref<RemoteDeploymentConsentGrant | null>(null)
 const revocationPending = ref(false)
+const backgroundTasks = useBackgroundTasksStore()
+watch(staleKey, key => {
+  if (key !== null) backgroundTasks.warn({ kind: 'component-progress', subject: copy.loading,
+    identityKey: key }, copy.staleNotice)
+})
 
 onMounted(list)
 
@@ -49,17 +55,11 @@ async function confirmRevoke(): Promise<void> {
   <section data-ui="remote-consent-grants" class="flex flex-col gap-gc-16">
     <p data-ui="remote-consent-grants.description" class="text-tx2">{{ copy.description }}</p>
 
-    <div v-if="unreadableCount > 0" data-ui="remote-consent-grants.recovery" role="alert" class="text-red">
-      {{ copy.unreadable(unreadableCount) }}
-    </div>
 
 
-    <div v-if="listError !== null" data-ui="remote-consent-grants.error" role="alert" class="flex items-center gap-gc-8 text-red">
-      <span>{{ listError.message }}</span>
-      <GcButton data-ui="remote-consent-grants.retry" size="default" variant="secondary" @click="list">{{ copy.retry }}</GcButton>
-    </div>
 
-    <p v-if="staleKey !== null" data-ui="remote-consent-grants.stale-notice" role="status" class="text-tx2">{{ copy.staleNotice }}</p>
+    <div v-if="listError !== null"><GcButton data-ui="remote-consent-grants.retry" size="default" variant="secondary" @click="list">{{ copy.retry }}</GcButton></div>
+
 
     <p v-if="!listing && listError === null && grants.length === 0" data-ui="remote-consent-grants.empty" class="text-tx2">{{ copy.empty }}</p>
 

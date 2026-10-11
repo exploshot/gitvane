@@ -136,7 +136,8 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     const wrapper = mountField()
     await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="remote-connect.directory-truncated"]').text()).toBe(REMOTE_CONNECT_COPY.pickerTruncated)
+    expect(wrapper.find('[data-ui="remote-connect.directory-truncated"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === REMOTE_CONNECT_COPY.pickerTruncated)).toBe(true)
   })
 
   it('renders two different typed failures with distinct text', async () => {

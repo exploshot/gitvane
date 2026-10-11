@@ -292,7 +292,8 @@ describe('GcRepositoryStatusPanel', () => {
     const notices = wrapper.findAll('[data-ui="working-tree-notice"]')
     expect(notices).toHaveLength(1)
     expect(notices[0].classes()).toContain('overflow-y-auto')
-    expect(notices[0].text()).toContain(error.message)
+    expect(notices[0].text()).not.toContain(error.message)
+    expect(useMessagesStore().items.some(item => item.text.includes(error.message))).toBe(true)
   })
 
   it('surfaces a typed status IPC error after clearing previously rendered changes', async () => {
@@ -306,7 +307,7 @@ describe('GcRepositoryStatusPanel', () => {
     expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
     expect(fetchRepositoryStatus).toHaveBeenCalledWith(REPO_PATH)
     expect(useMessagesStore().items.at(-1)?.text).toContain(error.message)
-    expect(wrapper.text()).toContain(error.message)
+    expect(wrapper.text()).not.toContain(error.message)
     expect(wrapper.findAll('li')).toHaveLength(0)
   })
 
@@ -317,8 +318,8 @@ describe('GcRepositoryStatusPanel', () => {
     expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
     expect(fetchRepositoryStatus).toHaveBeenCalledWith(REPO_PATH)
     expect(useMessagesStore().items.at(-1)?.text).toContain('Connection lost')
-    expect(wrapper.get('[role="alert"]').text()).toContain(REPOSITORY_COPY.errorHeading)
-    expect(wrapper.get('[role="alert"]').text()).not.toContain('Connection lost')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Connection lost')
   })
 
   it('shows staging failures on their own and prefixes failed status loads', async () => {
@@ -334,8 +335,8 @@ describe('GcRepositoryStatusPanel', () => {
 
     store.$patch({ status: null, stagingError: { code: 'git', message: 'Status scan failed' } })
     await nextTick()
-    expect(wrapper.findAll('[role="alert"]')).toHaveLength(1)
-    expect(wrapper.get('[role="alert"]').text()).toContain(REPOSITORY_STATUS_COPY.unavailable)
+    expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('Status scan failed')
     expect(useMessagesStore().items.at(-1)?.text).toContain('Status scan failed')
   })
 

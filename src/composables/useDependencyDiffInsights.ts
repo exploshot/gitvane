@@ -157,17 +157,17 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     message.value = null
     repository.value = null
     if (!eligible.value) { status.value = 'absent'; return }
-    if (online && !onlineEnabled.value) { status.value = 'offline'; message.value = COPY.onlineDisabled; return }
+    if (online && !onlineEnabled.value) { message.value = COPY.onlineDisabled; status.value = 'offline'; return }
     const selectedScope = scope.value === null ? null : { ...scope.value, generation: token }
-    if (selectedScope === null) { status.value = 'unsupported'; message.value = COPY.repositoryUnavailable; return }
+    if (selectedScope === null) { message.value = COPY.repositoryUnavailable; status.value = 'unsupported'; return }
     status.value = 'loading'
     try {
       let target: api.DependencyRepositoryTarget
       if (input.value.reviewTabId !== null || input.value.repoPath === null) {
         const tab = workspace.tabs.find(item => item.id === input.value.reviewTabId)
         if (tab === undefined || tab.kind !== 'review' || tab.reviewSource !== 'provider') {
-          status.value = 'unsupported'
           message.value = COPY.repositoryUnavailable
+          status.value = 'unsupported'
           return
         }
         target = {
@@ -194,17 +194,17 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
       if (result.scope.selectionId !== selectedScope.selectionId || result.scope.generation !== selectedScope.generation
         || result.scope.headRevision !== selectedScope.headRevision || result.scope.baseRevision !== selectedScope.baseRevision
         || result.scope.ecosystems.join() !== selectedScope.ecosystems.join()) {
-        status.value = 'invalid'
         message.value = COPY.repositoryUnavailable
+        status.value = 'invalid'
         return
       }
       report.value = result
-      status.value = corpusSyncRefusalStatus(store.corpusSyncOutcome) ?? dependencyEvidenceStatus(result.provenance)
       if (result.truncated) message.value = COPY.truncated
+      status.value = corpusSyncRefusalStatus(store.corpusSyncOutcome) ?? dependencyEvidenceStatus(result.provenance)
     } catch (reason: unknown) {
       if (!current()) return
-      status.value = reason instanceof api.DependencyInsightsApiError && reason.ipcError.code === 'validation' ? 'invalid' : 'failed'
       message.value = errorMessage(reason, COPY.repositoryUnavailable)
+      status.value = reason instanceof api.DependencyInsightsApiError && reason.ipcError.code === 'validation' ? 'invalid' : 'failed'
     }
   }
   const mapped = computed(() => {

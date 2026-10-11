@@ -931,7 +931,8 @@ describe('Remote branch actions', () => {
         branchMerged: branchName === null ? null : false, branchCheckedOut: branchName === null ? null : false },
     }))
     const wrapper = await chooseFromMenu(localBranch, labels.deleteRef(localBranch.name))
-    expect(wrapper.get('[data-ui="branch-action.unmerged-warning"]').text()).toBe(LOCAL_DELETE_COPY.unmerged(localBranch.name))
+    expect(wrapper.find('[data-ui="branch-action.unmerged-warning"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === LOCAL_DELETE_COPY.unmerged(localBranch.name))).toBe(true)
     expect(commands.deleteBranch).not.toHaveBeenCalled()
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()

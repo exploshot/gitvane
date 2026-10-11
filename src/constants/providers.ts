@@ -26,6 +26,7 @@ export const PROVIDER_COPY = {
   noAccountsSettings: 'Connect a GitHub or GitLab account in Settings → Git host accounts to load pull requests and merge requests.',
   refresh: 'Refresh', back: 'Back to requests', more: 'Load more',
   files: 'Files changed', comments: 'Review comments', checks: 'Checks',
+  checkFailure: (name: string, outcome: string) => `${name}: ${outcome}`,
   description: 'Description',
   noComments: 'No review comments.', noChecks: 'No checks reported for this head.',
   openJobLog: 'Open job log', closeJobLog: 'Close job log', jobLogLoading: 'Loading job log…',
@@ -108,6 +109,7 @@ export const PROVIDER_ENDPOINTS = {
 
 export const PROVIDER_PAGE_LIMIT = 20
 export const PROVIDER_TERMINAL_CHECK_STATUSES = ['completed', 'failed', 'success', 'canceled', 'cancelled', 'skipped', 'timed_out'] as const
+export const PROVIDER_FAILURE_CHECK_OUTCOMES = new Set(['failure', 'failed', 'timed_out', 'action_required', 'error'])
 
 export const PROVIDER_SIGN_IN_POLL = {
   defaultSeconds: 5,

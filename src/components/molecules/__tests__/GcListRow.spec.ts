@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import GcListRow from '@/components/molecules/GcListRow.vue'
-import { LIST_ROW_DENSITIES } from '@/constants/shell'
+import { LIST_ROW_DENSITIES, LIST_ROW_LAYOUTS } from '@/constants/shell'
 
 describe('GcListRow', () => {
   it('renders leading, title, subtitle, meta, and actions', () => {
@@ -28,6 +28,14 @@ describe('GcListRow', () => {
     await wrapper.setProps({ selected: false, density: 'comfortable' })
     expect(wrapper.attributes('aria-selected')).toBe('false')
     expect(wrapper.classes()).toContain(LIST_ROW_DENSITIES.comfortable.split(' ')[0])
+  })
+
+  it('stretches stacked rows and centres inline rows', async () => {
+    const wrapper = mount(GcListRow, { slots: { default: 'Row' } })
+    expect(wrapper.classes()).toEqual(expect.arrayContaining(LIST_ROW_LAYOUTS.inline.split(' ')))
+    await wrapper.setProps({ layout: 'stacked' })
+    expect(wrapper.classes()).toEqual(expect.arrayContaining(LIST_ROW_LAYOUTS.stacked.split(' ')))
+    expect(wrapper.classes()).not.toContain(LIST_ROW_LAYOUTS.inline)
   })
 
   it('activates a div from Enter and Space and blocks disabled activation', async () => {

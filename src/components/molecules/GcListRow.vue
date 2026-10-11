@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { ref, useAttrs } from 'vue'
-import { LIST_ROW_BASE_CLASSES, LIST_ROW_DENSITIES, LIST_ROW_SELECTED_CLASSES } from '@/constants/shell'
+import { LIST_ROW_BASE_CLASSES, LIST_ROW_DENSITIES, LIST_ROW_LAYOUTS, LIST_ROW_SELECTED_CLASSES } from '@/constants/shell'
 
 defineOptions({ inheritAttrs: false })
 
 const props = withDefaults(defineProps<{
   selected?: boolean
   density?: keyof typeof LIST_ROW_DENSITIES
+  layout?: keyof typeof LIST_ROW_LAYOUTS
   disabled?: boolean
   as?: 'button' | 'a' | 'div'
-}>(), { selected: false, density: 'comfortable', disabled: false, as: 'button' })
+}>(), { selected: false, density: 'comfortable', layout: 'inline', disabled: false, as: 'button' })
 
 const emit = defineEmits<{ click: [event: MouseEvent] }>()
 const attrs = useAttrs()
@@ -67,7 +68,7 @@ function onKeydown(event: KeyboardEvent): void {
     :tabindex="rowTabindex()"
     :aria-selected="rowSelected()"
     :aria-current="rowCurrent()"
-    :class="['gc-list-row', LIST_ROW_BASE_CLASSES, LIST_ROW_DENSITIES[density], selected && LIST_ROW_SELECTED_CLASSES]"
+    :class="['gc-list-row', LIST_ROW_BASE_CLASSES, LIST_ROW_DENSITIES[density], LIST_ROW_LAYOUTS[layout], selected && LIST_ROW_SELECTED_CLASSES]"
     @click="activate"
     @keydown="onKeydown"
   >

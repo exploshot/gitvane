@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, toRef, useId, watch } from 'vue'
 
-import GcDependencyDiffInsights from '@/components/molecules/GcDependencyDiffInsights.vue'
+import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
 import GcDiffComparisonLabels from '@/components/molecules/GcDiffComparisonLabels.vue'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -11,7 +11,7 @@ import { useWorkingFileEditor } from '@/composables/useWorkingFileEditor'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { applyTextareaEdit } from '@/composables/sourceEditText'
 import { DIFF_CONTEXT_COPY, expandedContextLines } from '@/constants/diffContext'
-import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
+import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import { DIFF_COPY } from '@/constants/diff'
 import { SOURCE_EDIT, SOURCE_EDIT_COPY, SOURCE_UNAVAILABLE_COPY } from '@/constants/sourceEdit'
 import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'

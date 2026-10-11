@@ -4,6 +4,7 @@ import { computed, inject } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
+import { reportOidCopyFailure } from '@/composables/reportOidCopyFailure'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcReviewHeaderActions from '@/components/molecules/GcReviewHeaderActions.vue'
 import GcReviewModeTabs from '@/components/molecules/GcReviewModeTabs.vue'
@@ -97,7 +98,7 @@ const selectedIssueRepository = computed({
       {{ localComparison }} · <span class="review-state-badge">{{ LOCAL_PULL_REQUEST_COPY.state[localRecord.state] }}</span>
     </p>
     <div class="review-supporting-meta">
-      <span v-if="detail" class="review-head-oid">{{ copy.head }} <GcOidToken :oid="detail.request.headOid" /></span>
+      <span v-if="detail" class="review-head-oid">{{ copy.head }} <GcOidToken @copy-error="reportOidCopyFailure" :oid="detail.request.headOid" /></span>
       <span v-else-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.baseLabel }} <code>{{ shortLocalOid(localRecord.base_oid) }}</code></span>
       <span v-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.headLabel }} <code>{{ shortLocalOid(localRecord.head_oid) }}</code></span>
       <span v-if="draftNotice && !draftWarning" role="note" class="review-autosave-badge" :title="draftNotice">{{ draftNotice === REVIEW_DRAFT_COPY.persisted ? REVIEW_DRAFT_COPY.saved : REVIEW_DRAFT_COPY.sessionOnly }}</span>

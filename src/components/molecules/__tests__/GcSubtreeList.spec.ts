@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import GcSubtreeList from '@/components/molecules/GcSubtreeList.vue'
+import GcSubtreeList from '@/components/organisms/GcSubtreeList.vue'
 import { SUBMODULE_COPY, SUBTREE_DEFAULT_REF } from '@/constants/submodules'
 import { subtreeEntry } from '@/composables/__tests__/submoduleFixtures'
 import { useMessagesStore } from '@/stores/messages'

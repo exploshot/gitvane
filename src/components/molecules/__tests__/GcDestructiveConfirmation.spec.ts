@@ -7,7 +7,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 
-import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
+import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfirmation.vue'
 import { useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
 import { DESTRUCTIVE_CONFIRMATION_COPY, LOCAL_DELETE_COPY, MAINLINE_PICKER_MINIMUM, shortOid } from '@/constants/destructiveConfirmation'
 import type { ConfirmationOperation, MainlineCandidate } from '@/constants/destructiveConfirmation'

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createPinia } from 'pinia'
 
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
-import GcDiffHunk from '@/components/molecules/GcDiffHunk.vue'
+import GcDiffHunk from '@/components/organisms/GcDiffHunk.vue'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import { DIFF_COPY } from '@/constants/diff'
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'

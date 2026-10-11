@@ -17,7 +17,7 @@ import type { GraphDateMap, GraphDateSelection, GraphHeatMetric } from '@/compos
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
 import GcCommitGraphCanvas from '@/components/molecules/GcCommitGraphCanvas.vue'
-import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
+import GcCommitGraphRow from '@/components/organisms/GcCommitGraphRow.vue'
 import GcCommitHoverHost from '@/components/organisms/GcCommitHoverHost.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'

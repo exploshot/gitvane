@@ -61,7 +61,7 @@ const { useIssueTrackerStore } = await import('@/stores/issueTracker')
 const { useWorkspaceStore } = await import('@/stores/workspace')
 const { useReviewTabsStore } = await import('@/stores/reviewTabs')
 const { useToastStore } = await import('@/stores/toasts')
-const GcExplorerRefRow = (await import('@/components/molecules/GcExplorerRefRow.vue')).default
+const GcExplorerRefRow = (await import('@/components/organisms/GcExplorerRefRow.vue')).default
 
 const { labels } = CONTEXT_MENU_COPY
 const writeText = vi.fn()

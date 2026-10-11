@@ -6,7 +6,7 @@ import { useMessagesStore } from '@/stores/messages'
 
 import GcCommitGraphCanvas from '@/components/molecules/GcCommitGraphCanvas.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
-import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
+import GcCommitGraphRow from '@/components/organisms/GcCommitGraphRow.vue'
 import GcCommitHoverHost from '@/components/organisms/GcCommitHoverHost.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import { graphEdgeIndex } from '@/composables/graphEdgeIndex'

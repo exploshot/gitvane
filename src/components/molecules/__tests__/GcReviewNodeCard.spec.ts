@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import GcReviewNodeCard from '@/components/molecules/GcReviewNodeCard.vue'
+import GcReviewNodeCard from '@/components/organisms/GcReviewNodeCard.vue'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_CHANGE_KIND_LABELS,

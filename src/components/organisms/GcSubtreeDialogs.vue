@@ -2,8 +2,8 @@
 import { ref, shallowRef, watch } from 'vue'
 
 import GcModal from '@/components/atoms/GcModal.vue'
-import GcAddSubtreeForm from '@/components/molecules/GcAddSubtreeForm.vue'
-import GcSubtreeList from '@/components/molecules/GcSubtreeList.vue'
+import GcAddSubtreeForm from '@/components/organisms/GcAddSubtreeForm.vue'
+import GcSubtreeList from '@/components/organisms/GcSubtreeList.vue'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import { SUBMODULE_COPY } from '@/constants/submodules'
 import type { SubtreeEntry } from '@/types/generated/bindings'

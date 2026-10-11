@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useAttrs, useId, watch } from 'vue'
+import { getActivePinia } from 'pinia'
 
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -24,10 +25,12 @@ import { COMMIT_DETAILS_SHORTCUT, matchesKeyboardShortcut } from '@/constants/ke
 import { CONTEXT_MENU_COPY, conditionalItem, menuItem, menuSeparator } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { COMMIT_ROW_COPY, COMMIT_ROW_KEYS } from '@/constants/commitGraphRow'
+import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegration'
 import { COMMIT_ROW_SELECT_ATTRIBUTE, GRAPH_REF_MENU_ATTRIBUTE, GRAPH_REF_MENU_COPY, GRAPH_REF_MENU_GEOMETRY, GRAPH_REF_MENU_KEYS, GRAPH_REF_MENU_TRIGGER_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_COLUMN_IDS, GRAPH_REF_PREVIEW_LIMIT, GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
 import type { GraphColumnWidths } from '@/constants/graphWorkspace'
 import type { BranchRef, CommitNode } from '@/types/generated/bindings'
+import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 
 defineOptions({ inheritAttrs: false })
 
@@ -47,6 +50,28 @@ const emit = defineEmits<{
   failure: [message: string, source: string, key: string]
 }>()
 const isCurrent = computed(() => props.current ?? props.selected)
+const integration = getActivePinia() === undefined ? null : useBranchIntegrationStore()
+
+function startBranchDrag(branch: BranchRef, event: DragEvent): void {
+  if (branch.kind !== 'localBranch' || integration === null) { event.preventDefault(); return }
+  event.stopPropagation()
+  event.dataTransfer?.setData(BRANCH_DRAG_MIME, BRANCH_DRAG_MARKER)
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+  void integration.start(branch)
+}
+
+function overBranch(branch: BranchRef, event: DragEvent): void {
+  if (integration === null || integration.candidate(branch.fullName) === null) return
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+function dropBranch(branch: BranchRef, event: DragEvent): void {
+  if (integration === null || integration.candidate(branch.fullName) === null) return
+  event.preventDefault()
+  event.stopPropagation()
+  void integration?.drop(branch.fullName)
+}
 
 const issueText = ref<InstanceType<typeof GcIssueText> | null>(null)
 const attrs = useAttrs()
@@ -349,7 +374,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
         :aria-label="GRAPH_REF_MENU_COPY.trigger(entries.length)"
         class="flex w-full min-w-0 items-center gap-gc-4 overflow-hidden rounded-gc-4 focus-visible:outline focus-visible:outline-ac"
         @click="onTriggerClick" @keydown="onTriggerKeydown" @focus="onTriggerFocus" @blur="hoverBlocked = false" @mouseenter="onTriggerEnter" @mouseleave="onTriggerLeave">
-        <span v-for="branch in visibleRefs" :key="branch.fullName" class="min-w-0 flex-1 overflow-hidden"><GcRefChip :label="refLabel(branch)" :tone="refTone(branch)" :branch="branch" :worktree-title="worktreePathsByBranch.get(branch.fullName)?.join(', ') || undefined" /></span>
+        <span v-for="branch in visibleRefs" :key="branch.fullName" class="min-w-0 flex-1 overflow-hidden"><GcRefChip :label="refLabel(branch)" :tone="refTone(branch)" :branch="branch" :valid-drop="integration?.validTarget(branch.fullName) === true" :worktree-title="worktreePathsByBranch.get(branch.fullName)?.join(', ') || undefined" @drag-start="startBranchDrag(branch, $event)" @drag-end="integration?.end()" @drag-over="overBranch(branch, $event)" @drop="dropBranch(branch, $event)" /></span>
         <span v-if="refs.length > GRAPH_REF_PREVIEW_LIMIT" class="shrink-0 text-gc-10 text-tx2">{{ GRAPH_WORKSPACE_COPY.additionalRefs(refs.length - GRAPH_REF_PREVIEW_LIMIT) }}</span>
       </button>
     </span>

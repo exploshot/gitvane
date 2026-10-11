@@ -248,7 +248,7 @@ describe('NGG-80 staging surfaces', () => {
   it('uses Gc atomic components and design tokens without raw palette colours', () => {
     const paths = [
       '../GcDiffViewer.vue', '../GcRepositoryStatusPanel.vue',
-      '../../molecules/GcDiffHunk.vue', '../../molecules/GcWorkingTreeRow.vue',
+      '../GcDiffHunk.vue', '../../molecules/GcWorkingTreeRow.vue',
     ]
     const sources = paths.map((path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8'))
     expect(sources.length).toBeGreaterThan(0)

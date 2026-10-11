@@ -2,7 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import GcCouplingWarnings from '@/components/molecules/GcCouplingWarnings.vue'
+import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
 import { COUPLING_COPY } from '@/constants/repositoryCoupling'
 import { useMessagesStore } from '@/stores/messages'
 

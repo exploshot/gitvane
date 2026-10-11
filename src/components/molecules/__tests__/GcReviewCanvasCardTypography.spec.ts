@@ -6,13 +6,13 @@ import { parse } from 'postcss'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import GcReviewCanvasCard from '@/components/molecules/GcReviewCanvasCard.vue'
+import GcReviewCanvasCard from '@/components/organisms/GcReviewCanvasCard.vue'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import { reviewSection } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnchor, ReviewSection } from '@/types/generated/bindings'
 
-const CARD_SOURCE = 'src/components/molecules/GcReviewCanvasCard.vue'
-const NODE_CARD_SOURCE = 'src/components/molecules/GcReviewNodeCard.vue'
+const CARD_SOURCE = 'src/components/organisms/GcReviewCanvasCard.vue'
+const NODE_CARD_SOURCE = 'src/components/organisms/GcReviewNodeCard.vue'
 const TOKENS_SOURCE = 'src/styles/tokens.css'
 const TITLE_LINES_TOKEN = /--gc-review-card-title-lines:\s*(\d+)/
 const SINGLE_LINE = 1

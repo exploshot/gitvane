@@ -155,7 +155,7 @@ onBeforeUnmount(() => close())
 </script>
 
 <template>
-  <component :is="as" @mousedown.capture="onMouseDown" @contextmenu.capture="onContextMenu">
+  <component :is="as" tabindex="-1" @mousedown.capture="onMouseDown" @contextmenu.capture="onContextMenu">
     <slot />
     <Teleport to="body">
       <div

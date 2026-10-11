@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcFlowVersionDetails from '@/components/molecules/GcFlowVersionDetails.vue'
 import GcFlowTabFrame from '@/components/organisms/GcFlowTabFrame.vue'
 import { FLOW_COPY } from '@/constants/flows'
@@ -20,12 +21,12 @@ const selectedVersion = computed(() => record.value?.versions.find(version => ve
     </template>
     <template #main>
       <div v-if="record?.versions.length" class="flow-version-list">
-        <GcButton v-for="version in record.versions" :key="version.number" unstyled
-          class="flows-version" :aria-current="selectedVersionNumber === version.number ? 'true' : undefined"
+        <GcListRow v-for="version in record.versions" :key="version.number"
+          :selected="selectedVersionNumber === version.number"
           @click="selectedVersionNumber = version.number">
-          <strong>{{ FLOW_COPY.version }} {{ version.number }}</strong>
-          <small>{{ version.definition.nodes.length }} {{ FLOW_COPY.nodes }} · {{ version.definition.edges.length }} {{ FLOW_COPY.connections }}</small>
-        </GcButton>
+          <template #title><strong>{{ FLOW_COPY.version }} {{ version.number }}</strong></template>
+          <template #meta><small>{{ version.definition.nodes.length }} {{ FLOW_COPY.nodes }} · {{ version.definition.edges.length }} {{ FLOW_COPY.connections }}</small></template>
+        </GcListRow>
       </div>
       <GcEmptyState v-else layout="stage" icon="file" :line="FLOW_COPY.noVersions" />
     </template>
@@ -39,7 +40,4 @@ const selectedVersion = computed(() => record.value?.versions.find(version => ve
 
 <style scoped>
 .flow-version-list { width: 100%; overflow: auto; }
-.flows-version { display: flex; justify-content: space-between; gap: var(--gc-size-12); width: 100%; padding: var(--gc-size-16); text-align: left; border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.flows-version[aria-current='true'] { background: var(--gc-acbg); }
-.flows-version small { color: var(--gc-tx3); }
 </style>

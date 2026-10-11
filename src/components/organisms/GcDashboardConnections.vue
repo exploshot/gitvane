@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -113,22 +114,19 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
         <div class="dashboard-pr-list px-gc-16 pb-gc-12 focus-visible:outline focus-visible:outline-ac" role="region" :aria-label="copy.heading[group.bucket]" tabindex="0">
           <ul v-if="group.page && group.page.items.length">
             <li v-for="row in group.page.items" :key="JSON.stringify([row.connectionId, row.repositoryRemoteId, row.pullRequest.number])" class="dashboard-pr-item">
-              <GcButton unstyled type="button" class="dashboard-pr-row group w-full rounded-gc-6 px-gc-8 py-gc-8 text-left hover:bg-elev focus-visible:bg-elev focus-visible:outline focus-visible:outline-ac" :title="row.pullRequest.title" @click="inbox.openRow(row)">
-                <span class="flex items-start gap-gc-8">
-                  <span class="dashboard-pr-title min-w-0 flex-1 text-gc-13 font-semibold text-tx">{{ row.pullRequest.title }}</span>
-                  <GcIcon name="chevronRight" size="branch" class="mt-gc-4 text-tx2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
-                </span>
-                <span class="dashboard-pr-meta mt-gc-4 flex min-w-0 flex-wrap items-center gap-x-gc-8 gap-y-gc-2 text-gc-12 text-tx2">
+              <GcListRow density="compact" data-ui="dashboard-pr.row" class="rounded-gc-6" :title="row.pullRequest.title" @click="inbox.openRow(row)">
+                <template #title><span class="dashboard-pr-title text-gc-13 font-semibold">{{ row.pullRequest.title }}</span></template>
+                <template #subtitle><span class="dashboard-pr-meta flex min-w-0 flex-wrap items-center gap-x-gc-8 gap-y-gc-2">
                   <span class="min-w-0 break-words" :title="row.repositoryFullPath">{{ row.repositoryFullPath }}</span>
                   <span class="shrink-0 font-semibold">#{{ row.pullRequest.number }}</span>
                   <span :class="accounts.length > 1 ? 'min-w-0 break-words' : 'sr-only'" :title="copy.account(accountLabel(row.connectionId))">{{ copy.account(accountLabel(row.connectionId)) }}</span>
                   <span v-if="updatedLabel(row.pullRequest.providerUpdatedAt) !== null" class="ml-auto shrink-0">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
-                </span>
-                <span v-if="row.isDraft || row.pullRequest.reviewDecision !== null" class="mt-gc-4 flex flex-wrap items-center gap-x-gc-8 gap-y-gc-4 text-gc-12 text-tx2">
+                </span><span v-if="row.isDraft || row.pullRequest.reviewDecision !== null" class="mt-gc-4 flex flex-wrap items-center gap-x-gc-8 gap-y-gc-4 text-gc-12 text-tx2">
                   <GcStatusPill v-if="row.isDraft" tone="neutral" :label="copy.draft" />
                   <GcStatusPill v-if="row.pullRequest.reviewDecision !== null" :tone="PR_REVIEW_DECISION_TONE[row.pullRequest.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[row.pullRequest.reviewDecision]" />
-                </span>
-              </GcButton>
+                </span></template>
+                <template #meta><GcIcon name="chevronRight" size="branch" class="opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" /></template>
+              </GcListRow>
             </li>
           </ul>
           <GcEmptyState v-else-if="group.page && !group.notice && !error && !syncError" icon="pullRequests" :line="copy.empty[group.bucket]" />
@@ -170,8 +168,6 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
 }
 .dashboard-pr-item + .dashboard-pr-item { border-top: var(--gc-size-1) solid var(--gc-bd2); }
 .dashboard-pr-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.dashboard-pr-row { cursor: pointer; transition: background-color var(--dashboard-pr-motion), color var(--dashboard-pr-motion); }
-.dashboard-pr-row :deep(svg) { transition: opacity var(--dashboard-pr-motion); }
 .dashboard-pr-refresh { transition: background-color var(--dashboard-pr-motion), color var(--dashboard-pr-motion); }
 .dashboard-pr-refresh:hover:not(:disabled), .dashboard-pr-refresh:focus-visible { background: var(--gc-elev); color: var(--gc-tx); }
 .dashboard-pr-refresh-label { display: grid; }
@@ -185,7 +181,7 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
 .dashboard-pr-filter button:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-2); }
 @keyframes dashboard-pr-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) {
-  .dashboard-pr-row, .dashboard-pr-row :deep(svg), .dashboard-pr-refresh, .dashboard-pr-filter button { transition: none; }
+  .dashboard-pr-refresh, .dashboard-pr-filter button { transition: none; }
   .dashboard-pr-spinner-active { animation: none; }
 }
 @media (width < 1024px), (height < 720px) {

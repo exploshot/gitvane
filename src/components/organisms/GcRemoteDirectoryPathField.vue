@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, nextTick, ref, useId, watch } from 'vue'
@@ -219,19 +220,17 @@ defineExpose({ focus })
           v-else :id="listboxId" role="listbox" :aria-labelledby="currentPathId" data-ui="remote-connect.directory-list"
           class="flex max-h-gc-150 flex-col gap-gc-2 overflow-y-auto"
         >
-          <li
-            v-for="(entry, index) in visibleEntries" :key="entry.name" :id="optionId(index)" role="option"
-            :aria-selected="index === highlightedIndex" data-ui="remote-connect.directory-entry"
-            :data-repository="entry.isGitRepository" :data-highlighted="index === highlightedIndex"
-            class="flex cursor-pointer items-center gap-gc-6 rounded-gc-4 px-gc-6 py-gc-4 text-gc-12"
-            :class="index === highlightedIndex ? 'bg-ac text-on-accent' : 'text-tx2 hover:bg-panel'"
-            @mousedown.prevent @click="descendInto(entry)" @mouseenter="highlightedIndex = index"
-          >
-            <GcIcon :name="entry.isGitRepository ? 'repository' : 'folder'" size="tiny" />
-            <span class="min-w-0 truncate">{{ entry.name }}</span>
-            <span v-if="entry.isGitRepository" class="ml-auto shrink-0 text-gc-10_5" data-ui="remote-connect.directory-repository-badge">
-              {{ copy.pickerRepositoryBadge }}
-            </span>
+          <li v-for="(entry, index) in visibleEntries" :key="entry.name" role="presentation">
+            <GcListRow as="div" :id="optionId(index)" role="option" tabindex="-1"
+              :selected="index === highlightedIndex" data-ui="remote-connect.directory-entry"
+              :data-repository="entry.isGitRepository" :data-highlighted="index === highlightedIndex"
+              density="compact" class="cursor-pointer rounded-gc-4"
+              @mousedown.prevent @click="descendInto(entry)" @mouseenter="highlightedIndex = index"
+            >
+              <template #leading><GcIcon :name="entry.isGitRepository ? 'repository' : 'folder'" size="tiny" /></template>
+              <template #title>{{ entry.name }}</template>
+              <template v-if="entry.isGitRepository" #meta><span data-ui="remote-connect.directory-repository-badge">{{ copy.pickerRepositoryBadge }}</span></template>
+            </GcListRow>
           </li>
         </ul>
       </template>

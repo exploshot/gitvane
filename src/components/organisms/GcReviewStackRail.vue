@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
-import GcButton from '@/components/atoms/GcButton.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
@@ -159,15 +159,14 @@ watch(() => props.selectedStackId, (id) => {
 <template>
   <div ref="rail" class="review-stack-rail" role="group" :aria-label="copy.stackRail" :style="{ maxHeight: `${REVIEW_STACK_RAIL_MAX_HEIGHT_PX}px` }" @scroll="onScroll">
     <div v-if="windowStart" :style="{ height: `${windowStart * REVIEW_STACK_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
-    <GcButton unstyled
+    <GcListRow
       v-for="row in visibleRows"
       :key="row.id"
-      type="button"
       class="review-stack-row"
       :class="{ 'review-stack-row--unrelated': row.stack?.cohesion.kind === 'unrelated' }"
       :data-review-stack="row.id"
       :data-review-priority="row.priority"
-      :aria-current="row.id === selectedStackId ? 'true' : undefined"
+      :selected="row.id === selectedStackId"
       :aria-label="row.stack ? copy.selectStack(row.stack.title) : row.pending || pageLoading[row.index] ? row.summary?.title ?? row.id : pageRecoveries[row.index] === 'reanalyze' || pageErrors[row.index] ? routeCopy.pageRetry : routeCopy.pageLoad"
       :aria-busy="row.stack === null && (row.pending || pageLoading[row.index])"
       :disabled="row.stack === null && (row.pending || pageRecoveries[row.index] === 'reanalyze')"
@@ -175,8 +174,8 @@ watch(() => props.selectedStackId, (id) => {
       :style="{ height: `${REVIEW_STACK_ROW_HEIGHT_PX}px` }"
       @click="row.stack ? emit('select', row.stack) : emit('requestOrdinal', row.index)"
     >
-      <span class="review-stack-bar" aria-hidden="true" />
-      <span class="review-stack-copy">
+      <template #leading><span class="review-stack-bar h-gc-32" aria-hidden="true" /></template>
+      <template #title><span class="review-stack-copy">
         <span class="review-stack-title" :title="row.stack?.title ?? row.summary?.title ?? row.id">
           <span class="review-stack-ordinal" aria-hidden="true">{{ row.ordinal }}</span>{{ row.stack?.title ?? row.summary?.title ?? row.id }}
         </span>
@@ -188,31 +187,29 @@ watch(() => props.selectedStackId, (id) => {
           <span class="review-stack-counts" data-review-progress :title="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)">{{ REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total) }}</span>
         </span>
         <progress v-if="row.stack" :value="row.reviewed" :max="Math.max(1, row.total)" :aria-label="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" :title="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" />
-      </span>
-    </GcButton>
+      </span></template>
+    </GcListRow>
     <div v-if="windowEnd < rows.length" :style="{ height: `${(rows.length - windowEnd) * REVIEW_STACK_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
-    <GcButton unstyled
-      type="button"
+    <GcListRow
       class="review-stack-row review-stack-row--all"
       data-review-stack="all"
-      :aria-current="selectedStackId === null ? 'true' : undefined"
+      :selected="selectedStackId === null"
       :aria-label="copy.clearStack"
       :title="copy.allStacksTitle"
       @click="emit('select', null)"
     >
-      <span class="review-stack-bar" aria-hidden="true" />
-      <span class="review-stack-copy">
+      <template #leading><span class="review-stack-bar h-gc-32" aria-hidden="true" /></template>
+      <template #title><span class="review-stack-copy">
         <span class="review-stack-title">{{ copy.clearStack }}</span>
-      </span>
-    </GcButton>
+      </span></template>
+    </GcListRow>
     <section v-if="currentFiles.length" class="review-stack-files" :style="{ maxHeight: `${REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX}px` }" @scroll="onFilesScroll">
       <GcSectionHeader variant="eyebrow" as="h3" :title="REVIEW_DETAIL_PANE_COPY.files" class="mb-gc-8" />
       <div v-if="fileWindowStart" :style="{ height: `${fileWindowStart * REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
-      <GcButton unstyled v-for="row in visibleFiles" :key="row.file.id" type="button" class="review-stack-file" :data-review-file="row.file.id" :data-reviewed="row.read" :aria-current="row.file.id === selectedFileId ? 'true' : undefined" :style="{ height: `${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" :title="row.file.path" @click="emit('selectFile', row.file)">
-        <span class="review-stack-file-path">{{ row.file.path }}</span>
-        <span class="review-stack-meta"><GcStatusPill :tone="REVIEW_PRIORITY_TONES[row.file.reviewPriority]" :label="REVIEW_PRIORITY_LABELS[row.file.reviewPriority]" :data-review-priority="row.file.reviewPriority" /><GcStatusPill :tone="REVIEW_KIND_TONES[REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]]" :label="REVIEW_CHANGE_KIND_LABELS[row.file.changeKind]" :data-review-kind="row.file.changeKind" :data-review-kind-group="REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]" /></span>
-        <span class="review-stack-meta"><span v-if="row.changes">{{ row.changes }}</span><span v-if="row.folded">{{ REVIEW_DETAIL_PANE_COPY.folded(row.folded) }}</span><span v-if="row.read">{{ REVIEW_DETAIL_PANE_COPY.reviewProgress(1, 1) }}</span></span>
-      </GcButton>
+      <GcListRow v-for="row in visibleFiles" :key="row.file.id" density="compact" :data-review-file="row.file.id" :data-reviewed="row.read" :selected="row.file.id === selectedFileId" :style="{ height: `${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" :title="row.file.path" @click="emit('selectFile', row.file)">
+        <template #title><span class="review-stack-file-path">{{ row.file.path }}</span></template>
+        <template #meta><span class="review-stack-meta"><GcStatusPill :tone="REVIEW_PRIORITY_TONES[row.file.reviewPriority]" :label="REVIEW_PRIORITY_LABELS[row.file.reviewPriority]" :data-review-priority="row.file.reviewPriority" /><GcStatusPill :tone="REVIEW_KIND_TONES[REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]]" :label="REVIEW_CHANGE_KIND_LABELS[row.file.changeKind]" :data-review-kind="row.file.changeKind" :data-review-kind-group="REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]" /></span><span class="review-stack-meta"><span v-if="row.changes">{{ row.changes }}</span><span v-if="row.folded">{{ REVIEW_DETAIL_PANE_COPY.folded(row.folded) }}</span><span v-if="row.read">{{ REVIEW_DETAIL_PANE_COPY.reviewProgress(1, 1) }}</span></span></template>
+      </GcListRow>
       <div v-if="fileWindowEnd < currentFiles.length" :style="{ height: `${(currentFiles.length - fileWindowEnd) * REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
     </section>
   </div>
@@ -224,23 +221,8 @@ watch(() => props.selectedStackId, (id) => {
 .review-stack-row--unrelated { opacity: 0.6; }
 progress { width: 100%; height: var(--gc-size-2); accent-color: var(--gc-ac); }
 .review-stack-files { padding: var(--gc-size-12); border-top: var(--gc-size-1) solid var(--gc-bd); overflow-y: auto; }
-.review-stack-file { display: grid; box-sizing: border-box; width: 100%; min-width: 0; gap: var(--gc-size-4); overflow: hidden; padding: var(--gc-size-8); text-align: left; font-size: var(--gc-size-11); color: var(--gc-tx3); }
-.review-stack-file[aria-current=true] { background: var(--gc-acbg); }
 .review-stack-file-path { min-width: 0; overflow: hidden; color: var(--gc-tx); font-family: var(--gc-font-mono); text-overflow: ellipsis; white-space: nowrap; }
-.review-stack-row {
-  display: grid;
-  align-items: center;
-  gap: var(--gc-size-8);
-  grid-template-columns: var(--gc-size-2) minmax(0, 1fr);
-  width: 100%;
-  min-width: var(--gc-review-stack-row-min-width);
-  border-bottom: var(--gc-size-1) solid var(--gc-bd2);
-  padding: var(--gc-size-8) var(--gc-size-10) var(--gc-size-8) 0;
-  text-align: left;
-}
-.review-stack-row:hover { background: var(--gc-elev); }
-.review-stack-row:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: calc(var(--gc-size-1) * -1); }
-.review-stack-row[aria-current='true'] { background: var(--gc-acbg); }
+.review-stack-row { min-width: var(--gc-review-stack-row-min-width); }
 .review-stack-bar { align-self: stretch; width: var(--gc-size-2); border-radius: var(--gc-size-2); }
 .review-stack-row[data-review-priority='primary'] .review-stack-bar { background: var(--gc-review-primary); }
 .review-stack-row[data-review-priority='secondary'] .review-stack-bar { background: var(--gc-review-secondary); }

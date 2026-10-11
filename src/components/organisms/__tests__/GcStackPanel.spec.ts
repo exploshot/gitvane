@@ -1553,7 +1553,7 @@ describe('GcStackPanel', () => {
     expect(row.get('.sp-timeline-entry').findAllComponents(GcButton).find((button) => button.attributes('data-stack-timeline-undo') !== undefined)?.props('size')).toBe('row')
     expect(row.get('.sp-timeline-entry').findAllComponents(GcButton).find((button) => button.attributes('data-stack-timeline-undo') !== undefined)?.props('variant')).toBe('ghost')
     expect(row.find('.sp-operation-branches').exists()).toBe(false)
-    await row.get('.sp-timeline-entry button').trigger('click')
+    await row.get('.sp-timeline-entry').trigger('click')
     const branches = row.get('.sp-operation-branches').findAll('li')
     expect(branches.length).toBeGreaterThan(0)
     expect(branches.map((branch) => branch.text())).toEqual(['feature/b', 'feature/c', 'feature/join'])

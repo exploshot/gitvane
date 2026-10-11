@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import { computed, nextTick, ref, toRef, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -185,39 +186,34 @@ function onFileListKeydown(event: KeyboardEvent): void {
             class="diff-file-track"
             :style="{ height: `${fileListHeightPx}px` }"
           >
-            <GcButton unstyled
+            <GcListRow
               v-for="(row, visibleIndex) in visibleRows"
               :key="row.id"
               :data-file-index="row.fileIndex"
               :data-directory-node="row.kind === 'directory' ? row.path : undefined"
               :data-row-id="row.id"
-              type="button"
               role="treeitem"
               :aria-level="row.depth + 1"
               :aria-expanded="row.kind === 'directory' ? !fileTree.isCollapsed(row.id) : undefined"
-              :aria-selected="row.kind === 'file' ? row.fileIndex === resolvedIndex : undefined"
+              :selected="row.kind === 'file' && row.fileIndex === resolvedIndex"
               :aria-label="row.kind === 'directory' ? REVIEW_FILE_TREE_COPY.toggleDirectory(row.name, fileTree.isCollapsed(row.id)) : undefined"
               :tabindex="row.id === tabbableRowId ? 0 : -1"
-              class="diff-file-row flex min-w-0 items-center justify-between gap-gc-8 rounded-gc-6 text-left text-gc-12"
-              :class="row.fileIndex === resolvedIndex ? 'bg-elev2 text-ac' : 'text-tx2'"
+              class="diff-file-row rounded-gc-6"
+              density="compact"
               :style="{ top: `${(rowRange.first + visibleIndex) * REVIEW_FILE_ROW_HEIGHT_PX}px`, height: `${REVIEW_FILE_ROW_HEIGHT_PX}px`, '--diff-file-indent': rowIndent(row) }"
               :title="rowTitle(row)"
               @click="activateRow(row)"
             >
-              <span class="flex min-w-0 items-center gap-gc-4">
+              <template #leading>
                 <GcIcon
                   v-if="row.kind === 'directory'"
                   :name="fileTree.isCollapsed(row.id) ? REVIEW_DISCLOSURE_ICONS.collapsed : REVIEW_DISCLOSURE_ICONS.expanded"
                   size="branch"
                 />
-                <span class="min-w-0 truncate">
-                  {{ rowLabel(row) }}
-                </span>
-              </span>
-              <small class="shrink-0 text-tx3">
-                {{ rowTrailing(row) }}
-              </small>
-            </GcButton>
+              </template>
+              <template #title>{{ rowLabel(row) }}</template>
+              <template #meta><small>{{ rowTrailing(row) }}</small></template>
+            </GcListRow>
           </div>
         </div>
         <GcEmptyState
@@ -240,7 +236,6 @@ function onFileListKeydown(event: KeyboardEvent): void {
   padding: var(--gc-size-8);
   padding-left: calc(var(--gc-size-8) + var(--diff-file-indent, 0px));
 }
-.diff-file-row:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: calc(var(--gc-size-1) * -1); }
 .diff-file-row[data-directory-node] { color: var(--gc-tx); font-weight: 600; }
 .diff-file-scope {
   display: flex;

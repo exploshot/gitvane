@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
@@ -100,19 +101,17 @@ defineExpose({ show, close })
         <div v-if="hasResults" :id="listboxId" role="listbox" :aria-label="commandMode ? GLOBAL_SEARCH_COPY.commandTitle : GLOBAL_SEARCH_COPY.title" data-ui="global-search.listbox">
           <div v-for="section in sections" :key="section.id" role="group" :aria-label="section.label" data-ui="global-search.section" :data-section="section.id">
             <GcSectionHeader aria-hidden="true" variant="eyebrow" as="h3" :title="section.label" class="px-gc-4 py-gc-4" />
-            <div
+            <GcListRow
               v-for="result in section.results" :id="optionId(indexOf(result.id))" :key="result.id" role="option" data-ui="global-search.result"
-              :data-active="activeResult?.id === result.id" :aria-selected="activeResult?.id === result.id" :aria-disabled="result.disabled || undefined"
-              class="flex w-full cursor-pointer flex-col items-start gap-gc-2 rounded-gc-6 px-gc-9 py-gc-6 text-left hover:bg-elev aria-selected:bg-elev aria-disabled:cursor-default aria-disabled:opacity-dimmed"
+              as="div" density="compact" tabindex="-1" :selected="activeResult?.id === result.id" :disabled="result.disabled"
+              :data-active="activeResult?.id === result.id" class="rounded-gc-6"
               @mousedown.prevent @click="activate(result.id)"
               @mouseenter="activeIndex = indexOf(result.id)"
             >
-              <span class="flex w-full items-center justify-between gap-gc-8 text-gc-13 text-tx">
-                <span>{{ result.label }}</span>
-                <kbd v-if="result.shortcut" class="shrink-0 font-mono text-gc-11 text-tx3">{{ keyboardShortcutChord(result.shortcut, isMacOsPlatform()).join('') }}</kbd>
-              </span>
-              <small class="text-gc-11 text-tx3">{{ result.detail }}</small>
-            </div>
+              <template #title>{{ result.label }}</template>
+              <template #subtitle>{{ result.detail }}</template>
+              <template v-if="result.shortcut" #meta><kbd class="font-mono">{{ keyboardShortcutChord(result.shortcut, isMacOsPlatform()).join('') }}</kbd></template>
+            </GcListRow>
           </div>
         </div>
       </div>

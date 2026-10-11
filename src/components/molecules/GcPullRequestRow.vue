@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import { PR_REVIEW_DECISION_COPY, PR_REVIEW_DECISION_DEFAULT, PR_REVIEW_DECISION_TONE } from '@/constants/pullRequestDashboard'
 import { PR_INBOX_CI_FAILURE_STATES, PR_INBOX_COPY as copy } from '@/constants/pullRequestInbox'
 import { LOCAL_PULL_REQUEST_COPY, shortLocalOid } from '@/constants/localPullRequests'
@@ -11,11 +11,10 @@ defineEmits<{ open: [] }>()
 </script>
 
 <template>
-  <GcButton unstyled data-ui="pr-inbox.row" class="pr-row" @click="$emit('open')">
-    <span class="pr-number">{{ provider ? `#${provider.pullRequest.number}` : '' }}</span>
-    <span class="pr-copy">
-      <span class="pr-title" :title="provider?.pullRequest.title ?? local?.title">{{ provider?.pullRequest.title ?? local?.title }}</span>
-      <span class="pr-meta">
+  <GcListRow data-ui="pr-inbox.row" density="compact" @click="$emit('open')">
+    <template #leading><span class="pr-number">{{ provider ? `#${provider.pullRequest.number}` : '' }}</span></template>
+    <template #title><span class="pr-title" :title="provider?.pullRequest.title ?? local?.title">{{ provider?.pullRequest.title ?? local?.title }}</span></template>
+    <template #subtitle><span class="pr-meta">
         <template v-if="provider">
           <span data-ui="pr-inbox.repository">{{ provider.repositoryFullPath }}</span>
           <span>{{ provider.pullRequest.author ?? copy.unknownAuthor }}</span>
@@ -29,24 +28,20 @@ defineEmits<{ open: [] }>()
           <GcStatusPill data-ui="pr-inbox.local-badge" tone="neutral" :label="LOCAL_PULL_REQUEST_COPY.localBadge" />
           <span>{{ shortLocalOid(local.base_oid) }} → {{ shortLocalOid(local.head_oid) }}</span>
         </template>
-      </span>
-    </span>
-    <span class="pr-statuses">
+      </span></template>
+    <template #meta><span class="pr-statuses">
       <template v-if="provider">
         <GcStatusPill v-if="provider.pullRequest.reviewDecision !== null && provider.pullRequest.reviewDecision !== PR_REVIEW_DECISION_DEFAULT" :tone="PR_REVIEW_DECISION_TONE[provider.pullRequest.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[provider.pullRequest.reviewDecision]" data-ui="pr-inbox.review-state" />
         <GcStatusPill v-if="provider.isDraft" tone="neutral" :label="copy.draft" data-ui="pr-inbox.draft-state" />
       </template>
       <GcStatusPill v-else-if="local" tone="neutral" :label="LOCAL_PULL_REQUEST_COPY.state[local.state]" />
-    </span>
-  </GcButton>
+    </span></template>
+  </GcListRow>
 </template>
 
 <style scoped>
-.pr-row { display: flex; align-items: center; gap: var(--gc-size-10); width: 100%; height: 100%; border: 0; border-bottom: var(--gc-size-1) solid var(--gc-bd); border-radius: 0; padding: var(--gc-size-7) var(--gc-size-14); text-align: left; font-weight: 400; }
-.pr-row:hover { background: var(--gc-elev); }
 .pr-number { width: var(--gc-size-44); flex: none; color: var(--gc-tx3); font-family: var(--gc-font-mono); font-size: var(--gc-size-11_5); }
-.pr-copy { display: grid; min-width: 0; flex: 1; gap: var(--gc-size-3); }
-.pr-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-12); font-weight: 550; }
+.pr-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-12); font-weight: 550; }
 .pr-meta { display: flex; min-width: 0; gap: var(--gc-size-10); overflow: hidden; color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
 .pr-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-ci-failed { color: var(--gc-red); }

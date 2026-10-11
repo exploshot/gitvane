@@ -9,6 +9,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcExplorerRefRow from '@/components/organisms/GcExplorerRefRow.vue'
 import GcExplorerStashRow from '@/components/molecules/GcExplorerStashRow.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
@@ -153,13 +154,12 @@ const {
             </GcSectionHeader>
 
             <div v-else-if="row.kind === 'folder'" class="h-full px-gc-4">
-              <GcButton unstyled type="button" v-bind="treeItem(row) ?? {}" data-ui="explorer-folder" :data-folder="row.path" :aria-expanded="row.expanded" :title="row.path" data-tree-focus
-                class="explorer-tree-button" @click="toggleRow(row.key)">
-                <GcIcon name="chevron" size="branch" :class="row.expanded ? '' : '-rotate-90'" class="shrink-0" />
-                <GcIcon name="folder" size="nav" class="shrink-0" />
-                <span class="min-w-0 truncate">{{ row.label }}</span>
-                <span class="ml-auto shrink-0 text-gc-10 text-tx3">{{ row.count }}</span>
-              </GcButton>
+              <GcListRow v-bind="treeItem(row) ?? {}" data-ui="explorer-folder" :data-folder="row.path" :aria-expanded="row.expanded" :title="row.path" data-tree-focus
+                density="compact" class="h-full flex-1 rounded-gc-4 border-0" @click="toggleRow(row.key)">
+                <template #leading><GcIcon name="chevron" size="branch" :class="row.expanded ? '' : '-rotate-90'" /><GcIcon name="folder" size="nav" /></template>
+                <template #title>{{ row.label }}</template>
+                <template #meta>{{ row.count }}</template>
+              </GcListRow>
             </div>
 
             <GcExplorerRefRow v-else-if="row.kind === 'ref'" class="h-full" :branch="row.branch" :label="row.label" :tree-item="treeItem(row)"
@@ -169,13 +169,12 @@ const {
               @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
 
             <div v-else-if="row.kind === 'remote'" data-ui="explorer-remote-group" :data-remote="row.name" class="flex h-full min-w-0 items-center gap-gc-4 px-gc-4">
-              <GcButton unstyled type="button" v-bind="treeItem(row) ?? {}" data-ui="explorer-remote-toggle" :aria-expanded="row.expanded" :title="remoteDetail(row.name, row.url)" data-tree-focus
-                class="explorer-tree-button" @click="toggleRow(row.key)">
-                <GcIcon name="chevron" size="branch" :class="row.expanded ? '' : '-rotate-90'" class="shrink-0" />
-                <GcIcon name="remote" size="nav" class="shrink-0" />
-                <span class="shrink-0 text-tx">{{ row.name }}</span>
-                <GcStatusPill tone="info" :label="providerLabel(row.url)" class="min-w-0" />
-              </GcButton>
+              <GcListRow v-bind="treeItem(row) ?? {}" data-ui="explorer-remote-toggle" :aria-expanded="row.expanded" :title="remoteDetail(row.name, row.url)" data-tree-focus
+                density="compact" class="h-full flex-1 rounded-gc-4 border-0" @click="toggleRow(row.key)">
+                <template #leading><GcIcon name="chevron" size="branch" :class="row.expanded ? '' : '-rotate-90'" /><GcIcon name="remote" size="nav" /></template>
+                <template #title>{{ row.name }}</template>
+                <template #meta><GcStatusPill tone="info" :label="providerLabel(row.url)" /></template>
+              </GcListRow>
               <GcButton size="row" type="button" data-ui="explorer-remote-fetch" :aria-label="EXPLORER_COPY.fetchRemote(row.name)" :title="EXPLORER_COPY.fetchRemote(row.name)"
                 :disabled="fetchPending || !remoteNames.includes(row.name)"
                
@@ -195,19 +194,17 @@ const {
                 :class="worktreeValid(row.tree.row.worktree.branchName) ? 'ring-2 ring-teal' : ''"
                 @dragstart="startWorktreeDrag($event, row.tree.row.worktree.branchName)" @dragend="integration.end()"
                 @dragover="overWorktree($event, row.tree.row.worktree.branchName)" @drop="dropWorktree($event, row.tree.row.worktree.branchName)">
-                <GcExplorerAction v-if="row.tree.row.worktree.unavailableReason == null"
+                <GcListRow v-if="row.tree.row.worktree.unavailableReason == null"
                   v-bind="treeItem(row) ?? {}"
-                  :label="row.tree.row.worktree.branchName ?? WORKTREE_COPY.detached"
                   :title="visibleRepositoryText(row.tree.row.worktree.path)"
-                  :active="row.tree.row.state?.isCurrent === true"
+                  :selected="row.tree.row.state?.isCurrent === true"
                   :aria-current="row.tree.row.state?.isCurrent ? 'true' : undefined"
-                  icon="worktree"
-                  fill
+                  density="compact"
                   class="explorer-worktree-action"
                   data-ui="explorer-inspect-worktree"
                   data-tree-focus
                   @click="emit('inspectWorktree', row.tree.row.worktree.path)"
-                />
+                ><template #leading><GcIcon name="worktree" size="nav" /></template><template #title>{{ row.tree.row.worktree.branchName ?? WORKTREE_COPY.detached }}</template></GcListRow>
                 <span v-else class="min-w-0 truncate" />
                 <span data-ui="explorer-worktree-path" :title="visibleRepositoryText(row.tree.row.worktree.path)" class="explorer-worktree-path text-gc-10 text-tx3">{{ visibleRepositoryText(row.tree.row.worktree.path) }}</span>
                 <GcExplorerWorktreeControl v-if="row.tree.row.worktree.unavailableReason == null" :path="row.tree.row.worktree.path" :dirty-count="row.tree.dirtyCount" :missing="row.tree.missing"
@@ -219,20 +216,21 @@ const {
             </GcContextMenu>
 
             <div v-else-if="row.kind === 'submodule'" data-ui="explorer-submodule" class="h-full px-gc-4">
-              <GcExplorerAction
+              <GcListRow
                 v-bind="treeItem(row) ?? {}"
-                :label="row.entry.path"
                 :title="SUBMODULE_COPY.select(row.entry.path)"
-                :active="row.entry.path === selectedSubmodule"
+                :selected="row.entry.path === selectedSubmodule"
                 :aria-current="row.entry.path === selectedSubmodule ? 'true' : undefined"
-                icon="repository"
-                fill
+                density="compact"
+                class="h-full rounded-gc-4 border-0"
                 data-ui="explorer-inspect-submodule"
                 data-tree-focus
                 @click="emit('inspectSubmodule', row.entry.path)"
               >
-                <span class="truncate">{{ row.entry.presence.kind === 'refused' ? '' : SUBMODULE_PRESENCE_LABELS[row.entry.presence.kind] }}</span>
-              </GcExplorerAction>
+                <template #leading><GcIcon name="repository" size="nav" /></template>
+                <template #title>{{ row.entry.path }}</template>
+                <template #meta>{{ row.entry.presence.kind === 'refused' ? '' : SUBMODULE_PRESENCE_LABELS[row.entry.presence.kind] }}</template>
+              </GcListRow>
             </div>
 
             <div v-else-if="row.kind === 'subtree'" data-ui="explorer-subtrees.row" :title="subtreeDetail(row.entry)" class="flex h-full min-w-0 items-center gap-gc-4 px-gc-4">
@@ -245,8 +243,8 @@ const {
             </div>
 
             <div v-else-if="row.kind === 'host-sibling'" class="h-full px-gc-4">
-              <GcExplorerAction v-bind="treeItem(row) ?? {}" :label="EXPLORER_COPY.switchToRepository(row.label)" icon="repository" fill data-ui="explorer-remote-switch" data-tree-focus
-                @click="void openWorktreeInNewTab(row.endpoint)" />
+              <GcListRow v-bind="treeItem(row) ?? {}" :aria-label="EXPLORER_COPY.switchToRepository(row.label)" density="compact" class="h-full rounded-gc-4 border-0" data-ui="explorer-remote-switch" data-tree-focus
+                @click="void openWorktreeInNewTab(row.endpoint)"><template #leading><GcIcon name="repository" size="nav" /></template><template #title>{{ row.label }}</template></GcListRow>
             </div>
 
             <div v-else-if="row.tone === 'muted' || row.tone === 'status'" :data-ui="row.ui ?? undefined" :role="NOTE_ROLES[row.tone]" :title="row.text"
@@ -334,9 +332,6 @@ const {
 <style scoped>
 .explorer-overflow-cue { height: var(--gc-size-24); background: linear-gradient(to top, var(--gc-panel), transparent); }
 .explorer-head { background: color-mix(in srgb, var(--gc-teal) 4%, var(--gc-panel)); }
-.explorer-tree-button { display: flex; height: 100%; min-width: 0; flex: 1; align-items: center; gap: var(--gc-size-6); border-radius: var(--gc-size-4); padding: 0 var(--gc-size-8); text-align: left; font-size: var(--gc-size-12); color: var(--gc-tx2); }
-.explorer-tree-button:hover { background: var(--gc-elev2); }
-.explorer-tree-button:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: calc(-1 * var(--gc-size-2)); }
 .explorer-worktree-action { flex: 0 1 auto; width: auto; min-width: 0; max-width: 65%; }
 .explorer-worktree-path { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .explorer-manager { max-height: 50%; }

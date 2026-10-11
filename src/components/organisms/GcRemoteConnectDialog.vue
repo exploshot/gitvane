@@ -2,6 +2,7 @@
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, nextTick, ref, useId, watch } from 'vue'
 
@@ -257,18 +258,16 @@ defineExpose({ show, close })
               ref="hostListRoot" role="listbox" :aria-label="copy.hostsHeading" data-ui="remote-connect.host-list"
               class="flex max-h-gc-238 min-w-0 flex-col gap-gc-2 overflow-y-auto" @keydown="moveHostFocus"
             >
-              <GcButton unstyled
-                v-for="host in filteredHosts" :key="host.alias" type="button" role="option"
+              <GcListRow
+                v-for="host in filteredHosts" :key="host.alias" role="option"
                 data-ui="remote-connect.host-option" :data-host-alias="host.alias"
-                class="flex min-w-0 items-center gap-gc-8 rounded-gc-6 p-gc-8 text-left hover:bg-elev focus-visible:outline focus-visible:outline-ac"
+                density="compact" class="rounded-gc-6"
                 @click="selectHost(host)"
               >
-                <GcIcon name="remote" size="control" />
-                <span class="flex min-w-0 flex-col">
-                  <strong class="truncate text-gc-13 text-tx">{{ host.alias }}</strong>
-                  <small class="truncate text-gc-11 text-tx3">{{ describeSshConfigHost(host) }}</small>
-                </span>
-              </GcButton>
+                <template #leading><GcIcon name="remote" size="control" /></template>
+                <template #title><strong class="text-gc-13">{{ host.alias }}</strong></template>
+                <template #subtitle>{{ describeSshConfigHost(host) }}</template>
+              </GcListRow>
             </div>
             <GcEmptyState v-if="filteredHosts.length === 0" data-ui="remote-connect.host-no-match" icon="search" :line="copy.hostsNoMatch" />
             <p class="text-gc-10_5 text-tx3">{{ copy.hostsIncludeHint }}</p>

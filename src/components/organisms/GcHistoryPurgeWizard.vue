@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcRadio from '@/components/atoms/GcRadio.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -242,7 +243,7 @@ function addSelectedAuditPaths(): void {
         <GcButton size="sm" type="button" data-ui="history-purge.preview" :disabled="!validInput || busy" class="self-end" @click="purge.preview()">{{ busy ? copy.working : copy.preview }}</GcButton>
         <GcButton size="sm" type="button" data-ui="history-purge.load-previous" class="self-start" @click="repoPath !== null && purge.list(repoPath)">{{ copy.loadPrevious }}</GcButton>
         <section v-if="purges.length > 0" class="flex flex-col gap-gc-4"><GcSectionHeader variant="eyebrow" as="h3" :title="copy.previous" />
-          <GcButton size="sm" v-for="entry in purges" :key="entry.purgeId" type="button" class="self-start font-mono" @click="purge.openExisting(entry.purgeId)">{{ entry.purgeId }}</GcButton>
+          <GcListRow v-for="entry in purges" :key="entry.purgeId" density="compact" @click="purge.openExisting(entry.purgeId)"><template #title><span class="font-mono">{{ entry.purgeId }}</span></template></GcListRow>
         </section>
       </template>
       <template v-else-if="step === 'preview' || step === 'confirm'">

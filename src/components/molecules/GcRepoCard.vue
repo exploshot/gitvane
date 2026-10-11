@@ -6,6 +6,7 @@ import { useId } from 'vue'
 import { DASHBOARD_ROW_COPY, WORKSPACE_COPY } from '@/constants/dashboard'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 
 withDefaults(defineProps<{
   path: string
@@ -27,7 +28,7 @@ const statusId = useId()
 </script>
 
 <template>
-  <div :class="active ? 'bg-elev' : 'hover:bg-elev'" class="repo-row w-full" @click="!disabled && $emit('open')">
+  <GcListRow as="div" role="group" tabindex="-1" :selected="active" :disabled="disabled" class="repo-row" @click="$emit('open')">
     <GcButton unstyled type="button" :disabled="disabled" :aria-current="active ? 'true' : undefined" :aria-label="`${active ? WORKSPACE_COPY.resume : WORKSPACE_COPY.open}: ${name}`" :aria-describedby="`${pathId} ${summaryId} ${statusId}`" :title="path" class="repo-identity text-left focus-visible:outline focus-visible:outline-ac disabled:cursor-wait" @click.stop="$emit('open')">
       <GcIcon name="folder" size="card" class="shrink-0 text-tx2" />
       <span class="min-w-0 flex-1">
@@ -62,11 +63,11 @@ const statusId = useId()
         </template>
       </GcMenuButton>
     </span>
-  </div>
+  </GcListRow>
 </template>
 
 <style scoped>
-.repo-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) var(--gc-size-260); gap: var(--gc-size-8) var(--gc-size-16); align-items: center; padding: var(--gc-size-12) var(--gc-size-16); transition: background-color var(--gc-review-motion) ease-out; }
+.repo-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) var(--gc-size-260); gap: var(--gc-size-8) var(--gc-size-16); }
 .repo-identity { grid-column: 1 / 3; grid-row: 1; display: flex; align-items: center; gap: var(--gc-size-12); min-width: 0; }
 .repo-status-dot { width: var(--gc-size-6); height: var(--gc-size-6); flex: none; border-radius: 50%; background: var(--gc-tx3); }
 .repo-status-clean { background: var(--gc-green); }

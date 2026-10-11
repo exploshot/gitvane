@@ -8,6 +8,7 @@ import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useClock } from '@/composables/useClock'
@@ -149,18 +150,16 @@ function onKeydown(event: KeyboardEvent): void {
         @keydown="onKeydown"
       >
         <div role="presentation" class="relative" :style="{ height: `${totalHeightPx}px` }">
-          <GcButton unstyled
+          <GcListRow
             v-for="(pr, index) in visibleItems"
             :key="pr.id"
-            type="button"
             role="option"
             :data-pr-id="pr.id"
-            :aria-selected="pr.id === previewId"
+            :selected="pr.id === previewId"
             :aria-setsize="displayItems.length"
             :aria-posinset="range.first + index + 1"
             :tabindex="range.first + index === selectedIndex ? 0 : -1"
-            class="absolute inset-x-0 flex flex-col justify-center gap-gc-5 overflow-hidden border-b border-bd px-gc-14 text-left focus-visible:outline focus-visible:outline-ac hover:bg-elev"
-            :class="pr.id === previewId ? 'bg-acbg' : ''"
+            class="absolute inset-x-0 flex flex-col justify-center gap-gc-5 overflow-hidden"
             :style="{ top: `${(range.first + index) * rowHeightPx}px`, height: `${rowHeightPx}px` }"
             @click="selectPreview(range.first + index)"
           >
@@ -191,7 +190,7 @@ function onKeydown(event: KeyboardEvent): void {
               <GcStatusPill v-for="label in pr.labels ?? []" :key="label" tone="neutral" :label="label" class="max-w-gc-96" />
               <span v-if="pr.display.description !== null" class="min-w-0 truncate">{{ pr.display.description }}</span>
             </span>
-          </GcButton>
+          </GcListRow>
         </div>
       </div>
       <aside v-if="selectedPreview !== null" class="w-2/5 min-w-gc-280 max-w-md overflow-y-auto border-l border-bd bg-panel max-md:max-h-gc-260 max-md:w-full max-md:min-w-0 max-md:border-l-0 max-md:border-t" :aria-label="PR_DASHBOARD_COPY.preview" data-ui="pull-request-preview">

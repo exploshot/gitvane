@@ -6,6 +6,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { useAgentBusStore } from '@/stores/agentBus'
@@ -59,9 +60,10 @@ function releaseHeld(entry: BusConversationEntry): void {
           <GcEmptyState v-if="bus.threads.length === 0" icon="agents" :line="AGENT_BUS_COPY.empty" />
           <ul v-else>
             <li v-for="thread in bus.threads" :key="thread.id">
-              <GcButton size="row" :data-ui="`agent-bus.thread.${thread.id}`" @click="bus.selectThread(thread.id)">
-                {{ thread.id }} ({{ thread.messages.length }})
-              </GcButton>
+              <GcListRow density="compact" :selected="bus.selectedThreadId === thread.id" :data-ui="`agent-bus.thread.${thread.id}`" @click="bus.selectThread(thread.id)">
+                <template #title>{{ thread.id }}</template>
+                <template #meta>{{ thread.messages.length }}</template>
+              </GcListRow>
             </li>
           </ul>
           <GcButton v-if="bus.hasMore" size="row" data-ui="agent-bus.more" @click="bus.loadMore">{{ AGENT_BUS_COPY.more }}</GcButton>

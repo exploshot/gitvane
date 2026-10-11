@@ -478,7 +478,7 @@ impl ReadOperation {
             Self::CommitIdentity { .. } => GitOperationKind::Read,
             Self::DestructivePreview { .. } => GitOperationKind::Read,
             Self::ContextTarget { .. } => GitOperationKind::Read,
-            Self::CommitGraph { .. } => GitOperationKind::HeavyRead,
+            Self::CommitGraph { .. } => GitOperationKind::InitialGraph,
             Self::Branches { .. } => GitOperationKind::Read,
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
             Self::Tags { .. } => GitOperationKind::Read,

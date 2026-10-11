@@ -749,6 +749,7 @@ fn require_read_kind(kind: GitOperationKind) -> shared_errors::Result<()> {
         | GitOperationKind::IndexedRead
         | GitOperationKind::Refresh
         | GitOperationKind::HeavyRead
+        | GitOperationKind::InitialGraph
         | GitOperationKind::BackgroundRead => Ok(()),
         GitOperationKind::Mutation
         | GitOperationKind::TransportMutation

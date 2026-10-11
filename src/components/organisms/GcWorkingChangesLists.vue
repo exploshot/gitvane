@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
@@ -237,20 +239,20 @@ onScopeDispose(() => { generation += 1 })
     <GcFileSearch v-model="query" :matched="matched" :total="total" />
     <section v-for="group in groups" :key="group.comparison" class="changes-group" :class="{ collapsed: !expanded[group.comparison] || !group.loading && group.total === 0 }" :data-comparison="group.comparison">
       <div class="changes-heading">
-        <button type="button" class="changes-disclosure" :aria-expanded="expanded[group.comparison] && (group.loading || group.total > 0)" :aria-controls="`${groupId}-${group.comparison}`" :aria-busy="group.loading" @click="expanded[group.comparison] = !expanded[group.comparison]">
+        <GcButton unstyled type="button" class="changes-disclosure" :aria-expanded="expanded[group.comparison] && (group.loading || group.total > 0)" :aria-controls="`${groupId}-${group.comparison}`" :aria-busy="group.loading" @click="expanded[group.comparison] = !expanded[group.comparison]">
           <GcIcon :name="expanded[group.comparison] && (group.loading || group.total > 0) ? 'chevronDown' : 'chevronRight'" aria-hidden="true" size="utility" />
           <span>{{ group.title }}</span>
           <span class="changes-count">{{ group.total }}</span>
-        </button>
-        <button v-if="stagingEnabled && group.comparison === 'workdirToIndex'" type="button" class="changes-bulk-action changes-bulk-action-stage" :disabled="mutateFiles === undefined || bulkPending || group.rows.length === 0" data-stage-all @click.stop="mutateAll(group.comparison)">{{ query.trim() ? STAGING_COPY.stageFiltered : STAGING_COPY.stageAll }}</button>
-        <button v-if="stagingEnabled && group.comparison === 'indexToHead'" type="button" class="changes-bulk-action changes-bulk-action-unstage" :disabled="mutateFiles === undefined || bulkPending || group.rows.length === 0" data-unstage-all @click.stop="mutateAll(group.comparison)">{{ query.trim() ? STAGING_COPY.unstageFiltered : STAGING_COPY.unstageAll }}</button>
+        </GcButton>
+        <GcButton unstyled v-if="stagingEnabled && group.comparison === 'workdirToIndex'" type="button" class="changes-bulk-action changes-bulk-action-stage" :disabled="mutateFiles === undefined || bulkPending || group.rows.length === 0" data-stage-all @click.stop="mutateAll(group.comparison)">{{ query.trim() ? STAGING_COPY.stageFiltered : STAGING_COPY.stageAll }}</GcButton>
+        <GcButton unstyled v-if="stagingEnabled && group.comparison === 'indexToHead'" type="button" class="changes-bulk-action changes-bulk-action-unstage" :disabled="mutateFiles === undefined || bulkPending || group.rows.length === 0" data-unstage-all @click.stop="mutateAll(group.comparison)">{{ query.trim() ? STAGING_COPY.unstageFiltered : STAGING_COPY.unstageAll }}</GcButton>
       </div>
       <div v-show="expanded[group.comparison] && (group.loading || group.total > 0)" :id="`${groupId}-${group.comparison}`" :ref="element => setViewport(group.comparison, element)" class="changes-files" data-diff-stats-list @scroll="virtualRows[group.comparison].onScroll">
         <div class="changes-virtual-space" :style="{ height: `${virtualRows[group.comparison].totalHeightPx.value}px` }">
           <GcContextMenu v-for="(row, index) in virtualRows[group.comparison].visibleItems.value" :key="row.path" :label="row.path" :actions="fileActions(group.comparison, row.path)" class="changes-virtual-row" :style="{ top: `${(virtualRows[group.comparison].range.value.first + index) * COMMIT_ROW_HEIGHT_PX}px`, height: `${COMMIT_ROW_HEIGHT_PX}px` }" @select="chooseFileAction($event, row.path, group.comparison)">
             <div class="changes-file-action-row" @keydown="onFileShortcut($event, row.path, group.comparison)">
               <GcCommitFileRow :file="row.file" :path="row.path" :stats="group.stats[row.path]" :updating="group.updating?.has(row.path) ?? false" :selected="group.active && row.path === selectedPath" @select="path => emit('select', path, group.comparison)" />
-              <button
+              <GcButton unstyled
                 type="button"
                 class="changes-file-action"
                 :class="group.comparison === 'workdirToIndex' ? 'changes-file-action-stage' : 'changes-file-action-unstage'"
@@ -258,13 +260,13 @@ onScopeDispose(() => { generation += 1 })
                 :aria-label="group.comparison === 'workdirToIndex' ? STAGING_COPY.stageFile(row.path) : STAGING_COPY.unstageFile(row.path)"
                 :data-staging-verb="group.comparison === 'workdirToIndex' ? 'stage' : 'unstage'"
                 @click="chooseFileAction(group.comparison === 'workdirToIndex' ? 'stage' : 'unstage', row.path, group.comparison)"
-              >{{ group.comparison === 'workdirToIndex' ? STAGING_COPY.stageGlyph : STAGING_COPY.unstageGlyph }}</button>
+              >{{ group.comparison === 'workdirToIndex' ? STAGING_COPY.stageGlyph : STAGING_COPY.unstageGlyph }}</GcButton>
             </div>
           </GcContextMenu>
         </div>
-        <p v-if="!group.loading && group.rows.length === 0 && group.error === null" class="changes-message" data-changes-empty>{{ query.trim() ? FILE_SEARCH_COPY.empty : group.empty }}</p>
+        <GcEmptyState v-if="!group.loading && group.rows.length === 0 && group.error === null" icon="folder" :line="query.trim() ? FILE_SEARCH_COPY.empty : group.empty" class="changes-message" data-changes-empty />
       </div>
-      <div v-if="group.error" class="changes-error"><button type="button" @click="loadPeer">{{ copy.retry }}</button></div>
+      <div v-if="group.error" class="changes-error"><GcButton unstyled type="button" @click="loadPeer">{{ copy.retry }}</GcButton></div>
     </section>
   </div>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -61,7 +62,7 @@ function submit(): void {
       </fieldset>
       <label class="rv-finish-summary">
         <span>{{ copy.summaryLabel }}</span>
-        <textarea :value="summary" :maxlength="MAX_REVIEW_SUMMARY_BYTES" rows="4" :placeholder="copy.summaryPlaceholder" :disabled="submitting" @input="updateSummary" />
+        <GcTextarea :value="summary" :maxlength="MAX_REVIEW_SUMMARY_BYTES" rows="4" :placeholder="copy.summaryPlaceholder" :disabled="submitting" @input="updateSummary" />
       </label>
 
       <div class="rv-finish-pending">

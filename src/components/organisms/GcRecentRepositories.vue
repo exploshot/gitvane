@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 
@@ -114,20 +115,20 @@ defineExpose({ showAllRepositories })
       <GcButton v-if="repositories.length > 0" variant="ghost" size="row" :disabled="refreshing" class="ml-auto gap-gc-6" @click="dashboard.refresh()">
         {{ WORKSPACE_COPY.refresh }}
       </GcButton>
-      <button v-if="repositories.length > RECENT_REPOSITORIES_PREVIEW && !showAll && !statusIssuesOnly && !attentionOnly" type="button" class="text-gc-12 text-ac2 focus-visible:outline focus-visible:outline-ac" @click="showAllRepositories">
+      <GcButton unstyled v-if="repositories.length > RECENT_REPOSITORIES_PREVIEW && !showAll && !statusIssuesOnly && !attentionOnly" type="button" class="text-gc-12 text-ac2 focus-visible:outline focus-visible:outline-ac" @click="showAllRepositories">
         {{ DASHBOARD_COPY.allRepositories }}
-      </button>
+      </GcButton>
     </div>
     <div v-if="repositories.length > 0" class="border-b border-bd2 px-gc-16 pb-gc-14">
-      <input v-model="query" type="search" :aria-label="WORKSPACE_COPY.filter" :placeholder="WORKSPACE_COPY.filter" class="h-gc-32 w-full rounded-gc-6 border border-bd bg-bg px-gc-10 text-gc-12 text-tx placeholder:text-tx2 outline-none focus:border-ac">
+      <GcTextInput v-model="query" type="search" :aria-label="WORKSPACE_COPY.filter" :placeholder="WORKSPACE_COPY.filter" class="h-gc-32 w-full rounded-gc-6 border border-bd bg-bg px-gc-10 text-gc-12 text-tx placeholder:text-tx2 outline-none focus:border-ac" />
       <div v-if="statusIssuesOnly || attentionOnly" class="mt-gc-8 flex flex-wrap items-center justify-between gap-gc-8 text-gc-12">
         <span class="repository-filter-chip">{{ attentionOnly ? WORKSPACE_COPY.attention : DASHBOARD_ATTENTION_COPY.statusFilter }} · {{ attentionOnly ? attentionPathSet.size : statusIssues.length }}</span>
-        <button type="button" class="text-ac2 focus-visible:outline focus-visible:outline-ac" @click="showAllRepositories">{{ DASHBOARD_ATTENTION_COPY.clearStatusFilter }}</button>
+        <GcButton unstyled type="button" class="text-ac2 focus-visible:outline focus-visible:outline-ac" @click="showAllRepositories">{{ DASHBOARD_ATTENTION_COPY.clearStatusFilter }}</GcButton>
       </div>
     </div>
     <GcEmptyState v-if="repositories.length === 0" icon="folder" :line="DASHBOARD_COPY.noRecent" :detail="DASHBOARD_COPY.noRecentDetail" />
     <div v-else-if="visibleRepositories.length === 0 && attentionOnly && checking" />
-    <p v-else-if="visibleRepositories.length === 0" class="p-gc-14 text-gc-12 text-tx2">{{ statusIssuesOnly && statusIssues.length === 0 ? DASHBOARD_ATTENTION_COPY.statusFilterClear : attentionOnly && attentionPathSet.size === 0 ? attentionEmptyMessage : WORKSPACE_COPY.noMatches }}</p>
+    <GcEmptyState v-else-if="visibleRepositories.length === 0" icon="search" :line="statusIssuesOnly && statusIssues.length === 0 ? DASHBOARD_ATTENTION_COPY.statusFilterClear : attentionOnly && attentionPathSet.size === 0 ? attentionEmptyMessage : WORKSPACE_COPY.noMatches" />
     <div v-else ref="repositoryList" class="repository-scroll divide-y divide-bd2 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-ac" role="region" :aria-label="WORKSPACE_COPY.recent" tabindex="0">
       <div aria-hidden="true" class="repository-column-labels">
         <span class="repository-identity-label">{{ DASHBOARD_ROW_COPY.repository }}</span>

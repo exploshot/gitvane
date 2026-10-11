@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcTextarea from '@/components/atoms/GcTextarea.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, nextTick, ref, toRef, useId, watch } from 'vue'
 
 import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
@@ -38,8 +41,8 @@ const { gaps, hasExpanded } = context
 defineSlots<{ actions(props: { hunk: DiffHunk; selection: HunkSelection | null; selectedCount: number }): unknown }>()
 
 const editorId = useId()
-const editorRef = ref<HTMLTextAreaElement | null>(null)
-const editButtonRef = ref<HTMLButtonElement | null>(null)
+const editorRef = ref<InstanceType<typeof GcTextarea> | null>(null)
+const editButtonRef = ref<InstanceType<typeof GcButton> | null>(null)
 const editableFile = computed<boolean>(previous => props.file === undefined
   ? previous === true : !props.file.binary)
 const canEdit = computed(() => props.editable === true && props.save !== undefined && editableFile.value)
@@ -99,7 +102,7 @@ function onInput(event: Event): void {
     :data-staging-ready="stagingReady"
   >
     <header>
-      <button
+      <GcButton unstyled
         data-ui="repo.diff.close"
         :aria-label="copy.closeDiff"
         @click="emit('close')"
@@ -107,26 +110,26 @@ function onInput(event: Event): void {
         <GcIcon
           name="x"
           aria-hidden="true"
-        />
-      </button>
+       />
+      </GcButton>
       <span
         class="path"
         :title="path"
       >
         {{ path }}
       </span>
-      <button
+      <GcButton unstyled
         :aria-pressed="mode === 'unified'"
         @click="mode = 'unified'"
       >
         {{ copy.unified }}
-      </button>
-      <button
+      </GcButton>
+      <GcButton unstyled
         :aria-pressed="mode === 'split'"
         @click="mode = 'split'"
       >
         {{ copy.split }}
-      </button>
+      </GcButton>
     </header>
     <div class="comparison">
       <span>
@@ -140,7 +143,7 @@ function onInput(event: Event): void {
         >
           {{ SOURCE_EDIT_COPY.readOnly }}
         </span>
-        <button
+        <GcButton unstyled
           v-else
           ref="editButtonRef"
           data-ui="repo.diff.edit"
@@ -149,23 +152,23 @@ function onInput(event: Event): void {
           @click="editor.openEditor"
         >
           {{ SOURCE_EDIT_COPY.edit }}
-        </button>
+        </GcButton>
         <GcTooltip
           v-if="hasExpanded"
           v-slot="{ describedBy }"
           :text="DIFF_CONTEXT_COPY.less"
         >
-          <button
+          <GcButton unstyled
             data-ui="repo.diff.less-context"
             :aria-describedby="describedBy"
             @click="context.showLessAll"
           >
             {{ DIFF_CONTEXT_COPY.less }}
-          </button>
+          </GcButton>
         </GcTooltip>
-        <button @click="emit('focus')">
+        <GcButton unstyled @click="emit('focus')">
           {{ focused ? copy.restoreDiff : copy.focusDiff }}
-        </button>
+        </GcButton>
       </div>
     </div>
     <GcDiffComparisonLabels v-if="mode === 'split' && editorPhase === 'closed'" :target="target ?? file?.context?.target ?? null" />
@@ -182,9 +185,9 @@ function onInput(event: Event): void {
         {{ SOURCE_EDIT_COPY.label }} — {{ path }}
       </label>
       <div v-if="loading" />
-      <div v-else-if="error"><button type="button" data-ui="repo.diff.retry" class="ml-gc-8 underline" @click="emit('retry')">{{ copy.retry }}</button></div>
+      <div v-else-if="error"><GcButton unstyled type="button" data-ui="repo.diff.retry" class="ml-gc-8 underline" @click="emit('retry')">{{ copy.retry }}</GcButton></div>
 
-      <textarea
+      <GcTextarea
         v-if="editorPhase !== 'unavailable' && editorPhase !== 'loading'"
         :id="editorId"
         ref="editorRef"
@@ -196,7 +199,7 @@ function onInput(event: Event): void {
         :aria-busy="editorBlocked"
         spellcheck="false"
         @input="onInput"
-      />
+     />
       <div class="editor-actions">
         <span
           v-if="dirty"
@@ -211,29 +214,29 @@ function onInput(event: Event): void {
         >
           {{ SOURCE_EDIT_COPY.saving }}
         </span>
-        <button
+        <GcButton unstyled
           v-if="stale"
           data-ui="repo.diff.editor-reload"
           :disabled="editorBlocked"
           @click="editor.reload"
         >
           {{ SOURCE_EDIT_COPY.reload }}
-        </button>
-        <button
+        </GcButton>
+        <GcButton unstyled
           v-if="editorPhase !== 'unavailable'"
           data-ui="repo.diff.editor-save"
           :disabled="editorBlocked || !dirty"
           @click="editor.submit"
         >
           {{ SOURCE_EDIT_COPY.save }}
-        </button>
-        <button
+        </GcButton>
+        <GcButton unstyled
           data-ui="repo.diff.editor-cancel"
           :disabled="editorPhase === 'saving'"
           @click="editorPhase === 'unavailable' ? editor.dismiss() : editor.cancelEditor()"
         >
           {{ SOURCE_EDIT_COPY.cancel }}
-        </button>
+        </GcButton>
       </div>
     </section>
     <div
@@ -241,13 +244,8 @@ function onInput(event: Event): void {
       class="code-scroll"
     >
       <div v-if="loading" />
-      <div v-else-if="error"><button type="button" data-ui="repo.diff.retry" class="ml-gc-8 underline" @click="emit('retry')">{{ copy.retry }}</button></div>
-      <p
-        v-else
-        class="p-gc-12 text-tx3"
-      >
-        {{ DIFF_COPY.empty }}
-      </p>
+      <div v-else-if="error"><GcButton unstyled type="button" data-ui="repo.diff.retry" class="ml-gc-8 underline" @click="emit('retry')">{{ copy.retry }}</GcButton></div>
+      <GcEmptyState v-else icon="folder" :line="DIFF_COPY.empty" />
     </div>
     <div
       v-else
@@ -291,7 +289,7 @@ function onInput(event: Event): void {
                 :hunk="hunk"
                 :selection="selection"
                 :selected-count="selectedCount"
-              />
+             />
             </template>
           </GcVirtualDiff>
         </template>
@@ -316,7 +314,7 @@ function onInput(event: Event): void {
             :hunk="hunk"
             :selection="selection"
             :selected-count="selectedCount"
-          />
+         />
         </template>
       </GcVirtualDiff>
     </div>

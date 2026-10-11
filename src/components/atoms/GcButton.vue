@@ -13,7 +13,11 @@ withDefaults(defineProps<{
 
 const button = ref<HTMLButtonElement | null>(null)
 
-defineExpose({ focus: () => button.value?.focus(), element: button })
+defineExpose({
+  focus: () => button.value?.focus(),
+  scrollIntoView: (options?: ScrollIntoViewOptions) => button.value?.scrollIntoView(options),
+  element: button,
+})
 </script>
 
 <template>
@@ -21,7 +25,8 @@ defineExpose({ focus: () => button.value?.focus(), element: button })
     ref="button"
     :type="type"
     :disabled="disabled"
-    :class="unstyled ? undefined : [BUTTON_VARIANTS[variant], BUTTON_SIZES[size], 'inline-flex shrink-0 items-center justify-center border font-semibold focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed']"
+    :class="unstyled ? '' : [BUTTON_VARIANTS[variant], BUTTON_SIZES[size], 'inline-flex shrink-0 items-center justify-center border font-semibold']"
+    class="focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed"
   >
     <slot />
   </button>

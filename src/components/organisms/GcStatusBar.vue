@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { storeToRefs } from 'pinia'
@@ -57,6 +58,6 @@ const reviewLabel = computed(() => {
     <GcMessages />
     <span class="min-w-0 flex-1" aria-hidden="true" />
     <span class="font-mono">{{ SHELL_COPY.encoding }}</span>
-    <button type="button" data-ui="status-bar.shortcuts" class="shrink-0 font-mono hover:text-tx" @click="openShortcutsModal">{{ shortcutsButtonLabel }}</button>
+    <GcButton unstyled type="button" data-ui="status-bar.shortcuts" class="shrink-0 font-mono hover:text-tx" @click="openShortcutsModal">{{ shortcutsButtonLabel }}</GcButton>
   </footer>
 </template>

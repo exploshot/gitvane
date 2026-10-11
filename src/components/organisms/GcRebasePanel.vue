@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
@@ -103,16 +105,16 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
         <fieldset :disabled="session.busy || !!session.execution?.pause || session.executionFailed || loadState !== 'ready'" class="flex flex-col gap-gc-8">
           <label class="flex flex-col gap-gc-4 text-gc-12 text-tx2">
             {{ REBASE_COPY.upstream }}
-            <input v-model="session.upstreamOid" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx">
+            <GcTextInput v-model="session.upstreamOid" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" />
           </label>
           <label class="flex flex-col gap-gc-4 text-gc-12 text-tx2">
             {{ REBASE_COPY.head }}
-            <input v-model="session.headOid" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx">
+            <GcTextInput v-model="session.headOid" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" />
           </label>
           <GcButton :disabled="recoveriesLoading || !session.upstreamOid.trim() || !session.headOid.trim()" @click="rebase.buildPlan(repoPath)">{{ REBASE_COPY.build }}</GcButton>
         </fieldset>
         <template v-if="session.plan">
-          <p v-if="!rows.length" class="text-gc-13 text-tx2">{{ REBASE_COPY.empty }}</p>
+          <GcEmptyState v-if="!rows.length" icon="clock" :line="REBASE_COPY.empty" />
           <nav v-if="pageCount > 1" class="flex gap-gc-8" :aria-label="REBASE_COPY.heading">
             <GcButton data-rebase-steps-previous :disabled="currentPage === 0" @click="stepPage = currentPage - 1">{{ REBASE_COPY.previousSteps }}</GcButton>
             <GcButton data-rebase-steps-next :disabled="currentPage + 1 >= pageCount" @click="stepPage = currentPage + 1">{{ REBASE_COPY.nextSteps }}</GcButton>
@@ -125,7 +127,7 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
               @action="rebase.changeAction(repoPath, currentPage * REBASE_STEP_PAGE_SIZE + index, $event)"
               @message="rebase.changeMessage(repoPath, currentPage * REBASE_STEP_PAGE_SIZE + index, $event)"
               @move="rebase.moveStep(repoPath, currentPage * REBASE_STEP_PAGE_SIZE + index, $event)"
-            />
+           />
           </ol>
           <GcButton :disabled="locked || recoveriesLoading || !rows.length" variant="primary" @click="rebase.executePlan(repoPath, activeTabId)">{{ REBASE_COPY.execute }}</GcButton>
         </template>

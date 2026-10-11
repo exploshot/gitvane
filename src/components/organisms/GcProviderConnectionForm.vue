@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import GcTextarea from '@/components/atoms/GcTextarea.vue'
+import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
@@ -140,10 +143,10 @@ function connect(): void {
     <p class="provider-help">{{ copy.signInHelp }}</p>
     <template v-if="configured">
       <label class="provider-scope">{{ copy.signInScopeLabel }}
-        <select v-model="scopeProfile" :disabled="busy || signingIn">
+        <GcSelect v-model="scopeProfile" :disabled="busy || signingIn">
           <option value="full">{{ copy.signInFull }}</option>
           <option value="readOnly">{{ copy.signInReadOnly }}</option>
-        </select>
+        </GcSelect>
       </label>
       <div class="provider-sign-in">
         <GcButton variant="primary" :disabled="busy || signingIn || !githubReady" @click="signIn('gitHub')">{{ copy.signInGithub }}</GcButton>
@@ -176,23 +179,23 @@ function connect(): void {
       <form class="provider-token" @submit.prevent="connect">
         <div class="provider-form-grid">
           <label>{{ copy.provider }}
-            <select v-model="kind" :disabled="blocked"><option value="gitHub">{{ copy.github }}</option><option value="gitLab">{{ copy.gitlab }}</option></select>
+            <GcSelect v-model="kind" :disabled="blocked"><option value="gitHub">{{ copy.github }}</option><option value="gitLab">{{ copy.gitlab }}</option></GcSelect>
           </label>
           <label>{{ copy.hosting }}
-            <select v-model="deployment" :disabled="blocked"><option value="cloud">{{ copy.cloud }}</option><option value="selfHosted">{{ copy.selfHosted }}</option></select>
+            <GcSelect v-model="deployment" :disabled="blocked"><option value="cloud">{{ copy.cloud }}</option><option value="selfHosted">{{ copy.selfHosted }}</option></GcSelect>
           </label>
-          <label>{{ copy.apiOrigin }}<input v-model="apiOrigin" :disabled="blocked" type="url" required spellcheck="false"></label>
-          <label>{{ copy.webOrigin }}<input v-model="webOrigin" :disabled="blocked" type="url" required spellcheck="false"></label>
+          <label>{{ copy.apiOrigin }}<GcTextInput v-model="apiOrigin" :disabled="blocked" type="url" required spellcheck="false" /></label>
+          <label>{{ copy.webOrigin }}<GcTextInput v-model="webOrigin" :disabled="blocked" type="url" required spellcheck="false" /></label>
           <label>{{ copy.tokenKind }}
-            <select v-model="tokenKind" :disabled="blocked"><option value="personalAccess">{{ copy.personal }}</option><option value="oAuth">{{ copy.oauth }}</option></select>
+            <GcSelect v-model="tokenKind" :disabled="blocked"><option value="personalAccess">{{ copy.personal }}</option><option value="oAuth">{{ copy.oauth }}</option></GcSelect>
           </label>
-          <label>{{ copy.token }}<input v-model="token" :disabled="blocked" type="password" autocomplete="off" maxlength="4096" required spellcheck="false"></label>
+          <label>{{ copy.token }}<GcTextInput v-model="token" :disabled="blocked" type="password" autocomplete="off" maxlength="4096" required spellcheck="false" /></label>
         </div>
         <p class="provider-help">{{ copy.tokenHelp }}</p>
         <details>
           <summary>{{ copy.transport }}</summary>
-          <label>{{ copy.proxy }}<input v-model="proxy" :disabled="blocked" type="url" spellcheck="false"></label>
-          <label>{{ copy.ca }}<textarea v-model="trustedRootPem" :disabled="blocked" rows="4" spellcheck="false" /></label>
+          <label>{{ copy.proxy }}<GcTextInput v-model="proxy" :disabled="blocked" type="url" spellcheck="false" /></label>
+          <label>{{ copy.ca }}<GcTextarea v-model="trustedRootPem" :disabled="blocked" rows="4" spellcheck="false" /></label>
         </details>
         <GcButton :disabled="blocked || !token.trim() || !apiOrigin.trim() || !webOrigin.trim()" @click="connect">{{ busy ? copy.loading : copy.connect }}</GcButton>
       </form>

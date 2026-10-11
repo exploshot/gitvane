@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, nextTick, ref, useId, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -25,7 +28,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ 'update:modelValue': [string] }>()
 
 const browser = useRemoteDirectoryBrowser()
-const inputEl = ref<HTMLInputElement | null>(null)
+const inputEl = ref<InstanceType<typeof GcTextInput> | null>(null)
 const panelOpen = ref(false)
 const highlightedIndex = ref(-1)
 const listboxId = `remote-directory-listbox-${useId()}`
@@ -172,7 +175,7 @@ defineExpose({ focus })
 <template>
   <div class="flex min-w-0 flex-col gap-gc-4" data-ui="remote-connect.directory-field">
     <div class="flex min-w-0 gap-gc-6">
-      <input
+      <GcTextInput
         ref="inputEl" type="text" required :value="modelValue" :placeholder="placeholder" :disabled="disabled"
         :data-ui="dataUi" :aria-invalid="invalid" :aria-describedby="describedBy" role="combobox" aria-autocomplete="list"
         :aria-expanded="panelOpen" :aria-controls="listboxId"
@@ -180,25 +183,25 @@ defineExpose({ focus })
         class="min-w-0 flex-1 rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
         autocomplete="off" spellcheck="false"
         @input="onInput" @keydown="onKeydown" @blur="onBlur"
-      >
-      <button
+      />
+      <GcButton unstyled
         type="button" data-ui="remote-connect.directory-browse" :disabled="disabled || !browsable"
         :aria-label="copy.pathBrowseLabel"
         class="shrink-0 rounded-gc-6 border border-bd px-gc-8 text-gc-11_5 text-tx2 hover:bg-elev disabled:opacity-dimmed"
         @mousedown.prevent @click="openBrowse"
       >
         {{ copy.pathBrowse }}
-      </button>
+      </GcButton>
     </div>
 
     <div v-if="panelOpen" class="flex flex-col gap-gc-6 rounded-gc-6 border border-bd bg-elev p-gc-8" data-ui="remote-connect.directory-picker">
       <div class="flex items-center gap-gc-6">
-        <button
+        <GcButton unstyled
           type="button" data-ui="remote-connect.directory-up" :disabled="!canGoUp" :aria-label="copy.pickerUpLabel"
           class="shrink-0 rounded-gc-4 p-gc-2 hover:bg-panel disabled:opacity-dimmed" @mousedown.prevent @click="goUp"
         >
           <GcIcon name="chevron" size="tiny" class="rotate-180" />
-        </button>
+        </GcButton>
         <span :id="currentPathId" data-ui="remote-connect.directory-current-path" class="min-w-0 flex-1 truncate text-gc-11_5 text-tx2">
           {{ currentPathLabel }}
         </span>
@@ -210,9 +213,7 @@ defineExpose({ focus })
 
 
       <template v-else>
-        <p v-if="visibleEntries.length === 0" data-ui="remote-connect.directory-empty" class="text-gc-11_5 text-tx3">
-          {{ copy.pickerEmpty }}
-        </p>
+        <GcEmptyState v-if="visibleEntries.length === 0" data-ui="remote-connect.directory-empty" icon="folder" :line="copy.pickerEmpty" />
         <ul
           v-else :id="listboxId" role="listbox" :aria-labelledby="currentPathId" data-ui="remote-connect.directory-list"
           class="flex max-h-gc-150 flex-col gap-gc-2 overflow-y-auto"

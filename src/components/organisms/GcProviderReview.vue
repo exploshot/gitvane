@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcTextarea from '@/components/atoms/GcTextarea.vue'
+import GcSelect from '@/components/atoms/GcSelect.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -214,9 +217,9 @@ function updateAction(event: Event): void {
       </div>
     </div>
     <nav class="review-tabs" :aria-label="copy.review">
-      <button type="button" :class="{ active: section === 'files' }" @click="section = 'files'">{{ copy.files }} ({{ filesCountLabel }})</button>
-      <button type="button" :class="{ active: section === 'comments' }" @click="section = 'comments'">{{ copy.comments }} ({{ detail.comments.items.length }})</button>
-      <button type="button" :class="{ active: section === 'checks' }" @click="section = 'checks'">{{ copy.checks }} ({{ checks.length }})</button>
+      <GcButton unstyled type="button" :class="{ active: section === 'files' }" @click="section = 'files'">{{ copy.files }} ({{ filesCountLabel }})</GcButton>
+      <GcButton unstyled type="button" :class="{ active: section === 'comments' }" @click="section = 'comments'">{{ copy.comments }} ({{ detail.comments.items.length }})</GcButton>
+      <GcButton unstyled type="button" :class="{ active: section === 'checks' }" @click="section = 'checks'">{{ copy.checks }} ({{ checks.length }})</GcButton>
     </nav>
     <div v-if="section === 'constellation'" class="review-constellation-host"><slot name="constellation" /></div>
     <div v-else-if="section === 'files'" class="review-files">
@@ -239,7 +242,7 @@ function updateAction(event: Event): void {
       <GcButton size="row" :data-ui="`review-bus.open.${group.key}`" @click="openAgentThread(group)">{{ AGENT_BUS_COPY.openReviewThread }}</GcButton>
       </div>
       <GcButton v-if="detail.comments.nextCursor" :disabled="busy" @click="emit('more', 'comments')">{{ copy.more }}</GcButton>
-      <p v-if="!detail.comments.items.length" class="review-empty">{{ copy.noComments }}</p>
+      <GcEmptyState v-if="!detail.comments.items.length" icon="messageSquare" :line="copy.noComments" class="review-empty" />
     </div>
     <div v-else class="review-checks">
       <GcCiInsights :repository="ciRepository" :number="detail.request.number" :repo-path="linkedRepositoryPath ?? null" />
@@ -256,15 +259,15 @@ function updateAction(event: Event): void {
       </section>
       <GcButton v-if="detail.checks.nextCursor" :disabled="busy" @click="emit('more', 'checks')">{{ copy.more }} · {{ copy.checks }}</GcButton>
       <GcButton v-if="detail.statuses.nextCursor" :disabled="busy" @click="emit('more', 'statuses')">{{ copy.more }}</GcButton>
-      <p v-if="!checks.length" class="review-empty">{{ copy.noChecks }}</p>
+      <GcEmptyState v-if="!checks.length" icon="check" :line="copy.noChecks" class="review-empty" />
     </div>
     <form v-if="!hasDraftRecord && reviewComposerOpen" ref="reviewForm" class="review-submit" @submit.prevent="emit('submit')">
       <h3>{{ copy.review }}</h3>
-      <label>{{ copy.reviewBody }}<textarea :value="draft" rows="4" maxlength="65536" :disabled="submitting" @input="updateDraft" /></label>
+      <label>{{ copy.reviewBody }}<GcTextarea :value="draft" rows="4" maxlength="65536" :disabled="submitting" @input="updateDraft" /></label>
       <p v-if="approvalWithoutComment" class="review-submit-note">{{ copy.gitlabApproval }}</p>
       <div class="review-submit-actions">
         <GcButton :disabled="submitting" @click="closeReviewComposer">{{ draftCopy.cancel }}</GcButton>
-        <select :value="action" :disabled="submitting" :aria-label="copy.review" @change="updateAction"><option v-for="choice in detail.actions" :key="choice" :value="choice">{{ actionLabels[choice] }}</option></select>
+        <GcSelect :value="action" :disabled="submitting" :aria-label="copy.review" @change="updateAction"><option v-for="choice in detail.actions" :key="choice" :value="choice">{{ actionLabels[choice] }}</option></GcSelect>
         <GcButton variant="primary" :disabled="!canSubmit" @click="emit('submit')">{{ submitting ? copy.submitting : copy.submit }}</GcButton>
       </div>
     </form>

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcSelect from '@/components/atoms/GcSelect.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -143,21 +145,21 @@ function exportMarkdown(): void {
     <div data-ui="release-view" class="flex w-gc-420 max-w-full flex-col gap-gc-12">
       <form class="flex flex-wrap items-end gap-gc-8" @submit.prevent="load">
         <label class="flex flex-1 flex-col gap-gc-4">{{ RELEASE_COPY.from }}
-          <select v-model="fromRef" data-ui="release-from" class="rounded-gc-4 border border-bd bg-elev p-gc-6">
+          <GcSelect v-model="fromRef" data-ui="release-from" class="rounded-gc-4 border border-bd bg-elev p-gc-6">
             <option v-for="tag in tagNames" :key="tag" :value="tag">{{ tag }}</option>
-          </select>
+          </GcSelect>
         </label>
         <label class="flex flex-1 flex-col gap-gc-4">{{ RELEASE_COPY.to }}
-          <select v-model="toRef" data-ui="release-to" class="rounded-gc-4 border border-bd bg-elev p-gc-6">
+          <GcSelect v-model="toRef" data-ui="release-to" class="rounded-gc-4 border border-bd bg-elev p-gc-6">
             <option v-for="tag in tagNames" :key="tag" :value="tag">{{ tag }}</option>
-          </select>
+          </GcSelect>
         </label>
         <GcButton data-ui="release-load" :disabled="repoPath === null || tagNames.length < 2 || state === 'loading'" @click="load">{{ RELEASE_COPY.load }}</GcButton>
       </form>
-      <p v-if="tagNames.length < 2" data-ui="release-no-tags">{{ RELEASE_COPY.noTags }}</p>
+      <GcEmptyState v-if="tagNames.length < 2" data-ui="release-no-tags" icon="warning" :line="RELEASE_COPY.noTags" />
       
       <template v-if="state === 'ready' && report !== null">
-        <p v-if="report.groups.length === 0" data-ui="release-empty">{{ RELEASE_COPY.empty }}</p>
+        <GcEmptyState v-if="report.groups.length === 0" data-ui="release-empty" icon="clock" :line="RELEASE_COPY.empty" />
         <section v-if="report.breakingChanges.length > 0" data-ui="release-breaking">
           <h3 class="font-semibold">{{ RELEASE_COPY.breaking }}</h3>
           <ul class="list-disc pl-gc-16"><li v-for="entry in report.breakingChanges" :key="entry.oid">{{ entry.subject }}</li></ul>

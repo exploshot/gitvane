@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcTextarea from '@/components/atoms/GcTextarea.vue'
+import GcSelect from '@/components/atoms/GcSelect.vue'
 import { computed, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
@@ -46,15 +49,15 @@ async function launch(): Promise<void> {
   <section :aria-label="WORKER_COPY.heading" data-ui="remote-worker-panel" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-8">
     <h3 class="font-semibold">{{ WORKER_COPY.heading }}</h3>
 
-    <p v-if="profiles?.loading !== true && profiles?.error === null && profiles.profiles.length === 0" class="text-tx3">{{ WORKER_COPY.empty }}</p>
+    <GcEmptyState v-if="profiles?.loading !== true && profiles?.error === null && profiles.profiles.length === 0" icon="warning" :line="WORKER_COPY.empty" />
     <form v-if="profiles !== undefined && profiles.profiles.length > 0" class="flex flex-col gap-gc-8" @submit.prevent="launch">
       <label class="flex flex-col gap-gc-4">{{ WORKER_COPY.profile }}
-        <select v-model="profileId" :disabled="pending || blocked" class="rounded-gc-6 border border-bd bg-elev p-gc-6">
+        <GcSelect v-model="profileId" :disabled="pending || blocked" class="rounded-gc-6 border border-bd bg-elev p-gc-6">
           <option v-for="profile in profiles.profiles" :key="profile.profileId" :value="profile.profileId">{{ profile.label }}</option>
-        </select>
+        </GcSelect>
       </label>
       <label class="flex flex-col gap-gc-4">{{ WORKER_COPY.task }}
-        <textarea v-model="input" :maxlength="WORKER_LIMITS.inputBytes" :disabled="pending || blocked" class="rounded-gc-6 border border-bd bg-elev p-gc-6" />
+        <GcTextarea v-model="input" :maxlength="WORKER_LIMITS.inputBytes" :disabled="pending || blocked" class="rounded-gc-6 border border-bd bg-elev p-gc-6" />
       </label>
       <p v-if="blocked" class="text-tx3">{{ WORKER_COPY.busy }}</p>
       <GcButton type="submit" :disabled="disabled">{{ pending ? WORKER_COPY.starting : WORKER_COPY.launch }}</GcButton>

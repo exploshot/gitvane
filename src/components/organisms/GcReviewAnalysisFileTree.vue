@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -103,7 +104,7 @@ function toggle(nodeId: ReviewNodeId): void {
 <template>
   <article :data-review-analysis-file="sectionsOnly ? undefined : file.path" class="review-analysis-file" :data-review-mark="fileMarkStatus" :data-review-priority="file.reviewPriority">
     <header v-if="!sectionsOnly" class="review-analysis-file-header">
-      <button
+      <GcButton unstyled
         type="button"
         class="review-analysis-disclosure"
         :aria-expanded="expanded"
@@ -111,12 +112,12 @@ function toggle(nodeId: ReviewNodeId): void {
         @click="toggle(fileNode)"
       >
         <GcIcon :name="fileDisclosureIcon" size="branch" />
-      </button>
+      </GcButton>
       <div class="review-analysis-file-copy">
         <span class="review-analysis-file-path" :title="file.path">{{ file.path }}</span>
         <span v-if="file.previousPath" class="review-analysis-file-previous">{{ copy.renamedFrom(file.previousPath) }}</span>
       </div>
-      <button type="button" :disabled="marks.pending || marks.scope === null" :aria-label="fileMarkLabel" :title="fileMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : fileMarkLabel" @click="marks.toggle(fileNode)">{{ fileMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : fileMarkLabel }}</button>
+      <GcButton unstyled type="button" :disabled="marks.pending || marks.scope === null" :aria-label="fileMarkLabel" :title="fileMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : fileMarkLabel" @click="marks.toggle(fileNode)">{{ fileMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : fileMarkLabel }}</GcButton>
       <div class="review-analysis-file-badges">
         <span v-if="hotspot" class="review-analysis-hotspot" :title="copy.hotspotDetail(hotspot)">{{ copy.hotspotBadge(hotspot) }}</span>
         <GcReviewKindBadge :kind="file.changeKind" />
@@ -146,7 +147,7 @@ function toggle(nodeId: ReviewNodeId): void {
             :selected-anchor="selectedAnchor"
             @toggle="toggle(sectionNode(entry.section))"
             @select-anchor="emit('selectAnchor', $event)"
-          />
+         />
         </li>
       </ol>
       <div v-if="foldGroups.length" class="review-analysis-folds">
@@ -155,7 +156,7 @@ function toggle(nodeId: ReviewNodeId): void {
           :key="group.id"
           :group="group"
           @unfold="emit('unfold', $event)"
-        />
+       />
       </div>
     </div>
   </article>

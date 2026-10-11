@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcReviewKindBadge from '@/components/atoms/GcReviewKindBadge.vue'
@@ -158,7 +159,7 @@ watch(() => props.selectedStackId, (id) => {
 <template>
   <div ref="rail" class="review-stack-rail" role="group" :aria-label="copy.stackRail" :style="{ maxHeight: `${REVIEW_STACK_RAIL_MAX_HEIGHT_PX}px` }" @scroll="onScroll">
     <div v-if="windowStart" :style="{ height: `${windowStart * REVIEW_STACK_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
-    <button
+    <GcButton unstyled
       v-for="row in visibleRows"
       :key="row.id"
       type="button"
@@ -188,9 +189,9 @@ watch(() => props.selectedStackId, (id) => {
         </span>
         <progress v-if="row.stack" :value="row.reviewed" :max="Math.max(1, row.total)" :aria-label="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" :title="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" />
       </span>
-    </button>
+    </GcButton>
     <div v-if="windowEnd < rows.length" :style="{ height: `${(rows.length - windowEnd) * REVIEW_STACK_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
-    <button
+    <GcButton unstyled
       type="button"
       class="review-stack-row review-stack-row--all"
       data-review-stack="all"
@@ -203,15 +204,15 @@ watch(() => props.selectedStackId, (id) => {
       <span class="review-stack-copy">
         <span class="review-stack-title">{{ copy.clearStack }}</span>
       </span>
-    </button>
+    </GcButton>
     <section v-if="currentFiles.length" class="review-stack-files" :style="{ maxHeight: `${REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX}px` }" @scroll="onFilesScroll">
       <h3>{{ REVIEW_DETAIL_PANE_COPY.files }}</h3>
       <div v-if="fileWindowStart" :style="{ height: `${fileWindowStart * REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
-      <button v-for="row in visibleFiles" :key="row.file.id" type="button" class="review-stack-file" :data-review-file="row.file.id" :data-reviewed="row.read" :aria-current="row.file.id === selectedFileId ? 'true' : undefined" :style="{ height: `${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" :title="row.file.path" @click="emit('selectFile', row.file)">
+      <GcButton unstyled v-for="row in visibleFiles" :key="row.file.id" type="button" class="review-stack-file" :data-review-file="row.file.id" :data-reviewed="row.read" :aria-current="row.file.id === selectedFileId ? 'true' : undefined" :style="{ height: `${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" :title="row.file.path" @click="emit('selectFile', row.file)">
         <span class="review-stack-file-path">{{ row.file.path }}</span>
         <span class="review-stack-meta"><GcReviewPriorityBadge :priority="row.file.reviewPriority" /><GcReviewKindBadge :kind="row.file.changeKind" /></span>
         <span class="review-stack-meta"><span v-if="row.changes">{{ row.changes }}</span><span v-if="row.folded">{{ REVIEW_DETAIL_PANE_COPY.folded(row.folded) }}</span><span v-if="row.read">{{ REVIEW_DETAIL_PANE_COPY.reviewProgress(1, 1) }}</span></span>
-      </button>
+      </GcButton>
       <div v-if="fileWindowEnd < currentFiles.length" :style="{ height: `${(currentFiles.length - fileWindowEnd) * REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
     </section>
   </div>

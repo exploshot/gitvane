@@ -89,10 +89,10 @@ function confirmRemove(): void {
         <p v-if="entry?.metadata.kind === 'configured'" data-ui="submodule-inspector.name" class="text-tx3">{{ copy.declaredAs }}: {{ entry.metadata.name }}</p>
         <p v-else data-ui="submodule-inspector.undeclared" class="text-tx3">{{ copy.undeclared }}</p>
       </div>
-      <button type="button" data-ui="submodule-inspector.close" :aria-label="copy.close" class="shrink-0 rounded-gc-3 px-gc-4 text-tx3 hover:bg-elev hover:text-tx" @click="emit('close')"><GcIcon name="x" aria-hidden="true" /></button>
+      <GcButton unstyled type="button" data-ui="submodule-inspector.close" :aria-label="copy.close" class="shrink-0 rounded-gc-3 px-gc-4 text-tx3 hover:bg-elev hover:text-tx" @click="emit('close')"><GcIcon name="x" aria-hidden="true" /></GcButton>
     </header>
 
-    <div v-if="error"><button type="button" data-ui="submodule-inspector.retry" class="underline" @click="emit('retry')">{{ copy.retry }}</button></div>
+    <div v-if="error"><GcButton unstyled type="button" data-ui="submodule-inspector.retry" class="underline" @click="emit('retry')">{{ copy.retry }}</GcButton></div>
 
     <dl v-if="entry" data-ui="submodule-inspector.entry" class="grid grid-cols-[max-content_1fr] gap-x-gc-8 gap-y-gc-4">
       <dt class="text-tx3">{{ copy.url }}</dt>
@@ -206,18 +206,18 @@ function confirmRemove(): void {
         :repo-path="repoPath"
         :is-pull-pending="isSubtreePullPending"
         @pull="(...args) => emit('pullSubtree', ...args)"
-      />
+     />
     </section>
 
     <footer class="flex flex-col gap-gc-4">
-      <button
+      <GcButton unstyled
         v-if="available"
         type="button"
         data-ui="submodule-inspector.open"
         :disabled="!openable"
         class="w-full rounded-gc-4 border border-bd px-gc-8 py-gc-4 text-tx hover:bg-elev focus-visible:outline focus-visible:outline-ac disabled:cursor-default disabled:opacity-40"
         @click="emit('open', available.workdirPath)"
-      ><span class="inline-flex items-center gap-gc-4">{{ copy.open }}<GcIcon name="externalLink" aria-hidden="true" size="utility" /></span></button>
+      ><span class="inline-flex items-center gap-gc-4">{{ copy.open }}<GcIcon name="externalLink" aria-hidden="true" size="utility" /></span></GcButton>
       <small data-ui="submodule-inspector.notice" class="text-tx3">{{ copy.inspecting }}</small>
     </footer>
 

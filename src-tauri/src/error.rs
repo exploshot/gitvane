@@ -260,6 +260,9 @@ pub enum IpcErrorCode {
     SubtreeRollbackFailed,
     GitRefNotFound,
     StashMutationRefused,
+    ModelProviderLoginUnavailable,
+    ModelProviderLoginFailed,
+    ModelProviderLoginBusy,
     LeaseSettlement,
     NotFound,
     Unknown,
@@ -568,6 +571,9 @@ define_ipc_error_codes! {
     shared_errors::Error::SubmoduleRemovalRefused { .. } => SubmoduleRemovalRefused,
     shared_errors::Error::StashMutationRefused { .. } => StashMutationRefused,
     shared_errors::Error::SubtreeRollbackFailed { .. } => SubtreeRollbackFailed,
+    shared_errors::Error::ModelProviderLoginUnavailable => ModelProviderLoginUnavailable,
+    shared_errors::Error::ModelProviderLoginFailed => ModelProviderLoginFailed,
+    shared_errors::Error::ModelProviderLoginBusy => ModelProviderLoginBusy,
 }
 
 #[derive(Debug, Serialize, Type)]

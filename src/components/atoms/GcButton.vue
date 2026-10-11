@@ -7,7 +7,8 @@ withDefaults(defineProps<{
   variant?: keyof typeof BUTTON_VARIANTS
   size?: keyof typeof BUTTON_SIZES
   disabled?: boolean
-}>(), { variant: 'secondary', size: 'default', disabled: false })
+  unstyled?: boolean
+}>(), { variant: 'secondary', size: 'default', disabled: false, unstyled: false })
 
 const button = ref<HTMLButtonElement | null>(null)
 
@@ -19,8 +20,7 @@ defineExpose({ focus: () => button.value?.focus() })
     ref="button"
     type="button"
     :disabled="disabled"
-    :class="[BUTTON_VARIANTS[variant], BUTTON_SIZES[size]]"
-    class="inline-flex shrink-0 items-center justify-center border font-semibold focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed"
+    :class="unstyled ? undefined : [BUTTON_VARIANTS[variant], BUTTON_SIZES[size], 'inline-flex shrink-0 items-center justify-center border font-semibold focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed']"
   >
     <slot />
   </button>

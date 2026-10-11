@@ -2,6 +2,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcPageTemplate from '@/components/templates/GcPageTemplate.vue'
 import GcSettingsNavigation from '@/components/organisms/GcSettingsNavigation.vue'
 import GcSettingsSectionContent from '@/components/organisms/GcSettingsSectionContent.vue'
 import GcSettingsLiveEffect from '@/components/organisms/GcSettingsLiveEffect.vue'
@@ -29,15 +31,16 @@ onMounted(() => {
 </script>
 
 <template>
-  <section
+  <GcPageTemplate
+    root-tag="section"
     class="gc-settings"
     :aria-label="SETTINGS_COPY.title"
   >
-    <header class="gc-settings-toolbar">
+    <template #header><header class="gc-settings-toolbar">
       <h1>{{ SETTINGS_COPY.title }}</h1>
       <span v-if="section === 'engine' && !settings.loading && !settings.saving" class="gc-settings-description">{{ SETTINGS_ENGINE_COPY.optionsNote }}</span>
-      <button
-        type="button"
+      <GcButton
+        unstyled
         :aria-label="SETTINGS_COPY.back"
         class="gc-settings-button"
         @click="shell.closeSettings()"
@@ -47,8 +50,8 @@ onMounted(() => {
           name="close"
           size="tiny"
         />
-      </button>
-    </header>
+      </GcButton>
+    </header></template>
     <div class="gc-settings-body">
       <GcSettingsNavigation
         :selected="section"
@@ -64,5 +67,5 @@ onMounted(() => {
       </div>
       <GcSettingsLiveEffect v-if="current" :section="current" />
     </div>
-  </section>
+  </GcPageTemplate>
 </template>

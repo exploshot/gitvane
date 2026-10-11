@@ -1,28 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import GcButton from '@/components/atoms/GcButton.vue'
-import GcCard from '@/components/atoms/GcCard.vue'
-import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import { retryCredentialStore } from '@/api/credentialStore'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import GcStackReviewNavigation from '@/components/organisms/GcStackReviewNavigation.vue'
-import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
-import GcLocalReview from '@/components/organisms/GcLocalReview.vue'
-import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
-import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
-import GcDependencyDetailPane from '@/components/organisms/GcDependencyDetailPane.vue'
+import GcReviewWorkspaceContent from '@/components/organisms/GcReviewWorkspaceContent.vue'
+import GcPageTemplate from '@/components/templates/GcPageTemplate.vue'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
-import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
-import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
-import GcReviewShortcutSheet from '@/components/organisms/GcReviewShortcutSheet.vue'
-import GcPreviewComparisonPanel from '@/components/organisms/GcPreviewComparisonPanel.vue'
-import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
 import { commands, type DiffFile, type ReviewAnchor, type ReviewFile, type ReviewNodeId, type ReviewPriority, type ReviewStack, type WorkspaceReview } from '@/types/generated/bindings'
 import { isReviewKeyboardTargetEditable, useReviewKeyboard } from '@/composables/useReviewKeyboard'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { reviewComposerOpen } from '@/composables/useReviewLineComments'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
+import type { ReviewTabSection } from '@/stores/reviewTabs'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useShellStore } from '@/stores/shell'
@@ -32,22 +19,16 @@ import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_NOT_FOUND } from '@/constants/reviewRepository'
-import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
-import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { COUPLING_COPY, COUPLING_RENAMED_FILE_KIND } from '@/constants/repositoryCoupling'
 import { couplingFilePaths } from '@/utils/repositoryCoupling'
 import { PROVIDER_COPY } from '@/constants/providers'
-import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { BACKGROUND_TASK_PERCENT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
-import { PREVIEW_COMPARISON_WIDTH_PX } from '@/constants/preview'
-import { reviewProgressFraction, reviewProgressTaskDetail, REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
+import { reviewProgressFraction, reviewProgressTaskDetail } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 const workspace = useWorkspaceStore()
 const providers = useProvidersStore()
-const providerCredentialUnavailable = computed(() => providers.accountLoadCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
-  || providers.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE))
 const reviews = useReviewTabsStore()
 const drafts = useReviewDraftsStore()
 const shell = useShellStore()
@@ -74,10 +55,7 @@ function openDependencyDetails(anchor: HTMLElement | null): void {
 const dependencyInsights = useDependencyInsightsStore()
 const detailPaneOpen = ref(true)
 const shortcutSheetOpen = ref(false)
-const constellation = ref<InstanceType<typeof GcReviewConstellation> | null>(null)
-const providerReview = ref<InstanceType<typeof GcProviderReview> | null>(null)
-const detailPane = ref<InstanceType<typeof GcReviewDetailPane> | null>(null)
-const previewPane = ref<InstanceType<typeof GcPreviewComparisonPanel> | null>(null)
+const content = ref<InstanceType<typeof GcReviewWorkspaceContent> | null>(null)
 const previewOpen = ref(false)
 const previewContext = ref<{
   tabId: string
@@ -86,11 +64,7 @@ const previewContext = ref<{
   baseRevision: string | null
   headRevision: string
 } | null>(null)
-const previewRequest = computed(() => previewContext.value === null ? null
-  : reviews.records[previewContext.value.tabId]?.detail?.request ?? null)
-const previewWidth = PREVIEW_COMPARISON_WIDTH_PX
 const previewReturnFocus = ref<HTMLElement | null>(null)
-const showAnalysis = computed(() => analysis.active.analysis !== null)
 const tab = computed(() => workspace.activeTab?.kind === 'review' ? workspace.activeTab : null)
 const providerTab = computed(() => tab.value?.reviewSource === 'provider' ? tab.value : null)
 const localTab = computed(() => tab.value?.reviewSource === 'local' ? tab.value : null)
@@ -155,7 +129,6 @@ function accountFor(connectionId: string | undefined) {
   return providers.accounts.find(candidate => candidate.connectionId === connectionId) ?? null
 }
 const account = computed(() => accountFor(providerTab.value?.review.connectionId))
-const draft = computed(() => reviews.draft(tab.value?.id ?? ''))
 const pageTitle = computed(() => tab.value?.label ?? PROVIDER_COPY.review)
 const sessionCommentsPending = computed(() => (drafts.records[tab.value?.id ?? '']?.sessionDraft?.comments.length ?? 0) > 0)
 const draftNotice = computed(() => {
@@ -174,11 +147,7 @@ const canAnalyze = computed(() => account.value !== null && analysis.active.anal
   && analysis.active.recovery !== 'linkLocalRepository'
   && !analysis.active.loading && !analysis.active.analyzing)
 const canRecover = computed(() => analysis.active.recovery === 'syncAndRetry')
-const localAnalysisMode = computed(() => analysis.selectedAnchor !== null)
 const detailPaneVisible = computed(() => (detailPaneOpen.value || dependencyPaneOpen.value) && mode.value === 'constellation')
-const mainGrid = computed(() => showAnalysis.value && mode.value === 'files'
-  ? REVIEW_WORKSPACE_GRID.withPlan
-  : REVIEW_WORKSPACE_GRID.withoutPlan)
 const priorityByPath = computed<Readonly<Record<string, ReviewPriority>>>(() => {
   const priorities = Object.create(null) as Record<string, ReviewPriority>
   for (const file of analysis.active.analysis?.files ?? []) {
@@ -208,14 +177,11 @@ function togglePreview(): void {
   }
   previewReturnFocus.value = document.activeElement instanceof HTMLElement ? document.activeElement : null
   previewOpen.value = true
-  void nextTick(() => previewPane.value?.focus())
+  void nextTick(() => content.value?.focusPreview())
 }
 async function closePreview(): Promise<void> {
   await nextTick()
-  if (previewPane.value !== null) {
-    await previewPane.value.closeComparison()
-    return
-  }
+  if (await content.value?.closeComparison()) return
   onPreviewClosed()
 }
 function onPreviewClosed(): void {
@@ -332,6 +298,8 @@ async function recover(): Promise<void> {
     )
   } finally { recovering.value = false }
 }
+function setSection(next: ReviewTabSection): void { if (record.value) record.value.section = next }
+function setSelectedPath(path: string | null): void { if (record.value) record.value.selectedPath = path }
 function setMode(next: ReviewMode): void {
   if (record.value) record.value.section = next
 }
@@ -427,7 +395,7 @@ function openDetailFromCanvas(request: { trigger: HTMLElement; origin: { left: n
 function closeDetailPane(): void {
   if (dependencyPaneOpen.value) dependencyReturnFocus.value?.focus({ preventScroll: true })
   if (detailPaneVisible.value) {
-    detailPane.value?.requestClose()
+    content.value?.requestClose()
     return
   }
   finishDetailPaneClose()
@@ -444,31 +412,31 @@ function finishDetailPaneClose(): void {
 }
 function toggleDetailPane(): void {
   if (!detailPaneVisible.value) { openDetailPane(); return }
-  detailPane.value?.toggleCollapsed()
+  content.value?.toggleCollapsed()
 }
 function maximizeDetailPane(): void {
   if (!detailPaneVisible.value) { openDetailPane(); return }
-  detailPane.value?.toggleMaximized()
+  content.value?.toggleMaximized()
 }
 useReviewKeyboard({
   constellationActive: () => mode.value === 'constellation',
-  setDensity: (density) => constellation.value?.chooseDensity(density),
-  markRead: () => constellation.value?.markCurrentRead(),
+  setDensity: (density) => content.value?.chooseDensity(density),
+  markRead: () => content.value?.markCurrentRead(),
   setMode,
   showComments,
-  nextStep: () => constellation.value?.nextStep(),
-  previousStep: () => constellation.value?.previousStep(),
+  nextStep: () => content.value?.nextStep(),
+  previousStep: () => content.value?.previousStep(),
   nextFile: () => record.value?.section === 'files' && providerTab.value
-    ? providerReview.value?.stepFile(1) : constellation.value?.nextFile(),
+    ? content.value?.stepFile(1) : content.value?.nextFile(),
   previousFile: () => record.value?.section === 'files' && providerTab.value
-    ? providerReview.value?.stepFile(-1) : constellation.value?.previousFile(),
-  nextStack: () => constellation.value?.nextStack(),
-  previousStack: () => constellation.value?.previousStack(),
-  toggleExpandNode: () => constellation.value?.toggleExpandCurrent(),
+    ? content.value?.stepFile(-1) : content.value?.previousFile(),
+  nextStack: () => content.value?.nextStack(),
+  previousStack: () => content.value?.previousStack(),
+  toggleExpandNode: () => content.value?.toggleExpandCurrent(),
   commentOnLine: openDetailPane,
-  zoomIn: () => constellation.value?.zoomIn(),
-  zoomOut: () => constellation.value?.zoomOut(),
-  zoomToFit: () => constellation.value?.zoomToFit(),
+  zoomIn: () => content.value?.zoomIn(),
+  zoomOut: () => content.value?.zoomOut(),
+  zoomToFit: () => content.value?.zoomToFit(),
   toggleDetailPane,
   maximizeDetailPane,
   openShortcutSheet: () => { shortcutSheetOpen.value = true },
@@ -552,276 +520,29 @@ watch(mode, (next) => {
 })
 </script>
 <template>
-  <div class="review-workspace">
-    <h1 class="page-heading">
-      {{ pageTitle }}
-    </h1>
-    <div
-      v-if="tab"
-      class="review-content"
-    >
-      <GcEmptyState v-if="providerTab && (analysis.active.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE || providerCredentialUnavailable)" data-ui="review.credential-store-unavailable" icon="warning" :line="CREDENTIAL_STORE_COPY.unavailable" :detail="CREDENTIAL_STORE_COPY.detail">
-        <GcButton @click="retryCredentialStore(async () => { await providers.loadAccounts(); loadAnalysis() })">{{ CREDENTIAL_STORE_COPY.retry }}</GcButton>
-      </GcEmptyState>
-      <template v-else-if="localTab && localReview">
-        <div v-if="localReview.error && localReview.record === null"><GcButton @click="back">{{ LOCAL_PULL_REQUEST_COPY.back }}</GcButton><GcButton :disabled="localReview.loading" @click="load">{{ REVIEW_TAB_COPY.retry }}</GcButton></div>
-        <template v-if="localReview.record">
-          <GcCouplingWarnings :repo-path="couplingRepoPath" :paths="couplingPaths" context="review" />
-          <GcReviewHeader
-            :local-record="localReview.record"
-            :mode="mode"
-            :busy="localReview.loading"
-            @refresh="load"
-          />
-          <div class="review-workspace-main">
-            <GcLocalReview :key="localTab.id" :review="localReview" :tab-id="localTab.id" />
-          </div>
-        </template>
-      </template>
-      <template v-else-if="record && providerTab">
-      <div v-if="record.detail === null && (!account || record.error)" class="flex flex-col gap-gc-12 p-gc-16">
-        <div v-if="record.unavailable?.kind === 'rateLimited'" role="status" data-ui="review-unavailable-rate-limit">
-          <p>{{ REVIEW_TAB_COPY.rateLimited }}</p>
-          <p>{{ record.unavailable.retryAt === null ? REVIEW_TAB_COPY.retryTimeUnknown : REVIEW_TAB_COPY.retryAt(record.unavailable.retryAt) }}</p>
-        </div>
-        <p v-else-if="record.error" role="status">{{ record.error }}</p>
-        <div class="flex gap-gc-8"><GcButton @click="back">
-          {{ REVIEW_TAB_COPY.accounts }}
-        </GcButton><GcButton
-          :disabled="record.busy || providers.accountsLoading"
-          @click="load"
-        >
-          {{ REVIEW_TAB_COPY.retry }}
-        </GcButton></div></div>
-      <template v-if="record.detail">
-        <GcCouplingWarnings :repo-path="couplingRepoPath" :paths="couplingPaths" context="review" />
-        <GcReviewHeader
-          :detail="record.detail"
-          :mode="mode"
-          :plan-ready="analysis.active.analysis !== null"
-          :working="analysis.active.loading || analysis.active.analyzing"
-          :busy="record.busy"
-          :submitting="record.submitting"
-          :draft-notice="draftNotice"
-          :draft-saved-at="draftSavedAt"
-          :draft-warning="!drafts.isDurable(providerTab.id) || sessionCommentsPending"
-          :draft-can-link="drafts.records[providerTab.id]?.localRepositoryId === null"
-          :can-analyze="canAnalyze"
-          :analyzing="analysis.active.analyzing"
-          :can-recover="canRecover"
-          :recovering="recovering"
-          :has-draft="drafts.isDurable(providerTab.id) || drafts.pendingCount(providerTab.id) > 0"
-          :draft-count="drafts.pendingCount(providerTab.id)"
-          :can-discard="drafts.records[providerTab.id]?.draft !== null && drafts.records[providerTab.id]?.draft !== undefined"
-          :draft-action-disabled="record.busy || drafts.records[providerTab.id]?.syncState === 'unavailable'
-            || drafts.records[providerTab.id]?.syncState === 'authorization'
-            || drafts.records[providerTab.id]?.draft?.state === 'unconfirmed'
-            || drafts.records[providerTab.id]?.draft?.state === 'submitting'"
-          @refresh="load"
-          @analyze="analyze"
-          @link-repository="linkRepository"
-          @recover="recover"
-          @preview="togglePreview"
-          @review="providerReview?.focusReview()"
-          @discard="providerReview?.requestDiscardReview()"
-          @update:mode="setMode"
-        >
-          <template #actions>
-            <div class="review-stack-menu-section"><GcStackReviewNavigation
-              :id="providerTab.id" :disabled="record.busy || record.submitting" /></div>
-          </template>
-        </GcReviewHeader>
-
-        <div
-          class="review-workspace-main"
-          :style="{ gridTemplateColumns: mainGrid, paddingRight: previewOpen ? `${previewWidth}px` : undefined }"
-        >
-          <GcProviderReview
-            ref="providerReview"
-            :id="providerTab.id"
-            :key="providerTab.id"
-            :detail="record.detail"
-            :kind="account?.kind ?? null"
-            :draft="draft.body"
-            :action="draft.action"
-            :busy="record.busy || account === null"
-            :submitting="record.submitting"
-            :receipt="record.receipt"
-            :section="record.section"
-            :selected-path="record.selectedPath"
-            :selected-anchor="selectedAnchor"
-            :local-analysis-mode="localAnalysisMode"
-            :priority-by-path="priorityByPath"
-            :files-truncated="record.filesTruncated"
-            :files-auto-paging="record.filesAutoPaging"
-            :files-page-error="record.filesPageError"
-            :linked-repository-path="record.linkedRepositoryPath"
-            :linked-merge-base-oid="record.linkedMergeBaseOid"
-            :stack-scope="stackScope"
-            @section="record.section = $event"
-            @selected-path="record.selectedPath = $event"
-            @draft="reviews.setDraft(providerTab.id, { body: $event })"
-            @action="reviews.setDraft(providerTab.id, { action: $event })"
-            @more="reviews.more(providerTab.id, $event)"
-            @submit="reviews.submit(providerTab.id)"
-            @clear-stack-scope="selectStack(null)"
-          >
-            <template #constellation>
-              <GcReviewConstellation
-                ref="constellation"
-                :analysis="analysis.active.analysis"
-                :manifest="analysis.active.manifest"
-                :page-errors="analysis.active.pageErrors"
-                :page-loading="analysis.active.pageLoading"
-                :page-recoveries="analysis.active.pageRecoveries"
-                :density="analysis.active.density"
-                :density-busy="analysis.active.preferencesLoading"
-                :expanded-node-keys-by-stack-id="expansionKeysByStackId"
-                :error="analysis.active.error"
-                :recovery="analysis.active.recovery"
-                :repository-unavailable="analysis.active.repositoryUnavailable"
-                :can-recover="canRecover"
-                :loading="analysis.active.loading"
-                :analyzing="analysis.active.analyzing"
-                :progress="analysis.active.progress"
-                :recovering="recovering"
-                :selected-stack-id="selectedStackId"
-                :file-diffs="analysis.active.fileDiffs"
-                :review-tab-id="providerTab.id"
-                :base-oid="record.detail.request.baseOid"
-                :head-oid="record.detail.request.headOid"
-                :comments="record.detail.comments.items"
-                :pr-author="record.detail.request.author"
-                :local-analysis-mode="localAnalysisMode"
-                @dependency-details="openDependencyDetails"
-                @open-detail="openDetailFromCanvas"
-                @request-file-diffs="analysis.requestVisibleFileDiffs"
-                @select-anchor="selectAnchor"
-                @select-node="selectReviewNode"
-                @set-density="analysis.updateDensity"
-                @set-node-expanded="analysis.updateNodeExpanded"
-                @set-nodes-expanded="analysis.updateNodesExpanded"
-                @select-stack="selectStack"
-                @request-ordinal="requestStack"
-                @analyze="analyze"
-                @link-repository="linkRepository"
-                @recover="recover"
-              >
-                <template #detail>
-                  <GcReviewDetailPane
-                    v-if="detailPaneVisible"
-                    ref="detailPane"
-                    :diff="detailDiffOverride ?? analysis.selectedDiff"
-                    :review-node-id="detailReviewNodeId"
-                    :analysis="analysis.active.analysis"
-                    @select-node="constellation?.selectNode($event)"
-                    :anchor="detailDiffOverride === null ? analysis.selectedAnchor : detailAnchorOverride"
-                    :loading="detailDiffOverride === null && analysis.diffLoading"
-                    :error="detailDiffOverride === null ? analysis.diffError : null"
-                    :viewer-key="providerTab.id"
-                    :content-title="dependencyPaneOpen ? DEPENDENCY_DETAIL_COPY.title : undefined"
-                    :return-focus-to="dependencyPaneOpen ? dependencyReturnFocus : detailReturnFocus"
-                    :animation-origin="detailAnimationOrigin"
-                    :maximize-on-mount="detailMaximizeOnOpen"
-                    :recovery="analysis.active.recovery"
-                    :recovering="recovering"
-                    :review-tab-id="providerTab.id"
-                    :base-oid="record.detail.request.baseOid"
-                    :head-oid="record.detail.request.headOid"
-                    :comments="record.detail.comments.items"
-                    :pr-author="record.detail.request.author"
-                    :local-analysis-mode="localAnalysisMode"
-                    @close="finishDetailPaneClose"
-                    @retry="retrySelectedAnchor"
-                    @recover="recover"
-                  >
-                    <template
-                      v-if="dependencyPaneOpen"
-                      #content
-                    >
-                      <GcDependencyDetailPane
-                        :return-focus-to="dependencyReturnFocus"
-                        @close="closeDetailPane"
-                      />
-                    </template>
-                  </GcReviewDetailPane>
-                </template>
-              </GcReviewConstellation>
-            </template>
-          </GcProviderReview>
-          <GcReviewAnalysisPanel
-            v-if="showAnalysis && mode === 'files'"
-            :repository-path="record?.linkedRepositoryPath"
-            :analysis="analysis.active.analysis"
-            :manifest="analysis.active.manifest"
-            :page-errors="analysis.active.pageErrors"
-            :page-loading="analysis.active.pageLoading"
-            :page-recoveries="analysis.active.pageRecoveries"
-            :density="analysis.active.density"
-            :density-busy="analysis.active.preferencesLoading"
-            :expanded-node-keys-by-stack-id="expansionKeysByStackId"
-            :error="analysis.active.error"
-            :recovery="analysis.active.recovery"
-            :repository-unavailable="analysis.active.repositoryUnavailable"
-            :loading="analysis.active.loading"
-            :analyzing="analysis.active.analyzing"
-            :selected-stack-id="selectedStackId"
-            :selected-anchor="analysis.selectedAnchor"
-            @analyze="analyze"
-            @link-repository="linkRepository"
-            @select-anchor="selectFileAnchor"
-            @set-density="analysis.updateDensity"
-            @set-node-expanded="analysis.updateNodeExpanded"
-            @set-nodes-expanded="analysis.updateNodesExpanded"
-            @request-ordinal="requestStack"
-            @select-stack="selectStack"
-          />
-        </div>
-      </template>
-      </template>
-    </div>
-    <GcCard v-else>
-      <GcButton @click="back">
-        {{ PROVIDER_COPY.back }}
-      </GcButton>
-    </GcCard>
-    <GcPreviewComparisonPanel
-      v-if="previewOpen && previewContext"
-      ref="previewPane"
-      :key="previewContext.tabId"
-      :tab-id="previewContext.tabId"
-      :repository-path="previewContext.repositoryPath"
-      :pull-request-id="previewContext.pullRequestId"
-      :base-revision="previewRequest === null ? previewContext.baseRevision : previewRequest.baseOid"
-      :head-revision="previewRequest === null ? previewContext.headRevision : previewRequest.headOid"
-      :head-changed-paths="record?.detail?.files.items
-        .filter(file => file.kind !== 'removed' && file.kind !== 'deleted')
-        .map(file => file.path) ?? []"
-      :base-changed-paths="record?.detail?.files.items
-        .filter(file => file.kind !== 'added')
-        .map(file => file.previousPath ?? file.path) ?? []"
-      :changed-paths-complete="record?.detail?.files.nextCursor === null && record?.filesTruncated === 0"
-      :selected-path="record?.selectedPath ?? null"
-      :base-selected-path="record?.detail?.files.items
-        .find(file => file.path === record?.selectedPath)?.previousPath ?? record?.selectedPath ?? null"
-      :base-selected-source-absent="record?.detail?.files.items
-        .some(file => file.path === record?.selectedPath && file.kind === 'added') ?? false"
-      :head-selected-source-absent="record?.detail?.files.items
-        .some(file => file.path === record?.selectedPath && (file.kind === 'removed' || file.kind === 'deleted')) ?? false"
-      @close="onPreviewClosed"
-    />
-    <GcReviewShortcutSheet
-      :open="shortcutSheetOpen"
-      @close="shortcutSheetOpen = false"
-    />
-  </div>
+  <GcPageTemplate class="review-workspace">
+    <template #header><h1 class="page-heading">{{ pageTitle }}</h1></template>
+    <GcReviewWorkspaceContent ref="content" :tab="tab" :provider-tab="providerTab" :local-tab="localTab"
+      :local-review="localReview" :record="record" :account="account" :coupling-repo-path="couplingRepoPath"
+      :coupling-paths="couplingPaths" :mode="mode" :draft-notice="draftNotice" :draft-saved-at="draftSavedAt"
+      :session-comments-pending="sessionCommentsPending" :can-analyze="canAnalyze" :can-recover="canRecover"
+      :recovering="recovering" :priority-by-path="priorityByPath" :stack-scope="stackScope"
+      :selected-anchor="selectedAnchor" :selected-stack-id="selectedStackId" :expansion-keys-by-stack-id="expansionKeysByStackId"
+      :detail-pane-visible="detailPaneVisible" :detail-review-node-id="detailReviewNodeId" :detail-diff-override="detailDiffOverride"
+      :detail-anchor-override="detailAnchorOverride" :dependency-pane-open="dependencyPaneOpen"
+      :dependency-return-focus="dependencyReturnFocus" :detail-return-focus="detailReturnFocus"
+      :detail-animation-origin="detailAnimationOrigin" :detail-maximize-on-open="detailMaximizeOnOpen"
+      :preview-open="previewOpen" :preview-context="previewContext" :shortcut-sheet-open="shortcutSheetOpen"
+      @load-analysis="loadAnalysis" @back="back" @load="load" @analyze="analyze" @link-repository="linkRepository"
+      @recover="recover" @toggle-preview="togglePreview" @set-mode="setMode" @select-stack="selectStack"
+      @open-dependency-details="openDependencyDetails" @open-detail-from-canvas="openDetailFromCanvas"
+      @select-anchor="selectAnchor" @select-file-anchor="selectFileAnchor" @select-review-node="selectReviewNode"
+      @request-stack="requestStack" @finish-detail-pane-close="finishDetailPaneClose" @close-detail-pane="closeDetailPane"
+      @retry-selected-anchor="retrySelectedAnchor" @preview-closed="onPreviewClosed"
+      @close-shortcuts="shortcutSheetOpen = false" @section="setSection" @selected-path="setSelectedPath" />
+  </GcPageTemplate>
 </template>
 <style scoped>
 .review-workspace { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .page-heading { position: absolute; width: var(--gc-size-1); height: var(--gc-size-1); overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.review-content { min-height: 0; overflow: hidden; display: flex; flex: 1; flex-direction: column; gap: var(--gc-island-gap); }
-.review-workspace-main { position: relative; display: grid; min-width: 0; min-height: 0; flex: 1; gap: var(--gc-island-gap); overflow: hidden; }
-.review-stack-menu-section { border-top: var(--gc-size-1) solid var(--gc-bd); margin-top: var(--gc-size-4); padding-top: var(--gc-size-4); }
-.recovery { padding: var(--gc-size-16); }
-@media (max-width: 900px) { .review-workspace-main { grid-template-columns: minmax(0, 1fr) !important; overflow: auto; padding-right: 0 !important; } }
 </style>

@@ -4,6 +4,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
+import GcPageTemplate from '@/components/templates/GcPageTemplate.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
@@ -62,8 +63,8 @@ onMounted(() => { void providers.loadAccounts() })
 </script>
 
 <template>
-  <div class="provider-workspace">
-    <header class="pr-page-header">
+  <GcPageTemplate class="provider-workspace">
+    <template #header><header class="pr-page-header">
       <div><h1>{{ copy.title }}</h1><p>{{ PR_INBOX_COPY.pageDescription }}</p></div>
       <div class="pr-page-actions">
         <span :title="canCreate ? undefined : createHint">
@@ -71,7 +72,7 @@ onMounted(() => { void providers.loadAccounts() })
         </span>
         <GcButton data-ui="pr-page.refresh" :disabled="inbox.syncing" @click="inbox.sweep()">{{ inbox.syncing ? PR_INBOX_COPY.syncing : PR_INBOX_COPY.refresh }}</GcButton>
       </div>
-    </header>
+    </header></template>
     <div class="provider-content" data-ui="provider.content" style="overflow: hidden;">
       <section v-if="providers.unavailable.length" class="provider-unavailable" role="status">
         <GcButton :disabled="providers.busy" @click="providers.loadAccounts()">{{ copy.retryAccounts }}</GcButton>
@@ -79,7 +80,7 @@ onMounted(() => { void providers.loadAccounts() })
       <GcPullRequestInbox @create-local="createOpen = true" />
     </div>
     <GcLocalPullRequests :open="createOpen" @close="createOpen = false" />
-  </div>
+  </GcPageTemplate>
 </template>
 
 <style scoped>

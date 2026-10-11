@@ -3,7 +3,7 @@ import { ref, watch } from 'vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import { NUMERIC_SETTING_COPY } from '@/constants/settings'
-import { numericDisplay, numericRangeHint, parseNumericSetting } from '@/utils/settingsNumbers'
+import { groupedNumericValue, numericDisplay, numericRangeHint, parseNumericSetting } from '@/utils/settingsNumbers'
 import type { NumericSettingUnit } from '@/utils/settingsNumbers'
 
 const props = defineProps<{
@@ -12,13 +12,18 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ change: [value: number]; invalid: [] }>()
 const display = ref(numericDisplay(props.value, props.unit))
-const draft = ref(display.value.value)
+const draft = ref(groupedNumericValue(display.value.value))
 const editing = ref(false)
 watch(() => props.value, value => {
   if (editing.value) return
   display.value = numericDisplay(value, props.unit)
-  draft.value = display.value.value
+  draft.value = groupedNumericValue(display.value.value)
 })
+
+function focus(): void {
+  draft.value = display.value.value
+  editing.value = true
+}
 
 function commit(): void {
   if (!editing.value) return
@@ -27,13 +32,13 @@ function commit(): void {
   if (value === null) emit('invalid')
   else if (value !== props.value) emit('change', value)
   if (value !== null) display.value = numericDisplay(value, props.unit)
-  draft.value = display.value.value
+  draft.value = groupedNumericValue(display.value.value)
 }
 
 function reset(): void {
   editing.value = false
   display.value = numericDisplay(props.defaultValue, props.unit)
-  draft.value = display.value.value
+  draft.value = groupedNumericValue(display.value.value)
   emit('change', props.defaultValue)
 }
 </script>
@@ -43,7 +48,7 @@ function reset(): void {
     <div class="gc-numeric-setting">
       <div class="gc-numeric-field">
         <input :id="id" v-model="draft" type="text" inputmode="decimal" :disabled="disabled"
-          :aria-label="label" @input="editing = true" @keydown.enter.prevent="commit" @blur="commit">
+          :aria-label="label" @focus="focus" @input="editing = true" @keydown.enter.prevent="commit" @blur="commit">
         <span class="gc-numeric-suffix" aria-hidden="true">{{ display.suffix }}</span>
       </div>
       <GcIconButton v-if="value !== defaultValue" icon="undo" :label="NUMERIC_SETTING_COPY.reset" :disabled="disabled" @click="reset" />

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
 import GcNumericSetting from '@/components/molecules/GcNumericSetting.vue'
@@ -31,6 +32,11 @@ const fallback = computed(() => {
   if (reason === null || reason === undefined) return null
   return SANDBOX_FALLBACK_REASONS[String(reason)] ?? String(reason)
 })
+const effectiveDescription = computed(() => {
+  if (fallback.value) return settings.agentStatus?.effectiveBackend === 'osSandbox'
+    ? copy.fallbackSummary(fallback.value) : fallback.value
+  return settings.agentStatus?.effectiveBackend === 'osSandbox' ? copy.osSandboxHint : undefined
+})
 function invalid(): void {
   toasts.show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: NUMERIC_SETTING_COPY.invalid })
 }
@@ -39,7 +45,9 @@ function invalid(): void {
 <template>
   <GcSettingsGroup :title="copy.backendGroup">
     <GcSettingsRow :label="copy.backend"><span>{{ copy.microVm }}</span></GcSettingsRow>
-    <GcSettingsRow :label="copy.effective" :description="fallback ? copy.fallbackSummary(fallback) : settings.agentStatus?.effectiveBackend === 'osSandbox' ? copy.osSandboxHint : undefined"><span>{{ effective }}</span></GcSettingsRow>
+    <GcSettingsRow :label="copy.effective" :description="effectiveDescription">
+      <GcStatusPill :tone="effective === copy.unavailable ? 'neutral' : 'passed'" :label="effective" />
+    </GcSettingsRow>
   </GcSettingsGroup>
   <GcSettingsGroup :title="copy.networkGroup">
     <GcSettingsRow :label="copy.network" :description="copy.networkHint">

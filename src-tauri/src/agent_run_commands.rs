@@ -62,10 +62,10 @@ pub async fn get_agent_settings_status(
     } else {
         None
     };
-    let fallback_reason = if effective_backend == Some(IsolationClass::OsSandbox) {
+    let fallback_reason = if effective_backend != Some(IsolationClass::MicroVm) {
         Some(match agents::microvm::session::native_virtualization_available() {
             Err(Error::MicroVmRefused { reason, .. }) => reason,
-            Err(_) => MicroVmRefusal::InsufficientIsolation,
+            Err(error) => return Err(IpcError::from(error)),
             Ok(()) => MicroVmRefusal::GuestLayerUnavailable,
         })
     } else {

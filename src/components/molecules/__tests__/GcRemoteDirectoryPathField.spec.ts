@@ -217,6 +217,7 @@ describe('GcRemoteDirectoryPathField browsing', () => {
       settle: async () => { await flushPromises() },
     })
     expectNoClippingAncestor(panel, document.body)
+    expect(panel.classList.contains('gc-surface--padding-sm')).toBe(true)
   })
 
   it('debounces typed keystrokes into a single ssh round trip per pause', async () => {

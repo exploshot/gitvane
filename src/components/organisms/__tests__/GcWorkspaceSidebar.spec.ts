@@ -1557,6 +1557,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
     await menuEntry(entries, WORKTREE_COPY.compareWip).trigger('click')
     const comparison = () => wrapper.get(ui('worktree-wip-comparison'))
+    expect(comparison().get('section').classes()).toContain('gc-island')
     await comparison().get('input[list="worktree-wip-refs"]').setValue(ROOT_BRANCH)
     await comparison().get('form').trigger('submit')
     await flushPromises()

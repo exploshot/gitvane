@@ -323,6 +323,7 @@ describe('repository source control', () => {
     const panel = document.querySelector<HTMLElement>(REPO_SOURCE_MENU_PANEL_SELECTOR)
     if (panel === null) throw new Error('panel is not rendered')
     const group = wrapper.get('[data-ui="repo-source.group"]').element
+    expect(group.classList.contains('gc-surface')).toBe(true)
     expect(group.classList.contains('overflow-hidden')).toBe(true)
     expect(group.contains(panel)).toBe(false)
     expect(panel.parentElement).toBe(document.body)

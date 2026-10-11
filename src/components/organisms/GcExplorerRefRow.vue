@@ -337,7 +337,7 @@ async function chooseContextAction(action: string): Promise<void> {
         <label class="flex flex-col gap-gc-4 text-gc-12 text-tx">
           {{ promptCopy.field }}
           <GcSelect v-if="prompt.kind === 'upstream'" v-model="prompt.text" data-ui="branch-action.value"
-            class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx">
+            surface="raised" class="px-gc-8 py-gc-6 text-tx">
             <option disabled value="">{{ branchCopy.chooseUpstream }}</option>
             <option v-for="target in actions.upstreamTargets.value" :key="target.fullName" :value="target.fullName">{{ target.fullName }}</option>
           </GcSelect>
@@ -346,13 +346,13 @@ async function chooseContextAction(action: string): Promise<void> {
             v-model="prompt.text"
             data-ui="branch-action.value"
             rows="6"
-            class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 font-mono text-tx focus-visible:outline-ac"
+            surface="raised" class="px-gc-8 py-gc-6 font-mono text-tx focus-visible:outline-ac"
           />
           <GcTextInput
             v-else
             v-model="prompt.text"
             data-ui="branch-action.value"
-            class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx focus-visible:outline-ac"
+            surface="raised" class="px-gc-8 py-gc-6 text-tx focus-visible:outline-ac"
           />
         </label>
         <label v-if="promptCopy.annotationField !== null" class="flex flex-col gap-gc-4 text-gc-12 text-tx">
@@ -361,7 +361,7 @@ async function chooseContextAction(action: string): Promise<void> {
             v-model="prompt.annotation"
             data-ui="branch-action.annotation"
             rows="4"
-            class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx focus-visible:outline-ac"
+            surface="raised" class="px-gc-8 py-gc-6 text-tx focus-visible:outline-ac"
           />
         </label>
         <p v-if="prompt.kind === 'upstream' && prompt.text" data-ui="branch-action.confirmation">

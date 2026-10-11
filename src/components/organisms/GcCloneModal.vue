@@ -200,7 +200,7 @@ defineExpose({ show, close, reopenOnRemoteTab })
             {{ CLONE_MODAL_COPY.sourceUrlLabel }}
             <GcTextInput
               :id="urlInputId" :model-value="url" @update:model-value="url = $event.trim()" type="text" data-ui="clone-modal.local-url"
-              :placeholder="remoteCopy.urlPlaceholder" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
+              :placeholder="remoteCopy.urlPlaceholder" surface="raised" class="p-gc-6 text-tx"
              />
           </label>
           <div class="flex flex-col gap-gc-4 text-gc-11_5 text-tx2">
@@ -208,7 +208,7 @@ defineExpose({ show, close, reopenOnRemoteTab })
             <div class="flex gap-gc-8">
               <GcTextInput
                 :id="destinationInputId" :model-value="destination" @update:model-value="destination = $event.trim()" type="text" data-ui="clone-modal.local-destination"
-                :placeholder="LOCAL_CLONE_COPY.destinationPlaceholder" class="min-w-0 flex-1 rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
+                :placeholder="LOCAL_CLONE_COPY.destinationPlaceholder" surface="raised" class="min-w-0 flex-1 p-gc-6 text-tx"
                />
               <GcButton data-ui="clone-modal.local-browse" variant="secondary" :disabled="browsing || localDirectoryName === null" @click="browseLocalDestination">
                 {{ CLONE_MODAL_COPY.browse }}
@@ -259,14 +259,14 @@ defineExpose({ show, close, reopenOnRemoteTab })
             {{ CLONE_MODAL_COPY.sourceUrlLabel }}
             <GcTextInput
               :id="`${urlInputId}-remote`" :model-value="url" @update:model-value="url = $event.trim()" type="text" data-ui="clone-modal.remote-url"
-              :placeholder="remoteCopy.urlPlaceholder" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
+              :placeholder="remoteCopy.urlPlaceholder" surface="raised" class="p-gc-6 text-tx"
              />
           </label>
           <label class="flex flex-col gap-gc-4 text-gc-11_5 text-tx2" :for="`${destinationInputId}-remote`">
             {{ CLONE_MODAL_COPY.destinationLabel }}
             <GcTextInput
               :id="`${destinationInputId}-remote`" :model-value="destination" @update:model-value="destination = $event.trim()" type="text" data-ui="clone-modal.remote-destination"
-              :placeholder="remoteCopy.destinationPlaceholder" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
+              :placeholder="remoteCopy.destinationPlaceholder" surface="raised" class="p-gc-6 text-tx"
              />
           </label>
 

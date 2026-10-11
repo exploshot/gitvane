@@ -102,7 +102,7 @@ onBeforeUnmount(removeListeners)
     <GcPopover :open="open" :anchor="trigger?.getElement()" :label="copy.heading" @element="panel = $event" @close="close(true)"
         :id="panelId" :aria-labelledby="headingId"
         data-ui="messages.panel" @keydown="onKeydown"
-        class="fixed w-[32rem] overflow-auto rounded-gc-6 border border-bd bg-panel p-gc-8 text-gc-12 text-tx shadow-lg focus:outline-none"
+        class="fixed w-[32rem] overflow-auto p-gc-8 text-gc-12 text-tx focus:outline-none"
         :style="{
           bottom: `${panelBottom}px`, left: `${panelLeft}px`,
           maxWidth: `calc(100vw - ${CONTEXT_MENU_GEOMETRY.viewportMargin * 2}px)`,

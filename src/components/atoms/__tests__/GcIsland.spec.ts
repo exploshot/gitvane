@@ -10,6 +10,7 @@ describe('GcIsland', () => {
     expect(wrapper.element.tagName).toBe('DIV')
     expect(wrapper.classes()).toContain('gc-island')
     expect(wrapper.find('[data-child]').text()).toBe('content')
+    expect(wrapper.vm.getElement()).toBe(wrapper.element)
   })
 
   it('renders every supported landmark tag via the as prop', () => {

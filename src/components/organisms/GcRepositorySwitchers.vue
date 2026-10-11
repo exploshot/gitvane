@@ -169,7 +169,7 @@ onBeforeUnmount(removeListeners)
     :label="active === null ? copy.repositories : copy[active]" @element="panel = $event" @close="close(true)"
     :id="panelId" class="repository-switch-menu"
       :style="{ left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${maxHeight}px` }" @keydown="move">
-      <header><GcSectionHeader variant="panel" :title="copy[active]" /><GcTextInput ref="search" v-model="query" type="search" :aria-label="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" :placeholder="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" /></header>
+      <header><GcSectionHeader variant="panel" :title="copy[active]" /><GcTextInput ref="search" v-model="query" surface="sunken" type="search" :aria-label="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" :placeholder="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" /></header>
       <div class="switch-options">
         <template v-if="active === 'repositories'">
           <GcTooltip v-for="entry in entries" :key="entry.path" v-slot="{ describedBy }" :text="entry.displayPath">
@@ -198,9 +198,9 @@ onBeforeUnmount(removeListeners)
 .repository-switchers { display: flex; align-items: center; gap: var(--gc-size-8); flex: none; min-width: 0; }
 .repository-switchers strong, .branch-trigger span { display: block; min-width: 0; flex: 1; max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .branch-trigger { color: var(--gc-teal); }
-.repository-switch-menu { position: fixed; z-index: 900; display: flex; flex-direction: column; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); box-shadow: 0 var(--gc-size-8) var(--gc-size-24) var(--gc-shadow); font-size: var(--gc-size-12); overflow: hidden; }
+.repository-switch-menu { position: fixed; z-index: 900; display: flex; flex-direction: column; color: var(--gc-tx); font-size: var(--gc-size-12); overflow: hidden; }
 .repository-switch-menu header { display: flex; flex-direction: column; gap: var(--gc-size-8); padding: var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.repository-switch-menu :deep(input) { background: var(--gc-bg); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); padding: var(--gc-size-6) var(--gc-size-8); width: 100%; }
+.repository-switch-menu :deep(input) { padding: var(--gc-size-6) var(--gc-size-8); width: 100%; }
 .switch-options { overflow: auto; min-height: 0; padding: var(--gc-size-4); }
 .switch-options button { width: 100%; display: flex; align-items: center; gap: var(--gc-size-8); text-align: left; padding: var(--gc-size-8); border-radius: var(--gc-size-4); }
 .switch-options b, .switch-options small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

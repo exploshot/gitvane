@@ -5,6 +5,7 @@ import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
+import GcTextarea from '@/components/atoms/GcTextarea.vue'
 
 const options = [{ value: 'day', label: 'After 24 hours' }, { value: 'week', label: 'After a week' }] as const
 
@@ -40,6 +41,16 @@ describe('Settings control atoms', () => {
     expect(wrapper.emitted('update:modelValue')).toEqual([['week']])
     await wrapper.setProps({ disabled: true })
     expect((wrapper.element as HTMLSelectElement).disabled).toBe(true)
+  })
+
+  it('owns the raised and sunken control frames', () => {
+    const input = mount(GcTextInput, { props: { surface: 'sunken' } })
+    const select = mount(GcSelect, { props: { surface: 'raised' } })
+    const textarea = mount(GcTextarea, { props: { surface: 'raised' } })
+    expect(input.classes()).toEqual(expect.arrayContaining(['gc-text-input-surface', 'gc-text-input-sunken']))
+    expect(select.classes()).toContain('gc-select-surface')
+    expect(textarea.classes()).toContain('gc-textarea-surface')
+    expect(select.classes()).not.toContain('gc-select-sunken')
   })
 
   it('groups named settings without owning their state', () => {

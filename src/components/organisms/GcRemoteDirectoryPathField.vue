@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -180,7 +181,7 @@ defineExpose({ focus })
         :data-ui="dataUi" :aria-invalid="invalid" :aria-describedby="describedBy" role="combobox" aria-autocomplete="list"
         :aria-expanded="panelOpen" :aria-controls="listboxId"
         :aria-activedescendant="highlightedIndex >= 0 ? optionId(highlightedIndex) : undefined"
-        class="min-w-0 flex-1 rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
+        surface="raised" class="min-w-0 flex-1 p-gc-6 text-tx"
         autocomplete="off" spellcheck="false"
         @input="onInput" @keydown="onKeydown" @blur="onBlur"
       />
@@ -194,7 +195,7 @@ defineExpose({ focus })
       </GcButton>
     </div>
 
-    <div v-if="panelOpen" class="flex flex-col gap-gc-6 rounded-gc-6 border border-bd bg-elev p-gc-8" data-ui="remote-connect.directory-picker">
+    <GcSurface v-if="panelOpen" padding="sm" class="flex flex-col gap-gc-6" data-ui="remote-connect.directory-picker">
       <div class="flex items-center gap-gc-6">
         <GcButton size="iconSmall" variant="mutedIcon"
           type="button" data-ui="remote-connect.directory-up" :disabled="!canGoUp" :aria-label="copy.pickerUpLabel"
@@ -235,6 +236,6 @@ defineExpose({ focus })
         </ul>
       </template>
       <p class="text-gc-10_5 text-tx3">{{ copy.pickerHiddenEntriesHint }}</p>
-    </div>
+    </GcSurface>
   </div>
 </template>

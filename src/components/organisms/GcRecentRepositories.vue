@@ -122,7 +122,7 @@ defineExpose({ showAllRepositories })
       </GcButton>
     </div>
     <div v-if="repositories.length > 0" class="border-b border-bd2 px-gc-16 pb-gc-14">
-      <GcTextInput v-model="query" type="search" :aria-label="WORKSPACE_COPY.filter" :placeholder="WORKSPACE_COPY.filter" class="h-gc-32 w-full rounded-gc-6 border border-bd bg-bg px-gc-10 text-gc-12 text-tx placeholder:text-tx2 outline-none focus:border-ac" />
+      <GcTextInput v-model="query" type="search" :aria-label="WORKSPACE_COPY.filter" :placeholder="WORKSPACE_COPY.filter" surface="sunken" class="h-gc-32 w-full px-gc-10 text-gc-12 text-tx placeholder:text-tx2 outline-none focus:border-ac" />
       <div v-if="statusIssuesOnly || attentionOnly" class="mt-gc-8 flex flex-wrap items-center justify-between gap-gc-8 text-gc-12">
         <GcStatusPill tone="warning" :label="`${attentionOnly ? WORKSPACE_COPY.attention : DASHBOARD_ATTENTION_COPY.statusFilter} · ${attentionOnly ? attentionPathSet.size : statusIssues.length}`" />
         <GcButton size="text" variant="accentSoft" type="button" @click="showAllRepositories">{{ DASHBOARD_ATTENTION_COPY.clearStatusFilter }}</GcButton>

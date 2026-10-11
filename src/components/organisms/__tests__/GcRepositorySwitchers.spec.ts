@@ -97,6 +97,7 @@ describe('GcRepositorySwitchers', () => {
     expect(document.getElementById(triggerTooltip ?? '')?.textContent).toContain(`/qa/${escaped}evil`)
 
     await wrapper.get('[data-ui="repo.switch"]').trigger('click')
+    expect(popup().classList.contains('gc-island')).toBe(true)
     const option = [...popup().querySelectorAll<HTMLButtonElement>('[data-repository-path]')]
       .find(button => button.dataset.repositoryPath === path)
     if (option === undefined) throw new Error('Expected bidi repository option')

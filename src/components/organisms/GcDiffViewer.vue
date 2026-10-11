@@ -97,32 +97,32 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
         <GcSectionHeader variant="eyebrow" :title="DIFF_COPY.heading" />
         <label class="flex min-w-0 items-center gap-gc-6 text-gc-12">
           <span>{{ DIFF_COPY.target }}</span>
-          <GcSelect :value="diffTarget.kind" class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" @change="selectTarget">
+          <GcSelect :value="diffTarget.kind" surface="raised" class="min-w-0 p-gc-6 text-tx" @change="selectTarget">
             <option v-for="kind in DIFF_TARGET_KINDS" :key="kind" :value="kind">{{ DIFF_COPY[kind] }}</option>
           </GcSelect>
         </label>
         <template v-if="repoPath !== null && diffTarget.kind === 'treeToTree'">
           <label class="flex min-w-0 flex-col gap-gc-4 text-gc-12">
             {{ DIFF_COPY.oldRef }}
-            <GcSelect data-diff-ref-picker="oldSha" :value="selectedRefName('oldSha')" class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" @change="selectRef($event, 'oldSha')">
+            <GcSelect data-diff-ref-picker="oldSha" :value="selectedRefName('oldSha')" surface="raised" class="min-w-0 p-gc-6 text-tx" @change="selectRef($event, 'oldSha')">
               <option value="">{{ DIFF_COPY.chooseRef }}</option>
               <option v-for="branch in availableRefs" :key="branch.fullName" :value="branch.fullName">{{ branch.fullName }}</option>
             </GcSelect>
           </label>
           <label class="flex min-w-0 flex-col gap-gc-4 text-gc-12">
             {{ DIFF_COPY.oldSha }}
-            <GcTextInput :value="diffTarget.oldSha" required class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx" @input="updateSha($event, 'oldSha')" />
+            <GcTextInput :value="diffTarget.oldSha" required surface="raised" class="min-w-0 p-gc-6 font-mono text-tx" @input="updateSha($event, 'oldSha')" />
           </label>
           <label class="flex min-w-0 flex-col gap-gc-4 text-gc-12">
             {{ DIFF_COPY.newRef }}
-            <GcSelect data-diff-ref-picker="newSha" :value="selectedRefName('newSha')" class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" @change="selectRef($event, 'newSha')">
+            <GcSelect data-diff-ref-picker="newSha" :value="selectedRefName('newSha')" surface="raised" class="min-w-0 p-gc-6 text-tx" @change="selectRef($event, 'newSha')">
               <option value="">{{ DIFF_COPY.chooseRef }}</option>
               <option v-for="branch in availableRefs" :key="branch.fullName" :value="branch.fullName">{{ branch.fullName }}</option>
             </GcSelect>
           </label>
           <label class="flex min-w-0 flex-col gap-gc-4 text-gc-12">
             {{ DIFF_COPY.newSha }}
-            <GcTextInput :value="diffTarget.newSha" required class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx" @input="updateSha($event, 'newSha')" />
+            <GcTextInput :value="diffTarget.newSha" required surface="raised" class="min-w-0 p-gc-6 font-mono text-tx" @input="updateSha($event, 'newSha')" />
           </label>
         </template>
         <GcButton :disabled="repoPath === null" @click="store.loadDiff()">{{ DIFF_COPY.load }}</GcButton>
@@ -138,7 +138,7 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
 
           <label class="flex min-w-0 items-center gap-gc-8 text-gc-12">
             {{ DIFF_VIEWPORT_COPY.file }}
-            <GcSelect data-diff-file-select :value="selectedPath" class="min-w-0 flex-1 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx" @change="selectFile">
+            <GcSelect data-diff-file-select :value="selectedPath" surface="raised" class="min-w-0 flex-1 p-gc-6 font-mono text-tx" @change="selectFile">
               <option v-for="(file, index) in diffFileSummaries" :key="index" :value="diffFilePath(file) ?? ''">{{ diffFilePath(file) }}</option>
             </GcSelect>
             <span class="shrink-0 text-tx3">{{ diffFileSummaries.length }}</span>

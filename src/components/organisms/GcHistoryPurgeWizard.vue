@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRadio from '@/components/atoms/GcRadio.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
@@ -194,16 +195,16 @@ function addSelectedAuditPaths(): void {
 <template>
   <GcModal :open="repoPath !== null" :title="copy.title" @close="purge.close()">
     <div class="flex w-gc-420 max-w-full flex-col gap-gc-12" data-ui="history-purge.wizard" :data-step="step">
-      <p class="rounded-gc-6 border border-bd bg-elev p-gc-9 text-gc-12 text-tx2" data-ui="history-purge.rotation">
+      <GcSurface as="p" padding="sm" class="text-gc-12 text-tx2" data-ui="history-purge.rotation">
         <a :href="copy.providerGuidanceUrl" target="_blank" rel="noopener noreferrer" class="text-ac underline">{{ copy.providerGuidance }}</a>
-      </p>
+      </GcSurface>
       <p v-if="purgeJob" role="status" data-ui="history-purge.progress" class="text-gc-12 text-tx2">
         {{ progress === null ? copy.working : copy.processing(progress.completedUnits, progress.totalUnits) }}
       </p>
       <p v-if="cancelling" role="status" class="text-gc-12 text-tx2">{{ copy.cancelling }}</p>
       <template v-if="step === 'paths'">
         <label class="flex flex-col gap-gc-4 text-gc-12">{{ copy.paths }}
-          <GcTextarea v-model="pathsText" rows="4" data-ui="history-purge.paths" class="rounded-gc-6 border border-bd bg-elev p-gc-8 font-mono text-gc-12" />
+          <GcTextarea v-model="pathsText" rows="4" data-ui="history-purge.paths" surface="raised" class="p-gc-8 font-mono text-gc-12" />
         </label>
         <section v-if="exactAuditPaths.length > 0" data-ui="history-purge.exact-paths" class="flex flex-col gap-gc-4 text-gc-12">
           <GcSectionHeader variant="eyebrow" as="h3" :title="copy.auditedPaths" />
@@ -229,11 +230,11 @@ function addSelectedAuditPaths(): void {
           <legend>{{ copy.refs }}</legend>
           <label><GcRadio :value="true" :checked="allRefs === true" @change="allRefs = true" /> {{ copy.allRefs }}</label>
           <label><GcRadio :value="false" :checked="allRefs === false" @change="allRefs = false" /> {{ copy.selectedRefs }}</label>
-          <GcTextarea v-if="!allRefs" v-model="refsText" rows="3" data-ui="history-purge.refs" :aria-label="copy.selectedRefs" class="rounded-gc-6 border border-bd bg-elev p-gc-8 font-mono text-gc-12" />
+          <GcTextarea v-if="!allRefs" v-model="refsText" rows="3" data-ui="history-purge.refs" :aria-label="copy.selectedRefs" surface="raised" class="p-gc-8 font-mono text-gc-12" />
           <p v-if="!allRefs" class="text-gc-11 text-tx3">{{ copy.refHelp }}</p>
         </fieldset>
         <label class="flex flex-col gap-gc-4 text-gc-12">{{ copy.secrets }}
-          <GcTextarea v-model="secretsText" rows="3" data-ui="history-purge.secrets" class="rounded-gc-6 border border-bd bg-elev p-gc-8 font-mono text-gc-12" />
+          <GcTextarea v-model="secretsText" rows="3" data-ui="history-purge.secrets" surface="raised" class="p-gc-8 font-mono text-gc-12" />
         </label>
         <p class="text-gc-11 text-tx3">{{ copy.secretHelp }}</p>
         <label class="text-gc-12"><GcCheckbox v-model="keepEmpty" :label="copy.keepEmpty" /> {{ copy.keepEmpty }}</label>
@@ -264,7 +265,7 @@ function addSelectedAuditPaths(): void {
         </div>
         <label v-if="step === 'confirm'" class="flex flex-col gap-gc-4 text-gc-12">{{ copy.repoName }}
           <span>{{ copy.confirmHint(repositoryName ?? '') }}</span>
-          <GcTextInput v-model="confirmationName" data-ui="history-purge.confirm-name" autocomplete="off" class="rounded-gc-6 border border-bd bg-elev p-gc-8" />
+          <GcTextInput v-model="confirmationName" data-ui="history-purge.confirm-name" autocomplete="off" surface="raised" class="p-gc-8" />
         </label>
         <div class="flex justify-end gap-gc-8">
           <GcButton size="sm" type="button" @click="back">{{ copy.back }}</GcButton>

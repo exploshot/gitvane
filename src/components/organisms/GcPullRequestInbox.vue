@@ -196,27 +196,27 @@ async function saveFilter(): Promise<void> {
       <GcTabs class="pr-inbox-tabs" :label="copy.tabs" :tabs="tabs" :model-value="selectedTab" size="compact"
         @update:model-value="selectTab" />
       <label v-if="!localSelected && accounts.length > 0" class="pr-inbox-saved"><span>{{ copy.savedFilters }}</span>
-        <GcSelect data-ui="pr-inbox.saved-filters" :model-value="savedFilterId ?? ''" @update:model-value="selectSaved">
+        <GcSelect data-ui="pr-inbox.saved-filters" surface="raised" :model-value="savedFilterId ?? ''" @update:model-value="selectSaved">
           <option value="">{{ copy.noSavedFilter }}</option>
           <option v-for="saved in savedFilters" :key="saved.id" :value="saved.id">{{ saved.name }}</option>
         </GcSelect>
       </label>
       <div v-if="!localSelected && accounts.length > 0" class="pr-inbox-filters">
         <GcButton data-ui="pr-inbox.filters-toggle" size="row" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen"><GcIcon name="filter" size="control" />{{ copy.filters }}<span v-if="activeFilterCount > 0" class="pr-inbox-filter-count">{{ activeFilterCount }}</span></GcButton>
-        <form v-show="filtersOpen" class="pr-inbox-filter-panel" data-ui="pr-inbox.filter" @submit.prevent="applyFilter">
-          <label class="pr-inbox-field">{{ copy.filterTitle }}<GcTextInput v-model="titleText" data-ui="pr-inbox.filter-title" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false" /></label>
-          <label class="pr-inbox-field">{{ copy.filterRepository }}<GcTextInput v-model="repositoryText" data-ui="pr-inbox.filter-repository" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false" /></label>
+        <GcIsland as="form" v-show="filtersOpen" class="pr-inbox-filter-panel" data-ui="pr-inbox.filter" @submit.prevent="applyFilter">
+          <label class="pr-inbox-field">{{ copy.filterTitle }}<GcTextInput v-model="titleText" surface="raised" data-ui="pr-inbox.filter-title" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false" /></label>
+          <label class="pr-inbox-field">{{ copy.filterRepository }}<GcTextInput v-model="repositoryText" surface="raised" data-ui="pr-inbox.filter-repository" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false" /></label>
           <label class="pr-inbox-drafts"><GcTextInput v-model:checked="includeDrafts" type="checkbox" data-ui="pr-inbox.filter-drafts" />{{ copy.includeDrafts }}</label>
           <div class="pr-inbox-filter-actions">
             <GcButton data-ui="pr-inbox.filter-apply" @click="applyFilter">{{ copy.applyFilter }}</GcButton>
             <GcButton data-ui="pr-inbox.filter-clear" @click="clearFilter">{{ copy.clearFilter }}</GcButton>
           </div>
-          <label class="pr-inbox-field">{{ copy.filterName }}<GcTextInput v-model="filterName" data-ui="pr-inbox.filter-name" :maxlength="PR_INBOX_FILTER_NAME_MAX_LENGTH" /></label>
+          <label class="pr-inbox-field">{{ copy.filterName }}<GcTextInput v-model="filterName" surface="raised" data-ui="pr-inbox.filter-name" :maxlength="PR_INBOX_FILTER_NAME_MAX_LENGTH" /></label>
           <div class="pr-inbox-filter-actions">
             <GcButton data-ui="pr-inbox.filter-save" :disabled="filterName.trim().length === 0 || pendingSaveCount > 0" @click="saveFilter">{{ copy.saveFilter }}</GcButton>
             <GcButton v-if="savedFilterId !== null" data-ui="pr-inbox.filter-delete" @click="store.deleteFilter(savedFilterId)">{{ copy.deleteFilter }}</GcButton>
           </div>
-        </form>
+        </GcIsland>
       </div>
     </div>
 
@@ -289,12 +289,12 @@ async function saveFilter(): Promise<void> {
 .pr-inbox-tabs { display: flex; gap: var(--gc-size-4); }
 .pr-inbox-saved { display: flex; align-items: center; gap: var(--gc-size-6); min-width: 0; margin-left: auto; color: var(--gc-tx3); font-size: var(--gc-size-11_5); }
 .pr-inbox-saved select { max-width: var(--gc-size-150); }
-.pr-inbox-saved select { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-panel); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
+.pr-inbox-saved select { color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
 .pr-inbox-filters [data-ui='pr-inbox.filters-toggle'] { gap: var(--gc-size-4); white-space: nowrap; }
 .pr-inbox-filter-count { margin-left: var(--gc-size-5); color: var(--gc-ac); }
-.pr-inbox-filter-panel { position: absolute; z-index: 10; right: 0; top: calc(100% + var(--gc-size-6)); display: grid; grid-template-columns: repeat(2, minmax(var(--gc-size-150), 1fr)); gap: var(--gc-size-10); width: min(var(--gc-size-392), calc(100vw - var(--gc-size-72))); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-island-background); box-shadow: var(--gc-island-shadow); padding: var(--gc-size-12); }
+.pr-inbox-filter-panel { position: absolute; z-index: 10; right: 0; top: calc(100% + var(--gc-size-6)); display: grid; grid-template-columns: repeat(2, minmax(var(--gc-size-150), 1fr)); gap: var(--gc-size-10); width: min(var(--gc-size-392), calc(100vw - var(--gc-size-72))); padding: var(--gc-size-12); }
 .pr-inbox-field { display: grid; gap: var(--gc-size-6); font-size: var(--gc-size-12); min-width: var(--gc-size-150); }
-.pr-inbox-field input, .pr-inbox-field select { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-panel); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); min-width: 0; }
+.pr-inbox-field input { color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); min-width: 0; }
 .pr-inbox-drafts, .pr-inbox-filter-actions { display: flex; align-items: center; gap: var(--gc-size-8); font-size: var(--gc-size-12); }
 .pr-inbox-filter-actions { justify-content: flex-end; }
 .pr-inbox-active-filters { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gc-size-6); }

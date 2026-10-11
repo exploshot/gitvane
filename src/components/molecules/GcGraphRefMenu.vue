@@ -85,7 +85,7 @@ defineExpose({ focusFirst })
   <GcPopover :label="GRAPH_REF_MENU_COPY.heading" :aria-label="GRAPH_REF_MENU_COPY.heading" @element="panelRef = $event" @close="emit('hoverLeave')"
       :id="menuId" :[GRAPH_REF_MENU_ATTRIBUTE]="menuId"
       :data-flipped="placement.flipped"
-      class="fixed flex flex-col overflow-hidden rounded-gc-6 border border-bd bg-panel text-tx shadow-lg"
+      class="fixed flex flex-col overflow-hidden text-tx"
       :style="{ zIndex: GRAPH_REF_MENU_GEOMETRY.layer, left: `${placement.left}px`, top: `${placement.top}px`, width: `${placement.width}px`, maxHeight: `${placement.maxHeight}px` }"
       @keydown="onKeydown" @focusin="emit('hoverEnter')" @mouseenter="emit('hoverEnter')" @mouseleave="emit('hoverLeave')"
     >

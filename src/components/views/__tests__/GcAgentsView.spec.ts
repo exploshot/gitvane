@@ -249,6 +249,7 @@ describe('GcAgentsView', () => {
     expect(wrapper.get(`[data-ui="agent-workspace.run.${local.runId}"] strong`).text()).toBe(localTitle)
     expect(wrapper.get(`[data-ui="agent-workspace.run.${author.runId}"] strong`).text()).toBe(authorTitle)
     expect(wrapper.get('.agents-detail-name h3').text()).toBe(localTitle)
+    expect(wrapper.findAll('.agents-facts .gc-surface')).toHaveLength(3)
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
     const mapTitles = wrapper.findAll('button.agents-map-node.run strong')
     expect(mapTitles).toHaveLength(2)

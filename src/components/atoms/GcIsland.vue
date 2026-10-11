@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import { ref } from 'vue'
+
 withDefaults(defineProps<{ as?: string }>(), { as: 'div' })
+const element = ref<HTMLElement | null>(null)
+defineExpose({ getElement: () => element.value })
 </script>
 
 <template>
-  <component :is="as" class="gc-island"><slot /></component>
+  <component :is="as" ref="element" class="gc-island"><slot /></component>
 </template>
 
 <style scoped>

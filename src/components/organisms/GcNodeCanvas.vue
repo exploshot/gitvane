@@ -136,8 +136,9 @@ const deleteEdgePosition = computed(() => {
   const from = nodes.value.get(edge.from)
   const to = nodes.value.get(edge.to)
   if (from === undefined || to === undefined) return null
-  const label = routes.value.get(edge.id)?.label
-  return label === undefined ? null : { id: edge.id, x: label.x, y: label.y }
+  const route = routes.value.get(edge.id)
+  const anchor = route?.label ?? route?.points[1]
+  return anchor === undefined ? null : { id: edge.id, x: anchor.x, y: anchor.y }
 
 })
 
@@ -494,7 +495,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
         <span v-for="(output, index) in mode === 'view' ? node.outputs : []" :key="output.id"
           class="node-canvas-output-label" :style="{ top: `${flowNodeHeight(node) / 2 + flowPortOffset(node, index)}px` }">{{ output.label }}</span>
       </article>
-      <span v-for="edge in graph.edges.filter(item => routes.has(item.id))" :key="edge.id"
+      <span v-for="edge in graph.edges.filter(item => edgeLabel(item.id) !== undefined)" :key="edge.id"
         :class="routes.get(edge.id)?.back ? 'node-canvas-wire-label' : 'node-canvas-forward-label'"
         :style="{ left: `${edgeLabel(edge.id)?.x}px`, top: `${edgeLabel(edge.id)?.y}px`, width: `${edgeLabel(edge.id)?.width}px`, height: `${edgeLabel(edge.id)?.height}px` }">{{ edge.label }}</span>
       <div

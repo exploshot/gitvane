@@ -178,7 +178,7 @@ describe('GcNodeCanvas', () => {
     expect(wrapper.get('.node-canvas-state').text()).toBe('running')
   })
 
-  it('draws a forward arrow and labels a rounded back edge', () => {
+  it('draws a forward arrow and uses the source port label for a back edge', () => {
     const data = graph()
     data.edges.push({ id: 'worker:failed', from: 'worker', port: 'failed', to: 'start', label: 'failed', taken: false })
     expect(data.edges).toHaveLength(2)
@@ -187,8 +187,8 @@ describe('GcNodeCanvas', () => {
     const forward = wrapper.get('[data-edge-id="start:received"]')
     expect(forward.attributes('marker-end')).toBe('url(#flow-canvas-arrow)')
     expect(forward.attributes('d')).toContain(`L ${data.nodes[1]!.x} ${data.nodes[1]!.y + FLOW_CANVAS.nodeOutputTop}`)
-    expect(wrapper.get('.node-canvas-wire-label').text()).toBe('failed')
-    expect(wrapper.get('.node-canvas-wire-label').attributes('style')).toContain('left:')
+    expect(wrapper.find('.node-canvas-wire-label').exists()).toBe(false)
+    expect(wrapper.get('[data-node="worker"] .node-canvas-output-label:last-child').text()).toBe('failed')
   })
 
   it('names and titles every canvas control', () => {

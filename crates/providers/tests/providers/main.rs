@@ -6,6 +6,8 @@ mod comment_hygiene;
 mod contract_time;
 #[path = "../credential_owner.rs"]
 mod credential_owner;
+#[path = "../credential_store.rs"]
+mod credential_store;
 #[path = "../credentials.rs"]
 mod credentials;
 #[path = "../egress.rs"]

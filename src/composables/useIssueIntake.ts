@@ -2,6 +2,7 @@ import { useIssueIntakeRequests } from '@/composables/useIssueIntakeRequests';
 import { useIssueIntakeRows } from '@/composables/useIssueIntakeRows';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { retryCredentialStore } from '@/api/credentialStore';
+import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry';
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore';
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown';
 import { relativeShort } from '@/composables/useRelativeTime';
@@ -398,6 +399,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     history.value = []
   }
 
+  useCredentialStoreFocusRetry(() => state.value.kind === 'credentialStoreUnavailable', () => resolve(props.repoPath))
   watch(() => props.repoPath, path => { void resolve(path) }, { immediate: true })
   watch(filter, (current, previous) => {
     issueLookupRequest.value += 1

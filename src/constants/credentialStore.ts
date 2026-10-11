@@ -1,3 +1,5 @@
+export const CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS = 250
+
 export const CREDENTIAL_STORE_UNAVAILABLE_CODE = 'credential_store_unavailable'
 
 export const CREDENTIAL_STORE_COPY = {

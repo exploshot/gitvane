@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
@@ -6,16 +7,28 @@ use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
 
 pub const CREDENTIAL_STORE_DEADLINE: Duration = Duration::from_secs(3);
 pub const CREDENTIAL_STORE_COOLDOWN: Duration = Duration::from_secs(30);
+const MAX_KEYRING_WORKERS_PER_KEY: usize = 2;
 const MACOS_INTERACTION_NOT_ALLOWED_STATUS: &str = "-25308";
 const MACOS_USER_CANCELED_STATUS: &str = "-128";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AccessKind {
+    Read,
+    Mutation,
+}
+
 struct Gate {
+    generation: u64,
+    workers: usize,
     pending: bool,
+    deadline_at: Instant,
     reason: CredentialStoreUnavailableReason,
     retry_at: Instant,
+    cached: Option<Option<Vec<u8>>>,
 }
 
 static GATES: OnceLock<Mutex<HashMap<String, Gate>>> = OnceLock::new();
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 fn gates() -> &'static Mutex<HashMap<String, Gate>> {
     GATES.get_or_init(|| Mutex::new(HashMap::new()))
@@ -54,6 +67,10 @@ pub fn retry_all() -> Result<()> {
     let now = Instant::now();
     for gate in state.values_mut() {
         gate.retry_at = now;
+        if gate.pending && now >= gate.deadline_at {
+            gate.pending = false;
+            gate.generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
+        }
     }
     Ok(())
 }
@@ -77,14 +94,14 @@ pub fn read_with<F>(service: &str, account: &str, call: F) -> Result<Option<Vec<
 where
     F: FnOnce() -> std::result::Result<Option<Vec<u8>>, keyring::Error> + Send + 'static,
 {
-    access(service, account, call)
+    access(service, account, AccessKind::Read, call)
 }
 
 pub fn write(service: &str, account: &str, bytes: &[u8]) -> Result<()> {
     let service_for_call = service.to_owned();
     let account_for_call = account.to_owned();
     let bytes = bytes.to_vec();
-    access(service, account, move || {
+    access(service, account, AccessKind::Mutation, move || {
         let entry = keyring::Entry::new(&service_for_call, &account_for_call)?;
         entry.set_secret(&bytes)?;
         Ok(None)
@@ -95,7 +112,7 @@ pub fn write(service: &str, account: &str, bytes: &[u8]) -> Result<()> {
 pub fn delete(service: &str, account: &str) -> Result<()> {
     let service_for_call = service.to_owned();
     let account_for_call = account.to_owned();
-    access(service, account, move || {
+    access(service, account, AccessKind::Mutation, move || {
         let entry = keyring::Entry::new(&service_for_call, &account_for_call)?;
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(None),
@@ -105,25 +122,41 @@ pub fn delete(service: &str, account: &str) -> Result<()> {
     Ok(())
 }
 
-fn access<F>(service: &str, account: &str, call: F) -> Result<Option<Vec<u8>>>
+fn access<F>(service: &str, account: &str, kind: AccessKind, call: F) -> Result<Option<Vec<u8>>>
 where
     F: FnOnce() -> std::result::Result<Option<Vec<u8>>, keyring::Error> + Send + 'static,
 {
     let account_key = key(service, account);
+    let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
     {
         let mut state =
             gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Locked))?;
-        if let Some(gate) = state.get(&account_key) {
-            if gate.pending || Instant::now() < gate.retry_at {
+        let workers = if let Some(gate) = state.get_mut(&account_key) {
+            if kind == AccessKind::Mutation {
+                gate.cached = None;
+            } else if let Some(bytes) = gate.cached.take() {
+                return Ok(bytes);
+            }
+            if gate.pending
+                || Instant::now() < gate.retry_at
+                || gate.workers >= MAX_KEYRING_WORKERS_PER_KEY
+            {
                 return Err(unavailable(gate.reason));
             }
-        }
+            gate.workers
+        } else {
+            0
+        };
         state.insert(
             account_key.clone(),
             Gate {
+                generation,
+                workers: workers + 1,
                 pending: true,
+                deadline_at: Instant::now() + CREDENTIAL_STORE_DEADLINE,
                 reason: CredentialStoreUnavailableReason::PromptPending,
                 retry_at: Instant::now(),
+                cached: None,
             },
         );
     }
@@ -131,21 +164,41 @@ where
     let worker_key = account_key.clone();
     let worker = std::thread::Builder::new().name("credential-store".to_owned()).spawn(move || {
         let result = call().map_err(|error| unavailable(platform_reason(&error)));
-        let result = gates()
-            .lock()
-            .map_err(|_| unavailable(CredentialStoreUnavailableReason::Locked))
-            .and_then(|mut state| {
+        let state =
+            gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Locked));
+        match state {
+            Ok(mut state) => {
                 if let Some(gate) = state.get_mut(&worker_key) {
+                    gate.workers -= 1;
+                    if gate.generation != generation {
+                        return;
+                    }
                     gate.pending = false;
+                    if let Err(unsent) = sender.send(result) {
+                        if kind == AccessKind::Read {
+                            if let Ok(bytes) = unsent.0 {
+                                gate.cached = Some(bytes);
+                            }
+                        }
+                    }
                 }
-                result
-            });
-        let _ = sender.send(result);
+            }
+            Err(error) => {
+                if sender.send(Err(error)).is_err() {
+                    return;
+                }
+            }
+        }
     });
     if worker.is_err() {
         let mut state =
             gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Locked))?;
-        state.remove(&account_key);
+        if let Some(gate) = state.get_mut(&account_key).filter(|gate| gate.generation == generation)
+        {
+            gate.workers -= 1;
+            gate.pending = false;
+            gate.retry_at = Instant::now();
+        }
         return Err(unavailable(CredentialStoreUnavailableReason::Locked));
     }
     let result = match receiver.recv_timeout(CREDENTIAL_STORE_DEADLINE) {
@@ -153,16 +206,24 @@ where
             let mut state = gates()
                 .lock()
                 .map_err(|_| unavailable(CredentialStoreUnavailableReason::Locked))?;
-            state.remove(&account_key);
+            if let Some(gate) =
+                state.get_mut(&account_key).filter(|gate| gate.generation == generation)
+            {
+                gate.pending = false;
+                gate.retry_at = Instant::now();
+            }
             return Ok(bytes);
         }
         Ok(Err(Error::CredentialStoreUnavailable { reason })) => reason,
         Ok(Err(error)) => return Err(error),
-        Err(_) => CredentialStoreUnavailableReason::PromptPending,
+        Err(_) => {
+            drop(receiver);
+            CredentialStoreUnavailableReason::PromptPending
+        }
     };
     let mut state =
         gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Locked))?;
-    if let Some(gate) = state.get_mut(&account_key) {
+    if let Some(gate) = state.get_mut(&account_key).filter(|gate| gate.generation == generation) {
         gate.reason = result;
         gate.retry_at = Instant::now() + CREDENTIAL_STORE_COOLDOWN;
     }

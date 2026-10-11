@@ -18,6 +18,7 @@ import { retryCredentialStore } from '@/api/credentialStore'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
@@ -62,6 +63,7 @@ const credentialStoreWaiting = computed(() => !accountsLoading.value && (
   (accounts.value.length === 0 && providerCredentialUnavailable.value)
   || (rows.value.length === 0 && errorCode.value === CREDENTIAL_STORE_UNAVAILABLE_CODE)
 ))
+useCredentialStoreFocusRetry(() => credentialStoreWaiting.value, () => store.load())
 const selectedTab = computed(() => localSelected.value ? 'local' : bucket.value ?? 'all')
 const allCount = computed(() => {
   if (bucket.value === null) return rows.value.length

@@ -4,7 +4,7 @@ import { afterEach, expect, it } from 'vitest'
 import GcConflictMergedEditor from '@/components/molecules/GcConflictMergedEditor.vue'
 import GcConflictSidePane from '@/components/molecules/GcConflictSidePane.vue'
 import type { ConflictHunkText } from '@/composables/useConflicts'
-import { CONFLICT_SIDE_TONES } from '@/constants/conflict'
+import { CONFLICT_ALIGNMENT_CELL_BUDGET, CONFLICT_SIDE_TONES } from '@/constants/conflict'
 
 enableAutoUnmount(afterEach)
 
@@ -37,6 +37,21 @@ it('uses token alignment within a changed line with multiple separate edits', ()
   expect(wrapper.findAll('[data-word-change]').map((word) => word.text())).toEqual(['one', 'two'])
 })
 
+it('emphasizes only a changed value next to punctuation', () => {
+  const wrapper = side('baselineCommit="abc"', 'baselineCommit="def"')
+  expect(wrapper.findAll('[data-word-change]').map((word) => word.text())).toEqual(['abc'])
+})
+
+it('falls back to line tint without word emphasis beyond the alignment budget', () => {
+  const lineCount = Math.ceil(Math.sqrt(CONFLICT_ALIGNMENT_CELL_BUDGET))
+  const ours = Array.from({ length: lineCount }, (_, index) => `ours-${index}`).join('\n')
+  const theirs = Array.from({ length: lineCount }, (_, index) => `theirs-${index}`).join('\n')
+  const wrapper = side(ours, theirs)
+  expect(wrapper.findAll('[data-conflict-line]')).toHaveLength(lineCount)
+  expect(wrapper.findAll('[data-word-change]')).toHaveLength(0)
+  expect(wrapper.get('[data-conflict-line]').classes()).toContain('bg-ours-bg')
+})
+
 it('anchors a repeated hunk at its changed occurrence', () => {
   const wrapper = editor('repeat\nprefix\nrepeat\nend\n', 'repeat\nprefix\nchanged\nend\n',
     'repeat\nprefix\nold\nend\n', [{ ancestor: 'old\n', ours: 'repeat\n', theirs: 'changed\n' }])
@@ -46,6 +61,61 @@ it('anchors a repeated hunk at its changed occurrence', () => {
   expect(lines[2]?.attributes('data-active-hunk')).toBe('')
   expect(lines[0]?.attributes('data-provenance')).toBe('ancestor')
   expect(lines[2]?.attributes('data-provenance')).toBe('unresolved')
+})
+
+it('anchors identical changed fragments in hunk order', async () => {
+  const hunks = [
+    { ancestor: 'old-a\n', ours: 'repeat\n', theirs: 'new-a\n' },
+    { ancestor: 'old-b\n', ours: 'repeat\n', theirs: 'new-b\n' },
+  ]
+  const wrapper = editor('head\nrepeat\nmiddle\nrepeat\ntail\n',
+    'head\nnew-a\nmiddle\nnew-b\ntail\n', 'head\nold-a\nmiddle\nold-b\ntail\n', hunks)
+  const lines = wrapper.findAll('[data-merged-mirror] [data-provenance]')
+  expect(lines[1]?.attributes('data-provenance')).toBe('unresolved')
+  expect(lines[3]?.attributes('data-provenance')).toBe('unresolved')
+  expect(lines[1]?.attributes('data-active-hunk')).toBe('')
+  await wrapper.setProps({ hunkIndex: 1 })
+  expect(wrapper.find('[data-active-hunk]').element).toBe(lines[3]?.element)
+})
+
+it('marks an empty hunk at its insertion line and navigates to the next hunk', async () => {
+  const hunks = [
+    { ancestor: 'removed\n', ours: '', theirs: 'incoming\n' },
+    { ancestor: 'old\n', ours: 'ours\n', theirs: 'theirs\n' },
+  ]
+  const wrapper = editor('head\nmiddle\nours\ntail\n',
+    'head\nincoming\nmiddle\ntheirs\ntail\n',
+    'head\nremoved\nmiddle\nold\ntail\n', hunks)
+  const marker = wrapper.get('[data-insertion-marker]')
+  expect(marker.attributes('data-provenance')).toBe('unresolved')
+  expect(marker.attributes('data-active-hunk')).toBe('')
+  expect(marker.classes()).toContain('h-0')
+  expect(marker.element.nextElementSibling?.textContent).toContain('middle')
+  await wrapper.setProps({ hunkIndex: 1 })
+  expect(marker.attributes('data-active-hunk')).toBeUndefined()
+  expect(wrapper.get('[data-active-hunk]').text()).toContain('ours')
+})
+
+it('marks an empty theirs hunk using its ancestor insertion line', () => {
+  const wrapper = mount(GcConflictMergedEditor, {
+    props: {
+      path: PATH, text: 'head\ntail', ours: null, theirs: 'head\ntail',
+      ancestor: 'head\nremoved\ntail',
+      hunks: [{ ancestor: 'removed', ours: '', theirs: '' }],
+      hunkIndex: 0, choice: null, active: false,
+    },
+  })
+  const marker = wrapper.get('[data-insertion-marker]')
+  expect(marker.attributes('data-provenance')).toBe('unresolved')
+  expect(marker.element.nextElementSibling?.textContent).toContain('tail')
+})
+
+it('shows an insertion marker when the empty hunk is at end of file', () => {
+  const wrapper = editor('head', 'head\nincoming', 'head\nremoved',
+    [{ ancestor: 'removed', ours: '', theirs: 'incoming' }])
+  const marker = wrapper.get('[data-insertion-marker]')
+  expect(marker.attributes('data-active-hunk')).toBe('')
+  expect(marker.attributes('data-provenance')).toBe('unresolved')
 })
 
 it('removes a multi-line hunk highlight when its source text is replaced', async () => {

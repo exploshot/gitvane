@@ -3,10 +3,11 @@ import { computed } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import {
-  CONFLICT_COPY, CONFLICT_LAYOUT, CONFLICT_SIDE_TONES, CONFLICT_WORD_TOKENS, EMPTY_COUNT, FIRST_LINE_NUMBER, LINE_BREAK,
+  CONFLICT_ALIGNMENT_CELL_BUDGET, CONFLICT_COPY, CONFLICT_LAYOUT, CONFLICT_SIDE_TONES, CONFLICT_WORD_TOKENS,
+  EMPTY_COUNT, FIRST_LINE_NUMBER, LINE_BREAK,
 } from '@/constants/conflict'
 import type { ConflictSide } from '@/constants/conflict'
-import { alignEqual } from '@/utils/conflictAlignment'
+import { alignEqual, alignEqualWithBudget } from '@/utils/conflictAlignment'
 
 const props = withDefaults(defineProps<{
   side: ConflictSide
@@ -37,7 +38,9 @@ function lineScore(left: string, right: string): number {
 }
 
 function pairChangedLines(left: readonly string[], right: readonly string[], leftStart: number, leftEnd: number,
-  rightStart: number, rightEnd: number): Map<number, number> {
+  rightStart: number, rightEnd: number): Map<number, number> | null {
+  if ((leftEnd - leftStart + FIRST_LINE_NUMBER) * (rightEnd - rightStart + FIRST_LINE_NUMBER)
+    > CONFLICT_ALIGNMENT_CELL_BUDGET) return null
   const scores = Array.from({ length: leftEnd - leftStart + FIRST_LINE_NUMBER },
     () => new Uint32Array(rightEnd - rightStart + FIRST_LINE_NUMBER))
   for (let leftIndex = leftEnd - FIRST_LINE_NUMBER; leftIndex >= leftStart; leftIndex--) {
@@ -70,13 +73,20 @@ function pairChangedLines(left: readonly string[], right: readonly string[], lef
 
 const segments = computed(() => {
   const paired = new Map<number, number>()
+  let withinBudget = true
   if (props.side !== 'ancestor' && props.compareText !== null) {
-    const equal = alignEqual(lines.value, comparedLines.value)
+    const alignment = alignEqualWithBudget(lines.value, comparedLines.value)
+    withinBudget = alignment.complete
     let leftStart = EMPTY_COUNT
     let rightStart = EMPTY_COUNT
-    for (const boundary of [...equal, { left: lines.value.length, right: comparedLines.value.length }]) {
-      for (const [left, right] of pairChangedLines(lines.value, comparedLines.value,
-        leftStart, boundary.left, rightStart, boundary.right)) paired.set(left, right)
+    for (const boundary of [...alignment.pairs, { left: lines.value.length, right: comparedLines.value.length }]) {
+      const changed = pairChangedLines(lines.value, comparedLines.value,
+        leftStart, boundary.left, rightStart, boundary.right)
+      if (changed === null) {
+        withinBudget = false
+        break
+      }
+      for (const [left, right] of changed) paired.set(left, right)
       paired.set(boundary.left, boundary.right)
       leftStart = boundary.left + FIRST_LINE_NUMBER
       rightStart = boundary.right + FIRST_LINE_NUMBER
@@ -86,10 +96,11 @@ const segments = computed(() => {
     const current = tokens(line)
     const otherIndex = paired.get(index)
     const other = otherIndex === undefined ? [] : tokens(comparedLines.value[otherIndex]!)
-    const unchanged = new Set(alignEqual(current, other).map(({ left }) => left))
+    const tokenAlignment = withinBudget ? alignEqualWithBudget(current, other) : null
+    const unchanged = new Set(tokenAlignment?.pairs.map(({ left }) => left) ?? [])
     return current.map((text, tokenIndex) => ({
       text,
-      changed: props.side !== 'ancestor' && props.compareText !== null
+      changed: withinBudget && tokenAlignment?.complete === true && props.side !== 'ancestor' && props.compareText !== null
         && !unchanged.has(tokenIndex) && text.trim().length > EMPTY_COUNT,
     }))
   })

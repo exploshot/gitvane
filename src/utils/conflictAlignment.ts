@@ -1,11 +1,16 @@
-import { EMPTY_COUNT, FIRST_LINE_NUMBER, LINE_BREAK } from '@/constants/conflict'
+import { CONFLICT_ALIGNMENT_CELL_BUDGET, EMPTY_COUNT, FIRST_LINE_NUMBER, LINE_BREAK } from '@/constants/conflict'
 
 export interface AlignedPair {
   left: number
   right: number
 }
 
-export function alignEqual<T>(left: readonly T[], right: readonly T[]): AlignedPair[] {
+export interface Alignment {
+  pairs: AlignedPair[]
+  complete: boolean
+}
+
+export function alignEqualWithBudget<T>(left: readonly T[], right: readonly T[]): Alignment {
   let prefix = EMPTY_COUNT
   while (prefix < left.length && prefix < right.length && left[prefix] === right[prefix]) prefix++
   let leftEnd = left.length
@@ -17,6 +22,13 @@ export function alignEqual<T>(left: readonly T[], right: readonly T[]): AlignedP
   }
   const leftLength = leftEnd - prefix
   const rightLength = rightEnd - prefix
+  const pairs: AlignedPair[] = Array.from({ length: prefix }, (_, index) => ({ left: index, right: index }))
+  if ((leftLength + FIRST_LINE_NUMBER) * (rightLength + FIRST_LINE_NUMBER) > CONFLICT_ALIGNMENT_CELL_BUDGET) {
+    for (let index = EMPTY_COUNT; index < left.length - leftEnd; index++) {
+      pairs.push({ left: leftEnd + index, right: rightEnd + index })
+    }
+    return { pairs, complete: false }
+  }
   const lengths = Array.from({ length: leftLength + FIRST_LINE_NUMBER },
     () => new Uint32Array(rightLength + FIRST_LINE_NUMBER))
   for (let leftIndex = leftLength - FIRST_LINE_NUMBER; leftIndex >= EMPTY_COUNT; leftIndex--) {
@@ -26,7 +38,6 @@ export function alignEqual<T>(left: readonly T[], right: readonly T[]): AlignedP
         : Math.max(lengths[leftIndex + FIRST_LINE_NUMBER]![rightIndex]!, lengths[leftIndex]![rightIndex + FIRST_LINE_NUMBER]!)
     }
   }
-  const pairs: AlignedPair[] = Array.from({ length: prefix }, (_, index) => ({ left: index, right: index }))
   let leftIndex = EMPTY_COUNT
   let rightIndex = EMPTY_COUNT
   while (leftIndex < leftLength && rightIndex < rightLength) {
@@ -42,7 +53,11 @@ export function alignEqual<T>(left: readonly T[], right: readonly T[]): AlignedP
   for (let index = EMPTY_COUNT; index < left.length - leftEnd; index++) {
     pairs.push({ left: leftEnd + index, right: rightEnd + index })
   }
-  return pairs
+  return { pairs, complete: true }
+}
+
+export function alignEqual<T>(left: readonly T[], right: readonly T[]): AlignedPair[] {
+  return alignEqualWithBudget(left, right).pairs
 }
 
 export function textLines(text: string): string[] {

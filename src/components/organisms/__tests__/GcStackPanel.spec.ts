@@ -5,6 +5,8 @@ import type { Pinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
+import GcStackCandidateRow from '@/components/molecules/GcStackCandidateRow.vue'
+import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -390,6 +392,17 @@ it('shows a candidate and adopts it through the stack store', async () => {
 
   expect(wrapper.find('[data-stack-candidates]').exists()).toBe(true)
   expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
+  const band = wrapper.get('[data-stack-candidates]')
+  expect(band.classes()).toEqual(expect.arrayContaining(['min-w-0', 'border-b', 'border-bd']))
+  expect(band.findComponent(GcSectionHeader).classes()).toEqual(expect.arrayContaining(STACK_COLUMN_HEADER_CLASSES.split(' ')))
+  const row = band.getComponent(GcStackCandidateRow)
+  expect(row.findAllComponents(GcBranchChip).map((chip) => chip.props('name')))
+    .toEqual([stack.trunkBranch, ...stack.nodes.map((node) => node.branchName)])
+  expect(row.findAllComponents(GcIcon).filter((icon) => icon.props('name') === 'chevronRight'))
+    .toHaveLength(stack.nodes.length)
+  expect(row.element.getAttribute('role')).toBe('group')
+  expect(row.get('.whitespace-nowrap').classes()).toContain('overflow-x-auto')
+  expect(row.getComponent(GcButton).props()).toMatchObject({ size: 'sm', variant: 'secondary' })
   await wrapper.get(`[data-stack-adopt-candidate="${stack.id}"]`).trigger('click')
   await flushPromises()
   expect(mockCommands.adoptStackCandidate).toHaveBeenCalledWith(repoPath, stack.id, null)
@@ -407,6 +420,8 @@ it('names a saved stack overlap and adopts the candidate into it', async () => {
   await flushPromises()
 
   expect(wrapper.get(`[data-stack-candidate="${candidate.id}"]`).text()).toContain(saved.id)
+  expect(wrapper.get(`[data-stack-candidate="${candidate.id}"] .text-gc-11.text-tx3`).text())
+    .toContain(STACK_COPY.discoveryOverlap(saved.id))
   await wrapper.get(`[data-stack-adopt-candidate="${candidate.id}"]`).trigger('click')
   await flushPromises()
   expect(mockCommands.adoptStackCandidate).toHaveBeenCalledWith(repoPath, candidate.id, saved.id)

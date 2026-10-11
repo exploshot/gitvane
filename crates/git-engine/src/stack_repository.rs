@@ -620,6 +620,9 @@ impl StackRepository {
             let Some(fork) = self.fork_point(*tip, base_tip)? else {
                 continue;
             };
+            if self.own_commits(*tip, base_tip, WalkLine::AllParents)?.is_empty() {
+                continue;
+            }
             parent_edges.insert(head, stack_edge(head, base, fork, true));
         }
 

@@ -18,6 +18,7 @@ import GcStackImportOffer from '@/components/organisms/GcStackImportOffer.vue'
 import GcStackUpstreamMergeBanner from '@/components/organisms/GcStackUpstreamMergeBanner.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
+import GcStackCandidateRow from '@/components/molecules/GcStackCandidateRow.vue'
 import GcStackRestackPreview from '@/components/molecules/GcStackRestackPreview.vue'
 import GcStackSubmissionPreview from '@/components/molecules/GcStackSubmissionPreview.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
@@ -81,17 +82,16 @@ function toggleRestorePoint(operationId: string) {
       <GcEmptyState v-if="!repositoryReady" icon="branch" :line="STACK_COPY.idle" data-stack-unavailable />
           <template v-else-if="state.loadState === 'error'"></template>
           <div v-if="state.loadState === 'ready' && state.discoveryState === 'repositoryUnavailable'" data-stack-discovery-unavailable />
-          <section v-if="state.loadState === 'ready' && state.discoveryState === 'available' && state.discoveryCandidates.length > 0" data-stack-candidates>
-            <GcSectionHeader variant="eyebrow" as="h3" :title="STACK_COPY.discoveryCandidates" />
-            <div v-for="candidate in state.discoveryCandidates" :key="candidate.stack.id" :data-stack-candidate="candidate.stack.id">
-              <span>{{ candidate.stack.nodes.map((node) => node.branchName).join(', ') }}</span>
-              <span v-if="candidate.overlappingStackIds.length > 0">{{ STACK_COPY.discoveryOverlap(candidate.overlappingStackIds.join(', ')) }}</span>
-              <GcButton
-                v-if="candidate.overlappingStackIds.length <= 1"
-                :data-stack-adopt-candidate="candidate.stack.id"
-                :disabled="mutationBusy"
-                @click="adoptCandidate(candidate.stack.id, candidate.overlappingStackIds[0] ?? null)"
-              >{{ candidate.overlappingStackIds.length === 0 ? STACK_COPY.discoveryAdopt : STACK_COPY.discoveryAdoptInto }}</GcButton>
+          <section v-if="state.loadState === 'ready' && state.discoveryState === 'available' && state.discoveryCandidates.length > 0" class="min-w-0 border-b border-bd" data-stack-candidates>
+            <GcSectionHeader variant="eyebrow" as="h3" :class="STACK_COLUMN_HEADER_CLASSES" :title="STACK_COPY.discoveryCandidates" />
+            <div class="px-gc-8 py-gc-6">
+              <GcStackCandidateRow
+                v-for="candidate in state.discoveryCandidates" :id="candidate.stack.id" :key="candidate.stack.id"
+                :trunk-branch="candidate.stack.trunkBranch"
+                :branches="candidate.stack.nodes.map((node) => node.branchName)"
+                :overlapping-stack-ids="candidate.overlappingStackIds" :busy="mutationBusy"
+                @adopt="adoptCandidate"
+              />
             </div>
           </section>
           <GcEmptyState

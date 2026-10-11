@@ -16,7 +16,7 @@ import { ISSUE_TRACKER_COPY as issueCopy } from '@/constants/issueTracker'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { REVIEW_ANALYSIS_COPY, REVIEW_RECOVERY_COPY, REVIEW_MODES, REVIEW_MODE_COPY, REVIEW_MODE_TABS_COPY } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
-import { LOCAL_PULL_REQUEST_COPY, shortLocalOid } from '@/constants/localPullRequests'
+import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVED_TIME_FORMAT, REVIEW_DRAFT_TIMESTAMP_MS } from '@/constants/reviewDrafts'
 import { UI_LOCALE } from '@/constants/locale'
 import type { LocalPullRequestRecord, ProviderReviewDetail } from '@/types/generated/bindings'
@@ -66,8 +66,6 @@ const emit = defineEmits<{ refresh: []; analyze: []; recover: []; preview: []; r
 const issueRepository = inject(REVIEW_ISSUE_REPOSITORY_CONTEXT, null)
 const title = computed(() => props.localRecord?.title ?? props.detail?.request.title ?? '')
 const identity = computed(() => props.localRecord?.id ?? `#${props.detail?.request.number ?? ''}`)
-const localComparison = computed(() => props.localRecord === null ? null
-  : `${shortLocalOid(props.localRecord.base_oid)} → ${shortLocalOid(props.localRecord.head_oid)}`)
 const savedLabel = computed(() => props.draftNotice === REVIEW_DRAFT_COPY.persisted && props.draftSavedAt !== null
   ? REVIEW_DRAFT_COPY.savedAt(new Intl.DateTimeFormat(UI_LOCALE, REVIEW_DRAFT_SAVED_TIME_FORMAT).format(new Date(props.draftSavedAt * REVIEW_DRAFT_TIMESTAMP_MS)))
   : props.draftNotice === REVIEW_DRAFT_COPY.persisted ? REVIEW_DRAFT_COPY.saved : REVIEW_DRAFT_COPY.sessionOnly)
@@ -111,12 +109,12 @@ const selectedIssueRepository = computed({
       <span v-if="detail.request.draft"> · {{ copy.draft }}</span><span v-if="detail.request.fromFork"> · {{ copy.fork }}</span>
     </p>
     <p v-else-if="localRecord" class="review-meta">
-      {{ localComparison }} · <span class="review-state-badge">{{ LOCAL_PULL_REQUEST_COPY.state[localRecord.state] }}</span>
+      <GcOidToken :oid="localRecord.base_oid" mode="short" /> → <GcOidToken :oid="localRecord.head_oid" mode="short" /> · <GcStatusPill tone="neutral" :label="LOCAL_PULL_REQUEST_COPY.state[localRecord.state]" />
     </p>
     <div class="review-supporting-meta">
       <span v-if="detail" class="review-head-oid">{{ copy.head }} <GcOidToken @copy-error="reportOidCopyFailure" :oid="detail.request.headOid" /></span>
-      <span v-else-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.baseLabel }} <code>{{ shortLocalOid(localRecord.base_oid) }}</code></span>
-      <span v-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.headLabel }} <code>{{ shortLocalOid(localRecord.head_oid) }}</code></span>
+      <span v-else-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.baseLabel }} <GcOidToken :oid="localRecord.base_oid" mode="short" /></span>
+      <span v-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.headLabel }} <GcOidToken :oid="localRecord.head_oid" mode="short" /></span>
       <GcStatusPill v-if="draftNotice && !draftWarning" role="note" tone="neutral" :label="savedLabel" :title="draftNotice" />
       <GcFormField v-if="issueRepository?.reviewing.value && issueRepository.repositoryTabs.value.length" class="review-issue-repository" :label="issueCopy.reviewRepository">
         
@@ -158,7 +156,6 @@ const selectedIssueRepository = computed({
 a { color: var(--gc-ac); font-size: var(--gc-size-12); }
 .review-head-oid { display: inline-flex; align-items: center; gap: var(--gc-size-4); }
 .review-number, .review-meta, .review-supporting-meta { color: var(--gc-tx3); }
-.review-state-badge { color: var(--gc-tx2); font-weight: 600; }
 .review-number { font-family: var(--gc-font-mono); font-variant-numeric: tabular-nums; }
 .review-meta { margin-top: var(--gc-size-4); font-size: var(--gc-size-11_5); overflow-wrap: anywhere; }
 .review-supporting-meta {

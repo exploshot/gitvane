@@ -1,3 +1,4 @@
+import { shortOid } from '@/constants/oid'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
@@ -7,7 +8,6 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 import { useInteractiveRebaseAvailability } from '@/composables/useInteractiveRebaseAvailability'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
-import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
 import { useRepositoryStore } from '@/stores/repository'
 import type { BranchRef } from '@/types/generated/bindings'
 
@@ -62,7 +62,7 @@ describe('useInteractiveRebaseAvailability', () => {
     const state = fixture()
     await state.consumer.check()
     expect(state.consumer.reason.value).toBe(
-      unavailable.rebaseRangeContainsMerge(MERGE_SHA.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH)),
+      unavailable.rebaseRangeContainsMerge(shortOid(MERGE_SHA, 'compact')),
     )
     state.scope.stop()
   })

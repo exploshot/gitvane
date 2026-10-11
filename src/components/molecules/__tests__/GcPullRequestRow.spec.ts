@@ -21,6 +21,7 @@ describe('GcPullRequestRow', () => {
   it('uses the same clickable row for local and provider pull requests', async () => {
     const localRow = mount(GcPullRequestRow, { props: { local } })
     expect(localRow.get('[data-ui="pr-inbox.local-badge"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.localBadge)
+    expect(localRow.findAll('[data-ui="oid-token.value"]')).toHaveLength(2)
     expect(localRow.find('[data-ui="pr-inbox.repository"]').exists()).toBe(false)
     await localRow.get('[data-ui="pr-inbox.row"]').trigger('click')
     expect(localRow.emitted('open')).toHaveLength(1)

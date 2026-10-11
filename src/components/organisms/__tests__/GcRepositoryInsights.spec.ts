@@ -1,3 +1,4 @@
+import { SHORT_OID_LENGTH } from '@/constants/oid'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { useMessagesStore } from '@/stores/messages'
@@ -6,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vue'
 import {
   INSIGHTS_DAY_MS, INSIGHTS_HOURS, INSIGHTS_MINUTES_PER_HOUR, INSIGHTS_POLL_MS, INSIGHTS_PUNCH_MIN_RADIUS,
-  INSIGHTS_SHORT_SHA_LENGTH,
   INSIGHTS_SECONDS_PER_MINUTE, INSIGHTS_WEEKDAYS,
 } from '@/constants/repositoryInsights'
 
@@ -90,7 +90,7 @@ describe('repository insights', () => {
     } })
     await flushPromises()
     expect(wrapper.findAll('[data-ui="insights.matches"] button').length).toBe(1)
-    expect(wrapper.get('[data-ui="insights.matches"] button').text()).toContain(sha.slice(0, INSIGHTS_SHORT_SHA_LENGTH))
+    expect(wrapper.get('[data-ui="insights.matches"] button').text()).toContain(sha.slice(0, SHORT_OID_LENGTH))
   })
 
   it('renders a typed unavailable state once when the repository disappears', async () => {

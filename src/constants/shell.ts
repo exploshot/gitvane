@@ -75,7 +75,10 @@ export const NAVIGATION_COPY = {
 
 export const SECTION_LABEL_CLASSES = 'text-gc-10_5 font-semibold uppercase tracking-gc-section text-tx3'
 export const SECTION_PANEL_CLASSES = 'text-gc-13 font-semibold text-tx'
-export const SECTION_COUNT_CLASSES = 'shrink-0 rounded-gc-4 bg-elev px-gc-4 text-gc-10 font-medium tracking-normal text-tx3'
+export const COUNT_BADGE_CLASSES = {
+  muted: 'shrink-0 rounded-gc-4 bg-elev px-gc-4 text-gc-10 font-medium tracking-normal text-tx3',
+  accent: 'shrink-0 rounded-gc-4 bg-acbg px-gc-4 text-gc-10 font-medium tracking-normal text-ac2',
+} as const
 
 export const LIST_ROW_DENSITIES = {
   compact: 'min-h-gc-28 gap-gc-6 px-gc-8 py-gc-4 text-gc-11_5',

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import { computed } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -73,14 +74,14 @@ function dismiss(): void {
         <table class="mt-gc-6 w-full table-fixed text-left">
           <thead class="text-tx3"><tr><th class="py-gc-4">{{ STACK_MODE_COPY.branchCommit }}</th><th>{{ STACK_MODE_COPY.upstreamCommit }}</th></tr></thead>
           <tbody><tr v-for="pair in banner.detection.matched" :key="pair.branchCommitOid" class="border-t border-bd font-mono text-tx2">
-            <td class="truncate py-gc-4" :title="pair.branchCommitOid">{{ pair.branchCommitOid }}</td>
-            <td class="truncate" :title="pair.upstreamCommitOid">{{ pair.upstreamCommitOid }}</td>
+            <td class="truncate py-gc-4" :title="pair.branchCommitOid"><GcOidToken :oid="pair.branchCommitOid" mode="full" /></td>
+            <td class="truncate" :title="pair.upstreamCommitOid"><GcOidToken :oid="pair.upstreamCommitOid" mode="full" /></td>
           </tr></tbody>
         </table>
       </details>
       <details v-if="banner.detection.kind === 'partiallyMerged' && banner.detection.unmatchedBranchCommits.length > 0" data-stack-merge-unmatched class="mt-gc-6">
         <summary class="cursor-pointer text-amber">{{ STACK_MODE_COPY.unmatched }} · {{ banner.detection.unmatchedBranchCommits.length }}</summary>
-        <p v-for="oid in banner.detection.unmatchedBranchCommits" :key="oid" class="truncate font-mono text-tx2">{{ oid }}</p>
+        <p v-for="oid in banner.detection.unmatchedBranchCommits" :key="oid" class="truncate font-mono text-tx2"><GcOidToken :oid="oid" mode="full" /></p>
       </details>
     </div>
   </div>

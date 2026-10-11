@@ -2,9 +2,10 @@ import { computed } from 'vue';
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import { STACK_VIEW_COPY, STACK_STEP_LABELS, STACK_ACTIVITY_LABELS, STACK_ACTIVITY_STATE_LABELS } from '@/constants/stackView';
 import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView';
+import { shortOid } from '@/constants/oid';
 import { relativeShort } from '@/composables/useRelativeTime';
 import { declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, resolutionDetailForBranch, resolutionTierForBranch, skippedStackBranches } from '@/composables/useStackPlan';
-import { FOREIGN_STACK_TOOL_LABELS, STACK_ANCHOR_VERDICT_EXPLAINERS, STACK_COPY, STACK_OPERATION_STATE_LABELS, STACK_SHORT_OID_LENGTH } from '@/constants/stacks';
+import { FOREIGN_STACK_TOOL_LABELS, STACK_ANCHOR_VERDICT_EXPLAINERS, STACK_COPY, STACK_OPERATION_STATE_LABELS } from '@/constants/stacks';
 import { useRepositoryStore } from '@/stores/repository';
 import { upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks';
 import type { IpcError, Stack, StackBranchSummary, StackMergeBaseCollapse, StackNavigationJoin, StackNodePreviewVerdict, StackOperation, StackResolutionDetail, StackResolutionTier } from '@/types/generated/bindings';
@@ -76,7 +77,7 @@ export function useStackPanelPresentation(context: StackPanelPresentationContext
 
   function stackFork(candidate: Stack): string {
     const root = candidate.edges.find((edge) => edge.primary && edge.parentBranch === candidate.trunkBranch)
-    return root?.forkOid.slice(0, STACK_SHORT_OID_LENGTH) ?? ''
+    return (root === undefined ? undefined : shortOid(root.forkOid, 'compact')) ?? ''
   }
 
   function stackHealth(candidate: Stack): 'healthy' | 'attention' | 'unavailable' {
@@ -90,7 +91,7 @@ export function useStackPanelPresentation(context: StackPanelPresentationContext
 
   function branchParent(branchName: string): { name: string; fork: string } | null {
     const edge = stack.value?.edges.find((candidate) => candidate.primary && candidate.childBranch === branchName)
-    return edge === undefined ? null : { name: edge.parentBranch, fork: edge.forkOid.slice(0, STACK_SHORT_OID_LENGTH) }
+    return edge === undefined ? null : { name: edge.parentBranch, fork: shortOid(edge.forkOid, 'compact') }
   }
 
   function pullRequestStatus(branchName: string): { label: string; tone: 'success' | 'neutral'; unavailable: boolean } {

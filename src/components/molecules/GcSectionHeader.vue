@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import type { IconName } from '@/constants/shell'
-import { SECTION_COUNT_CLASSES, SECTION_LABEL_CLASSES, SECTION_PANEL_CLASSES } from '@/constants/shell'
+import { SECTION_LABEL_CLASSES, SECTION_PANEL_CLASSES } from '@/constants/shell'
 
 withDefaults(defineProps<{
   title: string | null
@@ -36,9 +37,9 @@ defineEmits<{ toggle: [] }>()
       <GcIcon v-if="icon" :name="icon" size="branch" class="shrink-0 text-tx2" />
       <slot v-else name="leading" />
       <span class="min-w-0 truncate">{{ title }}</span>
-      <span v-if="count !== null && count !== undefined" data-section-count :data-ui="countUi" class="ml-auto" :class="SECTION_COUNT_CLASSES">{{ count }}</span>
+      <GcCountBadge v-if="count !== null && count !== undefined" data-section-count :data-ui="countUi" class="ml-auto" :count="count" />
     </GcButton>
-    <span v-if="!collapsible && count !== null && count !== undefined" data-section-count :data-ui="countUi" class="ml-auto" :class="SECTION_COUNT_CLASSES">{{ count }}</span>
+    <GcCountBadge v-if="!collapsible && count !== null && count !== undefined" data-section-count :data-ui="countUi" class="ml-auto" :count="count" />
     <span v-if="$slots.actions" class="ml-auto inline-flex shrink-0 items-center gap-gc-2"><slot name="actions" /></span>
   </div>
 </template>

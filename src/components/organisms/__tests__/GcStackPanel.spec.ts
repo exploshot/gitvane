@@ -1,3 +1,4 @@
+import { shortOid } from '@/constants/oid'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import type { Pinia } from 'pinia'
@@ -39,7 +40,6 @@ import {
   STACK_RESTORE_POINT_CHECKOUT_STALE,
   STACK_RESTORE_POINT_CHECKOUT_STALE_UNREFRESHABLE,
   STACK_RESTORE_POINT_REFUSAL_COPY,
-  STACK_SHORT_OID_LENGTH,
   STACK_STALE_CHECKOUT_REFUSAL,
   STACK_UNDOABLE_OPERATION_STATES,
 } from '@/constants/stacks'
@@ -660,7 +660,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('.sp-list-footer').text()).toBe(STACK_VIEW_COPY.stackListFooter)
     expect(wrapper.get('.sp-title-name h2').text()).toBe('Phase 4 delivery')
     expect(wrapper.get('.sp-title-name h2').text()).not.toContain(',')
-    expect(wrapper.get('.sp-subtitle').text()).toBe(STACK_VIEW_COPY.builtOn('main', stack.nodes.length, TRUNK_SHA.slice(0, STACK_SHORT_OID_LENGTH)))
+    expect(wrapper.get('.sp-subtitle').text()).toBe(STACK_VIEW_COPY.builtOn('main', stack.nodes.length, shortOid(TRUNK_SHA, 'compact')))
     expect(wrapper.get('.sp-title').text()).toContain(STACK_VIEW_COPY.stackOverview)
     expect(wrapper.get('.sp-mode-row').text()).toContain(STACK_ROW_COPY.summary)
     expect(wrapper.get('[data-stack-build-preview]').text()).toBe(STACK_VIEW_COPY.restackBranches(1))
@@ -691,7 +691,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('[data-branch="feature/a"]').classes()).toContain('is-selected')
     expect(wrapper.get('[data-branch="feature/a"]').text()).toContain(STACK_OUTCOME_LABELS.inSync)
     expect(wrapper.get('[data-branch="feature/a"] .stack-lane-graph__pr').text()).toBe(STACK_VIEW_COPY.noPullRequest)
-    expect(wrapper.get('[data-branch="feature/a"]').find('.stack-lane-graph__parent').text()).toContain(TRUNK_SHA.slice(0, STACK_SHORT_OID_LENGTH))
+    expect(wrapper.get('[data-branch="feature/a"]').find('.stack-lane-graph__parent').text()).toContain(shortOid(TRUNK_SHA, 'compact'))
     expect(wrapper.get('.sp-lanes').findAll('svg circle').length).toBeGreaterThan(0)
     expect(wrapper.get('.sp-lanes').findAll('svg path').length).toBeGreaterThan(0)
     expect(wrapper.get('[data-stack-selected-detail] dl').text()).toContain(STACK_VIEW_COPY.aheadBehind)
@@ -1947,8 +1947,8 @@ describe('GcStackPanel', () => {
 
     const beforeRows = wrapper.findAll('[data-stack-before]')
     expect(beforeRows).toHaveLength(stack.nodes.length)
-    expect(wrapper.get('[data-stack-before="feature/b"]').text()).toContain(NODE_B_SHA.slice(0, STACK_SHORT_OID_LENGTH))
-    expect(wrapper.get('[data-stack-after="feature/b"]').text()).toBe(RESTACKED_B_SHA.slice(0, STACK_SHORT_OID_LENGTH))
+    expect(wrapper.get('[data-stack-before="feature/b"]').text()).toContain(shortOid(NODE_B_SHA, 'compact'))
+    expect(wrapper.get('[data-stack-after="feature/b"]').text()).toBe(shortOid(RESTACKED_B_SHA, 'compact'))
     expect(wrapper.get('[data-stack-after="feature/a"]').text()).toBe(STACK_COPY.previewUnchangedOid)
     expect(wrapper.get('[data-stack-after="feature/d"]').text()).toBe(STACK_COPY.previewUnchangedOid)
     expect(wrapper.find('[data-stack-preview-conflicts]').exists()).toBe(true)
@@ -2002,7 +2002,7 @@ describe('GcStackPanel', () => {
 
     expect(preview.affectedRefs.some((ref) => ref.refName === 'refs/heads/feature/a')).toBe(false)
     expect(movedTip).not.toBe(NODE_A_SHA)
-    expect(wrapper.get('[data-stack-before="feature/a"]').text()).toContain(movedTip.slice(0, STACK_SHORT_OID_LENGTH))
+    expect(wrapper.get('[data-stack-before="feature/a"]').text()).toContain(shortOid(movedTip, 'compact'))
   })
 
   it('gives each node row the preview verdict for its own branch, not a shared one', async () => {

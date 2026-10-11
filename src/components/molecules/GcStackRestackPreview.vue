@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import { computed } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -20,7 +21,8 @@ import {
 } from '@/composables/useStackPlan'
 import { STACK_GRAPH_SIDES, stackPreviewHasGraph } from '@/composables/useStackPreviewGraph'
 import { STACK_MODE_COPY } from '@/constants/stackModes'
-import { STACK_COPY, STACK_NODE_VERDICT_LABELS, STACK_SHORT_OID_LENGTH } from '@/constants/stacks'
+import { shortOid } from '@/constants/oid'
+import { STACK_COPY, STACK_NODE_VERDICT_LABELS } from '@/constants/stacks'
 import type { Stack, StackMergeBaseCollapse, StackNodePreviewVerdict, StackPreview } from '@/types/generated/bindings'
 
 const props = defineProps<{
@@ -34,14 +36,10 @@ const props = defineProps<{
 
 defineEmits<{ apply: []; cancel: [] }>()
 
-function shortOid(oid: string): string {
-  return oid.slice(0, STACK_SHORT_OID_LENGTH)
-}
-
 function afterOidLabel(branchName: string, beforeOid: string, proposedOid: string | null): string {
   if (proposedOid === null || proposedOid === beforeOid) return STACK_COPY.previewUnchangedOid
-  if (isProvisionalBranch(props.preview, branchName)) return STACK_COPY.previewProvisionalOid(shortOid(proposedOid))
-  return shortOid(proposedOid)
+  if (isProvisionalBranch(props.preview, branchName)) return STACK_COPY.previewProvisionalOid(shortOid(proposedOid, 'compact'))
+  return shortOid(proposedOid, 'compact')
 }
 
 interface PreviewRow {
@@ -76,7 +74,7 @@ const rows = computed<PreviewRow[]>(() => orderStackNodes(props.stack).filter((n
     branchName: node.branchName,
     parentBranch: props.stack.edges.find((edge) => edge.childBranch === node.branchName && edge.primary)?.parentBranch ?? STACK_MODE_COPY.empty,
     verdict: verdictForBranch(props.preview, node.branchName),
-    beforeOid: shortOid(beforeOid),
+    beforeOid: shortOid(beforeOid, 'compact'),
     afterOid: afterOidLabel(node.branchName, beforeOid, proposedOid),
     mergeBaseCollapse: mergeBaseCollapseForBranch(props.preview, node.branchName),
   }
@@ -145,7 +143,7 @@ const hasGraph = computed(() => stackPreviewHasGraph(scopedPreview.value))
           <tr v-for="(row, index) in rows" :key="row.branchName" class="border-t border-bd">
             <td class="px-gc-8 py-gc-6 text-tx3">{{ index + 1 }}</td>
             <td class="px-gc-8 py-gc-6 font-mono text-tx2">{{ row.parentBranch }}</td>
-            <td :data-stack-before="row.branchName" class="px-gc-8 py-gc-6 font-mono text-tx3">{{ row.beforeOid }}</td>
+            <td :data-stack-before="row.branchName" class="px-gc-8 py-gc-6 font-mono text-tx3"><GcOidToken :oid="row.beforeOid" mode="full" /></td>
             <td class="px-gc-4 py-gc-4">
               <ol>
                 <GcStackNodeRow

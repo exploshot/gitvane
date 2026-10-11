@@ -1,3 +1,4 @@
+import { SHORT_OID_LENGTH } from '@/constants/oid'
 import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,7 +9,6 @@ import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
 import { REVIEW_MODES, REVIEW_MODE_COPY, REVIEW_MODE_TABS_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVED_TIME_FORMAT, REVIEW_DRAFT_TIMESTAMP_MS } from '@/constants/reviewDrafts'
 import { UI_LOCALE } from '@/constants/locale'
-import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
 import type { LocalPullRequestRecord, ProviderReviewDetail } from '@/types/generated/bindings'
 
 const HEAD_OID = 'b'.repeat(40)
@@ -73,6 +73,7 @@ describe('GcReviewHeader', () => {
     expect(wrapper.get('[data-ui="review.action"]').text()).toBe(PROVIDER_COPY.review)
     expect(wrapper.find('[data-ui="review.discard"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-ui="menu-button.trigger"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-ui="oid-token.value"]')).toHaveLength(4)
     wrapper.unmount()
   })
 
@@ -89,7 +90,7 @@ describe('GcReviewHeader', () => {
     vi.stubGlobal('navigator', { clipboard: { writeText } })
     const wrapper = mount(GcReviewHeader, { props: { detail, mode: 'files' } })
     expect(wrapper.text()).not.toContain(PROVIDER_COPY.back)
-    expect(wrapper.get('[data-ui="oid-token.value"]').text()).toBe(HEAD_OID.slice(0, DETAIL_SHA_LENGTH))
+    expect(wrapper.get('[data-ui="oid-token.value"]').text()).toBe(HEAD_OID.slice(0, SHORT_OID_LENGTH))
     expect(wrapper.get('[data-ui="oid-token.value"]').attributes('title')).toBe(HEAD_OID)
     expect(wrapper.get('[aria-label="' + REVIEW_DIFF_COPY.actions + '"]')).toBeDefined()
     await wrapper.get('[data-ui="oid-token.copy"]').trigger('click')

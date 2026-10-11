@@ -20,6 +20,7 @@ describe('GcTabs', () => {
     expect(controls.map(control => control.attributes('aria-selected'))).toEqual(['true', 'false', 'false'])
     expect(controls.map(control => control.attributes('tabindex'))).toEqual(['0', '-1', '-1'])
     expect(controls[0]?.text()).toContain('3')
+    expect(controls[0]?.find('[data-count-badge]').text()).toBe('3')
   })
 
   it('moves focus with arrow keys, skips disabled tabs, and emits the selected id', async () => {

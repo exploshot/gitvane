@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import { computed } from 'vue'
 
 import { STACK_COPY } from '@/constants/stacks'
@@ -41,11 +42,11 @@ function remoteTipLabel(tip: StackSubmissionRemoteTip | undefined): string {
   return tip.kind === 'absent' ? STACK_COPY.submissionLeaseAbsent : tip.oid
 }
 
-function leaseFenceLabel(branchName: string): string {
+function leaseFenceTip(branchName: string): StackSubmissionRemoteTip | undefined {
   const push = props.preview?.plannedActions.find((action) => action.kind === 'leasePush' && action.layer.branchName === branchName)
-  if (push?.kind === 'leasePush') return remoteTipLabel(push.leaseFence)
+  if (push?.kind === 'leasePush') return push.leaseFence
   const observed = props.preview?.observedRemoteTips.find((entry) => entry.branchName === branchName)
-  return remoteTipLabel(observed?.tip)
+  return observed?.tip
 }
 
 function actionLabel(action: StackSubmissionAction): string {
@@ -80,12 +81,14 @@ function actionLabel(action: StackSubmissionAction): string {
           <tr v-for="(layer, index) in preview.layersBottomToTop" :key="layer.branchName" class="border-t border-bd">
             <td class="px-gc-8 py-gc-6 text-tx3">{{ index + 1 }}</td>
             <td class="px-gc-8 py-gc-6 font-mono text-tx">{{ layer.branchName }}</td>
-            <td class="max-w-32 truncate px-gc-8 py-gc-6 font-mono text-tx2" :title="layer.tipOid">{{ layer.tipOid }}</td>
+            <td class="max-w-32 truncate px-gc-8 py-gc-6 font-mono text-tx2" :title="layer.tipOid"><GcOidToken :oid="layer.tipOid" mode="full" /></td>
             <td :data-stack-lease-branch="layer.branchName" class="max-w-32 truncate px-gc-8 py-gc-6 font-mono text-tx2">
-              {{ leaseFenceLabel(layer.branchName) }}
+              <GcOidToken v-if="leaseFenceTip(layer.branchName)?.kind !== undefined && leaseFenceTip(layer.branchName)?.kind !== 'absent'" :oid="remoteTipLabel(leaseFenceTip(layer.branchName))" mode="full" />
+              <template v-else>{{ remoteTipLabel(leaseFenceTip(layer.branchName)) }}</template>
             </td>
             <td :data-stack-observed-branch="layer.branchName" class="max-w-32 truncate px-gc-8 py-gc-6 font-mono text-tx2">
-              {{ remoteTipLabel(preview.observedRemoteTips.find((tip) => tip.branchName === layer.branchName)?.tip) }}
+              <GcOidToken v-if="preview.observedRemoteTips.find((tip) => tip.branchName === layer.branchName)?.tip?.kind !== undefined && preview.observedRemoteTips.find((tip) => tip.branchName === layer.branchName)?.tip?.kind !== 'absent'" :oid="remoteTipLabel(preview.observedRemoteTips.find((tip) => tip.branchName === layer.branchName)?.tip)" mode="full" />
+              <template v-else>{{ remoteTipLabel(preview.observedRemoteTips.find((tip) => tip.branchName === layer.branchName)?.tip) }}</template>
             </td>
             <td class="px-gc-8 py-gc-6 font-mono text-tx2">{{ preview.providerProjection.changeRequestBases.find((base) => base.branchName === layer.branchName)?.targetBranch ?? STACK_MODE_COPY.empty }}</td>
           </tr>

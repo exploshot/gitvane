@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { shortOid } from '@/constants/oid'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, nextTick, onBeforeUnmount, ref, useAttrs, useId, watch } from 'vue'
@@ -8,6 +9,7 @@ import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcGraphRefMenu from '@/components/molecules/GcGraphRefMenu.vue'
 import { graphGridTemplate } from '@/composables/useGraphColumns'
 import { useContextTargetState } from '@/composables/useContextTargetState'
@@ -18,7 +20,7 @@ import { relativeShort } from '@/composables/useRelativeTime'
 import { useInteractiveRebaseAvailability } from '@/composables/useInteractiveRebaseAvailability'
 import { useStartPullRequest } from '@/composables/useStartPullRequest'
 import { signatureLabel } from '@/composables/useSignature'
-import { COMMIT_GRAPH_SHORT_SHA_LENGTH, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
+import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { COMMIT_ACTION_IDS, isEmittedCommitAction } from '@/constants/commitActions'
 import type { CommitActionRequest } from '@/constants/commitActions'
 import { ROOT_COMMIT_PARENT_COUNT } from '@/constants/historyActions'
@@ -86,7 +88,7 @@ const selectionTemplate = computed(() => GRAPH_COLUMN_IDS.slice(1).map((column) 
 
 const author = computed(() => signatureLabel(props.commit.author))
 const when = computed(() => relativeShort(props.commit.author.timestamp, props.now))
-const shortSha = computed(() => props.commit.sha.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH))
+const shortSha = computed(() => shortOid(props.commit.sha, 'compact'))
 const labels = computed(() => props.refs.map(refLabel).join(', '))
 const accessibleName = computed(() => COMMIT_ROW_COPY.name([
   props.commit.summary,
@@ -391,7 +393,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
         <span aria-hidden="true" class="invisible min-w-0 truncate px-gc-8">{{ commit.summary }}</span>
         <span data-graph-column="author" :class="widths.author === 0 ? 'invisible overflow-hidden' : 'px-gc-8'" class="min-w-0 truncate text-gc-11 text-tx2">{{ author }}</span>
         <span data-graph-column="when" :class="widths.when === 0 ? 'invisible overflow-hidden' : 'px-gc-8'" class="min-w-0 truncate text-gc-11 text-tx3">{{ when }}</span>
-        <span data-graph-column="sha" :class="[selected ? 'text-ac2' : 'text-tx3', widths.sha === 0 ? 'invisible overflow-hidden' : 'px-gc-8']" class="min-w-0 truncate font-mono text-gc-10_5">{{ shortSha }}</span>
+        <span data-graph-column="sha" :class="[selected ? 'text-ac2' : 'text-tx3', widths.sha === 0 ? 'invisible overflow-hidden' : 'px-gc-8']" class="min-w-0 truncate font-mono text-gc-10_5"><GcOidToken :oid="commit.sha" mode="compact" /></span>
       </GcButton>
       <GcIssueText ref="issueText" :text="commit.summary" :pill-tabindex="-1" :class="selected ? 'font-semibold' : 'font-medium'" @chip-enter="emit('issueHover')" @keydown="onIssueKeydown"
         class="pointer-events-none relative z-10 col-start-2 row-start-1 min-w-0 truncate px-gc-8 text-gc-13 text-tx" />

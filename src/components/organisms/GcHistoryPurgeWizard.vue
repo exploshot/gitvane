@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
@@ -255,7 +256,7 @@ function addSelectedAuditPaths(): void {
             <dt>{{ copy.signatures }}</dt><dd>{{ activeReport.signaturesDropped }}</dd>
           </dl>
           <GcSectionHeader variant="eyebrow" as="h3" :title="copy.affectedRefs" />
-          <ul><li v-for="change in activeReport.refsUpdated" :key="change.refName" class="break-all font-mono">{{ change.refName }} → {{ change.newOid }}</li></ul>
+          <ul><li v-for="change in activeReport.refsUpdated" :key="change.refName" class="break-all font-mono">{{ change.refName }} → <GcOidToken :oid="change.newOid" mode="full" /></li></ul>
           <GcSectionHeader variant="eyebrow" as="h3" :title="copy.remotes" />
           <GcEmptyState v-if="activeReport.remotesContaining.length === 0" icon="remote" :line="copy.noRemotes" />
           <ul v-else><li v-for="remote in activeReport.remotesContaining" :key="remote.refName" class="break-all font-mono">{{ remote.refName }}</li></ul>
@@ -276,7 +277,7 @@ function addSelectedAuditPaths(): void {
           <GcButton size="sm" type="button" :disabled="pushedRefs.includes(remote.refName)" @click="selectedRemote = remote">{{ remote.remote }}/{{ remote.branch }}</GcButton>
         </li></ul>
         <div v-if="selectedRemote" class="flex flex-col gap-gc-6 rounded-gc-6 border border-bd p-gc-8">
-          <p class="break-all font-mono text-gc-11">{{ selectedRemote.refName }}: {{ selectedRemote.oldRemoteOid }}</p>
+          <p class="break-all font-mono text-gc-11">{{ selectedRemote.refName }}: <GcOidToken :oid="selectedRemote.oldRemoteOid" mode="full" /></p>
           <label><GcCheckbox v-model="remoteConfirmed" :label="copy.forcePushConfirm" /> {{ copy.forcePushConfirm }}</label>
           <GcButton size="sm" type="button" :disabled="!remoteConfirmed || pushPending" class="self-start" @click="pushRemote">{{ copy.forcePush }}</GcButton>
         </div>

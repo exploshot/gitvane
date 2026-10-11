@@ -310,7 +310,6 @@ export const STACK_REFRESH_FAILURE_COPY = {
 export const STACK_JOB_RESTACK_PREFIX = 'stack-restack-'
 export const STACK_JOB_RESTORE_PREFIX = 'stack-restore-'
 export const STACK_JOB_SUBMISSION_PREFIX = 'stack-submission-'
-export const STACK_SHORT_OID_LENGTH = 7
 export const STACK_UPSTREAM_MERGE_SCAN_LIMIT = 24
 export const STACK_OPERATION_HISTORY_LIMIT = 50
 export const STACK_GRAPH_LABEL_MAX_CHARS = 18

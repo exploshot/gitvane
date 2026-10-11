@@ -55,7 +55,6 @@ export const MILLISECONDS_PER_SECOND = 1000
 export const RELATIVE_TIME_NOW_SECONDS = 45
 export const REMOTE_NAME_SEPARATOR = '/'
 export const FIRST_PARENT_INDEX = 0
-export const DETAIL_SHA_LENGTH = 8
 export const INITIALS_LENGTH = 2
 export const PATH_SEPARATOR_PATTERN = /[\\/]+/
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { computed, inject, ref } from 'vue'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { issueReferences } from '@/composables/issueReferences'
@@ -37,12 +38,12 @@ defineExpose({ leave: (event: MouseEvent | FocusEvent) => hover?.leave(event), d
       <GcButton unstyled v-if="part.reference" class="issue-pill" type="button" :tabindex="pillTabindex" aria-haspopup="dialog" :aria-label="`${copy.open} ${part.text}`"
         :aria-expanded="hover?.active(part.reference)" :aria-controls="hover?.active(part.reference) ? hover.id : undefined"
         @mouseenter.stop="enter(part.reference, $event)" @mouseleave="hover?.leave($event)" @focus="enter(part.reference, $event)"
-        @blur="hover?.leave($event)" @click.stop="enter(part.reference, $event)" @keydown="keydown($event, part.reference)">{{ part.text }}</GcButton>
+        @blur="hover?.leave($event)" @click.stop="enter(part.reference, $event)" @keydown="keydown($event, part.reference)"><GcStatusPill tone="accent" :label="part.text" /></GcButton>
       <template v-else>{{ part.text }}</template>
     </template>
   </span>
 </template>
 <style scoped>
-.issue-pill { pointer-events: auto; display: inline; border-radius: 4px; padding: 1px 3px; color: var(--gc-ac2); background: var(--gc-acbg); font: inherit; cursor: pointer; }
+.issue-pill { pointer-events: auto; display: inline; font: inherit; cursor: pointer; }
 .issue-pill:hover, .issue-pill:focus-visible { outline: 1px solid var(--gc-ac); }
 </style>

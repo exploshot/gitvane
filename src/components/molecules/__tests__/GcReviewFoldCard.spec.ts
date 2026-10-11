@@ -22,6 +22,7 @@ describe('GcReviewFoldCard', () => {
   it('summarizes by section and line count, not branch count', () => {
     const wrapper = mount(GcReviewFoldCard, { props: { group: group() } })
     expect(wrapper.get('.review-fold-summary').text()).toBe(REVIEW_ANALYSIS_COPY.foldCardSummary(5, 40))
+    expect(wrapper.get('[data-count-badge]').text()).toContain('5')
     expect(wrapper.text()).not.toContain('branch')
   })
 

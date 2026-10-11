@@ -7,7 +7,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import { useRepositoryModes } from '@/composables/useRepositoryModes'
 import { REBASE_COPY } from '@/constants/rebase'
 import { REBASE_MODE_ICON, REPOSITORY_HEADER_COPY as copy } from '@/constants/repositoryHeader'
-import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
+import { shortOid } from '@/constants/oid'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -24,7 +24,7 @@ const summary = computed(() => {
   const current = session.value
   if (current?.execution?.pause) return REBASE_COPY.paused
   const plan = current?.plan ?? null
-  return plan === null ? copy.rebaseDraft : copy.rebaseSummary(plan.steps.length, plan.upstreamOid.slice(0, DETAIL_SHA_LENGTH))
+  return plan === null ? copy.rebaseDraft : copy.rebaseSummary(plan.steps.length, shortOid(plan.upstreamOid))
 })
 const applicable = computed(() => {
   const current = session.value

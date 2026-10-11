@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 
 import { DIFF_COMPARISON_COPY, diffComparisonLabels } from '@/constants/diffComparison'
 import type { DiffTarget } from '@/types/generated/bindings'
@@ -12,7 +13,7 @@ const labels = computed(() => diffComparisonLabels(props.target))
   <div class="diff-comparison-labels" data-diff-comparison-labels>
     <div v-for="side in ['before', 'after'] as const" :key="side" :data-diff-side="side">
       <span>{{ DIFF_COMPARISON_COPY[side] }}</span>
-      <code v-if="labels !== null" :title="labels[side].title" :aria-label="labels[side].title">{{ labels[side].text }}</code>
+      <code v-if="labels !== null" :title="labels[side].title" :aria-label="labels[side].title"><GcOidToken v-if="labels[side].oid !== null" :oid="labels[side].oid!" mode="short" /><template v-else>{{ labels[side].text }}</template></code>
     </div>
   </div>
 </template>

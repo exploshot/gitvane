@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
@@ -31,7 +32,7 @@ function changeMessage(event: Event): void {
 
 <template>
   <li class="flex flex-col gap-gc-8 rounded-gc-8 border border-bd p-gc-12" :data-rebase-commit="step.commitOid">
-    <code class="break-all text-gc-12 text-tx2">{{ step.commitOid }}</code>
+    <code class="break-all text-gc-12 text-tx2"><GcOidToken :oid="step.commitOid" mode="full" /></code>
     <p class="whitespace-pre-wrap break-words text-gc-13 text-tx">{{ summary }}</p>
     <GcFormField class="flex flex-col gap-gc-4 text-gc-12 text-tx2" :label="REBASE_COPY.action">
       

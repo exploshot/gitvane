@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import { computed, ref, watch } from 'vue'
@@ -183,8 +184,8 @@ watch(() => props.selectedStackId, (id) => {
         <span v-if="row.stack === null && !row.pending && !pageLoading[row.index]" class="review-stack-counts" :title="routeCopy.pageLoad">{{ routeCopy.pageLoad }}</span>
         <span v-if="row.stack" class="review-stack-meta">
           <GcStatusPill :tone="REVIEW_PRIORITY_TONES[row.priority]" :label="REVIEW_PRIORITY_LABELS[row.priority]" :data-review-priority="row.priority" />
-          <span class="review-stack-counts" :title="copy.stackCounts(row.fileCount, row.changedLineCount)">{{ copy.stackCounts(row.fileCount, row.changedLineCount) }}</span>
-          <span class="review-stack-counts" data-review-progress :title="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)">{{ REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total) }}</span>
+          <GcCountBadge :title="copy.stackCounts(row.fileCount, row.changedLineCount)" :count="copy.stackCounts(row.fileCount, row.changedLineCount)" />
+          <GcCountBadge data-review-progress :title="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" :count="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" />
         </span>
         <progress v-if="row.stack" :value="row.reviewed" :max="Math.max(1, row.total)" :aria-label="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" :title="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" />
       </span></template>

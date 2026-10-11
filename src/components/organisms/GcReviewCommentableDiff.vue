@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
@@ -250,9 +251,7 @@ function publishedResolved(line: DiffLine): boolean {
                   @cancel="cancelEditComment"
                 />
                 <template v-else>
-                  <span class="rv-line-comment-pending">
-                    {{ draftCopy.pending }}
-                  </span>
+                  <GcStatusPill tone="accent" :label="draftCopy.pending" />
                   <div
                     class="rv-line-comment-body"
                     v-html="renderSafeMarkdown(comment.body)"
@@ -322,13 +321,6 @@ function publishedResolved(line: DiffLine): boolean {
   border: var(--gc-size-1) solid var(--gc-bd);
   border-radius: var(--gc-size-6);
   padding: var(--gc-size-4) var(--gc-size-8);
-}
-.rv-line-comment-pending {
-  font-size: var(--gc-size-10);
-  padding: var(--gc-size-1) var(--gc-size-6);
-  border-radius: var(--gc-size-14);
-  background: var(--gc-ac);
-  color: var(--gc-bg);
 }
 .rv-line-comment-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rv-line-comments button { text-decoration: underline; }

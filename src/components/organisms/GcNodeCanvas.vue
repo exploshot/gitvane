@@ -12,6 +12,7 @@ import GcCanvasMinimap from '@/components/molecules/GcCanvasMinimap.vue'
 import GcFlowNodeContent from '@/components/molecules/GcFlowNodeContent.vue'
 import GcCanvasEdgePath from '@/components/atoms/GcCanvasEdgePath.vue'
 import GcCanvasPort from '@/components/atoms/GcCanvasPort.vue'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { calculateCanvasFit, canvasRectIntersects, useCanvasViewport } from '@/composables/useCanvasViewport'
 import type { CanvasFitInsets, CanvasRect } from '@/composables/useCanvasViewport'
 import { CANVAS_ARROW, CANVAS_KEYBOARD, CANVAS_MINIMAP, CANVAS_OVERLAY_INSET } from '@/constants/canvas'
@@ -471,7 +472,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
         @pointerdown.stop="startNode($event, node.id)"
       >
         <GcFlowNodeContent :node="node" :view="mode === 'view'" />
-        <span v-if="node.problems.length" class="node-canvas-invalid" :title="node.problems.join('; ')">{{ FLOW_COPY.invalidNode }}</span>
+        <GcStatusPill v-if="node.problems.length" class="node-canvas-invalid" tone="danger" :label="FLOW_COPY.invalidNode" :title="node.problems.join('; ')" />
         <GcCanvasPort
           v-if="mode === 'edit' && node.input"
           type="button"
@@ -561,7 +562,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
 .node-canvas-card.invalid, .node-canvas-card.failed { border-color: var(--gc-red); }
 .node-canvas-card.running, .node-canvas-card.waiting { border-color: var(--gc-amber); }
 .node-canvas-card.done { border-color: var(--gc-green); }
-.node-canvas-invalid { position: absolute; right: var(--gc-size-4); top: calc(-1 * var(--gc-size-8)); border-radius: var(--gc-size-4); background: var(--gc-red); color: var(--gc-elev); padding: 0 var(--gc-size-4); font-size: var(--gc-size-11); }
+.node-canvas-invalid { position: absolute; right: var(--gc-size-4); top: calc(-1 * var(--gc-size-8)); }
 .node-canvas-port { position: absolute; top: 50%; display: grid; place-items: center; width: var(--flow-port-size); height: var(--flow-port-size); border: var(--gc-size-2) solid var(--gc-ac); border-radius: 50%; background: var(--gc-elev); transform: translateY(-50%); }
 .node-canvas-port.input { left: calc(-1 * var(--flow-port-size) / 2); }
 .node-canvas-port.output { right: calc(-1 * var(--flow-port-size) / 2); }

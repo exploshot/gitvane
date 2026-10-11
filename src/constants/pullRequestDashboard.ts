@@ -9,7 +9,6 @@ export const PR_PAGE_SIZE = 50
 export const PR_LIST_WINDOW_LIMIT = 2000 // see NGG-227
 export const PR_SEARCH_DEBOUNCE_MS = 200
 export const PR_SEARCH_MAX_PAGES = 8
-export const PR_BRANCH_OID_LENGTH = 7
 export const PR_UNKNOWN_AUTHOR_INITIALS = '?'
 export const PR_UNKNOWN_AUTHOR_LABEL = 'Unknown author'
 

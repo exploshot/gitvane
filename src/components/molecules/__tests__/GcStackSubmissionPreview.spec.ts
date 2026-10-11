@@ -58,6 +58,7 @@ describe('GcStackSubmissionPreview', () => {
     expect(layers[0].text()).toContain('c'.repeat(40))
     expect(layers[1].text()).toContain('feature/b')
     expect(layers[1].text()).toContain('d'.repeat(40))
+    expect(layers[0].findAll('[data-ui="oid-token.value"]')).toHaveLength(3)
     expect(wrapper.text()).toContain(STACK_COPY.submissionProviderActions)
     expect(wrapper.text()).toContain('Retarget feature/b')
   })

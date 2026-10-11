@@ -14,6 +14,7 @@ describe('GcSectionHeader', () => {
     const wrapper = mount(GcSectionHeader, { props: { title: 'Stacks', variant: 'eyebrow', count: 0 } })
     expect(wrapper.get('h2').classes()).toEqual(expect.arrayContaining(SECTION_LABEL_CLASSES.split(' ')))
     expect(wrapper.get('[data-section-count]').text()).toBe('0')
+    expect(wrapper.get('[data-section-count]').attributes('data-count-badge')).toBe('')
     expect(wrapper.get('[data-section-count]').classes()).toContain('text-tx3')
   })
 

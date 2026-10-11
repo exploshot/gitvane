@@ -1,3 +1,4 @@
+import { shortOid } from '@/constants/oid'
 import { useMessagesStore } from '@/stores/messages'
 import { createPinia, setActivePinia } from 'pinia'
 import { readFileSync } from 'node:fs'
@@ -9,7 +10,7 @@ import { ref } from 'vue'
 
 import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfirmation.vue'
 import { useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
-import { DESTRUCTIVE_CONFIRMATION_COPY, LOCAL_DELETE_COPY, MAINLINE_PICKER_MINIMUM, shortOid } from '@/constants/destructiveConfirmation'
+import { DESTRUCTIVE_CONFIRMATION_COPY, LOCAL_DELETE_COPY, MAINLINE_PICKER_MINIMUM } from '@/constants/destructiveConfirmation'
 import type { ConfirmationOperation, MainlineCandidate } from '@/constants/destructiveConfirmation'
 import type { DestructiveOperation, IpcError, OperationConsequence, Result } from '@/types/generated/bindings'
 import { childCommit, commitSha, parentSha, rootCommit } from './repositoryFixtures'
@@ -240,7 +241,7 @@ describe('GcDestructiveConfirmation', () => {
     const options = wrapper.findAll('[data-ui="destructive-confirmation.mainline-option"]')
     expect(options).toHaveLength(MERGE_CANDIDATES.length)
     for (const candidate of MERGE_CANDIDATES) {
-      expect(picker.text()).toContain(shortOid(candidate.oid))
+      expect(picker.text()).toContain(shortOid(candidate.oid, 'compact'))
       if (candidate.summary !== null) expect(picker.text()).toContain(candidate.summary)
     }
     expect((options[0].element as HTMLInputElement).checked).toBe(true)

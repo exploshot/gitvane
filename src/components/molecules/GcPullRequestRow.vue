@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import { PR_REVIEW_DECISION_COPY, PR_REVIEW_DECISION_DEFAULT, PR_REVIEW_DECISION_TONE } from '@/constants/pullRequestDashboard'
 import { PR_INBOX_CI_FAILURE_STATES, PR_INBOX_COPY as copy } from '@/constants/pullRequestInbox'
-import { LOCAL_PULL_REQUEST_COPY, shortLocalOid } from '@/constants/localPullRequests'
+import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import type { LocalPullRequestRecord, PrInboxRow } from '@/types/generated/bindings'
 
 defineProps<{ provider?: PrInboxRow; local?: LocalPullRequestRecord; updatedLabel?: string }>()
@@ -26,7 +27,7 @@ defineEmits<{ open: [] }>()
         </template>
         <template v-else-if="local">
           <GcStatusPill data-ui="pr-inbox.local-badge" tone="neutral" :label="LOCAL_PULL_REQUEST_COPY.localBadge" />
-          <span>{{ shortLocalOid(local.base_oid) }} → {{ shortLocalOid(local.head_oid) }}</span>
+          <span><GcOidToken :oid="local.base_oid" mode="short" /> → <GcOidToken :oid="local.head_oid" mode="short" /></span>
         </template>
       </span></template>
     <template #meta><span class="pr-statuses">

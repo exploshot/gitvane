@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { ref, watch } from 'vue'
 import GcCommitDiffPreview from '@/components/organisms/GcCommitDiffPreview.vue'
-import { FILE_INSPECTION_COPY as COPY, FILE_INSPECTION_SHA_PREFIX_LENGTH, SECONDS_TO_MILLISECONDS } from '@/constants/fileInspection'
+import { FILE_INSPECTION_COPY as COPY, SECONDS_TO_MILLISECONDS } from '@/constants/fileInspection'
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 import type { DiffFile, DiffTarget, FileBlame, FileHistoryEntry } from '@/types/generated/bindings'
@@ -109,7 +110,7 @@ async function openDiff(entry: FileHistoryEntry): Promise<void> {
     <div v-if="mode === 'history' && !busy && failure === null" class="mt-gc-8">
       <GcEmptyState v-if="history.length === 0" icon="clock" :line="COPY.noHistory" />
       <div v-for="entry in history" :key="entry.sha" class="flex gap-gc-8 py-gc-4 text-gc-12">
-        <GcButton size="text" variant="link" type="button" class="font-mono" @click="emit('navigate', entry.sha)">{{ entry.sha.slice(0, FILE_INSPECTION_SHA_PREFIX_LENGTH) }}</GcButton>
+        <GcButton size="text" variant="link" type="button" class="font-mono" @click="emit('navigate', entry.sha)"><GcOidToken :oid="entry.sha" mode="short" /></GcButton>
         <GcButton unstyled type="button" class="min-w-0 flex-1 truncate text-left text-tx" :title="COPY.openDiff" @click="openDiff(entry)">{{ entry.summary }}</GcButton>
         <time class="text-tx3">{{ new Date(entry.timestamp * SECONDS_TO_MILLISECONDS).toLocaleDateString() }}</time>
       </div>
@@ -120,7 +121,7 @@ async function openDiff(entry: FileHistoryEntry): Promise<void> {
       <GcEmptyState v-if="blame?.lines.length === 0" icon="file" :line="COPY.noLines" />
       <div v-for="line in blame?.lines ?? []" :key="line.number" class="flex gap-gc-8 font-mono text-gc-11_5 whitespace-pre">
         <span class="text-tx3">{{ line.number }}</span>
-        <GcButton size="text" variant="link" type="button" :title="line.summary" @click="emit('navigate', line.sha)">{{ line.sha.slice(0, FILE_INSPECTION_SHA_PREFIX_LENGTH) }}</GcButton>
+        <GcButton size="text" variant="link" type="button" :title="line.summary" @click="emit('navigate', line.sha)"><GcOidToken :oid="line.sha" mode="short" /></GcButton>
         <time class="text-tx3">{{ new Date(line.timestamp * SECONDS_TO_MILLISECONDS).toLocaleDateString() }}</time>
         <span class="text-tx2">{{ line.summary }}</span>
         <span class="text-tx">{{ line.content }}</span>

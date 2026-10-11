@@ -130,7 +130,8 @@ it('keeps long stack copy in fixed-height rows with full text in tooltips', () =
   expect(row.attributes('title')).toContain(explanation)
   expect(row.get('.review-stack-title').attributes('title')).toBe(title)
   expect(row.get('.review-stack-explanation').attributes('title')).toBe(explanation)
-  expect(row.get('.review-stack-counts').attributes('title')).toBe(row.get('.review-stack-counts').text())
+  expect(row.findAll('[data-count-badge]')).toHaveLength(2)
+  expect(row.get('[data-count-badge]').attributes('title')).toBe(row.get('[data-count-badge]').text())
   expect(row.get('[data-review-progress]').attributes('title')).toBe(row.get('[data-review-progress]').text())
 })
 

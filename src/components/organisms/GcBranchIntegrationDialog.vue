@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -54,7 +55,7 @@ function close(): void {
     <template v-if="integration.choice !== null">
       <p data-integration-commits>{{ copy.moved(integration.choice.candidate.sourceCommitCount) }}</p>
       <ul data-integration-moved-commits class="mt-gc-8 max-h-gc-150 overflow-y-auto font-mono text-gc-11">
-        <li v-for="oid in integration.movedCommitIds" :key="oid">{{ oid }}</li>
+        <li v-for="oid in integration.movedCommitIds" :key="oid"><GcOidToken :oid="oid" mode="full" /></li>
       </ul>
       <GcButton size="compact" v-if="integration.movedCommitIds.length < integration.movedCommitCount" class="mt-gc-8"
         data-integration-more-commits :disabled="integration.loadingCommits" @click="integration.loadMoreCommits()">
@@ -70,7 +71,7 @@ function close(): void {
         {{ integration.outcome.operation === 'rebase' ? copy.originalCommitsBeforeRebase : copy.integratedCommits }}
       </p>
       <ul data-integration-moved-commits aria-labelledby="integration-result-commit-list-label" class="mt-gc-8 max-h-gc-150 overflow-y-auto font-mono text-gc-11">
-        <li v-for="oid in integration.movedCommitIds" :key="oid">{{ oid }}</li>
+        <li v-for="oid in integration.movedCommitIds" :key="oid"><GcOidToken :oid="oid" mode="full" /></li>
       </ul>
       <GcButton size="compact" v-if="integration.movedCommitIds.length < integration.movedCommitCount" class="mt-gc-8"
         data-integration-more-commits :disabled="integration.loadingCommits" @click="integration.loadMoreCommits()">

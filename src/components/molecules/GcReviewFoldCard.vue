@@ -3,6 +3,7 @@ import GcListRow from '@/components/molecules/GcListRow.vue'
 import { computed } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import {
   REVIEW_ANALYSIS_COPY as copy,
   REVIEW_CONSTELLATION_COPY,
@@ -26,7 +27,7 @@ const summary = computed(() => copy.foldCardSummary(props.group.sectionCount, pr
     :aria-label="label"
     @click="emit('unfold', group)"
   >
-    <template #title><strong class="review-fold-count">{{ REVIEW_CANVAS_CARD_COPY.folded(group.sectionCount) }}</strong></template>
+    <template #title><GcCountBadge :count="REVIEW_CANVAS_CARD_COPY.folded(group.sectionCount)" /></template>
     <template #subtitle><span class="review-fold-summary">{{ summary }}</span><span v-if="previewTitle" class="review-fold-preview">{{ REVIEW_CONSTELLATION_COPY.foldPreview(previewTitle) }}</span></template>
     <template #meta><span class="review-fold-unfold" aria-hidden="true"><GcIcon name="chevron" size="tiny" /></span></template>
   </GcListRow>
@@ -38,7 +39,6 @@ const summary = computed(() => copy.foldCardSummary(props.group.sectionCount, pr
   border: var(--gc-size-1) dashed var(--gc-review-node-border);
   border-radius: var(--gc-review-node-radius);
 }
-.review-fold-count { flex: none; color: var(--gc-tx); font-size: var(--gc-size-11); font-weight: 500; }
 .review-fold-summary { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--gc-tx2); font-size: var(--gc-size-10_5); line-height: var(--gc-line-body); }
 .review-fold-preview {
   overflow: hidden;

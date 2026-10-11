@@ -9,7 +9,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_STEP_LABELS, STACK_ACTION_LABELS, STACK_OUTCOME_COLORS, STACK_VERDICT_COLORS } from '@/constants/stackView';
 import { STACK_OUTCOME_LABELS } from '@/constants/stackView';
 import { isStackScopeExclusion, computeStackNextSteps, orderStackTreeNodes, stackNodeDepth, skippedStackBranches } from '@/composables/useStackPlan';
-import { STACK_ABORTABLE_OPERATION_STATES, STACK_COPY, STACK_JOIN_GATE_LABELS, STACK_JOIN_GATE_TONES, STACK_OPERATION_STATE_TONES, STACK_OPERATION_HISTORY_LIMIT, STACK_RESTORE_POINT_CHECKOUT_STALE, STACK_RESTORE_POINT_REFUSAL_COPY, STACK_SHORT_OID_LENGTH, STACK_UNDOABLE_OPERATION_STATES } from '@/constants/stacks';
+import { STACK_ABORTABLE_OPERATION_STATES, STACK_COPY, STACK_JOIN_GATE_LABELS, STACK_JOIN_GATE_TONES, STACK_OPERATION_STATE_TONES, STACK_OPERATION_HISTORY_LIMIT, STACK_RESTORE_POINT_CHECKOUT_STALE, STACK_RESTORE_POINT_REFUSAL_COPY, STACK_UNDOABLE_OPERATION_STATES } from '@/constants/stacks';
 import { useRepositoryStore } from '@/stores/repository';
 import { useProvidersStore } from '@/stores/providers';
 import { openChangeRequestInBrowser } from '@/api/remoteBranchReview';
@@ -539,6 +539,5 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
     STACK_OPERATION_STATE_TONES,
     STACK_RESTORE_POINT_CHECKOUT_STALE,
     STACK_RESTORE_POINT_REFUSAL_COPY,
-    STACK_SHORT_OID_LENGTH,
   }
 }

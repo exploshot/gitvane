@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -283,8 +284,8 @@ onBeforeUnmount(() => {
         <p v-if="pullPolicy === 'rebase'">{{ copy.rebaseHint }}</p>
         <template v-if="pullOutcome">
           <p v-if="pullOutcome.upstreamRef">{{ copy.pullUpstream }}: {{ pullOutcome.upstreamRef }}</p>
-          <p v-if="pullOutcome.previousOid">{{ copy.pullPrevious }}: {{ pullOutcome.previousOid }}</p>
-          <p v-if="pullOutcome.targetOid">{{ copy.pullTarget }}: {{ pullOutcome.targetOid }}</p>
+          <p v-if="pullOutcome.previousOid">{{ copy.pullPrevious }}: <GcOidToken :oid="pullOutcome.previousOid" mode="full" /></p>
+          <p v-if="pullOutcome.targetOid">{{ copy.pullTarget }}: <GcOidToken :oid="pullOutcome.targetOid" mode="full" /></p>
         </template>
         <GcButton v-if="pullJob" data-ui="repo.pull.cancel" @click="actions.cancelPull">{{ copy.cancelPull }}</GcButton>
         <GcButton size="sm" class="self-end" type="submit" :disabled="busy || !pullPolicy || !repository.currentBranch" data-ui="repo.pull.submit">{{ copy.pull }}</GcButton>

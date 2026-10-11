@@ -1,10 +1,11 @@
+import { shortOid } from '@/constants/oid'
 import { PR_DISPLAY_UNAVAILABLE } from '@/constants/pullRequestDashboard'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestList from '@/components/organisms/GcPullRequestList.vue'
-import { PR_BRANCH_OID_LENGTH, PR_DASHBOARD_COPY, PR_DASHBOARD_ROW_HEIGHT_PX, PR_REVIEW_DECISION_COPY, PR_STATE_COPY } from '@/constants/pullRequestDashboard'
+import { PR_DASHBOARD_COPY, PR_DASHBOARD_ROW_HEIGHT_PX, PR_REVIEW_DECISION_COPY, PR_STATE_COPY } from '@/constants/pullRequestDashboard'
 import type { PrEmptyStateKind } from '@/constants/pullRequestDashboard'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import type { PullRequestDashboardState } from '@/stores/pullRequestDashboard'
@@ -256,12 +257,12 @@ describe('GcPullRequestList', () => {
     const expectedRows = 2
     const rows = wrapper.findAll('[data-pr-id]')
     expect(rows.length).toBe(expectedRows)
-    expect(rows[0]?.text()).toContain(headOid.slice(0, PR_BRANCH_OID_LENGTH))
-    expect(rows[0]?.text()).toContain(baseOid.slice(0, PR_BRANCH_OID_LENGTH))
+    expect(rows[0]?.text()).toContain(shortOid(headOid, 'compact'))
+    expect(rows[0]?.text()).toContain(shortOid(baseOid, 'compact'))
     expect(rows[0]?.find(`code[title="${headOid}"]`).exists()).toBe(true)
     expect(rows[0]?.find(`code[title="${baseOid}"]`).exists()).toBe(true)
     expect(rows[1]?.text()).toContain('feature')
-    expect(rows[1]?.text()).toContain(baseOid.slice(0, PR_BRANCH_OID_LENGTH))
+    expect(rows[1]?.text()).toContain(shortOid(baseOid, 'compact'))
     expect(rows[1]?.find(`code[title="${baseOid}"]`).exists()).toBe(true)
   })
 

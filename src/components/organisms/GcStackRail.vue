@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
@@ -48,7 +49,7 @@ const emit = defineEmits<{
                 <span class="sp-card-top"><strong class="truncate">{{ stackTitle(candidate) }}</strong><span class="sp-health-dot" :class="{ 'is-healthy': stackHealth(candidate) === 'healthy', 'is-unavailable': stackHealth(candidate) === 'unavailable' }" :aria-label="stackHealth(candidate) === 'healthy' ? STACK_VIEW_COPY.healthy : undefined" /></span>
                 <span v-if="candidate.displayName === null && stackRootLabel(candidate)" data-stack-root class="sp-card-trunk">{{ stackRootLabel(candidate) }}</span>
                 <span data-stack-trunk class="sp-card-trunk">{{ STACK_VIEW_COPY.trunkCard(candidate.trunkBranch) }}</span>
-                <span class="sp-card-meta"><GcStatusPill tone="neutral" :label="provenanceLabel(candidate)" /><GcStatusPill tone="neutral" :label="shapeLabel(candidate)" /><span>{{ STACK_COPY.nodeCount(candidate.nodes.length) }}</span></span>
+                <span class="sp-card-meta"><GcStatusPill tone="neutral" :label="provenanceLabel(candidate)" /><GcStatusPill tone="neutral" :label="shapeLabel(candidate)" /><GcCountBadge :count="STACK_COPY.nodeCount(candidate.nodes.length)" /></span>
                 <GcStatusPill v-for="latest in (state.discoveryState === 'available' ? state.operationsByStack[candidate.id] ?? [] : []).slice(0, 1)" :key="latest.id" :tone="STACK_OPERATION_STATE_TONES[latest.state.kind]" :label="operationLabel(latest)" />
               </GcIsland>
             </nav>

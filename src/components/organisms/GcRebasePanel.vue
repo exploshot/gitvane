@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -83,10 +84,10 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
             <p class="text-gc-13 text-tx">{{ REBASE_RECOVERY_PHASES[session.recovery.phase] }}</p>
           </template>
           <dl class="break-all text-gc-13 text-tx">
-            <dt>{{ REBASE_COPY.sequencerHead }}</dt><dd>{{ session.execution.sequencerHeadOid }}</dd>
+            <dt>{{ REBASE_COPY.sequencerHead }}</dt><dd><GcOidToken :oid="session.execution.sequencerHeadOid" mode="full" /></dd>
             <dt>{{ REBASE_COPY.applied }}</dt><dd>{{ session.execution.appliedStepCount }}</dd>
             <template v-if="session.execution.pause">
-              <dt>{{ REBASE_COPY.stopped }}</dt><dd>{{ session.execution.pause.editCommitOid }}</dd>
+              <dt>{{ REBASE_COPY.stopped }}</dt><dd><GcOidToken :oid="session.execution.pause.editCommitOid" mode="full" /></dd>
               <dt>{{ REBASE_COPY.next }}</dt><dd>{{ session.execution.pause.nextStepIndex }}</dd>
               <dt>{{ REBASE_COPY.sequencerPath }}</dt><dd>{{ session.execution.pause.sequencerPath }}</dd>
             </template>

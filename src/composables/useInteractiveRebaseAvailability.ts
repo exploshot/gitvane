@@ -2,7 +2,7 @@ import { ref, type Ref } from 'vue'
 
 import { commands } from '@/api/ipcCommands'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
-import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
+import { shortOid } from '@/constants/oid'
 import { useRepositoryStore } from '@/stores/repository'
 import { errorMessage } from '@/utils/ipcError'
 
@@ -36,7 +36,7 @@ export function useInteractiveRebaseAvailability(sha: Ref<string>) {
         reason.value = null
       } else if (result.data.kind === 'blockedByMergeCommit') {
         reason.value = unavailable.rebaseRangeContainsMerge(
-          result.data.mergeOid.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH),
+          shortOid(result.data.mergeOid, 'compact'),
         )
       } else {
         reason.value = unavailable.rebaseAvailabilityUnknown

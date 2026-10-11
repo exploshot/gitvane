@@ -1,4 +1,4 @@
-import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
+import { shortOid } from '@/constants/oid'
 import type { ConsequenceBlocker, DeleteRemoteBranchRequest, DestructiveOperation, IpcError, LocalMergeStrategy, OperationConsequence } from '@/types/generated/bindings'
 import { pluralize } from '@/utils/pluralize'
 
@@ -46,9 +46,6 @@ export interface DestructiveConfirmationState {
 
 export const MAINLINE_PICKER_MINIMUM = 2
 
-export function shortOid(oid: string): string {
-  return oid.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH)
-}
 
 export const DESTRUCTIVE_CONFIRMATION_COPY = {
   titles: {
@@ -58,9 +55,9 @@ export const DESTRUCTIVE_CONFIRMATION_COPY = {
     removeWorktreeWithBranch: 'Remove worktree and delete branch',
   },
   descriptions: {
-    resetHard: (branchName: string, targetOid: string) => `${branchName} will be reset hard to ${shortOid(targetOid)}.`,
-    dropCommit: (commitOid: string) => `${shortOid(commitOid)} will be removed from the branch history.`,
-    revertCommit: (commitOid: string) => `A new commit undoing ${shortOid(commitOid)} will be created.`,
+    resetHard: (branchName: string, targetOid: string) => `${branchName} will be reset hard to ${shortOid(targetOid, 'compact')}.`,
+    dropCommit: (commitOid: string) => `${shortOid(commitOid, 'compact')} will be removed from the branch history.`,
+    revertCommit: (commitOid: string) => `A new commit undoing ${shortOid(commitOid, 'compact')} will be created.`,
     removeWorktreeWithBranch: (worktreePath: string, branchName: string) => `${worktreePath} will be removed and ${branchName} deleted.`,
   },
   blockers: {
@@ -69,8 +66,8 @@ export const DESTRUCTIVE_CONFIRMATION_COPY = {
     worktreeLocked: () => 'The worktree is locked. Unlock it before removing it.',
     branchUnmerged: (branchName: string) => `${branchName} has commits that are not merged anywhere else.`,
     dirtyWorktree: () => 'The worktree has uncommitted changes. Commit or stash them first.',
-    commitOutsideRewritableRange: (commitOid: string) => `${shortOid(commitOid)} lies outside the range this operation can rewrite.`,
-    mergeCommitUnsupported: (commitOid: string) => `${shortOid(commitOid)} is a merge commit, which this operation does not support.`,
+    commitOutsideRewritableRange: (commitOid: string) => `${shortOid(commitOid, 'compact')} lies outside the range this operation can rewrite.`,
+    mergeCommitUnsupported: (commitOid: string) => `${shortOid(commitOid, 'compact')} is a merge commit, which this operation does not support.`,
   },
   sections: {
     discardedCommits: (count: number) => `${pluralize(count, 'commit')} discarded`,
@@ -79,15 +76,15 @@ export const DESTRUCTIVE_CONFIRMATION_COPY = {
     changedPaths: (count: number) => `${pluralize(count, 'path')} this operation will change`,
     removedWorktreePaths: (count: number) => `${pluralize(count, 'worktree')} removed`,
   },
-  commitEntry: (oid: string, summary: string) => `${shortOid(oid)} ${summary}`,
+  commitEntry: (oid: string, summary: string) => `${shortOid(oid, 'compact')} ${summary}`,
   blockersHeading: 'This operation cannot proceed:',
   truncated: 'The engine capped this list. More is affected than is shown here.',
   warning: 'This destroys work and cannot be undone here.',
   pending: 'Working out what this will destroy…',
   mainlineLegend: 'Keep the changes from this parent',
   mainlineOption: (index: number, oid: string, summary: string | null) => summary === null
-    ? `${index}. ${shortOid(oid)}`
-    : `${index}. ${shortOid(oid)} — ${summary}`,
+    ? `${index}. ${shortOid(oid, 'compact')}`
+    : `${index}. ${shortOid(oid, 'compact')} — ${summary}`,
   cancel: 'Cancel',
   confirm: 'Confirm',
   failed: 'The operation failed.',

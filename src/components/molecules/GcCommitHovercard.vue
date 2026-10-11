@@ -2,13 +2,14 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import type { BranchRef, CommitNode, Signature } from '@/types/generated/bindings'
 import { hovercardPosition } from '@/composables/hovercardPosition'
 import { relativeLong } from '@/composables/useRelativeTime'
 import { signatureInitials, signatureLabel } from '@/composables/useSignature'
 import { refLabel, refTone } from '@/composables/useRefTone'
-import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
 import { COMMIT_HOVER, COMMIT_HOVER_COPY as copy, commitHovercardId } from '@/constants/commitHover'
 import { ISSUE_HOVER } from '@/constants/issueHover'
 import { UI_LOCALE } from '@/constants/locale'
@@ -22,7 +23,6 @@ const top = ref(ISSUE_HOVER.margin as number)
 const ready = ref(false)
 const width = ref(ISSUE_HOVER.width as number)
 const maximumHeight = ref(0)
-const shortSha = computed(() => props.commit.sha.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH))
 const body = computed(() => props.commit.body ?? '')
 function absoluteDate(signature: Signature): string {
   const milliseconds = signature.timestamp * MILLISECONDS_PER_SECOND
@@ -63,7 +63,7 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
       @mouseenter="emit('enter')" @focusin="emit('enter')" @mouseleave="emit('leave', $event)" @focusout="emit('leave', $event)">
       <header class="border-b border-bd px-gc-14 py-gc-10">
         <h3 class="text-gc-14 font-semibold leading-relaxed">{{ commit.summary }}</h3>
-        <GcButton v-if="issueId" unstyled type="button" data-commit-issue class="mt-gc-6 inline-flex rounded-gc-3 bg-acbg px-gc-6 py-gc-2 text-gc-11 text-ac2 hover:outline hover:outline-ac focus-visible:outline focus-visible:outline-ac" :aria-label="`${copy.linkedIssue}: ${issueId}`" @click="emit('openIssue')">{{ issueId }}</GcButton>
+        <GcButton v-if="issueId" unstyled type="button" data-commit-issue class="mt-gc-6 inline-flex hover:outline hover:outline-ac focus-visible:outline focus-visible:outline-ac" :aria-label="`${copy.linkedIssue}: ${issueId}`" @click="emit('openIssue')"><GcStatusPill tone="accent" :label="issueId" /></GcButton>
       </header>
       <div class="space-y-gc-12 p-gc-14">
         <p v-if="body.trim()" data-commit-body class="overflow-y-auto whitespace-pre-wrap text-gc-11 leading-relaxed text-tx2" :style="{ maxHeight: `${COMMIT_HOVER.bodyMaxHeightPx}px` }">{{ body }}</p>
@@ -71,8 +71,8 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
           <div class="space-y-gc-4"><dt class="text-gc-10 text-tx3">{{ copy.author }}</dt><dd class="flex items-center gap-gc-6"><span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-acbg text-gc-10 text-ac2" aria-hidden="true">{{ signatureInitials(commit.author) }}</span><span class="min-w-0"><span class="block">{{ signatureLabel(commit.author) }}</span><span class="block break-all text-tx3">{{ commit.author.email }}</span></span></dd></div>
           <div class="space-y-gc-4"><dt class="text-gc-10 text-tx3">{{ copy.committer }}</dt><dd>{{ signatureLabel(commit.committer) }}<span class="block break-all text-tx3">{{ commit.committer.email }}</span></dd></div>
           <div class="col-span-2 space-y-gc-4"><dt class="text-gc-10 text-tx3">{{ copy.date }}</dt><dd>{{ absoluteDate(commit.author) }} · {{ relativeLong(commit.author.timestamp, now) }}</dd></div>
-          <div class="col-span-2 space-y-gc-4"><dt class="text-gc-10 text-tx3">{{ copy.commit }}</dt><dd class="font-mono break-all">{{ commit.sha }} <span class="text-tx3">({{ shortSha }})</span></dd></div>
-          <div class="col-span-2 space-y-gc-4"><dt class="text-gc-10 text-tx3">{{ copy.parents }}</dt><dd v-if="commit.parents.length === 0" class="text-tx2">{{ copy.rootCommit }}</dd><dd v-else class="space-y-gc-2 font-mono break-all"><div v-for="parent in commit.parents" :key="parent">{{ parent }}</div></dd></div>
+          <div class="col-span-2 space-y-gc-4"><dt class="text-gc-10 text-tx3">{{ copy.commit }}</dt><dd class="font-mono break-all"><GcOidToken :oid="commit.sha" mode="full" /> <span class="text-tx3">(<GcOidToken :oid="commit.sha" mode="compact" />)</span></dd></div>
+          <div class="col-span-2 space-y-gc-4"><dt class="text-gc-10 text-tx3">{{ copy.parents }}</dt><dd v-if="commit.parents.length === 0" class="text-tx2">{{ copy.rootCommit }}</dd><dd v-else class="space-y-gc-2 font-mono break-all"><div v-for="parent in commit.parents" :key="parent"><GcOidToken :oid="parent" mode="full" /></div></dd></div>
           <div v-if="refs.length" class="col-span-2 space-y-gc-4"><dt class="text-gc-10 text-tx3">{{ copy.refs }}</dt><dd class="flex flex-wrap gap-gc-5"><GcRefChip v-for="branch in refs" :key="branch.fullName" :label="refLabel(branch)" :tone="refTone(branch)" /></dd></div>
         </dl>
       </div>

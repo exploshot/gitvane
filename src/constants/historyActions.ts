@@ -1,4 +1,4 @@
-import { shortOid } from '@/constants/destructiveConfirmation'
+import { shortOid } from '@/constants/oid'
 import type { CommitMoveDirection, RebaseExecution, ResetMode } from '@/types/generated/bindings'
 
 export const FIRST_MAINLINE_PARENT_INDEX = 1
@@ -71,5 +71,5 @@ export const HISTORY_ACTION_COPY = {
 } as const
 
 export function historyEditSummary(completed: string): (execution: RebaseExecution) => string {
-  return execution => execution.pause === null ? completed : HISTORY_ACTION_COPY.outcomes.historyEditPaused(shortOid(execution.pause.editCommitOid))
+  return execution => execution.pause === null ? completed : HISTORY_ACTION_COPY.outcomes.historyEditPaused(shortOid(execution.pause.editCommitOid, 'compact'))
 }

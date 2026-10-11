@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
@@ -10,7 +11,7 @@ import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import { searchHistory } from '@/api/historySearch'
 import { isSuperseded } from '@/utils/superseded'
-import { HISTORY_SEARCH_COPY as copy, HISTORY_SEARCH_JOB_KEY, HISTORY_SEARCH_MAX_EXAMINED, HISTORY_SEARCH_MAX_HITS, HISTORY_SEARCH_MAX_PATTERN_BYTES, HISTORY_SEARCH_POLL_MS, HISTORY_SEARCH_SHORT_SHA_CHARS } from '@/constants/historySearch'
+import { HISTORY_SEARCH_COPY as copy, HISTORY_SEARCH_JOB_KEY, HISTORY_SEARCH_MAX_EXAMINED, HISTORY_SEARCH_MAX_HITS, HISTORY_SEARCH_MAX_PATTERN_BYTES, HISTORY_SEARCH_POLL_MS } from '@/constants/historySearch'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
@@ -154,7 +155,7 @@ async function submit(): Promise<void> {
     </form>
     <GcEmptyState v-if="state === 'ready' && hits.length === 0" icon="search" :line="copy.empty" role="status" />
     <ol v-if="hits.length > 0" class="max-h-40 overflow-y-auto">
-      <li v-for="hit in hits" :key="hit.sha"><GcButton unstyled type="button" :data-history-hit="hit.sha" @click="emit('reveal', hit.sha)"><code>{{ hit.sha.slice(0, HISTORY_SEARCH_SHORT_SHA_CHARS) }}</code> {{ hit.summary }}</GcButton></li>
+      <li v-for="hit in hits" :key="hit.sha"><GcButton unstyled type="button" :data-history-hit="hit.sha" @click="emit('reveal', hit.sha)"><GcOidToken :oid="hit.sha" mode="compact" /> {{ hit.summary }}</GcButton></li>
     </ol>
   </section>
 </template>

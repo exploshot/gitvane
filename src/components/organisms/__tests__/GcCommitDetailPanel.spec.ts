@@ -1,3 +1,4 @@
+import { SHORT_OID_LENGTH } from '@/constants/oid'
 import { summaries } from '@/stores/__tests__/lazyDiffFixtures'
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
@@ -16,7 +17,6 @@ import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
 import { fileDiffStats, totalDiffStats } from '@/composables/useDiffStats'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { COMMIT_HASH_COPY } from '@/constants/commitHash'
-import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
 import type { DiffFile, IpcError } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
@@ -83,9 +83,9 @@ describe('GcCommitDetailPanel', () => {
 
     expect(wrapper.text()).toContain(childCommit.summary)
     expect(wrapper.findComponent(GcCommitIdentity).props('signature')).toEqual(childCommit.author)
-    expect(wrapper.get('[data-commit-sha]').text()).toBe(childCommit.sha.slice(0, DETAIL_SHA_LENGTH))
-    expect(wrapper.get('[data-parent-sha]').text()).toBe(rootCommit.sha.slice(0, DETAIL_SHA_LENGTH))
-    expect(wrapper.get('[data-commit-sha]').text()).toHaveLength(DETAIL_SHA_LENGTH)
+    expect(wrapper.get('[data-commit-sha]').text()).toBe(childCommit.sha.slice(0, SHORT_OID_LENGTH))
+    expect(wrapper.get('[data-parent-sha]').text()).toBe(rootCommit.sha.slice(0, SHORT_OID_LENGTH))
+    expect(wrapper.get('[data-commit-sha]').text()).toHaveLength(SHORT_OID_LENGTH)
     expect(wrapper.text()).toContain(childCommit.body)
   })
 

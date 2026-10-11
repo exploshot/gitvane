@@ -3,10 +3,10 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
-import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
+import { shortOid } from '@/constants/oid'
 import { SUBMODULE_COPY as copy } from '@/constants/submodules'
 
-const props = defineProps<{ oid: string }>()
+const props = withDefaults(defineProps<{ oid: string; mode?: 'token' | 'short' | 'compact' | 'full' }>(), { mode: 'token' })
 const emit = defineEmits<{ copyError: [] }>()
 const feedback = ref<'idle' | 'copied'>('idle')
 let copyRequest = 0
@@ -26,8 +26,9 @@ async function copyOid(): Promise<void> {
 </script>
 
 <template>
-  <span class="inline-flex items-center gap-gc-4">
-    <code data-ui="oid-token.value" :title="oid" class="rounded-gc-3 bg-elev px-gc-4 font-mono text-gc-11 text-tx2">{{ oid.slice(0, DETAIL_SHA_LENGTH) }}</code>
+  <code v-if="mode !== 'token'" data-ui="oid-token.value" :title="oid">{{ mode === 'full' ? oid : shortOid(oid, mode === 'compact' ? 'compact' : 'regular') }}</code>
+  <span v-else class="inline-flex items-center gap-gc-4">
+    <code data-ui="oid-token.value" :title="oid" class="rounded-gc-3 bg-elev px-gc-4 font-mono text-gc-11 text-tx2">{{ shortOid(oid) }}</code>
     <GcTooltip v-slot="{ describedBy }" :text="`${copy.copyOid}\n${oid}`">
       <button
         type="button"

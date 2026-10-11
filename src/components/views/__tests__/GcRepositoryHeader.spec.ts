@@ -1,3 +1,4 @@
+import { SHORT_OID_LENGTH } from '@/constants/oid'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -14,7 +15,7 @@ import { CONFLICT_COPY } from '@/constants/conflict'
 import { INDEX_COPY } from '@/constants/indexedHistory'
 import { HISTORY_SEARCH_COPY } from '@/constants/historySearch'
 import { COMMIT_ACTION_IDS } from '@/constants/commitActions'
-import { DETAIL_SHA_LENGTH, REF_ICONS, REPOSITORY_SURFACES } from '@/constants/repositoryView'
+import { REF_ICONS, REPOSITORY_SURFACES } from '@/constants/repositoryView'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
@@ -196,7 +197,7 @@ describe('merged repository header', () => {
     expect(wrapper.get('[data-ui="repo.pickers"]').attributes('inert')).toBeDefined()
     rebase.sessionFor('/repo').plan = { upstreamOid: rootCommit.sha, headOid: HEAD_SHA, steps: [{ action: 'pick', commitOid: HEAD_SHA, message: null }] }
     await nextTick()
-    expect(wrapper.get('[data-ui="repo.mode.summary"]').text()).toBe(REPOSITORY_HEADER_COPY.rebaseSummary(1, rootCommit.sha.slice(0, DETAIL_SHA_LENGTH)))
+    expect(wrapper.get('[data-ui="repo.mode.summary"]').text()).toBe(REPOSITORY_HEADER_COPY.rebaseSummary(1, rootCommit.sha.slice(0, SHORT_OID_LENGTH)))
     await wrapper.get('[data-ui="repo.mode.cancel"]').trigger('click')
     expect(shell.repositorySurface).toBe('graph')
     expect(rebase.sessionFor('/repo').plan).toBeNull()
@@ -230,7 +231,7 @@ describe('merged repository header', () => {
     expect(shell.repositorySurface).toBe('rebase')
     expect(commands.buildRebasePlan).toHaveBeenCalledWith('/repo', rootCommit.sha, HEAD_SHA)
     expect(rebase.sessionFor('/repo').plan).toEqual(plan)
-    expect(wrapper.get('[data-ui="repo.mode.summary"]').text()).toBe(REPOSITORY_HEADER_COPY.rebaseSummary(1, rootCommit.sha.slice(0, DETAIL_SHA_LENGTH)))
+    expect(wrapper.get('[data-ui="repo.mode.summary"]').text()).toBe(REPOSITORY_HEADER_COPY.rebaseSummary(1, rootCommit.sha.slice(0, SHORT_OID_LENGTH)))
   })
 
   it('asks before a commit context menu request replaces a draft onto another base', async () => {
@@ -246,7 +247,7 @@ describe('merged repository header', () => {
     })
     await flushPromises()
     expect(commands.buildRebasePlan).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-ui="repo.mode.replace-prompt"]').text()).toBe(REPOSITORY_HEADER_COPY.replaceDraft(rootCommit.sha.slice(0, DETAIL_SHA_LENGTH)))
+    expect(wrapper.get('[data-ui="repo.mode.replace-prompt"]').text()).toBe(REPOSITORY_HEADER_COPY.replaceDraft(rootCommit.sha.slice(0, SHORT_OID_LENGTH)))
     expect(wrapper.find('[data-ui="repo.mode.apply"]').exists()).toBe(false)
     wrapper.get<HTMLButtonElement>('[data-ui="repo.mode.replace-draft"]').element.focus()
     await wrapper.get('[data-ui="repo.mode.replace-draft"]').trigger('click')

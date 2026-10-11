@@ -1,3 +1,4 @@
+import { SHORT_OID_LENGTH } from '@/constants/oid'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -13,7 +14,6 @@ import {
   SUBMODULE_PRESENCE_LABELS,
   SUBMODULE_REFUSAL_LABELS,
 } from '@/constants/submodules'
-import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
 import {
   available, entry, inspection, subtreeEntry,
   CHILD_OID, HEAD_OID, INDEX_OID, OURS_OID, THEIRS_OID, SPLIT_OID, SYNC_OID,
@@ -84,8 +84,8 @@ describe('submodule inspector', () => {
     expect(hook(wrapper, 'name').text()).toContain('child')
     expect(hook(wrapper, 'url').text()).toContain('https://example.test/child.git')
     expect(hook(wrapper, 'url-redacted').exists()).toBe(false)
-    expect(hook(wrapper, 'head-pin').text()).toContain(HEAD_OID.slice(0, DETAIL_SHA_LENGTH))
-    expect(hook(wrapper, 'index-pin').text()).toContain(INDEX_OID.slice(0, DETAIL_SHA_LENGTH))
+    expect(hook(wrapper, 'head-pin').text()).toContain(HEAD_OID.slice(0, SHORT_OID_LENGTH))
+    expect(hook(wrapper, 'index-pin').text()).toContain(INDEX_OID.slice(0, SHORT_OID_LENGTH))
     expect(hook(wrapper, 'checkout').exists()).toBe(false)
     expect(hook(wrapper, 'open').exists()).toBe(false)
   })
@@ -108,8 +108,8 @@ describe('submodule inspector', () => {
     const conflicted = entry({ indexPin: { kind: 'conflicted', base: null, ours: OURS_OID, theirs: THEIRS_OID } })
     const wrapper = render({ entry: conflicted })
     expect(hook(wrapper, 'conflict-base').text()).toBe(SUBMODULE_COPY.conflictStageAbsent)
-    expect(hook(wrapper, 'conflict-ours').text()).toContain(OURS_OID.slice(0, DETAIL_SHA_LENGTH))
-    expect(hook(wrapper, 'conflict-theirs').text()).toContain(THEIRS_OID.slice(0, DETAIL_SHA_LENGTH))
+    expect(hook(wrapper, 'conflict-ours').text()).toContain(OURS_OID.slice(0, SHORT_OID_LENGTH))
+    expect(hook(wrapper, 'conflict-theirs').text()).toContain(THEIRS_OID.slice(0, SHORT_OID_LENGTH))
   })
 
   it('reports an available checkout with its head, pin comparison and dirty counts', () => {
@@ -117,7 +117,7 @@ describe('submodule inspector', () => {
     const wrapper = render({ inspection: inspection({ checkout }) })
     expect(hook(wrapper, 'workdir').text()).toBe('/repo/vendor/child')
     expect(hook(wrapper, 'child-branch').text()).toBe('main')
-    expect(hook(wrapper, 'child-head').text()).toContain(CHILD_OID.slice(0, DETAIL_SHA_LENGTH))
+    expect(hook(wrapper, 'child-head').text()).toContain(CHILD_OID.slice(0, SHORT_OID_LENGTH))
     expect(hook(wrapper, 'matches-head').text()).toBe(SUBMODULE_COPY.differs)
     expect(hook(wrapper, 'matches-index').text()).toBe(SUBMODULE_COPY.matches)
     expect(hook(wrapper, 'dirty-counts').text()).toContain(SUBMODULE_COPY.modified(2))
@@ -342,8 +342,8 @@ describe('submodule inspector', () => {
     const rows = wrapper.findAll('[data-ui="submodule-inspector.subtree"]')
     expect(rows).toHaveLength(2)
     expect(rows[0].find('[data-ui="submodule-inspector.subtree-prefix"]').text()).toBe('vendor/lib')
-    expect(rows[0].text()).toContain(SPLIT_OID.slice(0, DETAIL_SHA_LENGTH))
-    expect(rows[0].text()).toContain(SYNC_OID.slice(0, DETAIL_SHA_LENGTH))
+    expect(rows[0].text()).toContain(SPLIT_OID.slice(0, SHORT_OID_LENGTH))
+    expect(rows[0].text()).toContain(SYNC_OID.slice(0, SHORT_OID_LENGTH))
     expect(rows[1].find('[data-ui="submodule-inspector.subtree-split-none"]').text()).toBe(SUBMODULE_COPY.subtreeNone)
   })
 

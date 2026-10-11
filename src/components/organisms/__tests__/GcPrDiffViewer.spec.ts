@@ -609,6 +609,7 @@ describe('GcPrDiffViewer', () => {
     expect(draft?.comments[0]?.body).toBe('nice catch')
     expect(draft?.comments[0]?.path).toBe('src/single.ts')
     expect(wrapper.text()).toContain(REVIEW_DRAFT_COPY.pending)
+    expect(wrapper.findAll('[data-ui="status-pill"]').some(pill => pill.text() === REVIEW_DRAFT_COPY.pending)).toBe(true)
     await useReviewDraftsStore().close('tab-1')
     wrapper.unmount()
   })

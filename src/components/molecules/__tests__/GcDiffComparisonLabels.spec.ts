@@ -1,9 +1,9 @@
+import { SHORT_OID_LENGTH } from '@/constants/oid'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import GcDiffComparisonLabels from '@/components/molecules/GcDiffComparisonLabels.vue'
 import { DIFF_COMPARISON_COPY } from '@/constants/diffComparison'
-import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
 import type { DiffTarget } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
@@ -29,7 +29,7 @@ describe('GcDiffComparisonLabels', () => {
       const revision = column.get('code')
       expect(revision.attributes('title')).toBe(identity)
       expect(revision.attributes('aria-label')).toBe(identity)
-      expect(revision.text()).toBe(identity === oldSha || identity === newSha ? identity.slice(0, DETAIL_SHA_LENGTH) : identity)
+      expect(revision.text()).toBe(identity === oldSha || identity === newSha ? identity.slice(0, SHORT_OID_LENGTH) : identity)
     }
   })
 

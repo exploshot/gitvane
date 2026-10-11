@@ -15,7 +15,6 @@ export const LOCAL_PULL_REQUEST_SESSION_PREFIX = 'localReview:'
 export const LOCAL_PULL_REQUEST_ID_PREFIX = 'local-'
 export const LOCAL_PULL_REQUEST_ID_MAX_LENGTH = 64
 export const LOCAL_PULL_REQUEST_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/
-export const LOCAL_PULL_REQUEST_SHORT_OID_LENGTH = 8
 export const LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH = 1024
 export const LOCAL_PULL_REQUEST_MIN_BRANCHES = 2
 export const LOCAL_PULL_REQUEST_BRANCH_PREFIX = 'refs/heads/'
@@ -129,10 +128,6 @@ export function localPullRequestIdFromSurface(surface: string): string | null {
   if (id.length === 0 || id.length > LOCAL_PULL_REQUEST_ID_MAX_LENGTH
     || !LOCAL_PULL_REQUEST_ID_PATTERN.test(id)) return null
   return id
-}
-
-export function shortLocalOid(oid: string): string {
-  return oid.slice(0, LOCAL_PULL_REQUEST_SHORT_OID_LENGTH)
 }
 
 export function localReviewThreadRefusal(reason: LocalReviewThreadRefusal): string {

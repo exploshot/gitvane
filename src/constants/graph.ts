@@ -8,7 +8,6 @@ export const COMMIT_GRAPH_OVERSCAN_ROWS = 8
 export const COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS = 1
 export const COMMIT_GRAPH_INVALID_LANE = 'Invalid commit graph lane'
 export const COMMIT_GRAPH_INVALID_LAYOUT = 'Graph layout does not match commits'
-export const COMMIT_GRAPH_SHORT_SHA_LENGTH = 7
 export const COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE = 'data-row-index'
 export const COMMIT_GRAPH_NAVIGATION_KEYS = { down: 'ArrowDown', up: 'ArrowUp', first: 'Home', last: 'End' } as const
 

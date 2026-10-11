@@ -9,6 +9,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcPrFileTree from '@/components/organisms/GcPrFileTree.vue'
 import GcMenuButton from '@/components/molecules/GcMenuButton.vue'
 import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
@@ -475,9 +476,7 @@ function downloadPatch(): void {
                               @cancel="cancelEditComment"
                             />
                             <template v-else>
-                              <span class="rv-line-comment-pending">
-                                {{ draftCopy.pending }}
-                              </span>
+                              <GcStatusPill tone="accent" :label="draftCopy.pending" />
                               <div
                                 class="rv-line-comment-body"
                                 v-html="renderSafeMarkdown(comment.body)"
@@ -543,7 +542,6 @@ function downloadPatch(): void {
 .rv-line-actions--expanded { display: grid; gap: var(--gc-size-4); padding: var(--gc-size-4) 0 var(--gc-size-6) var(--gc-review-gutter-width, var(--gc-size-56)); }
 .rv-line-comments { display: grid; gap: var(--gc-size-4); }
 .rv-line-comments li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); padding: var(--gc-size-4) var(--gc-size-8); }
-.rv-line-comment-pending { font-size: var(--gc-size-10); padding: var(--gc-size-1) var(--gc-size-6); border-radius: var(--gc-size-14); background: var(--gc-ac); color: var(--gc-bg); }
 .rv-line-comment-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .diff-layout { grid-template-columns: 1fr; grid-template-rows: minmax(var(--gc-size-96), 25%) minmax(0, 1fr); }

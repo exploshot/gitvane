@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, ref, watch } from 'vue'
@@ -268,7 +269,7 @@ function requestBreakLease(leaseId: string): void {
               <div class="flex flex-col gap-gc-8 p-gc-12">
                 <p class="break-all font-mono">{{ visibleRepositoryText(entry.row.worktree.path) }}</p>
                 <p v-if="entry.row.worktree.unavailableReason == null" class="break-all text-tx2">{{ entry.row.worktree.branchName === null ? WORKTREE_COPY.detached : entry.row.worktree.branchName }}</p>
-                <p v-if="entry.row.worktree.unavailableReason == null" class="break-all font-mono text-gc-11 text-tx3">{{ entry.row.worktree.headOid === null ? WORKTREE_COPY.unborn : entry.row.worktree.headOid }}</p>
+                <p v-if="entry.row.worktree.unavailableReason == null" class="break-all font-mono text-gc-11 text-tx3"><template v-if="entry.row.worktree.headOid === null">{{ WORKTREE_COPY.unborn }}</template><GcOidToken v-else :oid="entry.row.worktree.headOid" mode="full" /></p>
                 <div class="flex flex-wrap gap-gc-6">
                   <GcStatusPill v-if="entry.row.state?.isCurrent" tone="success" :label="WORKTREE_COPY.current" data-worktree-state="current" />
                   <GcStatusPill v-if="entry.row.worktree.locked" tone="neutral" :label="WORKTREE_COPY.locked" data-worktree-state="locked" />

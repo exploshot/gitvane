@@ -1,4 +1,4 @@
-import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
+import { shortOid } from '@/constants/oid'
 import type { DiffTarget } from '@/types/generated/bindings'
 
 export const DIFF_COMPARISON_COPY = {
@@ -13,6 +13,7 @@ export const DIFF_COMPARISON_COPY = {
 interface RevisionLabel {
   text: string
   title: string
+  oid: string | null
 }
 
 interface ComparisonLabels {
@@ -21,11 +22,11 @@ interface ComparisonLabels {
 }
 
 function namedRevision(text: string): RevisionLabel {
-  return { text, title: text }
+  return { text, title: text, oid: null }
 }
 
 function commitRevision(sha: string): RevisionLabel {
-  return { text: sha.slice(0, DETAIL_SHA_LENGTH), title: sha }
+  return { text: shortOid(sha), title: sha, oid: sha }
 }
 
 export function diffComparisonLabels(target: DiffTarget | null): ComparisonLabels | null {

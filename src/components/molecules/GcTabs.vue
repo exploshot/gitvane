@@ -3,7 +3,7 @@ import { computed } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
+import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import { onManualTablistKeydown, onTablistKeydown } from '@/composables/useTablistKeyboard'
 import type { IconName } from '@/constants/shell'
 
@@ -66,7 +66,7 @@ function onKeydown(event: KeyboardEvent): void {
       <GcIcon v-if="tab.icon" :name="tab.icon" size="tiny" :data-ui="tab.iconDataUi" aria-hidden="true" />
       <span v-if="tab.status" class="gc-tabs__status" :data-status="tab.status" aria-hidden="true" />
       <span>{{ tab.label }}<small v-if="tab.description">{{ tab.description }}</small></span>
-      <GcStatusPill v-if="tab.count !== undefined && tab.count !== null" tone="neutral" :label="String(tab.count)" :data-ui="tab.countDataUi" />
+      <GcCountBadge v-if="tab.count !== undefined && tab.count !== null" :count="tab.count" :data-ui="tab.countDataUi" />
       <span v-if="tab.hint && tab.showHint" class="gc-tabs__hint">{{ tab.hint }}</span>
     </GcButton>
   </div>

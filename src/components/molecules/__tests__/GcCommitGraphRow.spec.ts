@@ -1,3 +1,4 @@
+import { SHORT_OID_LENGTH, shortOid } from '@/constants/oid'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,7 +17,6 @@ import GcCommitGraphRow from '@/components/organisms/GcCommitGraphRow.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
-import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
 import { COMMIT_ROW_SELECT_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { COMMIT_ROW_KEYS } from '@/constants/commitGraphRow'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
@@ -182,7 +182,7 @@ describe('GcCommitGraphRow', () => {
     expect(name).toContain('feature/a11y')
     expect(name).toContain(childCommit.author.name)
     expect(name).toContain(wrapper.get('[data-graph-column="when"]').text())
-    expect(name).toContain(childCommit.sha.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH))
+    expect(name).toContain(shortOid(childCommit.sha, 'compact'))
   })
 
   it('keeps the ref trigger out of the tab order and reaches it with arrow keys', async () => {
@@ -218,6 +218,7 @@ describe('GcCommitGraphRow', () => {
     const trigger = wrapper.get('[data-ref-menu-trigger]')
     const pills = wrapper.findAll('.issue-pill')
     expect(pills).toHaveLength(2)
+    for (const pill of pills) expect(pill.get('[data-ui="status-pill"]').text()).toMatch(/^NGG-/)
     expect(wrapper.element.querySelectorAll('[tabindex="0"]')).toHaveLength(1)
     for (const pill of pills) expect(pill.attributes('tabindex')).toBe('-1')
     await select.trigger('keydown', { key: COMMIT_ROW_KEYS.focusRefs })
@@ -272,8 +273,8 @@ describe('GcCommitGraphRow', () => {
     expect(wrapper.text()).toContain(childCommit.summary)
     expect(wrapper.text()).toContain(childCommit.author.name)
     expect(wrapper.text()).toContain(REPOSITORY_COPY.elapsed(ELAPSED_HOURS, 'h'))
-    const shortSha = childCommit.sha.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH)
-    expect(shortSha).toHaveLength(COMMIT_GRAPH_SHORT_SHA_LENGTH)
+    const shortSha = shortOid(childCommit.sha, 'compact')
+    expect(shortSha).toHaveLength(SHORT_OID_LENGTH - 1)
     expect(wrapper.get('span.font-mono').text()).toBe(shortSha)
   })
 
@@ -484,7 +485,7 @@ describe('GcCommitGraphRow context menu', () => {
     expect(commandIds(actions)).not.toContain(COMMIT_ACTION_IDS.rebaseInteractive)
     expect(disabledIds(actions)).toContain(COMMIT_ACTION_IDS.rebaseInteractive)
     expect(disabledReason(actions, COMMIT_ACTION_IDS.rebaseInteractive)).toBe(
-      CONTEXT_MENU_COPY.unavailable.rebaseRangeContainsMerge(MERGE_SHA.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH)),
+      CONTEXT_MENU_COPY.unavailable.rebaseRangeContainsMerge(shortOid(MERGE_SHA, 'compact')),
     )
   })
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
@@ -14,7 +15,6 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useClock } from '@/composables/useClock'
 import { relativeShort } from '@/composables/useRelativeTime'
 import {
-  PR_BRANCH_OID_LENGTH,
   PR_DASHBOARD_COPY,
   PR_DASHBOARD_ROW_HEIGHT_PX,
   PR_FILTER_LABEL,
@@ -181,10 +181,10 @@ function onKeydown(event: KeyboardEvent): void {
             <span class="flex min-w-0 items-center gap-gc-8 text-gc-10_5 text-tx3">
               <span class="flex min-w-0 items-center gap-gc-5">
                 <GcBranchChip v-if="pr.display.headBranch !== null" :name="pr.display.headBranch" />
-                <code v-else :title="pr.headOid">{{ pr.headOid.slice(0, PR_BRANCH_OID_LENGTH) }}</code>
+                <GcOidToken v-else :oid="pr.headOid" mode="compact" />
                 <template v-if="pr.baseOid !== null">
                   <GcBranchChip v-if="pr.display.baseBranch !== null" :name="pr.display.baseBranch" />
-                  <code v-else :title="pr.baseOid">{{ pr.baseOid.slice(0, PR_BRANCH_OID_LENGTH) }}</code>
+                  <GcOidToken v-else :oid="pr.baseOid" mode="compact" />
                 </template>
               </span>
               <GcStatusPill v-for="label in pr.labels ?? []" :key="label" tone="neutral" :label="label" class="max-w-gc-96" />

@@ -1,8 +1,8 @@
+import { shortOid } from '@/constants/oid'
 import { ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useCommitActions } from '@/composables/commitActions'
-import { shortOid } from '@/constants/destructiveConfirmation'
 import { HISTORY_ACTION_COPY } from '@/constants/historyActions'
 import type { RebaseExecution } from '@/types/generated/bindings'
 
@@ -45,7 +45,7 @@ describe('useCommitActions dropCommit', () => {
 
     await actions.dropCommit('dropped-sha')
 
-    expect(actions.notice.value).toBe(HISTORY_ACTION_COPY.outcomes.historyEditPaused(shortOid('conflictedcommit')))
+    expect(actions.notice.value).toBe(HISTORY_ACTION_COPY.outcomes.historyEditPaused(shortOid('conflictedcommit', 'compact')))
     expect(actions.notice.value).not.toBe(HISTORY_ACTION_COPY.outcomes.dropped)
   })
 })

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
@@ -17,7 +18,7 @@ import {
   INSIGHTS_COPY as copy, INSIGHTS_DAY_MS, INSIGHTS_DEFAULT_DAYS, INSIGHTS_HEAT_CLASSES,
   INSIGHTS_HISTORY_DAYS, INSIGHTS_HOURS, INSIGHTS_POLL_MS, INSIGHTS_SELECTION_LIMIT,
   INSIGHTS_WEEKDAYS, INSIGHTS_EPOCH_WEEKDAY_OFFSET, INSIGHTS_CALENDAR_DAYS,
-  INSIGHTS_SHORT_SHA_LENGTH, INSIGHTS_GROUPINGS, INSIGHTS_DATE_CHARS,
+  INSIGHTS_GROUPINGS, INSIGHTS_DATE_CHARS,
   INSIGHTS_DATE_PRESETS, INSIGHTS_PUNCH_HOUR_LABEL_STEP, INSIGHTS_PUNCH_LABEL_WIDTH,
   INSIGHTS_CHART_MIN_WIDTH, INSIGHTS_DIAMETER_FACTOR,
 } from '@/constants/repositoryInsights'
@@ -367,7 +368,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
         <ul v-else class="space-y-gc-4">
           <li v-for="commit in available.largest" :key="commit.sha">
             <GcButton unstyled type="button" class="w-full text-left hover:text-ac" @click="emit('openCommit', commit.sha)">
-              <span class="font-mono">{{ commit.sha.slice(0, INSIGHTS_SHORT_SHA_LENGTH) }}</span> {{ commit.summary }}
+              <span class="font-mono"><GcOidToken :oid="commit.sha" mode="short" /></span> {{ commit.summary }}
               <span class="text-tx3"> · +{{ commit.additions }} −{{ commit.deletions }}</span>
             </GcButton>
           </li>
@@ -379,7 +380,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
         <ul v-else class="space-y-gc-4">
           <li v-for="commit in matching" :key="commit.sha">
             <GcButton unstyled type="button" class="w-full text-left hover:text-ac" @click="emit('openCommit', commit.sha)">
-              <span class="font-mono">{{ commit.sha.slice(0, INSIGHTS_SHORT_SHA_LENGTH) }}</span> {{ commit.summary }}
+              <span class="font-mono"><GcOidToken :oid="commit.sha" mode="short" /></span> {{ commit.summary }}
             </GcButton>
           </li>
         </ul>

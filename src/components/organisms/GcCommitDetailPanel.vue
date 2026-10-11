@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
@@ -146,7 +147,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
         :line="selectedSha === null ? REPOSITORY_COPY.noSelection : ''"
         :detail="selectedSha === null ? undefined : REPOSITORY_INSPECTOR_COPY.selectedCommitGuidance"
       />
-      <p v-if="selectedSha !== null" class="break-all px-gc-16 pb-gc-12 font-mono text-gc-11_5 text-tx2">{{ selectedSha }}</p>
+      <p v-if="selectedSha !== null" class="break-all px-gc-16 pb-gc-12 font-mono text-gc-11_5 text-tx2"><GcOidToken :oid="selectedSha" mode="full" /></p>
     </div>
     <template v-else>
       <div class="px-gc-16 pt-gc-16">

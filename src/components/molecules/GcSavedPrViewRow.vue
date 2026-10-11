@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import { computed } from 'vue'
 
@@ -61,7 +62,7 @@ const matchLabel = computed<string | null>(() => {
     >
       <template v-if="entry.kind === 'rejected'" #leading><GcIcon name="warning" size="branch" class="saved-view-warning" /></template>
       <template #title><span class="saved-view-name">{{ entry.name }}</span></template>
-      <template v-if="matchLabel !== null" #meta><span :data-ui="`${namespace}.row.count`" class="saved-view-count">{{ matchLabel }}</span></template>
+      <template v-if="matchLabel !== null" #meta><GcCountBadge :data-ui="`${namespace}.row.count`" :count="matchLabel" /></template>
     </GcListRow>
     <div v-if="confirmingRemoval" :data-ui="`${namespace}.row.remove-confirm`" class="saved-view-actions">
       <span class="saved-view-confirm-text">{{ SAVED_PR_VIEW_COPY.removeConfirm }}</span>
@@ -110,7 +111,6 @@ const matchLabel = computed<string | null>(() => {
 <style scoped>
 .saved-view-row { display: flex; flex-direction: column; gap: var(--gc-size-2); padding: var(--gc-size-4) var(--gc-size-12); }
 .saved-view-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.saved-view-count { flex: none; font-size: var(--gc-size-10); color: var(--gc-tx2); }
 .saved-view-warning { flex: none; color: var(--gc-tx2); }
 .saved-view-reason { font-size: var(--gc-size-10); color: var(--gc-tx2); }
 .saved-view-actions { display: flex; align-items: center; gap: var(--gc-size-6); }

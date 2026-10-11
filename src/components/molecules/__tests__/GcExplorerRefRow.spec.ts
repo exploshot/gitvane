@@ -1,3 +1,4 @@
+import { shortOid } from '@/constants/oid'
 import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { useMessagesStore } from '@/stores/messages'
@@ -13,7 +14,7 @@ import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { BRANCH_ACTION_COPY } from '@/constants/branchActions'
 import { DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
-import { LOCAL_DELETE_COPY, REMOTE_DELETE_COPY, shortOid } from '@/constants/destructiveConfirmation'
+import { LOCAL_DELETE_COPY, REMOTE_DELETE_COPY } from '@/constants/destructiveConfirmation'
 import { HISTORY_ACTION_COPY } from '@/constants/historyActions'
 import { PUSH_WARNING_COPY } from '@/constants/pushWarnings'
 import type {
@@ -662,7 +663,7 @@ describe('GcExplorerRefRow', () => {
     const wrapper = await chooseFromMenu(localBranch, labels.moveCommitDown)
     await flushPromises()
     const notice = (useMessagesStore().items.filter(item => item.severity === 'info').at(-1)?.text ?? '')
-    expect(notice).toContain(shortOid(PAUSED_EDIT_OID))
+    expect(notice).toContain(shortOid(PAUSED_EDIT_OID, 'compact'))
     expect(notice).not.toBe(HISTORY_ACTION_COPY.outcomes.moved)
   })
 

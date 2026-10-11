@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
+import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import { computed, ref } from 'vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
@@ -46,7 +48,7 @@ const {
   selectStack, buildPreview, applyRestack, previewSubmission, confirmSubmission, cancelSubmissionPreview, continueNode,
   skipNode, abortOperation, reparentPausedBranch, undoRestack, restorePoint, refreshStaleCheckout, refreshRestorePointCheckout,
   STACK_VIEW_COPY, STACK_ROW_COPY, STACK_STEP_LABELS, STACK_ACTION_LABELS, STACK_OUTCOME_LABELS, isStackScopeExclusion, stackNodeDepth,
-  STACK_COPY, STACK_JOIN_GATE_LABELS, STACK_JOIN_GATE_TONES, STACK_OPERATION_STATE_TONES, STACK_RESTORE_POINT_CHECKOUT_STALE, STACK_RESTORE_POINT_REFUSAL_COPY, STACK_SHORT_OID_LENGTH
+  STACK_COPY, STACK_JOIN_GATE_LABELS, STACK_JOIN_GATE_TONES, STACK_OPERATION_STATE_TONES, STACK_RESTORE_POINT_CHECKOUT_STALE, STACK_RESTORE_POINT_REFUSAL_COPY
 } = useStackPanel(props, emit)
 const showAllRestorePoints = ref(false)
 const expandedRestorePoints = ref<string[]>([])
@@ -128,7 +130,7 @@ function toggleRestorePoint(operationId: string) {
         <div class="sp-title-name"><h2>{{ stackTitle(stack) }}</h2><GcButton data-stack-rename variant="ghost" :disabled="mutationBusy" @click="beginRename">{{ STACK_VIEW_COPY.renameStack }}</GcButton></div>
         <div v-if="editingTitle" class="sp-name-editor"><GcFormField inline :label="STACK_VIEW_COPY.nameLabel"><GcTextInput id="stack-display-name" v-model="titleDraft" data-stack-name-input :disabled="state.renameBusy" @keydown.enter.prevent="saveStackName" /></GcFormField><GcButton data-stack-rename-save :disabled="state.renameBusy" @click="saveStackName">{{ STACK_VIEW_COPY.saveName }}</GcButton><GcButton data-stack-rename-cancel variant="ghost" :disabled="state.renameBusy" @click="editingTitle = false">{{ STACK_VIEW_COPY.cancelName }}</GcButton></div>
 
-        <p class="sp-subtitle">{{ STACK_VIEW_COPY.builtOn(stack.trunkBranch, stack.nodes.length, stackFork(stack)) }}</p>
+        <p class="sp-subtitle">{{ STACK_VIEW_COPY.builtOn(stack.trunkBranch, stack.nodes.length, '') }}<GcOidToken :oid="stackFork(stack)" mode="full" /></p>
         <div class="sp-mode-row"><GcTabs :label="STACK_VIEW_COPY.mode" :model-value="presentationMode" :tabs="modeOptions" @update:model-value="chooseMode" /><GcSectionHeader variant="eyebrow" :title="STACK_ROW_COPY.summary" /></div>
         <div class="sp-summary" role="status" data-stack-summary>
           <template v-if="summaryCounts.complete">
@@ -175,15 +177,15 @@ function toggleRestorePoint(operationId: string) {
               <GcStatusPill v-if="row.node !== null" :tone="pullRequestStatus(row.branchName).tone" :label="pullRequestStatus(row.branchName).label" />
             </template>
             <template #parent-base="{ row }">
-              <span v-if="row.node !== null && branchParent(row.branchName) !== null" :title="branchParent(row.branchName)?.name">{{ STACK_VIEW_COPY.parentBase(branchParent(row.branchName)!.name, branchParent(row.branchName)!.fork) }}</span>
-              <span v-else>{{ STACK_VIEW_COPY.forkPoint(stackFork(stack)) }}</span>
+              <span v-if="row.node !== null && branchParent(row.branchName) !== null" :title="branchParent(row.branchName)?.name">{{ STACK_VIEW_COPY.parentBase(branchParent(row.branchName)!.name, '') }}<GcOidToken :oid="branchParent(row.branchName)!.fork" mode="full" /></span>
+              <span v-else>{{ STACK_VIEW_COPY.forkPoint('') }}<GcOidToken :oid="stackFork(stack)" mode="full" /></span>
             </template>
-            <template #tip="{ row }">{{ row.node === null ? stackFork(stack) : rowSummary(row.branchName)?.tipOid?.slice(0, STACK_SHORT_OID_LENGTH) ?? '' }}</template>
+            <template #tip="{ row }"><GcOidToken v-if="row.node === null" :oid="stackFork(stack)" mode="full" /><GcOidToken v-else-if="rowSummary(row.branchName)?.tipOid" :oid="rowSummary(row.branchName)!.tipOid" mode="compact" /></template>
             <template #ahead-behind="{ row }"><span v-if="row.node !== null && rowSummary(row.branchName)?.unavailable === null">{{ STACK_VIEW_COPY.aheadBehindCompact(rowSummary(row.branchName)!.ahead, rowSummary(row.branchName)!.behind) }}</span></template>
             <template #details="{ row }">
               <div v-if="row.node !== null" class="sp-row-details" :data-stack-row-details="row.branchName">
                 <div class="sp-row-meta">
-                  <span :title="rowSummary(row.branchName)?.tipOid ?? undefined">{{ STACK_VIEW_COPY.tip }} {{ rowSummary(row.branchName)?.tipOid?.slice(0, STACK_SHORT_OID_LENGTH) ?? '' }}</span>
+                  <span :title="rowSummary(row.branchName)?.tipOid ?? undefined">{{ STACK_VIEW_COPY.tip }} <GcOidToken v-if="rowSummary(row.branchName)?.tipOid" :oid="rowSummary(row.branchName)!.tipOid" mode="compact" /></span>
                   <GcStatusPill v-if="rowSummary(row.branchName)?.checkedOut" tone="success" :label="STACK_ROW_COPY.checkedOut" />
                   <span v-if="rowSummary(row.branchName) && rowSummary(row.branchName)?.unavailable === null" data-stack-ahead-behind>{{ STACK_ROW_COPY.aheadBehind(rowSummary(row.branchName)!.ahead, rowSummary(row.branchName)!.behind) }}</span>
                   <span v-if="rowSummary(row.branchName) && rowSummary(row.branchName)?.unavailable === null" data-stack-change-size>{{ STACK_ROW_COPY.changeSize(rowSummary(row.branchName)!.filesChanged, rowSummary(row.branchName)!.additions, rowSummary(row.branchName)!.deletions) }}</span>
@@ -204,7 +206,7 @@ function toggleRestorePoint(operationId: string) {
                   <GcButton :data-stack-toggle-commits="row.branchName" size="row" variant="ghost" :aria-expanded="expandedCommits.includes(row.branchName)" :disabled="!rowSummary(row.branchName) || rowSummary(row.branchName)?.unavailable !== null" @click.stop="toggleCommits(row.branchName)">{{ expandedCommits.includes(row.branchName) ? STACK_ROW_COPY.hideCommits : STACK_ROW_COPY.showCommits }}<template v-if="rowSummary(row.branchName)?.unavailable === null"> · {{ STACK_ROW_COPY.commits(rowSummary(row.branchName)!.ahead) }}</template></GcButton>
                 </div>
                 <div v-if="expandedCommits.includes(row.branchName)" class="sp-row-commits" :data-stack-commits="row.branchName">
-                  <ol><li v-for="commit in rowSummary(row.branchName)?.commits ?? []" :key="commit.oid"><GcListRow density="compact" @click.stop="emit('openHistory', commit.oid)"><template #leading><code>{{ commit.oid.slice(0, STACK_SHORT_OID_LENGTH) }}</code></template><template #title>{{ commit.subject }}</template></GcListRow></li></ol>
+                  <ol><li v-for="commit in rowSummary(row.branchName)?.commits ?? []" :key="commit.oid"><GcListRow density="compact" @click.stop="emit('openHistory', commit.oid)"><template #leading><GcOidToken :oid="commit.oid" mode="compact" /></template><template #title>{{ commit.subject }}</template></GcListRow></li></ol>
                   <p v-if="rowSummary(row.branchName)?.commitsTruncated">{{ STACK_ROW_COPY.moreCommits }}</p>
                 </div>
 
@@ -337,8 +339,8 @@ function toggleRestorePoint(operationId: string) {
             <GcStatusPill v-if="selectedGate !== null" :tone="STACK_JOIN_GATE_TONES[selectedGate]" :label="STACK_JOIN_GATE_LABELS[selectedGate]" />
             <dl>
               <dt>{{ STACK_VIEW_COPY.state }}</dt><dd><GcStatusPill :tone="rowOutcome(selectedNode.branchName) === 'inSync' ? 'success' : 'neutral'" :label="rowOutcome(selectedNode.branchName) === null ? STACK_COPY.nodeNotChecked : STACK_OUTCOME_LABELS[rowOutcome(selectedNode.branchName)!]" /></dd>
-              <template v-for="edge in selectedEdges" :key="edge.parentBranch"><dt>{{ STACK_VIEW_COPY.parent }}</dt><dd>{{ edge.parentBranch }}</dd><dt>{{ STACK_VIEW_COPY.fork }}</dt><dd :title="edge.forkOid">{{ edge.forkOid.slice(0, STACK_SHORT_OID_LENGTH) }}</dd></template>
-              <dt>{{ STACK_VIEW_COPY.tip }}</dt><dd :title="selectedNode.tipOid">{{ selectedNode.tipOid.slice(0, STACK_SHORT_OID_LENGTH) }}</dd>
+              <template v-for="edge in selectedEdges" :key="edge.parentBranch"><dt>{{ STACK_VIEW_COPY.parent }}</dt><dd>{{ edge.parentBranch }}</dd><dt>{{ STACK_VIEW_COPY.fork }}</dt><dd :title="edge.forkOid"><GcOidToken :oid="edge.forkOid" mode="compact" /></dd></template>
+              <dt>{{ STACK_VIEW_COPY.tip }}</dt><dd :title="selectedNode.tipOid"><GcOidToken :oid="selectedNode.tipOid" mode="compact" /></dd>
               <dt>{{ STACK_VIEW_COPY.children }}</dt><dd>{{ selectedChildren.join(', ') }}</dd>
               <dt>{{ STACK_VIEW_COPY.subtree }}</dt><dd>{{ selectedSubtreeSize }}</dd>
               <dt>{{ STACK_VIEW_COPY.pullRequest }}</dt><dd><GcStatusPill :tone="pullRequestDetail(selectedNode.branchName).tone" :label="pullRequestDetail(selectedNode.branchName).label" /></dd>
@@ -394,7 +396,7 @@ function toggleRestorePoint(operationId: string) {
               <div class="sp-restore-row">
                 <div class="sp-restore-label">
                   <strong data-stack-restore-title :title="`${point.stackId ?? STACK_COPY.restorePointUnknownStack} — ${point.operationId}`" class="text-gc-12 text-tx">{{ STACK_COPY.restorePointOperation }}</strong>
-                  <span class="text-gc-11_5 text-tx3">{{ STACK_COPY.nodeCount(point.branches.length) }}</span>
+                  <GcCountBadge :count="STACK_COPY.nodeCount(point.branches.length)" />
                   <time v-if="point.writtenAtUnixMs !== null" :datetime="dateTime(point.writtenAtUnixMs)" class="text-gc-11_5 text-tx3">{{ relativeTimestamp(point.writtenAtUnixMs) }}</time>
                   <GcStatusPill v-if="point.status.kind === 'refused' && point.status.reason === 'stackChanged'" data-stack-restore-refused tone="neutral" :label="STACK_COPY.restorePointStackChanged" />
                   <span v-else-if="point.status.kind === 'refused'" data-stack-restore-refused class="text-gc-11 text-tx3">{{ STACK_RESTORE_POINT_REFUSAL_COPY[point.status.reason] }}</span>
@@ -402,7 +404,7 @@ function toggleRestorePoint(operationId: string) {
                 <GcButton v-if="point.status.kind === 'restorable' && !state.restorePointOperationErrors[point.operationId] && confirmingRestorePointId !== point.operationId" data-stack-restore-action size="row" variant="ghost" :disabled="mutationBusy" @click="confirmingRestorePointId = point.operationId">{{ STACK_COPY.undo }}</GcButton>
               </div>
               <GcButton class="sp-restore-disclosure" size="textXs" variant="ghost" :aria-expanded="expandedRestorePoints.includes(point.operationId)" @click="toggleRestorePoint(point.operationId)"><GcIcon :name="expandedRestorePoints.includes(point.operationId) ? 'chevronDown' : 'chevronRight'" size="tiny" aria-hidden="true" />{{ STACK_VIEW_COPY.showBranches(point.branches.length) }}</GcButton>
-              <ul v-if="expandedRestorePoints.includes(point.operationId)" class="sp-restore-branches"><li v-for="branch in point.branches" :key="branch.branchName" class="text-gc-12 font-mono text-tx2">{{ STACK_COPY.restorePointBranch(branch.branchName, branch.targetOid.slice(0, STACK_SHORT_OID_LENGTH)) }}</li></ul>
+              <ul v-if="expandedRestorePoints.includes(point.operationId)" class="sp-restore-branches"><li v-for="branch in point.branches" :key="branch.branchName" class="text-gc-12 font-mono text-tx2">{{ STACK_COPY.restorePointBranch(branch.branchName, '') }}<GcOidToken :oid="branch.targetOid" mode="compact" /></li></ul>
               <div v-if="point.status.kind === 'restorable' && !state.restorePointOperationErrors[point.operationId] && confirmingRestorePointId === point.operationId" data-stack-restore-confirm class="flex flex-col gap-gc-6">
                 <p class="text-gc-12 text-tx2">{{ STACK_COPY.undoConfirmQuestion }}</p>
                 <div class="flex gap-gc-8">

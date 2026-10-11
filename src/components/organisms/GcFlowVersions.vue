@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcFlowVersionDetails from '@/components/molecules/GcFlowVersionDetails.vue'
@@ -14,7 +15,7 @@ const selectedVersion = computed(() => record.value?.versions.find(version => ve
 
 <template>
   <GcFlowTabFrame :title="FLOW_COPY.versionDetails">
-    <template #toolbar><span>{{ FLOW_COPY.versionCount }} {{ record?.versions.length }}</span></template>
+    <template #toolbar><span>{{ FLOW_COPY.versionCount }} <GcCountBadge :count="record?.versions.length ?? 0" /></span></template>
     <template #actions>
       <GcButton :disabled="!selectedVersion" @click="selectedVersion && copyVersion(selectedVersion.number)">{{ FLOW_COPY.copyToDraft }}</GcButton>
       <GcButton :disabled="!selectedVersion" @click="selectedVersion && showVersionYaml(selectedVersion.number)">{{ FLOW_COPY.viewYaml }}</GcButton>

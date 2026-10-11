@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import { storeToRefs } from 'pinia'
@@ -209,7 +211,7 @@ async function saveFilter(): Promise<void> {
         </GcSelect>
       </GcFormField>
       <div v-if="!localSelected && accounts.length > 0" class="pr-inbox-filters">
-        <GcButton ref="filterTrigger" data-ui="pr-inbox.filters-toggle" size="row" aria-haspopup="dialog" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen"><GcIcon name="filter" size="control" />{{ copy.filters }}<span v-if="activeFilterCount > 0" class="pr-inbox-filter-count">{{ activeFilterCount }}</span></GcButton>
+        <GcButton ref="filterTrigger" data-ui="pr-inbox.filters-toggle" size="row" aria-haspopup="dialog" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen"><GcIcon name="filter" size="control" />{{ copy.filters }}<GcCountBadge v-if="activeFilterCount > 0" :count="activeFilterCount" tone="accent" class="ml-gc-5" /></GcButton>
         <GcPopover :open="filtersOpen" inline :anchor="filterTrigger?.getElement()" :label="copy.filters" placement="belowEnd" class="pr-inbox-filter-panel" data-ui="pr-inbox.filter" @close="filtersOpen = false">
           <form @submit.prevent="applyFilter">
           <GcFormField class="pr-inbox-field" :label="copy.filterTitle"><GcTextInput v-model="titleText" surface="raised" data-ui="pr-inbox.filter-title" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false" /></GcFormField>
@@ -258,12 +260,11 @@ async function saveFilter(): Promise<void> {
         v-for="chip in activeFilterChips"
         :key="chip.id"
         type="button"
-        class="pr-inbox-filter-chip"
         data-ui="pr-inbox.filter-chip"
         :aria-label="copy.removeFilter(chip.label)"
         @click="removeFilter(chip.id)"
       >
-        <span>{{ chip.label }}</span><span aria-hidden="true">×</span>
+        <GcStatusPill tone="neutral" :label="`${chip.label} ×`" />
       </GcButton>
       <span v-if="hiddenCount !== null && hiddenCount > 0" role="status" data-ui="pr-inbox.hidden-count" class="pr-inbox-hidden-count">{{ copy.hiddenByFilter(hiddenCount) }}</span>
     </div>
@@ -300,15 +301,12 @@ async function saveFilter(): Promise<void> {
 .pr-inbox-saved select { max-width: var(--gc-size-150); }
 .pr-inbox-saved select { color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
 .pr-inbox-filters [data-ui='pr-inbox.filters-toggle'] { gap: var(--gc-size-4); white-space: nowrap; }
-.pr-inbox-filter-count { margin-left: var(--gc-size-5); color: var(--gc-ac); }
 .pr-inbox-filter-panel form { display: grid; grid-template-columns: repeat(2, minmax(var(--gc-size-150), 1fr)); gap: var(--gc-size-10); width: min(var(--gc-size-392), calc(100vw - var(--gc-size-72))); padding: var(--gc-size-12); }
 .pr-inbox-field { display: grid; gap: var(--gc-size-6); font-size: var(--gc-size-12); min-width: var(--gc-size-150); }
 .pr-inbox-field input { color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); min-width: 0; }
 .pr-inbox-drafts, .pr-inbox-filter-actions { display: flex; align-items: center; gap: var(--gc-size-8); font-size: var(--gc-size-12); }
 .pr-inbox-filter-actions { justify-content: flex-end; }
 .pr-inbox-active-filters { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gc-size-6); }
-.pr-inbox-filter-chip { display: inline-flex; align-items: center; gap: var(--gc-size-6); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-14); padding: 0 var(--gc-size-8); background: var(--gc-elev); color: var(--gc-tx2); font-size: var(--gc-size-10_5); }
-.pr-inbox-filter-chip:hover { background: var(--gc-panel); color: var(--gc-tx); }
 .pr-inbox-hidden-count { color: var(--gc-tx2); font-size: var(--gc-size-11_5); }
 .pr-inbox-load-error { display: flex; align-items: center; gap: var(--gc-size-8); }
 .pr-inbox-note { color: var(--gc-tx2); font-size: var(--gc-size-12); overflow-wrap: anywhere; }

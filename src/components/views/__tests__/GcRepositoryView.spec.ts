@@ -898,7 +898,7 @@ describe('GcRepositoryView', () => {
     expect(wrapper.get('.repo-inspector [data-commit-file-row]').text()).toContain('GcCard.vue')
     expect(store.workingDiffPath).toBe('after.ts')
     expect(store.diffFiles).toHaveLength(1)
-    expect(wrapper.get('.repo-inspector .file-search-count').text()).toBe('1 of 2 files')
+    expect(wrapper.get('.repo-inspector [data-count-badge]').text()).toBe('1 of 2 files')
     await search.setValue('missing-file')
     expect(wrapper.findAll('.repo-inspector [data-commit-file-row]')).toHaveLength(0)
     expect(wrapper.get('.repo-inspector').text()).toContain('No files match this filter.')

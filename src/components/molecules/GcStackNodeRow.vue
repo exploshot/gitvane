@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import { computed } from 'vue'
 import { STACK_OUTCOME_LABELS, STACK_OUTCOME_TONES, STACK_VERDICT_COLORS, STACK_ROW_COPY, STACK_VERDICT_EXPLAINERS } from '@/constants/stackView'
 
@@ -96,7 +97,7 @@ const resolutionProvenance = computed(() => props.resolutionTier === 'structural
       <span v-if="parentBranches !== undefined" data-stack-parent class="block text-gc-11_5 text-tx3">{{ STACK_COPY.parentBranches(parentBranches) }}</span>
     </span>
     <GcStatusPill v-if="frozen === true" :data-stack-frozen="branchName" tone="neutral" :label="STACK_COPY.frozenBranch" :title="STACK_ROW_COPY.frozenExplainer" />
-    <span v-if="trailingOid !== undefined" :data-stack-after="branchName" class="shrink-0 font-mono text-gc-12 text-tx3">{{ trailingOid }}</span>
+    <span v-if="trailingOid !== undefined" :data-stack-after="branchName" class="shrink-0 font-mono text-gc-12 text-tx3"><GcOidToken :oid="trailingOid" mode="full" /></span>
     <GcStatusPill
       v-if="collapseExplanation !== null && collapseVerdict !== null"
       :data-stack-merge-base-collapse="branchName" :data-stack-anchor-verdict="collapseVerdict"

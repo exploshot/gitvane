@@ -4,8 +4,8 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import { COMMIT_HASH_COPY as copy } from '@/constants/commitHash'
-import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
 
 const props = defineProps<{ sha: string; explanation?: string }>()
 const emit = defineEmits<{ navigate: [sha: string]; copyFailure: [sha: string] }>()
@@ -31,7 +31,7 @@ async function copyHash(): Promise<void> {
     <GcTooltip v-slot="{ describedBy }" :text="[explanation, copy.reveal, sha].filter(Boolean).join('\n')">
       <GcButton size="text" variant="softLink" type="button" data-ui="commit-hash.reveal" class="decoration-dotted underline-offset-2 hover:text-tx"
         :aria-describedby="describedBy" :aria-label="`${copy.reveal}: ${sha}`" @click="emit('navigate', sha)">
-        {{ sha.slice(0, DETAIL_SHA_LENGTH) }}
+        <GcOidToken :oid="sha" mode="short" />
       </GcButton>
     </GcTooltip>
     <GcTooltip v-slot="{ describedBy }" :text="`${copy.copy}\n${sha}`">

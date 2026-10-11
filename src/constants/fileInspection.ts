@@ -9,5 +9,4 @@ export const FILE_INSPECTION_COPY = {
   openDiff: 'Open file diff',
 } as const
 
-export const FILE_INSPECTION_SHA_PREFIX_LENGTH = 8
 export const SECONDS_TO_MILLISECONDS = 1000

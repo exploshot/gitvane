@@ -4,7 +4,7 @@ import type { ComputedRef } from 'vue'
 import type { ConflictLoadState } from '@/composables/useConflicts'
 import { integrationBranchName } from '@/constants/branchIntegration'
 import { REPOSITORY_HEADER_COPY as copy } from '@/constants/repositoryHeader'
-import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
+import { shortOid } from '@/constants/oid'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import { useConflictStore } from '@/stores/conflict'
 import { useRebaseStore } from '@/stores/rebase'
@@ -37,10 +37,6 @@ export interface RepositoryOperationInput {
 
 function branchLabel(reference: string): string {
   return visibleRepositoryText(integrationBranchName(reference))
-}
-
-function shortOid(oid: string): string {
-  return oid.slice(0, DETAIL_SHA_LENGTH)
 }
 
 function isConflicted(entry: StatusEntry): boolean {

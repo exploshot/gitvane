@@ -128,7 +128,7 @@ function chooseChart(event: MouseEvent): void {
   if (index !== null) chooseVolume(chartRows.value[index]!.startDay)
 }
 function radius(count: number): number {
-  return count === 0 ? INSIGHTS_PUNCH_MIN_RADIUS : INSIGHTS_PUNCH_MIN_RADIUS
+  return count === 0 ? 0 : INSIGHTS_PUNCH_MIN_RADIUS
     + Math.sqrt(count / punchPeak.value) * (INSIGHTS_PUNCH_MAX_RADIUS - INSIGHTS_PUNCH_MIN_RADIUS)
 }
 function preset(days: number): void {
@@ -146,8 +146,14 @@ function setDate(kind: 'from' | 'through', value: string): void {
 function date(day: number): string { return new Date(day * INSIGHTS_DAY_MS).toISOString().slice(0, INSIGHTS_DATE_CHARS) }
 function heat(count: number, peak: number): string {
   const last = INSIGHTS_HEAT_CLASSES.length - 1
-  const level = count === 0 ? 0 : Math.max(1, Math.ceil(count / peak * last))
-  return INSIGHTS_HEAT_CLASSES[level] ?? INSIGHTS_HEAT_CLASSES[0]
+  const level = count === 0 ? 0 : Math.max(1, Math.ceil(Math.log1p(count) / Math.log1p(peak) * last))
+  return INSIGHTS_HEAT_CLASSES[level]!
+}
+function calendarColumn(day: number): number {
+  return Math.floor((day - calendarStart.value + calendarOffset.value) / INSIGHTS_WEEKDAYS.length) + 1
+}
+function calendarRow(day: number): number {
+  return (day + INSIGHTS_EPOCH_WEEKDAY_OFFSET) % INSIGHTS_WEEKDAYS.length + 1
 }
 function unavailable(reason: 'repository' | 'remoteSession' = 'repository'): void {
   clearTimer()
@@ -332,9 +338,9 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
               <div class="insights-months"><span v-for="label in monthLabels" :key="label.day" :style="{ gridColumn: label.column }">{{ label.label }}</span></div>
               <div class="insights-weekdays"><span v-for="weekday in INSIGHTS_WEEKDAYS" :key="weekday">{{ weekday }}</span></div>
               <div class="insights-days">
-                <span v-for="offset in calendarOffset" :key="`blank-${offset}`" aria-hidden="true" />
                 <button v-for="day in calendarDays" :key="day.day" type="button" class="insights-day"
                   :class="heat(day.commits, calendarPeak)" :disabled="day.commits === 0"
+                  :style="{ gridColumn: calendarColumn(day.day), gridRow: calendarRow(day.day) }"
                   :aria-label="copy.dayCell(date(day.day), day.commits)" :title="copy.dayCell(date(day.day), day.commits)"
                   @click="choose(day.day, day.day)" />
               </div>
@@ -423,7 +429,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
 .insights-controls label { display: flex; align-items: center; gap: var(--gc-size-6); color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .insights-controls input { max-width: var(--gc-size-150); padding: var(--gc-size-4) var(--gc-size-6); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-elev); color: var(--gc-tx); }
 .insights-presets button[aria-pressed='true'], .insights-groupings button[aria-pressed='true'] { background: var(--gc-acbg); color: var(--gc-ac2); }
-.insights-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--gc-size-10); }
+.insights-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gc-size-10); }
 .insights-stats > div, .insights-card { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-panel); }
 .insights-stats > div { display: flex; flex-direction: column; gap: var(--gc-size-6); padding: var(--gc-size-14); }
 .insights-stats span { color: var(--gc-tx3); font-size: var(--gc-size-11); }
@@ -437,8 +443,13 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
 .insights-months { grid-column: 2; display: grid; grid-template-columns: repeat(var(--calendar-columns), minmax(0, 1fr)); color: var(--gc-tx3); font-size: var(--gc-size-10); }
 .insights-months span { white-space: nowrap; }
 .insights-weekdays { grid-column: 1; display: grid; grid-template-rows: repeat(7, minmax(0, 1fr)); gap: var(--gc-size-2); color: var(--gc-tx3); font-size: var(--gc-size-10); }
-.insights-days { grid-column: 2; display: grid; grid-auto-flow: column; grid-template-columns: repeat(var(--calendar-columns), minmax(0, 1fr)); grid-template-rows: repeat(7, minmax(0, 1fr)); gap: var(--gc-size-2); }
+.insights-days { grid-column: 2; display: grid; grid-template-columns: repeat(var(--calendar-columns), minmax(0, 1fr)); grid-template-rows: repeat(7, minmax(0, 1fr)); gap: var(--gc-size-2); }
 .insights-day { aspect-ratio: 1; min-width: 0; border-radius: var(--gc-size-2); }
+.insights-heat-0 { background: var(--gc-elev2); }
+.insights-heat-1 { background: color-mix(in srgb, var(--gc-green) 20%, var(--gc-panel)); }
+.insights-heat-2 { background: color-mix(in srgb, var(--gc-green) 40%, var(--gc-panel)); }
+.insights-heat-3 { background: color-mix(in srgb, var(--gc-green) 65%, var(--gc-panel)); }
+.insights-heat-4 { background: var(--gc-green); }
 .insights-day:hover:not(:disabled), .insights-punch-cell:hover:not(:disabled) { outline: var(--gc-size-2) solid var(--gc-ac2); outline-offset: var(--gc-size-1); }
 .insights-legend { display: flex; align-items: center; justify-content: flex-end; gap: var(--gc-size-5); margin-top: var(--gc-size-12); color: var(--gc-tx3); font-size: var(--gc-size-10); }
 .insights-legend-square { width: var(--gc-size-12); height: var(--gc-size-12); border-radius: var(--gc-size-2); }

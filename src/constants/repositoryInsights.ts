@@ -24,7 +24,7 @@ export const INSIGHTS_CHART_POINT_RADIUS = 4
 export const INSIGHTS_DATE_PRESETS = [30, 90, 365, 0] as const
 export const INSIGHTS_GROUPINGS = ['day', 'week', 'month'] as const
 export const INSIGHTS_WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
-export const INSIGHTS_HEAT_CLASSES = ['bg-elev2', 'bg-green/20', 'bg-green/40', 'bg-green/65', 'bg-green'] as const
+export const INSIGHTS_HEAT_CLASSES = ['insights-heat-0', 'insights-heat-1', 'insights-heat-2', 'insights-heat-3', 'insights-heat-4'] as const
 
 export const INSIGHTS_COPY = {
   heading: 'Repository insights',

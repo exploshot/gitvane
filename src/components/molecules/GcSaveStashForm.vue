@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { ref } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -26,7 +27,7 @@ defineExpose({ reset })
   <form :data-ui="props.namespace" :aria-label="STASH_COPY.stashChanges" class="save-stash-form" @submit.prevent="submit">
     <label>
       {{ STASH_COPY.messageLabel }}
-      <input v-model="message" type="text" :data-ui="`${props.namespace}.message`" :disabled="pending">
+      <GcTextInput v-model="message" type="text" :data-ui="`${props.namespace}.message`" :disabled="pending" />
     </label>
     <label>
       <input v-model="includeUntracked" type="checkbox" :data-ui="`${props.namespace}.include-untracked`" :disabled="pending">

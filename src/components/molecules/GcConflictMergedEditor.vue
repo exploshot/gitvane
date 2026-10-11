@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -33,7 +34,7 @@ const props = defineProps<{
   path: string
 }>()
 const emit = defineEmits<{ choose: []; update: [text: string]; provenance: [states: ConflictHunkProvenance[]] }>()
-const textarea = ref<HTMLTextAreaElement | null>(null)
+const textarea = ref<InstanceType<typeof GcTextarea> | null>(null)
 const mirror = ref<HTMLElement | null>(null)
 const tracked = ref<TrackedResult | null>(null)
 const availability = ref<ConflictEditorState>({ kind: 'unavailable' })
@@ -282,16 +283,18 @@ function recordSelection(event: Event): void {
 }
 
 function syncScroll(): void {
-  if (textarea.value === null || mirror.value === null) return
-  mirror.value.scrollTop = textarea.value.scrollTop
-  mirror.value.scrollLeft = textarea.value.scrollLeft
+  const element = textarea.value?.element
+  if (element === null || element === undefined || mirror.value === null) return
+  mirror.value.scrollTop = element.scrollTop
+  mirror.value.scrollLeft = element.scrollLeft
 }
 
 watch(() => [props.path, props.hunkIndex], async () => {
   await nextTick()
   const target = mirror.value?.querySelector<HTMLElement>('[data-active-hunk]')
-  if (target === undefined || target === null || textarea.value === null) return
-  textarea.value.scrollTop = target.offsetTop
+  const element = textarea.value?.element
+  if (target === undefined || target === null || element === null || element === undefined) return
+  element.scrollTop = target.offsetTop
   syncScroll()
 }, { immediate: true, flush: 'post' })
 </script>
@@ -319,7 +322,7 @@ watch(() => [props.path, props.hunkIndex], async () => {
           </div>
         </div>
       </div>
-      <textarea
+      <GcTextarea
         v-if="availability.kind === 'ready'"
         ref="textarea"
         :value="text"

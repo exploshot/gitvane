@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { useGraphHover } from '@/composables/useGraphHover'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -288,9 +289,9 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
           :style="{ top: `${row.graph.row * COMMIT_ROW_HEIGHT_PX}px` }" @hover="$event ? hover.enter(`worktree:${row.worktree.path}`) : hover.leave()" :dimmed="hover.dimmed.value.has(`worktree:${row.worktree.path}`)" :highlighted="hover.target.value === `worktree:${row.worktree.path}`" @open="emit('openWorktree', { path: row.worktree.path, repositoryKey, contextKey })" @select="emit('inspectWorktree', row.worktree.path)" />
         <div v-if="row.graph.lane >= COMMIT_GRAPH_VISIBLE_LANE_LIMIT" class="absolute z-[2]" :style="{ top: `${row.graph.row * COMMIT_ROW_HEIGHT_PX}px`, left: `${widths.refs + COMMIT_GRAPH_VISIBLE_LANE_LIMIT * COMMIT_GRAPH_LANE_WIDTH_PX}px` }">
           <GcTooltip v-slot="{ describedBy }" :text="COMMIT_GRAPH_OVERFLOW_COPY.lane(row.graph.lane)">
-            <button type="button" tabindex="-1" data-graph-overflow-node :data-original-lane="row.graph.lane" :aria-label="COMMIT_GRAPH_OVERFLOW_COPY.lane(row.graph.lane)" :aria-describedby="describedBy"
+            <GcButton unstyled type="button" tabindex="-1" data-graph-overflow-node :data-original-lane="row.graph.lane" :aria-label="COMMIT_GRAPH_OVERFLOW_COPY.lane(row.graph.lane)" :aria-describedby="describedBy"
               :style="{ width: `${COMMIT_GRAPH_LANE_WIDTH_PX}px`, height: `${COMMIT_ROW_HEIGHT_PX}px` }"
-              @click="row.kind === 'commit' ? emit('select', row.commit.sha) : emit('inspectWorktree', row.worktree.path)"><span class="sr-only">◇</span></button>
+              @click="row.kind === 'commit' ? emit('select', row.commit.sha) : emit('inspectWorktree', row.worktree.path)"><span class="sr-only">◇</span></GcButton>
           </GcTooltip>
         </div>
       </template>

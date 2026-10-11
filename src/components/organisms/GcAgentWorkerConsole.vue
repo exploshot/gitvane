@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { AGENT_CONSOLE_TABS, AGENT_RUN_COPY, AGENT_WORKBENCH_COPY } from '@/constants/agentRuns'
@@ -39,15 +40,15 @@ const lines = computed(() => {
 <template>
   <section class="agents-console" :aria-label="AGENT_WORKBENCH_COPY.source">
     <div class="agents-console-tabs">
-      <button v-for="item in AGENT_CONSOLE_TABS" :key="item" type="button" :aria-pressed="tab === item"
+      <GcButton unstyled v-for="item in AGENT_CONSOLE_TABS" :key="item" type="button" :aria-pressed="tab === item"
         :data-ui="`${uiPrefix}.console.${item}`" @click="tab = item">
         {{ AGENT_WORKBENCH_COPY.consoleTabs[item] }}
-      </button>
+      </GcButton>
       <span>{{ AGENT_WORKBENCH_COPY.sourceScope }}</span>
     </div>
     <div class="agents-console-filter">
-      <input v-model="query" type="search" :aria-label="AGENT_WORKBENCH_COPY.filterLog"
-        :placeholder="AGENT_WORKBENCH_COPY.filterLog" :data-ui="`${uiPrefix}.log-filter`">
+      <GcTextInput v-model="query" type="search" :aria-label="AGENT_WORKBENCH_COPY.filterLog"
+        :placeholder="AGENT_WORKBENCH_COPY.filterLog" :data-ui="`${uiPrefix}.log-filter`" />
       <small>{{ runId }}</small>
     </div>
     <div v-if="partial && tab !== 'commands'" class="agents-console-filter" :data-ui="`${uiPrefix}.log-partial`">

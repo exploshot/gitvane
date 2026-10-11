@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -68,7 +71,7 @@ defineExpose({ show, close })
 
 <template>
   <div data-ui="global-search">
-    <button
+    <GcButton unstyled
       type="button" data-ui="global-search.trigger"
       :aria-label="GLOBAL_SEARCH_COPY.title" :title="SHELL_COPY.search"
       class="flex h-gc-32 w-gc-32 items-center justify-center gap-gc-8 rounded-gc-7 border border-bd bg-panel text-tx2 hover:bg-elev focus-visible:outline focus-visible:outline-ac xl:w-gc-260 xl:justify-start xl:px-gc-10"
@@ -77,10 +80,10 @@ defineExpose({ show, close })
       <GcIcon name="search" size="control" />
       <span class="hidden min-w-0 truncate text-gc-12_5 xl:inline">{{ SHELL_COPY.search }}</span>
       <kbd aria-hidden="true" class="ml-auto hidden shrink-0 font-mono text-gc-11 xl:inline">{{ SHELL_COPY.shortcut }}</kbd>
-    </button>
+    </GcButton>
     <GcModal :open="open" :title="commandMode ? GLOBAL_SEARCH_COPY.commandTitle : GLOBAL_SEARCH_COPY.title" @close="close">
       <div data-ui="global-search.body" class="flex w-gc-420 flex-col gap-gc-8">
-        <input
+        <GcTextInput
           v-model="query" type="text" role="combobox" data-ui="global-search.input" autofocus
           aria-autocomplete="list" autocomplete="off" :aria-expanded="hasResults"
           :aria-controls="hasResults ? listboxId : undefined" :aria-activedescendant="activeOptionId"
@@ -88,13 +91,11 @@ defineExpose({ show, close })
           :placeholder="commandMode ? GLOBAL_SEARCH_COPY.commandPlaceholder : SHELL_COPY.search"
           class="rounded-gc-6 border border-bd bg-elev px-gc-9 py-gc-8 text-gc-13 text-tx focus-visible:outline-ac"
           @keydown="onListKeydown"
-        >
+        />
         <p v-if="!commandMode" data-ui="global-search.command-hint" class="px-gc-4 text-gc-11 text-tx3">
           {{ GLOBAL_SEARCH_COPY.commandHint }} <kbd>{{ keyboardShortcutChord(OPEN_COMMAND_PALETTE_SHORTCUT, isMacOsPlatform()).join('') }}</kbd>
         </p>
-        <p v-if="!hasResults" data-ui="global-search.empty" class="px-gc-4 py-gc-8 text-gc-12 text-tx2">
-          {{ GLOBAL_SEARCH_COPY.noMatches }}
-        </p>
+        <GcEmptyState v-if="!hasResults" data-ui="global-search.empty" icon="search" :line="GLOBAL_SEARCH_COPY.noMatches" />
         <div v-if="hasResults" :id="listboxId" role="listbox" :aria-label="commandMode ? GLOBAL_SEARCH_COPY.commandTitle : GLOBAL_SEARCH_COPY.title" data-ui="global-search.listbox">
           <div v-for="section in sections" :key="section.id" role="group" :aria-label="section.label" data-ui="global-search.section" :data-section="section.id">
             <h3 aria-hidden="true" class="px-gc-4 py-gc-4 text-gc-11 font-semibold uppercase text-tx3">{{ section.label }}</h3>

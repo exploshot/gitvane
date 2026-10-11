@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { ref, watch } from 'vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
@@ -47,8 +48,8 @@ function reset(): void {
   <GcSettingsRow :label="label" :description="description" :hint="numericRangeHint(min, max, defaultValue, unit)" :control-id="id">
     <div class="gc-numeric-setting">
       <div class="gc-numeric-field">
-        <input :id="id" v-model="draft" type="text" inputmode="decimal" :disabled="disabled"
-          :aria-label="label" @focus="focus" @input="editing = true" @keydown.enter.prevent="commit" @blur="commit">
+        <GcTextInput :id="id" v-model="draft" type="text" inputmode="decimal" :disabled="disabled"
+          :aria-label="label" @focus="focus" @input="editing = true" @keydown.enter.prevent="commit" @blur="commit" />
         <span class="gc-numeric-suffix" aria-hidden="true">{{ display.suffix }}</span>
       </div>
       <GcIconButton v-if="value !== defaultValue" icon="undo" :label="NUMERIC_SETTING_COPY.reset" :disabled="disabled" @click="reset" />

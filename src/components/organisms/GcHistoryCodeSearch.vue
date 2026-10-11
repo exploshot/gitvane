@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -15,7 +17,7 @@ import { issueJobId } from '@/utils/jobId'
 
 const props = defineProps<{ repoPath: string | null; available: boolean }>()
 const emit = defineEmits<{ reveal: [sha: string]; close: [] }>()
-const patternInput = ref<HTMLInputElement | null>(null)
+const patternInput = ref<InstanceType<typeof GcTextInput> | null>(null)
 onMounted(() => patternInput.value?.focus())
 const tasks = useBackgroundTasksStore()
 const toasts = useToastStore()
@@ -135,14 +137,14 @@ async function submit(): Promise<void> {
   <section class="shrink-0 border-b border-bd p-gc-6 text-gc-12" data-ui="history-search" @keydown.esc.stop.prevent="emit('close')">
     <form class="history-search-form" @submit.prevent="submit">
       <GcSelect :model-value="mode" size="compact" data-ui="history-search.mode" :aria-label="copy.heading" @update:model-value="selectMode"><option value="occurrences">{{ copy.stringMode }}</option><option value="changedLines">{{ copy.regexMode }}</option></GcSelect>
-      <input ref="patternInput" v-model="pattern" data-ui="history-search.pattern" :aria-label="copy.pattern" :placeholder="copy.patternPlaceholder">
-      <input v-model="path" data-ui="history-search.path" :aria-label="copy.path" :placeholder="copy.pathPlaceholder">
+      <GcTextInput ref="patternInput" v-model="pattern" data-ui="history-search.pattern" :aria-label="copy.pattern" :placeholder="copy.patternPlaceholder" />
+      <GcTextInput v-model="path" data-ui="history-search.path" :aria-label="copy.path" :placeholder="copy.pathPlaceholder" />
       <GcButton data-ui="history-search.submit" size="sm" :disabled="!available || repoPath === null || state === 'running'" @click="submit">{{ copy.search }}</GcButton>
       <GcIconButton icon="close" :label="copy.close" data-ui="history-search.close" @click="emit('close')" />
     </form>
-    <p v-if="state === 'ready' && hits.length === 0" role="status">{{ copy.empty }}</p>
+    <GcEmptyState v-if="state === 'ready' && hits.length === 0" icon="search" :line="copy.empty" role="status" />
     <ol v-if="hits.length > 0" class="max-h-40 overflow-y-auto">
-      <li v-for="hit in hits" :key="hit.sha"><button type="button" :data-history-hit="hit.sha" @click="emit('reveal', hit.sha)"><code>{{ hit.sha.slice(0, HISTORY_SEARCH_SHORT_SHA_CHARS) }}</code> {{ hit.summary }}</button></li>
+      <li v-for="hit in hits" :key="hit.sha"><GcButton unstyled type="button" :data-history-hit="hit.sha" @click="emit('reveal', hit.sha)"><code>{{ hit.sha.slice(0, HISTORY_SEARCH_SHORT_SHA_CHARS) }}</code> {{ hit.summary }}</GcButton></li>
     </ol>
   </section>
 </template>

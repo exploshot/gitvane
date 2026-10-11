@@ -1,11 +1,13 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { ref } from 'vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { FILE_SEARCH_COPY as copy } from '@/constants/fileSearch'
 
 const query = defineModel<string>({ required: true })
 defineProps<{ matched: number; total: number }>()
-const input = ref<HTMLInputElement | null>(null)
+const input = ref<InstanceType<typeof GcTextInput> | null>(null)
 function clear(): void { query.value = ''; input.value?.focus() }
 </script>
 
@@ -13,8 +15,8 @@ function clear(): void { query.value = ''; input.value?.focus() }
   <div class="file-search">
     <div class="file-search-field">
       <GcIcon name="search" size="control" />
-      <input ref="input" v-model="query" type="search" data-file-search :aria-label="copy.label" :placeholder="copy.placeholder" :title="copy.hint" autocomplete="off" spellcheck="false" @keydown.esc.stop.prevent="clear">
-      <button v-if="query" type="button" :aria-label="copy.clear" :title="copy.clear" @click="clear"><GcIcon name="x" aria-hidden="true" /></button>
+      <GcTextInput ref="input" v-model="query" type="search" data-file-search :aria-label="copy.label" :placeholder="copy.placeholder" :title="copy.hint" autocomplete="off" spellcheck="false" @keydown.esc.stop.prevent="clear" />
+      <GcButton unstyled v-if="query" type="button" :aria-label="copy.clear" :title="copy.clear" @click="clear"><GcIcon name="x" aria-hidden="true" /></GcButton>
     </div>
     <span v-if="query.trim()" role="status" class="file-search-count">{{ copy.count(matched, total) }}</span>
   </div>

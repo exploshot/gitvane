@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, inject, ref } from 'vue'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { issueReferences } from '@/composables/issueReferences'
@@ -33,10 +34,10 @@ defineExpose({ leave: (event: MouseEvent | FocusEvent) => hover?.leave(event), d
 <template>
   <span ref="root" class="issue-text">
     <template v-for="(part, index) in parts" :key="index">
-      <button v-if="part.reference" class="issue-pill" type="button" :tabindex="pillTabindex" aria-haspopup="dialog" :aria-label="`${copy.open} ${part.text}`"
+      <GcButton unstyled v-if="part.reference" class="issue-pill" type="button" :tabindex="pillTabindex" aria-haspopup="dialog" :aria-label="`${copy.open} ${part.text}`"
         :aria-expanded="hover?.active(part.reference)" :aria-controls="hover?.active(part.reference) ? hover.id : undefined"
         @mouseenter.stop="enter(part.reference, $event)" @mouseleave="hover?.leave($event)" @focus="enter(part.reference, $event)"
-        @blur="hover?.leave($event)" @click.stop="enter(part.reference, $event)" @keydown="keydown($event, part.reference)">{{ part.text }}</button>
+        @blur="hover?.leave($event)" @click.stop="enter(part.reference, $event)" @keydown="keydown($event, part.reference)">{{ part.text }}</GcButton>
       <template v-else>{{ part.text }}</template>
     </template>
   </span>

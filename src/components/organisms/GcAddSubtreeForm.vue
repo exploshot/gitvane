@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { ref } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -40,15 +41,15 @@ defineExpose({ reset })
 
     <label>
       {{ SUBMODULE_COPY.addSubtreePrefixLabel }}
-      <input v-model="prefix" type="text" :data-ui="`${props.namespace}.prefix`" :disabled="pending">
+      <GcTextInput v-model="prefix" type="text" :data-ui="`${props.namespace}.prefix`" :disabled="pending" />
     </label>
     <label>
       {{ SUBMODULE_COPY.addSubtreeRemoteLabel }}
-      <input v-model="remoteUrl" type="text" :data-ui="`${props.namespace}.remote-url`" :disabled="pending">
+      <GcTextInput v-model="remoteUrl" type="text" :data-ui="`${props.namespace}.remote-url`" :disabled="pending" />
     </label>
     <label>
       {{ SUBMODULE_COPY.addSubtreeRefLabel }}
-      <input v-model="gitRef" type="text" :placeholder="SUBTREE_DEFAULT_REF" :data-ui="`${props.namespace}.ref`" :disabled="pending">
+      <GcTextInput v-model="gitRef" type="text" :placeholder="SUBTREE_DEFAULT_REF" :data-ui="`${props.namespace}.ref`" :disabled="pending" />
     </label>
     <label>
       <input v-model="squash" type="checkbox" :data-ui="`${props.namespace}.squash`" :disabled="pending">

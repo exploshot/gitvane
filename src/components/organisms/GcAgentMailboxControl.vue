@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSelect from '@/components/atoms/GcSelect.vue'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   AgentBusApiError, getAgentBusMailboxes, listAgentBusHeldDeliveries,
@@ -250,10 +251,10 @@ async function releaseHeld(mailbox: BusMailbox, deliveryId: BusDeliveryId): Prom
     <div v-for="mailbox in mailboxes" :key="mailbox.principalId" class="text-gc-12 text-tx2">
       <label class="block">
         {{ mailbox.kind === 'agentRun' ? AGENT_BUS_COPY.runMailbox : AGENT_BUS_COPY.sessionMailbox }}
-        <select :value="mailbox.mode" :disabled="pending !== null || loading" :data-ui="`agent-mailboxes.mode.${mailbox.kind}`"
+        <GcSelect :value="mailbox.mode" :disabled="pending !== null || loading" :data-ui="`agent-mailboxes.mode.${mailbox.kind}`"
           @change="changeMode(mailbox, $event)">
           <option v-for="mode in modes" :key="mode" :value="mode">{{ AGENT_BUS_COPY[mode] }}</option>
-        </select>
+        </GcSelect>
       </label>
       <div v-if="heldPages[mailbox.principalId]?.rows.length" class="mt-gc-8" :data-ui="`agent-mailboxes.held.${mailbox.kind}`">
         <p>{{ AGENT_BUS_COPY.heldMessages }}</p>

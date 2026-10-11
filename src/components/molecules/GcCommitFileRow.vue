@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
 
 import GcStatusCode from '@/components/atoms/GcStatusCode.vue'
@@ -19,7 +20,7 @@ const binary = computed(() => 'hunks' in props.file ? props.file.binary : props.
 </script>
 
 <template>
-  <button
+  <GcButton unstyled
     type="button"
     data-commit-file-row
     :data-commit-file-path="path"
@@ -37,5 +38,5 @@ const binary = computed(() => 'hunks' in props.file ? props.file.binary : props.
     <span v-if="counts && !binary" data-diff-deletions class="shrink-0 text-gc-11 text-red">{{ REPOSITORY_COPY.deletions(counts.deletions) }}</span>
     <span v-if="binary" class="shrink-0 text-gc-11 text-tx3">{{ DIFF_FILE_STATS.binary }}</span>
     <span v-else-if="!counts" class="shrink-0 text-gc-11 text-tx3" :title="DIFF_FILE_STATS.pending" :aria-label="DIFF_FILE_STATS.pending">{{ DIFF_FILE_STATS.unknown }}</span>
-  </button>
+  </GcButton>
 </template>

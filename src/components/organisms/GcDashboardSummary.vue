@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
 
@@ -45,23 +46,23 @@ const authored = computed(() => reviewSummary('authored'))
 
 <template>
   <nav :aria-label="copy.overview" class="dashboard-summary">
-    <button type="button" class="summary-chip" :aria-pressed="!attentionOnly && bucket === null" :disabled="rows.length === 0" :title="copy.checked(readyCount, rows.length)" @click="$emit('repositories')">
+    <GcButton unstyled type="button" class="summary-chip" :aria-pressed="!attentionOnly && bucket === null" :disabled="rows.length === 0" :title="copy.checked(readyCount, rows.length)" @click="$emit('repositories')">
       <span class="summary-value">{{ refreshing && readyCount === 0 ? copy.unknown : rows.length }}</span>
       <span class="summary-copy"><span>{{ copy.repositories }}</span><span class="summary-detail">{{ copy.checked(readyCount, rows.length) }}</span></span>
-    </button>
-    <button type="button" class="summary-chip" :aria-pressed="attentionOnly" :disabled="attentionCount === 0" :aria-label="copy.accessible(attention.value, copy.attention, attention.detail)" @click="$emit('attention')">
+    </GcButton>
+    <GcButton unstyled type="button" class="summary-chip" :aria-pressed="attentionOnly" :disabled="attentionCount === 0" :aria-label="copy.accessible(attention.value, copy.attention, attention.detail)" @click="$emit('attention')">
       <span class="summary-value">{{ attention.value }}</span>
       <span class="summary-copy"><span>{{ copy.attention }}</span><span class="summary-detail">{{ attention.detail }}</span></span>
-    </button>
+    </GcButton>
     <template v-if="accounts.length > 0">
-      <button type="button" class="summary-chip" :aria-pressed="bucket === 'reviewRequested'" :aria-label="copy.accessible(reviewRequested.value, copy.awaitingReview, reviewRequested.detail)" @click="$emit('reviews', 'reviewRequested')">
+      <GcButton unstyled type="button" class="summary-chip" :aria-pressed="bucket === 'reviewRequested'" :aria-label="copy.accessible(reviewRequested.value, copy.awaitingReview, reviewRequested.detail)" @click="$emit('reviews', 'reviewRequested')">
         <span class="summary-value">{{ reviewRequested.value }}</span>
         <span class="summary-copy"><span>{{ copy.awaitingReview }}</span><span class="summary-detail">{{ reviewRequested.detail }}</span></span>
-      </button>
-      <button type="button" class="summary-chip" :aria-pressed="bucket === 'authored'" :aria-label="copy.accessible(authored.value, copy.authored, authored.detail)" @click="$emit('reviews', 'authored')">
+      </GcButton>
+      <GcButton unstyled type="button" class="summary-chip" :aria-pressed="bucket === 'authored'" :aria-label="copy.accessible(authored.value, copy.authored, authored.detail)" @click="$emit('reviews', 'authored')">
         <span class="summary-value">{{ authored.value }}</span>
         <span class="summary-copy"><span>{{ copy.authored }}</span><span class="summary-detail">{{ authored.detail }}</span></span>
-      </button>
+      </GcButton>
     </template>
   </nav>
 </template>

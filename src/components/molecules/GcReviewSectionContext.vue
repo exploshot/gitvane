@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
 import GcReviewKindBadge from '@/components/atoms/GcReviewKindBadge.vue'
 import GcReviewPriorityBadge from '@/components/atoms/GcReviewPriorityBadge.vue'
@@ -135,15 +136,15 @@ const signals = computed(() => selected.value?.ranking.scoreBreakdown.filter(sig
       <summary><span class="review-section-route-title">{{ copy.route }}</span><span class="review-section-route-meta">{{ copy.routeSummary(parent ? 1 : 0, children.length, relations.length) }}</span></summary>
       <section>
         <h3>{{ copy.reachedFrom }}</h3>
-        <template v-if="parent"><button type="button" @click="emit('selectNode', parent.parent)">{{ title(parent.parent) }}</button><p>{{ parent.explanation }}</p></template>
+        <template v-if="parent"><GcButton unstyled type="button" @click="emit('selectNode', parent.parent)">{{ title(parent.parent) }}</GcButton><p>{{ parent.explanation }}</p></template>
         <p v-else>{{ copy.root }}</p>
       </section>
       <section v-if="children.length">
         <h3>{{ copy.leadsTo }}</h3>
-        <div v-for="child in children" :key="JSON.stringify(child.child)"><button type="button" @click="emit('selectNode', child.child)">{{ title(child.child) }}</button><p>{{ child.explanation }}</p></div>
+        <div v-for="child in children" :key="JSON.stringify(child.child)"><GcButton unstyled type="button" @click="emit('selectNode', child.child)">{{ title(child.child) }}</GcButton><p>{{ child.explanation }}</p></div>
       </section>
       <section><h3>{{ copy.ranking }}</h3><p>{{ copy.role }} <b>{{ REVIEW_ROLE_LABELS[selected.ranking.role] }}</b> · {{ copy.order }} <b>{{ selected.ranking.orderRank + 1 }}</b></p><ul v-if="signals.length"><li v-for="signal in signals" :key="signal.signal">{{ REVIEW_SIGNAL_LABELS[signal.signal] }}: {{ signal.contribution }}</li></ul></section>
-      <section v-if="relations.length"><h3>{{ copy.relations }}</h3><button v-for="(entry, index) in relations" :key="index" type="button" @click="emit('selectNode', entry.target)">{{ REVIEW_RELATION_LABELS[entry.relation.kind] }} · {{ title(entry.target) }}</button></section>
+      <section v-if="relations.length"><h3>{{ copy.relations }}</h3><GcButton unstyled v-for="(entry, index) in relations" :key="index" type="button" @click="emit('selectNode', entry.target)">{{ REVIEW_RELATION_LABELS[entry.relation.kind] }} · {{ title(entry.target) }}</GcButton></section>
     </details>
   </div>
 </template>

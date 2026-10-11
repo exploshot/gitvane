@@ -77,7 +77,7 @@ import type { RepositorySurface } from '@/constants/repositoryView'
 import { REBASE_MODE_SURFACE, REPOSITORY_HEADER_COMPACT_BELOW_PX, REPOSITORY_HEADER_COPY } from '@/constants/repositoryHeader'
 import { REPO_LAYOUT, REPO_PANE_FOCUS, REPO_DIFF_RETURN_FOCUS, RESIZE_HANDLE_MIN_HIT_AREA_PX, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
-import { REFRESH_COPY, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
+import { REFRESH_COPY, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_UNAVAILABLE_ERROR_CODES, WORKTREE_MISSING_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { REPOSITORY_INSPECTOR_COPY } from '@/constants/repositoryInspector'
 import { STASH_COPY } from '@/constants/stash'
 import { hunkControlLabel, hunkDiscardText, hunkStageText, stagingKey } from '@/constants/staging'
@@ -987,9 +987,11 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
     if (candidate !== undefined || worktreeLoadState !== 'ready') {
       await inspection.inspect(state.inspection.path, state.inspection)
       if (!current()) return null
-      if (inspectionError.value !== null) notices.add(VIEW_STATE_COPY.comparisonUnavailable)
-      if (worktreeLoadState !== 'ready' || candidate?.error !== null || inspectionError.value !== null) notices.add(VIEW_STATE_COPY.worktreeUnavailable(state.inspection.path))
-      if (inspectionError.value !== null && REPOSITORY_LOSS_ERROR_CODES.has(inspectionError.value.code)) {
+      const missingWorktree = inspectionError.value !== null && WORKTREE_MISSING_ERROR_CODES.has(inspectionError.value.code)
+        || candidate?.error != null && WORKTREE_MISSING_ERROR_CODES.has(candidate.error.code)
+      if (!missingWorktree && inspectionError.value !== null) notices.add(VIEW_STATE_COPY.comparisonUnavailable)
+      if (!missingWorktree && (worktreeLoadState !== 'ready' || candidate?.error !== null || inspectionError.value !== null)) notices.add(VIEW_STATE_COPY.worktreeUnavailable(state.inspection.path))
+      if (missingWorktree || inspectionError.value !== null && REPOSITORY_LOSS_ERROR_CODES.has(inspectionError.value.code)) {
         inspection.close()
       } else if (inspectionError.value !== null) {
         inspectionSelectedPath.value = state.inspection.selectedPath

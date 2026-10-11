@@ -1158,17 +1158,27 @@ describe('review analysis store', () => {
     expect(useToastStore().sequence).toBe(1)
   })
 
-  it('reports a missing manifest as an analysis failure', async () => {
-    mockCommands.getReviewAnalysisManifest.mockResolvedValueOnce({
+  it('shows no review plan yet without a message when the manifest is absent', async () => {
+    mockCommands.getReviewAnalysisManifest.mockResolvedValue({
       status: 'error', error: { code: 'not_found', message: 'review analysis manifest is missing' },
     })
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
-    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.loadFailed)
-    expect(store.active.recovery).toBeNull()
-    expect(useToastStore().items).toMatchObject([{
-      kind: 'error', message: REVIEW_ANALYSIS_COPY.loadFailed,
-    }])
+    expect(store.active.analysis).toBeNull()
+    expect(store.active.error).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
+  it('publishes an ordinary review plan load failure with its IPC code', async () => {
+    mockCommands.getReviewAnalysisManifest.mockResolvedValueOnce({
+      status: 'error', error: { code: 'store', message: 'Read failed' },
+    })
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.storageFailed)
+    expect(useMessagesStore().items).toMatchObject([{ failure: { kind: 'review-analysis', code: 'store' } }])
+    expect(useToastStore().items).toHaveLength(1)
   })
 
   it('directs a missing clone during repository resolution to linking', async () => {

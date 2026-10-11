@@ -89,11 +89,12 @@ async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: 
       const worktree = requested.get(item.path)!
       if (typeof item.error === 'string' && item.state === null
         && (item.unavailableReason === 'missing' || item.unavailableReason === 'invalidRepository' || item.unavailableReason === 'permissionDenied')) {
-        useMessagesStore().add({ key: `worktree-inspection:${repoPath}:${item.path}`,
+        if (item.unavailableReason !== 'missing') useMessagesStore().add({ key: `worktree-inspection:${repoPath}:${item.path}`,
           identity: { kind: 'worktree-inspection', subject: `${repoPath}:${item.path}` },
           severity: 'warning', source: WORKTREE_COPY.heading,
           text: WORKTREE_UNAVAILABLE_REASON_COPY[item.unavailableReason], detail: item.path })
-        results.set(item.path, { worktree, state: null, error: { code: 'worktree', message: WORKTREE_UNAVAILABLE_REASON_COPY[item.unavailableReason] } })
+        results.set(item.path, { worktree, state: null, error: { code: item.unavailableReason === 'missing' ? 'worktree_not_a_working_tree' : 'worktree',
+          message: WORKTREE_UNAVAILABLE_REASON_COPY[item.unavailableReason] } })
       } else if (typeof item.error === 'string' && item.state === null && item.unavailableReason == null) {
         results.set(item.path, { worktree, state: null, error: { code: 'worktree', message: WORKTREE_COPY.unavailable } })
       } else if (isWorktreeState(item.state) && item.state.worktree.path === item.path && item.error === null) {

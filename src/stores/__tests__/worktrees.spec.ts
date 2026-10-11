@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { worktreeError } from '@/composables/useWorktrees'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import type { IpcError, RepositoryStatus, Result, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -301,7 +302,8 @@ describe('repository worktree slice', () => {
     expect(store.worktreeRows.length).toBeGreaterThan(1)
     await store.loadLazyWorktreeStatuses()
     expect(commands.getWorktreeStates).toHaveBeenCalledTimes(1)
-    expect(store.worktreeRows[0]?.error).toEqual({ code: 'worktree', message: WORKTREE_UNAVAILABLE_REASON_COPY.missing })
+    expect(store.worktreeRows[0]?.error).toEqual({ code: 'worktree_not_a_working_tree', message: WORKTREE_UNAVAILABLE_REASON_COPY.missing })
+    expect(useMessagesStore().items).toHaveLength(0)
     expect(store.worktreeRows[1]?.error?.code).toBe('validation')
     expect(store.worktreeRows[2]?.error).toEqual({ code: 'worktree', message: WORKTREE_COPY.unavailable })
     expect(store.worktreeRows.slice(3).every(row => row.state !== null)).toBe(true)

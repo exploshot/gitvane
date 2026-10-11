@@ -1003,6 +1003,27 @@ describe('GcRepositoryView', () => {
     expect(useToastStore(pinia).items.filter(item => item.message === 'Inspection failed')).toHaveLength(1)
   })
 
+  it('falls back and refreshes without publishing when the selected worktree vanishes', async () => {
+    const { store, wrapper, pinia } = mountView()
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: '/repo', loadState: 'ready', worktreeLoadState: 'ready',
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, selectedSha: childCommit.sha,
+      worktreeRows: [{ worktree: tree, state: null, error: null }] })
+    commands.getWorktreeState.mockResolvedValueOnce({ status: 'error',
+      error: { code: 'worktree_not_a_working_tree', message: 'Path vanished' } })
+    commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    useToastStore(pinia).items = []
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
+    await flushPromises()
+    expect(commands.listWorktrees).toHaveBeenCalledWith('/repo')
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/repo')
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+    expect(useToastStore(pinia).items).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
+  })
+
   it('grants session admission through getWorktreeState before opening an inspected worktree', async () => {
     const { store, wrapper } = mountView()
     const workspace = useWorkspaceStore()
@@ -1858,8 +1879,8 @@ describe('repository view tab round trips', () => {
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
     await vi.waitFor(() => {
-      expect(toasts.items.length).toBeGreaterThan(0)
-      expect(toasts.items.map(item => item.message)).toEqual([
+      if (dropsSelection) expect(toasts.items).toHaveLength(0)
+      else expect(toasts.items.map(item => item.message)).toEqual([
         `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable('/linked')}`,
       ])
     })

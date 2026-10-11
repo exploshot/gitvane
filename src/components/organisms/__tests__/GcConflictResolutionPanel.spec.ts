@@ -35,6 +35,7 @@ const bothModified: MergeConflict = {
     ancestor: Array.from(encoder.encode('let base = 1;\n')),
     ours: Array.from(encoder.encode('let ours = 1;\n')),
     theirs: Array.from(encoder.encode('let theirs = 1;\n')),
+    oursStart: 0, oursEnd: 1, theirsStart: 0, theirsEnd: 1,
   }],
 }
 const twoHunks: MergeConflict = {
@@ -43,8 +44,8 @@ const twoHunks: MergeConflict = {
   ours: blob('ours-two', 'shared\nours-a\nmiddle\nours-b\n'),
   theirs: blob('theirs-two', 'shared\ntheirs-a\nmiddle\ntheirs-b\n'),
   hunks: [
-    { ancestor: Array.from(encoder.encode('base-a\n')), ours: Array.from(encoder.encode('ours-a\n')), theirs: Array.from(encoder.encode('theirs-a\n')) },
-    { ancestor: Array.from(encoder.encode('base-b\n')), ours: Array.from(encoder.encode('ours-b\n')), theirs: Array.from(encoder.encode('theirs-b\n')) },
+    { ancestor: Array.from(encoder.encode('base-a\n')), ours: Array.from(encoder.encode('ours-a\n')), theirs: Array.from(encoder.encode('theirs-a\n')), oursStart: 1, oursEnd: 2, theirsStart: 1, theirsEnd: 2 },
+    { ancestor: Array.from(encoder.encode('base-b\n')), ours: Array.from(encoder.encode('ours-b\n')), theirs: Array.from(encoder.encode('theirs-b\n')), oursStart: 3, oursEnd: 4, theirsStart: 3, theirsEnd: 4 },
   ],
 }
 const addAdd: MergeConflict = {

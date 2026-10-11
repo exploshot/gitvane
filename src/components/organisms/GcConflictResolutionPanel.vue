@@ -69,8 +69,11 @@ const hunkLabel = computed(() => hunkTotal.value === EMPTY_COUNT
   : CONFLICT_COPY.hunkPosition(selectedHunkIndex.value + HUNK_LABEL_OFFSET, hunkTotal.value))
 const paneText = computed<ConflictHunkText>(() => {
   const row = selectedRow.value
-  if (row === null) return { ancestor: null, ours: null, theirs: null }
-  return row.hunks[selectedHunkIndex.value] ?? { ancestor: row.ancestor, ours: row.ours, theirs: row.theirs }
+  if (row === null) return { ancestor: null, ours: null, theirs: null, oursStart: 0, oursEnd: 0, theirsStart: 0, theirsEnd: 0 }
+  return row.hunks[selectedHunkIndex.value] ?? {
+    ancestor: row.ancestor, ours: row.ours, theirs: row.theirs,
+    oursStart: 0, oursEnd: 0, theirsStart: 0, theirsEnd: 0,
+  }
 })
 const selectedChoice = computed<ConflictChoiceKind | null>(() => selectedPath.value === null
   ? null : choices.value[selectedPath.value] ?? null)
@@ -185,7 +188,7 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
             />
             <GcConflictMergedEditor
               v-if="!selectedRow.binary" :text="resultText" :choice="selectedChoice"
-              :ancestor="selectedRow.ancestor" :ours="selectedRow.ours" :theirs="selectedRow.theirs"
+              :ours="selectedRow.ours" :theirs="selectedRow.theirs"
               :hunks="selectedRow.hunks" :hunk-index="selectedHunkIndex"
               :path="selectedRow.conflict.path"
               :active="isChosen(selectedRow.conflict.path, 'merged')"

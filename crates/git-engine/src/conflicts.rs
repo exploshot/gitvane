@@ -678,6 +678,10 @@ struct ConflictHunkParser {
     theirs: Vec<u8>,
     include_ancestor: bool,
     hunks: Vec<ConflictHunk>,
+    ours_line: usize,
+    theirs_line: usize,
+    ours_start: usize,
+    theirs_start: usize,
 }
 
 impl ConflictHunkParser {
@@ -689,6 +693,10 @@ impl ConflictHunkParser {
             theirs: Vec::new(),
             include_ancestor: false,
             hunks: Vec::new(),
+            ours_line: 0,
+            theirs_line: 0,
+            ours_start: 0,
+            theirs_start: 0,
         }
     }
 
@@ -696,7 +704,12 @@ impl ConflictHunkParser {
         match self.state {
             ConflictHunkState::Outside => {
                 if line.starts_with(CONFLICT_START) {
+                    self.ours_start = self.ours_line;
+                    self.theirs_start = self.theirs_line;
                     self.state = ConflictHunkState::Ours;
+                } else {
+                    self.ours_line += 1;
+                    self.theirs_line += 1;
                 }
             }
             ConflictHunkState::Ours => {
@@ -709,6 +722,7 @@ impl ConflictHunkParser {
                     return Err(conflict_error(path, "malformed conflict hunk"));
                 } else {
                     self.ours.extend_from_slice(line);
+                    self.ours_line += 1;
                 }
             }
             ConflictHunkState::Ancestor => {
@@ -732,7 +746,15 @@ impl ConflictHunkParser {
                     };
                     let ours = std::mem::take(&mut self.ours);
                     let theirs = std::mem::take(&mut self.theirs);
-                    self.hunks.push(ConflictHunk { ancestor, ours, theirs });
+                    self.hunks.push(ConflictHunk {
+                        ancestor,
+                        ours,
+                        theirs,
+                        ours_start: self.ours_start,
+                        ours_end: self.ours_line,
+                        theirs_start: self.theirs_start,
+                        theirs_end: self.theirs_line,
+                    });
                     self.include_ancestor = false;
                     self.state = ConflictHunkState::Outside;
                 } else if line.starts_with(CONFLICT_START)
@@ -742,6 +764,7 @@ impl ConflictHunkParser {
                     return Err(conflict_error(path, "malformed conflict hunk"));
                 } else {
                     self.theirs.extend_from_slice(line);
+                    self.theirs_line += 1;
                 }
             }
         }

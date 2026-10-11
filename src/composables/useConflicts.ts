@@ -11,6 +11,10 @@ export interface ConflictHunkText {
   ancestor: string | null
   ours: string | null
   theirs: string | null
+  oursStart: number
+  oursEnd: number
+  theirsStart: number
+  theirsEnd: number
 }
 
 export interface ConflictRow {
@@ -38,8 +42,13 @@ function isNullableBlob(value: unknown): value is ConflictBlob | null {
 }
 
 function isConflictHunk(value: unknown): value is ConflictHunk {
-  return isRecord(value) && (value.ancestor === null || isByteArray(value.ancestor))
-    && isByteArray(value.ours) && isByteArray(value.theirs)
+  if (!isRecord(value) || !(value.ancestor === null || isByteArray(value.ancestor))
+    || !isByteArray(value.ours) || !isByteArray(value.theirs)) return false
+  const { oursStart, oursEnd, theirsStart, theirsEnd } = value
+  if (typeof oursStart !== 'number' || typeof oursEnd !== 'number'
+    || typeof theirsStart !== 'number' || typeof theirsEnd !== 'number') return false
+  return [oursStart, oursEnd, theirsStart, theirsEnd].every((line) => Number.isSafeInteger(line) && line >= NUL_BYTE)
+    && oursEnd >= oursStart && theirsEnd >= theirsStart
 }
 
 export function isMergeConflict(value: unknown): value is MergeConflict {
@@ -86,11 +95,18 @@ function hunkText(hunk: ConflictHunk): ConflictHunkText {
     ancestor: hunk.ancestor === null ? null : decodeConflictText(hunk.ancestor),
     ours: decodeConflictText(hunk.ours),
     theirs: decodeConflictText(hunk.theirs),
+    oursStart: hunk.oursStart,
+    oursEnd: hunk.oursEnd,
+    theirsStart: hunk.theirsStart,
+    theirsEnd: hunk.theirsEnd,
   }
 }
 
 export function conflictRow(conflict: MergeConflict): ConflictRow {
   const binary = !isDecodable(conflict.ancestor) || !isDecodable(conflict.ours) || !isDecodable(conflict.theirs)
+    || conflict.hunks.some((hunk) => decodeConflictText(hunk.ours) === null
+      || decodeConflictText(hunk.theirs) === null
+      || (hunk.ancestor !== null && decodeConflictText(hunk.ancestor) === null))
   const ours = binary ? null : blobText(conflict.ours)
   const theirs = binary ? null : blobText(conflict.theirs)
   return {

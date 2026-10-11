@@ -3,11 +3,10 @@ import { computed } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import {
-  CONFLICT_ALIGNMENT_CELL_BUDGET, CONFLICT_COPY, CONFLICT_LAYOUT, CONFLICT_SIDE_TONES, CONFLICT_WORD_TOKENS,
+  CONFLICT_WORD_PAIR_TOKEN_BUDGET, CONFLICT_COPY, CONFLICT_LAYOUT, CONFLICT_SIDE_TONES, CONFLICT_WORD_TOKENS,
   EMPTY_COUNT, FIRST_LINE_NUMBER, LINE_BREAK,
 } from '@/constants/conflict'
 import type { ConflictSide } from '@/constants/conflict'
-import { alignEqual, alignEqualWithBudget } from '@/utils/conflictAlignment'
 
 const props = withDefaults(defineProps<{
   side: ConflictSide
@@ -26,85 +25,51 @@ const title = computed(() => props.branch === null
 const lines = computed(() => props.text === null ? [] : props.text.split(LINE_BREAK))
 const comparedLines = computed(() => props.compareText?.split(LINE_BREAK) ?? [])
 
-function tokens(line: string): string[] {
-  return line.match(CONFLICT_WORD_TOKENS) ?? []
+function tokenCount(line: string): number {
+  let count = EMPTY_COUNT
+  const matches = line.matchAll(CONFLICT_WORD_TOKENS)
+  while (!matches.next().done) {
+    count++
+    if (count > CONFLICT_WORD_PAIR_TOKEN_BUDGET) break
+  }
+  return count
 }
 
-function lineScore(left: string, right: string): number {
-  const leftTokens = tokens(left)
-  const rightTokens = tokens(right)
-  return alignEqual(leftTokens, rightTokens)
-    .filter(({ left: index }) => leftTokens[index]!.trim().length > EMPTY_COUNT).length
+function wordSegments(line: string, comparison: string | undefined): { text: string; changed: boolean }[] {
+  if (comparison === undefined || comparison === line) return [{ text: line, changed: false }]
+  const leftCount = tokenCount(line)
+  if (leftCount + FIRST_LINE_NUMBER > CONFLICT_WORD_PAIR_TOKEN_BUDGET) return [{ text: line, changed: false }]
+  const rightCount = tokenCount(comparison)
+  if ((leftCount + FIRST_LINE_NUMBER) * (rightCount + FIRST_LINE_NUMBER) > CONFLICT_WORD_PAIR_TOKEN_BUDGET) {
+    return [{ text: line, changed: false }]
+  }
+  const left = line.match(CONFLICT_WORD_TOKENS) ?? []
+  const right = comparison.match(CONFLICT_WORD_TOKENS) ?? []
+  const counts = Array.from({ length: left.length + FIRST_LINE_NUMBER },
+    () => new Uint16Array(right.length + FIRST_LINE_NUMBER))
+  for (let i = left.length - FIRST_LINE_NUMBER; i >= EMPTY_COUNT; i--) {
+    for (let j = right.length - FIRST_LINE_NUMBER; j >= EMPTY_COUNT; j--) {
+      counts[i]![j] = left[i] === right[j]
+        ? counts[i + FIRST_LINE_NUMBER]![j + FIRST_LINE_NUMBER]! + FIRST_LINE_NUMBER
+        : Math.max(counts[i + FIRST_LINE_NUMBER]![j]!, counts[i]![j + FIRST_LINE_NUMBER]!)
+    }
+  }
+  const same = new Set<number>()
+  let i = EMPTY_COUNT
+  let j = EMPTY_COUNT
+  while (i < left.length && j < right.length) {
+    if (left[i] === right[j]) {
+      same.add(i++)
+      j++
+    } else if (counts[i + FIRST_LINE_NUMBER]![j]! >= counts[i]![j + FIRST_LINE_NUMBER]!) i++
+    else j++
+  }
+  return left.map((text, index) => ({ text, changed: !same.has(index) && text.trim().length > EMPTY_COUNT }))
 }
 
-function pairChangedLines(left: readonly string[], right: readonly string[], leftStart: number, leftEnd: number,
-  rightStart: number, rightEnd: number): Map<number, number> | null {
-  if ((leftEnd - leftStart + FIRST_LINE_NUMBER) * (rightEnd - rightStart + FIRST_LINE_NUMBER)
-    > CONFLICT_ALIGNMENT_CELL_BUDGET) return null
-  const scores = Array.from({ length: leftEnd - leftStart + FIRST_LINE_NUMBER },
-    () => new Uint32Array(rightEnd - rightStart + FIRST_LINE_NUMBER))
-  for (let leftIndex = leftEnd - FIRST_LINE_NUMBER; leftIndex >= leftStart; leftIndex--) {
-    for (let rightIndex = rightEnd - FIRST_LINE_NUMBER; rightIndex >= rightStart; rightIndex--) {
-      const score = lineScore(left[leftIndex]!, right[rightIndex]!)
-      scores[leftIndex - leftStart]![rightIndex - rightStart] = Math.max(
-        scores[leftIndex - leftStart + FIRST_LINE_NUMBER]![rightIndex - rightStart]!,
-        scores[leftIndex - leftStart]![rightIndex - rightStart + FIRST_LINE_NUMBER]!,
-        score + scores[leftIndex - leftStart + FIRST_LINE_NUMBER]![rightIndex - rightStart + FIRST_LINE_NUMBER]!,
-      )
-    }
-  }
-  const pairs = new Map<number, number>()
-  let leftIndex = leftStart
-  let rightIndex = rightStart
-  while (leftIndex < leftEnd && rightIndex < rightEnd) {
-    const score = lineScore(left[leftIndex]!, right[rightIndex]!)
-    const current = scores[leftIndex - leftStart]![rightIndex - rightStart]!
-    if (score > EMPTY_COUNT && current === score + scores[leftIndex - leftStart + FIRST_LINE_NUMBER]![rightIndex - rightStart + FIRST_LINE_NUMBER]!) {
-      pairs.set(leftIndex++, rightIndex++)
-    } else if (scores[leftIndex - leftStart + FIRST_LINE_NUMBER]![rightIndex - rightStart]!
-      >= scores[leftIndex - leftStart]![rightIndex - rightStart + FIRST_LINE_NUMBER]!) {
-      leftIndex++
-    } else {
-      rightIndex++
-    }
-  }
-  return pairs
-}
-
-const segments = computed(() => {
-  const paired = new Map<number, number>()
-  let withinBudget = true
-  if (props.side !== 'ancestor' && props.compareText !== null) {
-    const alignment = alignEqualWithBudget(lines.value, comparedLines.value)
-    withinBudget = alignment.complete
-    let leftStart = EMPTY_COUNT
-    let rightStart = EMPTY_COUNT
-    for (const boundary of [...alignment.pairs, { left: lines.value.length, right: comparedLines.value.length }]) {
-      const changed = pairChangedLines(lines.value, comparedLines.value,
-        leftStart, boundary.left, rightStart, boundary.right)
-      if (changed === null) {
-        withinBudget = false
-        break
-      }
-      for (const [left, right] of changed) paired.set(left, right)
-      paired.set(boundary.left, boundary.right)
-      leftStart = boundary.left + FIRST_LINE_NUMBER
-      rightStart = boundary.right + FIRST_LINE_NUMBER
-    }
-  }
-  return lines.value.map((line, index) => {
-    const current = tokens(line)
-    const otherIndex = paired.get(index)
-    const other = otherIndex === undefined ? [] : tokens(comparedLines.value[otherIndex]!)
-    const tokenAlignment = withinBudget ? alignEqualWithBudget(current, other) : null
-    const unchanged = new Set(tokenAlignment?.pairs.map(({ left }) => left) ?? [])
-    return current.map((text, tokenIndex) => ({
-      text,
-      changed: withinBudget && tokenAlignment?.complete === true && props.side !== 'ancestor' && props.compareText !== null
-        && !unchanged.has(tokenIndex) && text.trim().length > EMPTY_COUNT,
-    }))
-  })
-})
+const segments = computed(() => lines.value.map((line, index) => wordSegments(line,
+  props.side === 'ancestor' || props.compareText === null || lines.value.length !== comparedLines.value.length
+    ? undefined : comparedLines.value[index])))
 
 function emphasis(side: ConflictSide): string | undefined {
   return side === 'ancestor' ? undefined : CONFLICT_SIDE_TONES[side].emphasis

@@ -29,6 +29,7 @@ const bothModified: MergeConflict = {
     ancestor: Array.from(encoder.encode('let base = 1;\n')),
     ours: Array.from(encoder.encode('let ours = 1;\n')),
     theirs: Array.from(encoder.encode('let theirs = 1;\n')),
+    oursStart: 0, oursEnd: 1, theirsStart: 0, theirsEnd: 1,
   }],
 }
 const addAdd: MergeConflict = {
@@ -109,6 +110,7 @@ describe('useConflicts validation', () => {
 
   it('rejects a hunk whose sides are missing', () => {
     expect(isMergeConflict({ ...bothModified, hunks: [{ ancestor: null }] })).toBe(false)
+    expect(isMergeConflict({ ...bothModified, hunks: [{ ...bothModified.hunks[0]!, oursStart: -1 }] })).toBe(false)
   })
 
   it('accepts an array of distinct conflicts', () => {
@@ -170,6 +172,16 @@ describe('useConflicts rows', () => {
     expect(row.theirs).toBeNull()
     expect(row.hunks).toHaveLength(0)
     expect(row.seed).toBe('')
+  })
+
+  it('treats undecodable hunk fragments as binary', () => {
+    const conflict: MergeConflict = {
+      ...bothModified,
+      hunks: [{ ...bothModified.hunks[0]!, ours: [INVALID_UTF8] }],
+    }
+    const row = conflictRow(conflict)
+    expect(row.binary).toBe(true)
+    expect(row.hunks).toHaveLength(0)
   })
 })
 

@@ -733,6 +733,10 @@ pub struct ConflictHunk {
     pub ancestor: Option<Vec<u8>>,
     pub ours: Vec<u8>,
     pub theirs: Vec<u8>,
+    pub ours_start: usize,
+    pub ours_end: usize,
+    pub theirs_start: usize,
+    pub theirs_end: usize,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

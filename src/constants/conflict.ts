@@ -21,8 +21,8 @@ export const FIRST_LINE_NUMBER = 1
 export const EMPTY_COUNT = 0
 export const PROGRESS_MIN = 0
 export const PROGRESS_MAX = 100
-export const CONFLICT_WORD_TOKENS = /\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]+/gu
-export const CONFLICT_ALIGNMENT_CELL_BUDGET = 65_536
+export const CONFLICT_WORD_TOKENS = /\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu
+export const CONFLICT_WORD_PAIR_TOKEN_BUDGET = 512
 
 export const CONFLICT_COPY = {
   heading: 'Resolve conflicts',

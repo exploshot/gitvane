@@ -311,6 +311,24 @@ fn get_merge_conflicts_exposes_all_three_stages_and_hunks() {
     assert_eq!(hunk.ancestor, None, "normal merge conflicts omit a diff3 ancestor hunk");
     assert_eq!(hunk.ours, OURS_CONTENT.as_bytes());
     assert_eq!(hunk.theirs, THEIRS_CONTENT.as_bytes());
+    assert_eq!((hunk.ours_start, hunk.ours_end), (0, 1));
+    assert_eq!((hunk.theirs_start, hunk.theirs_end), (0, 1));
+}
+
+#[test]
+fn conflict_hunk_ranges_track_repeated_and_empty_fragments() {
+    let fixture = build_fixture("structural-ranges");
+    write_file(
+        &fixture.path,
+        CONFLICT_FILE,
+        "repeat\n<<<<<<< ours\n=======\nincoming\n>>>>>>> theirs\nmiddle\n<<<<<<< ours\nrepeat\n=======\nchanged\n>>>>>>> theirs\nend\n",
+    );
+    let conflict = single_conflict(&fixture);
+    assert_eq!(conflict.hunks.len(), 2);
+    assert_eq!((conflict.hunks[0].ours_start, conflict.hunks[0].ours_end), (1, 1));
+    assert_eq!((conflict.hunks[0].theirs_start, conflict.hunks[0].theirs_end), (1, 2));
+    assert_eq!((conflict.hunks[1].ours_start, conflict.hunks[1].ours_end), (2, 3));
+    assert_eq!((conflict.hunks[1].theirs_start, conflict.hunks[1].theirs_end), (3, 4));
 }
 
 #[test]

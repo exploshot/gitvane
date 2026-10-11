@@ -1678,6 +1678,66 @@ async fn queued_interactive_read_precedes_background_stream_with_one_permit() {
     }
 }
 
+#[tokio::test]
+async fn startup_sized_background_burst_queues_without_saturating_interactive_read() {
+    const STARTUP_JOBS: usize = 40;
+    const RECORD_CAPACITY: usize = 32;
+    const ADMISSION_CAPACITY: usize = 1;
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: ADMISSION_CAPACITY,
+        records: RECORD_CAPACITY,
+        result_bytes: EVICTION_RESULT_BYTES,
+    })
+    .unwrap();
+    let (held, started, release) =
+        hold_read(scheduler.clone(), GitOperationKind::Read, "startup", "startup-holder");
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let mut background = Vec::new();
+    for index in 0..STARTUP_JOBS {
+        let runner = scheduler.clone();
+        background.push(tokio::spawn(async move {
+            runner
+                .run(
+                    GitOperationKind::BackgroundRead,
+                    None,
+                    Some(job(&format!("startup-{index}"))),
+                    |_| Ok(()),
+                )
+                .await
+        }));
+    }
+    assert_eq!(background.len(), STARTUP_JOBS);
+    tokio::time::timeout(DEADLINE, async {
+        while scheduler.submitted_job_count() < RECORD_CAPACITY {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let interactive_id = job("startup-interactive");
+    let runner = scheduler.clone();
+    let pending_id = interactive_id.clone();
+    let interactive = tokio::spawn(async move {
+        runner.run(GitOperationKind::Read, None, Some(pending_id), |_| Ok(())).await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while !matches!(scheduler.poll(&interactive_id), Ok(progress) if progress.phase == JobPhase::Queued) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    assert!(!matches!(interactive.await.unwrap(), Err(Error::SchedulerSaturated { .. })));
+    for task in background {
+        assert!(!matches!(
+            tokio::time::timeout(DEADLINE, task).await.unwrap().unwrap(),
+            Err(Error::SchedulerSaturated { .. })
+        ));
+    }
+}
+
 #[test]
 fn blocking_pool_wait_remains_queued() {
     let runtime = tokio::runtime::Builder::new_multi_thread()

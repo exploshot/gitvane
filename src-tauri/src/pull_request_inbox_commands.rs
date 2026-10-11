@@ -51,7 +51,9 @@ pub(crate) async fn poll_pull_request_inbox_with_service<K: PrInboxChangeSink>(
     emit: FactRefreshEmitter,
 ) -> Result<PrInboxPollOutcome, Error> {
     let outcome = poll_pull_request_inbox_service(provider, store, gate, sink, clock).await?;
-    enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
+    if outcome.changed {
+        enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
+    }
     Ok(outcome)
 }
 #[tauri::command]

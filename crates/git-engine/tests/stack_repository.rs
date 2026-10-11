@@ -190,6 +190,29 @@ fn linear_stack_is_discovered_from_local_fork_points_and_reconciles_in_sync() {
 }
 
 #[test]
+fn merged_stack_child_is_not_inferred_as_parent_or_child() {
+    const PHASE: &str = "phase4";
+    const POLISH: &str = "p4/polish";
+    const OTHER_BRANCHES: [&str; 4] = ["int26", "p4/flows", "p4/insights", "p4/msg"];
+    let fixture = BareRemoteFixture::new("stack-merged-child");
+    let repo = &fixture.local;
+    let phase_base = branch_commit(repo, PHASE, &[main_tip(repo)]);
+    for branch in OTHER_BRANCHES {
+        branch_commit(repo, branch, &[phase_base]);
+    }
+    let polish_tip = branch_commit(repo, POLISH, &[phase_base]);
+    branch_commit(repo, PHASE, &[phase_base, polish_tip]);
+
+    let discovery = open(&fixture).discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap();
+    assert!(discovery.rejected.is_empty());
+    assert!(!discovery.stacks.is_empty());
+    assert!(discovery.stacks.iter().all(|stack| {
+        stack.stack().nodes.iter().all(|node| node.branch_name != POLISH)
+            && stack.stack().edges.iter().all(|edge| edge.parent_branch != POLISH)
+    }));
+}
+
+#[test]
 fn automatic_local_discovery_orders_three_branches_and_excludes_a_sibling() {
     let fixture = BareRemoteFixture::new("stack-automatic-linear");
     let repo = &fixture.local;

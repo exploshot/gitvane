@@ -24,12 +24,14 @@ describe('repository insights chart math', () => {
       + (columns - 1) * INSIGHTS_CALENDAR_GAP).toBeCloseTo(width)
   })
 
-  it('clamps 30d and 90d cells to compact square tokens', () => {
+  it('clamps short-range cells to readable square tokens', () => {
     const width = 1200
+    expect(INSIGHTS_CALENDAR_MAX_CELL).toBe(20)
     for (const days of INSIGHTS_DATE_PRESETS.slice(0, 2)) {
       const columns = Math.ceil((days + INSIGHTS_WEEKDAYS.length - 1) / INSIGHTS_WEEKDAYS.length)
       expect(calendarCellSize(width, columns)).toBe(INSIGHTS_CALENDAR_MAX_CELL)
     }
+    expect(calendarCellSize(width, 26)).toBe(INSIGHTS_CALENDAR_MAX_CELL)
     expect(calendarCellSize(40, Math.ceil(INSIGHTS_DEFAULT_DAYS / INSIGHTS_WEEKDAYS.length)))
       .toBe(INSIGHTS_CALENDAR_MIN_CELL)
     expect(calendarCellSize(40, Math.ceil(INSIGHTS_DATE_PRESETS[0] / INSIGHTS_WEEKDAYS.length)))

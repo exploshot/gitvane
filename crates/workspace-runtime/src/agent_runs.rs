@@ -361,7 +361,7 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     account_completion_failure: Arc<AtomicBool>,
     #[cfg(feature = "test-support")]
-    account_completion_failures: Arc<AtomicUsize>,
+    account_completion_failure_run: Option<(AgentRunId, Arc<AtomicBool>)>,
     #[cfg(feature = "test-support")]
     before_limit_pool: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
@@ -542,7 +542,7 @@ impl RunServices {
             #[cfg(feature = "test-support")]
             account_completion_failure: Arc::new(AtomicBool::new(false)),
             #[cfg(feature = "test-support")]
-            account_completion_failures: Arc::new(AtomicUsize::new(0)),
+            account_completion_failure_run: None,
             #[cfg(feature = "test-support")]
             before_limit_pool: None,
             #[cfg(feature = "test-support")]
@@ -594,8 +594,12 @@ impl RunServices {
     }
 
     #[cfg(feature = "test-support")]
-    pub fn with_account_completion_failures_for_test(mut self, failures: Arc<AtomicUsize>) -> Self {
-        self.account_completion_failures = failures;
+    pub fn with_account_completion_failure_for_run_test(
+        mut self,
+        run_id: AgentRunId,
+        enabled: Arc<AtomicBool>,
+    ) -> Self {
+        self.account_completion_failure_run = Some((run_id, enabled));
         self
     }
 
@@ -727,12 +731,14 @@ impl RunServices {
 
     fn complete_account_lease(&self, lease: &mut AccountLeaseGuard) -> Result<()> {
         #[cfg(feature = "test-support")]
-        if self.account_completion_failure.load(Ordering::Acquire)
-            || self
-                .account_completion_failures
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| count.checked_sub(1))
-                .is_ok()
+        let targeted_failure = if let Some((run_id, enabled)) = &self.account_completion_failure_run
         {
+            enabled.load(Ordering::Acquire) && lease.lease()?.run_id == *run_id
+        } else {
+            false
+        };
+        #[cfg(feature = "test-support")]
+        if self.account_completion_failure.load(Ordering::Acquire) || targeted_failure {
             return Err(persistence());
         }
         lease.complete()

@@ -738,10 +738,12 @@ describe('GcVirtualDiff', () => {
   })
 
   it.each(['unified', 'split'] as const)('pushes the previous sticky header away before expanded context and the next hunk in %s mode', async mode => {
+    const observers = installRowObservers()
     const hunks = scrollableHunks()
     const gap: DiffContextGap = { id: 1, oldStart: 50, newStart: 50, count: 49, head: [mixedHunk.lines[0]!], tail: [], loading: false, error: null, allowUp: true, allowDown: true }
     const wrapper = mount(GcVirtualDiff, { props: { hunks, mode, gaps: [gap] } })
     await nextTick()
+    await observers.flush()
     const viewport = wrapper.get('.diff-viewport')
     const firstEnd = (DIFF_VIEWPORT.headerRows + hunks[0]!.lines.length) * DIFF_VIEWPORT.rowHeight
     viewport.element.scrollTop = firstEnd - DIFF_VIEWPORT.rowHeight / 2

@@ -4422,18 +4422,22 @@ async fn terminal_recovery_continues_after_first_account_completion_failure() {
     let other_repository = add_repository(&fixture, "other-terminal-recovery");
     let pool = model_account_pool_for(&[MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID]);
     let completion_failure = Arc::new(AtomicBool::new(true));
-    let completion_failures = Arc::new(AtomicUsize::new(0));
+    let first_completion_failure = Arc::new(AtomicBool::new(true));
+    let mut requests = [request(&fixture.path), request(&other_repository)];
+    requests.sort_by_key(|request| request.run_id);
     fixture.services = fixture
         .services
         .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
         .with_account_completion_failure_for_test(Arc::clone(&completion_failure))
-        .with_account_completion_failures_for_test(Arc::clone(&completion_failures));
+        .with_account_completion_failure_for_run_test(
+            requests[0].run_id,
+            Arc::clone(&first_completion_failure),
+        );
 
-    let mut started = [
-        fixture.services.submit(request(&fixture.path)).await.expect("first run"),
-        fixture.services.submit(request(&other_repository)).await.expect("second run"),
+    let started = [
+        fixture.services.submit(requests[0].clone()).await.expect("first run"),
+        fixture.services.submit(requests[1].clone()).await.expect("second run"),
     ];
-    started.sort_by_key(|run| run.run_id);
     for run in &started {
         assert_eq!(run.state, RunState::Running);
         assert!(matches!(
@@ -4457,7 +4461,6 @@ async fn terminal_recovery_continues_after_first_account_completion_failure() {
     );
 
     completion_failure.store(false, Ordering::Release);
-    completion_failures.store(ONE_RECONCILE_FAILURE, Ordering::Release);
     assert!(matches!(
         fixture.services.reconcile().await,
         Err(Error::AgentRun { reason: AgentRunError::Persistence })
@@ -4481,6 +4484,7 @@ async fn terminal_recovery_continues_after_first_account_completion_failure() {
         Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
     ));
 
+    first_completion_failure.store(false, Ordering::Release);
     completion_failure.store(false, Ordering::Release);
     fixture.services.reconcile().await.expect("first lease retry");
     assert!(!fixture.services.terminal_recovery_pending_for_test(started[0].run_id).await);

@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { PROVIDER_COPY, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
-import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, REVIEW_RATE_LIMIT_MS_PER_SECOND, REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { providerReviewTaskKey, useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
@@ -38,6 +38,7 @@ export interface ReviewTabState {
   busy: boolean
   submitting: boolean
   error: string | null
+  unavailable: { kind: 'rateLimited'; retryAt: number | null } | { kind: 'error' } | null
   generation: number
   pageCounts: Record<ProviderReviewSection, number>
   drafts: Record<string, ReviewDraft>
@@ -54,6 +55,11 @@ export interface ReviewTabState {
   linkedRepositoryPath: string | null
   linkedMergeBaseOid: string | null
   linkedMergeBaseKey: string | null
+}
+function unavailableState(message: string): ReviewTabState['unavailable'] {
+  if (!REVIEW_RATE_LIMIT_PATTERN.test(message)) return { kind: 'error' }
+  const retry = REVIEW_RATE_LIMIT_RETRY_PATTERN.exec(message)
+  return { kind: 'rateLimited', retryAt: retry === null ? null : Date.now() + Number(retry[1]) * REVIEW_RATE_LIMIT_MS_PER_SECOND }
 }
 function repository(context: WorkspaceReview): ProviderRepository {
   return { connectionId: context.connectionId, remoteId: context.remoteId, fullPath: context.fullPath, webUrl: '', canWrite: false }
@@ -132,7 +138,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
     register(id: string, context: WorkspaceReview): void {
       const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === context.connectionId) ?? null
       this.records[id] = { context: { ...context }, identityKey: account === null ? null : providerReviewTaskKey(context, account),
-        detail: null, busy: false, submitting: false, error: null,
+        detail: null, busy: false, submitting: false, error: null, unavailable: null,
         generation: ++this.sequence, pageCounts: { files: 0, comments: 0, checks: 0, statuses: 0 }, drafts: {}, receipt: null, section: 'files', selectedPath: null,
         filesPageError: null, filesTruncated: 0, filesAutoPaging: false, filesPaging: false, filesPagingGeneration: null, filesTaskId: null, loadTaskId: null,
         linkedRepositoryPath: null, linkedMergeBaseOid: null, linkedMergeBaseKey: null }
@@ -191,6 +197,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       this.invalidateTasks(record, true, PR_LOAD_TASK_KINDS)
       record.busy = true
       record.error = null
+      record.unavailable = null
       try {
         const result = await commands.syncPullRequests(repository(record.context))
         if (!this.current(id, record, generation)) return false
@@ -240,6 +247,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       record.identityKey = taskIdentity(record.context)
       record.busy = true
       record.error = null
+      record.unavailable = null
       record.filesPageError = null
       const tasks = useBackgroundTasksStore()
       const identityKey = record.identityKey ?? taskIdentity(record.context)
@@ -251,11 +259,13 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (!this.available(record)) {
           const message = REVIEW_TAB_COPY.unavailable
           record.error = record.detail === null ? message : null
+          record.unavailable = unavailableState(message)
           tasks.fail(taskId, message, retryAlways(() => { void this.load(id) }))
           return false
         }
         if (result.status === 'error') {
           record.error = record.detail === null ? result.error.message : null
+          record.unavailable = unavailableState(result.error.message)
           tasks.fail(taskId, result.error.message, retryAlways(() => { void this.load(id) }))
           return false
         }
@@ -267,6 +277,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         }
         if (record.detail?.request.headOid !== result.data.request.headOid) delete this.jobLogs[id]
         record.detail = result.data
+        record.unavailable = null
         publishProviderCheckFailures(id, result.data.checks.items)
         for (const head of Object.keys(record.drafts)) {
           if (head !== result.data.request.headOid) delete record.drafts[head]
@@ -305,6 +316,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (this.current(id, record, generation)) {
           const message = errorMessage(error, PROVIDER_COPY.operationFailed)
           record.error = record.detail === null ? message : null
+          record.unavailable = unavailableState(message)
           tasks.fail(taskId, message, retryAlways(() => { void this.load(id) }))
         }
         return false

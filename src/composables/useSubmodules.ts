@@ -242,13 +242,6 @@ export function useSubmodules() {
       identity: { kind: 'submodule-inspection', subject: `${path}:subtree-list` },
       severity: 'error', source: SUBMODULE_COPY.subtreesHeading, text: error.message })
   })
-  watch(subtreeComplete, complete => {
-    const path = repository.repoPath
-    if (!complete && path !== null) useMessagesStore().add({ key: `subtree-incomplete:${path}`,
-      identity: { kind: 'submodule-inspection', subject: `${path}:subtree-incomplete` },
-      severity: 'warning', source: SUBMODULE_COPY.subtreesHeading, text: SUBMODULE_COPY.subtreesIncomplete })
-  })
-
   const listQueryKey = `${SUBMODULE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
   const readOwner = {}
   const inspectQueryKey = `${SUBMODULE_INSPECT_JOB_PREFIX}${crypto.randomUUID()}`

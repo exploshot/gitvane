@@ -84,6 +84,7 @@ export const SUBMODULE_COPY = {
   subtreesLoading: 'Loading subtree history…',
   subtreesEmpty: 'No subtree history detected.',
   subtreesIncomplete: 'Subtree history is incomplete; older commits may be unscanned or have unreadable metadata.',
+  subtreesIncompleteBadge: 'Incomplete history',
   subtreesSidebarEmpty: 'No subtrees',
   subtreeSplit: 'Split commit',
   subtreeLastSync: 'Last synced commit',

@@ -62,15 +62,32 @@ it('shows informational messages in a toast and the footer history', () => {
   expect(toasts.items).toMatchObject([{ kind: 'success', message: 'Scan complete' }])
 })
 
-it('keeps different operation keys separate despite identical text', () => {
+it('keeps distinct failure kinds separate despite identical text', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
   const toasts = useToastStore()
-  messages.add({ key: 'repository:scheduler', severity: 'error', source: 'Repository', text: 'scheduler saturated' })
+  messages.add({ key: 'repository:scheduler', failure: { kind: 'repository-load', repository: '/repo' }, severity: 'error', source: 'Repository', text: 'scheduler saturated' })
   vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS - 1)
-  messages.add({ key: 'graph:scheduler', severity: 'error', source: 'Graph', text: 'scheduler saturated' })
+  messages.add({ key: 'graph:scheduler', failure: { kind: 'diff', repository: '/repo' }, severity: 'error', source: 'Graph', text: 'scheduler saturated' })
   expect(messages.items).toHaveLength(2)
   expect(messages.items.map(item => item.key)).toEqual(['repository:scheduler', 'graph:scheduler'])
+  expect(toasts.items).toHaveLength(2)
+})
+
+it('coalesces one failure across buckets, tasks and call sites', () => {
+  const messages = useMessagesStore()
+  const toasts = useToastStore()
+  for (const key of ['authored', 'reviewRequested', 'sync']) messages.add({
+    key, failure: { kind: 'pr-inbox-account', provider: 'github|account-1' },
+    severity: 'error', source: key, text: key === 'sync' ? ' Some pull requests could not be refreshed:  provider rate limit reached. ' : 'Some pull requests could not be refreshed: provider rate limit reached.',
+  })
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]?.count).toBe(3)
+  expect(toasts.items).toHaveLength(1)
+  messages.add({ key: 'issues-background', failure: { kind: 'issues', repository: '/repo' }, severity: 'error', source: 'Loading issues', text: 'Could not load repository issues.' })
+  toasts.show({ key: 'issues-operation', kind: 'error', failure: { kind: 'issues', repository: '/repo' }, message: 'Could not load repository issues.' })
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items[1]?.count).toBe(2)
   expect(toasts.items).toHaveLength(2)
 })
 

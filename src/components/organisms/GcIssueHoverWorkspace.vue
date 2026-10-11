@@ -36,7 +36,8 @@ const reviewRepository = ref<string | null>(null)
 function sourceFailure(source: 'provider' | 'tracker', connectionId: string, detail: string): void {
   const key = source === 'tracker' && path.value !== null
     ? trackerIssueToastKey(path.value, connectionId) : `issue-source:${path.value}:${connectionId}`
-  toast.show({ key, kind: 'error',
+  toast.show({ key, kind: 'error', failure: { kind: source === 'provider' ? 'issues' : 'tracker-issues',
+    provider: source === 'tracker' ? connectionId : null, repository: path.value },
     message: source === 'provider' ? REPOSITORY_ISSUES_COPY.loadFailed : REPOSITORY_ISSUES_COPY.trackerFailed, details: detail })
 }
 function providerMappingFailure(error: unknown, connectionId: string): void {

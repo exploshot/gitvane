@@ -55,6 +55,22 @@ beforeEach(() => {
   commands.getRepositoryCoupling.mockResolvedValue({ status: 'ok', data: { status: 'ready', windowCommits: 0, eligibleCommits: 0, observedPaths: ['first.ts'], unobservedPaths: [], relations: [], missing: [] } })
 })
 describe('independent provider review tabs', () => {
+  it('shows a rate-limit retry time in the review body and one message', async () => {
+    const retrySeconds = 120
+    commands.getProviderReview.mockResolvedValue({ status: 'error', error: { code: 'provider',
+      message: `provider 'GitHub' rate limit exceeded: the provider rate limit is in cool-off; retry in ${retrySeconds} seconds` } })
+    const id = open()
+    await useReviewTabsStore().load(id)
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = shallowMount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const state = wrapper.get('[data-ui="review-unavailable-rate-limit"]')
+    expect(state.text()).toContain(REVIEW_TAB_COPY.rateLimited)
+    expect(state.text()).toContain(REVIEW_TAB_COPY.retryAt(useReviewTabsStore().records[id]!.unavailable!.retryAt!))
+    expect(useMessagesStore().items).toHaveLength(1)
+    wrapper.unmount()
+  })
   it('checks coupling for the complete PR file set', async () => {
     const detail = review()
     detail.request.changedFiles = 1

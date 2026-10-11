@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { describe, expect, it } from 'vitest'
 
 import GcSettingsLiveEffect from '@/components/organisms/GcSettingsLiveEffect.vue'
-import { SETTINGS_ENGINE_COPY } from '@/constants/settings'
+import { SANDBOX_SETTINGS_COPY, SETTINGS_ENGINE_COPY } from '@/constants/settings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useSigningStore } from '@/stores/signing'
@@ -49,22 +49,40 @@ describe('GcSettingsLiveEffect', () => {
     expect(agents.text()).toContain('Feature · Claude Code')
     expect(agents.text()).toContain('3')
     expect(sandbox.text()).toContain('OS sandbox')
-    expect(sandbox.text()).toContain('KVM is unavailable')
-    expect(sandbox.get('.bg-passed').text()).toBe('OS sandbox')
+    expect(sandbox.text()).not.toContain('KVM is unavailable')
+    expect(sandbox.get('.bg-passed').text()).toBe(SANDBOX_SETTINGS_COPY.osSandboxFallback)
     expect(sandbox.text()).toContain('Off (OS sandbox)')
     expect(sandbox.text()).toContain('1 GiB')
     expect(sandbox.text()).not.toContain('On the roadmap')
   })
 
-  it('uses a muted pill and typed reason when isolation is unavailable', () => {
+  it('uses a muted pill when isolation is unavailable', () => {
     const pinia = createPinia()
     const settings = useSettingsStore(pinia)
     settings.agentStatus = { codexInstalled: true, claudeCodeInstalled: true, effectiveBackend: null,
       fallbackReason: 'missingEntitlement', mcpEndpointEnabled: false, mcpEndpointAddress: null }
     const wrapper = mount(GcSettingsLiveEffect, { props: { section: { id: 'sandboxing', label: 'Sandboxing', group: 'orchestration' } }, global: { plugins: [pinia] } })
     expect(wrapper.get('.bg-elev2.text-tx2').text()).toBe('Unavailable')
-    expect(wrapper.text()).toContain('Virtualization entitlement is unavailable on this host.')
+    expect(wrapper.text()).not.toContain('Virtualization entitlement is unavailable on this host.')
     expect(wrapper.find('.gc-settings-effect-value').exists()).toBe(false)
+  })
+
+  it('does not label an unread status as unavailable', () => {
+    const pinia = createPinia()
+    const wrapper = mount(GcSettingsLiveEffect, { props: { section: { id: 'sandboxing', label: 'Sandboxing', group: 'orchestration' } }, global: { plugins: [pinia] } })
+    expect(wrapper.find('.bg-elev2.text-tx2').exists()).toBe(false)
+  })
+
+  it('shows MicroVM only when the effective backend is a microVM', async () => {
+    const pinia = createPinia()
+    const settings = useSettingsStore(pinia)
+    settings.agentStatus = { codexInstalled: true, claudeCodeInstalled: true, effectiveBackend: 'microVm',
+      fallbackReason: null, mcpEndpointEnabled: false, mcpEndpointAddress: null }
+    const wrapper = mount(GcSettingsLiveEffect, { props: { section: { id: 'sandboxing', label: 'Sandboxing', group: 'orchestration' } }, global: { plugins: [pinia] } })
+    expect(wrapper.get('.bg-passed').text()).toBe(SANDBOX_SETTINGS_COPY.microVm)
+    settings.agentStatus = { ...settings.agentStatus, effectiveBackend: 'osSandbox' }
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.bg-passed').text()).toBe(SANDBOX_SETTINGS_COPY.osSandbox)
   })
 
   it('summarizes every persisted performance setting in human units', () => {

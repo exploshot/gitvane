@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { PERFORMANCE_FIELDS } from '@/constants/performance'
-import { ACCENT_OPTIONS, AGENT_CLI_LABELS, AGENT_NETWORK_LABELS, AGENT_SETTINGS_COPY, CONTENT_WIDTH_OPTIONS, DENSITY_OPTIONS, MODEL_PROVIDER_COPY, SANDBOX_FALLBACK_REASONS, SANDBOX_SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_COPY, SIGNING_COPY, THEME_OPTIONS, WORKTREE_SETTINGS_EFFECT_COPY } from '@/constants/settings'
+import { ACCENT_OPTIONS, AGENT_CLI_LABELS, AGENT_NETWORK_LABELS, AGENT_SETTINGS_COPY, CONTENT_WIDTH_OPTIONS, DENSITY_OPTIONS, MODEL_PROVIDER_COPY, SANDBOX_SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_COPY, SIGNING_COPY, THEME_OPTIONS, WORKTREE_SETTINGS_EFFECT_COPY } from '@/constants/settings'
 import { repositoryBranchLabel } from '@/composables/repositoryBranchLabel'
 import { KEYBOARD_SHORTCUTS } from '@/constants/keyboardShortcuts'
 import { PROVIDER_COPY } from '@/constants/providers'
@@ -40,14 +40,11 @@ const sessionEffect = computed(() => {
   return SETTINGS_DETAIL_COPY.sessionTabsEffect(savedWorkspaceTabCount.value)
 })
 const sandboxBackend = computed(() => {
+  if (settings.agentStatus === null) return null
   if (settings.agentStatus?.effectiveBackend === 'microVm') return SANDBOX_SETTINGS_COPY.microVm
-  if (settings.agentStatus?.effectiveBackend === 'osSandbox') return SANDBOX_SETTINGS_COPY.osSandbox
+  if (settings.agentStatus?.effectiveBackend === 'osSandbox') return settings.agentStatus.fallbackReason === null
+    ? SANDBOX_SETTINGS_COPY.osSandbox : SANDBOX_SETTINGS_COPY.osSandboxFallback
   return SANDBOX_SETTINGS_COPY.unavailable
-})
-const sandboxReason = computed(() => {
-  const reason = settings.agentStatus?.fallbackReason
-  if (reason === null || reason === undefined) return null
-  return SANDBOX_FALLBACK_REASONS[String(reason)] ?? String(reason)
 })
 const networkPolicy = computed(() => settings.agentStatus?.effectiveBackend === 'osSandbox'
   ? SANDBOX_SETTINGS_COPY.networkOff
@@ -132,8 +129,7 @@ function formatted(value: number, unit: NumericSettingUnit): string {
       </section>
       <section v-else-if="section.id === 'sandboxing'" class="gc-settings-effect-card">
         <h3>{{ SANDBOX_SETTINGS_COPY.liveGroup }}</h3>
-        <GcStatusPill :tone="sandboxBackend === SANDBOX_SETTINGS_COPY.unavailable ? 'neutral' : 'passed'" :label="sandboxBackend" />
-        <p v-if="sandboxReason" class="gc-settings-description">{{ sandboxReason }}</p>
+        <GcStatusPill v-if="sandboxBackend" :tone="sandboxBackend === SANDBOX_SETTINGS_COPY.unavailable ? 'neutral' : 'passed'" :label="sandboxBackend" />
         <template v-if="loaded">
           <h3 class="gc-settings-effect-subheading">{{ SANDBOX_SETTINGS_COPY.liveNetwork }}</h3>
           <p class="gc-settings-description">{{ networkPolicy }}</p>

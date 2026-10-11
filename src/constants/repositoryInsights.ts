@@ -58,6 +58,8 @@ export const INSIGHTS_COPY = {
   noActivity: 'No activity in this date range',
   loadingState: 'Preparing repository activity…',
   refreshing: 'Updating the selected range…',
+  buildingCounts: 'Building repository activity…',
+  buildingLines: 'Building line statistics…',
   volumeSummary: (count: string) => `${count} commits in this range`,
   churnSummary: (added: string, deleted: string) => `${added} added · ${deleted} deleted`,
   punchCard: 'Commit times (UTC)',

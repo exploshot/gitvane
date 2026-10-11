@@ -4,7 +4,7 @@ use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
-pub const SCHEMA_VERSION: u32 = 20;
+pub const SCHEMA_VERSION: u32 = 21;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
@@ -238,6 +238,8 @@ pub const COMMIT_INDEX_PIN_COVERAGE: TableDefinition<(&[u8], &[u8]), u64> =
 
 pub const REPOSITORY_ACTIVITY_META: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("repository_activity_meta_v1");
+pub const REPOSITORY_ACTIVITY_LINE_META: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("repository_activity_line_meta_v1");
 pub const REPOSITORY_ACTIVITY_DAYS: TableDefinition<(&[u8], u64), &[u8]> =
     TableDefinition::new("repository_activity_days_v1");
 pub const REPOSITORY_ACTIVITY_COMMITS: TableDefinition<(&[u8], &[u8]), &[u8]> =

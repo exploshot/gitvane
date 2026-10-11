@@ -138,7 +138,8 @@ async function start(entry: Entry): Promise<void> {
       if (entry.active && entry.generation === generation
         && typeof value === 'object' && value !== null
         && 'repoPath' in value && value.repoPath === entry.path
-        && 'isComplete' in value && value.isComplete === true) {
+        && 'isComplete' in value && value.isComplete === true
+        && 'activityComplete' in value && value.activityComplete === true) {
         const previous = entry.lastChange
         emit(entry, previous?.kind === 'degraded' ? previous : { kind: 'changed' })
       }

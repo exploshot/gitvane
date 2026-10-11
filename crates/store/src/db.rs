@@ -12,9 +12,9 @@ use crate::schema::{
     COMMIT_INDEX_META, COMMIT_INDEX_PIN_COVERAGE, COMMIT_INDEX_PIN_LAYOUT, COMMIT_INDEX_POSITIONS,
     COMMIT_INDEX_ROWS, COMMIT_NODE_CACHE_TABLE, COUPLING_CACHE_TABLE, GRAPH_DATE_CACHE_TABLE,
     GRAPH_HEAT_CACHE_TABLE, HISTORY_SIZE_CACHE_TABLE, META_TABLE, OWNERSHIP_GAPS_CACHE_TABLE,
-    PROVIDER_PROFILES_TABLE, REMOTE_DEPLOYMENT_CONSENT_TABLE, REPOSITORY_CONFIGURATION_TABLE,
-    SCHEMA_VERSION, SCHEMA_VERSION_KEY, TRACKER_BINDINGS_TABLE, TRACKER_CONNECTIONS_TABLE,
-    WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE,
+    PROVIDER_PROFILES_TABLE, REMOTE_DEPLOYMENT_CONSENT_TABLE, REPOSITORY_ACTIVITY_LINE_META,
+    REPOSITORY_CONFIGURATION_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY, TRACKER_BINDINGS_TABLE,
+    TRACKER_CONNECTIONS_TABLE, WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE,
 };
 
 pub type StoreHandle = Database;
@@ -44,6 +44,7 @@ const SCHEMA_VERSION_COUPLING: u32 = 16;
 const SCHEMA_VERSION_OWNERSHIP_GAPS: u32 = 17;
 const SCHEMA_VERSION_HISTORY_SIZE_CACHE: u32 = 18;
 const SCHEMA_VERSION_AGENT_RUN_STATS_CACHE: u32 = 19;
+const SCHEMA_VERSION_ACTIVITY_LINE_META: u32 = 20;
 const LIST_TABLES_OPERATION: &str = "list_tables";
 const MISSING_SCHEMA_OPERATION: &str = "missing_schema_version";
 const MISSING_SCHEMA_DETAIL: &str =
@@ -179,6 +180,9 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
     write_txn
         .open_table(AGENT_RUN_STATS_CACHE_TABLE)
         .map_err(store_err("open_table", AGENT_RUN_STATS_CACHE_TABLE.name()))?;
+    write_txn
+        .open_table(REPOSITORY_ACTIVITY_LINE_META)
+        .map_err(store_err("open_table", REPOSITORY_ACTIVITY_LINE_META.name()))?;
     crate::cache_retention::initialize(&write_txn)?;
     write_txn.commit().map_err(store_err("commit", META_TABLE.name()))?;
     Ok(())
@@ -294,6 +298,12 @@ fn migrate(write_txn: &WriteTransaction, from: u32, to: u32) -> Result<(), Error
                 write_txn
                     .open_table(AGENT_RUN_STATS_CACHE_TABLE)
                     .map_err(store_err("open_table", AGENT_RUN_STATS_CACHE_TABLE.name()))?;
+                SCHEMA_VERSION_ACTIVITY_LINE_META
+            }
+            SCHEMA_VERSION_ACTIVITY_LINE_META => {
+                write_txn
+                    .open_table(REPOSITORY_ACTIVITY_LINE_META)
+                    .map_err(store_err("open_table", REPOSITORY_ACTIVITY_LINE_META.name()))?;
                 SCHEMA_VERSION
             }
             _ => {

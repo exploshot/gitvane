@@ -26,6 +26,7 @@ function activity(selection: unknown = null) {
   const weekday = (today + 3) % INSIGHTS_WEEKDAYS.length
   return {
     state: 'ready', snapshot: 'snapshot', indexedCount: 1, isComplete: true,
+    countsComplete: true, lineIndexedCount: 1, linesComplete: true,
     calendar: [{ day: today, commits: 1, additions: 7, deletions: 2 }],
     punchCard: Array.from({ length: INSIGHTS_WEEKDAYS.length * INSIGHTS_HOURS }, (_, index) => ({
       weekday: Math.floor(index / INSIGHTS_HOURS), hour: index % INSIGHTS_HOURS,
@@ -50,6 +51,18 @@ function mountInsights(repoPath: string | null = '/repo') {
 }
 
 describe('repository insights', () => {
+  it('keeps commit charts available while line statistics build', async () => {
+    commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'ok', data: {
+      ...activity(), isComplete: false, countsComplete: true, lineIndexedCount: 0, linesComplete: false,
+      calendar: [{ day: today, commits: 1, additions: 0, deletions: 0 }],
+      largest: [],
+    } })
+    const wrapper = mountInsights()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Building line statistics')
+    expect(wrapper.findAll('section[aria-label="Contribution calendar"] button:not(:disabled)').length).toBeGreaterThanOrEqual(1)
+    expect(wrapper.get('section[aria-label="Largest commits"]').text()).not.toContain('No commits in this date range.')
+  })
   it('polls activity building after history is complete and renders the ready cache', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     commands.getCommitIndexProgress.mockResolvedValue({ status: 'ok', data: {
@@ -62,6 +75,8 @@ describe('repository insights', () => {
     await flushPromises()
     expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(1)
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="insights.loading"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('No commits in this date range.')
     await vi.advanceTimersByTimeAsync(INSIGHTS_POLL_MS)
     await flushPromises()
     expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(2)
@@ -185,6 +200,7 @@ describe('repository insights', () => {
     await flushPromises()
     expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe('provider_not_found: Requested item was deleted')
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('No commits in this date range.')
   })
 
   it('preserves a typed progress failure instead of reporting repository loss', async () => {

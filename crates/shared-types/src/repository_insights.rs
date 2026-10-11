@@ -294,6 +294,12 @@ pub enum RepositoryActivity {
         indexed_count: u64,
         #[serde(rename = "isComplete")]
         is_complete: bool,
+        #[serde(rename = "countsComplete")]
+        counts_complete: bool,
+        #[serde(rename = "lineIndexedCount")]
+        line_indexed_count: u64,
+        #[serde(rename = "linesComplete")]
+        lines_complete: bool,
         calendar: Vec<ActivityDay>,
         #[serde(rename = "punchCard")]
         punch_card: Vec<ActivityPunch>,

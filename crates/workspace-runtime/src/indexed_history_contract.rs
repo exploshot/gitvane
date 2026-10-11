@@ -473,6 +473,10 @@ impl ReadResult {
                 Self::RepositoryActivity(RepositoryActivity::Ready {
                     snapshot: actual,
                     indexed_count,
+                    is_complete,
+                    counts_complete,
+                    line_indexed_count,
+                    lines_complete,
                     calendar,
                     punch_card,
                     volume,
@@ -483,6 +487,8 @@ impl ReadResult {
                 ReadOperation::RepositoryActivity { snapshot: requested, query },
             ) => {
                 actual == requested
+                    && (!*is_complete || *counts_complete && *lines_complete)
+                    && line_indexed_count <= indexed_count
                     && calendar.len() as i64 <= query.through_day - query.from_day + 1
                     && calendar.windows(2).all(|pair| pair[0].day < pair[1].day)
                     && calendar.iter().all(|day| {

@@ -1,34 +1,21 @@
-import { computed, nextTick, ref, watch } from 'vue'
-import { isRecord } from '@/composables/validation'
-import { isSchedulerSaturated } from '@/utils/ipcError'
-import { computeStackLaneLayout } from '@/composables/stackLaneLayout'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_STEP_LABELS, STACK_ACTION_LABELS, STACK_OUTCOME_COLORS, STACK_VERDICT_COLORS, STACK_ACTIVITY_LABELS, STACK_ACTIVITY_STATE_LABELS } from '@/constants/stackView'
-import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
-import { STACK_OUTCOME_LABELS } from '@/constants/stackView'
-import { relativeShort } from '@/composables/useRelativeTime'
-import { isStackScopeExclusion, computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackTreeNodes, stackNodeDepth, resolutionDetailForBranch, resolutionTierForBranch, skippedStackBranches } from '@/composables/useStackPlan'
-import {
-  FOREIGN_STACK_TOOL_LABELS,
-  STACK_ABORTABLE_OPERATION_STATES,
-  STACK_ANCHOR_VERDICT_EXPLAINERS,
-  STACK_COPY,
-  STACK_JOIN_GATE_LABELS,
-  STACK_JOIN_GATE_TONES,
-  STACK_OPERATION_STATE_LABELS,
-  STACK_OPERATION_STATE_TONES,
-  STACK_OPERATION_HISTORY_LIMIT,
-  STACK_RESTORE_POINT_CHECKOUT_STALE,
-  STACK_RESTORE_POINT_REFUSAL_COPY,
-  STACK_SHORT_OID_LENGTH,
-  STACK_UNDOABLE_OPERATION_STATES,
-} from '@/constants/stacks'
-import { useRepositoryStore } from '@/stores/repository'
-import { useProvidersStore } from '@/stores/providers'
-import { openChangeRequestInBrowser } from '@/api/remoteBranchReview'
-import { isStaleCheckoutRefusal, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
-import type { IpcError, StackProviderProjection, Stack, StackBranchSummary, StackMergeBaseCollapse, StackNavigationJoin, StackNodePreviewVerdict, StackNodeOutcome, StackOperation, StackResolutionDetail, StackResolutionTier } from '@/types/generated/bindings'
+import { reportComponentFailure, schedulerFailureMessage } from '@/composables/componentFailureRouting';
+import { useStackPanelPresentation } from '@/composables/useStackPanelPresentation';
+import { useStackPanelOperations } from '@/composables/useStackPanelOperations';
+import { computed, nextTick, ref, watch } from 'vue';
+import { isRecord } from '@/composables/validation';
+import { computeStackLaneLayout } from '@/composables/stackLaneLayout';
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask';
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
+import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_STEP_LABELS, STACK_ACTION_LABELS, STACK_OUTCOME_COLORS, STACK_VERDICT_COLORS } from '@/constants/stackView';
+import { STACK_OUTCOME_LABELS } from '@/constants/stackView';
+import { isStackScopeExclusion, computeStackNextSteps, orderStackTreeNodes, stackNodeDepth, skippedStackBranches } from '@/composables/useStackPlan';
+import { STACK_ABORTABLE_OPERATION_STATES, STACK_COPY, STACK_JOIN_GATE_LABELS, STACK_JOIN_GATE_TONES, STACK_OPERATION_STATE_TONES, STACK_OPERATION_HISTORY_LIMIT, STACK_RESTORE_POINT_CHECKOUT_STALE, STACK_RESTORE_POINT_REFUSAL_COPY, STACK_SHORT_OID_LENGTH, STACK_UNDOABLE_OPERATION_STATES } from '@/constants/stacks';
+import { useRepositoryStore } from '@/stores/repository';
+import { useProvidersStore } from '@/stores/providers';
+import { openChangeRequestInBrowser } from '@/api/remoteBranchReview';
+import { isStaleCheckoutRefusal, useStacksStore } from '@/stores/stacks';
+import type { IpcError, StackProviderProjection, StackBranchSummary, StackNodeOutcome, StackOperation } from '@/types/generated/bindings';
+
 
 type StackPanelEmit = {
   (event: 'openHistory', oid: string): void
@@ -42,6 +29,7 @@ export function operationBranchNames(entry: StackOperation): string[] {
 export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit: StackPanelEmit) {
 
   const stacks = useStacksStore()
+  const backgroundTasks = useBackgroundTasksStore()
   const repository = useRepositoryStore()
   const providers = useProvidersStore()
   const state = computed(() => stacks.stateFor(props.repoPath))
@@ -61,13 +49,13 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
   }, { immediate: true, flush: 'sync' })
   useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.loadState === 'loading',
     repoPath: () => props.repoPath, subject: () => STACK_COPY.loading,
-    failure: () => isSchedulerSaturated(state.value.loadError) ? null : state.value.loadError?.message ?? null })
+    failure: () => schedulerFailureMessage(state.value.loadError) })
   useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.adoptionBusy,
     repoPath: () => props.repoPath, subject: () => STACK_COPY.discoveryAdopt,
-    failure: () => isSchedulerSaturated(state.value.adoptionError) ? null : state.value.adoptionError?.message ?? null })
+    failure: () => schedulerFailureMessage(state.value.adoptionError) })
   useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.branchSummaryState === 'loading',
     repoPath: () => props.repoPath, subject: () => STACK_ROW_COPY.branchDetailsLoading,
-    identityKey: () => stack.value?.id ?? null, failure: () => isSchedulerSaturated(state.value.branchSummaryError) ? null : state.value.branchSummaryError?.message ?? null })
+    identityKey: () => stack.value?.id ?? null, failure: () => schedulerFailureMessage(state.value.branchSummaryError) })
   useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.restorePointLoadState === 'loading',
     repoPath: () => props.repoPath, subject: () => STACK_COPY.restorePointsLoading })
   const branchSummaries = computed(() => new Map(state.value.branchSummaries.map((row) => [row.branchName, row])))
@@ -86,7 +74,7 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
       && state.value.reconciliationPending[stack.value.id] === true,
     repoPath: () => props.repoPath, subject: () => STACK_ROW_COPY.checkingStates,
     identityKey: () => stack.value?.id ?? null,
-    failure: () => stack.value === null || isSchedulerSaturated(state.value.reconciliationErrors[stack.value.id]) ? null : state.value.reconciliationErrors[stack.value.id]?.message ?? null })
+    failure: () => stack.value === null ? null : schedulerFailureMessage(state.value.reconciliationErrors[stack.value.id]) })
   watch([() => props.repoPath, () => stack.value?.id, () => props.repoPath === null ? null : stacks.revisions[props.repoPath],
     () => state.value.repositoryLoadGeneration], ([repoPath]) => {
     expandedCommits.value = []
@@ -112,8 +100,7 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
   async function checkoutStackBranch(branchName: string): Promise<void> {
     if (mutationBusy.value) return
     if (!await repository.checkoutBranch(branchName)) {
-      useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
-        subject: STACK_ROW_COPY.checkout, identityKey: branchName }, STACK_ROW_COPY.checkoutFailed, null)
+      reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_ROW_COPY.checkout, identityKey: branchName }, STACK_ROW_COPY.checkoutFailed)
       return
     }
     if (props.repoPath !== null && stack.value !== null) await stacks.readBranchSummaries(props.repoPath, stack.value)
@@ -140,8 +127,7 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
   function openHistory(branchName: string): void {
     const tip = rowSummary(branchName)?.tipOid
     if (tip === null || tip === undefined) {
-      useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
-        subject: STACK_ROW_COPY.openHistory, identityKey: branchName }, STACK_ROW_COPY.historyUnavailable, null)
+      reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_ROW_COPY.openHistory, identityKey: branchName }, STACK_ROW_COPY.historyUnavailable)
       return
     }
     emit('openHistory', tip)
@@ -150,8 +136,7 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
   function openDiff(branchName: string): void {
     const row = rowSummary(branchName)
     if (row === null || row.tipOid === null || row.baseOid === null) {
-      useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
-        subject: STACK_ROW_COPY.openDiff, identityKey: branchName }, STACK_ROW_COPY.diffUnavailable, null)
+      reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_ROW_COPY.openDiff, identityKey: branchName }, STACK_ROW_COPY.diffUnavailable)
       return
     }
     emit('openDiff', row.baseOid, row.tipOid)
@@ -162,15 +147,13 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
     if (binding === null || binding === undefined) return
     const account = providers.accounts.find((candidate) => candidate.kind === binding.provider && candidate.providerAccountId === binding.accountId)
     if (account === undefined) {
-      useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
-        subject: STACK_ROW_COPY.openPullRequest, identityKey: branchName }, STACK_ROW_COPY.prOpenFailed, null)
+      reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_ROW_COPY.openPullRequest, identityKey: branchName }, STACK_ROW_COPY.prOpenFailed)
       return
     }
     try {
       await openChangeRequestInBrowser(account.connectionId, binding.remoteRepositoryId, binding.changeRequestNumber)
     } catch {
-      useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
-        subject: STACK_ROW_COPY.openPullRequest, identityKey: branchName }, STACK_ROW_COPY.prOpenFailed, null)
+      reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_ROW_COPY.openPullRequest, identityKey: branchName }, STACK_ROW_COPY.prOpenFailed)
     }
   }
 
@@ -178,8 +161,7 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
     try {
       await navigator.clipboard.writeText(branchName)
     } catch {
-      useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
-        subject: STACK_ROW_COPY.copyName, identityKey: branchName }, STACK_ROW_COPY.copyFailed, null)
+      reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_ROW_COPY.copyName, identityKey: branchName }, STACK_ROW_COPY.copyFailed)
     }
   }
   const nativeChildByBranch = ref<StackProviderProjection['nativeChildByBranch']>({})
@@ -240,7 +222,7 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
   })
   useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.createBusy,
     repoPath: () => props.repoPath, subject: () => STACK_VIEW_COPY.createStackProgress,
-    failure: () => isSchedulerSaturated(state.value.createError) ? null : state.value.createError?.message ?? null })
+    failure: () => schedulerFailureMessage(state.value.createError) })
 
   function openCreateStack(): void {
     createStackOpen.value = true
@@ -253,14 +235,12 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
     if (props.repoPath === null || !repositoryReady.value) return
     const name = createStackName.value.trim()
     if (name.length === 0) {
-      useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
-        subject: STACK_VIEW_COPY.createStackProgress, identityKey: 'name' }, STACK_VIEW_COPY.createStackNameRequired, null)
+      reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_VIEW_COPY.createStackProgress, identityKey: 'name' }, STACK_VIEW_COPY.createStackNameRequired)
       return
     }
     if (!createStackBranches.value.includes(createStackTrunk.value) ||
       !createStackInitialBranches.value.includes(createStackBranch.value)) {
-      useBackgroundTasksStore().recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
-        subject: STACK_VIEW_COPY.createStackProgress, identityKey: 'branch' }, STACK_VIEW_COPY.createStackBranchRequired, null)
+      reportComponentFailure(backgroundTasks, { repoPath: props.repoPath, subject: STACK_VIEW_COPY.createStackProgress, identityKey: 'branch' }, STACK_VIEW_COPY.createStackBranchRequired)
       return
     }
     if (await stacks.createStack(props.repoPath, name, createStackTrunk.value, createStackBranch.value)) {
@@ -286,126 +266,6 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
   const timeline = computed(() => Object.values(state.value.operationsByStack).flat()
     .sort((a, b) => b.updatedAtUnixMs - a.updatedAtUnixMs)
     .slice(0, STACK_OPERATION_HISTORY_LIMIT))
-  const modeOptions = [
-    { value: 'native', label: STACK_VIEW_COPY.native },
-    { value: 'tree', label: STACK_VIEW_COPY.tree },
-    { value: 'overview', label: STACK_VIEW_COPY.overview },
-  ] as const
-  function chooseMode(mode: typeof modeOptions[number]['value']): void {
-    presentationMode.value = mode
-  }
-
-  function stackTitle(candidate: Stack): string {
-    return candidate.displayName ?? STACK_VIEW_COPY.unnamedStack
-  }
-
-  function beginRename(): void {
-    if (stack.value === null) return
-    titleDraft.value = stack.value.displayName ?? ''
-    titleRequired.value = false
-    renameAttempted.value = false
-    editingTitle.value = true
-  }
-
-  async function saveStackName(): Promise<void> {
-    if (props.repoPath === null || stack.value === null) return
-    const displayName = titleDraft.value.trim()
-    titleRequired.value = displayName.length === 0
-    if (titleRequired.value) return
-    renameAttempted.value = true
-    if (await stacks.renameStack(props.repoPath, stack.value, displayName)) editingTitle.value = false
-  }
-
-  function stackFork(candidate: Stack): string {
-    const root = candidate.edges.find((edge) => edge.primary && edge.parentBranch === candidate.trunkBranch)
-    return root?.forkOid.slice(0, STACK_SHORT_OID_LENGTH) ?? ''
-  }
-
-  function stackHealth(candidate: Stack): 'healthy' | 'attention' | 'unavailable' {
-    const outcomes = state.value.reconciliationByStack[candidate.id] ?? []
-    if (state.value.loadState !== 'ready' || repository.repoPath !== props.repoPath || repository.loadState !== 'ready' ||
-      !repository.branchesLoaded || repository.branchLoadError !== null ||
-      !branchTips.value.has(candidate.trunkBranch) || outcomes.length !== candidate.nodes.length ||
-      state.value.reconciliationErrors[candidate.id]) return 'unavailable'
-    return outcomes.some((entry) => entry.outcome.kind !== 'inSync') ? 'attention' : 'healthy'
-  }
-
-  function branchParent(branchName: string): { name: string; fork: string } | null {
-    const edge = stack.value?.edges.find((candidate) => candidate.primary && candidate.childBranch === branchName)
-    return edge === undefined ? null : { name: edge.parentBranch, fork: edge.forkOid.slice(0, STACK_SHORT_OID_LENGTH) }
-  }
-
-  function pullRequestStatus(branchName: string): { label: string; tone: 'passed' | 'neutral' | 'draft'; unavailable: boolean } {
-    const binding = stack.value?.nodes.find((node) => node.branchName === branchName)?.providerBinding
-    if (binding === null || binding === undefined) return { label: STACK_VIEW_COPY.noPullRequest, tone: 'draft', unavailable: false }
-    const row = state.value.branchSummaryState === 'ready' ? rowSummary(branchName) : null
-    const summary = row !== null && row.unavailable === null ? row.pullRequest : null
-    if (summary === null || summary === undefined || summary.stale) return { label: '', tone: 'neutral', unavailable: true }
-    const ciPassed = summary.ciStatus === 'passed'
-    return {
-      label: STACK_VIEW_COPY.pullRequestChip(binding.changeRequestNumber, summary.state, ciPassed ? STACK_VIEW_COPY.ciShort : null),
-      tone: summary.state === 'open' && ciPassed ? 'passed' : 'neutral', unavailable: false,
-    }
-  }
-
-  function pullRequestDetail(branchName: string): { label: string; tone: 'passed' | 'neutral' | 'draft' } {
-    const binding = stack.value?.nodes.find((node) => node.branchName === branchName)?.providerBinding
-    if (binding === null || binding === undefined) return { label: STACK_VIEW_COPY.noPullRequest, tone: 'draft' }
-    const status = pullRequestStatus(branchName)
-    if (status.unavailable) return status
-    const summary = rowSummary(branchName)?.pullRequest
-    if (summary === null || summary === undefined) return { label: '', tone: 'neutral' }
-    return { label: STACK_VIEW_COPY.pullRequestDetail(binding.changeRequestNumber, summary.state, summary.ciStatus === 'passed'), tone: status.tone }
-  }
-
-
-  function timelineLabel(entry: StackOperation): string {
-    return entry.kind === 'restack' && entry.state.kind === 'completed'
-      ? STACK_VIEW_COPY.completeOperation(STACK_ACTIVITY_LABELS.restack, operationBranchNames(entry).length)
-      : operationLabel(entry)
-  }
-
-  function toggleOperation(entryId: string): void {
-    const next = new Set(expandedOperations.value)
-    if (next.has(entryId)) next.delete(entryId)
-    else next.add(entryId)
-    expandedOperations.value = next
-  }
-
-  function relativeTimestamp(milliseconds: number): string {
-    if (dateTime(milliseconds) === undefined) return ''
-    return relativeShort(Math.floor(milliseconds / MILLISECONDS_PER_SECOND), Date.now())
-  }
-
-  function dateTime(milliseconds: number): string | undefined {
-    const date = new Date(milliseconds)
-    return Number.isFinite(date.getTime()) ? date.toISOString() : undefined
-  }
-
-  async function openImport(): Promise<void> {
-    if (props.repoPath === null) return
-    await stacks.detectImportable(props.repoPath)
-    if (state.value.importDetection.kind === 'importable') importReview.value = true
-    else if (state.value.importDetectionError === null) useBackgroundTasksStore().warn({
-      kind: 'component-progress', repoPath: props.repoPath, subject: STACK_VIEW_COPY.importUnavailable,
-    }, STACK_VIEW_COPY.importUnavailable)
-  }
-
-
-  function walkBranch(offset: number): void {
-    const node = orderedNodes.value[walkPosition.value + offset]
-    if (node !== undefined) selectedBranch.value = node.branchName
-  }
-
-  function shapeLabel(candidate: Stack): string {
-    const parents = new Set<string>()
-    for (const edge of candidate.edges.filter((edge) => edge.primary)) {
-      if (parents.has(edge.parentBranch)) return STACK_VIEW_COPY.tree
-      parents.add(edge.parentBranch)
-    }
-    return candidate.edges.some((edge) => !edge.primary) ? STACK_VIEW_COPY.tree : STACK_VIEW_COPY.linear
-  }
-
   const canonicalStepOrder = computed(() => stack.value === null ? []
     : state.value.reconciliationByStack[stack.value.id]?.map((entry) => entry.branchName) ?? [])
 
@@ -526,187 +386,25 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
     { heading: STACK_COPY.recoveryRecoverableHeading, operations: state.value.recoverableOperations },
   ].filter((group) => group.operations.length > 0))
 
-  function provenanceLabel(candidate: Stack): string {
-    if (candidate.provenance.kind === 'imported') {
-      return STACK_COPY.provenanceImported(FOREIGN_STACK_TOOL_LABELS[candidate.provenance.record.snapshot.tool])
-    }
-    if (candidate.provenance.kind === 'discoveredFromProvider') {
-      return STACK_COPY.provenanceDiscovered(candidate.provenance.provider)
-    }
-    return STACK_COPY.provenanceNative
-  }
-
-  function nodeVerdict(branchName: string): StackNodePreviewVerdict | null {
-    return state.value.preview?.nodes.find((node) => node.branchName === branchName)?.verdict ?? null
-  }
-
-  function nodeMergeBaseCollapse(branchName: string): StackMergeBaseCollapse | null {
-    if (state.value.preview !== null) {
-      return mergeBaseCollapseForBranch(state.value.preview, branchName)
-    }
-    return operation.value === null ? null : mergeBaseCollapseForOperation(operation.value, branchName)
-  }
-
-  // see NGG-427
-  const pausedAnchorCollapse = computed<StackMergeBaseCollapse | null>(() =>
-    selectedPause.value === null ? null : nodeMergeBaseCollapse(selectedPause.value.branchName))
-  const pausedAnchorDecline = computed(() => declinedAnchorVerdict(pausedAnchorCollapse.value))
-  const pausedAnchorExplanation = computed(() => {
-    const collapse = pausedAnchorCollapse.value
-    const verdict = pausedAnchorDecline.value
-    return collapse === null || verdict === null ? null : STACK_ANCHOR_VERDICT_EXPLAINERS[verdict](collapse)
+  const { modeOptions, chooseMode, stackTitle, beginRename, saveStackName, stackFork, stackHealth,
+    branchParent, pullRequestStatus, pullRequestDetail, timelineLabel, toggleOperation,
+    relativeTimestamp, dateTime, openImport, walkBranch, shapeLabel, provenanceLabel,
+    nodeVerdict, nodeMergeBaseCollapse, pausedAnchorDecline, pausedAnchorExplanation,
+    pausedAnchorReparentLabel, pausedAnchorNextStep, nodeResolutionTier, nodeResolutionDetail,
+    nodeJoin, operationLabel } = useStackPanelPresentation({
+    props, stacks, repository, state, stack, branchTips, rowSummary, operationBranchNames, expandedOperations,
+    selectedBranch, presentationMode, titleDraft, titleRequired, renameAttempted, editingTitle,
+    importReview, orderedNodes, walkPosition, operation, selectedPause, visibleReconciliationError,
+    skippedRows,
   })
-  const pausedAnchorReparentLabel = computed(() => {
-    const banner = state.value.upstreamMergeBanner
-    const pause = selectedPause.value
-    if (pause === null || banner === null || pausedAnchorDecline.value === null) return null
-    if (!upstreamMergeReparentOffered(banner) || banner.edge.childBranch !== pause.branchName) return null
-    return STACK_COPY.upstreamMergeReparentAction(banner.edge.childBranch, banner.newBaseBranch)
+  const { selectRecovery, canRecoverSubmission, recoverSubmission, prepareTimelineUndo, selectStack,
+    buildPreview, applyRestack, previewSubmission, confirmSubmission, cancelSubmissionPreview,
+    continueNode, skipNode, abortOperation, reparentPausedBranch, undoRestack, restorePoint,
+    refreshStaleCheckout, refreshRestorePointCheckout } = useStackPanelOperations({
+    props, stacks, state, stack, operation, mutationBusy, canUndo, importReview, previewDismissed,
+    confirmingUndo, confirmingCheckoutRefresh, confirmingRestorePointId,
+    confirmingRestorePointRefreshId, continueUpstreamMergeScan,
   })
-  const pausedAnchorNextStep = computed(() => {
-    if (pausedAnchorDecline.value === null) return null
-    return pausedAnchorReparentLabel.value === null
-      ? STACK_COPY.anchorDeclineNoReparent
-      : STACK_COPY.anchorDeclineReparentNextStep
-  })
-
-  function nodeResolutionTier(branchName: string): StackResolutionTier | null {
-    return operation.value === null || skippedRows.value.has(branchName) ? null : resolutionTierForBranch(operation.value, branchName)
-  }
-
-  function nodeResolutionDetail(branchName: string): StackResolutionDetail | null {
-    return operation.value === null ? null : resolutionDetailForBranch(operation.value, branchName)
-  }
-
-  function nodeJoin(branchName: string): StackNavigationJoin | null {
-    if (visibleReconciliationError.value !== null) return null
-    return state.value.joinNavigation[branchName]?.join ?? null
-  }
-
-  function operationLabel(candidate: StackOperation): string {
-    if (candidate.kind !== 'restack') {
-      const label = candidate.steps.some((step) => step.state === 'uncertain')
-        ? STACK_STEP_LABELS.uncertain : STACK_ACTIVITY_STATE_LABELS[candidate.state.kind]
-      return `${STACK_ACTIVITY_LABELS[candidate.kind]} · ${label}`
-    }
-    if (candidate.state.kind === 'paused') {
-      const branchName = candidate.state.pauses[0]?.branchName ?? ''
-      return branchName === '' ? STACK_OPERATION_STATE_LABELS.paused : STACK_COPY.operationPaused(branchName)
-    }
-    const skipped = skippedStackBranches(candidate, state.value.stacks.find((entry) => entry.id === candidate.stackId) ?? null)
-    if (candidate.state.kind === 'completed' && skipped.roots.length > 0) {
-      return STACK_COPY.completedWithSkipped(skipped.roots.join(', '), skipped.branches.size - skipped.roots.length)
-    }
-    return STACK_OPERATION_STATE_LABELS[candidate.state.kind]
-  }
-
-  function selectRecovery(entry: StackOperation): void {
-    if (props.repoPath === null) return
-    importReview.value = false
-    stacks.selectRecovery(props.repoPath, entry)
-  }
-
-  function canRecoverSubmission(entry: StackOperation): boolean {
-    return entry.kind === 'submit' && entry.state.kind === 'failed'
-      && entry.steps.filter((step) => step.state === 'uncertain').length === 1
-      && entry.steps.some((step) => step.state === 'uncertain' && step.action.kind === 'leasePush')
-  }
-
-  async function recoverSubmission(entry: StackOperation): Promise<void> {
-    if (props.repoPath === null || mutationBusy.value || !canRecoverSubmission(entry)) return
-    selectRecovery(entry)
-    await stacks.recoverSubmission(props.repoPath, entry.id)
-  }
-
-  async function prepareTimelineUndo(entry: StackOperation): Promise<void> {
-    if (props.repoPath === null || mutationBusy.value) return
-    selectRecovery(entry)
-    await nextTick()
-    if (operation.value?.id === entry.id && canUndo.value) confirmingUndo.value = true
-  }
-
-  async function selectStack(stackId: string): Promise<void> {
-    if (props.repoPath === null) return
-    importReview.value = false
-    stacks.selectStack(props.repoPath, stackId)
-  }
-
-  async function buildPreview(rootBranch: string | null = null): Promise<void> {
-    if (props.repoPath === null || stack.value === null) return
-    stacks.cancelSubmissionPreview(props.repoPath)
-    previewDismissed.value = false
-    await stacks.previewRestack(props.repoPath, stack.value, rootBranch)
-  }
-
-  async function applyRestack(): Promise<void> {
-    if (props.repoPath === null || stack.value === null || state.value.preview === null) return
-    await stacks.applyRestack(props.repoPath, stack.value, state.value.preview)
-  }
-
-  async function previewSubmission(rootBranch: string | null = null): Promise<void> {
-    if (props.repoPath === null || stack.value === null) return
-    previewDismissed.value = true
-    await stacks.previewSubmission(props.repoPath, stack.value, rootBranch)
-  }
-
-  async function confirmSubmission(): Promise<void> {
-    const preview = state.value.submissionPreview
-    if (props.repoPath === null || preview === null) return
-    await stacks.confirmSubmission(props.repoPath, preview)
-  }
-
-  function cancelSubmissionPreview(): void {
-    if (props.repoPath === null) return
-    stacks.cancelSubmissionPreview(props.repoPath)
-  }
-
-  async function continueNode(branchName: string): Promise<void> {
-    if (props.repoPath === null || operation.value === null) return
-    await stacks.continueNode(props.repoPath, operation.value.id, branchName)
-  }
-
-  async function skipNode(branchName: string): Promise<void> {
-    if (props.repoPath === null || operation.value === null) return
-    await stacks.skipNode(props.repoPath, operation.value.id, branchName)
-  }
-
-  async function abortOperation(): Promise<void> {
-    if (props.repoPath === null || operation.value === null) return
-    await stacks.abortOperation(props.repoPath, operation.value.id)
-  }
-
-  async function reparentPausedBranch(): Promise<void> {
-    const repoPath = props.repoPath
-    if (repoPath === null) return
-    if (await stacks.reparentOntoMergedUpstream(repoPath)) await continueUpstreamMergeScan()
-  }
-
-  async function undoRestack(): Promise<void> {
-    if (props.repoPath === null || operation.value === null) return
-    if (await stacks.restoreBackup(props.repoPath, operation.value.id)) confirmingUndo.value = false
-  }
-
-  async function restorePoint(operationId: string): Promise<void> {
-    if (props.repoPath === null) return
-    const point = state.value.restorePoints.find((candidate) => candidate.operationId === operationId)
-    if (point?.status.kind !== 'restorable') return
-    await stacks.restoreBackup(props.repoPath, operationId)
-    confirmingRestorePointId.value = null
-  }
-
-  async function refreshStaleCheckout(): Promise<void> {
-    if (props.repoPath === null || state.value.restoreAttemptOperationId === null) return
-    await stacks.refreshStaleCheckouts(props.repoPath, state.value.restoreAttemptOperationId)
-    confirmingCheckoutRefresh.value = false
-  }
-
-  async function refreshRestorePointCheckout(operationId: string): Promise<void> {
-    if (props.repoPath === null) return
-    const point = state.value.restorePoints.find((candidate) => candidate.operationId === operationId)
-    if (point?.status.kind !== 'refused' || point.status.reason !== STACK_RESTORE_POINT_CHECKOUT_STALE) return
-    await stacks.refreshStaleCheckouts(props.repoPath, operationId)
-    confirmingRestorePointRefreshId.value = null
-  }
 
   return {
     stacks,

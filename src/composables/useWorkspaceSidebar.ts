@@ -1,54 +1,49 @@
-import { storeToRefs } from 'pinia'
-import { computed, nextTick, ref, watch } from 'vue'
-import { listAgentWorktreeOwners } from '@/api/agentRuns'
-import { CONTEXT_MENU_COPY, conditionalItem, menuItem, menuSeparator } from '@/constants/contextMenu'
-import type { ContextMenuAction } from '@/constants/contextMenu'
+import { schedulerFailureMessage } from '@/composables/componentFailureRouting';
+import { useSidebarComparison } from '@/composables/useSidebarComparison';
+import { useSidebarWorktreeOwners } from '@/composables/useSidebarWorktreeOwners';
+import { useSidebarTreeNavigation } from '@/composables/useSidebarTreeNavigation';
+import { storeToRefs } from 'pinia';
+import { computed, ref, watch } from 'vue';
+import { CONTEXT_MENU_COPY, conditionalItem, menuItem, menuSeparator } from '@/constants/contextMenu';
+import type { ContextMenuAction } from '@/constants/contextMenu';
+
 import GcSaveStashForm from '@/components/molecules/GcSaveStashForm.vue'
 import GcSubtreeDialogs from '@/components/organisms/GcSubtreeDialogs.vue'
-import { explorerSectionKey, explorerStickySection, explorerTreeItemPositions, explorerTreeKeyTarget, EXPLORER_TREE_KEYS, isExpandableRow } from '@/composables/explorerTree'
-import type { ExplorerNoteAction, ExplorerNoteTone, ExplorerTreeItemAttrs, ExplorerTreeRow } from '@/composables/explorerTree'
-import { useExplorer } from '@/composables/useExplorer'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { useExplorerTreeRows } from '@/composables/useExplorerTreeRows'
-import { useRepositoryProviderAccount } from '@/composables/repositoryProviderLink'
-import type { ExplorerWorktree } from '@/composables/useExplorer'
-import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
-import { classifyRemoteProvider, repositoryPathFromSanitizedRemoteUrl } from '@/composables/useRemoteProvider'
-import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
-import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
-import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
-import { useScrollOverflowCue } from '@/composables/useScrollOverflowCue'
-import { useStashDropConfirmation } from '@/composables/useStashDropConfirmation'
-import { useWorktreeActions } from '@/composables/useWorktreeActions'
-import type { WorktreeRow } from '@/composables/useWorktrees'
-import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
-import {
-  EXPLORER_COPY, EXPLORER_FETCH_DOWNLOAD_TAGS, EXPLORER_FETCH_PRUNE, EXPLORER_LIST_OVERSCAN_ROWS,
-  EXPLORER_PR_VIEWS_EXPANSION_KEY, EXPLORER_REF_ROW_HEIGHT_PX, EXPLORER_TREE_INDENT_PX, EXPLORER_TREE_INSET_PX,
-} from '@/constants/explorer'
-import type { ExplorerSectionId } from '@/constants/explorer'
-import { REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
-import type { SubmoduleLoadState } from '@/composables/useSubmodules'
-import { SUBMODULE_COPY, SUBMODULE_PRESENCE_LABELS } from '@/constants/submodules'
-import { STASH_COPY } from '@/constants/stash'
-import { WORKTREE_COPY } from '@/constants/worktrees'
-import { AGENT_RUN_COPY } from '@/constants/agentRuns'
-import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
-import { useRepositoryStore } from '@/stores/repository'
-import { useShellStore } from '@/stores/shell'
-import { useSavedPrViewsStore } from '@/stores/savedPrViews'
-import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegration'
-import { useBranchIntegrationStore } from '@/stores/branchIntegration'
-import type { StashLoadState } from '@/stores/stash'
-import { useWorkspaceStore } from '@/stores/workspace'
-import { useMessagesStore } from '@/stores/messages'
-import type { AgentRunId, BranchRef, DiffFile, IpcError, StashEntry, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings'
-import { diffFilePath } from '@/composables/useDiffStats'
-import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
-import { isSchedulerSaturated } from '@/utils/ipcError'
-import { DIFF_COPY } from '@/constants/diff'
-import { validateDiffFiles } from '@/composables/useDiffValidation'
-
+import type { ExplorerNoteAction, ExplorerNoteTone, ExplorerTreeItemAttrs } from '@/composables/explorerTree';
+import { useExplorer } from '@/composables/useExplorer';
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask';
+import { useExplorerTreeRows } from '@/composables/useExplorerTreeRows';
+import { useRepositoryProviderAccount } from '@/composables/repositoryProviderLink';
+import type { ExplorerWorktree } from '@/composables/useExplorer';
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents';
+import { classifyRemoteProvider, repositoryPathFromSanitizedRemoteUrl } from '@/composables/useRemoteProvider';
+import { useRepositoryCommands } from '@/composables/useRepositoryCommands';
+import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation';
+import { useStashDropConfirmation } from '@/composables/useStashDropConfirmation';
+import { useWorktreeActions } from '@/composables/useWorktreeActions';
+import type { WorktreeRow } from '@/composables/useWorktrees';
+import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy';
+import { EXPLORER_COPY, EXPLORER_FETCH_DOWNLOAD_TAGS, EXPLORER_FETCH_PRUNE, EXPLORER_PR_VIEWS_EXPANSION_KEY, EXPLORER_REF_ROW_HEIGHT_PX } from '@/constants/explorer';
+import type { ExplorerSectionId } from '@/constants/explorer';
+import { REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView';
+import type { SubmoduleLoadState } from '@/composables/useSubmodules';
+import { SUBMODULE_COPY, SUBMODULE_PRESENCE_LABELS } from '@/constants/submodules';
+import { STASH_COPY } from '@/constants/stash';
+import { WORKTREE_COPY } from '@/constants/worktrees';
+import { AGENT_RUN_COPY } from '@/constants/agentRuns';
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections';
+import { useRepositoryStore } from '@/stores/repository';
+import { useShellStore } from '@/stores/shell';
+import { useSavedPrViewsStore } from '@/stores/savedPrViews';
+import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegration';
+import { useBranchIntegrationStore } from '@/stores/branchIntegration';
+import type { StashLoadState } from '@/stores/stash';
+import { useWorkspaceStore } from '@/stores/workspace';
+import { useMessagesStore } from '@/stores/messages';
+import type { BranchRef, IpcError, StashEntry, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings';
+import { diffFilePath } from '@/composables/useDiffStats';
+import { visibleRepositoryText } from '@/utils/visibleRepositoryText';
+import { DIFF_COPY } from '@/constants/diff';
 export type WorkspaceSidebarProps = {
   collapsed?: boolean
   managingWorktrees?: boolean
@@ -160,130 +155,25 @@ export function useWorkspaceSidebar(props: Readonly<Required<WorkspaceSidebarPro
   const { repoPath, displayRepositoryPath, repositoryName, localBranches, branchesLoaded, remoteEntries, remoteEntriesLoaded, branchLoadError, remoteEntriesError, loadState, tags, status, worktreeRows, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
   useBackgroundStatusTask({ kind: 'component-progress', active: () => props.stashState === 'loading',
     repoPath: () => repoPath.value, subject: () => STASH_COPY.loading,
-    failure: () => isSchedulerSaturated(props.stashError) ? null : props.stashError?.message ?? null })
+    failure: () => schedulerFailureMessage(props.stashError) })
   useBackgroundStatusTask({ kind: 'component-progress', active: () => worktreeLoadState.value === 'loading' && !props.managingWorktrees,
     repoPath: () => repoPath.value, subject: () => WORKTREE_COPY.loading,
-    failure: () => isSchedulerSaturated(worktreeError.value) ? null : worktreeError.value?.message ?? null })
+    failure: () => schedulerFailureMessage(worktreeError.value) })
   const shell = useShellStore()
-  const agentRunOwners = ref<Record<string, AgentRunId>>({})
-  let ownerGeneration = 0
-  watch(() => [repoPath.value, worktreeLoadState.value, JSON.stringify(worktreeRows.value.map(row => row.worktree.path))] as const, async ([path, state]) => {
-    const generation = ++ownerGeneration
-    agentRunOwners.value = {}
-    if (path === null || (state !== 'ready' && state !== 'error')) return
-    try {
-      const snapshot = await listAgentWorktreeOwners(path)
-      if (generation !== ownerGeneration || snapshot.state !== 'available') return
-      const owners: Record<string, AgentRunId> = {}
-      for (const row of snapshot.value.rows) {
-        if (row.availability === 'available' && row.owner?.worktreePath === row.worktree.path) {
-          owners[row.worktree.path] = row.owner.runId
-        }
-      }
-      agentRunOwners.value = owners
-    } catch {
-      if (generation === ownerGeneration) agentRunOwners.value = {}
-    }
-  }, { immediate: true })
-  async function openOwnerRun(worktreePath: string, expectedRunId: AgentRunId | undefined): Promise<void> {
-    const path = repoPath.value
-    if (path === null || expectedRunId === undefined) return
-    try {
-      const snapshot = await listAgentWorktreeOwners(path)
-      if (repoPath.value !== path) return
-      if (snapshot.state !== 'available') {
-        agentRunOwners.value = {}
-        return
-      }
-      const row = snapshot.value.rows.find(candidate => candidate.worktree.path === worktreePath)
-      if (row === undefined || row.availability !== 'available' || row.owner === null || row.owner.worktreePath !== worktreePath || row.owner.runId !== expectedRunId) {
-        agentRunOwners.value = Object.fromEntries(Object.entries(agentRunOwners.value).filter(([candidate]) => candidate !== worktreePath))
-        return
-      }
-      agentRunOwners.value = { ...agentRunOwners.value, [worktreePath]: row.owner.runId }
-      shell.openAgentRun(row.owner.runId)
-    } catch {
-      agentRunOwners.value = {}
-    }
-  }
-  const { entries: prViewEntries, loadState: prViewLoadState } = storeToRefs(useSavedPrViewsStore())
+  const { agentRunOwners, openOwnerRun } = useSidebarWorktreeOwners(store, shell)
   const { accountId: prViewAccountId } = useRepositoryProviderAccount(() => repoPath.value)
+  const { entries: prViewEntries, loadState: prViewLoadState } = storeToRefs(useSavedPrViewsStore())
   const { query: explorerQuery, head, branches, divergence, filteredTags, remotes, workingChanges, trees, treesForBranch } = useExplorer()
-  const scrollBody = ref<HTMLElement | null>(null)
-  const treeScrollTop = ref(0)
   const subtreeDialogs = ref<InstanceType<typeof GcSubtreeDialogs> | null>(null)
   const stashSaveForm = ref<InstanceType<typeof GcSaveStashForm> | null>(null)
-  const pendingSectionReveal = ref<string | null>(null)
   const sessionExpansion = ref<Record<string, boolean>>({})
-  let pendingScroll: { owner: string; offset: number } | null = null
 
-  const comparisonPath = ref<string | null>(null)
-  const comparisonTarget = ref('')
-  const comparisonFiles = ref<DiffFile[]>([])
-  const comparisonSelectedPath = ref<string | null>(null)
-  const comparisonLoading = ref(false)
-  const comparisonLoaded = ref(false)
-  const comparisonError = ref<string | null>(null)
-  useBackgroundStatusTask({ kind: 'component-progress', active: () => comparisonLoading.value,
-    repoPath: () => repoPath.value, subject: () => WORKTREE_COPY.compareLoading,
-    identityKey: () => comparisonPath.value, failure: () => comparisonError.value })
-  let comparisonGeneration = 0
-  const comparisonRefs = computed(() => [...localBranches.value, ...store.remoteBranches, ...tags.value])
-  const comparisonSelectedFile = computed(() => comparisonFiles.value.find(file => diffFilePath(file) === comparisonSelectedPath.value) ?? null)
-
-  function closeComparison(): void {
-    comparisonGeneration += 1
-    comparisonPath.value = null
-    comparisonFiles.value = []
-    comparisonSelectedPath.value = null
-    comparisonError.value = null
-    comparisonLoading.value = false
-    comparisonLoaded.value = false
-  }
-
-  async function loadComparison(): Promise<void> {
-    const path = comparisonPath.value
-    const target = comparisonTarget.value.trim()
-    if (path === null || target.length === 0) return
-    const generation = ++comparisonGeneration
-    comparisonLoading.value = true
-    comparisonLoaded.value = false
-    comparisonError.value = null
-    comparisonFiles.value = []
-    comparisonSelectedPath.value = null
-    try {
-      const result = await store.getWorktreeWipDiff(path, target)
-      if (generation !== comparisonGeneration || comparisonPath.value !== path) return
-      if (result.status === 'error') comparisonError.value = result.error.message
-      else if (!await validateDiffFiles(result.data, () => generation === comparisonGeneration && comparisonPath.value === path)) {
-        if (generation === comparisonGeneration) comparisonError.value = SHELL_COPY.invalidDto
-      } else if (generation === comparisonGeneration && comparisonPath.value === path) {
-        comparisonFiles.value = result.data
-        const first = result.data[0]
-        comparisonSelectedPath.value = first === undefined ? null : diffFilePath(first)
-        comparisonLoaded.value = true
-      }
-    } catch {
-      if (generation === comparisonGeneration) comparisonError.value = WORKTREE_COPY.failed
-    } finally {
-      if (generation === comparisonGeneration) comparisonLoading.value = false
-    }
-  }
-
-  watch(repoPath, closeComparison)
-  watch(comparisonTarget, () => {
-    comparisonGeneration += 1
-    comparisonFiles.value = []
-    comparisonSelectedPath.value = null
-    comparisonError.value = null
-    comparisonLoaded.value = false
-    comparisonLoading.value = false
-  }, { flush: 'sync' })
+  const { comparisonPath, comparisonTarget, comparisonFiles, comparisonSelectedPath,
+    comparisonLoading, comparisonLoaded, comparisonError, comparisonRefs,
+    comparisonSelectedFile, closeComparison, loadComparison } = useSidebarComparison(store)
   const actions = useWorktreeActions()
   const { pending: actionPending, actionError, notice: actionNotice, partialRemoval } = actions
-  const {
-    state: confirmationState, cancel: cancelConfirmation, confirm: confirmRemoval, selectMainline,
-  } = actions.confirmation
+  const { state: confirmationState, cancel: cancelConfirmation, confirm: confirmRemoval, selectMainline } = actions.confirmation
   const preparingRemoval = ref(false)
   const worktreeOpenFailure = ref<string | null>(null)
   const worktreeBusy = computed(() => preparingRemoval.value || worktreeLoadState.value === 'loading' || worktreeMutationPending.value
@@ -424,132 +314,12 @@ export function useWorkspaceSidebar(props: Readonly<Required<WorkspaceSidebarPro
     }
     seenMessages = current
   }, { immediate: true })
-  const headerIndices = computed(() => rows.value.flatMap((row, index) => row.kind === 'section' ? [index] : []))
-  const virtualizer = useFixedRowVirtualizer(rows, EXPLORER_REF_ROW_HEIGHT_PX, EXPLORER_LIST_OVERSCAN_ROWS, { clampScroll: false })
-  const { containerRef: scrollElement, visibleItems: visibleRows, range, totalHeightPx } = virtualizer
-  const overflowCue = useScrollOverflowCue(scrollElement, scrollBody)
-  const sticky = computed(() => explorerStickySection(rows.value, headerIndices.value, treeScrollTop.value, EXPLORER_REF_ROW_HEIGHT_PX))
-  const positions = computed(() => explorerTreeItemPositions(rows.value))
-  const activeTreeKey = ref<string | null>(null)
-  const tabStopKey = computed(() => {
-    const focusable = visibleRows.value.filter(row => row.kind !== 'note')
-    return focusable.some(row => row.key === activeTreeKey.value) ? activeTreeKey.value : focusable[0]?.key ?? null
+  const { scrollBody, scrollElement, visibleRows, range, totalHeightPx, overflowCue, sticky,
+    treeItem, trackTreeFocus, rowIndent, onTreeScroll, toggleRow, toggleStickySection,
+    navigateTree, filterInput, cancelScrollRestore, openSection } = useSidebarTreeNavigation({
+    rows, workspace, props, setExpanded, worktreeLoadState: () => worktreeLoadState.value,
+    toggleCollapsed: () => emit('toggleCollapsed'),
   })
-  function treeItem(row: ExplorerTreeRow): ExplorerTreeItemAttrs | null {
-    const position = positions.value.get(row.key)
-    if (position === undefined) return null
-    return {
-      role: 'treeitem', 'aria-level': position.level, 'aria-setsize': position.setSize, 'aria-posinset': position.posInSet,
-      tabindex: row.key === tabStopKey.value ? 0 : -1, ...(isExpandableRow(row) ? { 'aria-expanded': row.expanded } : {}),
-    }
-  }
-  function trackTreeFocus(event: FocusEvent): void {
-    const origin = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-tree-key]') : null
-    if (origin?.dataset.treeKey !== undefined) activeTreeKey.value = origin.dataset.treeKey
-  }
-
-  function rowIndent(row: ExplorerTreeRow): string | undefined {
-    return row.kind === 'section' ? undefined : `${EXPLORER_TREE_INSET_PX + row.depth * EXPLORER_TREE_INDENT_PX}px`
-  }
-  function onTreeScroll(event: Event): void {
-    virtualizer.onScroll(event)
-    if (event.target instanceof HTMLElement) treeScrollTop.value = event.target.scrollTop
-    rememberScroll()
-    overflowCue.update()
-  }
-  function scrollTreeTo(topPx: number): void {
-    const element = scrollElement.value
-    if (element === null) return
-    element.scrollTop = Math.max(0, topPx)
-    element.dispatchEvent(new Event('scroll'))
-  }
-  function rowIndex(key: string): number {
-    return rows.value.findIndex(row => row.key === key)
-  }
-  function revealRow(key: string): void {
-    const element = scrollElement.value
-    const index = rowIndex(key)
-    if (element === null || index < 0) return
-    const top = index * EXPLORER_REF_ROW_HEIGHT_PX
-    const covered = rows.value[index]?.kind === 'section' ? 0 : EXPLORER_REF_ROW_HEIGHT_PX
-    if (top - covered < element.scrollTop) scrollTreeTo(top - covered)
-    else if (top + EXPLORER_REF_ROW_HEIGHT_PX > element.scrollTop + element.clientHeight) {
-      scrollTreeTo(top + EXPLORER_REF_ROW_HEIGHT_PX - element.clientHeight)
-    }
-  }
-  function focusRow(key: string): void {
-    const mounted = [...(scrollElement.value?.querySelectorAll<HTMLElement>('[data-tree-key]') ?? [])].find(row => row.dataset.treeKey === key)
-    if (mounted === undefined) return
-    const target = mounted.querySelector<HTMLElement>('[data-tree-focus]:not(:disabled)') ?? mounted
-    target.focus()
-  }
-  function toggleRow(key: string): void {
-    const row = rows.value[rowIndex(key)]
-    if (row !== undefined && isExpandableRow(row)) setExpanded(key, !row.expanded)
-  }
-  async function toggleStickySection(key: string): Promise<void> {
-    toggleRow(key)
-    await nextTick()
-    scrollTreeTo(rowIndex(key) * EXPLORER_REF_ROW_HEIGHT_PX)
-  }
-  async function navigateTree(event: KeyboardEvent): Promise<void> {
-    if (!(EXPLORER_TREE_KEYS as readonly string[]).includes(event.key)) return
-    const origin = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-tree-key]') : null
-    const originKey = origin?.dataset.treeKey
-    if (originKey === undefined) return
-    const target = explorerTreeKeyTarget(rows.value, originKey, event.key)
-    if (target === null) return
-    event.preventDefault()
-    if (target.kind === 'toggle') toggleRow(target.key)
-    else revealRow(target.key)
-    await nextTick()
-    focusRow(target.key)
-  }
-  function filterInput(): void {
-    scrollTreeTo(0)
-  }
-
-  function rememberScroll(): void {
-    if (pendingScroll !== null || workspace.activeTabId === null || scrollElement.value === null) return
-    workspace.rememberExplorerScroll(workspace.activeTabId, scrollElement.value.scrollTop)
-  }
-  function cancelScrollRestore(): void {
-    pendingScroll = null
-    rememberScroll()
-  }
-  async function restoreExplorerScroll(): Promise<void> {
-    const pending = pendingScroll
-    if (pending === null) return
-    await nextTick()
-    if (pendingScroll !== pending || workspace.activeTabId !== pending.owner || props.collapsed) return
-    if (!['ready', 'error'].includes(props.submoduleState) || !['ready', 'error'].includes(worktreeLoadState.value)) return
-    if (scrollElement.value === null) return
-    scrollElement.value.scrollTop = pending.offset
-    treeScrollTop.value = scrollElement.value.scrollTop
-    pendingScroll = null
-  }
-  watch(() => workspace.activeTabId, owner => {
-    pendingScroll = owner === null ? null : { owner, offset: workspace.explorerScrollFor(owner) }
-    void restoreExplorerScroll()
-  }, { immediate: true, flush: 'sync' })
-  watch(() => [props.submoduleState, worktreeLoadState.value, props.collapsed], () => {
-    void restoreExplorerScroll()
-  }, { flush: 'post' })
-
-  function openSection(id: ExplorerSectionId): void {
-    const key = explorerSectionKey(id)
-    setExpanded(key, true)
-    pendingScroll = null
-    pendingSectionReveal.value = key
-    if (props.collapsed) emit('toggleCollapsed')
-  }
-  watch(() => [props.collapsed, pendingSectionReveal.value] as const, async ([collapsed, key]) => {
-    if (collapsed || key === null) return
-    pendingSectionReveal.value = null
-    await nextTick()
-    scrollTreeTo(rowIndex(key) * EXPLORER_REF_ROW_HEIGHT_PX)
-  }, { flush: 'post' })
-
   const headTarget = computed(() => head.value?.targetSha ?? (status.value?.detached === true ? status.value.headSha : null))
   const headLabel = computed(() => loadState.value === 'error' || branchLoadError.value !== null ? null
     : head.value?.name ?? (status.value?.detached === true ? REPOSITORY_COPY.detachedHead : null))

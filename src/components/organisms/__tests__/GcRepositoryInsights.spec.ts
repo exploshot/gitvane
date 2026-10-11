@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vue'
 import {
-  INSIGHTS_CALENDAR_MAX_CELL, INSIGHTS_DAY_MS, INSIGHTS_HOURS, INSIGHTS_MINUTES_PER_HOUR,
+  INSIGHTS_CALENDAR_MAX_CELL, INSIGHTS_CALENDAR_SIDE_BY_SIDE_MAX_WEEKS,
+  INSIGHTS_DATE_PRESETS, INSIGHTS_DAY_MS, INSIGHTS_HOURS, INSIGHTS_MINUTES_PER_HOUR,
   INSIGHTS_POLL_MS, INSIGHTS_PUNCH_MIN_RADIUS,
   INSIGHTS_SECONDS_PER_MINUTE, INSIGHTS_WEEKDAYS,
 } from '@/constants/repositoryInsights'
@@ -294,6 +295,41 @@ describe('repository insights', () => {
     }))
   })
 
+  it('pairs short calendars with commit times and spans long ranges across the row', async () => {
+    const wrapper = mountInsights()
+    await flushPromises()
+    const row = wrapper.get('.insights-calendar-row')
+    const presets = wrapper.findAll('.insights-presets button')
+    expect(presets).toHaveLength(INSIGHTS_DATE_PRESETS.length)
+    expect(row.classes()).not.toContain('insights-calendar-row--compact')
+    for (const preset of presets.slice(0, 2)) {
+      await preset.trigger('click')
+      await flushPromises()
+      expect(row.classes()).toContain('insights-calendar-row--compact')
+    }
+    for (const preset of presets.slice(2)) {
+      await preset.trigger('click')
+      await flushPromises()
+      expect(row.classes()).not.toContain('insights-calendar-row--compact')
+    }
+    const firstCompactDay = today - INSIGHTS_CALENDAR_SIDE_BY_SIDE_MAX_WEEKS * INSIGHTS_WEEKDAYS.length + 1
+    await wrapper.get('[data-ui="insights.from"]').setValue(new Date(firstCompactDay * INSIGHTS_DAY_MS).toISOString().slice(0, 10))
+    await flushPromises()
+    expect(row.classes()).toContain('insights-calendar-row--compact')
+    await wrapper.get('[data-ui="insights.from"]').setValue(new Date((firstCompactDay - 1) * INSIGHTS_DAY_MS).toISOString().slice(0, 10))
+    await flushPromises()
+    expect(row.classes()).not.toContain('insights-calendar-row--compact')
+  })
+
+  it('aligns the calendar legend with the calendar grid', async () => {
+    const wrapper = mountInsights()
+    await flushPromises()
+    const content = wrapper.get('.insights-calendar-content')
+    expect(content.find('.insights-calendar').exists()).toBe(true)
+    expect(content.get('.insights-calendar-legend').element.parentElement).toBe(content.element)
+    expect(wrapper.get('section[aria-label="Contribution calendar"]').find('.insights-frame-legend').exists()).toBe(false)
+  })
+
   it('places forty active UTC days in contiguous weeks ending with Through', async () => {
     const activeDays = 40
     const calendar = Array.from({ length: activeDays }, (_, index) => ({
@@ -360,7 +396,7 @@ describe('repository insights', () => {
     expect(wrapper.get('section[aria-label="Commit volume"] .insights-tooltip').text()).toContain('1 commits')
   })
 
-  it('keeps 30d calendar cells compact at a wide observed card width', async () => {
+  it('keeps 30d calendar cells readable at a wide observed card width', async () => {
     const observers = new Map<Element, ResizeObserverCallback>()
     vi.stubGlobal('ResizeObserver', class {
       constructor(private readonly callback: ResizeObserverCallback) {}

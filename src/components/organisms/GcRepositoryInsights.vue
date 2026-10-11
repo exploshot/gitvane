@@ -20,7 +20,8 @@ import {
   INSIGHTS_WEEKDAYS, INSIGHTS_EPOCH_WEEKDAY_OFFSET, INSIGHTS_CALENDAR_DAYS,
   INSIGHTS_GROUPINGS, INSIGHTS_DATE_CHARS,
   INSIGHTS_DATE_PRESETS, INSIGHTS_PUNCH_HOUR_LABEL_STEP, INSIGHTS_PUNCH_LABEL_WIDTH,
-  INSIGHTS_CHART_MIN_WIDTH, INSIGHTS_DIAMETER_FACTOR,
+  INSIGHTS_CHART_MIN_WIDTH, INSIGHTS_DIAMETER_FACTOR, INSIGHTS_CALENDAR_MAX_CELL,
+  INSIGHTS_CALENDAR_SIDE_BY_SIDE_MAX_WEEKS, INSIGHTS_CALENDAR_GAP, INSIGHTS_CALENDAR_LABEL_WIDTH,
 } from '@/constants/repositoryInsights'
 import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/types/generated/bindings'
@@ -88,7 +89,11 @@ const chartRows = computed(() => {
 })
 const calendarOffset = computed(() => (calendarStart.value + INSIGHTS_EPOCH_WEEKDAY_OFFSET) % INSIGHTS_WEEKDAYS.length)
 const calendarColumns = computed(() => Math.ceil((calendarOffset.value + calendarDays.value.length) / INSIGHTS_WEEKDAYS.length))
-const calendarCell = computed(() => calendarCellSize(calendarWidth.value, calendarColumns.value))
+const calendarRangeWeeks = computed(() => Math.ceil((throughDay.value - fromDay.value + 1) / INSIGHTS_WEEKDAYS.length))
+const compactCalendar = computed(() => calendarRangeWeeks.value <= INSIGHTS_CALENDAR_SIDE_BY_SIDE_MAX_WEEKS)
+const calendarCell = computed(() => compactCalendar.value ? INSIGHTS_CALENDAR_MAX_CELL : calendarCellSize(calendarWidth.value, calendarColumns.value))
+const calendarGridWidth = computed(() => INSIGHTS_CALENDAR_LABEL_WIDTH + INSIGHTS_CALENDAR_GAP
+  + calendarColumns.value * calendarCell.value + (calendarColumns.value - 1) * INSIGHTS_CALENDAR_GAP)
 const calendarCells = computed(() => Array.from({ length: calendarColumns.value * INSIGHTS_WEEKDAYS.length }, (_, index) => {
   const day = calendarStart.value - calendarOffset.value + index
   const inRange = day >= calendarStart.value && day <= throughDay.value
@@ -336,9 +341,11 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
         <div><span>{{ copy.activeDays }}</span><strong>{{ number.format(totals.activeDays) }}</strong></div>
       </div>
       <div class="insights-grid">
-        <GcInsightsChartFrame :title="copy.calendar" :subtitle="calendarStart > fromDay ? copy.calendarWindow : undefined">
+        <div class="insights-calendar-row" :class="{ 'insights-calendar-row--compact': compactCalendar }">
+        <GcInsightsChartFrame class="insights-paired-card" :title="copy.calendar" :subtitle="calendarStart > fromDay ? copy.calendarWindow : undefined">
           <GcEmptyState v-if="!hasCalendarActivity" icon="clock" :line="copy.noActivity" layout="stage" />
           <div v-else ref="calendarHost" class="insights-calendar-host">
+            <div class="insights-calendar-content" :style="{ width: `${calendarGridWidth}px` }">
             <div class="insights-calendar" :style="{ '--calendar-columns': calendarColumns, '--calendar-cell-size': `${calendarCell}px` }">
               <div class="insights-months"><span v-for="label in monthLabels" :key="label.day" :style="{ gridColumn: label.column }">{{ label.label }}</span></div>
               <div class="insights-weekdays"><span v-for="weekday in INSIGHTS_WEEKDAYS" :key="weekday">{{ weekday }}</span></div>
@@ -352,10 +359,11 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
                   @click="choose(day.day, day.day)" />
               </div>
             </div>
+            <div class="insights-calendar-legend"><span>{{ copy.less }}</span><span v-for="(level, index) in INSIGHTS_HEAT_CLASSES" :key="index" class="insights-legend-square" :class="level" /><span>{{ copy.moreActivity }}</span></div>
+            </div>
           </div>
-          <template #legend><span>{{ copy.less }}</span><span v-for="(level, index) in INSIGHTS_HEAT_CLASSES" :key="index" class="insights-legend-square" :class="level" /><span>{{ copy.moreActivity }}</span></template>
         </GcInsightsChartFrame>
-        <GcInsightsChartFrame :title="copy.punchCard">
+        <GcInsightsChartFrame class="insights-paired-card" :title="copy.punchCard">
           <GcEmptyState v-if="!hasPunchActivity" icon="clock" :line="copy.noActivity" layout="stage" />
           <div v-else ref="punchHost" class="insights-punch-host"><table class="insights-punch"><thead><tr><th scope="col" />
             <th v-for="hour in INSIGHTS_HOURS" :key="hour" scope="col">{{ (hour - 1) % INSIGHTS_PUNCH_HOUR_LABEL_STEP === 0 ? hour - 1 : '' }}</th>
@@ -369,6 +377,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
             :style="{ width: `${punchRadius(index + 1, INSIGHTS_HEAT_CLASSES.length) * INSIGHTS_DIAMETER_FACTOR}px`, height: `${punchRadius(index + 1, INSIGHTS_HEAT_CLASSES.length) * INSIGHTS_DIAMETER_FACTOR}px`, opacity: punchOpacity(index + 1, INSIGHTS_HEAT_CLASSES.length) }"
             :title="copy.punchLegend(Math.round((index + 1) / INSIGHTS_HEAT_CLASSES.length * punchPeak))" /><span :aria-label="copy.punchLegend(punchPeak)">{{ number.format(punchPeak) }}</span></template>
         </GcInsightsChartFrame>
+        </div>
         <GcInsightsChartFrame :title="copy.volume" :subtitle="copy.volumeSummary(number.format(totals.commits))">
           <template #controls><GcToolbar :label="copy.volume" density="compact"><template #start><GcTabs v-model="grouping" :label="copy.volume" :tabs="groupingTabs" size="compact" /></template></GcToolbar></template>
           <GcInsightsBarChart :rows="chartRows" mode="volume" :label="copy.volume" @select="chooseVolume" />
@@ -420,10 +429,12 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
 .insights-stats span { color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .insights-stats strong { font-size: var(--gc-size-20); font-variant-numeric: tabular-nums; }
 .insights-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gc-size-14); min-width: 0; }
+.insights-calendar-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gc-size-14); min-width: 0; }
 .insights-card { min-width: 0; padding: var(--gc-size-16); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-panel); }
 .insights-calendar-host, .insights-punch-host { width: 100%; min-width: 0; }
 .insights-calendar-host { overflow-x: auto; }
 .insights-calendar { display: grid; grid-template-columns: var(--gc-size-28) max-content; column-gap: var(--gc-size-2); width: max-content; }
+.insights-calendar-legend { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--gc-size-5); margin-top: var(--gc-size-12); color: var(--gc-tx3); font-size: var(--gc-size-10); }
 .insights-months { grid-column: 2; display: grid; grid-template-columns: repeat(var(--calendar-columns), var(--calendar-cell-size)); column-gap: var(--gc-size-2); color: var(--gc-tx3); font-size: var(--gc-size-10); }
 .insights-months span { white-space: nowrap; }
 .insights-months span:last-child { justify-self: end; }
@@ -445,5 +456,6 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
 .insights-punch-cell { display: block; margin: auto; padding: 0; border: 0; border-radius: 50%; background: var(--gc-green); }
 .insights-skeleton { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gc-size-14); }
 .insights-skeleton span { min-height: var(--gc-size-120); border-radius: var(--gc-size-8); background: var(--gc-elev2); }
+@media (min-width: 48rem) { .insights-calendar-row--compact { grid-template-columns: max-content minmax(0, 1fr); } .insights-calendar-row--compact .insights-paired-card { display: flex; flex-direction: column; justify-content: center; } .insights-calendar-row--compact .insights-calendar-host { width: max-content; max-width: 100%; } }
 @media (max-width: 800px) { .insights-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .insights-page { padding: var(--gc-size-14); } .insights-skeleton { grid-template-columns: minmax(0, 1fr); } }
 </style>

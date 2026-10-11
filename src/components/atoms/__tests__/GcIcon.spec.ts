@@ -61,6 +61,7 @@ const ICON_NAMES: readonly IconName[] = [
   'gripVertical',
   'listOrdered',
   'gitCompare',
+  'refresh',
   'palette',
   'key',
   'globe',

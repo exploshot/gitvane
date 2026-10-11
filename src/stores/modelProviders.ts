@@ -11,10 +11,12 @@ interface ModelProvidersState {
   error: string | null
   loginAccountIds: string[]
   terminalFallbackIds: string[]
+  connectingTool: AccountToolKind | null
+  connectingAccountId: string | null
 }
 
 export const useModelProvidersStore = defineStore('modelProviders', {
-  state: (): ModelProvidersState => ({ snapshot: null, loading: false, pending: false, error: null, loginAccountIds: [], terminalFallbackIds: [] }),
+  state: (): ModelProvidersState => ({ snapshot: null, loading: false, pending: false, error: null, loginAccountIds: [], terminalFallbackIds: [], connectingTool: null, connectingAccountId: null }),
   actions: {
     async load(): Promise<boolean> {
       if (this.pending) return false
@@ -60,7 +62,13 @@ export const useModelProvidersStore = defineStore('modelProviders', {
       return this.mutate(revision => commands.addModelProviderAccount(profile, revision))
     },
     async connect(tool: AccountToolKind): Promise<void> {
+      this.connectingTool = tool
       await this.beginLogin(tool, null)
+    },
+    async cancelConnecting(): Promise<void> {
+      const accountId = this.connectingAccountId
+      const tool = this.connectingTool
+      if (accountId !== null && tool !== null) await this.cancelLogin(accountId, MODEL_PROVIDER_COPY.signingIn(MODEL_PROVIDER_TOOL_LABELS[tool]))
     },
     async signIn(accountId: string, tool: AccountToolKind): Promise<void> {
       await this.beginLogin(tool, accountId)
@@ -73,10 +81,12 @@ export const useModelProvidersStore = defineStore('modelProviders', {
         result = await commands.beginModelProviderLogin(tool, accountId)
       } catch {
         tasks.recordFailure({ kind: 'component-progress', subject, identityKey: accountId ?? tool }, MODEL_PROVIDER_COPY.loginFailed, null, true, 'model_provider_login_failed')
+        if (accountId === null) this.connectingTool = null
         return
       }
       if (result.status === 'error') {
         tasks.recordFailure({ kind: 'component-progress', subject, identityKey: accountId ?? tool }, MODEL_PROVIDER_COPY.loginFailed, null, true, result.error.code)
+        if (accountId === null) this.connectingTool = null
         return
       }
       if (result.data.phase === 'unavailable') {
@@ -84,10 +94,15 @@ export const useModelProvidersStore = defineStore('modelProviders', {
           if (tool === 'claude_code') this.snapshot.claudeAvailable = false
           else this.snapshot.codexAvailable = false
         }
+        if (accountId === null) this.connectingTool = null
         return
       }
       const id = result.data.accountId
-      if (id === null) return
+      if (id === null) {
+        if (accountId === null) this.connectingTool = null
+        return
+      }
+      if (accountId === null) this.connectingAccountId = id
       this.loginAccountIds = [...this.loginAccountIds, id]
       const taskId = tasks.begin({ kind: 'component-progress', subject, identityKey: id,
         phase: 'running', cancel: () => { void this.cancelLogin(id, subject) } })
@@ -132,6 +147,10 @@ export const useModelProvidersStore = defineStore('modelProviders', {
       }
       this.loginAccountIds = this.loginAccountIds.filter(id => id !== accountId)
       this.terminalFallbackIds = this.terminalFallbackIds.filter(id => id !== accountId)
+      if (this.connectingAccountId === accountId) {
+        this.connectingAccountId = null
+        this.connectingTool = null
+      }
       await this.load()
     },
     async rename(accountId: string, label: string): Promise<boolean> {
@@ -145,13 +164,8 @@ export const useModelProvidersStore = defineStore('modelProviders', {
       if (accounts === undefined) return false
       const index = accounts.findIndex(account => account.id === accountId)
       if (index < 0) return false
-      const selected = accounts[index]
-      if (selected === undefined) return false
-      const lane = selected.lane
-      const peers = accounts.map((account, position) => account.lane === lane ? position : -1).filter(position => position >= 0)
-      const peerIndex = peers.indexOf(index)
-      const adjacent = peers[peerIndex + direction]
-      if (adjacent === undefined) return false
+      const adjacent = index + direction
+      if (adjacent < 0 || adjacent >= accounts.length) return false
       const accountIds = accounts.map(account => account.id)
       const adjacentId = accountIds[adjacent]
       const selectedId = accountIds[index]
@@ -166,6 +180,7 @@ export const useModelProvidersStore = defineStore('modelProviders', {
     async setConcurrency(accountId: string, concurrencyCap: number): Promise<boolean> {
       if (!Number.isSafeInteger(concurrencyCap) || concurrencyCap < MODEL_PROVIDER_MIN_CONCURRENCY) {
         this.error = MODEL_PROVIDER_COPY.invalidConcurrency
+        useBackgroundTasksStore().recordFailure({ kind: 'component-progress', subject: MODEL_PROVIDER_COPY.maxParallelRuns, identityKey: accountId }, MODEL_PROVIDER_COPY.invalidConcurrency, null, true)
         return false
       }
       return this.mutate(revision => commands.setModelProviderAccountConcurrency(accountId, concurrencyCap, revision))

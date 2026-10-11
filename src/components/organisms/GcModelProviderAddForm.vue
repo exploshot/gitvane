@@ -48,12 +48,12 @@ function add(): void {
 </script>
 
 <template>
-  <form class="gc-settings-row model-provider-add" data-model-provider-add-form @submit.prevent="add">
-    <GcSettingsSelect v-model="tool" :label="copy.tool" :options="tools" :disabled="busy" data-model-provider-tool />
-    <GcSettingsTextInput v-model="label" :label="copy.accountLabel" :disabled="busy" required data-model-provider-label />
-    <GcSettingsTextInput v-if="lane === 'apiKey'" v-model="reference" :label="copy.credentialReference" :disabled="busy" required data-model-provider-reference />
-    <GcSettingsTextInput v-if="lane === 'local'" v-model="reference" :label="copy.endpoint" type="url" :disabled="busy" required data-model-provider-endpoint />
-    <GcSettingsTextInput v-model="concurrency" :label="copy.concurrency(MODEL_PROVIDER_MIN_CONCURRENCY)" type="number" :min="MODEL_PROVIDER_MIN_CONCURRENCY" step="1" :disabled="busy" required data-model-provider-add-concurrency />
+  <form class="model-provider-add" data-model-provider-add-form @submit.prevent="add">
+    <label><span>{{ copy.tool }}</span><GcSettingsSelect v-model="tool" :label="copy.tool" :options="tools" :disabled="busy" data-model-provider-tool /></label>
+    <label><span>{{ copy.accountLabel }}</span><GcSettingsTextInput v-model="label" :label="copy.accountLabel" :disabled="busy" required data-model-provider-label /></label>
+    <label v-if="lane === 'apiKey'"><span>{{ copy.credentialReference }}</span><GcSettingsTextInput v-model="reference" :label="copy.credentialReference" :disabled="busy" required data-model-provider-reference /></label>
+    <label v-if="lane === 'local'"><span>{{ copy.endpoint }}</span><GcSettingsTextInput v-model="reference" :label="copy.endpoint" type="url" :disabled="busy" required data-model-provider-endpoint /></label>
+    <label><span>{{ copy.maxParallelRuns }}</span><GcSettingsTextInput v-model="concurrency" :label="copy.maxParallelRuns" type="number" :min="MODEL_PROVIDER_MIN_CONCURRENCY" step="1" :disabled="busy" required data-model-provider-add-concurrency /></label>
     <p v-if="lane === 'apiKey'" class="gc-settings-description">{{ copy.credentialReferenceHelp }}</p>
     <p v-if="lane === 'local'" class="gc-settings-description">{{ copy.endpointHelp }}</p>
 
@@ -62,7 +62,8 @@ function add(): void {
 </template>
 
 <style scoped>
-.model-provider-add { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+.model-provider-add { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: var(--gc-size-16); }
+.model-provider-add > label { display: grid; gap: var(--gc-size-8); color: var(--gc-tx2); }
 .model-provider-add > p { grid-column: 1 / -1; }
 .model-provider-add > button { justify-self: start; }
 </style>

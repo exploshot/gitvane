@@ -30,7 +30,8 @@ fn login_environment_contains_only_path_and_profile_scoped_values() {
     for (tool, config_key) in
         [(AccountToolKind::ClaudeCode, "CLAUDE_CONFIG_DIR"), (AccountToolKind::Codex, "CODEX_HOME")]
     {
-        let environment = login_environment(tool, profile).expect("login environment");
+        let environment =
+            login_environment(tool, profile, Path::new("/bin/sh")).expect("login environment");
         assert_eq!(environment.len(), 4);
         let keys = environment.iter().map(|(key, _)| key.as_os_str()).collect::<Vec<_>>();
         assert_eq!(
@@ -43,7 +44,12 @@ fn login_environment_contains_only_path_and_profile_scoped_values() {
             ]
         );
         for (key, value) in environment {
-            if key != OsString::from("PATH") {
+            if key == OsString::from("PATH") {
+                assert_eq!(
+                    std::env::split_paths(&value).next(),
+                    Some(Path::new("/bin").to_path_buf())
+                );
+            } else {
                 assert_eq!(value.as_os_str(), profile.as_os_str());
             }
         }

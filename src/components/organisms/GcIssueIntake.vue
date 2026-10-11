@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -974,41 +976,41 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
       <label class="issue-search">
         <span class="sr-only">{{ copy.searchLabel }}</span>
         <GcIcon name="search" size="control" class="text-tx3" />
-        <input v-model="search" type="search" :aria-label="copy.searchLabel" :placeholder="copy.searchPlaceholder">
+        <GcTextInput v-model="search" type="search" :aria-label="copy.searchLabel" :placeholder="copy.searchPlaceholder" />
       </label>
       <div class="issue-pills" role="group" :aria-label="copy.stateFilter">
-        <button v-for="option in ISSUE_STATE_OPTIONS" :key="option.id" type="button" class="issue-pill"
+        <GcButton unstyled v-for="option in ISSUE_STATE_OPTIONS" :key="option.id" type="button" class="issue-pill"
           :class="issueState === option.id ? 'issue-pill-active' : ''" :aria-pressed="issueState === option.id"
           :disabled="option.id === ISSUE_STATE_IDS.closed && (source === ISSUE_SOURCE_IDS.all || source === ISSUE_SOURCE_IDS.youtrack)"
-          @click="issueState = option.id">{{ option.label }}</button>
+          @click="issueState = option.id">{{ option.label }}</GcButton>
       </div>
       <label class="issue-select"><span class="sr-only">{{ copy.source }}</span>
-        <select v-model="source" :aria-label="copy.source">
+        <GcSelect v-model="source" :aria-label="copy.source">
           <option :value="ISSUE_SOURCE_IDS.all">{{ copy.allSources }}</option>
           <option :value="ISSUE_SOURCE_IDS.github">{{ copy.github }}</option>
           <option :value="ISSUE_SOURCE_IDS.gitlab">{{ copy.gitlab }}</option>
           <option :value="ISSUE_SOURCE_IDS.youtrack">{{ copy.youtrack }}</option>
-        </select>
+        </GcSelect>
       </label>
       <label class="issue-select"><span class="sr-only">{{ copy.filter }}</span>
-        <select v-model="filter" :aria-label="copy.filter">
+        <GcSelect v-model="filter" :aria-label="copy.filter">
           <option :value="ISSUE_FILTER_IDS.open">{{ copy.allOpen }}</option>
           <option :value="ISSUE_FILTER_IDS.assigned">{{ copy.assigned }}</option>
           <option :value="ISSUE_FILTER_IDS.mentioned">{{ copy.mentioned }}</option>
-        </select>
+        </GcSelect>
       </label>
       <label class="issue-select"><span class="sr-only">{{ copy.sort }}</span>
-        <select v-model="sort" :aria-label="copy.sort">
+        <GcSelect v-model="sort" :aria-label="copy.sort">
           <option v-for="option in ISSUE_SORT_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
-        </select>
+        </GcSelect>
       </label>
       <div class="issue-sync">
         <GcTooltip v-if="repoPath !== null" v-slot="{ describedBy }" :text="syncTooltip">
-          <button data-ui="issues.refresh" type="button" class="issue-sync-button" :disabled="loading || trackerLoading" :aria-busy="loading || trackerLoading" :aria-describedby="describedBy" @click="refresh()">
+          <GcButton unstyled data-ui="issues.refresh" type="button" class="issue-sync-button" :disabled="loading || trackerLoading" :aria-busy="loading || trackerLoading" :aria-describedby="describedBy" @click="refresh()">
             <GcIcon v-if="loading || trackerLoading" name="spinner" size="control" class="issue-spin" />
             <span v-else-if="syncIndicator !== 'idle'" data-ui="issues.sync-indicator" class="issue-sync-dot" :class="syncIndicator === 'error' ? 'bg-red' : 'bg-amber'" />
             {{ copy.refresh }}
-          </button>
+          </GcButton>
         </GcTooltip>
       </div>
     </GcWorkspaceToolbar>
@@ -1020,7 +1022,7 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
           </GcEmptyState>
           <template v-else-if="state.kind === 'unavailable' || state.kind === 'authorization'"></template>
           <div v-else-if="state.kind === 'notLinked'" class="issue-message">
-            <button v-if="state.reason === 'unconnectedHost' || state.reason === 'unconnectedAccount'" type="button" class="issue-link-button" @click="shell.openSettings('accounts')">{{ copy.connect }}</button>
+            <GcButton unstyled v-if="state.reason === 'unconnectedHost' || state.reason === 'unconnectedAccount'" type="button" class="issue-link-button" @click="shell.openSettings('accounts')">{{ copy.connect }}</GcButton>
           </div>
           <p v-if="!loading && loadError === null && issues.length === 0 && nextCursor !== null" role="status" class="issue-notice">{{ copy.continue }}</p>
           <div v-if="displayIssues.length" class="issue-column-headings" aria-hidden="true">
@@ -1046,34 +1048,34 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
               </span>
               <span class="issue-updated">{{ updatedLabel(entry) }}</span>
               <span class="issue-actions">
-                <button type="button" data-ui="issue.open" :aria-label="copy.open" :title="copy.open" :disabled="opening" @click.stop="openEntry(entry)"><GcIcon name="externalLink" size="utility" /></button>
-                <button type="button" data-ui="issue.start" :aria-label="copy.startWork" :title="copy.startWork" :disabled="starting" @click.stop="startEntry(entry)"><GcIcon name="branch" size="utility" /></button>
-                <button type="button" data-ui="issue.menu" :aria-label="copy.contextActions" :title="copy.contextActions" @click.stop="toggleMenu(entry)"><GcIcon name="moreHorizontal" size="utility" /></button>
+                <GcButton unstyled type="button" data-ui="issue.open" :aria-label="copy.open" :title="copy.open" :disabled="opening" @click.stop="openEntry(entry)"><GcIcon name="externalLink" size="utility" /></GcButton>
+                <GcButton unstyled type="button" data-ui="issue.start" :aria-label="copy.startWork" :title="copy.startWork" :disabled="starting" @click.stop="startEntry(entry)"><GcIcon name="branch" size="utility" /></GcButton>
+                <GcButton unstyled type="button" data-ui="issue.menu" :aria-label="copy.contextActions" :title="copy.contextActions" @click.stop="toggleMenu(entry)"><GcIcon name="moreHorizontal" size="utility" /></GcButton>
               </span>
               <div v-if="menuKey === entry.key" class="issue-menu" role="menu" :aria-label="copy.contextActions">
-                <button role="menuitem" type="button" @click.stop="startEntry(entry)">{{ copy.startWork }}</button>
-                <button role="menuitem" type="button" @click.stop="openEntry(entry)">{{ copy.open }}</button>
+                <GcButton unstyled role="menuitem" type="button" @click.stop="startEntry(entry)">{{ copy.startWork }}</GcButton>
+                <GcButton unstyled role="menuitem" type="button" @click.stop="openEntry(entry)">{{ copy.open }}</GcButton>
               </div>
             </li>
           </ul>
           <div v-else-if="state.kind === 'ready' && source === ISSUE_SOURCE_IDS.youtrack && trackerListReady && !trackerLoading && trackerBindings.length === 0 && trackerError === null" class="issue-message">
-            <button type="button" class="issue-link-button" @click="shell.openSettings('accounts')">{{ copy.connect }}</button>
+            <GcButton unstyled type="button" class="issue-link-button" @click="shell.openSettings('accounts')">{{ copy.connect }}</GcButton>
           </div>
           <GcEmptyState v-else-if="state.kind === 'ready' && !loading && !trackerLoading && loadError === null && trackerError === null && nextCursor === null"
             icon="search" :line="visibleIssues.length || issueState !== ISSUE_STATE_IDS.open ? copy.noResults : copy.empty" />
           <div v-if="state.kind === 'ready' && (issues.length || history.length || nextCursor !== null)" class="pages">
-            <button type="button" :disabled="loading || history.length === 0" @click="previous">{{ copy.previous }}</button>
-            <button type="button" :disabled="loading || nextCursor === null" @click="next">{{ copy.next }}</button>
+            <GcButton unstyled type="button" :disabled="loading || history.length === 0" @click="previous">{{ copy.previous }}</GcButton>
+            <GcButton unstyled type="button" :disabled="loading || nextCursor === null" @click="next">{{ copy.next }}</GcButton>
           </div>
-          <button v-if="hasTrackerPages" type="button" class="issue-more" :disabled="trackerLoading" @click="moreTrackers">{{ copy.loadMore }}</button>
+          <GcButton unstyled v-if="hasTrackerPages" type="button" class="issue-more" :disabled="trackerLoading" @click="moreTrackers">{{ copy.loadMore }}</GcButton>
         </div>
         <aside v-if="selected" class="issue-detail" :aria-label="copy.details">
           <header class="issue-detail-header">
             <div class="min-w-0 flex-1"><span class="text-gc-11 text-ac2">{{ entryId(selected) }}</span><h2 class="text-gc-15 font-semibold">{{ entryTitle(selected) }}</h2></div>
-            <button type="button" :aria-label="copy.dismissDetails" @click="selectedKey = null"><GcIcon name="x" size="utility" /></button>
+            <GcButton unstyled type="button" :aria-label="copy.dismissDetails" @click="selectedKey = null"><GcIcon name="x" size="utility" /></GcButton>
           </header>
           <div v-if="detailUnavailable" class="issue-detail-body">
-            <button type="button" @click="selected.kind === 'tracker' ? loadTrackerDetail() : selectEntry(selected)">{{ copy.retryDetail }}</button>
+            <GcButton unstyled type="button" @click="selected.kind === 'tracker' ? loadTrackerDetail() : selectEntry(selected)">{{ copy.retryDetail }}</GcButton>
           </div>
           <div v-else class="issue-detail-body">
             <div class="issue-detail-meta"><span>{{ entryStateLabel(selected) }}</span><span>{{ copy[selected.source] }}{{ selected.kind === 'tracker' ? ` · ${trackerHosts.get(selected.issue.connectionId) ?? selected.issue.connectionId}` : '' }}</span></div>
@@ -1087,7 +1089,7 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
             <section><h3>{{ copy.branches }}</h3><ul v-if="linkedBranches(selected).length"><li v-for="branch in linkedBranches(selected)" :key="branch" class="issue-branch"><GcIcon name="branch" size="utility" />{{ branch }}</li></ul><p v-else>{{ copy.noBranches }}</p></section>
             <section v-if="!detailLoading"><h3>{{ copy.linkedPullRequests }}</h3><ul v-if="selected.issue.details?.linkedPullRequests?.length || linkedPullRequests(selected).length"><li v-for="link in selected.issue.details?.linkedPullRequests ?? []" :key="`${link.source}:${link.id}`">{{ sourceLabel(link.source) }} · {{ link.id }} · {{ link.title }}</li><li v-for="pullRequest in linkedPullRequests(selected)" :key="pullRequest.key">{{ pullRequest.label }}</li></ul><p v-else-if="selected.issue.details?.linkedPullRequests">{{ copy.noLinkedPullRequests }}</p></section>
             <section v-if="!detailLoading"><h3>{{ copy.linkedIssues }}</h3><ul v-if="selected.issue.details?.linkedIssues?.length"><li v-for="link in selected.issue.details?.linkedIssues ?? []" :key="`${link.source}:${link.id}`">{{ sourceLabel(link.source) }} · {{ link.relationship }} · {{ link.id }} {{ link.title }}</li></ul><p v-else-if="selected.issue.details?.linkedIssues">{{ copy.noLinkedIssues }}</p></section>
-            <div class="issue-detail-actions"><button type="button" :disabled="starting" @click="startEntry(selected)">{{ copy.startWork }}</button><button type="button" :disabled="opening" @click="openEntry(selected)">{{ copy.open }}</button></div>
+            <div class="issue-detail-actions"><GcButton unstyled type="button" :disabled="starting" @click="startEntry(selected)">{{ copy.startWork }}</GcButton><GcButton unstyled type="button" :disabled="opening" @click="openEntry(selected)">{{ copy.open }}</GcButton></div>
           </div>
         </aside>
       </GcCard>

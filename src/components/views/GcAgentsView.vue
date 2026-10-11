@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcTextarea from '@/components/atoms/GcTextarea.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { startAgentRun, getAgentAuthorArtifact, getAgentRunDetail, getAgentRunStats, readAgentArtifactChunk } from '@/api/agentRuns'
 import { getFlowExecutionForRun } from '@/api/flows'
@@ -635,7 +637,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
         class="agents-nav"
         :aria-label="AGENT_WORKSPACE_COPY.title"
       >
-        <button
+        <GcButton unstyled
           v-for="tab in AGENT_WORKSPACE_SURFACES"
           :key="tab"
           type="button"
@@ -644,7 +646,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
           @click="surface = tab; showFlowRun = tab === 'flows'"
         >
           {{ AGENT_WORKSPACE_COPY.surfaces[tab] }}
-        </button>
+        </GcButton>
       </nav>
       <div class="agents-content">
         <div
@@ -664,13 +666,12 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                   {{ runList.length }}
                 </span>
               </h3>
-              <input
+              <GcTextInput
                 v-model="runQuery"
                 type="search"
                 :aria-label="AGENT_WORKBENCH_COPY.searchRuns"
                 :placeholder="AGENT_WORKBENCH_COPY.searchRuns"
-                data-ui="agent-workspace.search"
-              >
+                data-ui="agent-workspace.search" />
             </div>
             <div class="agents-rail-list">
               <div v-if="agentRuns.phase === 'repositoryUnavailable'" data-ui="agent-runs.unavailable" />
@@ -718,7 +719,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                       {{ matchingRuns.filter(run => agentRuns.groupedRuns[group].some(row => row.runId === run.runId)).length }}
                     </span>
                   </h4>
-                  <button
+                  <GcButton unstyled
                     v-for="run in matchingRuns.filter(row => agentRuns.groupedRuns[group].some(item => item.runId === row.runId))"
                     :key="run.runId"
                     type="button"
@@ -750,12 +751,12 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                         {{ run.worktreePath === null ? AGENT_WORKSPACE_COPY.noWorktree : visibleRepositoryText(run.worktreePath) }}
                       </span>
                     </span>
-                  </button>
+                  </GcButton>
                 </section>
               </template>
             </div>
             <div v-if="agentRuns.phase === 'ready'" class="agents-rail-footer">
-              <button
+              <GcButton unstyled
                 type="button"
                 class="agents-ownership-toggle"
                 :aria-expanded="ownershipOpen"
@@ -766,7 +767,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 <span>
                   {{ agentRuns.owners.length }} {{ ownershipOpen ? '⌄' : '›' }}
                 </span>
-              </button>
+              </GcButton>
               <GcCard
                 v-show="ownershipOpen"
                 class="agents-ownership"
@@ -910,7 +911,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 class="agents-detail-tabs"
                 :aria-label="AGENT_WORKBENCH_COPY.workspaceAgents"
               >
-                <button
+                <GcButton unstyled
                   v-for="tab in AGENT_DETAIL_TABS"
                   :key="tab"
                   type="button"
@@ -919,7 +920,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                   @click="detailTab = tab"
                 >
                   {{ AGENT_WORKBENCH_COPY.detailTabs[tab] }}
-                </button>
+                </GcButton>
               </nav>
               <template v-if="selectedRunId !== null">
                 <GcEmptyState
@@ -1351,15 +1352,14 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
         <template v-else>
           <label>
             {{ AGENT_RUN_COPY.publishTitle }}
-            <input
+            <GcTextInput
               v-model="authorTitle"
               :maxlength="LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH"
-              data-ui="agent-author.title"
-            >
+              data-ui="agent-author.title" />
           </label>
           <label>
             {{ AGENT_RUN_COPY.authorInstructions }}
-            <textarea
+            <GcTextarea
               v-model="instructions"
               data-ui="agent-author.instructions"
             />

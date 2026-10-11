@@ -15,28 +15,75 @@ use proc_macro2::TokenTree;
 use shared_types::BranchRef;
 use shared_types::DiffTarget;
 use syn::visit::Visit;
+use tauri::Manager;
 use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::jobs::INTERACTIVE_READ_BUDGET;
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
 
-async fn read(
+#[tauri::command]
+async fn repository_open_read(
     repo_path: String,
     operation: ReadOperation,
-    services: ReadServices,
+    graph_cache: tauri::State<'_, Arc<GraphCacheService>>,
 ) -> Result<ReadResult, IpcError> {
-    run_repository_read(None, repo_path, operation, services, None).await
+    run_repository_read(
+        None,
+        repo_path,
+        operation,
+        ReadServices {
+            graph_cache: Some(Arc::clone(graph_cache.inner())),
+            ..ReadServices::default()
+        },
+        None,
+    )
+    .await
 }
 
 async fn list_branches(repo_path: String) -> Result<Vec<BranchRef>, IpcError> {
-    Ok(read(repo_path, ReadOperation::Branches {}, ReadServices::default())
-        .await?
-        .into_branches()?)
+    Ok(run_repository_read(
+        None,
+        repo_path,
+        ReadOperation::Branches {},
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_branches()?)
 }
 
 async fn get_repository_change_token(repo_path: String) -> Result<String, IpcError> {
-    Ok(read(repo_path, ReadOperation::ChangeToken {}, ReadServices::default())
-        .await?
-        .into_change_token()?)
+    Ok(run_repository_read(
+        None,
+        repo_path,
+        ReadOperation::ChangeToken {},
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_change_token()?)
+}
+
+fn invoke_read(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    repo_path: &str,
+    operation: ReadOperation,
+) -> Result<ReadResult, serde_json::Value> {
+    let request = tauri::webview::InvokeRequest {
+        cmd: "repository_open_read".into(),
+        callback: tauri::ipc::CallbackFn(0),
+        error: tauri::ipc::CallbackFn(1),
+        url: "tauri://localhost".parse().expect("IPC URL"),
+        body: tauri::ipc::InvokeBody::Json(serde_json::json!({
+            "repoPath": repo_path,
+            "operation": operation,
+        })),
+        headers: Default::default(),
+        invoke_key: tauri::test::INVOKE_KEY.to_owned(),
+    };
+    tauri::test::get_ipc_response(webview, request).and_then(|body| {
+        body.deserialize::<ReadResult>()
+            .map_err(|error| serde_json::Value::String(error.to_string()))
+    })
 }
 
 const TEST_DEADLINE: Duration = Duration::from_secs(10);
@@ -48,7 +95,7 @@ const READ_FIXTURE_FILE: &str = "dirty.txt";
 const READ_REMOTE_URL: &str = "https://example.test/fixture";
 
 #[tokio::test]
-async fn warm_ipc_reads_serialize_under_budget_while_background_analysis_runs() {
+async fn warm_registered_ipc_reads_serialize_under_budget_while_background_analysis_runs() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("repository");
     let repo = git2::Repository::init(&path).unwrap();
@@ -101,12 +148,21 @@ async fn warm_ipc_reads_serialize_under_budget_while_background_analysis_runs() 
     let expected = operations.len();
     let repo_path = path.to_str().unwrap().to_owned();
     let cache = Arc::new(store::open_in_memory().unwrap());
-    let services = ReadServices {
-        graph_cache: Some(Arc::new(GraphCacheService::new(cache).unwrap())),
-        ..ReadServices::default()
-    };
+    let app = tauri::test::mock_builder()
+        .invoke_handler(tauri::generate_handler![repository_open_read])
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    assert!(app.manage(Arc::new(GraphCacheService::new(cache).unwrap())));
+    let webview =
+        tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
     for operation in &operations {
-        let result = read(repo_path.clone(), operation.clone(), services.clone()).await.unwrap();
+        let view = webview.clone();
+        let path = repo_path.clone();
+        let operation = operation.clone();
+        let result = tokio::task::spawn_blocking(move || invoke_read(&view, &path, operation))
+            .await
+            .unwrap()
+            .unwrap();
         assert!(!serde_json::to_vec(&result).unwrap().is_empty());
     }
     let mut reads = tokio::task::JoinSet::new();
@@ -114,9 +170,11 @@ async fn warm_ipc_reads_serialize_under_budget_while_background_analysis_runs() 
         let label = format!("{operation:?}");
         let started = std::time::Instant::now();
         let path = repo_path.clone();
-        let services = services.clone();
+        let view = webview.clone();
         reads.spawn(async move {
-            let result = read(path, operation, services).await;
+            let result =
+                tokio::task::spawn_blocking(move || invoke_read(&view, &path, operation)).await;
+            let result = result.unwrap();
             let serialized = serde_json::to_vec(&result);
             (label, started.elapsed(), result, serialized)
         });

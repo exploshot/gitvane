@@ -230,6 +230,10 @@ onBeforeUnmount(() => {
             <li v-for="task in queued" :key="task.id" data-ui="background-tasks.queued-task" class="flex min-w-0 items-center gap-gc-6 rounded-gc-4 px-gc-4 py-gc-6">
               <span class="min-w-0 flex-1 truncate">{{ label(task) }}</span>
               <span class="shrink-0 font-mono text-tx3">{{ copy.elapsed(now - task.queuedAt) }}</span>
+              <button
+                v-if="task.cancel !== null" type="button" data-ui="background-tasks.cancel" class="gc-settings-button shrink-0"
+                :disabled="task.cancelling" :aria-label="copy.cancelTask(label(task))" @click="store.cancel(task.id)"
+              >{{ task.cancelling ? copy.cancelling : copy.cancel }}</button>
             </li>
           </ul>
         </template>

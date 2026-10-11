@@ -464,6 +464,31 @@ impl GitScheduler {
         if state.records.contains_key(&joined) || state.read_aliases.contains_key(&joined) {
             return Err(invalid("job identity has already been submitted"));
         }
+        if let Some(record) = state.records.get(primary)
+            && terminal(&lock(&record.state)?.progress.phase)
+        {
+            return Err(invalid("completed read flight cannot accept an alias"));
+        }
+        prune_waiters(&mut state.interactive_waiters)?;
+        prune_waiters(&mut state.background_waiters)?;
+        let pending_primaries = state
+            .read_aliases
+            .values()
+            .filter_map(|(target, _)| (!state.records.contains_key(target)).then_some(target))
+            .collect::<HashSet<_>>();
+        let queued = state.interactive_waiters.len()
+            + state.background_waiters.len()
+            + state.read_aliases.len()
+            + pending_primaries.len()
+            + usize::from(
+                !state.records.contains_key(primary) && !pending_primaries.contains(primary),
+            );
+        if queued >= self.inner.limits.records {
+            return Err(Error::SchedulerSaturated {
+                queued: queued as u32,
+                capacity: self.inner.limits.records as u32,
+            });
+        }
         state.read_aliases.insert(joined, (primary.clone(), repository));
         Ok(())
     }
@@ -496,7 +521,10 @@ impl GitScheduler {
         let record = self.record(&request.job)?;
         request_cancellation(&record, request.reason, RunningMutationPolicy::Interrupt)?;
         self.inner.admission_changed.notify_waiters();
-        self.poll(&request.job)
+        let mut progress = lock(&record.state)?.progress.clone();
+        progress.job = request.job.clone();
+        remove_terminal_aliases(&self.inner, &record)?;
+        Ok(progress)
     }
 
     pub fn cancel_for_repository(
@@ -510,12 +538,15 @@ impl GitScheduler {
         let record = self.record_for_repository(&request.job, repository)?;
         request_cancellation(&record, request.reason, RunningMutationPolicy::Interrupt)?;
         self.inner.admission_changed.notify_waiters();
-        self.poll(&request.job)
+        let mut progress = lock(&record.state)?.progress.clone();
+        progress.job = request.job.clone();
+        remove_terminal_aliases(&self.inner, &record)?;
+        Ok(progress)
     }
 
     pub fn supersede_reads(&self, job: &JobId) -> Result<(), Error> {
         validate_job(job)?;
-        let state = lock(&self.inner.state)?;
+        let mut state = lock(&self.inner.state)?;
         if state.closed {
             return Err(ipc(CLOSED));
         }
@@ -531,6 +562,7 @@ impl GitScheduler {
                 )?;
             }
         }
+        prune_terminal_aliases(&mut state)?;
         self.inner.admission_changed.notify_waiters();
         Ok(())
     }
@@ -564,6 +596,7 @@ impl GitScheduler {
                 RunningMutationPolicy::Leave,
             )?;
         }
+        prune_terminal_aliases(&mut state)?;
         self.inner.admission_changed.notify_waiters();
         Ok(())
     }
@@ -713,7 +746,7 @@ impl GitScheduler {
                 Ok(value)
             }),
         };
-        finish(&record, &result)?;
+        finish(&self.inner, &record, &result)?;
         result
     }
 
@@ -810,6 +843,7 @@ impl GitScheduler {
             MutationCompletion { inner: Arc::clone(&self.inner), active: kind.is_mutation() };
         guard.started = true;
         let result_bytes = self.inner.limits.result_bytes;
+        let inner = Arc::clone(&self.inner);
         runtime
             .spawn_blocking(move || {
                 let _mutation = mutation;
@@ -832,7 +866,7 @@ impl GitScheduler {
                 });
                 let serialize = serialize_started.elapsed();
                 report_slow_job(&record, queued, open, compute, serialize);
-                finish(&record, &result)?;
+                finish(&inner, &record, &result)?;
                 result
             })
             .await
@@ -906,9 +940,16 @@ impl GitScheduler {
                 }
             }
         }
-        if waiters.len() >= self.inner.limits.records && !superseded_waiter {
+        let pending_primaries = state
+            .read_aliases
+            .values()
+            .filter_map(|(target, _)| (!state.records.contains_key(target)).then_some(target))
+            .collect::<HashSet<_>>();
+        let queued = waiters.len() + state.read_aliases.len() + pending_primaries.len()
+            - usize::from(pending_primaries.contains(&job));
+        if queued >= self.inner.limits.records && !superseded_waiter {
             return Err(Error::SchedulerSaturated {
-                queued: waiters.len() as u32,
+                queued: queued as u32,
                 capacity: self.inner.limits.records as u32,
             });
         }
@@ -954,6 +995,7 @@ impl GitScheduler {
                     )?;
                 }
             }
+            prune_terminal_aliases(&mut state)?;
             prune_waiters(&mut state.interactive_waiters)?;
             prune_waiters(&mut state.background_waiters)?;
         }
@@ -1114,6 +1156,20 @@ fn prune_waiters(waiters: &mut VecDeque<Arc<Record>>) -> Result<(), Error> {
     Ok(())
 }
 
+fn prune_terminal_aliases(state: &mut State) -> Result<(), Error> {
+    let terminal_ids = state
+        .records
+        .iter()
+        .filter_map(|(id, record)| match lock(&record.state) {
+            Ok(record_state) if terminal(&record_state.progress.phase) => Some(Ok(id.clone())),
+            Ok(_) => None,
+            Err(error) => Some(Err(error)),
+        })
+        .collect::<Result<HashSet<_>, _>>()?;
+    state.read_aliases.retain(|_, (primary, _)| !terminal_ids.contains(primary));
+    Ok(())
+}
+
 struct MutationCompletion {
     inner: Arc<Inner>,
     active: bool,
@@ -1152,6 +1208,9 @@ impl Drop for AsyncReadGuard {
         if let Err(error) = context.checkpoint()
             && !matches!(error, Error::JobCancelled { .. })
         {
+            eprintln!("{error}");
+        }
+        if let Err(error) = remove_terminal_aliases(&self.1, &self.0) {
             eprintln!("{error}");
         }
     }
@@ -1193,6 +1252,9 @@ impl Drop for QueuedGuard {
             }
         }
         self.inner.admission_changed.notify_waiters();
+        if let Err(error) = remove_terminal_aliases(&self.inner, &self.record) {
+            eprintln!("{error}");
+        }
     }
 }
 
@@ -1344,17 +1406,32 @@ fn request_cancellation(
     Ok(())
 }
 
-fn finish<T>(record: &Record, result: &Result<T, Error>) -> Result<(), Error> {
+fn finish<T>(inner: &Inner, record: &Record, result: &Result<T, Error>) -> Result<(), Error> {
     let mut state = lock(&record.state)?;
-    if matches!(state.progress.phase, JobPhase::Cancelled { .. }) {
+    if !matches!(state.progress.phase, JobPhase::Cancelled { .. }) {
+        state.progress.phase = match result {
+            Ok(_) => JobPhase::Succeeded,
+            Err(error) => JobPhase::Failed {
+                detail: error.to_string().chars().take(ERROR_BYTES / 4).collect(),
+            },
+        };
+    }
+    drop(state);
+    remove_terminal_aliases(inner, record)
+}
+
+fn remove_terminal_aliases(inner: &Inner, record: &Record) -> Result<(), Error> {
+    let mut registry = lock(&inner.state)?;
+    let state = lock(&record.state)?;
+    if !terminal(&state.progress.phase) {
         return Ok(());
     }
-    state.progress.phase = match result {
-        Ok(_) => JobPhase::Succeeded,
-        Err(error) => {
-            JobPhase::Failed { detail: error.to_string().chars().take(ERROR_BYTES / 4).collect() }
-        }
-    };
+    let job = &state.progress.job;
+    registry.read_aliases.retain(|_, (primary, _)| primary != job);
+    drop(state);
+    prune_waiters(&mut registry.interactive_waiters)?;
+    prune_waiters(&mut registry.background_waiters)?;
+    inner.admission_changed.notify_waiters();
     Ok(())
 }
 

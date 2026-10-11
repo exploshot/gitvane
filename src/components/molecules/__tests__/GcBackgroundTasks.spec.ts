@@ -57,6 +57,22 @@ describe('GcBackgroundTasks', () => {
       .toBe(BACKGROUND_TASK_COPY.waited(BACKGROUND_TASK_REVEAL_MS))
   })
 
+  it('cancels a queued job from its row', async () => {
+    const { tasks, wrapper } = setup()
+    const cancel = vi.fn()
+    tasks.begin({ kind: 'diff', repoPath: '/repo', detail: 'dirty.txt', phase: 'queued', cancel })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    await wrapper.get(TRIGGER).trigger('click')
+    const row = panel()?.querySelector('[data-ui="background-tasks.queued-task"]')
+    const button = row?.querySelector<HTMLButtonElement>('[data-ui="background-tasks.cancel"]')
+    expect(button).toBeDefined()
+    button?.click()
+    await nextTick()
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(button?.disabled).toBe(true)
+    expect(button?.textContent).toBe(BACKGROUND_TASK_COPY.cancelling)
+  })
+
   it('shows a workspace restore in Background jobs until it settles', async () => {
     const { tasks, wrapper } = setup()
     const task = tasks.begin({ phase: 'running', kind: 'workspace-restore', repoPath: '/repo' })

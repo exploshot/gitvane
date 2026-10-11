@@ -31,6 +31,8 @@ const DISTINCT_QUERY_PREFIX: &str = "gitvane:distinct-sequence-";
 const SCOPED_QUERY: &str = "gitvane:scoped-job";
 const OPEN_REPOSITORY_POPULATION: usize = 129;
 const OPEN_REPOSITORY_REMOTE_URL: &str = "https://example.test/repository";
+const ALIAS_CAPACITY: usize = 3;
+const ALIAS_RESULT_BYTES: usize = 1024;
 
 #[tokio::test]
 async fn job_registry_restricts_progress_and_cancellation_to_the_owning_repository() {
@@ -509,6 +511,90 @@ async fn assert_queued_cancellation(kind: GitOperationKind) {
     release.send(()).unwrap();
     held.await.unwrap().unwrap();
     assert!(matches!(scheduler.poll(&job("held")).unwrap().phase, JobPhase::Succeeded));
+}
+
+#[tokio::test]
+async fn queued_read_aliases_share_queue_capacity_and_leave_on_cancellation() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: 1,
+        records: ALIAS_CAPACITY,
+        result_bytes: ALIAS_RESULT_BYTES,
+    })
+    .unwrap();
+    let (held, started, release) =
+        hold_read(scheduler.clone(), GitOperationKind::Read, "alias-repo", "alias-held");
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let primary = job("alias-primary");
+    let queued_scheduler = scheduler.clone();
+    let queued_id = primary.clone();
+    let queued = tokio::spawn(async move {
+        queued_scheduler.run(GitOperationKind::Read, None, Some(queued_id), |_| Ok(())).await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while !matches!(scheduler.poll(&primary), Ok(progress) if progress.phase == JobPhase::Queued) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let first = job("alias-first");
+    let second = job("alias-second");
+    scheduler.join_read_flight(&primary, first.clone(), PathBuf::from("alias-repo")).unwrap();
+    scheduler.join_read_flight(&primary, second.clone(), PathBuf::from("alias-repo")).unwrap();
+    assert!(matches!(
+        scheduler.join_read_flight(&primary, job("alias-overflow"), PathBuf::from("alias-repo")),
+        Err(Error::SchedulerSaturated { queued: 3, capacity: 3 })
+    ));
+    let cancelled = scheduler
+        .cancel(&JobCancelRequest {
+            job: primary.clone(),
+            reason: JobCancellationReason::RequestedByUser,
+        })
+        .unwrap();
+    assert!(matches!(cancelled.phase, JobPhase::Cancelled { .. }));
+    assert!(matches!(scheduler.poll(&first), Err(Error::JobNotFound { .. })));
+    assert!(matches!(scheduler.poll(&second), Err(Error::JobNotFound { .. })));
+    let replacement = job("alias-replacement");
+    let next_scheduler = scheduler.clone();
+    let next_id = replacement.clone();
+    let next = tokio::spawn(async move {
+        next_scheduler.run(GitOperationKind::Read, None, Some(next_id), |_| Ok(())).await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while !matches!(scheduler.poll(&replacement), Ok(progress) if progress.phase == JobPhase::Queued) {
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    assert!(matches!(queued.await.unwrap(), Err(Error::JobCancelled { .. })));
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    next.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn read_aliases_leave_when_flight_completes() {
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let primary = job("completed-primary");
+    let alias = job("completed-alias");
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let running_scheduler = scheduler.clone();
+    let running_id = primary.clone();
+    let running = tokio::spawn(async move {
+        running_scheduler
+            .run(GitOperationKind::Read, None, Some(running_id), move |_| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE).unwrap();
+                Ok(())
+            })
+            .await
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    scheduler.join_read_flight(&primary, alias.clone(), PathBuf::from("alias-repo")).unwrap();
+    release.send(()).unwrap();
+    running.await.unwrap().unwrap();
+    assert!(matches!(scheduler.poll(&primary).unwrap().phase, JobPhase::Succeeded));
+    assert!(matches!(scheduler.poll(&alias), Err(Error::JobNotFound { .. })));
 }
 
 #[tokio::test]

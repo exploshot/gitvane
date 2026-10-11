@@ -6,7 +6,7 @@ import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights
 import { reservesMacOsChromeInset } from '@/composables/usePlatform'
 import { KEYBOARD_SHORTCUTS, keyboardShortcutChord } from '@/constants/keyboardShortcuts'
 import GcSettingsView from '@/components/views/GcSettingsView.vue'
-import { SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS, SETTINGS_TOAST_KEYS } from '@/constants/settings'
+import { SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS, SETTINGS_SECTION_ICONS, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import type { SettingsSectionId } from '@/constants/settings'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useRepositoryStore } from '@/stores/repository'
@@ -183,7 +183,6 @@ describe('GcSettingsView', () => {
   it('exposes a git-host accounts section outside the orchestration group with a working connection form', async () => {
     const accounts = SETTINGS_SECTIONS.find(section => section.id === 'accounts')
     expect(accounts).toBeDefined()
-    expect(accounts?.comingSoon).toBe(false)
     expect(accounts?.group).not.toBe('orchestration')
     const { wrapper } = await panel()
     await wrapper.get('[data-settings-section="accounts"]').trigger('click')
@@ -424,22 +423,12 @@ describe('GcSettingsView', () => {
     expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)?.message).toBe(SETTINGS_COPY.sessionPersistenceFailed)
   })
 
-  it('keeps every blocked section inspectable without exposing tracker IDs or implementation copy', async () => {
+  it('shows a configured destination and icon for every section', async () => {
     const { wrapper } = await panel()
-    const blocked = SETTINGS_SECTIONS.filter(section => section.comingSoon)
-    expect(blocked).toHaveLength(5)
-    expect(blocked.map(section => section.id)).not.toContain('engine')
-    for (const section of blocked) {
-      await wrapper.get(`[data-settings-section="${section.id}"]`).trigger('click')
-      expect(wrapper.get('.gc-settings-detail').text()).toContain(SETTINGS_DETAIL_COPY.plannedReason)
-      expect(wrapper.get('.gc-settings-detail').text()).not.toMatch(/NGG-\d+/)
-      expect(wrapper.get('.gc-settings-detail').text()).not.toMatch(/not implemented/i)
-      expect(wrapper.find('.gc-settings-detail [role="status"]').exists()).toBe(true)
-      expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.planned)
-      expect(wrapper.text()).not.toMatch(/telemetry|runtime data/i)
-      expect(wrapper.get('[data-settings-live-effect]').text()).not.toMatch(/NGG-\d+/)
-      expect(wrapper.find('.gc-settings-effect-value').exists()).toBe(false)
-    }
+    expect(Object.keys(SETTINGS_SECTION_ICONS)).toHaveLength(SETTINGS_SECTIONS.length)
+    expect(wrapper.findAll('[data-settings-section] svg')).toHaveLength(SETTINGS_SECTIONS.length)
+    expect(SETTINGS_SECTION_ICONS).toMatchObject({ appearance: 'palette', keyboard: 'keyboard',
+      signing: 'key', accounts: 'globe', sandboxing: 'shield', storage: 'database', performance: 'gauge', about: 'info' })
   })
 
   it('keeps keyboard and engine details free of implementation and tracker copy', async () => {
@@ -514,7 +503,7 @@ describe('GcSettingsView', () => {
     expect(rail.get('.gc-settings-effect-value').text()).toBe('repo')
     expect(rail.get('.font-mono').text()).toBe('main')
     expect(rail.text()).toContain(SETTINGS_ENGINE_COPY.liveScope)
-    expect(rail.text()).not.toContain(SETTINGS_DETAIL_COPY.planned)
+    expect(rail.text()).not.toContain('On the roadmap')
     expect(rail.text()).not.toContain(SETTINGS_COPY.persistedNote)
     expect(wrapper.get('.gc-settings-toolbar').text().split(SETTINGS_ENGINE_COPY.optionsNote)).toHaveLength(2)
     expect(rail.text()).not.toContain(SETTINGS_ENGINE_COPY.optionsNote)

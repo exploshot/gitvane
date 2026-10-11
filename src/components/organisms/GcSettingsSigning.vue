@@ -40,7 +40,7 @@ function show(value: { value: string | null; level: string | null }): string {
           :disabled="signing.saving" @update:model-value="save(SIGNING_KEYS.format, $event)" />
       </GcSettingsRow>
       <GcSettingsRow :label="copy.key" :description="copy.keyHint">
-        <GcSettingsTextInput v-model="key" :label="copy.key" :disabled="signing.saving" @blur="save(SIGNING_KEYS.key, key)" />
+        <GcSettingsTextInput v-model="key" :label="copy.key" :placeholder="copy.keyPlaceholder" mono :disabled="signing.saving" @blur="save(SIGNING_KEYS.key, key)" />
       </GcSettingsRow>
       <GcSettingsRow :label="copy.commits" control-id="sign-commits">
         <GcSettingsToggle id="sign-commits" :checked="signing.value.global.commitSign" :disabled="signing.saving"
@@ -51,10 +51,10 @@ function show(value: { value: string | null; level: string | null }): string {
           @change="save(SIGNING_KEYS.tags, String($event))" />
       </GcSettingsRow>
       <GcSettingsRow :label="copy.gpgProgram">
-        <GcSettingsTextInput v-model="gpgProgram" :label="copy.gpgProgram" :disabled="signing.saving" @blur="save(SIGNING_KEYS.gpgProgram, gpgProgram)" />
+        <GcSettingsTextInput v-model="gpgProgram" :label="copy.gpgProgram" :placeholder="copy.gpgProgramPlaceholder" mono :disabled="signing.saving" @blur="save(SIGNING_KEYS.gpgProgram, gpgProgram)" />
       </GcSettingsRow>
       <GcSettingsRow :label="copy.sshProgram">
-        <GcSettingsTextInput v-model="sshProgram" :label="copy.sshProgram" :disabled="signing.saving" @blur="save(SIGNING_KEYS.sshProgram, sshProgram)" />
+        <GcSettingsTextInput v-model="sshProgram" :label="copy.sshProgram" :placeholder="copy.sshProgramPlaceholder" mono :disabled="signing.saving" @blur="save(SIGNING_KEYS.sshProgram, sshProgram)" />
       </GcSettingsRow>
     </template>
   </GcSettingsGroup>

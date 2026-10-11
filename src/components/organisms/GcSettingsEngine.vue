@@ -83,7 +83,7 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
     </GcSettingsRow>
   </GcSettingsGroup>
   <GcSettingsGroup :title="REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.heading">
-    <GcRemoteDeploymentConsentPanel />
+    <div class="gc-settings-consent"><GcRemoteDeploymentConsentPanel /></div>
   </GcSettingsGroup>
   <template v-if="repository.repoPath === null">
     <GcSettingsGroup :title="copy.repositoryGroup">

@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
 import GcSettingsWorktrees from '@/components/organisms/GcSettingsWorktrees.vue'
+import { WORKTREE_SETTINGS_COPY } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 
 vi.mock('@/types/generated/bindings', () => ({ commands: { saveAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: null }) } }))
@@ -17,6 +18,9 @@ describe('GcSettingsWorktrees', () => {
     const wrapper = mount(GcSettingsWorktrees, { global: { plugins: [pinia] } })
     const inputs = wrapper.findAll('input[type="text"]')
     expect(inputs).toHaveLength(2)
+    expect(inputs[0]!.attributes('placeholder')).toBe(WORKTREE_SETTINGS_COPY.parentPlaceholder)
+    expect(inputs[0]!.classes()).toContain('gc-settings-input-mono')
+    expect(inputs[1]!.attributes('placeholder')).toBe(WORKTREE_SETTINGS_COPY.prefixPlaceholder)
     await inputs[0]!.setValue('/tmp/{repo}')
     await inputs[0]!.trigger('blur')
     await inputs[1]!.setValue('task/')

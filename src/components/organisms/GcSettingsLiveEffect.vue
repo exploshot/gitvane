@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
-import { ACCENT_OPTIONS, CONTENT_WIDTH_OPTIONS, DENSITY_OPTIONS, MODEL_PROVIDER_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_COPY, SIGNING_COPY, THEME_OPTIONS, WORKTREE_SETTINGS_EFFECT_COPY } from '@/constants/settings'
+import { ACCENT_OPTIONS, AGENT_CLI_LABELS, AGENT_NETWORK_LABELS, AGENT_SETTINGS_COPY, CONTENT_WIDTH_OPTIONS, DENSITY_OPTIONS, MODEL_PROVIDER_COPY, NUMERIC_SETTING_GROUPING_LOCALE, SANDBOX_FALLBACK_REASONS, SANDBOX_SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_COPY, SIGNING_COPY, THEME_OPTIONS, WORKTREE_SETTINGS_EFFECT_COPY } from '@/constants/settings'
 import { repositoryBranchLabel } from '@/composables/repositoryBranchLabel'
 import { KEYBOARD_SHORTCUTS } from '@/constants/keyboardShortcuts'
 import { PROVIDER_COPY } from '@/constants/providers'
@@ -11,6 +11,8 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useSigningStore } from '@/stores/signing'
 import { useModelProvidersStore } from '@/stores/modelProviders'
+import { numericDisplay } from '@/utils/settingsNumbers'
+import type { NumericSettingUnit } from '@/utils/settingsNumbers'
 
 defineProps<{ section: SettingsSection }>()
 const { density, theme, accent, fontSizePx, contentWidth, restoreSessionOnLaunch, savedWorkspaceTabCount, store, application, loaded } = storeToRefs(useSettingsStore())
@@ -35,6 +37,23 @@ const sessionEffect = computed(() => {
   if (savedWorkspaceTabCount.value === null) return ''
   return SETTINGS_DETAIL_COPY.sessionTabsEffect(savedWorkspaceTabCount.value)
 })
+const sandboxBackend = computed(() => {
+  if (settings.agentStatus?.effectiveBackend === 'microVm') return SANDBOX_SETTINGS_COPY.microVm
+  if (settings.agentStatus?.effectiveBackend === 'osSandbox') return SANDBOX_SETTINGS_COPY.osSandbox
+  return SANDBOX_SETTINGS_COPY.unavailable
+})
+const sandboxReason = computed(() => {
+  const reason = settings.agentStatus?.fallbackReason
+  if (reason === null || reason === undefined) return null
+  return SANDBOX_FALLBACK_REASONS[String(reason)] ?? String(reason)
+})
+const networkPolicy = computed(() => settings.agentStatus?.effectiveBackend === 'osSandbox'
+  ? SANDBOX_SETTINGS_COPY.networkOff
+  : AGENT_NETWORK_LABELS[settings.settings.sandboxing.networkPolicy])
+function formatted(value: number, unit: NumericSettingUnit): string {
+  const display = numericDisplay(value, unit)
+  return `${display.value}${display.suffix ? ` ${display.suffix}` : ''}`
+}
 </script>
 
 <template>
@@ -99,9 +118,33 @@ const sessionEffect = computed(() => {
         <p class="gc-settings-effect-value">{{ KEYBOARD_SHORTCUTS.length }}</p>
         <p class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.keyboardEffect }}</p>
       </section>
+      <section v-else-if="section.id === 'agents'" class="gc-settings-effect-card">
+        <h3>{{ AGENT_SETTINGS_COPY.liveGroup }}</h3>
+        <template v-if="loaded">
+          <p class="gc-settings-description">{{ AGENT_SETTINGS_COPY.liveRole(AGENT_SETTINGS_COPY.reviewer, AGENT_CLI_LABELS[settings.settings.agents.reviewerCli]) }}</p>
+          <p class="gc-settings-description">{{ AGENT_SETTINGS_COPY.liveRole(AGENT_SETTINGS_COPY.feature, AGENT_CLI_LABELS[settings.settings.agents.featureCli]) }}</p>
+          <p class="gc-settings-description">{{ AGENT_SETTINGS_COPY.liveRole(AGENT_SETTINGS_COPY.conflict, AGENT_CLI_LABELS[settings.settings.agents.conflictCli]) }}</p>
+          <h3 class="gc-settings-effect-subheading">{{ AGENT_SETTINGS_COPY.liveConcurrency }}</h3>
+          <p class="gc-settings-effect-value">{{ settings.settings.agents.maxConcurrentAgents }}</p>
+        </template>
+      </section>
+      <section v-else-if="section.id === 'sandboxing'" class="gc-settings-effect-card">
+        <h3>{{ SANDBOX_SETTINGS_COPY.liveGroup }}</h3>
+        <p class="gc-settings-effect-value">{{ sandboxBackend }}</p>
+        <p v-if="sandboxReason" class="gc-settings-description">{{ sandboxReason }}</p>
+        <template v-if="loaded">
+          <h3 class="gc-settings-effect-subheading">{{ SANDBOX_SETTINGS_COPY.liveNetwork }}</h3>
+          <p class="gc-settings-description">{{ networkPolicy }}</p>
+          <h3 class="gc-settings-effect-subheading">{{ SANDBOX_SETTINGS_COPY.liveLimits }}</h3>
+          <p class="gc-settings-description">{{ SANDBOX_SETTINGS_COPY.liveLimit(SANDBOX_SETTINGS_COPY.cpu, formatted(settings.settings.sandboxing.cpuCount, 'cores')) }}</p>
+          <p class="gc-settings-description">{{ SANDBOX_SETTINGS_COPY.liveLimit(SANDBOX_SETTINGS_COPY.memory, formatted(settings.settings.sandboxing.memoryBytes, 'bytes')) }}</p>
+          <p class="gc-settings-description">{{ SANDBOX_SETTINGS_COPY.liveLimit(SANDBOX_SETTINGS_COPY.runtime, formatted(settings.settings.sandboxing.runtimeSeconds, 'seconds')) }}</p>
+          <p class="gc-settings-description">{{ SANDBOX_SETTINGS_COPY.liveLimit(SANDBOX_SETTINGS_COPY.output, formatted(settings.settings.sandboxing.outputBytes, 'bytes')) }}</p>
+        </template>
+      </section>
       <section v-else-if="section.id === 'performance'" class="gc-settings-effect-card">
         <h3>{{ SETTINGS_DETAIL_COPY.performanceEffect }}</h3>
-        <p class="gc-settings-effect-value">{{ settings.settings.performance.graphPageSize }}</p>
+        <p class="gc-settings-effect-value">{{ settings.settings.performance.graphPageSize.toLocaleString(NUMERIC_SETTING_GROUPING_LOCALE) }}</p>
       </section>
       <template v-else-if="section.id === 'storage'">
         <section class="gc-settings-effect-card">
@@ -125,10 +168,6 @@ const sessionEffect = computed(() => {
           <p class="gc-settings-effect-value">{{ application.name }}</p>
           <p class="font-mono text-tx2">{{ application.version }}</p>
         </template>
-      </section>
-      <section v-else class="gc-settings-effect-card">
-        <h3>{{ SETTINGS_DETAIL_COPY.planned }}</h3>
-        <p class="gc-settings-description">{{ section.label }}: {{ SETTINGS_DETAIL_COPY.plannedReason }}</p>
       </section>
     </div>
   </aside>

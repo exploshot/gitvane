@@ -13,18 +13,15 @@ export const DEFAULT_PERFORMANCE_SETTINGS = {
 } as const
 
 export const PERFORMANCE_FIELDS = [
-  { key: 'graphPageSize', label: 'History page size', hint: 'Commits requested per history page.', ...PERFORMANCE_LIMITS.graphPageSize },
-  { key: 'graphNodeLimit', label: 'History load limit', hint: 'Maximum commits loaded into a history view.', ...PERFORMANCE_LIMITS.graphNodeLimit },
-  { key: 'refreshIntervalMs', label: 'Repository polling interval', hint: 'Used when native file watching is unavailable. Milliseconds.', ...PERFORMANCE_LIMITS.refreshIntervalMs },
-  { key: 'reconciliationIntervalMs', label: 'Repository reconciliation interval', hint: 'Used while native file watching is active. Milliseconds.', ...PERFORMANCE_LIMITS.reconciliationIntervalMs },
+  { key: 'graphPageSize', label: 'History page size', hint: 'Commits requested per page.', unit: 'count', ...PERFORMANCE_LIMITS.graphPageSize },
+  { key: 'graphNodeLimit', label: 'History load limit', hint: 'Maximum commits in the history view.', unit: 'count', ...PERFORMANCE_LIMITS.graphNodeLimit },
+  { key: 'refreshIntervalMs', label: 'Repository polling interval', hint: 'When file watching is unavailable.', unit: 'milliseconds', ...PERFORMANCE_LIMITS.refreshIntervalMs },
+  { key: 'reconciliationIntervalMs', label: 'Repository reconciliation interval', hint: 'While file watching is active.', unit: 'milliseconds', ...PERFORMANCE_LIMITS.reconciliationIntervalMs },
 ] as const
 
 export type PerformanceKey = (typeof PERFORMANCE_FIELDS)[number]['key']
 
 export const PERFORMANCE_COPY = {
   group: 'Performance',
-  reset: 'Reset to default',
-  defaultValue: (value: number) => `Default: ${value}`,
-  bounds: (min: number, max: number) => `Minimum: ${min} · Maximum: ${max}`,
   invalid: 'The performance value is outside its allowed range.',
 } as const

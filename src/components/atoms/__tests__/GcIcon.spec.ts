@@ -61,6 +61,13 @@ const ICON_NAMES: readonly IconName[] = [
   'gripVertical',
   'listOrdered',
   'gitCompare',
+  'palette',
+  'key',
+  'globe',
+  'shield',
+  'database',
+  'gauge',
+  'info',
 ]
 
 type AssertExhaustive<Names extends readonly IconName[]> = [IconName] extends [Names[number]] ? true : never

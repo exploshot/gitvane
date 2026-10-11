@@ -54,7 +54,7 @@ async function confirmRevoke(): Promise<void> {
 
 <template>
   <section data-ui="remote-consent-grants" class="flex flex-col gap-gc-16">
-    <p data-ui="remote-consent-grants.description" class="gc-settings-row text-tx2">{{ copy.description }}</p>
+    <p data-ui="remote-consent-grants.description" class="gc-settings-description">{{ copy.description }}</p>
 
 
 

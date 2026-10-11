@@ -17,7 +17,6 @@ const groups = computed(() => SETTINGS_GROUPS.map(group => ({
 <template>
   <nav class="gc-settings-nav" :aria-label="SETTINGS_COPY.title">
     <div class="gc-settings-nav-heading">
-      <h1>{{ SETTINGS_COPY.title }}</h1>
       <label class="gc-settings-search">
         <GcIcon name="search" size="tiny" />
         <GcSettingsTextInput v-model="search" type="search" :label="SETTINGS_DETAIL_COPY.search" :placeholder="SETTINGS_DETAIL_COPY.search" />

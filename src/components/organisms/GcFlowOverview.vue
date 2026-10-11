@@ -10,7 +10,7 @@ import { FLOW_COPY, FLOW_RECENT_EXECUTION_LIMIT } from '@/constants/flows'
 import { useFlowWorkspaceContext } from '@/composables/useFlowWorkspace'
 
 const { record, draft, canvasGraph, availableExecutions, selectedExecutionId,
-  openExecution, tab } = useFlowWorkspaceContext()
+  openExecution, tab, inspectorOpenByTab } = useFlowWorkspaceContext()
 const recent = computed(() => [...availableExecutions.value]
   .sort((left, right) => right.createdAtMs - left.createdAtMs)
   .slice(0, FLOW_RECENT_EXECUTION_LIMIT))
@@ -19,7 +19,8 @@ const recent = computed(() => [...availableExecutions.value]
 <template>
   <GcFlowTabFrame :title="FLOW_COPY.flowDetails">
     <template #actions><GcButton data-ui="flow.open-designer" @click="tab = 'designer'">{{ FLOW_COPY.openInDesigner }}</GcButton></template>
-    <template #main><GcNodeCanvas :graph="canvasGraph" mode="view" :selected-id="null" /></template>
+    <template #main><GcNodeCanvas :graph="canvasGraph" mode="view" :selected-id="null"
+      :inspector-open="inspectorOpenByTab.overview" @collapse-inspector="inspectorOpenByTab.overview = false" /></template>
     <template #inspector>
       <GcFlowDetails v-if="record && draft" :record="record" :definition="draft" />
       <section class="flow-inspector-section"><h4>{{ FLOW_COPY.recentExecutions }}</h4>

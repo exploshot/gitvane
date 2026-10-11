@@ -13,7 +13,7 @@ import { FLOW_COPY, FLOW_DEFAULT_CONCURRENCY, FLOW_DEFAULT_RETRIES, FLOW_MAX_PAR
 import { useFlowWorkspaceContext } from '@/composables/useFlowWorkspace'
 
 const { editor, past, future, pending, canSaveVersion, draft, canvasGraph, selectedNodeId,
-  selectedNode, labelInput, yamlText, yamlErrorLine, undo, redo, saveDraft, saveVersion,
+  inspectorOpenByTab, selectedNode, labelInput, yamlText, yamlErrorLine, undo, redo, saveDraft, saveVersion,
   switchEditor, moveNodes, connect, deleteEdge, deleteNodes, insertNode, copyNodes,
   pasteNodes, duplicateNodes, autoLayout, focusInspector, setNodeLabel,
   setNodeSetting, edit, applyYaml } = useFlowWorkspaceContext()
@@ -37,6 +37,7 @@ const editorOptions = [
     </template>
     <template #main>
       <GcNodeCanvas v-if="editor === 'visual'" :graph="canvasGraph" mode="edit" :selected-id="selectedNodeId"
+        :inspector-open="inspectorOpenByTab.designer" @collapse-inspector="inspectorOpenByTab.designer = false"
         @select="selectedNodeId = $event" @move="moveNodes" @connect="connect" @delete-edge="deleteEdge"
         @delete-nodes="deleteNodes" @insert="insertNode" @copy="copyNodes" @paste="pasteNodes"
         @duplicate="duplicateNodes" @undo="undo" @redo="redo" @layout="autoLayout" @focus="focusInspector" />

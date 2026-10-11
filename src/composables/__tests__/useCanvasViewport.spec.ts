@@ -205,6 +205,27 @@ describe('useCanvasViewport', () => {
     expect(viewport.zoom.value).toBe(minimumReadableZoom)
   })
 
+  it('fits the full graph below the readable floor when the expanded canvas is still too narrow', () => {
+    const minimumReadableZoom = FLOW_CANVAS.minZoom
+    const content = { left: FLOW_CANVAS.fitPadding, top: FLOW_CANVAS.fitPadding, width: 1188, height: 420 }
+    const host = { width: 891, height: 339 }
+    const insets = { left: FLOW_CANVAS.fitPadding, right: FLOW_CANVAS.fitPadding,
+      top: FLOW_CANVAS.fitPadding, bottom: FLOW_CANVAS.fitPadding }
+    const viewport = useCanvasViewport(() => content, () => true, minimumReadableZoom,
+      () => insets, () => content)
+    const element = makeCanvasElement()
+    viewport.attach(element)
+    resize(element, host.width, host.height)
+    viewport.fitToView(Number.EPSILON)
+    expect(viewport.zoom.value).toBeLessThan(minimumReadableZoom)
+    expect(viewport.offset.value.x + content.left * viewport.zoom.value).toBeGreaterThanOrEqual(insets.left)
+    expect(viewport.offset.value.x + (content.left + content.width) * viewport.zoom.value)
+      .toBeLessThanOrEqual(host.width - insets.right)
+    expect(viewport.offset.value.y + content.top * viewport.zoom.value).toBeGreaterThanOrEqual(insets.top)
+    expect(viewport.offset.value.y + (content.top + content.height) * viewport.zoom.value)
+      .toBeLessThanOrEqual(host.height - insets.bottom)
+  })
+
   it('supports keyboard pan and fit when the canvas has focus', () => {
     const viewport = useCanvasViewport(() => ({ width: 4000, height: 1200 }))
     const element = makeCanvasElement()

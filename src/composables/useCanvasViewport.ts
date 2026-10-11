@@ -58,7 +58,7 @@ export interface CanvasViewport {
   panBy(dx: number, dy: number): void
   zoomAt(factor: number, clientX: number, clientY: number): void
   setZoom(value: number): void
-  fitToView(): void
+  fitToView(minimumZoom?: number): void
   centerOn(target: CanvasRect, animate: boolean, force?: boolean): void
   attach(element: HTMLElement): void
   detach(): void
@@ -210,16 +210,17 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
     const currentZoom = zoom.value
     const requestedZoom = currentZoom * factor
     const crossesNativeZoom = (currentZoom < 1 && requestedZoom > 1) || (currentZoom > 1 && requestedZoom < 1)
-    const nextZoom = clampZoom(crossesNativeZoom ? 1 : requestedZoom, Math.max(minimumFitZoom, Math.min(fittedZoom(), REVIEW_CANVAS_ZOOM_MIN)))
+    const nextZoom = clampZoom(crossesNativeZoom ? 1 : requestedZoom,
+      Math.min(zoom.value, Math.max(minimumFitZoom, Math.min(fittedZoom(), REVIEW_CANVAS_ZOOM_MIN))))
     const layoutX = (screenX - offset.value.x) / currentZoom
     const layoutY = (screenY - offset.value.y) / currentZoom
     zoom.value = nextZoom
     offset.value = clampOffset({ x: screenX - layoutX * nextZoom, y: screenY - layoutY * nextZoom }, nextZoom)
   }
 
-  function fitToView(): void {
+  function fitToView(minimumZoom = minimumFitZoom): void {
     markInteraction()
-    const fit = calculateCanvasFit(fitBounds(), hostSize.value, fitInsets(), minimumFitZoom,
+    const fit = calculateCanvasFit(fitBounds(), hostSize.value, fitInsets(), minimumZoom,
       REVIEW_CANVAS_ZOOM_MAX, fitAnchorX())
     zoom.value = fit.zoom
     offset.value = fit.offset

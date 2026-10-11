@@ -2,7 +2,7 @@
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
-import GcBareButton from '@/components/atoms/GcBareButton.vue'
+
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue'
 import {
   FlowApiError, approveFlowExecution, archiveFlow, createFlow, duplicateFlow, exportFlowYaml, getFlow,
@@ -13,6 +13,7 @@ import {
 } from '@/api/flows'
 import { listRecentBusInbox } from '@/api/agentBus'
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
@@ -968,14 +969,14 @@ onBeforeUnmount(() => {
     <template v-else>
       <header class="flows-head">
         <div class="flows-title"><div class="flows-breadcrumb">
-          <GcBareButton type="button" @click="back">{{ FLOW_COPY.back }}</GcBareButton><span>/</span><h2>{{ draft.name }}</h2>
+          <GcButton size="content" variant="ghost" type="button" @click="back">{{ FLOW_COPY.back }}</GcButton><span>/</span><h2>{{ draft.name }}</h2>
           <small v-if="dirty">{{ FLOW_COPY.changesUnsaved }}</small>
         </div><p>{{ FLOW_COPY.subtitle }}</p></div>
         <nav class="flows-tabs">
-          <GcBareButton v-for="item in FLOW_TABS" :key="item" type="button"
+          <GcButton size="content" variant="ghost" v-for="item in FLOW_TABS" :key="item" type="button"
             :aria-current="tab === item ? 'page' : undefined" :data-ui="`flow.tab.${item}`" @click="tab = item">
             {{ FLOW_COPY[item] }}
-          </GcBareButton>
+          </GcButton>
         </nav>
       </header>
 
@@ -996,12 +997,12 @@ onBeforeUnmount(() => {
       <div v-else-if="tab === 'runs'" class="flows-page">
     <aside class="agents-flow-list flows-card" data-ui="flow.run-ledger">
       <h4>{{ AGENT_WORKBENCH_COPY.runLedger }}</h4>
-      <GcBareButton v-for="run in runs" :key="run.runId" type="button"
+      <GcButton size="content" variant="ghost" v-for="run in runs" :key="run.runId" type="button"
         :class="{ selected: showRun && runId === run.runId }"
         :aria-pressed="showRun && runId === run.runId"
         @click="emit('selectRun', run.runId)">
         {{ runTitle(run) }}<small>{{ run.runId }}</small>
-      </GcBareButton>
+      </GcButton>
       <p v-if="runs?.length === 0">
         {{ runsPhase === 'ready' ? AGENT_WORKBENCH_COPY.noRuns : '' }}
       </p>
@@ -1064,10 +1065,10 @@ onBeforeUnmount(() => {
         <div v-if="!runUnavailable && (availableExecutions.length > 0 || selectedExecution !== null)" class="flows-executions"
           :class="{ 'flows-executions--opened': executionList.phase !== 'available' }" data-ui="flow.executions">
           <nav v-if="executionList.phase === 'available'" class="flows-execution-list">
-            <GcBareButton v-for="execution in availableExecutions" :key="execution.id" type="button" :data-execution="execution.id"
+            <GcButton size="content" variant="ghost" v-for="execution in availableExecutions" :key="execution.id" type="button" :data-execution="execution.id"
               :aria-current="selectedExecutionId === execution.id ? 'true' : undefined" @click="openExecution(execution.id)">
             {{ execution.id }} · {{ FLOW_COPY.version }} {{ execution.version }} · {{ visibleFlowState(execution.state) }}
-            </GcBareButton>
+            </GcButton>
           </nav>
           <template v-if="selectedExecution">
             <div class="flows-execution-canvas" data-ui="flow.execution-canvas">
@@ -1083,7 +1084,7 @@ onBeforeUnmount(() => {
                 <p>{{ selectedExecution.package.title }}</p>
                 <p>{{ selectedExecution.package.brief }}</p>
                 <h5>{{ FLOW_COPY.agentRuns }}</h5>
-                <ul><li v-for="id in selectedExecutionNode.agentRunIds" :key="id"><GcBareButton type="button" @click="emit('openRun', id as AgentRunId)">{{ id }}</GcBareButton></li></ul>
+                <ul><li v-for="id in selectedExecutionNode.agentRunIds" :key="id"><GcButton size="content" variant="ghost" type="button" @click="emit('openRun', id as AgentRunId)">{{ id }}</GcButton></li></ul>
                 <h5>{{ FLOW_COPY.localPullRequests }}</h5>
                 <ul><li v-for="id in selectedExecutionNode.localPullRequestIds" :key="id">{{ id }}</li></ul>
                 <h5>{{ FLOW_COPY.reviewVerdicts }}</h5>
@@ -1141,11 +1142,11 @@ onBeforeUnmount(() => {
         <div class="flows-editor-bar">
           <div class="flows-actions">
             <div class="flows-segmented" role="group" :aria-label="FLOW_COPY.editorMode">
-              <GcBareButton type="button" :aria-pressed="editor === 'visual'" data-ui="flow.editor.visual" @click="switchEditor('visual')">{{ FLOW_COPY.visual }}</GcBareButton>
-              <GcBareButton type="button" :aria-pressed="editor === 'yaml'" data-ui="flow.editor.yaml" @click="switchEditor('yaml')">{{ FLOW_COPY.yaml }}</GcBareButton>
+              <GcButton size="content" variant="ghost" type="button" :aria-pressed="editor === 'visual'" data-ui="flow.editor.visual" @click="switchEditor('visual')">{{ FLOW_COPY.visual }}</GcButton>
+              <GcButton size="content" variant="ghost" type="button" :aria-pressed="editor === 'yaml'" data-ui="flow.editor.yaml" @click="switchEditor('yaml')">{{ FLOW_COPY.yaml }}</GcButton>
             </div>
-            <GcBareButton type="button" class="flows-icon-button" :title="FLOW_COPY.undo" :aria-label="FLOW_COPY.undo" :disabled="past.length === 0" data-ui="flow.undo" @click="undo">↶</GcBareButton>
-            <GcBareButton type="button" class="flows-icon-button" :title="FLOW_COPY.redo" :aria-label="FLOW_COPY.redo" :disabled="future.length === 0" data-ui="flow.redo" @click="redo">↷</GcBareButton>
+            <GcIconButton class="flows-icon-button" :label="FLOW_COPY.undo" icon="undo" bordered :disabled="past.length === 0" data-ui="flow.undo" @click="undo" />
+            <GcIconButton class="flows-icon-button" :label="FLOW_COPY.redo" icon="redo" bordered :disabled="future.length === 0" data-ui="flow.redo" @click="redo" />
           </div>
           <div class="flows-actions">
             <GcButton :disabled="pending" data-ui="flow.save-draft" @click="saveDraft">{{ FLOW_COPY.saveDraft }}</GcButton>

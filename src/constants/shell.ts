@@ -1,7 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core'
 
 export type ShellView = 'home' | 'repository' | 'pullRequests' | 'review' | 'agents' | 'settings'
-export type IconName = 'home' | 'repository' | 'pullRequests' | 'agents' | 'search' | 'settings' | 'folder' | 'branch' | 'clone' | 'check' | 'clock' | 'failed' | 'remote' | 'tag' | 'stash' | 'worktree' | 'merge' | 'plus' | 'file' | 'warning' | 'chevron' | 'copy' | 'close' | 'spinner' | 'chevronDown' | 'chevronUp' | 'chevronLeft' | 'chevronRight' | 'chevronsLeft' | 'chevronsRight' | 'x' | 'maximize2' | 'minimize2' | 'panelRightClose' | 'panelRightOpen' | 'messageSquare' | 'messageSquarePlus' | 'zoomIn' | 'zoomOut' | 'scanSearch' | 'layers' | 'filter' | 'filePlus' | 'fileMinus' | 'fileDiff' | 'fileSymlink' | 'eye' | 'eyeOff' | 'checkCheck' | 'circleDot' | 'moreHorizontal' | 'externalLink' | 'keyboard' | 'gripVertical' | 'listOrdered' | 'gitCompare'
+export type IconName = 'home' | 'repository' | 'pullRequests' | 'agents' | 'search' | 'settings' | 'folder' | 'branch' | 'clone' | 'check' | 'clock' | 'failed' | 'remote' | 'tag' | 'stash' | 'worktree' | 'merge' | 'plus' | 'file' | 'warning' | 'chevron' | 'copy' | 'close' | 'spinner' | 'chevronDown' | 'chevronUp' | 'chevronLeft' | 'chevronRight' | 'chevronsLeft' | 'chevronsRight' | 'x' | 'maximize2' | 'minimize2' | 'panelRightClose' | 'panelRightOpen' | 'messageSquare' | 'messageSquarePlus' | 'zoomIn' | 'zoomOut' | 'scanSearch' | 'layers' | 'filter' | 'filePlus' | 'fileMinus' | 'fileDiff' | 'fileSymlink' | 'eye' | 'eyeOff' | 'checkCheck' | 'circleDot' | 'moreHorizontal' | 'externalLink' | 'keyboard' | 'gripVertical' | 'listOrdered' | 'gitCompare' | 'undo' | 'redo'
 export type StatusTone = 'running' | 'passed' | 'failed' | 'draft' | 'neutral'
 
 declare global {
@@ -79,6 +79,8 @@ export const SECTION_LABEL_CLASSES = 'text-gc-10_5 font-semibold uppercase track
 export const BUTTON_SIZES = {
   default: 'h-gc-34 gap-gc-7 rounded-gc-8 px-gc-15 text-gc-13',
   row: 'h-gc-19 gap-gc-4 rounded-gc-4 px-gc-7 text-gc-10_5',
+  sm: 'h-gc-28 gap-gc-4 rounded-gc-6 px-gc-8 text-gc-11',
+  content: 'h-auto gap-gc-4 rounded-gc-4 px-0 text-inherit',
 } as const
 
 export const BUTTON_VARIANTS = {

@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { FLOW_CANVAS } from '@/constants/flows'
 import { CANVAS_EDGE_LABEL } from '@/constants/canvas'
+import { REVIEW_CANVAS_FIT_PADDING_PX } from '@/constants/reviewCanvas'
 import { layoutFlow } from '@/composables/flowLayout'
 import type { NodeCanvasGraph } from '@/types/nodeCanvas'
 
+const TYPES: Record<string, string> = { package: 'package.received', plan: 'agents.plan', implement: 'agents.run',
+  review: 'agents.review', repair: 'control.retry', attention: 'control.attention', harvest: 'delivery.harvest',
+  integrate: 'delivery.integrate', cleanup: 'delivery.cleanup' }
+
 const node = (id: string, outcomes: string[]): NodeCanvasGraph['nodes'][number] => ({
-  id, label: id, subtitle: id, icon: '', x: 0, y: 0, state: 'idle', input: true,
+  id, label: id, subtitle: TYPES[id]!, icon: '', x: 0, y: 0, state: 'idle', input: true,
   outputs: outcomes.map(outcome => ({ id: outcome, label: outcome })), problems: [],
 })
 const edge = (from: string, port: string, to: string): NodeCanvasGraph['edges'][number] => ({
@@ -35,8 +40,26 @@ describe('flow layout', () => {
         expect(Math.abs(a.x - b.x) >= FLOW_CANVAS.nodeWidth || Math.abs(a.y - b.y) >= FLOW_CANVAS.nodeHeight).toBe(true)
       }
     }
-    expect(layout.positions.get('package')!.x).toBeLessThan(layout.positions.get('plan')!.x)
+    expect(layout.positions.get('package')!.y).toBeLessThan(layout.positions.get('plan')!.y)
     expect(layout.positions.get('plan')!.x).toBeLessThan(layout.positions.get('implement')!.x)
+  })
+
+  it('fits the default flow in the reference viewport at readable zoom', () => {
+    expect(graph.nodes.length).toBeGreaterThanOrEqual(9)
+    expect(graph.edges.length).toBeGreaterThanOrEqual(11)
+    const layout = layoutFlow(graph)
+    const zoom = Math.max(FLOW_CANVAS.minZoom, Math.min(
+      (FLOW_CANVAS.referenceWidth - REVIEW_CANVAS_FIT_PADDING_PX * 2) / layout.width,
+      (FLOW_CANVAS.referenceHeight - REVIEW_CANVAS_FIT_PADDING_PX * 2) / layout.height))
+    expect(zoom).toBeGreaterThanOrEqual(FLOW_CANVAS.minZoom)
+    expect(layout.width * zoom).toBeLessThanOrEqual(FLOW_CANVAS.referenceWidth)
+    expect(layout.height * zoom).toBeLessThanOrEqual(FLOW_CANVAS.referenceHeight)
+    const lastMain = layout.positions.get('cleanup')!
+    for (const id of ['repair', 'attention', 'package']) {
+      expect(layout.positions.get(id)!.x).toBeLessThanOrEqual(lastMain.x)
+    }
+    expect(layout.positions.get('repair')!.y).toBeLessThan(layout.positions.get('review')!.y)
+    expect(layout.positions.get('attention')!.y).toBeGreaterThan(layout.positions.get('review')!.y)
   })
 
   it('keeps routes and labels inside the scene, with retry above the main row', () => {
@@ -47,6 +70,10 @@ describe('flow layout', () => {
     const top = Math.min(...[...layout.positions.values()].map(point => point.y))
     expect(retry.back).toBe(true)
     expect(retry.points.some(point => point.y < top)).toBe(true)
+    const back = layout.routes.filter(route => route.back)
+    expect(back.length).toBeGreaterThanOrEqual(3)
+    const lanes = back.map(route => route.points[2]!.y)
+    expect(new Set(lanes).size).toBe(back.length)
     for (const route of layout.routes) {
       for (const point of route.points) {
         expect(point.x).toBeGreaterThanOrEqual(0)

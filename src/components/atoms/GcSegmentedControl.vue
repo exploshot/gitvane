@@ -1,13 +1,13 @@
 <script setup lang="ts" generic="T extends string">
-import GcBareButton from '@/components/atoms/GcBareButton.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 defineProps<{ label: string; modelValue: T; options: readonly { value: T; label: string; disabled?: boolean }[]; disabled?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
 </script>
 
 <template>
   <div class="gc-segmented-control" role="group" :aria-label="label">
-    <GcBareButton v-for="option in options" :key="option.value" :aria-pressed="modelValue === option.value"
-      :disabled="disabled || option.disabled" @click="emit('update:modelValue', option.value)">{{ option.label }}</GcBareButton>
+    <GcButton v-for="option in options" :key="option.value" :aria-pressed="modelValue === option.value"
+      :disabled="disabled || option.disabled" @click="emit('update:modelValue', option.value)">{{ option.label }}</GcButton>
   </div>
 </template>
 

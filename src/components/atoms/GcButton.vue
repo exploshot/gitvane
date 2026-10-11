@@ -20,7 +20,7 @@ defineExpose({ focus: () => button.value?.focus() })
     type="button"
     :disabled="disabled"
     :class="[BUTTON_VARIANTS[variant], BUTTON_SIZES[size]]"
-    class="inline-flex shrink-0 items-center justify-center border font-semibold focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed"
+    class="inline-flex shrink-0 items-center justify-center border font-semibold focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed"
   >
     <slot />
   </button>

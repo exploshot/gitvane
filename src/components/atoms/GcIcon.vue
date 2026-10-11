@@ -55,6 +55,8 @@ import {
   Loader,
   ListOrdered,
   GitCompareArrows,
+  Undo2,
+  Redo2,
 } from '@lucide/vue'
 import { ICON_SIZES } from '@/constants/shell'
 import type { IconName } from '@/constants/shell'
@@ -101,6 +103,8 @@ const ICONS: Record<IconName, Component> = {
   panelRightOpen: PanelRightOpen,
   messageSquare: MessageSquare,
   messageSquarePlus: MessageSquarePlus,
+  undo: Undo2,
+  redo: Redo2,
   zoomIn: ZoomIn,
   zoomOut: ZoomOut,
   scanSearch: ScanSearch,

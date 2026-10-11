@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import GcBareButton from '@/components/atoms/GcBareButton.vue'
+import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import { computed, ref } from 'vue'
 
-import GcIcon from '@/components/atoms/GcIcon.vue'
 import { CANVAS_ARIA, CANVAS_ICONS, CANVAS_MINIMAP, CANVAS_MINIMAP_PRIORITY } from '@/constants/canvas'
 import type { CanvasPoint, CanvasRect } from '@/composables/useCanvasViewport'
 
@@ -91,15 +90,8 @@ function onPointerMove(event: PointerEvent): void {
 
 <template>
   <div class="canvas-minimap" data-canvas-no-pan>
-    <GcBareButton
-      type="button"
-      class="canvas-minimap-toggle"
-      :aria-label="CANVAS_ARIA.minimapToggle"
-      :aria-expanded="open"
-      @click="open = !open"
-    >
-      <GcIcon :name="CANVAS_ICONS.minimap" size="control" />
-    </GcBareButton>
+    <GcIconButton class="canvas-minimap-toggle" :label="CANVAS_ARIA.minimapToggle" :icon="CANVAS_ICONS.minimap"
+      :aria-expanded="open" bordered @click="open = !open" />
     <svg
       v-show="open"
       ref="surface"

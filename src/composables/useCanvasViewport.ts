@@ -31,6 +31,7 @@ export interface CanvasViewport {
   zoom: Readonly<Ref<number>>
   interactionRevision: Readonly<Ref<number>>
   isPanning: Readonly<Ref<boolean>>
+  hostSize: ComputedRef<CanvasContentSize>
   visibleRect: ComputedRef<CanvasRect>
   panBy(dx: number, dy: number): void
   zoomAt(factor: number, clientX: number, clientY: number): void
@@ -153,6 +154,7 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
     width: elementWidth.value / zoom.value,
     height: elementHeight.value / zoom.value,
   }))
+  const hostSize = computed<CanvasContentSize>(() => ({ width: elementWidth.value, height: elementHeight.value }))
 
   function panBy(dx: number, dy: number): void {
     markInteraction()
@@ -372,5 +374,5 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
 
   onScopeDispose(detach)
 
-  return { offset, zoom, interactionRevision, isPanning, visibleRect, panBy, zoomAt, setZoom, fitToView, centerOn, attach, detach }
+  return { offset, zoom, interactionRevision, isPanning, hostSize, visibleRect, panBy, zoomAt, setZoom, fitToView, centerOn, attach, detach }
 }

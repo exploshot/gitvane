@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { storeToRefs } from 'pinia'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
@@ -112,10 +114,10 @@ const selectedPill = computed(() => activeView.value === null ? filter.value : n
       <label class="pr-search">
         <span class="sr-only">{{ PR_DASHBOARD_COPY.searchLabel }}</span>
         <GcIcon name="search" size="control" class="text-tx3" />
-        <input v-model="searchDraft" type="search" :placeholder="PR_DASHBOARD_COPY.searchPlaceholder">
+        <GcTextInput v-model="searchDraft" type="search" :placeholder="PR_DASHBOARD_COPY.searchPlaceholder" />
       </label>
       <div role="group" :aria-label="PR_DASHBOARD_COPY.filterLabel" class="pr-pills">
-        <button
+        <GcButton unstyled
           v-for="pill in PR_FILTER_PILLS"
           :key="pill.id"
           type="button"
@@ -125,13 +127,13 @@ const selectedPill = computed(() => activeView.value === null ? filter.value : n
           @click="selectFilter(pill.id)"
         >
           {{ pill.label }}
-        </button>
+        </GcButton>
       </div>
       <label class="pr-sort">
         <span class="sr-only">{{ PR_DASHBOARD_COPY.sortLabel }}</span>
-        <select :value="sort" @change="selectSort">
+        <GcSelect :value="sort" @change="selectSort">
           <option v-for="option in PR_SORT_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
-        </select>
+        </GcSelect>
       </label>
       <GcTooltip v-slot="{ describedBy }" :text="syncTooltip">
         <GcButton data-ui="pull-request.sync" :disabled="syncState === 'syncing'" :aria-busy="syncState === 'syncing'" :aria-describedby="describedBy" @click="store.refresh()">

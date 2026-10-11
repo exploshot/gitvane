@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -288,13 +290,13 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
       <div><h2>{{ copy.heading }}</h2><p>{{ copy.activity }}</p></div>
       <div class="insights-controls" :aria-label="copy.dateRange">
         <div class="insights-presets" role="group" :aria-label="copy.dateRange">
-          <button v-for="days in INSIGHTS_DATE_PRESETS" :key="days" type="button" class="gc-settings-button"
+          <GcButton unstyled v-for="days in INSIGHTS_DATE_PRESETS" :key="days" type="button" class="gc-settings-button"
             :aria-pressed="fromDay === presetRange(days, today, earliest).from && throughDay === today"
-            @click="preset(days)">{{ days === 0 ? copy.all : copy.days(days) }}</button>
+            @click="preset(days)">{{ days === 0 ? copy.all : copy.days(days) }}</GcButton>
         </div>
         <div class="insights-custom-range"><span>{{ copy.customRange }}</span>
-          <label>{{ copy.from }} <input data-ui="insights.from" type="date" :min="date(earliest)" :max="date(throughDay)" :value="date(fromDay)" @change="setDate('from', ($event.target as HTMLInputElement).value)" /></label>
-          <label>{{ copy.through }} <input data-ui="insights.through" type="date" :min="date(fromDay)" :max="date(today)" :value="date(throughDay)" @change="setDate('through', ($event.target as HTMLInputElement).value)" /></label>
+          <label>{{ copy.from }} <GcTextInput data-ui="insights.from" type="date" :min="date(earliest)" :max="date(throughDay)" :value="date(fromDay)" @change="setDate('from', ($event.target as HTMLInputElement).value)" /></label>
+          <label>{{ copy.through }} <GcTextInput data-ui="insights.through" type="date" :min="date(fromDay)" :max="date(today)" :value="date(throughDay)" @change="setDate('through', ($event.target as HTMLInputElement).value)" /></label>
         </div>
       </div>
     </header>
@@ -319,7 +321,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
               <div class="insights-months"><span v-for="label in monthLabels" :key="label.day" :style="{ gridColumn: label.column }">{{ label.label }}</span></div>
               <div class="insights-weekdays"><span v-for="weekday in INSIGHTS_WEEKDAYS" :key="weekday">{{ weekday }}</span></div>
               <div class="insights-days">
-                <button v-for="day in calendarDays" :key="day.day" type="button" class="insights-day"
+                <GcButton unstyled v-for="day in calendarDays" :key="day.day" type="button" class="insights-day"
                   :class="heat(day.commits, calendarPeak)" :disabled="day.commits === 0"
                   :style="{ gridColumn: calendarColumn(day.day), gridRow: calendarRow(day.day) }"
                   :aria-label="copy.dayCell(date(day.day), day.commits)" :title="copy.dayCell(date(day.day), day.commits)"
@@ -334,7 +336,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
           <div v-else ref="punchHost" class="insights-punch-host"><table class="insights-punch"><thead><tr><th scope="col" />
             <th v-for="hour in INSIGHTS_HOURS" :key="hour" scope="col">{{ (hour - 1) % INSIGHTS_PUNCH_HOUR_LABEL_STEP === 0 ? hour - 1 : '' }}</th>
           </tr></thead><tbody><tr v-for="row in punchRows" :key="row.weekday"><th scope="row">{{ row.weekday }}</th>
-            <td v-for="cell in row.cells" :key="cell.hour"><button type="button" class="insights-punch-cell"
+            <td v-for="cell in row.cells" :key="cell.hour"><GcButton unstyled type="button" class="insights-punch-cell"
               :style="{ width: `${punchDotRadius(cell.commits) * INSIGHTS_DIAMETER_FACTOR}px`, height: `${punchDotRadius(cell.commits) * INSIGHTS_DIAMETER_FACTOR}px`, opacity: punchOpacity(cell.commits, punchPeak) }"
               :disabled="cell.commits === 0" :aria-label="copy.punchCell(row.weekday, cell.hour, cell.commits)"
               :title="copy.punchCell(row.weekday, cell.hour, cell.commits)" @click="choose(fromDay, throughDay, cell.weekday, cell.hour)" /></td>
@@ -344,7 +346,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
             :title="copy.punchLegend(Math.round((index + 1) / INSIGHTS_HEAT_CLASSES.length * punchPeak))" /><span :aria-label="copy.punchLegend(punchPeak)">{{ number.format(punchPeak) }}</span></template>
         </GcInsightsChartFrame>
         <GcInsightsChartFrame :title="copy.volume" :subtitle="copy.volumeSummary(number.format(totals.commits))">
-          <template #controls><div role="group" :aria-label="copy.volume" class="insights-groupings"><button v-for="period in INSIGHTS_GROUPINGS" :key="period" type="button" class="gc-settings-button" :aria-pressed="grouping === period" @click="grouping = period">{{ copy[period] }}</button></div></template>
+          <template #controls><div role="group" :aria-label="copy.volume" class="insights-groupings"><GcButton unstyled v-for="period in INSIGHTS_GROUPINGS" :key="period" type="button" class="gc-settings-button" :aria-pressed="grouping === period" @click="grouping = period">{{ copy[period] }}</GcButton></div></template>
           <GcInsightsBarChart :rows="chartRows" mode="volume" :label="copy.volume" @select="chooseVolume" />
         </GcInsightsChartFrame>
         <GcInsightsChartFrame :title="copy.churn" :subtitle="copy.churnSummary(number.format(totals.additions), number.format(totals.deletions))">
@@ -356,10 +358,10 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
         <GcEmptyState v-if="available.largest.length === 0" icon="clock" :line="copy.empty" />
         <ul v-else class="space-y-gc-4">
           <li v-for="commit in available.largest" :key="commit.sha">
-            <button type="button" class="w-full text-left hover:text-ac" @click="emit('openCommit', commit.sha)">
+            <GcButton unstyled type="button" class="w-full text-left hover:text-ac" @click="emit('openCommit', commit.sha)">
               <span class="font-mono">{{ commit.sha.slice(0, INSIGHTS_SHORT_SHA_LENGTH) }}</span> {{ commit.summary }}
               <span class="text-tx3"> · +{{ commit.additions }} −{{ commit.deletions }}</span>
-            </button>
+            </GcButton>
           </li>
         </ul>
       </section>
@@ -368,12 +370,12 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
         <GcEmptyState v-if="matching.length === 0" icon="clock" :line="copy.empty" />
         <ul v-else class="space-y-gc-4">
           <li v-for="commit in matching" :key="commit.sha">
-            <button type="button" class="w-full text-left hover:text-ac" @click="emit('openCommit', commit.sha)">
+            <GcButton unstyled type="button" class="w-full text-left hover:text-ac" @click="emit('openCommit', commit.sha)">
               <span class="font-mono">{{ commit.sha.slice(0, INSIGHTS_SHORT_SHA_LENGTH) }}</span> {{ commit.summary }}
-            </button>
+            </GcButton>
           </li>
         </ul>
-        <button v-if="hasMore" type="button" class="gc-settings-button mt-gc-10" @click="more">{{ copy.more }}</button>
+        <GcButton unstyled v-if="hasMore" type="button" class="gc-settings-button mt-gc-10" @click="more">{{ copy.more }}</GcButton>
       </section>
       </div>
     </template>

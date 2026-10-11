@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { reactive, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -75,7 +77,7 @@ function pull(subtree: SubtreeEntry): void {
 <template>
   <template v-if="subtreeState !== 'loading' && subtreeState !== 'idle'">
     <span v-if="subtreeComplete === false" :data-ui="`${namespace}.subtrees-incomplete`" class="rounded-gc-4 border border-amber px-gc-4 text-amber" :title="copy.subtreesIncomplete" :aria-label="copy.subtreesIncomplete">{{ copy.subtreesIncompleteBadge }}</span>
-    <p v-if="subtrees.length === 0 && subtreeComplete !== false && subtreeError === null" :data-ui="`${namespace}.subtrees-empty`" class="text-tx3">{{ copy.subtreesEmpty }}</p>
+    <GcEmptyState v-if="subtrees.length === 0 && subtreeComplete !== false && subtreeError === null" :data-ui="`${namespace}.subtrees-empty`" icon="folder" :line="copy.subtreesEmpty" />
     <template v-else>
       <ul>
         <li v-for="subtree in subtrees" :key="subtree.prefix" :data-ui="`${namespace}.subtree`" class="flex flex-col gap-gc-2 py-gc-2">
@@ -92,22 +94,22 @@ function pull(subtree: SubtreeEntry): void {
           <div class="flex flex-wrap items-center gap-gc-4">
             <label :data-ui="`${namespace}.subtree-pull-remote-label`" class="text-tx3">
               {{ copy.subtreePullRemoteLabel }}
-              <input
+              <GcTextInput
                 v-model="stateByPrefix[subtree.prefix].remoteUrl"
                 type="text"
                 :disabled="isPullPending(subtree.prefix)"
                 :data-ui="`${namespace}.subtree-pull-remote`"
-              >
+              />
             </label>
             <label :data-ui="`${namespace}.subtree-pull-ref-label`" class="text-tx3">
               {{ copy.subtreePullRefLabel }}
-              <input
+              <GcTextInput
                 v-model="stateByPrefix[subtree.prefix].ref"
                 type="text"
                 :placeholder="SUBTREE_DEFAULT_REF"
                 :disabled="isPullPending(subtree.prefix)"
                 :data-ui="`${namespace}.subtree-pull-ref`"
-              >
+              />
             </label>
             <label :data-ui="`${namespace}.subtree-pull-squash-label`" class="text-tx3">
               <input

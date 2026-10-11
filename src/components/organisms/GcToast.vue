@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { TOAST_COPY, TOAST_NOTICE_MS, TOAST_SUCCESS_MS, TOAST_ERROR_MS, useToastStore, type Toast } from '@/stores/toasts'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -44,7 +45,7 @@ onBeforeUnmount(clear)
       <p>{{ toast.message }}</p>
       <GcTechnicalDetails v-if="toast.details" :text="toast.details" />
     </div>
-    <button v-if="toast.action" type="button" class="shrink-0 whitespace-nowrap text-ac underline disabled:cursor-wait disabled:opacity-dimmed" data-toast-action :disabled="toast.busy || toast.action.disabled?.()" @click="store.act(toast.id)">{{ toast.action.label }}</button>
-    <button type="button" :class="[MIN_HIT_TARGET_CLASSES, 'text-tx3']" data-toast-dismiss :aria-label="TOAST_COPY.dismiss" @click="store.dismiss(toast.id)"><GcIcon name="x" aria-hidden="true" /></button>
+    <GcButton unstyled v-if="toast.action" type="button" class="shrink-0 whitespace-nowrap text-ac underline disabled:cursor-wait disabled:opacity-dimmed" data-toast-action :disabled="toast.busy || toast.action.disabled?.()" @click="store.act(toast.id)">{{ toast.action.label }}</GcButton>
+    <GcButton unstyled type="button" :class="[MIN_HIT_TARGET_CLASSES, 'text-tx3']" data-toast-dismiss :aria-label="TOAST_COPY.dismiss" @click="store.dismiss(toast.id)"><GcIcon name="x" aria-hidden="true" /></GcButton>
   </div>
 </template>

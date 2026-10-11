@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSelect from '@/components/atoms/GcSelect.vue'
 import { computed, inject } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -110,10 +111,10 @@ const selectedIssueRepository = computed({
       <span v-if="draftNotice && !draftWarning" role="note" class="review-autosave-badge" :title="draftNotice">{{ savedLabel }}</span>
       <label v-if="issueRepository?.reviewing.value && issueRepository.repositoryTabs.value.length" class="review-issue-repository">
         {{ issueCopy.reviewRepository }}
-        <select v-model="selectedIssueRepository">
+        <GcSelect v-model="selectedIssueRepository">
           <option value="">{{ issueCopy.noAssociation }}</option>
           <option v-for="tab in issueRepository.repositoryTabs.value" :key="tab.id" :value="tab.repoPath">{{ tab.label }}</option>
-        </select>
+        </GcSelect>
       </label>
     </div>
     <div v-if="detail && draftWarning && draftNotice" class="review-draft-warning" role="status">

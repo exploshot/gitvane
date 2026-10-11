@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, toRef, watch } from 'vue'
 
 import type { DependencyDecorations, DependencyTokenInteraction } from '@/constants/dependencyInsights'
@@ -288,18 +289,18 @@ watch(() => props.activeLine, (line) => {
       <template v-for="row in rows" :key="row.index">
         <div v-if="row.kind === 'header'" class="hunk-header" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" data-diff-hunk>
           <h3>{{ row.hunk.header }}</h3>
-          <span v-if="selectable && lineSelection.count(row.hunk) > 0" class="selected-summary">{{ LINE_SELECTION_COPY.selected(lineSelection.count(row.hunk)) }} <button type="button" :disabled="selectionDisabled || preparing" @click="lineSelection.clear(row.hunk)">{{ LINE_SELECTION_COPY.clear }}</button></span>
+          <span v-if="selectable && lineSelection.count(row.hunk) > 0" class="selected-summary">{{ LINE_SELECTION_COPY.selected(lineSelection.count(row.hunk)) }} <GcButton unstyled type="button" :disabled="selectionDisabled || preparing" @click="lineSelection.clear(row.hunk)">{{ LINE_SELECTION_COPY.clear }}</GcButton></span>
           <slot v-if="!preparing" name="actions" :hunk="row.hunk" :selection="lineSelection.selection(row.hunk)" :selected-count="lineSelection.count(row.hunk)" />
         </div>
         <div v-else-if="row.kind === 'gap' && row.gap" class="context-gap" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" :data-context-gap="row.gap.id">
           <GcTooltip v-if="row.gap.allowUp && row.gap.count > 0" v-slot="{ describedBy }" :text="DIFF_CONTEXT_COPY.above">
-            <button type="button" data-context-up :aria-label="contextControlLabel(DIFF_CONTEXT_COPY.above, filePath, row.gap)" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'up')"><GcIcon name="chevronUp" aria-hidden="true" /></button>
+            <GcButton unstyled type="button" data-context-up :aria-label="contextControlLabel(DIFF_CONTEXT_COPY.above, filePath, row.gap)" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'up')"><GcIcon name="chevronUp" aria-hidden="true" /></GcButton>
           </GcTooltip>
           <GcTooltip v-if="row.gap.allowDown && row.gap.count > 0" v-slot="{ describedBy }" :text="DIFF_CONTEXT_COPY.below">
-            <button type="button" data-context-down :aria-label="contextControlLabel(DIFF_CONTEXT_COPY.below, filePath, row.gap)" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'down')"><GcIcon name="chevronDown" aria-hidden="true" /></button>
+            <GcButton unstyled type="button" data-context-down :aria-label="contextControlLabel(DIFF_CONTEXT_COPY.below, filePath, row.gap)" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'down')"><GcIcon name="chevronDown" aria-hidden="true" /></GcButton>
           </GcTooltip>
           <span v-if="!row.gap.loading">{{ row.gap.count > 0 ? `${row.gap.count} ${DIFF_CONTEXT_COPY.unchanged}` : DIFF_CONTEXT_COPY.allShown }}</span>
-          <button v-if="row.gap.head.length + row.gap.tail.length > 0" type="button" data-context-less :aria-label="contextControlLabel(DIFF_CONTEXT_COPY.less, filePath, row.gap)" :disabled="preparing || row.gap.loading" @click="emit('lessContext', row.gap.id)">{{ DIFF_CONTEXT_COPY.less }}</button>
+          <GcButton unstyled v-if="row.gap.head.length + row.gap.tail.length > 0" type="button" data-context-less :aria-label="contextControlLabel(DIFF_CONTEXT_COPY.less, filePath, row.gap)" :disabled="preparing || row.gap.loading" @click="emit('lessContext', row.gap.id)">{{ DIFF_CONTEXT_COPY.less }}</GcButton>
         </div>
         <div v-else-if="row.kind === 'unified' && row.line" class="diff-line" :class="{ 'selected-line': lineSelection.selected(row.hunk, row.oldIndex), 'review-anchor-line': matchesAnchor(row.line), 'active-line': matchesExpandedLine(row.line) }" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" :data-expanded-line="matchesExpandedLine(row.line) ? '' : undefined">
           <div class="diff-line-row">

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -36,7 +37,7 @@ async function connectAgain(): Promise<void> {
     class="remote-connection-banner"
   >
     <GcIcon name="remote" size="control" />
-    <button
+    <GcButton unstyled
       v-if="record?.health.status === 'disconnected' || repositoryUnavailable"
       type="button"
       data-ui="remote-connection.connect-again"
@@ -45,7 +46,7 @@ async function connectAgain(): Promise<void> {
       @click="connectAgain"
     >
       {{ connections.connecting ? REMOTE_CONNECTION_BANNER_COPY.connectAgainPending : REMOTE_CONNECTION_BANNER_COPY.connectAgain }}
-    </button>
+    </GcButton>
   </div>
 </template>
 

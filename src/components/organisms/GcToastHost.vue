@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import GcToast from '@/components/organisms/GcToast.vue'
 import { computed, onBeforeUnmount, watch } from 'vue'
 import { TOAST_ERROR_MS, TOAST_NOTICE_MS, TOAST_SUCCESS_MS, TOAST_VISIBLE_LIMIT } from '@/constants/toasts'
@@ -24,6 +25,6 @@ function openMessages(): void { document.querySelector<HTMLButtonElement>('[data
 <template>
   <div class="pointer-events-none fixed bottom-[calc(var(--gc-shell-statusbar-height)+var(--gc-size-16))] right-gc-16 z-[1000] flex max-h-[30vh] w-96 max-w-[calc(100vw-2rem)] flex-col gap-gc-8 overflow-y-auto" data-ui="toast-host" aria-live="assertive" aria-relevant="additions text">
     <GcToast v-for="toast in visible" :key="toast.id" :toast="toast" />
-    <button v-if="overflow > 0" type="button" class="pointer-events-auto self-stretch rounded-gc-4 border border-bd bg-panel px-gc-8 py-gc-4 text-right text-gc-12 text-ac2 shadow-lg" @click="openMessages">{{ MESSAGE_COPY.more(overflow) }}</button>
+    <GcButton unstyled v-if="overflow > 0" type="button" class="pointer-events-auto self-stretch rounded-gc-4 border border-bd bg-panel px-gc-8 py-gc-4 text-right text-gc-12 text-ac2 shadow-lg" @click="openMessages">{{ MESSAGE_COPY.more(overflow) }}</GcButton>
   </div>
 </template>

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -237,55 +239,55 @@ onBeforeUnmount(() => {
     <div v-for="group in compact ? REPOSITORY_COMMAND_COMPACT_GROUPS : REPOSITORY_COMMAND_GROUPS" :key="group.label" role="group" :aria-label="copy[group.label]" class="command-group">
       <template v-for="kind in group.commands" :key="kind">
         <GcTooltip v-slot="{ describedBy }" :text="copy[kind]">
-          <button type="button" :data-ui="`repo.command.${kind}`" :aria-describedby="describedBy" :aria-expanded="active === kind"
+          <GcButton unstyled type="button" :data-ui="`repo.command.${kind}`" :aria-describedby="describedBy" :aria-expanded="active === kind"
             :aria-controls="active === kind ? panelId : undefined"
-            :disabled="commandDisabled(kind)" @click="onCommandClick(kind, $event)">{{ copy[kind] }}</button>
+            :disabled="commandDisabled(kind)" @click="onCommandClick(kind, $event)">{{ copy[kind] }}</GcButton>
         </GcTooltip>
         <GcMenuButton v-if="kind === 'branch'" :label="headerCopy.branchMenu" data-ui="repo.command.branch-menu" :disabled="locked" trigger-class="branch-menu-trigger" panel-class="command-menu">
           <GcIcon name="chevronDown" size="tiny" />
           <template #panel>
-            <button type="button" role="menuitem" data-ui="repo.branch-menu.new" :disabled="commandDisabled('branch')" @click="openBranchSection('create')">{{ headerCopy.newBranch }}</button>
-            <button type="button" role="menuitem" data-ui="repo.branch-menu.rebase" @click="emit('rebaseInteractive')">{{ headerCopy.rebaseInteractive }}</button>
-            <button type="button" role="menuitem" data-ui="repo.branch-menu.compare" @click="emit('compareWithCurrent')">{{ headerCopy.compareWithCurrent }}</button>
+            <GcButton unstyled type="button" role="menuitem" data-ui="repo.branch-menu.new" :disabled="commandDisabled('branch')" @click="openBranchSection('create')">{{ headerCopy.newBranch }}</GcButton>
+            <GcButton unstyled type="button" role="menuitem" data-ui="repo.branch-menu.rebase" @click="emit('rebaseInteractive')">{{ headerCopy.rebaseInteractive }}</GcButton>
+            <GcButton unstyled type="button" role="menuitem" data-ui="repo.branch-menu.compare" @click="emit('compareWithCurrent')">{{ headerCopy.compareWithCurrent }}</GcButton>
             <div role="separator" class="menu-separator" />
-            <button type="button" role="menuitem" data-ui="repo.branch-menu.delete" class="menu-danger" :disabled="commandDisabled('branch')" @click="openBranchSection('delete')">{{ headerCopy.deleteBranch }}</button>
+            <GcButton unstyled type="button" role="menuitem" data-ui="repo.branch-menu.delete" class="menu-danger" :disabled="commandDisabled('branch')" @click="openBranchSection('delete')">{{ headerCopy.deleteBranch }}</GcButton>
           </template>
         </GcMenuButton>
       </template>
     </div>
     <div v-if="compact" class="command-group network-split" role="group" :aria-label="copy.networkCommands">
-      <button type="button" data-ui="repo.command.fetch" :disabled="commandDisabled('fetch')" @click="onCommandClick('fetch', $event)">{{ copy.fetch }}</button>
+      <GcButton unstyled type="button" data-ui="repo.command.fetch" :disabled="commandDisabled('fetch')" @click="onCommandClick('fetch', $event)">{{ copy.fetch }}</GcButton>
       <GcMenuButton :label="copy.networkCommands" data-ui="repo.command.overflow" :disabled="locked" trigger-class="command-overflow" panel-class="command-menu">
         <GcIcon name="chevronDown" size="tiny" />
-        <template #panel><button v-for="kind in REPOSITORY_COMMAND_NETWORK_MENU_KINDS" :key="kind" type="button" role="menuitem" :data-ui="`repo.overflow.${kind}`" :disabled="commandDisabled(kind)" @click="openFromMenu(kind)">{{ copy[kind] }}</button></template>
+        <template #panel><GcButton unstyled v-for="kind in REPOSITORY_COMMAND_NETWORK_MENU_KINDS" :key="kind" type="button" role="menuitem" :data-ui="`repo.overflow.${kind}`" :disabled="commandDisabled(kind)" @click="openFromMenu(kind)">{{ copy[kind] }}</GcButton></template>
       </GcMenuButton>
     </div>
     <section v-if="active" :id="panelId" ref="panel" class="command-panel" :style="panelStyle" :aria-label="copy[active]">
-      <header><b>{{ copy[active] }}</b><button type="button" @click="close()">{{ copy.close }}</button></header>
+      <header><b>{{ copy[active] }}</b><GcButton unstyled type="button" @click="close()">{{ copy.close }}</GcButton></header>
 
       <GcCommitComposer v-if="active === 'commit'" />
       <template v-else-if="active === 'branch'">
         <form @submit.prevent="createBranch">
-          <label>{{ copy.branchName }}<input v-model="branchName" required :disabled="pending"></label>
-          <label>{{ copy.startPoint }}<input v-model="startPoint" required :disabled="pending"></label>
+          <label>{{ copy.branchName }}<GcTextInput v-model="branchName" required :disabled="pending" /></label>
+          <label>{{ copy.startPoint }}<GcTextInput v-model="startPoint" required :disabled="pending" /></label>
           <p>{{ copy.createHint }}</p>
-          <button class="command-submit" type="submit" :disabled="busy || !branchName.trim() || !startPoint.trim()">{{ copy.createBranch }}</button>
+          <GcButton unstyled class="command-submit" type="submit" :disabled="busy || !branchName.trim() || !startPoint.trim()">{{ copy.createBranch }}</GcButton>
         </form>
         <form class="delete-branch" @submit.prevent="deleteBranch">
-          <label>{{ copy.deleteBranch }}<select v-model="deleteTarget" :disabled="pending"><option value="" disabled>{{ copy.chooseBranch }}</option><option v-for="branch in deletableBranches" :key="branch.fullName" :value="branch.name">{{ branch.name }}</option></select></label>
+          <label>{{ copy.deleteBranch }}<GcSelect v-model="deleteTarget" :disabled="pending"><option value="" disabled>{{ copy.chooseBranch }}</option><option v-for="branch in deletableBranches" :key="branch.fullName" :value="branch.name">{{ branch.name }}</option></GcSelect></label>
           <label class="checkbox"><input v-model="deleteConfirmed" type="checkbox" :disabled="pending || !deleteTarget">{{ copy.confirmDelete }}</label>
-          <button class="command-submit" type="submit" :disabled="busy || !deleteTarget || !deleteConfirmed">{{ copy.deleteBranch }}</button>
+          <GcButton unstyled class="command-submit" type="submit" :disabled="busy || !deleteTarget || !deleteConfirmed">{{ copy.deleteBranch }}</GcButton>
         </form>
       </template>
       <form v-else-if="active === 'pull'" @submit.prevent="pullPolicy && actions.pull(pullPolicy)">
         <p>{{ copy.pullHint }}</p>
         <p>{{ copy.pullCurrent }}: {{ branchUnavailable ? '' : !repository.branchesLoaded ? '' : repository.currentBranch?.name ?? copy.pullDetached }}</p>
-        <label>{{ copy.pullPolicy }}<select v-model="pullPolicy" required :disabled="pending" data-ui="repo.pull.policy">
+        <label>{{ copy.pullPolicy }}<GcSelect v-model="pullPolicy" required :disabled="pending" data-ui="repo.pull.policy">
           <option value="" disabled>{{ copy.choosePullPolicy }}</option>
           <option value="fastForwardOnly">{{ copy.fastForwardOnly }}</option>
           <option value="merge">{{ copy.merge }}</option>
           <option value="rebase">{{ copy.rebase }}</option>
-        </select></label>
+        </GcSelect></label>
         <p v-if="pullPolicy === 'rebase'">{{ copy.rebaseHint }}</p>
         <template v-if="pullOutcome">
           <p v-if="pullOutcome.upstreamRef">{{ copy.pullUpstream }}: {{ pullOutcome.upstreamRef }}</p>
@@ -293,17 +295,17 @@ onBeforeUnmount(() => {
           <p v-if="pullOutcome.targetOid">{{ copy.pullTarget }}: {{ pullOutcome.targetOid }}</p>
         </template>
         <GcButton v-if="pullJob" data-ui="repo.pull.cancel" @click="actions.cancelPull">{{ copy.cancelPull }}</GcButton>
-        <button class="command-submit" type="submit" :disabled="busy || !pullPolicy || !repository.currentBranch" data-ui="repo.pull.submit">{{ copy.pull }}</button>
+        <GcButton unstyled class="command-submit" type="submit" :disabled="busy || !pullPolicy || !repository.currentBranch" data-ui="repo.pull.submit">{{ copy.pull }}</GcButton>
       </form>
       <form v-else @submit.prevent="active === 'fetch' ? actions.fetch(remote, prune, tags) : actions.push(remote)">
-        <label>{{ copy.remote }}<select v-model="remote" required :disabled="pending || remotesLoading"><option value="" disabled>{{ copy.remote }}</option><option v-for="entry in remotes" :key="entry.name" :value="entry.name">{{ entry.name }} · {{ entry.sanitizedUrl }}</option></select></label>
+        <label>{{ copy.remote }}<GcSelect v-model="remote" required :disabled="pending || remotesLoading"><option value="" disabled>{{ copy.remote }}</option><option v-for="entry in remotes" :key="entry.name" :value="entry.name">{{ entry.name }} · {{ entry.sanitizedUrl }}</option></GcSelect></label>
         <p v-if="!remotesUnavailable && remotesLoaded && !remotesLoading && !error && !remotes.length">{{ copy.noRemotes }} <GcButton :disabled="busy" @click="actions.loadRemotes">{{ copy.retry }}</GcButton></p>
         <template v-if="active === 'fetch'">
           <label class="checkbox"><input v-model="prune" type="checkbox" :disabled="pending">{{ copy.prune }}</label>
           <label class="checkbox"><input v-model="tags" type="checkbox" :disabled="pending">{{ copy.tags }}</label>
         </template>
         <template v-else><p v-if="branchUnavailable || repository.branchesLoaded">{{ branchLabel }}</p><p>{{ copy.pushHint }}</p></template>
-        <button class="command-submit" type="submit" :disabled="busy || remotesLoading || !remote || active === 'push' && !repository.currentBranch">{{ copy[active] }}</button>
+        <GcButton unstyled class="command-submit" type="submit" :disabled="busy || remotesLoading || !remote || active === 'push' && !repository.currentBranch">{{ copy[active] }}</GcButton>
       </form>
     </section>
   </div>

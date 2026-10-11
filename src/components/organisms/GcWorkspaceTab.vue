@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, ref } from 'vue'
 
 import GcAgentCountBadge from '@/components/atoms/GcAgentCountBadge.vue'
@@ -42,7 +43,7 @@ const props = withDefaults(
 )
 const emit = defineEmits<{ select: []; close: []; move: [delta: number]; dragstart: [event: PointerEvent] }>()
 
-const memberRef = ref<HTMLButtonElement | null>(null)
+const memberRef = ref<InstanceType<typeof GcButton> | null>(null)
 const connections = useRemoteConnectionsStore()
 
 const showStatus = computed(() => props.tab.kind === REPOSITORY_TAB_KIND)
@@ -98,7 +99,7 @@ defineExpose({ focus })
     @pointerdown="onPointerdown"
     @dragstart.prevent
   >
-    <button
+    <GcButton unstyled
       ref="memberRef"
       type="button"
       data-ui="workspace-tab-member"
@@ -112,14 +113,14 @@ defineExpose({ focus })
     >
       <GcIcon :name="WORKSPACE_TAB_ICONS[props.tab.kind]" size="branch" />
       <span class="min-w-0 truncate">{{ displayLabel }}</span>
-    </button>
+    </GcButton>
     <div v-if="showStatus" data-ui="workspace-tab-status" :class="[WORKSPACE_TAB_STATUS_LAYOUT_CLASSES, remote ? WORKSPACE_TAB_REMOTE_STATUS_LAYOUT_CLASSES : '']">
       <GcRemoteHostChip v-if="remote" :host="hostLabel" />
       <span v-if="remote" data-ui="workspace-tab-health" role="status" :aria-label="healthLabel" :title="healthLabel" :class="STATUS_TONES[healthTone]" class="h-gc-8 w-gc-8 shrink-0 rounded-full" />
       <GcStatusPill v-else data-ui="workspace-tab-local" tone="neutral" :label="REPOSITORY_COPY.local" />
       <GcAgentCountBadge :count="agentCount" />
     </div>
-    <button
+    <GcButton unstyled
       type="button"
       data-ui="workspace-tab-close"
       :aria-label="WORKSPACE_TAB_COPY.closeTabLabel(displayLabel)"
@@ -128,6 +129,6 @@ defineExpose({ focus })
       @click="emit('close')"
     >
       <GcIcon name="close" size="tiny" />
-    </button>
+    </GcButton>
   </div>
 </template>

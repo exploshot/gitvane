@@ -117,13 +117,13 @@ async function onApprove(): Promise<void> {
               <dt class="text-tx3">{{ copy.artifactDigest }}</dt>
               <dd class="flex min-w-0 items-center gap-gc-6">
                 <code :title="artifact.sha256" data-ui="remote-consent.artifact-digest" class="truncate font-mono text-tx">{{ truncatedSha256(artifact.sha256) }}</code>
-                <button
+                <GcButton unstyled
                   type="button" data-ui="remote-consent.copy-digest" :aria-label="`${copy.copyDigest}: ${artifact.sha256}`"
                   class="shrink-0 rounded p-gc-2 text-tx3 hover:bg-panel hover:text-tx focus-visible:outline focus-visible:outline-ac"
                   @click="copyDigest(artifact.sha256)"
                 >
                   <GcIcon :name="digestFeedback[artifact.sha256] === 'copied' ? 'check' : 'copy'" size="tiny" />
-                </button>
+                </GcButton>
                 <span v-if="digestFeedback[artifact.sha256] === 'copied'" role="status" class="text-gc-10 text-tx3">{{ copy.digestCopied }}</span>
               </dd>
               <dt class="text-tx3">{{ copy.artifactSize }}</dt><dd class="text-tx">{{ artifact.byteLength.toLocaleString(UI_LOCALE) }} {{ copy.bytesSuffix }}</dd>

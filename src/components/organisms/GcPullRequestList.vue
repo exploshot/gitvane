@@ -148,7 +148,7 @@ function onKeydown(event: KeyboardEvent): void {
         @keydown="onKeydown"
       >
         <div role="presentation" class="relative" :style="{ height: `${totalHeightPx}px` }">
-          <button
+          <GcButton unstyled
             v-for="(pr, index) in visibleItems"
             :key="pr.id"
             type="button"
@@ -190,13 +190,13 @@ function onKeydown(event: KeyboardEvent): void {
               <span v-for="label in pr.labels ?? []" :key="label" class="max-w-gc-96 truncate rounded-gc-20 bg-elev2 px-gc-7 py-gc-2 text-tx2">{{ label }}</span>
               <span v-if="pr.display.description !== null" class="min-w-0 truncate">{{ pr.display.description }}</span>
             </span>
-          </button>
+          </GcButton>
         </div>
       </div>
       <aside v-if="selectedPreview !== null" class="w-2/5 min-w-gc-280 max-w-md overflow-y-auto border-l border-bd bg-panel max-md:max-h-gc-260 max-md:w-full max-md:min-w-0 max-md:border-l-0 max-md:border-t" :aria-label="PR_DASHBOARD_COPY.preview" data-ui="pull-request-preview">
         <header class="flex items-start justify-between gap-gc-8 border-b border-bd p-gc-14">
           <div class="min-w-0"><p class="font-mono text-gc-11 text-tx3">#{{ selectedPreview.number }}</p><h2 class="break-words text-gc-13 font-semibold">{{ selectedPreview.title }}</h2></div>
-          <button type="button" class="text-gc-11 text-tx3 hover:text-tx" @click="previewId = null">{{ PR_DASHBOARD_COPY.closePreview }}</button>
+          <GcButton unstyled type="button" class="text-gc-11 text-tx3 hover:text-tx" @click="previewId = null">{{ PR_DASHBOARD_COPY.closePreview }}</GcButton>
         </header>
         <div class="flex flex-col gap-gc-14 p-gc-14 text-gc-11_5">
           <div class="flex flex-wrap items-center gap-gc-6"><GcStatusPill :tone="PR_STATE_TONE[selectedPreview.state]" :label="PR_STATE_COPY[selectedPreview.state]" /><span>{{ activityLabel(selectedPreview.providerUpdatedAt) }}</span></div>
@@ -208,7 +208,7 @@ function onKeydown(event: KeyboardEvent): void {
         </div>
       </aside>
       </div>
-      <button v-if="hasMore" type="button" class="border-t border-bd px-gc-14 py-gc-10 text-gc-12 text-ac2" @click="store.loadMore()">{{ PR_DASHBOARD_COPY.loadMore }}</button>
+      <GcButton unstyled v-if="hasMore" type="button" class="border-t border-bd px-gc-14 py-gc-10 text-gc-12 text-ac2" @click="store.loadMore()">{{ PR_DASHBOARD_COPY.loadMore }}</GcButton>
     </template>
   </div>
 </template>

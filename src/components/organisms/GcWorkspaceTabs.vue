@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { storeToRefs } from 'pinia'
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
@@ -38,7 +39,7 @@ const navigation = useRepositoryNavigation()
 const { openRepository, opening } = useOpenRepository()
 const drag = useWorkspaceTabDrag()
 
-const dashboardRef = ref<HTMLButtonElement | null>(null)
+const dashboardRef = ref<InstanceType<typeof GcButton> | null>(null)
 const stripRef = ref<HTMLDivElement | null>(null)
 const tabRefs = new Map<TabId, InstanceType<typeof GcWorkspaceTab>>()
 
@@ -202,7 +203,7 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
     @pointerdown.capture="suppressPointerClick = false"
     @click.capture="onClickCapture"
   >
-    <button
+    <GcButton unstyled
       ref="dashboardRef"
       type="button"
       data-ui="workspace-tab-dashboard"
@@ -214,7 +215,7 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
     >
       <GcIcon :name="DASHBOARD_TAB_ICON" size="branch" />
       {{ WORKSPACE_TAB_COPY.dashboardLabel }}
-    </button>
+    </GcButton>
     <GcMenuButton
       v-if="tabs.length > 0"
       data-ui="workspace-tab-menu"
@@ -226,7 +227,7 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
     >
       <GcIcon name="moreHorizontal" size="branch" />
       <template #panel>
-        <button
+        <GcButton unstyled
           v-for="tab in tabs"
           :key="tab.id"
           type="button"
@@ -238,7 +239,7 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
           @click="selectTab(tab.id)"
         >
           <span>{{ tabDisplayLabel(tab) }}</span>
-        </button>
+        </GcButton>
       </template>
     </GcMenuButton>
     <div ref="stripRef" :class="WORKSPACE_TAB_STRIP_CLASSES" @scroll="cancelDrag">
@@ -254,10 +255,10 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
           @close="closeTab(tab.id)"
           @move="moveTabByDelta(tab.id, $event)"
           @dragstart="onTabDragStart(tab.id, $event)"
-        />
+       />
       </template>
     </div>
-    <button
+    <GcButton unstyled
       type="button"
       data-ui="workspace-tab-new"
       :title="WORKSPACE_TAB_COPY.newTabLabel"
@@ -267,7 +268,7 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
       @click="() => openRepository()"
     >
       <GcIcon :name="NEW_TAB_ICON" size="branch" />
-    </button>
+    </GcButton>
 
   </nav>
 </template>

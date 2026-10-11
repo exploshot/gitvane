@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import GcTextarea from '@/components/atoms/GcTextarea.vue'
+import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -229,72 +232,72 @@ function submit(): void {
     <form :data-ui="namespace" class="saved-view-editor" @submit.prevent="submit">
       <label class="saved-view-field">
         <span>{{ SAVED_PR_VIEW_COPY.nameLabel }}</span>
-        <input
+        <GcTextInput
           v-model="name"
           type="text"
           :data-ui="`${namespace}.name`"
           :placeholder="SAVED_PR_VIEW_COPY.namePlaceholder"
-        >
+        />
       </label>
 
       <label v-if="rawMode" class="saved-view-field">
         <span>{{ SAVED_PR_VIEW_COPY.rawQueryLabel }}</span>
-        <textarea
+        <GcTextarea
           :value="rawQuery"
           :maxlength="SAVED_PR_VIEW_RAW_QUERY_MAX_CHARS"
           :data-ui="`${namespace}.raw-query`"
           rows="8"
           @input="onRawQueryInput"
-        />
+       />
         <span>{{ SAVED_PR_VIEW_COPY.rawQueryHelp }}</span>
       </label>
 
       <div v-for="(clause, index) in rejectedClauses" :key="index" :data-ui="`${namespace}.invalid-clause`" class="saved-view-invalid-clause">
         <span>{{ clause }}</span>
-        <button type="button" :data-ui="`${namespace}.invalid-clause.remove`" @click="removeRejectedClause(index)">{{ SAVED_PR_VIEW_COPY.removeCondition }}</button>
+        <GcButton unstyled type="button" :data-ui="`${namespace}.invalid-clause.remove`" @click="removeRejectedClause(index)">{{ SAVED_PR_VIEW_COPY.removeCondition }}</GcButton>
       </div>
 
       <fieldset v-if="!rawMode" class="saved-view-conditions">
         <legend>{{ SAVED_PR_VIEW_COPY.conditionsLabel }}</legend>
-        <select :data-ui="`${namespace}.operator`" :value="operator" @change="onOperatorChange">
+        <GcSelect :data-ui="`${namespace}.operator`" :value="operator" @change="onOperatorChange">
           <option value="and">{{ SAVED_PR_VIEW_COPY.allConditions }}</option>
           <option value="or">{{ SAVED_PR_VIEW_COPY.anyCondition }}</option>
-        </select>
+        </GcSelect>
         <div v-for="(clause, index) in clauses" :key="index" :data-ui="`${namespace}.clause`" class="saved-view-clause">
           <label class="saved-view-clause-control">
             <span class="sr-only">{{ SAVED_PR_VIEW_COPY.conditionFieldLabel }}</span>
-            <select :data-ui="`${namespace}.clause.field`" :value="clause.field" @change="onFieldChange(index, $event)">
+            <GcSelect :data-ui="`${namespace}.clause.field`" :value="clause.field" @change="onFieldChange(index, $event)">
               <option v-for="field in SAVED_PR_VIEW_CLAUSE_FIELDS" :key="field.id" :value="field.id">{{ field.label }}</option>
-            </select>
+            </GcSelect>
           </label>
           <label class="saved-view-clause-control">
             <span class="sr-only">{{ clause.field === 'state' ? SAVED_PR_VIEW_COPY.conditionStateLabel : SAVED_PR_VIEW_COPY.conditionValueLabel }}</span>
-            <select v-if="clause.field === 'state'" :data-ui="`${namespace}.clause.state`" :value="clause.value" @change="onValueChange(index, $event)">
+            <GcSelect v-if="clause.field === 'state'" :data-ui="`${namespace}.clause.state`" :value="clause.value" @change="onValueChange(index, $event)">
               <option v-for="option in SAVED_PR_VIEW_STATE_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
-            </select>
-            <select v-else-if="clause.field === 'hasConflict' || clause.field === 'isStacked'" :data-ui="`${namespace}.clause.boolean`" :value="clause.value" @change="onValueChange(index, $event)">
+            </GcSelect>
+            <GcSelect v-else-if="clause.field === 'hasConflict' || clause.field === 'isStacked'" :data-ui="`${namespace}.clause.boolean`" :value="clause.value" @change="onValueChange(index, $event)">
               <option v-for="option in SAVED_PR_VIEW_BOOLEAN_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
-            </select>
-            <input
+            </GcSelect>
+            <GcTextInput
               v-else
               type="text"
               :data-ui="`${namespace}.clause.value`"
               :value="clause.value"
               :placeholder="SAVED_PR_VIEW_COPY.conditionValuePlaceholder"
               @input="onValueChange(index, $event)"
-            >
+            />
           </label>
           <label class="saved-view-clause-negated">
             <input type="checkbox" :data-ui="`${namespace}.clause.negated`" :checked="clause.negated === true" @change="onNegatedChange(index, $event)">
             <span>{{ SAVED_PR_VIEW_COPY.negateCondition }}</span>
           </label>
-          <button
+          <GcButton unstyled
             type="button"
             :data-ui="`${namespace}.clause.remove`"
             :aria-label="SAVED_PR_VIEW_COPY.removeCondition"
             class="saved-view-clause-remove"
             @click="removeClause(index)"
-          >{{ SAVED_PR_VIEW_COPY.removeCondition }}</button>
+          >{{ SAVED_PR_VIEW_COPY.removeCondition }}</GcButton>
         </div>
         <GcButton :data-ui="`${namespace}.add-clause`" @click="addClause">{{ SAVED_PR_VIEW_COPY.addCondition }}</GcButton>
       </fieldset>

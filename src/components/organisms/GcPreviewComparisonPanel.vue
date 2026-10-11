@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -307,7 +308,7 @@ defineExpose({
     <p v-if="!repositoryUnavailable && !identicalRevisions && seedData" data-ui="preview.data-difference">{{ copy.dataDifference }}</p>
     <p v-if="!repositoryUnavailable && !identicalRevisions">{{ copy.independentState }}</p>
     <div v-if="!repositoryUnavailable && !identicalRevisions" class="comparison-route">
-      <input v-model="route" :aria-label="copy.routeToSync" />
+      <GcTextInput v-model="route" :aria-label="copy.routeToSync" />
       <GcButton :disabled="stale || pair.baseRevision === null || view !== 'sideBySide' || repositoryUnavailable" @click="syncRoute">{{ copy.syncRoute }}</GcButton>
     </div>
     <p v-if="!repositoryUnavailable && copiedFrom !== null" data-ui="preview.configuration-source">{{ copy.configurationSource(copiedFrom) }}</p>

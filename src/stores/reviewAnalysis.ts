@@ -583,7 +583,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         || this.activeKey !== reviewKey(review, update.headOid) && record.manifest?.scope.headOid !== update.headOid)) return
       const message = record.error ?? record.pageErrors[failedPages[0]!]
       if (message === undefined) return
-      if (toast?.message === message && update.kind !== 'failure') return
+      const detail = record.error === null ? record.pageErrorDetails[failedPages[0]!] : record.errorDetails ?? undefined
+      if (toast?.message === message && toast.details === detail) return
       const generation = this.requestGeneration
       let toastId: number | null = null
       const canRetry = (): boolean => this.reviewViewMounted && this.activeReview !== null && sameReview(this.activeReview, review)
@@ -594,10 +595,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         && Object.keys(this.active.pageTaskIds).length === 0
         && (this.active.error !== null || Object.keys(this.active.pageErrors).length > 0)
         && useMessagesStore().items.some(item => item.id === toastId)
-      const detail = record.error === null ? record.pageErrorDetails[failedPages[0]!] : record.errorDetails ?? undefined
       toastId = useMessagesStore().add({
         key: activeToastKey,
         identity: { kind: 'review-analysis', subject: activeToastKey },
+        failure: { kind: 'review-analysis', provider: review.connectionId, repository: review.fullPath },
         severity: 'error',
         source: REVIEW_ANALYSIS_COPY.title,
         text: message,
@@ -646,7 +647,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             if (message !== null) tasks.fail(taskId, message, {
               available: () => this.activeReview !== null && sameReview(this.activeReview, review),
               run: () => { void this.retryTrackedAnalysis(review, headOid) },
-            }, !this.reviewViewMounted)
+            }, false)
             else tasks.settle(taskId)
           }
         } finally {
@@ -972,7 +973,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             available: () => this.activeScopeKey === scopeKey && this.records[scopeKey] === record
               && record.manifest?.generation === manifest.generation,
             run: () => { void this.requestPage(ordinal, true) },
-          } : null, !this.reviewViewMounted)
+          } : null, false)
         }
       } finally {
         if (record.pageTaskIds[ordinal] === taskId) {

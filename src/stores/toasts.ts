@@ -1,12 +1,13 @@
 import { defineStore } from 'pinia'
 import { MESSAGE_COPY } from '@/constants/messages'
 import { TOAST_COPY, TOAST_LIMIT } from '@/constants/toasts'
-import { useMessagesStore } from '@/stores/messages'
+import { useMessagesStore, type MessageFailure } from '@/stores/messages'
 export { TOAST_COPY, TOAST_SUCCESS_MS, TOAST_NOTICE_MS, TOAST_VISIBLE_LIMIT, TOAST_LIMIT } from '@/constants/toasts'
 
 export type ToastKind = 'error' | 'warning' | 'success'
 export interface ToastInput {
   key: string
+  failure?: MessageFailure
   kind: ToastKind
   message: string
   details?: string
@@ -26,6 +27,7 @@ export const useToastStore = defineStore('toasts', {
     show(input: ToastInput): number {
       if (!input.journaled && input.kind !== 'success') return useMessagesStore().add({
         key: input.key, identity: { kind: 'toast', subject: input.key },
+        failure: input.failure,
         severity: input.kind, source: MESSAGE_COPY.operationSource,
         text: input.message, detail: input.details, action: input.action,
       })

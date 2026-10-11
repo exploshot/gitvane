@@ -435,7 +435,7 @@ describe('subtree listing', () => {
     expect(submodules.subtreeState.value).toBe('ready')
     expect(submodules.subtreeComplete.value).toBe(false)
     await nextTick()
-    expect(useMessagesStore().items.some(item => item.text === SUBMODULE_COPY.subtreesIncomplete)).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === SUBMODULE_COPY.subtreesIncomplete)).toBe(false)
     expect(submodules.subtrees.value).toEqual([])
 
     listSubtrees.mockResolvedValueOnce({ status: 'ok', data: { entries: [] } })

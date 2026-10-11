@@ -5,7 +5,7 @@ import { BRANCH_HEALTH_COPY as copy, BRANCH_HEALTH_LOCAL_REF_PREFIX, DEFAULT_STA
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
-import type { BranchHygieneEntry, BranchHygieneReport } from '@/types/generated/bindings'
+import type { BranchHealthRow, BranchHygieneEntry, BranchHygieneReport } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
 
 const props = defineProps<{ repoPath: string | null; active: boolean }>()
@@ -60,6 +60,13 @@ function openGraph(sha: string | null): void {
   if (sha !== null) emit('openGraph', sha)
 }
 
+function rowStatus(row: BranchHealthRow): string {
+  const entry = entries.value.get(row.branchName)
+  if (row.protected) return entry !== undefined && entry.worktrees.length > 0 ? copy.worktreeProtected : copy.protected
+  if (row.reason === 'unknown' || row.reason === 'stale' || row.reason === 'diverged') return copy.reason[row.reason]
+  return row.stale ? copy.reason.stale : copy.reason[row.reason]
+}
+
 async function load(): Promise<void> {
   const id = ++requestId
   selected.value = new Set()
@@ -85,17 +92,6 @@ async function load(): Promise<void> {
     }
     report.value = result.data
     state.value = 'ready'
-    for (const row of result.data.health.rows) {
-      const reason = row.reason === 'unknown' || row.reason === 'stale' || row.reason === 'diverged'
-        ? copy.reason[row.reason] : row.stale ? copy.reason.stale : null
-      const protectedReason = row.protected
-        ? result.data.entries.find(entry => entry.branchName === row.branchName)?.worktrees.length
-          ? copy.worktreeProtected : copy.protected : null
-      if (reason !== null || protectedReason !== null) {
-        backgroundTasks.warn({ kind: 'component-progress', repoPath: path, subject: copy.heading,
-          identityKey: row.branchName }, [reason, protectedReason].filter(Boolean).join(' · '))
-      }
-    }
   } catch (reason) {
     if (id !== requestId) return
     backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path, subject: copy.heading,
@@ -162,8 +158,8 @@ async function deleteSelected(): Promise<void> {
     <p v-else-if="state === 'ready' && rows.length === 0" role="status">{{ copy.empty }}</p>
     <template v-else-if="state === 'ready'">
       <h3 class="text-gc-14 font-semibold">{{ copy.cleanup }}</h3>
-      <div class="grid grid-cols-[auto_minmax(0,1fr)_repeat(4,auto)] gap-gc-8 text-gc-12">
-        <span /> <span /> <span>{{ copy.age }}</span> <span>{{ copy.ahead }}</span> <span>{{ copy.behind }}</span> <span>{{ copy.debt }}</span>
+      <div class="grid grid-cols-[auto_minmax(0,1fr)_repeat(5,auto)] gap-gc-8 text-gc-12">
+        <span /> <span /> <span>{{ copy.status }}</span> <span>{{ copy.age }}</span> <span>{{ copy.ahead }}</span> <span>{{ copy.behind }}</span> <span>{{ copy.debt }}</span>
         <template v-for="row in rows" :key="row.branchName">
           <input type="checkbox" :aria-label="copy.select(row.branchName)" :checked="selected.has(row.branchName)"
             :disabled="deleting || !removable(row.branchName)" @change="toggle(row.branchName)">
@@ -171,6 +167,7 @@ async function deleteSelected(): Promise<void> {
             <button type="button" class="text-ac hover:underline" :aria-label="copy.openGraph(row.branchName)"
               :disabled="row.tipOid === null" @click="openGraph(row.tipOid)">{{ row.branchName }}</button>
           </div>
+          <span :data-ui="`branch-health.status.${row.branchName}`">{{ rowStatus(row) }}</span>
           <span>{{ row.ageDays === null ? copy.unknown : copy.days(row.ageDays) }}</span>
           <span>{{ row.ahead ?? copy.unknown }}</span>
           <span>{{ row.behind ?? copy.unknown }}</span>

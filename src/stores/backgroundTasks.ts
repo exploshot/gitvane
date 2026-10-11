@@ -70,6 +70,7 @@ export type BackgroundTaskOutcome = { kind: 'settled' } | { kind: 'failed'; mess
 export interface BackgroundTaskTracking<T> {
   outcome?: (value: T) => BackgroundTaskOutcome
   retry?: BackgroundTaskRetry | null
+  publishMessage?: boolean
 }
 
 export function retryAlways(run: () => void): BackgroundTaskRetry {
@@ -269,8 +270,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (publishMessage) useMessagesStore().add({ key: JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey]),
       identity: { kind: start.kind,
         subject: JSON.stringify([start.repoPath ?? null, start.subject ?? null, start.identityKey ?? null]) },
+      failure: { kind: start.kind, repository: start.repoPath },
       severity: 'error', source: BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message,
-      detail: start.detail ?? undefined,
       action: retry === null ? undefined : {
         label: BACKGROUND_TASK_COPY.retry,
         disabled: () => !retry.available(),
@@ -297,12 +298,13 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       source: BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message, detail })
   }
 
-  function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null): BackgroundFailureId | null {
+  function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null,
+    publishMessage = true): BackgroundFailureId | null {
     const task = find(id)
     if (task === undefined) return null
     failedRows.add(task.id)
     if (release(id) !== undefined) failedRows.delete(task.id)
-    const failureId = recordFailure(task, message, retry)
+    const failureId = recordFailure(task, message, retry, publishMessage)
     return failureId
   }
 
@@ -332,11 +334,11 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       const value = await run()
       const outcome = tracking.outcome?.(value) ?? TASK_SETTLED
       if (outcome.kind === 'settled') settle(id)
-      else if (outcome.kind === 'failed') fail(id, outcome.message, tracking.retry ?? null)
+      else if (outcome.kind === 'failed') fail(id, outcome.message, tracking.retry ?? null, tracking.publishMessage !== false)
       else abandon(id)
       return value
     } catch (reason: unknown) {
-      fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), tracking.retry ?? null)
+      fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), tracking.retry ?? null, tracking.publishMessage !== false)
       throw reason
     }
   }

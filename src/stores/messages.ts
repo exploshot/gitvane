@@ -7,9 +7,11 @@ export type MessageSeverity = 'error' | 'warning' | 'info'
 export type MessageOperationKind = BackgroundTaskKind
   | 'message' | 'toast' | 'repository-open' | 'repository-provider-link' | 'remote-connect' | 'remote-disconnect' | 'agent-run' | 'agent-bus-delivery' | 'review-analysis' | 'review-ownership' | 'review-draft-submit' | 'provider-check' | 'stack-submission' | 'stack-submission-preview' | 'stack-discovery' | 'stack-import' | 'stack-restore' | 'stack-projection' | 'stack-branch-summary' | 'stack-reconciliation' | 'saved-pr-view' | 'rebase-recovery' | 'branch-integration-recovery' | 'submodule-inspection' | 'provider-account' | 'worktree-inspection' | 'pr-inbox-ranking' | 'pr-inbox-load' | 'pr-inbox-status-refresh' | 'pr-inbox-sync' | 'pr-inbox-account' | 'dependency-insight' | 'dependency-corpus' | 'dependency-popover' | 'history-purge' | 'branch-delete'
 export interface MessageIdentity { kind: MessageOperationKind; subject: string }
+export interface MessageFailure { kind: string; provider?: string | null; repository?: string | null }
 export interface MessageInput {
   key: string
   identity?: MessageIdentity
+  failure?: MessageFailure
   severity: MessageSeverity
   source: string
   text: string
@@ -25,6 +27,13 @@ export interface Message extends MessageInput {
   busy: boolean
 }
 
+function failureIdentity(input: MessageInput): MessageIdentity {
+  if (input.failure === undefined) return input.identity ?? { kind: 'message', subject: input.key }
+  const text = input.text.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
+  return { kind: 'message', subject: JSON.stringify([input.failure.kind, input.failure.provider ?? null,
+    input.failure.repository ?? null, text]) }
+}
+
 export const useMessagesStore = defineStore('messages', {
   state: () => ({ items: [] as Message[], sequence: 0 }),
   getters: {
@@ -38,9 +47,9 @@ export const useMessagesStore = defineStore('messages', {
     add(input: MessageInput): number {
       const timestamp = Date.now()
       const key = input.key
-      const identity = input.identity ?? { kind: 'message' as const, subject: key }
+      const identity = failureIdentity(input)
       const previous = this.items.find(item => item.identity.kind === identity.kind && item.identity.subject === identity.subject
-        && (input.identity !== undefined || timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS))
+        && (input.identity !== undefined || input.failure !== undefined || timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS))
       if (previous !== undefined) {
         previous.count += 1
         previous.timestamp = timestamp
@@ -48,7 +57,7 @@ export const useMessagesStore = defineStore('messages', {
         previous.text = input.text
         previous.detail = input.detail
         previous.severity = input.severity
-        previous.source = input.source
+        if (input.failure === undefined || previous.source === MESSAGE_COPY.operationSource) previous.source = input.source
         previous.action = input.action
         previous.identity = identity
         this.items = [...this.items.filter(item => item.id !== previous.id), previous]

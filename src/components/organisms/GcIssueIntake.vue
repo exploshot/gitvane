@@ -215,7 +215,8 @@ function failure(path: string, automatic = false): void {
   if (automatic) {
     loadError.value = copy.loadFailed
     background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.branches, identityKey: path }, copy.loadFailed, null)
-  } else messages.add({ key: `repository-issues:${path}`, severity: 'error', source: copy.title, text: copy.loadFailed, detail: copy.providerUnavailable })
+  } else messages.add({ key: `repository-issues:${path}`, failure: { kind: 'issues', repository: path },
+    severity: 'error', source: copy.title, text: copy.loadFailed, detail: copy.providerUnavailable })
 }
 
 function unavailableRepository(error?: unknown): void {
@@ -546,6 +547,7 @@ async function loadPage(pageCursor: string | null, owner = generation, navigatio
       { phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'issues', repoPath: path, subject: target.fullPath, identityKey: path },
       () => commands.listProviderIssues(target, pageCursor, requestedState),
       {
+        publishMessage: automatic,
         outcome: response => owner !== generation || requestId !== providerRequest || path !== props.repoPath
           || response.status === 'error' && classifyProviderRepositoryError(response.error) === 'unavailable' ? TASK_ABANDONED
           : response.status === 'error' ? taskFailed(copy.loadFailed) : TASK_SETTLED,

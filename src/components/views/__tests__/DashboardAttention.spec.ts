@@ -51,6 +51,17 @@ const changed: StatusEntry = { path: 'file.rs', origPath: null, indexStatus: 'mo
 const conflict: StatusEntry = { path: 'conflict.rs', origPath: null, indexStatus: 'conflicted', worktreeStatus: 'conflicted' }
 
 describe('Dashboard attention', () => {
+  it('separates the repository status link from the incomplete count', () => {
+    const pinia = createPinia()
+    for (const path of ['/first', '/second']) {
+      useRecentRepositories(pinia).recordRepository(path, 1)
+      useDashboardRepositoriesStore(pinia).snapshots[path] = { phase: 'unavailable', status: null,
+        branches: null, checkedAt: null, message: WORKSPACE_COPY.unavailable, detail: null }
+    }
+    const wrapper = mount(GcAttentionQueue, { global: { plugins: [pinia] } })
+    expect(wrapper.text()).toContain(`${DASHBOARD_ATTENTION_COPY.incomplete(2)} ${DASHBOARD_ATTENTION_COPY.showIncomplete}`)
+    expect(wrapper.get('button.ml-gc-4').text()).toBe(DASHBOARD_ATTENTION_COPY.showIncomplete)
+  })
   it('counts each changed file once and opens the working changes rather than the selected commit', async () => {
     const { wrapper, repository, shell } = attention([changed])
     repository.selectedSha = 'previous-commit'

@@ -249,7 +249,7 @@ async function trackAnalysis(review: WorkspaceReview, headOid: string | null, ru
       if (message !== null) backgroundTasks.fail(taskId, message, {
         available: () => activeAnalysisOwnerKey.value === ownerKey,
         run: retry,
-      })
+      }, false)
       else backgroundTasks.settle(taskId)
     } finally {
       analysis.removeAnalysisTask(ownerKey, taskId)
@@ -567,14 +567,20 @@ watch(mode, (next) => {
         </template>
       </template>
       <template v-else-if="record && providerTab">
-      <div v-if="record.detail === null && (!account || record.error)"><GcButton @click="back">
+      <div v-if="record.detail === null && (!account || record.error)" class="flex flex-col gap-gc-12 p-gc-16">
+        <div v-if="record.unavailable?.kind === 'rateLimited'" role="status" data-ui="review-unavailable-rate-limit">
+          <p>{{ REVIEW_TAB_COPY.rateLimited }}</p>
+          <p>{{ record.unavailable.retryAt === null ? REVIEW_TAB_COPY.retryTimeUnknown : REVIEW_TAB_COPY.retryAt(record.unavailable.retryAt) }}</p>
+        </div>
+        <p v-else-if="record.error" role="status">{{ record.error }}</p>
+        <div class="flex gap-gc-8"><GcButton @click="back">
           {{ REVIEW_TAB_COPY.accounts }}
         </GcButton><GcButton
           :disabled="record.busy || providers.accountsLoading"
           @click="load"
         >
           {{ REVIEW_TAB_COPY.retry }}
-        </GcButton></div>
+        </GcButton></div></div>
       <template v-if="record.detail">
         <GcCouplingWarnings :repo-path="couplingRepoPath" :paths="couplingPaths" context="review" />
         <GcReviewHeader

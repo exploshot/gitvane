@@ -1218,6 +1218,18 @@ describe('review analysis store', () => {
     expect(document.body.querySelector('[data-ui="messages.panel"]')?.textContent).toContain(diagnostic)
     footer.unmount()
   })
+
+  it('publishes one review-plan failure with the backend cause instead of task progress', async () => {
+    const cause = 'Review target is not present in the local cache'
+    mockCommands.getReviewAnalysisManifest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'store', message: cause }))
+    const store = useReviewAnalysisStore()
+    store.updateFailureToast({ kind: 'mount' })
+    await store.load(review, headOid)
+    store.updateFailureToast({ kind: 'mount' })
+    expect(useMessagesStore().items).toMatchObject([{ text: REVIEW_ANALYSIS_COPY.storageFailed, detail: cause }])
+    expect(useToastStore().items).toHaveLength(1)
+    expect(useToastStore().items[0]?.details).toBe(cause)
+  })
 })
 
 function captureRefusal(reason: string): ReviewAnalysisApiError {

@@ -57,6 +57,7 @@ function publishAccountFailures(pages: readonly PrInboxPage[]): void {
     if (status.state.kind === 'failed') {
       const reason = status.state.reason
       messages.add({ key: subject, identity: { kind: 'pr-inbox-account', subject },
+        failure: { kind: 'pr-inbox-account', provider: status.connectionId },
         severity: 'error', source: PR_INBOX_COPY.tabs,
         text: PR_INBOX_COPY.failed(typeof reason === 'string'
           ? PR_INBOX_STALE_REASON_COPY[reason] : providerFailureCopy(reason.provider)) })

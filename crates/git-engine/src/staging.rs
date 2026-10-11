@@ -1259,9 +1259,12 @@ fn snapshot_directory(
         let path = directory.join(&name);
         let relative = path.strip_prefix(root).map_err(|_| invalid_snapshot_path())?;
         let tracked_child = tracked.and_then(|node| node.children.get(&name));
-        let ignored_child = repo
-            .status_should_ignore(relative)
-            .map_err(|err| staging_err("snapshot_ignore", err))?;
+        let ignored_child = if tracked_child.is_some() {
+            false
+        } else {
+            repo.status_should_ignore(relative)
+                .map_err(|err| staging_err("snapshot_ignore", err))?
+        };
         if ignored_child && tracked_child.is_none() {
             continue;
         }

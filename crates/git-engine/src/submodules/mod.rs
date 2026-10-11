@@ -25,7 +25,7 @@ use shared_types::{
 };
 
 use crate::credentials::{CredentialSource, MissingCredentialSource, RemoteIntent};
-use crate::remotes::{RemoteEndpoint, RemoteSession, classify_remote_url};
+use crate::remotes::{RemoteEndpoint, RemoteSession, classify_remote_url, filesystem_remote_path};
 use crate::repository::{git_err, open_repository, repository_directory_error};
 use crate::submodules::dirty::scan_child_dirty;
 use crate::submodules::gitmodules::{read_gitmodules, sanitized_url};
@@ -379,9 +379,30 @@ where
         None => {
             require_parent_source_url(&repository, &url)?;
             if matches!(endpoint, RemoteEndpoint::Local) {
-                return submodule
-                    .update(true, None)
-                    .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error));
+                let source_path = filesystem_remote_path(&url)?.ok_or_else(|| {
+                    Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_owned() }
+                })?;
+                let source = source_path.to_str().ok_or_else(|| {
+                    Error::RepositoryPathUnavailable { path: source_path.clone() }
+                })?;
+                let status = repository
+                    .submodule_status(&name, SubmoduleIgnore::Unspecified)
+                    .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+                let child = workdir.join(&exact);
+                let missing_checkout = match child.symlink_metadata() {
+                    Ok(_) => false,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+                    Err(error) => return Err(repository_directory_error(&child, error)),
+                };
+                return update_submodule_from_bound_source(
+                    &repository,
+                    &mut submodule,
+                    &workdir,
+                    &exact,
+                    source,
+                    missing_checkout || status.is_wd_uninitialized(),
+                    &checkpoint,
+                );
             }
             if let Some(source) = submodule_update_source(repo_path, path)?
                 && source != url

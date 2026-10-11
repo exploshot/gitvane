@@ -2008,7 +2008,7 @@ pub fn configured_remote_credential_identity(
     remote_credential_identity(&url)
 }
 
-fn filesystem_remote_path(url: &str) -> Result<Option<PathBuf>, Error> {
+pub(crate) fn filesystem_remote_path(url: &str) -> Result<Option<PathBuf>, Error> {
     if let Some(path) = url.strip_prefix(FILE_SCHEME_PREFIX) {
         return local_path(path, url).map(Some);
     }

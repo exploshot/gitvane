@@ -5707,7 +5707,9 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         );
         let calls = history_call_names(block);
         assert!(
-            calls.contains("run_admitted_history_status") || calls.contains("run_history_query"),
+            calls.contains("run_admitted_history_status")
+                || calls.contains("run_history_query")
+                || calls.contains("run_history_query_job"),
             "{name} serves {variant} and must route through the admitted history adapter"
         );
         assert!(

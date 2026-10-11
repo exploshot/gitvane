@@ -87,7 +87,9 @@ pub enum ModelAccountCommand {
     ApiKey {
         #[arg(value_enum, help = "Model tool for the API key account")]
         tool: ModelToolArg,
+        #[arg(help = "Display name for the API key account")]
         label: String,
+        #[arg(help = "Keychain handle containing the API key")]
         handle: String,
     },
     #[command(about = "Add a local endpoint account")]

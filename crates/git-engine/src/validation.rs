@@ -96,6 +96,22 @@ pub(crate) fn validated_repo_path(repo: &Repository, path: &str) -> Result<PathB
 
 pub(crate) fn validated_index_entry_path(repo: &Repository, path: &str) -> Result<PathBuf, Error> {
     let relative_path = validated_path(path)?;
+    validated_index_entry_path_from_relative(repo, path, relative_path)
+}
+
+pub(crate) fn validated_diff_index_entry_path(
+    repo: &Repository,
+    path: &str,
+) -> Result<PathBuf, Error> {
+    let relative_path = validated_diff_path(path)?;
+    validated_index_entry_path_from_relative(repo, path, relative_path)
+}
+
+fn validated_index_entry_path_from_relative(
+    repo: &Repository,
+    path: &str,
+    relative_path: PathBuf,
+) -> Result<PathBuf, Error> {
     let root = canonical_repository_workdir(repo)?;
     let target = root.join(relative_path);
     let parent = target.parent().ok_or_else(|| Error::Validation {

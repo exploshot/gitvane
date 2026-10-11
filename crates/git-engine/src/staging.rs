@@ -1091,7 +1091,7 @@ pub(crate) fn snapshot(repo: &Repository) -> Result<Oid, Error> {
 
 pub(crate) fn snapshot_path(repo: &Repository, path: &str) -> Result<Oid, Error> {
     let relative = crate::validation::validated_diff_path(path)?;
-    let target = validated_index_entry_path(repo, path)?;
+    let target = crate::validation::validated_diff_index_entry_path(repo, path)?;
     let mut bytes = Vec::new();
     append_digest(&mut bytes, relative.as_os_str().as_bytes())?;
     let mut index = repo.index().map_err(|err| staging_err("snapshot_index", err))?;

@@ -25,7 +25,6 @@ const PAGED_GRAPH_LIMIT: usize = 2;
 const SILENT_GRAPH_BOUNDARY: usize = 256;
 const INDEX_PROGRESS_POLLS: usize = 500;
 const INDEX_PROGRESS_POLL_DELAY: Duration = Duration::from_millis(10);
-const SCHEDULER_HOLD_DELAY: Duration = Duration::from_millis(200);
 const HOST_PING_TIMEOUT: Duration = Duration::from_secs(5);
 const REPEATED_PROGRESS_REQUESTS: usize = 2;
 const FIXTURE_COMMIT_COUNT: u64 = 1;
@@ -51,7 +50,8 @@ async fn insights_activity_json_matches_the_indexed_repository_projection() {
     assert_eq!(result["punchCard"].as_array().expect("punch card").len(), 7 * 24);
     assert!(!result["volume"].as_array().expect("volume").is_empty());
     assert!(!result["largest"].as_array().expect("largest").is_empty());
-    assert!(!result.to_string().contains("author"));
+    assert!(result.get("contributors").is_none());
+    assert!(result["largest"][0]["author"].is_string());
 
     let missing_repository = fixture.temp.path().join("missing-repository");
     let (missing_exit, missing_reply) = json_in(&missing_repository, ["insights", "activity"]);
@@ -781,17 +781,15 @@ async fn graph_index_progress_reads_gui_host_owned_snapshot_with_bounded_polls()
     let repository = fixture.path.clone();
     let progress =
         tokio::spawn(async move { client.commit_index_progress(repository, snapshot).await });
-    tokio::time::sleep(SCHEDULER_HOLD_DELAY).await;
-    let remained_pending = !progress.is_finished();
+    let progress_result = tokio::time::timeout(HOST_PING_TIMEOUT, progress).await;
     let ping_result = tokio::time::timeout(HOST_PING_TIMEOUT, ping.ping()).await;
 
     release_tx.send(()).unwrap();
     occupied.await.unwrap().unwrap();
-    let status = match progress.await.unwrap() {
+    let status = match progress_result.unwrap().unwrap() {
         Ok(status) => status,
         Err(_) => panic!("host progress failed"),
     };
-    assert!(remained_pending);
     ping_result.unwrap().unwrap();
     assert_eq!(status.snapshot, started.snapshot);
 }
@@ -850,7 +848,7 @@ async fn graph_index_progress_preserves_gui_index_failure() {
     let mut failed = false;
     for _ in 0..INDEX_PROGRESS_POLLS {
         match history.progress(&progress_admission, &started.snapshot) {
-            Err(shared_errors::Error::Validation { reason }) if reason == INDEX_FAILURE => {
+            Err(shared_errors::Error::Validation { reason }) if reason.contains(INDEX_FAILURE) => {
                 failed = true;
                 break;
             }

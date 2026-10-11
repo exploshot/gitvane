@@ -8,6 +8,7 @@ use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{CommitNode, GraphPageRef, GraphSeedFilter, Signature};
 
+use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::repository::{git_err, open_captured_repository, open_repository};
 
 pub const MAX_COMMIT_GRAPH_NODES: usize = 5_000;
@@ -41,8 +42,6 @@ const EMPTY_FILTER_DETAIL: &str =
 const INVALID_FILTER_DETAIL: &str =
     "Graph filter contains invalid references or exceeds the reference budget.";
 const REF_PREFIX: &str = "refs/";
-const LOCAL_REF_PREFIX: &str = "refs/heads/";
-const REMOTE_REF_PREFIX: &str = "refs/remotes/";
 const TAG_REF_PREFIX: &str = "refs/tags/";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,8 +95,8 @@ impl CommitGraphRefSnapshot {
         self.tips
             .iter()
             .filter(|tip| {
-                tip.name().starts_with(LOCAL_REF_PREFIX)
-                    || tip.name().starts_with(REMOTE_REF_PREFIX)
+                tip.name().starts_with(LOCAL_BRANCH_REF_PREFIX)
+                    || tip.name().starts_with(REMOTE_BRANCH_REF_PREFIX)
                     || tip.name().starts_with(TAG_REF_PREFIX)
             })
             .map(|tip| GraphPageRef {

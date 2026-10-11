@@ -93,6 +93,32 @@ pub fn remove_branch_and_worktree(
         }
     }
 
+    // see NGG-398, NGG-426
+    let bound_worktree = list_worktrees(repo_path)?
+        .into_iter()
+        .find(|worktree| worktree.branch_name.as_deref() == Some(branch_name));
+    if let Some(worktree) = &bound_worktree {
+        if worktree.locked {
+            return Err(rejected(BranchRemovalRejection::WorktreeLocked {
+                branch_name: branch_name.to_string(),
+                worktree_path: worktree.path.clone(),
+            }));
+        }
+        let state = get_worktree_state(repo_path, &worktree.path)?;
+        if state.is_current {
+            return Err(rejected(BranchRemovalRejection::BranchCheckedOut {
+                branch_name: branch_name.to_string(),
+                worktree_path: worktree.path.clone(),
+            }));
+        }
+        if !state.status.entries.is_empty() {
+            return Err(rejected(BranchRemovalRejection::WorktreeDirty {
+                branch_name: branch_name.to_string(),
+                worktree_path: worktree.path.clone(),
+            }));
+        }
+    }
+
     // see NGG-444
     let recomputed_verdict =
         classify_local_branch(repo_path, base_ref, branch_name, BranchHygieneLimits::standard())?;
@@ -110,32 +136,6 @@ pub fn remove_branch_and_worktree(
             branch_name: branch_name.to_string(),
             commit_oid: evidence.unreachable_commit_oid.clone(),
         }));
-    }
-
-    // see NGG-398, NGG-426
-    let bound_worktree = list_worktrees(repo_path)?
-        .into_iter()
-        .find(|worktree| worktree.branch_name.as_deref() == Some(branch_name));
-    if let Some(worktree) = &bound_worktree {
-        let state = get_worktree_state(repo_path, &worktree.path)?;
-        if state.is_current {
-            return Err(rejected(BranchRemovalRejection::BranchCheckedOut {
-                branch_name: branch_name.to_string(),
-                worktree_path: worktree.path.clone(),
-            }));
-        }
-        if state.worktree.locked {
-            return Err(rejected(BranchRemovalRejection::WorktreeLocked {
-                branch_name: branch_name.to_string(),
-                worktree_path: worktree.path.clone(),
-            }));
-        }
-        if !state.status.entries.is_empty() {
-            return Err(rejected(BranchRemovalRejection::WorktreeDirty {
-                branch_name: branch_name.to_string(),
-                worktree_path: worktree.path.clone(),
-            }));
-        }
     }
 
     let backup_ref = write_removal_backup(&repository, branch_name, current_tip)?;

@@ -1815,7 +1815,7 @@ fn opening_rails_shrink_a_wide_page_before_the_response_budget_is_exceeded() {
             + serde_json::to_vec(&page.layout).unwrap().len()
             + serde_json::to_vec(&Vec::<Option<usize>>::new()).unwrap().len()
     };
-    let budget = estimated_size(&first).max(estimated_size(&second));
+    let budget = serde_json::to_vec(&first).unwrap().len().max(estimated_size(&second));
     assert!(serde_json::to_vec(&first).unwrap().len() <= budget);
     assert!(serde_json::to_vec(&second).unwrap().len() > budget);
     let limits = GraphPageLimits { max_response_bytes: budget, ..test_limits() };

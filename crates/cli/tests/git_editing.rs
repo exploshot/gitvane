@@ -606,6 +606,7 @@ fn branch_hygiene_remove_and_undo_preserve_backup_receipts() {
     options.reference(Some(branch.get()));
     let linked_path = fixture.temp.path().join("landed-worktree");
     fixture.repo.worktree("landed", &linked_path, Some(&options)).unwrap();
+    commit(&fixture, CHANGED, "advance base past landed branch");
     let (report_exit, report) = json_in(&fixture.path, ["branch", "hygiene"]);
     assert_eq!(report_exit, 0, "{report}");
     let entries = report["result"]["entries"].as_array().unwrap();
@@ -640,6 +641,7 @@ fn branch_hygiene_remove_and_undo_reject_parent_flags_without_mutating() {
     options.reference(Some(branch.get()));
     let linked_path = fixture.temp.path().join("landed-worktree");
     fixture.repo.worktree("landed", &linked_path, Some(&options)).unwrap();
+    commit(&fixture, CHANGED, "advance base past landed branch");
     let (_, report) = json_in(&fixture.path, ["branch", "hygiene"]);
     let entries = report["result"]["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 1);

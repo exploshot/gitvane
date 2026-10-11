@@ -707,6 +707,9 @@ fn a_landed_branch_with_a_clean_worktree_removes_both_together() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
+    let base_tip =
+        commit_with_files(&scratch.repo, root, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    checkout_main(&scratch, base_tip);
 
     let outcome = remove_branch_and_worktree(
         scratch.path(),
@@ -733,6 +736,9 @@ fn a_landed_branch_with_an_ignored_only_worktree_is_removed() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
+    let base_tip =
+        commit_with_files(&scratch.repo, root, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    checkout_main(&scratch, base_tip);
     let ignored = Path::new(&state.worktree.path).join("build-output");
     std::fs::create_dir(&ignored).unwrap();
     std::fs::write(ignored.join("artifact"), b"build output").unwrap();

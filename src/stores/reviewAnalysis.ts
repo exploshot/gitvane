@@ -7,7 +7,6 @@ import { errorMessage } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
-import { MESSAGE_COPY } from '@/constants/messages'
 import {
   analyzePullRequest,
   getReviewAnalysisManifest,
@@ -264,7 +263,7 @@ function failureToastKey(review: WorkspaceReview): string {
 }
 
 function failureToast(reason: unknown, key: string): void {
-  useMessagesStore().add({ key, severity: 'error', source: MESSAGE_COPY.operationSource, text: reviewAnalysisMessage(reason).message })
+  useMessagesStore().add({ key, severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: reviewAnalysisMessage(reason).message })
 }
 
 type FailureToastUpdate =
@@ -600,7 +599,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         key: activeToastKey,
         identity: { kind: 'review-analysis', subject: activeToastKey },
         severity: 'error',
-        source: MESSAGE_COPY.operationSource,
+        source: REVIEW_ANALYSIS_COPY.title,
         text: message,
         detail,
         action: {

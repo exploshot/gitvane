@@ -4,11 +4,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import GcToastHost from '@/components/organisms/GcToastHost.vue'
 import { MIN_HIT_TARGET_CLASSES } from '@/constants/shell'
-import { TOAST_SUCCESS_MS, useToastStore } from '@/stores/toasts'
+import { TOAST_NOTICE_MS, TOAST_SUCCESS_MS, TOAST_VISIBLE_LIMIT, useToastStore } from '@/stores/toasts'
 enableAutoUnmount(afterEach)
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
-it('keeps errors and warnings accessible and persistent with retry and dismiss controls', async () => {
+it('keeps errors accessible and dismisses warning notices after five seconds', async () => {
   const pinia = createPinia()
   const store = useToastStore(pinia)
   const retry = vi.fn(async () => {})
@@ -17,11 +17,33 @@ it('keeps errors and warnings accessible and persistent with retry and dismiss c
   const wrapper = mount(GcToastHost, { global: { plugins: [pinia] } })
   await vi.advanceTimersByTimeAsync(TOAST_SUCCESS_MS * 2)
   expect(wrapper.get('[role="alert"]').text()).toContain('Save failed')
-  expect(wrapper.get('[role="status"]').text()).toContain('partially restored')
+  expect(wrapper.find('[role="status"]').exists()).toBe(false)
   await wrapper.get('[role="alert"] button').trigger('click')
   expect(retry).toHaveBeenCalledTimes(1)
   await wrapper.get('[role="alert"] [aria-label="Dismiss notification"]').trigger('click')
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
+it('caps visible notifications and links to the Messages list', async () => {
+  const pinia = createPinia()
+  const store = useToastStore(pinia)
+  for (let index = 0; index < TOAST_VISIBLE_LIMIT + 2; index += 1) {
+    store.show({ key: `failure-${index}`, kind: 'error', message: `Failure ${index}` })
+  }
+  const wrapper = mount(GcToastHost, { global: { plugins: [pinia] } })
+  expect(wrapper.findAll('[role="alert"]')).toHaveLength(TOAST_VISIBLE_LIMIT)
+  expect(wrapper.text()).toContain('+2 more')
+})
+it('pauses warning dismissal while hovered', async () => {
+  const pinia = createPinia()
+  const store = useToastStore(pinia)
+  store.show({ key: 'warning', kind: 'warning', message: 'Warning' })
+  const wrapper = mount(GcToastHost, { global: { plugins: [pinia] } })
+  await wrapper.get('[role="status"]').trigger('mouseenter')
+  await vi.advanceTimersByTimeAsync(TOAST_NOTICE_MS * 2)
+  expect(store.items).toHaveLength(1)
+  await wrapper.get('[role="status"]').trigger('mouseleave')
+  await vi.advanceTimersByTimeAsync(TOAST_NOTICE_MS)
+  expect(store.items).toHaveLength(0)
 })
 it('NGG-1676 gives every toast dismiss button a 24 px hit target', () => {
   const pinia = createPinia()

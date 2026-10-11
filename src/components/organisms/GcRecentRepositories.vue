@@ -177,6 +177,9 @@ defineExpose({ showAllRepositories })
           <span v-else-if="recent.summary?.tracking === 'none'" class="text-tx2">{{ WORKSPACE_COPY.noUpstream }}</span>
           <span v-else :aria-label="DASHBOARD_ROW_COPY.unknown" class="text-tx2">{{ DASHBOARD_ROW_COPY.unknown }}</span>
         </template>
+        <template #status>
+          <span v-if="recent.phase !== 'ready' && recent.phase !== 'unavailable'">{{ recent.message }}</span>
+        </template>
         <template #freshness>
           <time v-if="recent.checkedAt !== null" :datetime="new Date(recent.checkedAt).toISOString()" class="text-tx2">{{ WORKSPACE_COPY.checked(checkedFormatter.format(recent.checkedAt)) }}</time>
           <span v-else-if="recent.source === 'open' && recent.phase === 'ready'" class="text-tx2">{{ DASHBOARD_ROW_COPY.openTab }}</span>

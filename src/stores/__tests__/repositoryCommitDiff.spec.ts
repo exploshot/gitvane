@@ -8,7 +8,6 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
-import { SCHEDULER_SATURATED_TOAST_KEY } from '@/constants/toasts'
 import type { DiffFile } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -53,7 +52,7 @@ describe('repository store commit selection', () => {
     await store.selectCommit(childCommit.sha)
     expect(store.commitDiffError).toEqual(saturated)
     expect(useBackgroundTasksStore().failures).toHaveLength(0)
-    expect(useToastStore().items.filter(toast => toast.key === SCHEDULER_SATURATED_TOAST_KEY)).toHaveLength(1)
+    expect(useToastStore().items).toHaveLength(0)
   })
 
   it('retries a failed historical list once while excluding concurrent or successful retries', async () => {

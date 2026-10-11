@@ -117,6 +117,22 @@ it('updates one message and one toast for a repeated source identity', () => {
   expect(toasts.sequence).toBe(toastId)
 })
 
+it('keeps one entry and does not raise a second toast when an identity returns later', () => {
+  vi.useFakeTimers()
+  const messages = useMessagesStore()
+  const toasts = useToastStore()
+  const input = { key: 'review:plan', identity: { kind: 'review-analysis' as const, subject: 'review:plan' },
+    severity: 'error' as const, source: 'Review plan', text: 'Review plan could not be loaded' }
+  messages.add(input)
+  const toastId = toasts.items[0]?.id
+  vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS * 2)
+  toasts.dismiss(toastId!)
+  messages.add(input)
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]?.count).toBe(2)
+  expect(toasts.items).toHaveLength(0)
+})
+
 it('journals a store error toast once with a typed source identity', () => {
   const toasts = useToastStore()
   const messages = useMessagesStore()

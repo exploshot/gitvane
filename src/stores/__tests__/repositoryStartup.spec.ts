@@ -9,7 +9,6 @@ import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { childCommit, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
-import { SCHEDULER_SATURATED_TOAST_KEY, TOAST_COPY } from '@/constants/toasts'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
@@ -38,7 +37,7 @@ it('has startup IPC coverage', () => {
   expect(new Set(startupCommands).size).toBeGreaterThan(0)
 })
 
-it('routes scheduler capacity to one toast without inline errors', async () => {
+it('retries scheduler capacity without a toast or background failure', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)
   const store = useRepositoryStore()
@@ -56,8 +55,8 @@ it('routes scheduler capacity to one toast without inline errors', async () => {
   await flushPromises()
 
   const tasks = useBackgroundTasksStore()
-  expect(useToastStore().items.filter(toast => toast.key === SCHEDULER_SATURATED_TOAST_KEY))
-    .toEqual([{ id: expect.any(Number), key: SCHEDULER_SATURATED_TOAST_KEY, kind: 'warning', message: TOAST_COPY.schedulerBusy, busy: false }])
+  expect(useToastStore().items.some(toast => toast.message.includes('scheduler'))).toBe(false)
+  expect(commands.getRepositoryStatus.mock.calls.length).toBeGreaterThan(1)
   expect(tasks.failures.some(failure => failure.message === saturated.message)).toBe(false)
   expect(graph.find('[role="alert"]').exists()).toBe(false)
   expect(useBranchIntegrationStore().recoveryError).toBeNull()

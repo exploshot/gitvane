@@ -9,7 +9,6 @@ import { DIFF_COPY } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
-import { SCHEDULER_SATURATED_TOAST_KEY } from '@/constants/toasts'
 import type { DiffFile, IpcError, Result } from '@/types/generated/bindings'
 
 const { listDiffFiles, getDiffFile, getRepositoryChangeToken } = vi.hoisted(() => ({
@@ -57,7 +56,7 @@ describe('repository diff slice', () => {
     await store.loadDiff()
     expect(store.diffError).toEqual(saturated)
     expect(useBackgroundTasksStore().failures).toHaveLength(0)
-    expect(useToastStore().items.filter(toast => toast.key === SCHEDULER_SATURATED_TOAST_KEY)).toHaveLength(1)
+    expect(useToastStore().items).toHaveLength(0)
   })
 
   it('registers and settles one task for an initial diff load', async () => {

@@ -4,14 +4,16 @@ export const MESSAGE_DEDUPE_WINDOW_MS = 30_000
 export const MESSAGE_COPY = {
   heading: 'Messages',
   operationSource: 'Operation',
-  backgroundSource: 'Background task',
   trigger: 'Messages',
   empty: 'No messages',
   clear: 'Clear all',
   dismiss: 'Dismiss message',
   copy: 'Copy detail',
   copyFailed: 'Could not copy detail',
+  runtimeSource: 'Application',
+  runtimeFailure: 'An unexpected application error occurred.',
   repeated: (count: number) => `Repeated ${count} times`,
+  more: (count: number) => `+${count} more`,
   unread: (errors: number, warnings: number, infos: number) => `${errors} errors, ${warnings} warnings, ${infos} information messages unread`,
   timestamp: (value: number) => new Date(value).toLocaleString(),
 } as const

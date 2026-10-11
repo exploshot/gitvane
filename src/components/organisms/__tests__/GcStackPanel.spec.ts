@@ -44,7 +44,7 @@ import {
   STACK_UNDOABLE_OPERATION_STATES,
 } from '@/constants/stacks'
 import type { StackReparentRefusal, StackRestoreRefusal } from '@/constants/stacks'
-import { STACK_OUTCOME_LABELS, STACK_RESTORE_POINT_PREVIEW_LIMIT, STACK_ROW_COPY, STACK_VIEW_COPY } from '@/constants/stackView'
+import { STACK_COLUMN_HEADER_CLASSES, STACK_OUTCOME_LABELS, STACK_RESTORE_POINT_PREVIEW_LIMIT, STACK_ROW_COPY, STACK_VIEW_COPY } from '@/constants/stackView'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
 import { useRepositoryStore } from '@/stores/repository'
@@ -836,6 +836,17 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('.sp-empty-hero').text()).toContain(STACK_VIEW_COPY.trunkOnlyDetail(stack.trunkBranch))
     expect(wrapper.find('.sp-trunk-illustration').exists()).toBe(false)
     expect(wrapper.get('.sp-empty-bottom').text()).toContain(STACK_VIEW_COPY.healthyTrunk)
+    const headers = [
+      wrapper.get('.sp-rail').findComponent(GcSectionHeader),
+      wrapper.get('.sp-empty-top'),
+      wrapper.get('[data-stack-timeline]').findComponent(GcSectionHeader),
+    ]
+    expect(headers).toHaveLength(3)
+    for (const header of headers) {
+      expect(header.classes()).toEqual(expect.arrayContaining(STACK_COLUMN_HEADER_CLASSES.split(' ')))
+    }
+    expect(wrapper.get('.sp-rail').get('.sp-import').exists()).toBe(true)
+    expect(wrapper.get('.sp-main-content').get('[data-stack-trunk-empty]').element.lastElementChild).toBe(wrapper.get('.sp-empty-bottom').element)
     const actions = wrapper.findAllComponents(GcButton)
       .filter(button => wrapper.get('.sp-empty-hero').element.contains(button.element))
     expect(actions).toHaveLength(2)
@@ -3457,6 +3468,7 @@ describe('stack QA regressions', () => {
     expect(wrapper.findAll('[data-stack-restore-point]')).toHaveLength(STACK_RESTORE_POINT_PREVIEW_LIMIT)
     expect(wrapper.find('.sp-main [data-branch="main"]').exists()).toBe(true)
     expect(wrapper.find('.sp-inspector [data-stack-restore-points]').exists()).toBe(true)
+    expect(wrapper.get('[data-stack-restore-points]').classes()).toContain('sp-restore-points')
   })
 
   it('NGG-1663 states that there are no restore points instead of an empty heading', async () => {

@@ -3,6 +3,7 @@ import type { StatusTone } from '@/constants/shell'
 import { pluralize } from '@/utils/pluralize'
 
 export const STACK_RESTORE_POINT_PREVIEW_LIMIT = 3
+export const STACK_COLUMN_HEADER_CLASSES = 'min-h-gc-60 shrink-0 border-b border-bd px-gc-16'
 
 export const STACK_VIEW_COPY = {
   overview: 'Overview',

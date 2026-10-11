@@ -1,16 +1,23 @@
 use agents::{AccountPool, CoolingUntil, PoolAccountStatus, SystemAccountPoolClock};
 use serde::Serialize;
-use shared_errors::{AgentHistoryRejection, AgentRunError, Error, Result};
+use shared_errors::{
+    AccountRegistryRejection, AgentHistoryRejection, AgentRunError, Error, Result,
+};
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountProfile, AccountRegistry, AccountToolKind,
+    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
+    DEFAULT_ACCOUNT_CONCURRENCY_CAP,
 };
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::model_pool_history::ModelPoolObservability;
 use specta::Type;
+use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use store::{AccountRegistryMutation, SqlStore};
+use tokio::sync::watch;
 use workspace_runtime::agent_run_accounts::{model_accounts, model_accounts_for_tool};
 
 const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
@@ -18,12 +25,22 @@ const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
 const MODEL_PROVIDER_SNAPSHOT_DEADLINE: Duration = Duration::from_secs(4);
 const MODEL_PROVIDER_SNAPSHOT_TASK_FAILED: &str = "model provider snapshot task failed";
 const MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS: usize = 8;
+const CLAUDE_PROGRAM: &str = "claude";
+const CODEX_PROGRAM: &str = "codex";
+const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
+const CODEX_HOME: &str = "CODEX_HOME";
+const LOGIN_OUTPUT_LIMIT: usize = 65_536;
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
+const LOGIN_HOSTS: [&str; 4] =
+    ["claude.ai", "console.anthropic.com", "auth.openai.com", "chatgpt.com"];
+const DEFAULT_CLAUDE_LABEL: &str = "Claude Code";
+const DEFAULT_CODEX_LABEL: &str = "Codex";
 
 pub fn model_provider_profile_root(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(MODEL_PROVIDER_PROFILE_DIRECTORY)
 }
 
-#[derive(Clone, Copy, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ModelProviderAvailability {
     Ready,
@@ -71,6 +88,8 @@ pub struct ModelProviderSnapshot {
     pub accounts: Vec<ModelProviderAccount>,
     pub available_capacity: usize,
     pub cooling_capacity: usize,
+    pub claude_available: bool,
+    pub codex_available: bool,
 }
 
 struct PreparedSnapshot {
@@ -127,6 +146,8 @@ fn snapshot_from_registry(
                 accounts: Vec::new(),
                 available_capacity: 0,
                 cooling_capacity: 0,
+                claude_available: tool_available(AccountToolKind::ClaudeCode),
+                codex_available: tool_available(AccountToolKind::Codex),
             },
             probes: Vec::new(),
         });
@@ -165,6 +186,8 @@ fn snapshot_from_registry(
             accounts,
             available_capacity,
             cooling_capacity,
+            claude_available: tool_available(AccountToolKind::ClaudeCode),
+            codex_available: tool_available(AccountToolKind::Codex),
         },
         probes,
     })
@@ -371,6 +394,11 @@ fn account_view(
     if status.is_none() {
         availability = ModelProviderAvailability::Unavailable;
     }
+    if matches!(&profile.credential, AccountCredentialReference::SubscriptionProfile)
+        && !tool_available(profile.tool)
+    {
+        availability = ModelProviderAvailability::Unavailable;
+    }
     let login_command = match &profile.credential {
         AccountCredentialReference::SubscriptionProfile => {
             match providers::model_provider_status::terminal_login_command(
@@ -399,4 +427,406 @@ fn account_view(
         availability,
         login_command,
     })
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ModelProviderLoginPhase {
+    Running,
+    SignedIn,
+    Failed,
+    Cancelled,
+    Unavailable,
+}
+
+#[derive(Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelProviderLoginStatus {
+    pub account_id: Option<String>,
+    pub phase: ModelProviderLoginPhase,
+    pub code: Option<String>,
+    pub terminal_command: Option<String>,
+    pub terminal_fallback: bool,
+}
+
+struct LoginJob {
+    status: ModelProviderLoginStatus,
+    cancel: watch::Sender<bool>,
+}
+
+static LOGIN_JOBS: OnceLock<Mutex<HashMap<String, LoginJob>>> = OnceLock::new();
+
+fn login_jobs() -> &'static Mutex<HashMap<String, LoginJob>> {
+    LOGIN_JOBS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn login_error() -> Error {
+    Error::ModelProviderLoginFailed
+}
+
+fn login_lock() -> Result<std::sync::MutexGuard<'static, HashMap<String, LoginJob>>> {
+    login_jobs().lock().map_err(|_| login_error())
+}
+
+fn login_program(tool: AccountToolKind) -> (&'static str, &'static [&'static str], &'static str) {
+    match tool {
+        AccountToolKind::ClaudeCode => (CLAUDE_PROGRAM, &["auth", "login"], CLAUDE_CONFIG_DIR),
+        AccountToolKind::Codex => (CODEX_PROGRAM, &["login"], CODEX_HOME),
+    }
+}
+
+pub fn tool_available(tool: AccountToolKind) -> bool {
+    tool_executable(tool).is_some()
+}
+
+fn tool_executable(tool: AccountToolKind) -> Option<PathBuf> {
+    let (program, _, _) = login_program(tool);
+    let paths = std::env::var_os("PATH")?;
+    std::env::split_paths(&paths)
+        .filter(|path| path.is_absolute())
+        .map(|path| path.join(program))
+        .find(|candidate| candidate.is_file())
+}
+
+pub fn login_environment(
+    tool: AccountToolKind,
+    profile: &Path,
+) -> Result<Vec<(OsString, OsString)>> {
+    let (_, _, config_key) = login_program(tool);
+    let path = std::env::var_os("PATH").ok_or(Error::ModelProviderLoginUnavailable)?;
+    let profile = profile.as_os_str().to_os_string();
+    Ok(vec![
+        (OsString::from("PATH"), path),
+        (OsString::from("HOME"), profile.clone()),
+        (OsString::from("XDG_CONFIG_HOME"), profile.clone()),
+        (OsString::from(config_key), profile),
+    ])
+}
+
+pub fn allowed_login_url(raw: &str) -> bool {
+    let Ok(url) = url::Url::parse(raw) else { return false };
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.host_str().is_some_and(|host| LOGIN_HOSTS.contains(&host))
+}
+
+fn printed_login_url(output: &str) -> Option<String> {
+    output.split_whitespace().find_map(|word| {
+        let raw = word.trim_matches(|character: char| {
+            matches!(character, '"' | '\'' | '<' | '>' | '(' | ')' | ',' | ';')
+        });
+        allowed_login_url(raw).then(|| raw.to_owned())
+    })
+}
+
+fn printed_untrusted_url(output: &str) -> bool {
+    output.split_whitespace().any(|word| {
+        let raw = word.trim_matches(|character: char| {
+            matches!(character, '"' | '\'' | '<' | '>' | '(' | ')' | ',' | ';')
+        });
+        (raw.starts_with("https://") || raw.starts_with("http://")) && !allowed_login_url(raw)
+    })
+}
+
+fn next_account_id() -> Result<AccountId> {
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| login_error())?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let id =
+        format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]);
+    AccountId::try_from(id).map_err(|reason| Error::AccountRegistry { reason })
+}
+
+fn default_label(registry: &AccountRegistry, tool: AccountToolKind) -> String {
+    let base = match tool {
+        AccountToolKind::ClaudeCode => DEFAULT_CLAUDE_LABEL,
+        AccountToolKind::Codex => DEFAULT_CODEX_LABEL,
+    };
+    if !registry.accounts().iter().any(|profile| profile.label == base) {
+        return base.to_owned();
+    }
+    let mut suffix = 2_usize;
+    loop {
+        let candidate = format!("{base} {suffix}");
+        if !registry.accounts().iter().any(|profile| profile.label == candidate) {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
+fn new_profile(registry: &AccountRegistry, tool: AccountToolKind) -> Result<AccountProfile> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| login_error())?;
+    let now = i64::try_from(now.as_secs()).map_err(|_| login_error())?;
+    Ok(AccountProfile {
+        id: next_account_id()?,
+        tool,
+        label: default_label(registry, tool),
+        credential: AccountCredentialReference::SubscriptionProfile,
+        enabled: true,
+        concurrency_cap: DEFAULT_ACCOUNT_CONCURRENCY_CAP,
+        created_at_unix_seconds: now,
+        updated_at_unix_seconds: now,
+    })
+}
+
+pub async fn add_other_connection(
+    store: Arc<SqlStore>,
+    profile_root: &Path,
+    tool: AccountToolKind,
+    label: String,
+    credential: AccountCredentialReference,
+) -> Result<ModelProviderSnapshot> {
+    if matches!(&credential, AccountCredentialReference::SubscriptionProfile) {
+        return Err(login_error());
+    }
+    let (registry, revision) = store.load_configured_account_registry_revision()?;
+    let mut profile = new_profile(&registry, tool)?;
+    profile.label = label;
+    profile.credential = credential;
+    mutate_with_probe(store, profile_root, revision, AccountRegistryMutation::Add(profile)).await
+}
+
+pub async fn begin_login(
+    store: Arc<SqlStore>,
+    profile_root: &Path,
+    tool: AccountToolKind,
+    existing_id: Option<String>,
+) -> Result<ModelProviderLoginStatus> {
+    if !tool_available(tool) {
+        return Ok(ModelProviderLoginStatus {
+            account_id: existing_id,
+            phase: ModelProviderLoginPhase::Unavailable,
+            code: Some(Error::ModelProviderLoginUnavailable.code().to_owned()),
+            terminal_command: None,
+            terminal_fallback: false,
+        });
+    }
+    let (registry, revision) = store.load_configured_account_registry_revision()?;
+    let created = existing_id.is_none();
+    let profile = match existing_id {
+        Some(id) => registry
+            .accounts()
+            .iter()
+            .find(|profile| profile.id.as_str() == id)
+            .filter(|profile| {
+                profile.tool == tool
+                    && matches!(
+                        &profile.credential,
+                        AccountCredentialReference::SubscriptionProfile
+                    )
+            })
+            .cloned()
+            .ok_or_else(login_error)?,
+        None => new_profile(&registry, tool)?,
+    };
+    let account_id = profile.id.as_str().to_owned();
+    {
+        let jobs = login_lock()?;
+        if jobs
+            .get(&account_id)
+            .is_some_and(|job| job.status.phase == ModelProviderLoginPhase::Running)
+        {
+            return Err(Error::ModelProviderLoginBusy);
+        }
+    }
+    let directory = profile_root.join(profile.directory_name());
+    std::fs::create_dir_all(profile_root).map_err(|_| login_error())?;
+    if created || !directory.exists() {
+        std::fs::create_dir(&directory).map_err(|_| login_error())?;
+    }
+    let directory = match agents::checked_profile_directory(profile_root, &profile) {
+        Ok(directory) => directory,
+        Err(error) => {
+            if created {
+                std::fs::remove_dir(&directory).map_err(|_| login_error())?;
+            }
+            return Err(error);
+        }
+    };
+    let command = match providers::model_provider_status::terminal_login_command(tool, &directory) {
+        Ok(command) => command,
+        Err(error) => {
+            if created {
+                std::fs::remove_dir(&directory).map_err(|_| login_error())?;
+            }
+            return Err(error);
+        }
+    };
+    if created {
+        if let Err(error) = mutate(
+            Arc::clone(&store),
+            profile_root,
+            revision,
+            AccountRegistryMutation::Add(profile.clone()),
+        ) {
+            remove_incomplete_profile(&store, &profile, &directory)?;
+            return Err(error);
+        }
+    }
+    let status = ModelProviderLoginStatus {
+        account_id: Some(account_id.clone()),
+        phase: ModelProviderLoginPhase::Running,
+        code: None,
+        terminal_command: Some(command),
+        terminal_fallback: false,
+    };
+    let (cancel, receiver) = watch::channel(false);
+    let mut jobs = login_lock()?;
+    if jobs.get(&account_id).is_some_and(|job| job.status.phase == ModelProviderLoginPhase::Running)
+    {
+        return Err(Error::ModelProviderLoginBusy);
+    }
+    jobs.retain(|_, job| job.status.phase == ModelProviderLoginPhase::Running);
+    jobs.insert(account_id.clone(), LoginJob { status: status.clone(), cancel });
+    drop(jobs);
+    tokio::spawn(async move {
+        let result = run_login(tool, &directory, &account_id, receiver).await;
+        let phase = match result {
+            Ok(LoginExit::SignedIn) => ModelProviderLoginPhase::SignedIn,
+            Ok(LoginExit::Cancelled) => ModelProviderLoginPhase::Cancelled,
+            Err(_) => ModelProviderLoginPhase::Failed,
+        };
+        let cleanup = if created && phase != ModelProviderLoginPhase::SignedIn {
+            remove_incomplete_profile(&store, &profile, &directory)
+        } else {
+            Ok(())
+        };
+        match login_lock() {
+            Ok(mut jobs) => {
+                if let Some(job) = jobs.get_mut(&account_id) {
+                    job.status.phase =
+                        if cleanup.is_ok() { phase } else { ModelProviderLoginPhase::Failed };
+                    if job.status.phase == ModelProviderLoginPhase::Failed {
+                        job.status.code = Some(Error::ModelProviderLoginFailed.code().to_owned());
+                    }
+                }
+            }
+            Err(error) => eprintln!("model provider login status failed: {error}"),
+        }
+    });
+    Ok(status)
+}
+
+fn remove_incomplete_profile(
+    store: &Arc<SqlStore>,
+    profile: &AccountProfile,
+    directory: &Path,
+) -> Result<()> {
+    for _ in 0..MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS {
+        let (registry, revision) = store.load_configured_account_registry_revision()?;
+        if !registry.accounts().iter().any(|account| account.id == profile.id) {
+            return std::fs::remove_dir_all(directory).map_err(|_| login_error());
+        }
+        match store.mutate_configured_account_registry(
+            revision,
+            AccountRegistryMutation::Remove(profile.id.clone()),
+        ) {
+            Ok((registry, revision)) => {
+                reconcile_pool(Arc::clone(store), &registry, revision)?;
+                return std::fs::remove_dir_all(directory).map_err(|_| login_error());
+            }
+            Err(Error::AccountRegistry { reason: AccountRegistryRejection::RevisionConflict }) => {
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(login_error())
+}
+
+pub fn poll_login(account_id: &str) -> Result<ModelProviderLoginStatus> {
+    let mut jobs = login_lock()?;
+    let status = jobs.get(account_id).map(|job| job.status.clone()).ok_or_else(login_error)?;
+    if status.phase != ModelProviderLoginPhase::Running {
+        jobs.remove(account_id);
+    }
+    Ok(status)
+}
+
+pub fn cancel_login(account_id: &str) -> Result<ModelProviderLoginStatus> {
+    let jobs = login_lock()?;
+    let job = jobs.get(account_id).ok_or_else(login_error)?;
+    if job.status.phase == ModelProviderLoginPhase::Running {
+        job.cancel.send(true).map_err(|_| login_error())?;
+    }
+    Ok(job.status.clone())
+}
+
+enum LoginExit {
+    SignedIn,
+    Cancelled,
+}
+
+async fn run_login(
+    tool: AccountToolKind,
+    profile: &Path,
+    account_id: &str,
+    mut cancel: watch::Receiver<bool>,
+) -> Result<LoginExit> {
+    let (_, args, _) = login_program(tool);
+    let program = tool_executable(tool).ok_or(Error::ModelProviderLoginUnavailable)?;
+    let process = agents::start_bounded_host_process(
+        &program,
+        args,
+        profile,
+        login_environment(tool, profile)?,
+    )?;
+    let mut child = process.child;
+    let mut output = process.output;
+    let mut captured = String::new();
+    let mut opened = false;
+    let mut fallback = false;
+    let mut output_open = true;
+    let deadline = tokio::time::sleep(LOGIN_TIMEOUT);
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            changed = cancel.changed() => {
+                changed.map_err(|_| login_error())?;
+                if *cancel.borrow() {
+                    child.kill().await.map_err(|_| login_error())?;
+                    return Ok(LoginExit::Cancelled);
+                }
+            }
+            _ = &mut deadline => {
+                child.kill().await.map_err(|_| login_error())?;
+                return Err(login_error());
+            }
+            chunk = output.recv(), if output_open => {
+                if let Some(chunk) = chunk {
+                    let chunk = chunk?;
+                    if captured.len() < LOGIN_OUTPUT_LIMIT {
+                        let remaining = LOGIN_OUTPUT_LIMIT - captured.len();
+                        captured.push_str(&String::from_utf8_lossy(&chunk[..chunk.len().min(remaining)]));
+                        if !fallback && printed_untrusted_url(&captured) {
+                            fallback = true;
+                            let mut jobs = login_lock()?;
+                            let job = jobs.get_mut(account_id).ok_or_else(login_error)?;
+                            job.status.terminal_fallback = true;
+                        }
+                        if !opened {
+                            if let Some(url) = printed_login_url(&captured) {
+                                opened = true;
+                                tokio::task::spawn_blocking(move || open::that(url)).await
+                                    .map_err(|_| login_error())?.map_err(|_| login_error())?;
+                            }
+                        }
+                    }
+                } else {
+                    output_open = false;
+                }
+            }
+            exit = child.wait() => {
+                if !exit.map_err(|_| login_error())?.success() {
+                    return Err(login_error());
+                }
+                return Ok(LoginExit::SignedIn);
+            }
+        }
+    }
 }

@@ -1793,6 +1793,12 @@ async fn run_contained(
     lease: Option<Arc<RepositoryLeaseHandoff>>,
     host_network_allowed: bool,
 ) -> Result<Output, Failure> {
+    if matches!(&command, Command::Account { command: AccountCommand::Model { .. } }) {
+        return Err(Error::Validation {
+            reason: "model account commands require a local gv session".to_owned(),
+        }
+        .into());
+    }
     if let Command::Pr { command: pr_command } = &mut command
         && pr_command.needs_mcp_account_scope()
         && global.remote.is_some()

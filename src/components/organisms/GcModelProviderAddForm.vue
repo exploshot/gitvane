@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import GcSettingsSelect from '@/components/atoms/GcSettingsSelect.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import GcSettingsTextInput from '@/components/atoms/GcSettingsTextInput.vue'
 import { MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_ENDPOINT_PREFIX, MODEL_PROVIDER_MIN_CONCURRENCY, MODEL_PROVIDER_MS_PER_SECOND, MODEL_PROVIDER_TOOL_LABELS } from '@/constants/settings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import type { AccountProfile, AccountToolKind, ModelProviderLane } from '@/types/generated/bindings'
+import type { AccountProfile, AccountToolKind } from '@/types/generated/bindings'
 
-const props = defineProps<{ lane: ModelProviderLane; busy: boolean }>()
+const props = defineProps<{ lane: 'apiKey' | 'local'; busy: boolean }>()
 const emit = defineEmits<{ add: [profile: AccountProfile] }>()
 const tool = ref<AccountToolKind>('codex')
 const label = ref('')
@@ -21,7 +22,7 @@ const tools = [
 function add(): void {
   const name = label.value.trim()
   const credentialValue = reference.value.trim()
-  if (!name || (props.lane !== 'subscription' && !credentialValue)) return
+  if (!name || !credentialValue) return
   const concurrencyCap = Number(concurrency.value)
   if (!Number.isSafeInteger(concurrencyCap) || concurrencyCap < MODEL_PROVIDER_MIN_CONCURRENCY) {
     tasks.recordFailure({ kind: 'component-progress', subject: copy.saveAccount,
@@ -34,11 +35,9 @@ function add(): void {
       identityKey: `${props.lane}:endpoint` }, copy.invalidEndpoint, null, true)
     return
   }
-  const credential: AccountProfile['credential'] = props.lane === 'subscription'
-    ? { lane: 'subscription_profile' }
-    : props.lane === 'apiKey'
-      ? { lane: 'api_key', handle: credentialValue }
-      : { lane: 'endpoint', url: credentialValue }
+  const credential: AccountProfile['credential'] = props.lane === 'apiKey'
+    ? { lane: 'api_key', handle: credentialValue }
+    : { lane: 'endpoint', url: credentialValue }
   const now = Math.floor(Date.now() / MODEL_PROVIDER_MS_PER_SECOND)
   emit('add', {
     id: crypto.randomUUID(), tool: tool.value, label: name, credential,
@@ -55,11 +54,10 @@ function add(): void {
     <GcSettingsTextInput v-if="lane === 'apiKey'" v-model="reference" :label="copy.credentialReference" :disabled="busy" required data-model-provider-reference />
     <GcSettingsTextInput v-if="lane === 'local'" v-model="reference" :label="copy.endpoint" type="url" :disabled="busy" required data-model-provider-endpoint />
     <GcSettingsTextInput v-model="concurrency" :label="copy.concurrency(MODEL_PROVIDER_MIN_CONCURRENCY)" type="number" :min="MODEL_PROVIDER_MIN_CONCURRENCY" step="1" :disabled="busy" required data-model-provider-add-concurrency />
-    <p v-if="lane === 'subscription'" class="gc-settings-description">{{ copy.subscriptionHelp }}</p>
     <p v-if="lane === 'apiKey'" class="gc-settings-description">{{ copy.credentialReferenceHelp }}</p>
     <p v-if="lane === 'local'" class="gc-settings-description">{{ copy.endpointHelp }}</p>
 
-    <button type="submit" class="gc-settings-button" :disabled="busy" data-model-provider-submit>{{ copy.saveAccount }}</button>
+    <GcButton :disabled="busy" data-model-provider-submit @click="add">{{ copy.saveAccount }}</GcButton>
   </form>
 </template>
 

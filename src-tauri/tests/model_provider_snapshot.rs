@@ -21,6 +21,8 @@ fn model_provider_snapshot_omits_credential_references() {
         }],
         available_capacity: 1,
         cooling_capacity: 0,
+        claude_available: true,
+        codex_available: true,
     };
     let value = serde_json::to_value(snapshot).expect("serialize provider snapshot");
     let accounts = value["accounts"].as_array().expect("account array");

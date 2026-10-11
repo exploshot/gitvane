@@ -1,0 +1,56 @@
+use shared_errors::{Error, Result};
+use std::ffi::OsString;
+use std::path::Path;
+use std::process::Stdio;
+use tokio::io::AsyncReadExt;
+use tokio::process::{Child, Command};
+use tokio::sync::mpsc;
+
+const HOST_PROCESS_READ_BYTES: usize = 2_048;
+const HOST_PROCESS_OUTPUT_UPDATES: usize = 8;
+
+pub struct HostProcess {
+    pub child: Child,
+    pub output: mpsc::Receiver<Result<Vec<u8>>>,
+}
+
+pub fn start_bounded_host_process(
+    program: &Path,
+    arguments: &[&str],
+    directory: &Path,
+    environment: Vec<(OsString, OsString)>,
+) -> Result<HostProcess> {
+    let mut command = Command::new(program);
+    command.args(arguments).current_dir(directory).env_clear().envs(environment);
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    let mut child = command.spawn().map_err(|_| Error::ModelProviderLoginUnavailable)?;
+    let stdout = child.stdout.take().ok_or(Error::ModelProviderLoginFailed)?;
+    let stderr = child.stderr.take().ok_or(Error::ModelProviderLoginFailed)?;
+    let (sender, output) = mpsc::channel(HOST_PROCESS_OUTPUT_UPDATES);
+    for mut reader in
+        [Box::new(stdout) as Box<dyn tokio::io::AsyncRead + Unpin + Send>, Box::new(stderr)]
+    {
+        let sender = sender.clone();
+        tokio::spawn(async move {
+            let mut buffer = [0_u8; HOST_PROCESS_READ_BYTES];
+            loop {
+                match reader.read(&mut buffer).await {
+                    Ok(0) => break,
+                    Ok(count) => {
+                        if sender.send(Ok(buffer[..count].to_vec())).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => {
+                        if sender.send(Err(Error::ModelProviderLoginFailed)).await.is_err() {
+                            break;
+                        }
+                        break;
+                    }
+                }
+            }
+        });
+    }
+    drop(sender);
+    Ok(HostProcess { child, output })
+}

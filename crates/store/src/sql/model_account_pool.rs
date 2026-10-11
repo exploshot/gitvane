@@ -49,6 +49,7 @@ pub enum AccountRegistryMutation {
     Reorder(Vec<AccountId>),
     SetEnabled { account: AccountId, enabled: bool },
     SetConcurrency { account: AccountId, concurrency_cap: usize },
+    Rename { account: AccountId, label: String },
 }
 
 #[derive(QueryableByName)]
@@ -254,6 +255,16 @@ fn mutate_registry(
                     })
                 })?;
             profile.concurrency_cap = concurrency_cap;
+        }
+        AccountRegistryMutation::Rename { account, label } => {
+            let profile =
+                accounts.iter_mut().find(|profile| profile.id == account).ok_or_else(|| {
+                    refusal(Rejection::UnknownAccount {
+                        field: FIELD_ACCOUNTS,
+                        account: account.as_str().to_owned(),
+                    })
+                })?;
+            profile.label = label;
         }
     }
     AccountRegistry::new(accounts, global_selections, repository_overrides).map_err(refusal)

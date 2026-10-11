@@ -2,9 +2,9 @@ use crate::desktop_workers;
 use crate::error::IpcError;
 use crate::ipc::dispatch;
 use agents::microvm::session::MicroVmRunner;
-use gitvane_core::model_providers::ModelProviderSnapshot;
+use gitvane_core::model_providers::{ModelProviderLoginStatus, ModelProviderSnapshot};
 use shared_errors::{Error, Result};
-use shared_types::account_registry::{AccountId, AccountProfile};
+use shared_types::account_registry::{AccountId, AccountProfile, AccountToolKind};
 use shared_types::agent_history::{
     AgentArtifactChunk, AgentRunDetail, PoolHistoryRetentionOutcome, PoolHistoryRetentionSettings,
 };
@@ -227,6 +227,36 @@ pub async fn get_model_provider_snapshot(
         .map_err(IpcError::from)
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn begin_model_provider_login(
+    tool: AccountToolKind,
+    account_id: Option<String>,
+    app: AppHandle,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> std::result::Result<ModelProviderLoginStatus, IpcError> {
+    let root = model_provider_profile_root(&app)?;
+    gitvane_core::model_providers::begin_login(Arc::clone(store.inner()), &root, tool, account_id)
+        .await
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn poll_model_provider_login(
+    account_id: String,
+) -> std::result::Result<ModelProviderLoginStatus, IpcError> {
+    gitvane_core::model_providers::poll_login(&account_id).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn cancel_model_provider_login(
+    account_id: String,
+) -> std::result::Result<ModelProviderLoginStatus, IpcError> {
+    gitvane_core::model_providers::cancel_login(&account_id).map_err(IpcError::from)
+}
+
 fn model_provider_profile_root(app: &AppHandle) -> std::result::Result<PathBuf, IpcError> {
     app.path()
         .app_data_dir()
@@ -345,6 +375,26 @@ pub async fn set_model_provider_account_concurrency(
         Arc::clone(store.inner()),
         expected_revision,
         store::AccountRegistryMutation::SetConcurrency { account, concurrency_cap },
+    )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn rename_model_provider_account(
+    account_id: String,
+    label: String,
+    expected_revision: String,
+    app: AppHandle,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> std::result::Result<ModelProviderSnapshot, IpcError> {
+    let account = AccountId::try_from(account_id)
+        .map_err(|reason| IpcError::from(Error::AccountRegistry { reason }))?;
+    mutate_model_provider(
+        app,
+        Arc::clone(store.inner()),
+        expected_revision,
+        store::AccountRegistryMutation::Rename { account, label },
     )
     .await
 }

@@ -256,6 +256,7 @@ export const SETTINGS_ENGINE_COPY = {
 } as const
 
 export const MODEL_PROVIDER_COPY = {
+  connections: 'Model providers',
   group: 'Pool accounts',
   statusNote: 'Pool status reflects the last refresh.',
   load: 'Loading model providers…',
@@ -286,6 +287,7 @@ export const MODEL_PROVIDER_COPY = {
   laneUnavailable: 'Accounts could not be loaded, so this lane cannot be shown yet.',
   laneLoading: 'Loading accounts…',
   emptyLane: (lane: string) => `No ${lane} accounts yet. Add one to make this lane available to agents.`,
+  emptySubscription: 'No subscription accounts yet. Connect Claude or Codex above.',
   changeFailed: 'Could not change this account. Refresh and try again.',
   invalidChange: 'This change was refused. Refresh accounts and check for active work before retrying.',
   invalidConcurrency: 'Concurrency must be a positive whole number.',
@@ -298,7 +300,18 @@ export const MODEL_PROVIDER_COPY = {
   endpoint: 'Local endpoint URL',
   endpointHelp: 'Enter the HTTPS endpoint exposed by your local inference service.',
   invalidEndpoint: 'Enter an HTTPS endpoint URL.',
-  subscriptionHelp: 'After adding the account, run the displayed login command in a terminal. Refresh to check its status.',
+  connectClaude: 'Connect Claude',
+  connectCodex: 'Connect Codex',
+  otherConnections: 'Other connection types',
+  signIn: 'Sign in',
+  signingIn: (tool: string) => `Signing in to ${tool}…`,
+  loginFailed: 'Could not sign in. Try again or sign in from a terminal.',
+  loginUnavailable: (tool: string) => `${tool} is unavailable. Install the ${tool} CLI and restart GitVane.`,
+  terminalSignIn: 'Sign in from a terminal',
+  terminalFallback: 'Sign-in link could not be opened. Sign in from a terminal',
+  rename: 'Rename account',
+  saveLabel: 'Save label',
+  copyCommand: 'Copy command',
   saveAccount: 'Add to pool',
   enable: 'Enable account',
   disable: 'Disable account',
@@ -318,10 +331,16 @@ export const MODEL_PROVIDER_MIN_CONCURRENCY = 1
 export const MODEL_PROVIDER_MS_PER_SECOND = 1000
 export const MODEL_PROVIDER_ENDPOINT_PREFIX = 'https://'
 export const MODEL_PROVIDER_REFRESH_INTERVAL_MS = 5_000
+export const MODEL_PROVIDER_LOGIN_POLL_INTERVAL_MS = 500
 export const AGENT_RUN_LIFECYCLE_EVENT = 'agent-run-lifecycle-event'
 
 export const MODEL_PROVIDER_LANES = [
   { id: 'subscription', label: MODEL_PROVIDER_COPY.laneSubscription },
+  { id: 'apiKey', label: MODEL_PROVIDER_COPY.laneApiKey },
+  { id: 'local', label: MODEL_PROVIDER_COPY.laneLocal },
+] as const
+
+export const MODEL_PROVIDER_OTHER_LANES = [
   { id: 'apiKey', label: MODEL_PROVIDER_COPY.laneApiKey },
   { id: 'local', label: MODEL_PROVIDER_COPY.laneLocal },
 ] as const

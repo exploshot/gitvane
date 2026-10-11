@@ -111,7 +111,7 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('GcFlowsView', () => {
-  it('opens the run modal from the header and empty state', async () => {
+  it('opens the run modal from the single header action', async () => {
     const saved = fixture()
     saved.versions = [{ number: 1, definition: saved.draft }]
     mocks.getFlow.mockResolvedValue(saved)
@@ -121,15 +121,15 @@ describe('GcFlowsView', () => {
     await flushPromises()
     await wrapper.get('[data-flow="example"] button').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="flow.empty-run"]').text()).toBe(FLOW_COPY.runFlow)
-    await wrapper.get('[data-ui="flow.empty-run"]').trigger('click')
+    expect(wrapper.find('[data-ui="flow.empty-run"]').exists()).toBe(false)
+    expect(wrapper.get('.flow-inspector-section').text()).toContain(FLOW_COPY.noExecutionsDetail)
+    await wrapper.get('[data-ui="flow.run"]').trigger('click')
     expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
     expect((wrapper.get('[data-ui="flow.start-execution"]').element as HTMLButtonElement).disabled).toBe(true)
     await wrapper.get('[data-ui="flow.plan-disclosure"]').trigger('click')
     expect(wrapper.find('textarea[aria-label="Supplied plan, one task per line"]').exists()).toBe(true)
     await wrapper.get('[role="dialog"] [data-modal-close]').trigger('click')
-    await wrapper.get('[data-ui="flow.run"]').trigger('click')
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
   })
 
   it('opens the Runs tab for a recent execution', async () => {
@@ -174,6 +174,51 @@ describe('GcFlowsView', () => {
     expect(frame.get('.flow-tab-main').find('[data-ui="node-canvas"]').exists()).toBe(true)
     expect(frame.element.children).toHaveLength(2)
     expect(wrapper.find('.flows-overview-grid').exists()).toBe(false)
+  })
+
+  it('keeps one primary action across the header and each tab toolbar', async () => {
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(FLOW_TABS).toHaveLength(5)
+    for (const item of FLOW_TABS) {
+      await wrapper.get(`[data-ui="flow.tab.${item}"]`).trigger('click')
+      const toolbar = wrapper.get('[data-ui="flow.tab-frame"] [data-ui="workspace.toolbar"]')
+      expect(toolbar.findAll('.bg-ac')).toHaveLength(item === 'designer' ? 1 : 0)
+      expect(wrapper.findAll('.flows-head .bg-ac')).toHaveLength(1)
+    }
+    await wrapper.get('[data-ui="flow.tab.simulations"]').trigger('click')
+    expect(wrapper.get('[data-ui="flow.simulate"]').classes()).toContain('bg-elev')
+  })
+
+  it('leaves the Runs inspector blank when there are no executions', async () => {
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    expect(wrapper.get('.flow-tab-main').text()).toContain(FLOW_COPY.noExecution)
+    expect(wrapper.get('.flow-tab-main').text()).toContain(FLOW_COPY.saveVersionFirst)
+    expect(wrapper.get('.flow-tab-inspector-content').text()).toBe('')
+    expect(wrapper.get('[data-ui="flow.run"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-ui="flow.empty-run"]').exists()).toBe(false)
+  })
+
+  it('hides the selected execution when the filter has no matching rows', async () => {
+    mocks.listFlowExecutions.mockResolvedValue([executionFixture()])
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    expect(wrapper.get('.flow-tab-inspector-content').text()).not.toBe('')
+    await wrapper.findAll('.gc-segmented-control button').find(button => button.text() === FLOW_COPY.filterFailed)?.trigger('click')
+    expect(wrapper.get('.flow-tab-main').text()).toContain(FLOW_COPY.noMatchingExecutions)
+    expect(wrapper.get('.flow-tab-inspector-content').text()).toBe('')
   })
 
   it('filters execution rows by status', async () => {
@@ -651,12 +696,12 @@ describe('GcFlowsView', () => {
     await wrapper.get('[data-ui="flow.tab.simulations"]').trigger('click')
     await wrapper.get('[data-ui="flow.simulate"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="flow.simulation-step"]').text()).toContain('start')
+    expect(wrapper.get('[data-ui="flow.simulation-step"]').text()).toContain('Start')
     expect(wrapper.find('.node-canvas-port').exists()).toBe(false)
     await wrapper.get('[data-ui="flow.next-step"]').trigger('click')
-    expect(wrapper.get('[data-ui="flow.simulation-step"]').text()).toContain('worker')
+    expect(wrapper.get('[data-ui="flow.simulation-step"]').text()).toContain('Worker')
     await wrapper.get('[data-ui="flow.previous-step"]').trigger('click')
-    expect(wrapper.get('[data-ui="flow.simulation-step"]').text()).toContain('start')
+    expect(wrapper.get('[data-ui="flow.simulation-step"]').text()).toContain('Start')
   })
 
   it('shows unavailable library state when the store cannot open', async () => {

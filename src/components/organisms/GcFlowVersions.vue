@@ -27,7 +27,7 @@ const selectedVersion = computed(() => record.value?.versions.find(version => ve
           <small>{{ version.definition.nodes.length }} {{ FLOW_COPY.nodes }} · {{ version.definition.edges.length }} {{ FLOW_COPY.connections }}</small>
         </GcButton>
       </div>
-      <div v-else class="flow-version-empty"><GcEmptyState icon="file" :line="FLOW_COPY.noVersions" /></div>
+      <GcEmptyState v-else layout="stage" icon="file" :line="FLOW_COPY.noVersions" />
     </template>
     <template #inspector>
       <GcFlowVersionDetails v-if="selectedVersion" :version="selectedVersion" :yaml="versionYaml[selectedVersion.number] ?? null"
@@ -42,5 +42,4 @@ const selectedVersion = computed(() => record.value?.versions.find(version => ve
 .flows-version { display: flex; justify-content: space-between; gap: var(--gc-size-12); width: 100%; padding: var(--gc-size-16); text-align: left; border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .flows-version[aria-current='true'] { background: var(--gc-acbg); }
 .flows-version small { color: var(--gc-tx3); }
-.flow-version-empty { display: grid; flex: 1; place-items: center; }
 </style>

@@ -68,7 +68,7 @@ const { phase, record, draft, query, tab, nameDialog, newName, importOpen, impor
           <GcButton size="content" variant="ghost" type="button" @click="back">{{ FLOW_COPY.back }}</GcButton><span>/</span><h2>{{ draft.name }}</h2>
           <small v-if="dirty">{{ FLOW_COPY.changesUnsaved }}</small>
         </div><p>{{ FLOW_COPY.subtitle }}</p></div>
-        <GcButton v-if="record.versions.length" variant="primary" data-ui="flow.run" @click="runModalOpen = true">{{ FLOW_COPY.runFlow }}</GcButton>
+        <GcButton variant="primary" :disabled="!record.versions.length" data-ui="flow.run" @click="runModalOpen = true">{{ FLOW_COPY.runFlow }}</GcButton>
       </header>
       <nav class="flows-tabs">
           <GcButton size="content" variant="ghost" v-for="item in FLOW_TABS" :key="item" type="button"

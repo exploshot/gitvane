@@ -10,7 +10,7 @@ import { FLOW_COPY, FLOW_RECENT_EXECUTION_LIMIT } from '@/constants/flows'
 import { useFlowWorkspaceContext } from '@/composables/useFlowWorkspace'
 
 const { record, draft, canvasGraph, availableExecutions, selectedExecutionId,
-  runModalOpen, openExecution, tab } = useFlowWorkspaceContext()
+  openExecution, tab } = useFlowWorkspaceContext()
 const recent = computed(() => [...availableExecutions.value]
   .sort((left, right) => right.createdAtMs - left.createdAtMs)
   .slice(0, FLOW_RECENT_EXECUTION_LIMIT))
@@ -28,9 +28,8 @@ const recent = computed(() => [...availableExecutions.value]
           <GcFlowExecutionRow v-for="execution in recent" :key="execution.id" :execution="execution" compact
             :selected="selectedExecutionId === execution.id" :now="Date.now()" @select="openExecution" />
         </div>
-        <GcEmptyState v-else icon="agents" :line="FLOW_COPY.noExecutionsYet" :detail="FLOW_COPY.noExecutionsDetail">
-          <GcButton variant="primary" data-ui="flow.empty-run" @click="runModalOpen = true">{{ FLOW_COPY.runFlow }}</GcButton>
-        </GcEmptyState>
+        <GcEmptyState v-else layout="stage" icon="agents" :line="FLOW_COPY.noExecutionsYet"
+          :detail="record?.versions.length ? FLOW_COPY.noExecutionsDetail : FLOW_COPY.saveVersionFirst" />
       </section>
     </template>
   </GcFlowTabFrame>

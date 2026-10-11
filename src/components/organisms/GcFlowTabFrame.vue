@@ -17,7 +17,7 @@ defineProps<{ title: string }>()
 
 <style scoped>
 .flow-tab-frame { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
-.flow-tab-frame :deep(.flow-tab-toolbar) { justify-content: space-between; height: var(--gc-workspace-toolbar-height); flex-wrap: nowrap; border: 0; border-bottom: var(--gc-size-1) solid var(--gc-bd); border-radius: 0; background: transparent; box-shadow: none; }
+.flow-tab-frame :deep(.flow-tab-toolbar) { justify-content: space-between; height: var(--gc-workspace-toolbar-height); padding: var(--gc-size-2) var(--gc-size-12); flex-wrap: nowrap; border: 0; border-bottom: var(--gc-size-1) solid var(--gc-bd); border-radius: 0; background: transparent; box-shadow: none; }
 .flow-tab-toolbar-left, .flow-tab-toolbar-actions { display: flex; align-items: center; gap: var(--gc-size-8); min-width: 0; }
 .flow-tab-toolbar-left { flex: 1; overflow-x: auto; white-space: nowrap; }
 .flow-tab-toolbar-actions { flex: none; }
@@ -25,7 +25,7 @@ defineProps<{ title: string }>()
 .flow-tab-main { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: auto; }
 .flow-tab-inspector { display: flex; flex: none; flex-direction: column; width: var(--gc-flow-inspector-width); min-height: 0; border-left: var(--gc-size-1) solid var(--gc-bd); }
 .flow-tab-inspector-header { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-8); flex: none; min-height: var(--gc-size-48); padding: var(--gc-size-12) var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.flow-tab-inspector-header h3 { font-weight: 650; }
+.flow-tab-inspector-header h3 { font-size: var(--gc-size-12); font-weight: 650; }
 .flow-tab-inspector-actions { display: flex; align-items: center; gap: var(--gc-size-4); }
 .flow-tab-inspector-content { flex: 1; min-height: 0; overflow: auto; padding: var(--gc-size-16); }
 </style>

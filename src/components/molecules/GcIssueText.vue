@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue'
+import { computed, inject, ref } from 'vue'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { issueReferences } from '@/composables/issueReferences'
 import type { IssueReference } from '@/composables/issueReferences'
 import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
-const props = defineProps<{ text: string; reference?: IssueReference }>()
+const props = withDefaults(defineProps<{ text: string; reference?: IssueReference; pillTabindex?: number }>(), { pillTabindex: 0 })
 const emit = defineEmits<{ chipEnter: [] }>()
+const root = ref<HTMLElement | null>(null)
 const hover = inject(ISSUE_HOVER_CONTEXT, null)
 const references = computed(() => hover === null ? [] : props.reference === undefined
   ? issueReferences(props.text, hover.bindings.value, hover.provider.value)
@@ -27,12 +28,12 @@ function keydown(event: KeyboardEvent, reference: IssueReference): void {
   if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); enter(reference, event) }
   hover?.focusCard(event)
 }
-defineExpose({ leave: (event: MouseEvent | FocusEvent) => hover?.leave(event), dismiss: () => hover?.dismiss() })
+defineExpose({ leave: (event: MouseEvent | FocusEvent) => hover?.leave(event), dismiss: () => hover?.dismiss(), firstPill: () => root.value?.querySelector<HTMLButtonElement>('.issue-pill') ?? null })
 </script>
 <template>
-  <span class="issue-text">
+  <span ref="root" class="issue-text">
     <template v-for="(part, index) in parts" :key="index">
-      <button v-if="part.reference" class="issue-pill" type="button" tabindex="0" aria-haspopup="dialog" :aria-label="`${copy.open} ${part.text}`"
+      <button v-if="part.reference" class="issue-pill" type="button" :tabindex="pillTabindex" aria-haspopup="dialog" :aria-label="`${copy.open} ${part.text}`"
         :aria-expanded="hover?.active(part.reference)" :aria-controls="hover?.active(part.reference) ? hover.id : undefined"
         @mouseenter.stop="enter(part.reference, $event)" @mouseleave="hover?.leave($event)" @focus="enter(part.reference, $event)"
         @blur="hover?.leave($event)" @click.stop="enter(part.reference, $event)" @keydown="keydown($event, part.reference)">{{ part.text }}</button>

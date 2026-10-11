@@ -49,9 +49,9 @@ const isCurrent = computed(() => props.current ?? props.selected)
 
 const issueText = ref<InstanceType<typeof GcIssueText> | null>(null)
 const attrs = useAttrs()
-const rootAttrs = () => ({ class: attrs.class, style: attrs.style })
+const rootAttrs = () => ({ class: attrs.class, style: attrs.style, 'aria-rowindex': attrs['aria-rowindex'] })
 const selectionAttrs = () => Object.fromEntries(
-  Object.entries(attrs).filter(([key]) => key !== 'class' && key !== 'style' && key !== 'title'),
+  Object.entries(attrs).filter(([key]) => key !== 'class' && key !== 'style' && key !== 'title' && key !== 'aria-rowindex'),
 )
 const selectButton = ref<HTMLButtonElement | null>(null)
 const selectionTemplate = computed(() => GRAPH_COLUMN_IDS.slice(1).map((column) => `${props.widths[column]}px`).join(' '))
@@ -201,10 +201,11 @@ function onCommitEnter(event: Event): void {
   if (event.currentTarget instanceof HTMLElement) emit('commitHover', event.currentTarget)
 }
 function onCommitCardKeydown(event: KeyboardEvent): void {
-  if (event.key === COMMIT_ROW_KEYS.focusRefs && triggerRef.value !== null && !event.altKey) {
+  const next = triggerRef.value ?? issueText.value?.firstPill()
+  if (event.key === COMMIT_ROW_KEYS.focusRefs && next != null && !event.altKey) {
     event.preventDefault()
     event.stopPropagation()
-    triggerRef.value.focus()
+    next.focus()
     return
   }
   if (!matchesKeyboardShortcut(event, COMMIT_DETAILS_SHORTCUT) || !(event.currentTarget instanceof HTMLElement)) return
@@ -286,12 +287,34 @@ async function onTriggerKeydown(event: KeyboardEvent): Promise<void> {
     selectButton.value?.focus()
     return
   }
+  const pill = issueText.value?.firstPill()
+  if (event.key === COMMIT_ROW_KEYS.focusRefs && pill != null) {
+    event.preventDefault()
+    event.stopPropagation()
+    pill.focus()
+    return
+  }
   if (event.key !== GRAPH_REF_MENU_KEYS.open) return
   event.preventDefault()
   event.stopPropagation()
   openMenu(true)
   await nextTick()
   await menuRef.value?.focusFirst()
+}
+
+function onIssueKeydown(event: KeyboardEvent): void {
+  if (event.key !== COMMIT_ROW_KEYS.focusCommit && event.key !== COMMIT_ROW_KEYS.focusRefs) return
+  if (!(event.currentTarget instanceof HTMLElement) || !(event.target instanceof HTMLButtonElement)) return
+  const pills = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('.issue-pill')]
+  const index = pills.indexOf(event.target)
+  if (index < 0) return
+  const target = event.key === COMMIT_ROW_KEYS.focusRefs
+    ? pills[index + 1]
+    : index > 0 ? pills[index - 1] : triggerRef.value ?? selectButton.value
+  if (target === undefined || target === null) return
+  event.preventDefault()
+  event.stopPropagation()
+  target.focus()
 }
 
 function onAct(entry: GraphRefEntry): void {
@@ -309,13 +332,13 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
 </script>
 
 <template>
-  <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" :data-hover-origin="hoverOrigin === true" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" :data-selection-member="selectionMember || undefined" :draggable="reorderModifierHeld"
+  <GcContextMenu v-bind="rootAttrs()" role="row" :aria-label="accessibleName" :aria-selected="selected" :data-hover-dimmed="dimmed" :data-hover-origin="hoverOrigin === true" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" :data-selection-member="selectionMember || undefined" :draggable="reorderModifierHeld"
     :actions="commitActions()" :label="commit.summary" :class="[selected ? 'bg-acbg' : highlighted ? 'bg-elev' : 'hover:bg-elev']"
     @open="startPullRequest.check(); targetState.inspect(); rebaseAvailability.check()" @close="startPullRequest.close(); targetState.clear(); rebaseAvailability.close()"
     class="commit-row graph-hover-row grid items-center border-b text-gc-12"
     :style="{ gridTemplateColumns: graphGridTemplate(widths), height: `${COMMIT_ROW_HEIGHT_PX}px` }"
     @mouseenter="emit('hover', commit.sha)" @mouseleave="emit('hover', null); issueText?.leave($event)" @click="onRowClick" @contextmenu="issueText?.dismiss()" @select="chooseCommitAction">
-    <span data-ref-column @mouseenter="issueText?.dismiss()" @focusin="issueText?.dismiss()" :title="labels" class="flex min-w-0 items-center gap-gc-4 overflow-hidden whitespace-nowrap px-gc-8">
+    <span role="gridcell" aria-colindex="1" data-ref-column @mouseenter="issueText?.dismiss()" @focusin="issueText?.dismiss()" :title="labels" class="flex min-w-0 items-center gap-gc-4 overflow-hidden whitespace-nowrap px-gc-8">
       <span v-if="unlinkedWorktreePaths.length > 0" :title="unlinkedWorktreePaths.join(', ')" data-worktree-marker class="shrink-0 text-teal"><GcIcon name="worktree" size="tiny" /></span>
       <button v-if="entries.length > 0" ref="triggerRef" type="button" :[GRAPH_REF_MENU_TRIGGER_ATTRIBUTE]="commit.sha"
         tabindex="-1" aria-haspopup="dialog" :aria-expanded="menuOpen" :aria-controls="menuOpen ? menuId : undefined"
@@ -326,26 +349,28 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
         <span v-if="refs.length > GRAPH_REF_PREVIEW_LIMIT" class="shrink-0 text-gc-10 text-tx2">{{ GRAPH_WORKSPACE_COPY.additionalRefs(refs.length - GRAPH_REF_PREVIEW_LIMIT) }}</span>
       </button>
     </span>
-    <button v-bind="selectionAttrs()" type="button" :[COMMIT_ROW_SELECT_ATTRIBUTE]="commit.sha"
-      ref="selectButton" :aria-label="accessibleName" :aria-pressed="selected" :aria-current="isCurrent ? 'true' : undefined" aria-haspopup="dialog" :aria-expanded="commitCardOpen === true" :aria-controls="commitCardOpen ? commitHovercardId(commit.sha) : undefined" :aria-keyshortcuts="COMMIT_HOVER_KEYS.shortcut"
-      @mouseenter="onCommitEnter" @focus="onCommitEnter" @mouseleave="emit('commitHover', null)" @blur="emit('commitHover', null)" @keydown="onCommitCardKeydown"
-      class="row-start-1 col-start-2 -col-end-1 grid h-full items-center text-left focus-visible:outline focus-visible:outline-ac"
-      :style="{ gridTemplateColumns: selectionTemplate }" @click="emit('select', commit.sha)">
-      <span aria-hidden="true" />
-      <span aria-hidden="true" class="invisible min-w-0 truncate px-gc-8">{{ commit.summary }}</span>
-      <span data-graph-column="author" :class="widths.author === 0 ? 'invisible overflow-hidden' : 'px-gc-8'" class="min-w-0 truncate text-gc-11 text-tx2">{{ author }}</span>
-      <span data-graph-column="when" :class="widths.when === 0 ? 'invisible overflow-hidden' : 'px-gc-8'" class="min-w-0 truncate text-gc-11 text-tx3">{{ when }}</span>
-      <span data-graph-column="sha" :class="[selected ? 'text-ac2' : 'text-tx3', widths.sha === 0 ? 'invisible overflow-hidden' : 'px-gc-8']" class="min-w-0 truncate font-mono text-gc-10_5">{{ shortSha }}</span>
-    </button>
-    <GcIssueText ref="issueText" :text="commit.summary" :class="selected ? 'font-semibold' : 'font-medium'" @chip-enter="emit('issueHover')"
-      class="pointer-events-none relative z-10 col-start-3 row-start-1 min-w-0 truncate px-gc-8 text-gc-13 text-tx" />
+    <span role="gridcell" aria-colindex="2" :aria-colspan="GRAPH_COLUMN_IDS.length - 1" class="row-start-1 col-start-2 -col-end-1 grid h-full min-w-0 items-center" :style="{ gridTemplateColumns: selectionTemplate }">
+      <button v-bind="selectionAttrs()" type="button" :[COMMIT_ROW_SELECT_ATTRIBUTE]="commit.sha"
+        ref="selectButton" :aria-label="accessibleName" :aria-pressed="selected" :aria-current="isCurrent ? 'true' : undefined" aria-haspopup="dialog" :aria-expanded="commitCardOpen === true" :aria-controls="commitCardOpen ? commitHovercardId(commit.sha) : undefined" :aria-keyshortcuts="COMMIT_HOVER_KEYS.shortcut"
+        @mouseenter="onCommitEnter" @focus="onCommitEnter" @mouseleave="emit('commitHover', null)" @blur="emit('commitHover', null)" @keydown="onCommitCardKeydown"
+        class="row-start-1 col-start-1 -col-end-1 grid h-full w-full items-center text-left focus-visible:outline focus-visible:outline-ac"
+        :style="{ gridTemplateColumns: selectionTemplate }" @click="emit('select', commit.sha)">
+        <span aria-hidden="true" />
+        <span aria-hidden="true" class="invisible min-w-0 truncate px-gc-8">{{ commit.summary }}</span>
+        <span data-graph-column="author" :class="widths.author === 0 ? 'invisible overflow-hidden' : 'px-gc-8'" class="min-w-0 truncate text-gc-11 text-tx2">{{ author }}</span>
+        <span data-graph-column="when" :class="widths.when === 0 ? 'invisible overflow-hidden' : 'px-gc-8'" class="min-w-0 truncate text-gc-11 text-tx3">{{ when }}</span>
+        <span data-graph-column="sha" :class="[selected ? 'text-ac2' : 'text-tx3', widths.sha === 0 ? 'invisible overflow-hidden' : 'px-gc-8']" class="min-w-0 truncate font-mono text-gc-10_5">{{ shortSha }}</span>
+      </button>
+      <GcIssueText ref="issueText" :text="commit.summary" :pill-tabindex="-1" :class="selected ? 'font-semibold' : 'font-medium'" @chip-enter="emit('issueHover')" @keydown="onIssueKeydown"
+        class="pointer-events-none relative z-10 col-start-2 row-start-1 min-w-0 truncate px-gc-8 text-gc-13 text-tx" />
+      <span v-if="startPullRequest.error.value !== null" role="alert" data-ui="start-pr.error"
+        class="fixed bottom-4 right-4 z-50 max-w-sm rounded-gc-6 bg-elev px-gc-8 py-gc-6 text-red">
+        {{ startPullRequest.error.value }}
+      </span>
+    </span>
     <GcGraphRefMenu v-if="menuOpen" ref="menuRef" :entries="entries" :anchor="anchor" :viewport="viewport"
       :pending="refActionPending" :error="refActionError" :menu-id="menuId"
       @act="onAct" @hover-enter="clearCloseTimer(); emit('hover', commit.sha)" @hover-leave="scheduleClose(); emit('hover', null)" />
-    <span v-if="startPullRequest.error.value !== null" role="alert" data-ui="start-pr.error"
-      class="fixed bottom-4 right-4 z-50 max-w-sm rounded-gc-6 bg-elev px-gc-8 py-gc-6 text-red">
-      {{ startPullRequest.error.value }}
-    </span>
   </GcContextMenu>
 </template>
 

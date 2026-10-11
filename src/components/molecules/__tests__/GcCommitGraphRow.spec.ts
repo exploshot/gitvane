@@ -1,6 +1,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 
 const commands = vi.hoisted(() => ({
   checkStartPullRequest: vi.fn(), startPullRequestInBrowser: vi.fn(), inspectContextTarget: vi.fn(), getRebaseAvailability: vi.fn(),
@@ -18,6 +19,7 @@ import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
 import { COMMIT_ROW_SELECT_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { COMMIT_ROW_KEYS } from '@/constants/commitGraphRow'
+import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { COMMIT_ACTION_IDS, EMITTED_COMMIT_ACTIONS } from '@/constants/commitActions'
@@ -152,6 +154,17 @@ describe('GcCommitGraphRow', () => {
     expect(wrapper.get('[data-commit-row]').attributes('data-selection-member')).toBe('true')
   })
 
+  it('exposes a selected grid row with its commit name and interactive cells', () => {
+    const branch = makeBranch('feature/a11y', childCommit.sha, 'localBranch')
+    const wrapper = mountRow([branch], true)
+    expect(wrapper.attributes('role')).toBe('row')
+    expect(wrapper.attributes('aria-selected')).toBe('true')
+    expect(wrapper.attributes('aria-label')).toContain(branch.name)
+    expect(wrapper.attributes('aria-label')).toContain(childCommit.author.name)
+    expect(wrapper.findAll('[role="gridcell"]')).toHaveLength(2)
+    expect(wrapper.get(`button[${COMMIT_ROW_SELECT_ATTRIBUTE}]`).attributes('aria-pressed')).toBe('true')
+  })
+
   it('names the commit button with subject, refs, author, date and short sha', () => {
     const branch = makeBranch('feature/a11y', childCommit.sha, 'localBranch')
     const wrapper = mountRow([branch])
@@ -159,6 +172,7 @@ describe('GcCommitGraphRow', () => {
     expect(name).toContain(childCommit.summary)
     expect(name).toContain('feature/a11y')
     expect(name).toContain(childCommit.author.name)
+    expect(name).toContain(wrapper.get('[data-graph-column="when"]').text())
     expect(name).toContain(childCommit.sha.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH))
   })
 
@@ -177,6 +191,36 @@ describe('GcCommitGraphRow', () => {
     expect(document.activeElement).toBe(trigger.element)
     await trigger.trigger('keydown', { key: COMMIT_ROW_KEYS.focusCommit })
     expect(document.activeElement).toBe(select.element)
+    wrapper.unmount()
+  })
+
+  it('keeps issue links out of the tab order and reaches them with arrow keys', async () => {
+    const branch = makeBranch('feature/a11y', childCommit.sha, 'localBranch')
+    const binding = { repositoryPath: REPOSITORY_KEY, connectionId: 'work', prefixes: ['NGG'] }
+    const wrapper = mount(GcCommitGraphRow, {
+      props: { commit: { ...childCommit, summary: 'Fix NGG-978 then NGG-979' }, refs: [branch], selected: false, now: FIXTURE_NOW_MS },
+      attrs: { tabindex: 0 }, attachTo: document.body,
+      global: { provide: { [ISSUE_HOVER_CONTEXT as symbol]: {
+        bindings: ref([binding]), provider: ref(null), id: 'issue-card', active: () => false,
+        enter: vi.fn(), leave: vi.fn(), dismiss: vi.fn(), focusCard: vi.fn(),
+      } } },
+    })
+    const select = wrapper.get(`button[${COMMIT_ROW_SELECT_ATTRIBUTE}]`)
+    const trigger = wrapper.get('[data-ref-menu-trigger]')
+    const pills = wrapper.findAll('.issue-pill')
+    expect(pills).toHaveLength(2)
+    expect(wrapper.element.querySelectorAll('[tabindex="0"]')).toHaveLength(1)
+    for (const pill of pills) expect(pill.attributes('tabindex')).toBe('-1')
+    await select.trigger('keydown', { key: COMMIT_ROW_KEYS.focusRefs })
+    expect(document.activeElement).toBe(trigger.element)
+    await trigger.trigger('keydown', { key: COMMIT_ROW_KEYS.focusRefs })
+    expect(document.activeElement).toBe(pills[0]!.element)
+    await pills[0]!.trigger('keydown', { key: COMMIT_ROW_KEYS.focusRefs })
+    expect(document.activeElement).toBe(pills[1]!.element)
+    await pills[1]!.trigger('keydown', { key: COMMIT_ROW_KEYS.focusCommit })
+    expect(document.activeElement).toBe(pills[0]!.element)
+    await pills[0]!.trigger('keydown', { key: COMMIT_ROW_KEYS.focusCommit })
+    expect(document.activeElement).toBe(trigger.element)
     wrapper.unmount()
   })
 
@@ -558,7 +602,22 @@ describe('GcUncommittedRow', () => {
   it('marks itself selected when the working tree is the active surface', () => {
     const wrapper = mount(GcUncommittedRow, { props: { changeCount: 0, selected: true } })
     expect(wrapper.attributes('data-selected')).toBe('true')
+    expect(wrapper.attributes('role')).toBe('row')
+    expect(wrapper.attributes('aria-selected')).toBe('true')
+    expect(wrapper.findAll('[role="gridcell"]')).toHaveLength(6)
     expect(wrapper.classes()).toContain('bg-acbg')
+  })
+
+  it('reaches the open action through the WIP row without another tab stop', async () => {
+    const wrapper = mount(GcUncommittedRow, { props: { changeCount: CHANGE_COUNT, selected: false }, attachTo: document.body })
+    const open = wrapper.get('[data-open-worktree]')
+    expect(wrapper.attributes('tabindex')).toBe('0')
+    expect(open.attributes('tabindex')).toBe('-1')
+    await wrapper.trigger('keydown', { key: COMMIT_ROW_KEYS.focusRefs })
+    expect(document.activeElement).toBe(open.element)
+    await open.trigger('keydown', { key: COMMIT_ROW_KEYS.focusCommit })
+    expect(document.activeElement).toBe(wrapper.element)
+    wrapper.unmount()
   })
 })
 

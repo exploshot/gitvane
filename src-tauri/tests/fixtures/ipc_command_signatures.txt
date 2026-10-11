@@ -51,11 +51,15 @@ async setPoolHistoryRetention(settings: PoolHistoryRetentionSettings) : Promise<
 async readAgentArtifactChunk(artifactId: string, offset: number, maxBytes: number) : Promise<Result<AgentArtifactChunk, IpcError>> {
 async getModelProviderSnapshot() : Promise<Result<ModelProviderSnapshot, IpcError>> {
 async getAgentSettingsStatus() : Promise<Result<AgentSettingsStatus, IpcError>> {
+async beginModelProviderLogin(tool: AccountToolKind, accountId: string | null) : Promise<Result<ModelProviderLoginStatus, IpcError>> {
+async pollModelProviderLogin(accountId: string) : Promise<Result<ModelProviderLoginStatus, IpcError>> {
+async cancelModelProviderLogin(accountId: string) : Promise<Result<ModelProviderLoginStatus, IpcError>> {
 async addModelProviderAccount(profile: AccountProfile, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
 async removeModelProviderAccount(accountId: string, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
 async reorderModelProviderAccounts(accountIds: string[], expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
 async setModelProviderAccountEnabled(accountId: string, enabled: boolean, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
 async setModelProviderAccountConcurrency(accountId: string, concurrencyCap: number, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
+async renameModelProviderAccount(accountId: string, label: string, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
 async getAgentSessionDescription(runId: AgentRunId) : Promise<Result<SessionDescription, IpcError>> {
 async listAgentRuns(repositoryPath: string, cursor: string | null, limit: number) : Promise<Result<AgentRunPage, IpcError>> {
 async getAgentRunStats(repositoryPath: string) : Promise<Result<RepositoryAgentRunStatsOutcome, IpcError>> {
@@ -87,6 +91,7 @@ async getIssueTrackerAsset(repoPath: string, connectionId: string, issueId: stri
 async openIssueTrackerIssue(repoPath: string, connectionId: string, issueId: string) : Promise<Result<null, IpcError>> {
 async connectProvider(request: ProviderConnectRequest) : Promise<Result<ProviderAccountView, IpcError>> {
 async listProviderAccounts() : Promise<Result<ProviderAccountListing, IpcError>> {
+async retryCredentialStore() : Promise<Result<null, IpcError>> {
 async disconnectProvider(connectionId: string) : Promise<Result<null, IpcError>> {
 async mapProviderRepository(connectionId: string, fullPath: string) : Promise<Result<ProviderRepository, IpcError>> {
 async mapLinkedProviderRepository(connectionId: string, providerAccountId: string, fullPath: string, linkedRemoteId: string | null) : Promise<Result<MappedProviderRepository, IpcError>> {
@@ -127,7 +132,7 @@ async computeAnchorContextHash(request: AnchorContextHashRequest) : Promise<Resu
 async reconcileReviewDraftAnchors(repoPath: string, reviewDraftId: string) : Promise<Result<ReconcileReviewDraftAnchorsResponse, IpcError>> {
 async analyzePullRequest(review: WorkspaceReview, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisManifest, IpcError>> {
 async resolveReviewPullRequestId(review: WorkspaceReview) : Promise<Result<string, IpcError>> {
-async getReviewAnalysisManifest(review: WorkspaceReview, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisManifest, IpcError>> {
+async getReviewAnalysisManifest(review: WorkspaceReview, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisManifest | null, IpcError>> {
 async getReviewAnalysisPage(review: WorkspaceReview, ordinal: number, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisPage, IpcError>> {
 async setReviewDensity(request: SetReviewDensityRequest) : Promise<Result<ReviewDensity, IpcError>> {
 async getReviewDensity(providerAccountId: string) : Promise<Result<ReviewDensity | null, IpcError>> {
@@ -142,8 +147,8 @@ async listReviewMarks(review: WorkspaceReview, scope: ReviewAnalysisScope) : Pro
 async createLocalPullRequest(request: CreateLocalPullRequestRequest) : Promise<Result<LocalPullRequestCreateOutcome, IpcError>> {
 async advanceLocalPullRequest(request: AdvanceLocalPullRequestHeadRequest) : Promise<Result<LocalPullRequestAdvanceOutcome, IpcError>> {
 async mergeLocalPullRequest(request: MergeLocalPullRequestRequest) : Promise<Result<MergeLocalPullRequestOutcome, IpcError>> {
-async openLocalPullRequest(request: OpenLocalPullRequestRequest) : Promise<Result<LocalPullRequestOpenOutcome, IpcError>> {
-async listLocalPullRequests(request: ListLocalPullRequestsRequest) : Promise<Result<LocalPullRequestListOutcome, IpcError>> {
+async openLocalPullRequest(request: OpenLocalPullRequestRequest, job: JobId) : Promise<Result<LocalPullRequestOpenOutcome, IpcError>> {
+async listLocalPullRequests(request: ListLocalPullRequestsRequest, job: JobId) : Promise<Result<LocalPullRequestListOutcome, IpcError>> {
 async readLocalPullRequestDiff(request: ReadLocalPullRequestDiffRequest) : Promise<Result<ReadLocalPullRequestDiffOutcome, IpcError>> {
 async classifyBranchHygiene(repoPath: string, baseRef: string, staleAfterDays: number) : Promise<Result<BranchHygieneReport, IpcError>> {
 async getRepositoryCoupling(repoPath: string, paths: string[]) : Promise<Result<CouplingReport, IpcError>> {
@@ -151,7 +156,7 @@ async removeBranchAndWorktree(repoPath: string, baseRef: string, request: Branch
 async undoBranchRemoval(repoPath: string, branchName: string) : Promise<Result<BranchRemovalUndo, IpcError>> {
 async replyLocalReviewThread(request: ReplyLocalReviewThreadRequest) : Promise<Result<LocalReviewThreadMutationOutcome, IpcError>> {
 async resolveLocalReviewThread(request: ResolveLocalReviewThreadRequest) : Promise<Result<LocalReviewThreadMutationOutcome, IpcError>> {
-async listLocalReviewThreads(request: ListLocalReviewThreadsRequest) : Promise<Result<LocalReviewThreadListOutcome, IpcError>> {
+async listLocalReviewThreads(request: ListLocalReviewThreadsRequest, job: JobId) : Promise<Result<LocalReviewThreadListOutcome, IpcError>> {
 async runLocalChecks(request: RunLocalChecksRequest) : Promise<Result<RunLocalChecksOutcome, IpcError>> {
 async getLatestLocalCheckRun(request: GetLatestLocalCheckRunRequest) : Promise<Result<LocalCheckRun | null, IpcError>> {
 async savePreviewProposal(identity: PreviewIdentity, layers: PreviewProposalLayer[], context: ResolutionContext, expectedPriorDigest: string | null) : Promise<Result<string, IpcError>> {
@@ -192,9 +197,9 @@ async getCommitIndexProgress(repoPath: string, snapshot: string) : Promise<Resul
 async getRepositoryActivity(repoPath: string, snapshot: string, query: ActivityQuery) : Promise<Result<RepositoryActivity, IpcError>> {
 async getCommitRange(repoPath: string, request: CommitRangeReadRequest) : Promise<Result<CommitRange, IpcError>> {
 async getCommitPosition(repoPath: string, snapshot: string, sha: string) : Promise<Result<number | null, IpcError>> {
-async getGraphDateMap(repoPath: string, snapshot: string) : Promise<Result<GraphDateMapOutcome, IpcError>> {
-async getGraphDateSelection(repoPath: string, request: GraphDateSelectionRequest) : Promise<Result<GraphDateSelectionOutcome, IpcError>> {
-async getGraphHeatRange(repoPath: string, request: GraphHeatRangeRequest) : Promise<Result<GraphHeatRangeOutcome, IpcError>> {
+async getGraphDateMap(repoPath: string, snapshot: string, job: JobId) : Promise<Result<GraphDateMapOutcome, IpcError>> {
+async getGraphDateSelection(repoPath: string, request: GraphDateSelectionRequest, job: JobId) : Promise<Result<GraphDateSelectionOutcome, IpcError>> {
+async getGraphHeatRange(repoPath: string, request: GraphHeatRangeRequest, job: JobId) : Promise<Result<GraphHeatRangeOutcome, IpcError>> {
 async getCommitGraphPage(repoPath: string, request: GraphPageRequest, job: JobId) : Promise<Result<GraphPage, IpcError>> {
 async searchHistory(repoPath: string, request: HistorySearchRequest, job: JobId) : Promise<Result<HistorySearchOutcome, IpcError>> {
 async issueJobSequence() : Promise<Result<number, IpcError>> {
@@ -218,15 +223,15 @@ async renameBranch(repoPath: string, request: BranchRenameRequest) : Promise<Res
 async setBranchUpstream(repoPath: string, request: BranchUpstreamRequest) : Promise<Result<null, IpcError>> {
 async createTag(repoPath: string, request: TagCreateRequest) : Promise<Result<TagCreateOutcome, IpcError>> {
 async listRemotes(repoPath: string) : Promise<Result<RemoteEntry[], IpcError>> {
-async fetchRemote(repoPath: string, request: FetchRequest) : Promise<Result<FetchOutcome, IpcError>> {
-async pushBranch(repoPath: string, request: PushRequest) : Promise<Result<PushOutcome, IpcError>> {
+async fetchRemote(repoPath: string, request: FetchRequest, job: JobId) : Promise<Result<FetchOutcome, IpcError>> {
+async pushBranch(repoPath: string, request: PushRequest, job: JobId) : Promise<Result<PushOutcome, IpcError>> {
 async pushRefspec(repoPath: string, request: PushRefspecRequest) : Promise<Result<PushOutcome, IpcError>> {
 async deleteRemoteBranch(repoPath: string, request: DeleteRemoteBranchRequest) : Promise<Result<DeleteRemoteBranchOutcome, IpcError>> {
 async openChangeRequestInBrowser(connectionId: string, remoteId: string, number: number) : Promise<Result<null, IpcError>> {
 async checkStartPullRequest(request: ResolveRemoteBranchReviewRequest) : Promise<Result<null, IpcError>> {
 async startPullRequestInBrowser(request: ResolveRemoteBranchReviewRequest) : Promise<Result<null, IpcError>> {
 async pullBranch(repoPath: string, request: PullRequest, job: JobId) : Promise<Result<PullOutcome, IpcError>> {
-async getRepositoryStatus(repoPath: string) : Promise<Result<RepositoryStatus, IpcError>> {
+async getRepositoryStatus(repoPath: string, job: JobId | null) : Promise<Result<RepositoryStatus, IpcError>> {
 async getRepositorySettings(repoPath: string) : Promise<Result<RepositorySettings, IpcError>> {
 async setRepositorySettings(repoPath: string, structuralMergeEnabled: boolean) : Promise<Result<RepositorySettings, IpcError>> {
 async setOsSandboxAgentsEnabled(repoPath: string, enabled: boolean) : Promise<Result<RepositorySettings, IpcError>> {
@@ -248,13 +253,13 @@ async applyStash(repoPath: string, request: StashApplyRequest) : Promise<Result<
 async popStash(repoPath: string, request: StashPopRequest) : Promise<Result<StashListing, IpcError>> {
 async dropStash(repoPath: string, request: StashDropRequest) : Promise<Result<StashListing, IpcError>> {
 async getWorktreeWipDiff(repoPath: string, targetRef: string) : Promise<Result<DiffFile[], IpcError>> {
-async listDiffFiles(repoPath: string, target: DiffTarget) : Promise<Result<DiffFileSummary[], IpcError>> {
+async listDiffFiles(repoPath: string, target: DiffTarget, job: JobId | null) : Promise<Result<DiffFileSummary[], IpcError>> {
 async resolveMergeBase(repoPath: string, baseSha: string, headSha: string) : Promise<Result<string, IpcError>> {
-async getDiffFile(repoPath: string, target: DiffTarget, path: string) : Promise<Result<DiffFile, IpcError>> {
+async getDiffFile(repoPath: string, target: DiffTarget, path: string, job: JobId | null) : Promise<Result<DiffFile, IpcError>> {
 async getFileHistory(repoPath: string, path: string, revision: string | null) : Promise<Result<FileHistoryEntry[], IpcError>> {
 async getFileBlame(repoPath: string, path: string, revision: string | null) : Promise<Result<FileBlame, IpcError>> {
 async getDiffFileStats(repoPath: string, target: DiffTarget, paths: string[]) : Promise<Result<DiffFileStats[], IpcError>> {
-async getDiffContext(repoPath: string, request: DiffContextRequest) : Promise<Result<DiffLine[], IpcError>> {
+async getDiffContext(repoPath: string, request: DiffContextRequest, job: JobId) : Promise<Result<DiffLine[], IpcError>> {
 async readWorkingFile(repoPath: string, path: string) : Promise<Result<WorkingFileRead, IpcError>> {
 async saveWorkingFile(repoPath: string, request: WorkingFileSaveRequest) : Promise<Result<WorkingFileSave, IpcError>> {
 async stageFile(repoPath: string, path: string) : Promise<Result<null, IpcError>> {
@@ -291,6 +296,8 @@ async getWorktreeState(repoPath: string, worktreePath: string) : Promise<Result<
 async getWorktreeStates(repoPath: string, paths: string[], lane: JobLane) : Promise<Result<WorktreeStateRead[], IpcError>> {
 async getWorktreeViewState(repoPath: string) : Promise<Result<WorktreeViewRead, IpcError>> {
 async patchWorktreeViewState(patch: WorktreeViewPatch) : Promise<Result<null, IpcError>> {
+async getSigningSettings(repoPath: string | null) : Promise<Result<SigningSettings, IpcError>> {
+async setGlobalSigningValue(key: string, value: string) : Promise<Result<null, IpcError>> {
 async getAppSettings() : Promise<Result<AppSettings, IpcError>> {
 async saveAppSettings(settings: AppSettings) : Promise<Result<null, IpcError>> {
 async getWorkspaceSession() : Promise<Result<WorkspaceSession | null, IpcError>> {

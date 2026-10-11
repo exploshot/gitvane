@@ -89,9 +89,22 @@ const chartRows = computed(() => {
 const calendarOffset = computed(() => (calendarStart.value + INSIGHTS_EPOCH_WEEKDAY_OFFSET) % INSIGHTS_WEEKDAYS.length)
 const calendarColumns = computed(() => Math.ceil((calendarOffset.value + calendarDays.value.length) / INSIGHTS_WEEKDAYS.length))
 const calendarCell = computed(() => calendarCellSize(calendarWidth.value, calendarColumns.value))
-const monthLabels = computed(() => calendarDays.value.filter((entry, index) => index === 0 || new Date(entry.day * INSIGHTS_DAY_MS).getUTCDate() === 1)
-  .map(entry => ({ day: entry.day, column: Math.floor((entry.day - calendarStart.value + calendarOffset.value) / INSIGHTS_WEEKDAYS.length) + 1,
-    label: month.format(new Date(entry.day * INSIGHTS_DAY_MS)) })))
+const calendarCells = computed(() => Array.from({ length: calendarColumns.value * INSIGHTS_WEEKDAYS.length }, (_, index) => {
+  const day = calendarStart.value - calendarOffset.value + index
+  const inRange = day >= calendarStart.value && day <= throughDay.value
+  return { day, inRange, commits: inRange ? calendarCounts.value.get(day) ?? 0 : 0 }
+}))
+const monthLabels = computed(() => {
+  const labels = new Map<number, { day: number; column: number; label: string }>()
+  calendarDays.value.forEach((entry, index) => {
+    const value = new Date(entry.day * INSIGHTS_DAY_MS)
+    if (index === 0 || value.getUTCDate() === 1) {
+      const column = calendarColumn(entry.day)
+      labels.set(column, { day: entry.day, column, label: month.format(value) })
+    }
+  })
+  return [...labels.values()]
+})
 const punchPeak = computed(() => Math.max(1, ...(available.value?.punchCard.map(cell => cell.commits) ?? [])))
 const hasPunchActivity = computed(() => available.value?.punchCard.some(cell => cell.commits > 0) ?? false)
 const punchRows = computed(() => INSIGHTS_WEEKDAYS.map((weekday, index) => ({
@@ -330,10 +343,12 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
               <div class="insights-months"><span v-for="label in monthLabels" :key="label.day" :style="{ gridColumn: label.column }">{{ label.label }}</span></div>
               <div class="insights-weekdays"><span v-for="weekday in INSIGHTS_WEEKDAYS" :key="weekday">{{ weekday }}</span></div>
               <div class="insights-days">
-                <GcButton unstyled v-for="day in calendarDays" :key="day.day" type="button" class="insights-day"
+                <GcButton unstyled v-for="day in calendarCells" :key="day.day" type="button" class="insights-day"
                   :class="heat(day.commits, calendarPeak)" :disabled="day.commits === 0"
                   :style="{ gridColumn: calendarColumn(day.day), gridRow: calendarRow(day.day) }"
-                  :aria-label="copy.dayCell(date(day.day), day.commits)" :title="copy.dayCell(date(day.day), day.commits)"
+                  :aria-hidden="!day.inRange || undefined"
+                  :aria-label="day.inRange ? copy.dayCell(date(day.day), day.commits) : undefined"
+                  :title="day.inRange ? copy.dayCell(date(day.day), day.commits) : undefined"
                   @click="choose(day.day, day.day)" />
               </div>
             </div>
@@ -407,7 +422,8 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
 .insights-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gc-size-14); min-width: 0; }
 .insights-card { min-width: 0; padding: var(--gc-size-16); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-panel); }
 .insights-calendar-host, .insights-punch-host { width: 100%; min-width: 0; }
-.insights-calendar { display: grid; grid-template-columns: var(--gc-size-28) minmax(0, 1fr); column-gap: var(--gc-size-2); width: 100%; }
+.insights-calendar-host { overflow-x: auto; }
+.insights-calendar { display: grid; grid-template-columns: var(--gc-size-28) max-content; column-gap: var(--gc-size-2); width: max-content; }
 .insights-months { grid-column: 2; display: grid; grid-template-columns: repeat(var(--calendar-columns), var(--calendar-cell-size)); column-gap: var(--gc-size-2); color: var(--gc-tx3); font-size: var(--gc-size-10); }
 .insights-months span { white-space: nowrap; }
 .insights-months span:last-child { justify-self: end; }

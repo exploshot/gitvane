@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vue'
 import {
-  INSIGHTS_DAY_MS, INSIGHTS_HOURS, INSIGHTS_MINUTES_PER_HOUR, INSIGHTS_POLL_MS, INSIGHTS_PUNCH_MIN_RADIUS,
+  INSIGHTS_CALENDAR_MAX_CELL, INSIGHTS_DAY_MS, INSIGHTS_HOURS, INSIGHTS_MINUTES_PER_HOUR,
+  INSIGHTS_POLL_MS, INSIGHTS_PUNCH_MIN_RADIUS,
   INSIGHTS_SECONDS_PER_MINUTE, INSIGHTS_WEEKDAYS,
 } from '@/constants/repositoryInsights'
 
@@ -309,11 +310,13 @@ describe('repository insights', () => {
     const columns = cells.map(cell => Number((cell.element as HTMLElement).style.gridColumn))
     const firstColumn = Math.min(...columns)
     const lastColumn = Math.max(...columns)
-    expect(cells).toHaveLength(activeDays)
+    expect(cells).toHaveLength(Number(wrapper.get('.insights-calendar').attributes('style')?.match(/--calendar-columns:\s*(\d+)/)?.[1]) * INSIGHTS_WEEKDAYS.length)
     expect(coloured).toHaveLength(activeDays)
+    expect(cells.filter(cell => cell.attributes('aria-hidden') === 'true')).toHaveLength(cells.length - activeDays)
     expect(new Set(columns).size).toBe(lastColumn - firstColumn + 1)
     expect(lastColumn).toBe(Number(wrapper.get('.insights-calendar').attributes('style')?.match(/--calendar-columns:\s*(\d+)/)?.[1]))
-    expect(cells.at(-1)?.attributes('aria-label')).toContain(new Date(today * INSIGHTS_DAY_MS).toISOString().slice(0, 10))
+    expect(cells.filter(cell => cell.attributes('aria-hidden') !== 'true').at(-1)?.attributes('aria-label'))
+      .toContain(new Date(today * INSIGHTS_DAY_MS).toISOString().slice(0, 10))
   })
 
   it('colours every active day despite one outlier', async () => {
@@ -357,7 +360,7 @@ describe('repository insights', () => {
     expect(wrapper.get('section[aria-label="Commit volume"] .insights-tooltip').text()).toContain('1 commits')
   })
 
-  it('recomputes calendar cells and bar geometry from observed card widths', async () => {
+  it('keeps 30d calendar cells compact at a wide observed card width', async () => {
     const observers = new Map<Element, ResizeObserverCallback>()
     vi.stubGlobal('ResizeObserver', class {
       constructor(private readonly callback: ResizeObserverCallback) {}
@@ -367,12 +370,19 @@ describe('repository insights', () => {
     const wrapper = mountInsights()
     await flushPromises()
     expect(observers.size).toBe(4)
+    await wrapper.get('.insights-presets button:first-child').trigger('click')
+    await flushPromises()
     const calendar = wrapper.get('.insights-calendar-host').element
     const volume = wrapper.get('section[aria-label="Commit volume"] .insights-plot').element
     observers.get(calendar)?.([{ target: calendar, contentRect: { width: 1200 } } as ResizeObserverEntry], {} as ResizeObserver)
     observers.get(volume)?.([{ target: volume, contentRect: { width: 900 } } as ResizeObserverEntry], {} as ResizeObserver)
     await flushPromises()
-    expect(Number(wrapper.get('.insights-calendar').attributes('style')?.match(/--calendar-cell-size:\s*([\d.]+)px/)?.[1])).toBeGreaterThan(0)
+    expect(Number(wrapper.get('.insights-calendar').attributes('style')?.match(/--calendar-cell-size:\s*([\d.]+)px/)?.[1])).toBe(INSIGHTS_CALENDAR_MAX_CELL)
+    expect(wrapper.findAll('.insights-days button').length % INSIGHTS_WEEKDAYS.length).toBe(0)
+    expect(Number((wrapper.get('.insights-days button').element as HTMLElement).style.gridColumn)).toBe(1)
+    const labels = wrapper.findAll('.insights-months span').map(label => Number((label.element as HTMLElement).style.gridColumn))
+    expect(labels[0]).toBe(1)
+    expect(new Set(labels).size).toBe(labels.length)
     expect(wrapper.get('section[aria-label="Commit volume"] svg').attributes('viewBox')).toBe('0 0 900 240')
   })
 

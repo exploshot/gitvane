@@ -1604,6 +1604,20 @@ pub async fn patch_worktree_view_state(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn get_signing_settings(
+    repo_path: Option<String>,
+) -> Result<shared_types::SigningSettings, IpcError> {
+    blocking_ipc(move || git_engine::get_signing_settings(repo_path.as_deref())).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_global_signing_value(key: String, value: String) -> Result<(), IpcError> {
+    blocking_ipc(move || git_engine::set_global_signing_value(&key, &value)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_app_settings(
     sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<AppSettings, IpcError> {

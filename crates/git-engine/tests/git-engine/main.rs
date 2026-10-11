@@ -234,6 +234,8 @@ mod revision_tree_listing;
 mod script_fixture;
 #[path = "../seed_header_snapshot.rs"]
 mod seed_header_snapshot;
+#[path = "../signing.rs"]
+mod signing;
 #[path = "../ssh_terminal_handoff.rs"]
 mod ssh_terminal_handoff;
 #[path = "../ssh_transport.rs"]

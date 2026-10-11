@@ -447,6 +447,8 @@ pub enum Error {
 
     #[error("commit failed: {detail}")]
     Commit { detail: String },
+    #[error("commit or tag signing failed: {detail}")]
+    Signing { detail: String },
 
     #[error(
         "push of '{branch_name}' to '{remote_name}' refused: non-fast-forward (remote {}, local {local_oid})",

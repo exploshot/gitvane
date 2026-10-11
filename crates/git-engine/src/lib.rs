@@ -64,6 +64,7 @@ mod reset;
 mod revert;
 mod review_diff;
 mod revision;
+mod signing;
 mod stack_push;
 mod stack_submission;
 pub mod staged_directory_removal;
@@ -273,6 +274,7 @@ pub use review_diff::{
     exact_tree_to_tree_review_evidence, review_commit_pair_present,
 };
 pub use revision::{resolve_commit_oid_prefix, resolve_merge_base, resolve_revision};
+pub use signing::{get_signing_settings, set_global_signing_value};
 pub use stack_push::{
     SubmissionLeasePushOutcome, decide_submission_lease, lease_push_submission_layer,
     observe_remote_branch_tips,

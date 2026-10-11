@@ -388,6 +388,16 @@ impl Default for SandboxingSettings {
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
 )]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct WorktreeSettings {
+    pub default_parent_template: String,
+    pub branch_prefix: String,
+    pub prune_stale_on_open: bool,
+}
+
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub general: GeneralSettings,
@@ -403,6 +413,8 @@ pub struct AppSettings {
     pub agents: AgentsSettings,
     #[serde(default)]
     pub sandboxing: SandboxingSettings,
+    #[serde(default)]
+    pub worktrees: WorktreeSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

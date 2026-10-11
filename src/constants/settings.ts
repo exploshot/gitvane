@@ -39,8 +39,8 @@ export const SETTINGS_SECTIONS = [
   { id: 'appearance', label: 'Appearance', group: 'application', comingSoon: false },
   { id: 'keyboard', label: 'Keyboard', group: 'application', comingSoon: false },
   { id: 'engine', label: 'Engine & remotes', group: 'git', comingSoon: false },
-  { id: 'signing', label: 'Commit signing', group: 'git', comingSoon: true },
-  { id: 'worktrees', label: 'Worktrees', group: 'git', comingSoon: true },
+  { id: 'signing', label: 'Commit signing', group: 'git', comingSoon: false },
+  { id: 'worktrees', label: 'Worktrees', group: 'git', comingSoon: false },
   { id: 'accounts', label: 'Git host accounts', group: 'connections', comingSoon: false },
   { id: 'agents', label: 'Agents & MCP', group: 'orchestration', comingSoon: false },
   { id: 'providers', label: 'Model providers', group: 'orchestration', comingSoon: false },
@@ -435,3 +435,38 @@ export const SETTINGS_STORE_FIELDS = [
   { key: 'appSettingsRows', label: SETTINGS_COPY.storeSettingsRows },
   { key: 'workspaceSessionRows', label: SETTINGS_COPY.storeSessionRows },
 ] as const
+
+export const WORKTREE_SETTINGS_COPY = {
+  group: 'New worktrees', parent: 'Default parent directory', parentHint: 'Absolute path; {repo} and {branch} are replaced when a worktree is created.',
+  prefix: 'Branch name prefix', prefixHint: 'Prepended to new worktree branch names.',
+  prune: 'Prune stale worktrees when opening a repository', pruneHint: 'Runs as a background job.',
+  pruneJob: 'Pruning stale worktrees', pruneFailed: 'Could not prune stale worktrees.',
+} as const
+
+export const SIGNING_COPY = {
+  group: 'Global Git signing', effectiveGroup: 'Active repository', noRepository: 'Open a repository to inspect effective values.',
+  format: 'Signing format', key: 'Signing key', keyHint: 'OpenPGP or X.509 key ID, or SSH public key file path.',
+  commits: 'Sign commits by default', tags: 'Sign tags by default',
+  gpgProgram: 'GPG program override', sshProgram: 'SSH signing program override',
+  loadFailed: 'Could not load Git signing configuration.', saveFailed: 'Could not save Git signing configuration.',
+  unset: 'Unset', source: (value: string, level: string | null) => `${value} · ${level ?? 'default'}`,
+} as const
+export const SIGNING_KEYS = {
+  format: 'gpg.format', key: 'user.signingkey', commits: 'commit.gpgsign', tags: 'tag.gpgsign',
+  gpgProgram: 'gpg.program', sshProgram: 'gpg.ssh.program', load: 'signing-load', save: 'signing-save',
+} as const
+export const SIGNING_FORMAT_OPTIONS = [
+  { value: 'openpgp', label: 'OpenPGP' }, { value: 'ssh', label: 'SSH' }, { value: 'x509', label: 'X.509' },
+] as const
+export const SIGNING_EFFECTIVE_FIELDS = [
+  { key: 'format', label: SIGNING_COPY.format },
+  { key: 'key', label: SIGNING_COPY.key },
+  { key: 'commitSign', label: SIGNING_COPY.commits },
+  { key: 'tagSign', label: SIGNING_COPY.tags },
+  { key: 'gpgProgram', label: SIGNING_COPY.gpgProgram },
+  { key: 'sshProgram', label: SIGNING_COPY.sshProgram },
+] as const
+export const WORKTREE_SETTINGS_EFFECT_COPY = {
+  group: 'New worktree defaults', parent: 'Parent directory', prefix: 'Branch prefix', prune: 'Prune on open',
+  repositoryParent: 'Repository parent', noPrefix: 'None',
+} as const

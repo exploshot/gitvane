@@ -123,6 +123,15 @@ describe('settings store', () => {
     expect(fresh.contentWidth).toBe('readable')
   })
 
+  it('persists all worktree defaults without changing other settings', async () => {
+    const settings = useSettingsStore()
+    expect(await settings.setWorktreeParentTemplate('/tmp/{repo}')).toBe(true)
+    expect(await settings.setWorktreeBranchPrefix('task/')).toBe(true)
+    expect(await settings.setWorktreePruneOnOpen(true)).toBe(true)
+    expect(settings.settings.worktrees).toEqual({ defaultParentTemplate: '/tmp/{repo}', branchPrefix: 'task/', pruneStaleOnOpen: true })
+    expect(commands.saveAppSettings).toHaveBeenCalledTimes(3)
+  })
+
   it('rejects out-of-range font sizes before writing settings', async () => {
     const settings = useSettingsStore()
     await settings.load()

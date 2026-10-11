@@ -44,6 +44,7 @@ function defaultSettings(): AppSettings {
     keyboard: { bindings: {} },
     agents: { reviewerCli: 'codex', featureCli: 'codex', conflictCli: 'codex', maxConcurrentAgents: AGENT_SETTINGS_DEFAULT_CONCURRENCY },
     sandboxing: { isolationBackend: 'microVm', networkPolicy: 'allowlist', cpuCount: SANDBOX_DEFAULT_CPU, memoryBytes: SANDBOX_DEFAULT_MEMORY_BYTES, runtimeSeconds: SANDBOX_DEFAULT_RUNTIME_SECONDS, outputBytes: SANDBOX_DEFAULT_OUTPUT_BYTES },
+    worktrees: { defaultParentTemplate: '', branchPrefix: '', pruneStaleOnOpen: false },
   }
 }
 
@@ -282,6 +283,15 @@ export const useSettingsStore = defineStore('settings', {
         () => undefined,
       )
       return queued
+    },
+    setWorktreeParentTemplate(defaultParentTemplate: string): Promise<boolean> {
+      return this.persist(current => ({ ...current, worktrees: { ...current.worktrees, defaultParentTemplate } }))
+    },
+    setWorktreeBranchPrefix(branchPrefix: string): Promise<boolean> {
+      return this.persist(current => ({ ...current, worktrees: { ...current.worktrees, branchPrefix } }))
+    },
+    setWorktreePruneOnOpen(pruneStaleOnOpen: boolean): Promise<boolean> {
+      return this.persist(current => ({ ...current, worktrees: { ...current.worktrees, pruneStaleOnOpen } }))
     },
     setDependencyOnlineScan(onlineScanEnabled: boolean): Promise<boolean> {
       return this.persist(current => ({

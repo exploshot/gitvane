@@ -330,3 +330,12 @@ fn invalid_context_cannot_replace_a_saved_session() {
         .unwrap();
     assert_eq!(stored, payload(&valid));
 }
+
+#[test]
+fn legacy_settings_document_without_worktrees_decodes_with_defaults() {
+    let mut document = serde_json::to_value(AppSettings::default()).expect("settings document");
+    let fields = document.as_object_mut().expect("settings object");
+    assert!(fields.remove("worktrees").is_some());
+    let decoded: AppSettings = serde_json::from_value(document).expect("legacy settings");
+    assert_eq!(decoded.worktrees, shared_types::WorktreeSettings::default());
+}

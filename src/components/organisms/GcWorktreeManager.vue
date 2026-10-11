@@ -17,6 +17,9 @@ import { CONTEXT_MENU_COPY, conditionalItem } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { WORKTREE_COPY } from '@/constants/worktrees'
+import { worktreeDefaults } from '@/utils/worktreeSettings'
+import { useSettingsStore } from '@/stores/settings'
+import GcSettingsTextInput from '@/components/atoms/GcSettingsTextInput.vue'
 import { useClock } from '@/composables/useClock'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useRepositoryStore } from '@/stores/repository'
@@ -32,6 +35,7 @@ import { isSchedulerSaturated } from '@/utils/ipcError'
 
 
 const store = useRepositoryStore()
+const settings = useSettingsStore()
 const messages = useMessagesStore()
 const remoteConnections = useRemoteConnectionsStore()
 const props = withDefaults(defineProps<{ initialBranch?: string }>(), { initialBranch: '' })
@@ -156,6 +160,13 @@ watch(
   { immediate: true },
 )
 
+watch(() => worktreeDraft.value.name, (name, previous) => {
+  const defaults = worktreeDefaults(name, repoPath.value ?? '', settings.settings.worktrees)
+  const oldDefaults = worktreeDefaults(previous ?? '', repoPath.value ?? '', settings.settings.worktrees)
+  if (worktreeDraft.value.branch === '' || worktreeDraft.value.branch === oldDefaults.branch) worktreeDraft.value.branch = defaults.branch
+  if (worktreeDraft.value.path === '' || worktreeDraft.value.path === oldDefaults.path) worktreeDraft.value.path = defaults.path
+})
+
 async function createWorktree(): Promise<void> {
   if (!repositoryReady.value) return
   const scope = store.activeTabId
@@ -206,15 +217,15 @@ function requestBreakLease(leaseId: string): void {
         <form class="flex flex-col gap-gc-8" @submit.prevent="createWorktree">
           <label class="flex flex-col gap-gc-4">
             {{ WORKTREE_COPY.name }}
-            <input v-model="worktreeDraft.name" name="worktreeName" :disabled="busy" class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx focus-visible:outline-ac">
+            <GcSettingsTextInput v-model="worktreeDraft.name" :label="WORKTREE_COPY.name" name="worktreeName" :disabled="busy" />
           </label>
           <label class="flex flex-col gap-gc-4">
             {{ WORKTREE_COPY.path }}
-            <input v-model="worktreeDraft.path" name="worktreePath" :disabled="busy" class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx focus-visible:outline-ac">
+            <GcSettingsTextInput v-model="worktreeDraft.path" :label="WORKTREE_COPY.path" name="worktreePath" :disabled="busy" />
           </label>
           <label class="flex flex-col gap-gc-4">
             {{ WORKTREE_COPY.branch }}
-            <input v-model="worktreeDraft.branch" name="worktreeBranch" :disabled="busy" class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx focus-visible:outline-ac">
+            <GcSettingsTextInput v-model="worktreeDraft.branch" :label="WORKTREE_COPY.branch" name="worktreeBranch" :disabled="busy" />
           </label>
           <GcButton type="submit" variant="primary" :disabled="busy || worktreeConfirmation !== null">
             {{ WORKTREE_COPY.add }}

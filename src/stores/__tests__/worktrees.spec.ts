@@ -75,6 +75,16 @@ function deferred<T>() {
 }
 
 describe('repository worktree slice', () => {
+  it('runs stale-worktree pruning as a background task and journals failures', async () => {
+    const store = useRepositoryStore()
+    await store.pruneStaleWorktreesOnOpen('/repo')
+    expect(commands.pruneWorktrees).toHaveBeenCalledWith('/repo')
+    commands.pruneWorktrees.mockResolvedValueOnce({ status: 'error', error: failure })
+    await store.pruneStaleWorktreesOnOpen('/repo')
+    const { useMessagesStore } = await import('@/stores/messages')
+    expect(useMessagesStore().items.some(item => item.text === failure.message)).toBe(true)
+  })
+
   it.each([
     ['listWorktrees', 'result'], ['getWorktreeStates', 'result'],
     ['listWorktrees', 'rejection'], ['getWorktreeStates', 'rejection'],

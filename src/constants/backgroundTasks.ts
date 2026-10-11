@@ -8,7 +8,7 @@ export type BackgroundTaskKind =
   | 'preview'
   | 'workspace-restore' | 'component-progress'
   | 'repository-load' | 'repository-status'
-  | 'history-search'
+  | 'history-search' | 'worktree-prune'
 
 export const BACKGROUND_TASK_REVEAL_MS = 400
 export const BACKGROUND_TASK_JOB_POLL_MS = 40
@@ -32,6 +32,7 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'push': return subject === null ? 'Pushing' : `Pushing to ${subject}`
     case 'indexing': return 'Indexing history'
     case 'history-search': return 'Searching code history'
+    case 'worktree-prune': return 'Pruning stale worktrees'
     case 'localPullRequests': return 'Loading local pull requests'
     case 'pr-sync': return subject === null ? 'Syncing pull requests' : `Syncing pull requests for ${subject}`
     case 'agentRuns': return 'Loading agent runs'

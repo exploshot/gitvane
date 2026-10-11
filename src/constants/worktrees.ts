@@ -56,3 +56,8 @@ export const WORKTREE_UNAVAILABLE_REASON_COPY = {
   missing: 'Worktree unavailable: its directory is missing.',
   invalidRepository: 'Worktree unavailable: its Git metadata is invalid.',
 } as const
+
+export const WORKTREE_TEMPLATE_REPO = '{repo}'
+export const WORKTREE_TEMPLATE_BRANCH = '{branch}'
+export const WORKTREE_PATH_SEPARATOR = '/'
+export const WORKTREE_BRANCH_PATH_SEPARATOR = /[\\/]/g

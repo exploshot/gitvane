@@ -43,6 +43,8 @@ const SETTINGS_REPOSITORY_LABEL: &str = "repository";
 const SETTINGS_REVIEW_ORDER_LABEL: &str = "review order";
 const SETTINGS_DEPENDENCY_SCAN_LABEL: &str = "dependency scan";
 const SETTINGS_BRANCH_INTEGRATION_LABEL: &str = "branch integration";
+const SETTINGS_WORKTREES_LABEL: &str = "worktrees";
+const SETTINGS_SIGNING_LABEL: &str = "signing";
 const SETTINGS_STRUCTURAL_MERGE_LABEL: &str = "structural merge";
 const SETTINGS_OS_SANDBOX_AGENTS_LABEL: &str = "OS sandbox agents (weaker isolation)";
 const SETTINGS_ONLINE: &str = "online";
@@ -168,6 +170,7 @@ struct AppSettingsScope {
 #[serde(rename_all = "camelCase")]
 struct SettingsScopes {
     app: AppSettings,
+    signing: shared_types::SigningSettings,
     repository: RepositorySettings,
 }
 
@@ -179,6 +182,7 @@ pub fn run_app_settings(command: SettingsCommand, global: &GlobalArgs) -> Result
     let store = store::open_peer_sql_store(&directory)?;
     let mut settings = SettingsScopes {
         app: operational_settings::app_settings(&store)?,
+        signing: git_engine::get_signing_settings(None)?,
         repository: RepositorySettings::default(),
     };
     let command_name = match command {
@@ -191,8 +195,12 @@ pub fn run_app_settings(command: SettingsCommand, global: &GlobalArgs) -> Result
             ) {
                 return Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }.into());
             }
-            key.apply(&mut settings, &value)?;
-            operational_settings::save_app_settings(&store, &settings.app)?;
+            if key.signing_config_key().is_some() {
+                key.store_signing_value(&value)?;
+            } else {
+                key.apply(&mut settings, &value)?;
+                operational_settings::save_app_settings(&store, &settings.app)?;
+            }
             SETTINGS_SET_COMMAND
         }
     };
@@ -237,6 +245,15 @@ enum SettingsKey {
     SandboxingMemoryBytes,
     SandboxingRuntimeSeconds,
     SandboxingOutputBytes,
+    WorktreeDefaultParentTemplate,
+    WorktreeBranchPrefix,
+    WorktreePruneStaleOnOpen,
+    SigningFormat,
+    SigningKey,
+    SigningCommits,
+    SigningTags,
+    SigningGpgProgram,
+    SigningSshProgram,
 }
 
 impl SettingsKey {
@@ -296,8 +313,42 @@ impl SettingsKey {
             "sandboxing.outputBytes" | "app.sandboxing.outputBytes" => {
                 Ok(Self::SandboxingOutputBytes)
             }
+            "worktrees.defaultParentTemplate" | "app.worktrees.defaultParentTemplate" => {
+                Ok(Self::WorktreeDefaultParentTemplate)
+            }
+            "worktrees.branchPrefix" | "app.worktrees.branchPrefix" => {
+                Ok(Self::WorktreeBranchPrefix)
+            }
+            "worktrees.pruneStaleOnOpen" | "app.worktrees.pruneStaleOnOpen" => {
+                Ok(Self::WorktreePruneStaleOnOpen)
+            }
+            "signing.format" => Ok(Self::SigningFormat),
+            "signing.key" => Ok(Self::SigningKey),
+            "signing.commitSign" => Ok(Self::SigningCommits),
+            "signing.tagSign" => Ok(Self::SigningTags),
+            "signing.gpgProgram" => Ok(Self::SigningGpgProgram),
+            "signing.sshProgram" => Ok(Self::SigningSshProgram),
             _ => Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }),
         }
+    }
+
+    fn signing_config_key(&self) -> Option<&'static str> {
+        match self {
+            Self::SigningFormat => Some("gpg.format"),
+            Self::SigningKey => Some("user.signingkey"),
+            Self::SigningCommits => Some("commit.gpgsign"),
+            Self::SigningTags => Some("tag.gpgsign"),
+            Self::SigningGpgProgram => Some("gpg.program"),
+            Self::SigningSshProgram => Some("gpg.ssh.program"),
+            _ => None,
+        }
+    }
+
+    fn store_signing_value(&self, value: &str) -> Result<(), Error> {
+        let config_key = self
+            .signing_config_key()
+            .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })?;
+        git_engine::set_global_signing_value(config_key, value)
     }
 
     fn apply(&self, settings: &mut SettingsScopes, value: &str) -> Result<(), Error> {
@@ -437,6 +488,19 @@ impl SettingsKey {
             Self::SandboxingOutputBytes => {
                 settings.app.sandboxing.output_bytes = value.parse().map_err(|_| invalid())?
             }
+            Self::WorktreeDefaultParentTemplate => {
+                settings.app.worktrees.default_parent_template = value.to_owned()
+            }
+            Self::WorktreeBranchPrefix => settings.app.worktrees.branch_prefix = value.to_owned(),
+            Self::WorktreePruneStaleOnOpen => {
+                settings.app.worktrees.prune_stale_on_open = value.parse().map_err(|_| invalid())?
+            }
+            Self::SigningFormat
+            | Self::SigningKey
+            | Self::SigningCommits
+            | Self::SigningTags
+            | Self::SigningGpgProgram
+            | Self::SigningSshProgram => {}
         }
         Ok(())
     }
@@ -577,7 +641,7 @@ pub fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Output, F
 
 fn settings_text(settings: &SettingsScopes) -> String {
     format!(
-        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {SETTINGS_OS_SANDBOX_AGENTS_LABEL} {}\n",
+        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}, {SETTINGS_WORKTREES_LABEL} {:?}, {SETTINGS_SIGNING_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {SETTINGS_OS_SANDBOX_AGENTS_LABEL} {}\n",
         settings.app.review_order.version,
         if settings.app.dependency_insights.online_scan_enabled {
             SETTINGS_ONLINE
@@ -585,6 +649,8 @@ fn settings_text(settings: &SettingsScopes) -> String {
             SETTINGS_OFFLINE
         },
         settings.app.branch_integration.default_operation,
+        settings.app.worktrees,
+        settings.signing.global,
         if settings.repository.structural_merge_enabled {
             SETTINGS_ENABLED
         } else {
@@ -612,6 +678,11 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
             let store = store::open_peer_sql_store(&directory)?;
             let mut settings = SettingsScopes {
                 app: operational_settings::app_settings(&store)?,
+                signing: git_engine::get_signing_settings(Some(
+                    local.path().to_str().ok_or_else(|| Error::Validation {
+                        reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                    })?,
+                ))?,
                 repository: workspace_runtime::repository_settings::read(
                     &store,
                     metadata.common(),
@@ -637,6 +708,14 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                                     metadata.common(),
                                     settings.repository.os_sandbox_agents_enabled,
                                 )?;
+                        }
+                        signing if signing.signing_config_key().is_some() => {
+                            signing.store_signing_value(&value)?;
+                            settings.signing = git_engine::get_signing_settings(Some(
+                                local.path().to_str().ok_or_else(|| Error::Validation {
+                                    reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                                })?,
+                            ))?;
                         }
                         _ => operational_settings::save_app_settings(&store, &settings.app)?,
                     }

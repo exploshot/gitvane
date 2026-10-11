@@ -3,6 +3,8 @@ import { storeToRefs } from 'pinia'
 import { computed, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
+import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { retryCredentialStore } from '@/api/credentialStore'
@@ -10,7 +12,7 @@ import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/cons
 import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
-import { onTablistKeydown } from '@/composables/useTablistKeyboard'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_MIN_BRANCHES } from '@/constants/localPullRequests'
 import {
@@ -47,12 +49,22 @@ const providerStore = useProvidersStore()
 const { accounts, accountsLoading } = storeToRefs(providerStore)
 const providerCredentialUnavailable = computed(() => providerStore.accountLoadCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
   || providerStore.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE))
+const selectedTab = computed(() => localSelected.value ? 'local' : bucket.value ?? 'all')
 const allCount = computed(() => {
   if (bucket.value === null) return rows.value.length
   const identities = PR_INBOX_BUCKETS.flatMap(entry => store.pages[entry]?.items ?? [])
     .map(row => JSON.stringify([row.providerAccountId, row.repositoryRemoteId, row.pullRequest.remotePullRequestId]))
   return new Set(identities).size
 })
+const tabs = computed(() => [
+  { id: 'all', label: copy.allBuckets, count: allCount.value, countDataUi: 'pr-inbox.count', attributes: { 'data-ui': 'pr-inbox.bucket', 'data-bucket': 'all' } },
+  ...PR_INBOX_BUCKETS.map(entry => ({ id: entry, label: PR_INBOX_BUCKET_COPY[entry], count: counts.value[entry], countDataUi: 'pr-inbox.count', attributes: { 'data-ui': 'pr-inbox.bucket', 'data-bucket': entry } })),
+  { id: 'local', label: copy.localScope, count: localPullRequests.records.length, countDataUi: 'pr-inbox.count', attributes: { 'data-ui': 'pr-inbox.bucket', 'data-bucket': 'local' } },
+]) as const)
+function selectTab(value: string): void {
+  if (value === 'local') { localSelected.value = true; return }
+  selectProvider(value === 'all' ? null : value as typeof bucket.value)
+}
 function selectProvider(selected: typeof bucket.value): void {
   localSelected.value = false
   void store.selectBucket(selected)
@@ -148,9 +160,7 @@ function clearFilter(): void {
   void store.applyFilter(prInboxFilterFromFields({ title: '', repository: '' }, true))
 }
 
-function selectSaved(event: Event): void {
-  if (!(event.target instanceof HTMLSelectElement)) return
-  const id = event.target.value
+function selectSaved(id: string): void {
   void store.selectSavedFilter(id.length > 0 ? id : null)
 }
 
@@ -173,58 +183,25 @@ async function saveFilter(): Promise<void> {
   <section class="pr-inbox" data-ui="pr-inbox">
     <div class="pr-inbox-toolbar">
       <span class="pr-inbox-title" aria-hidden="true">{{ copy.tabs }}</span>
-      <div role="tablist" :aria-label="copy.tabs" class="pr-inbox-tabs" @keydown="onTablistKeydown">
-        <button
-          type="button"
-          role="tab"
-          data-ui="pr-inbox.bucket"
-          data-bucket="all"
-          :aria-selected="!localSelected && bucket === null"
-          :tabindex="!localSelected && bucket === null ? 0 : -1"
-          class="pr-inbox-tab focus-visible:outline focus-visible:outline-ac"
-          :class="!localSelected && bucket === null ? 'bg-acbg' : ''"
-          @click="selectProvider(null)"
-        >{{ copy.allBuckets }} <span data-ui="pr-inbox.count" class="text-tx3">{{ allCount }}</span></button>
-        <button
-          v-for="entry in PR_INBOX_BUCKETS"
-          :key="entry"
-          type="button"
-          role="tab"
-          data-ui="pr-inbox.bucket"
-          :data-bucket="entry"
-          :aria-selected="!localSelected && entry === bucket"
-          :tabindex="!localSelected && entry === bucket ? 0 : -1"
-          class="pr-inbox-tab focus-visible:outline focus-visible:outline-ac"
-          :class="!localSelected && entry === bucket ? 'bg-acbg' : ''"
-          @click="selectProvider(entry)"
-        >
-          {{ PR_INBOX_BUCKET_COPY[entry] }}
-          <span v-if="counts[entry] !== null" data-ui="pr-inbox.count" class="text-tx3">{{ counts[entry] }}</span>
-        </button>
-        <button type="button" role="tab" data-ui="pr-inbox.bucket" data-bucket="local"
-          :aria-selected="localSelected" :tabindex="localSelected ? 0 : -1"
-          class="pr-inbox-tab focus-visible:outline focus-visible:outline-ac"
-          :class="localSelected ? 'bg-acbg' : ''" @click="localSelected = true">
-          {{ copy.localScope }} <span data-ui="pr-inbox.count" class="text-tx3">{{ localPullRequests.records.length }}</span>
-        </button>
-      </div>
+      <GcTabs class="pr-inbox-tabs" :label="copy.tabs" :tabs="tabs" :model-value="selectedTab" size="compact"
+        @update:model-value="selectTab" />
       <label v-if="!localSelected && accounts.length > 0" class="pr-inbox-saved"><span>{{ copy.savedFilters }}</span>
-        <select data-ui="pr-inbox.saved-filters" :value="savedFilterId ?? ''" @change="selectSaved">
+        <GcSelect data-ui="pr-inbox.saved-filters" :model-value="savedFilterId ?? ''" @update:model-value="selectSaved">
           <option value="">{{ copy.noSavedFilter }}</option>
           <option v-for="saved in savedFilters" :key="saved.id" :value="saved.id">{{ saved.name }}</option>
-        </select>
+        </GcSelect>
       </label>
       <div v-if="!localSelected && accounts.length > 0" class="pr-inbox-filters">
         <GcButton data-ui="pr-inbox.filters-toggle" size="row" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen"><GcIcon name="filter" size="control" />{{ copy.filters }}<span v-if="activeFilterCount > 0" class="pr-inbox-filter-count">{{ activeFilterCount }}</span></GcButton>
         <form v-show="filtersOpen" class="pr-inbox-filter-panel" data-ui="pr-inbox.filter" @submit.prevent="applyFilter">
-          <label class="pr-inbox-field">{{ copy.filterTitle }}<input v-model="titleText" data-ui="pr-inbox.filter-title" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false"></label>
-          <label class="pr-inbox-field">{{ copy.filterRepository }}<input v-model="repositoryText" data-ui="pr-inbox.filter-repository" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false"></label>
-          <label class="pr-inbox-drafts"><input v-model="includeDrafts" type="checkbox" data-ui="pr-inbox.filter-drafts">{{ copy.includeDrafts }}</label>
+          <label class="pr-inbox-field">{{ copy.filterTitle }}<GcTextInput v-model="titleText" data-ui="pr-inbox.filter-title" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false" /></label>
+          <label class="pr-inbox-field">{{ copy.filterRepository }}<GcTextInput v-model="repositoryText" data-ui="pr-inbox.filter-repository" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false" /></label>
+          <label class="pr-inbox-drafts"><GcTextInput v-model:checked="includeDrafts" type="checkbox" data-ui="pr-inbox.filter-drafts" />{{ copy.includeDrafts }}</label>
           <div class="pr-inbox-filter-actions">
             <GcButton data-ui="pr-inbox.filter-apply" @click="applyFilter">{{ copy.applyFilter }}</GcButton>
             <GcButton data-ui="pr-inbox.filter-clear" @click="clearFilter">{{ copy.clearFilter }}</GcButton>
           </div>
-          <label class="pr-inbox-field">{{ copy.filterName }}<input v-model="filterName" data-ui="pr-inbox.filter-name" :maxlength="PR_INBOX_FILTER_NAME_MAX_LENGTH"></label>
+          <label class="pr-inbox-field">{{ copy.filterName }}<GcTextInput v-model="filterName" data-ui="pr-inbox.filter-name" :maxlength="PR_INBOX_FILTER_NAME_MAX_LENGTH" /></label>
           <div class="pr-inbox-filter-actions">
             <GcButton data-ui="pr-inbox.filter-save" :disabled="filterName.trim().length === 0 || pendingSaveCount > 0" @click="saveFilter">{{ copy.saveFilter }}</GcButton>
             <GcButton v-if="savedFilterId !== null" data-ui="pr-inbox.filter-delete" @click="store.deleteFilter(savedFilterId)">{{ copy.deleteFilter }}</GcButton>
@@ -256,7 +233,7 @@ async function saveFilter(): Promise<void> {
     <p v-for="status in teamStatuses.filter(entry => entry.teamMembership?.kind === 'current' || entry.teamMembership?.kind === 'refreshed')" :key="`${status.connectionId}:${status.bucket}`" role="status" class="pr-inbox-note" data-ui="pr-inbox.team-membership"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ teamLine(status) }}</p>
 
     <div v-if="activeFilterChips.length > 0" class="pr-inbox-active-filters" data-ui="pr-inbox.active-filters" :aria-label="copy.filters">
-      <button
+      <GcButton size="content" variant="ghost"
         v-for="chip in activeFilterChips"
         :key="chip.id"
         type="button"
@@ -266,7 +243,7 @@ async function saveFilter(): Promise<void> {
         @click="removeFilter(chip.id)"
       >
         <span>{{ chip.label }}</span><span aria-hidden="true">×</span>
-      </button>
+      </GcButton>
       <span v-if="hiddenCount !== null && hiddenCount > 0" role="status" data-ui="pr-inbox.hidden-count" class="pr-inbox-hidden-count">{{ copy.hiddenByFilter(hiddenCount) }}</span>
     </div>
 
@@ -301,7 +278,6 @@ async function saveFilter(): Promise<void> {
 .pr-inbox-toolbar { position: relative; display: flex; align-items: center; gap: var(--gc-size-8); min-width: 0; }
 .pr-inbox-title { flex: none; font-size: var(--gc-size-13); font-weight: 650; }
 .pr-inbox-tabs { display: flex; gap: var(--gc-size-4); }
-.pr-inbox-tab { display: flex; align-items: center; gap: var(--gc-size-6); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); padding: var(--gc-size-5) var(--gc-size-10); font-size: var(--gc-size-12); white-space: nowrap; }
 .pr-inbox-saved { display: flex; align-items: center; gap: var(--gc-size-6); min-width: 0; margin-left: auto; color: var(--gc-tx3); font-size: var(--gc-size-11_5); }
 .pr-inbox-saved select { max-width: var(--gc-size-150); }
 .pr-inbox-saved select { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-panel); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }

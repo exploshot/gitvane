@@ -14,7 +14,7 @@ import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffIns
 import GcDiffHunk from '@/components/organisms/GcDiffHunk.vue'
 import GcPrCommentComposer from '@/components/molecules/GcPrCommentComposer.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
-import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
+import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
@@ -404,7 +404,7 @@ function downloadPatch(): void {
     @keydown="onViewerKeydown"
   >
     <div class="diff-toolbar">
-      <GcSettingsSegmented
+      <GcSegmentedControl
         :label="REVIEW_DIFF_COPY.viewMode"
         :model-value="mode"
         :options="REVIEW_DIFF_MODE_OPTIONS"

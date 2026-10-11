@@ -19,7 +19,7 @@ describe('GcReviewShortcutSheet', () => {
 
     const dialog = wrapper.get('[role="dialog"]')
     expect(dialog.attributes('aria-modal')).toBe('true')
-    expect(dialog.attributes('aria-label')).toBe(REVIEW_SHORTCUT_SHEET_COPY.title)
+    expect(wrapper.get(`#${dialog.attributes('aria-labelledby')}`).text()).toBe(REVIEW_SHORTCUT_SHEET_COPY.title)
 
     const rows = wrapper.findAll('[data-review-shortcut]')
     expect(rows).toHaveLength(boundShortcuts.length)

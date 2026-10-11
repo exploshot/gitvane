@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import { STACK_IMPORT_VIEW_COPY } from '@/constants/stackImportView'
@@ -89,6 +90,12 @@ function choiceKey(choice: StackMembershipChoice): string {
 function keepFor(choice: StackMembershipChoice): StackMembershipKeep {
   const chosen = keepByChoice.value[choiceKey(choice)]
   return chosen === undefined ? choice.keep : chosen
+}
+
+function keepOptions(choice: StackMembershipChoice) {
+  return STACK_MEMBERSHIP_KEEP_OPTIONS.map(keep => ({ value: keep, label: STACK_MEMBERSHIP_KEEP_LABELS[keep],
+    description: keep === 'existing' ? choice.existingStackId : choice.importedStackId,
+    dataStackImportMembershipOption: `${choice.branchName}:${keep}` }))
 }
 
 function selectKeep(choice: StackMembershipChoice, keep: StackMembershipKeep): void {
@@ -227,17 +234,9 @@ function dismissHandoff(): void {
               :data-stack-import-membership="choice.branchName" class="flex flex-col gap-gc-4 text-gc-12 text-tx3"
             >
               <span class="font-mono">{{ choice.branchName }}</span>
-              <div role="radiogroup" :aria-label="choice.branchName" class="flex flex-col gap-gc-4">
-                <label v-for="keep in STACK_MEMBERSHIP_KEEP_OPTIONS" :key="keep" class="stack-import-choice" :class="{ selected: keepFor(choice) === keep }">
-                  <input
-                    type="radio" :name="choiceKey(choice)" :value="keep" :checked="keepFor(choice) === keep"
-                    :disabled="state?.importBusy === true"
-                    :data-stack-import-membership-option="`${choice.branchName}:${keep}`"
-                    @change="selectKeep(choice, keep)"
-                  >
-                  <span>{{ STACK_MEMBERSHIP_KEEP_LABELS[keep] }}<small class="block text-tx3">{{ keep === 'existing' ? choice.existingStackId : choice.importedStackId }}</small></span>
-                </label>
-              </div>
+              <GcSegmentedControl :label="choice.branchName" :model-value="keepFor(choice)" :options="keepOptions(choice)"
+                :disabled="state?.importBusy === true" selection-role="radiogroup" layout="stacked" native-radio
+                @update:model-value="selectKeep(choice, $event)" />
             </li>
           </ul>
         </template>
@@ -277,6 +276,4 @@ function dismissHandoff(): void {
 .stack-import-tree { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); overflow: auto; }
 .stack-import-tree-heading { display: flex; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-10) var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); font-size: var(--gc-size-11); color: var(--gc-tx3); }
 .stack-import-node-details { display: flex; flex-direction: column; gap: var(--gc-size-2); font-size: var(--gc-size-11); color: var(--gc-tx3); }
-.stack-import-choice { display: flex; align-items: center; gap: var(--gc-size-10); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); padding: var(--gc-size-8) var(--gc-size-10); min-height: var(--gc-size-40); cursor: pointer; }
-.stack-import-choice.selected { border-color: var(--gc-ac); background: var(--gc-panel); }
 </style>

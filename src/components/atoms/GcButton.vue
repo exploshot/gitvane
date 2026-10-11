@@ -17,6 +17,7 @@ defineExpose({
   focus: () => button.value?.focus(),
   scrollIntoView: (options?: ScrollIntoViewOptions) => button.value?.scrollIntoView(options),
   element: button,
+  getElement: () => button.value,
 })
 </script>
 

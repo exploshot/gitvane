@@ -2,9 +2,10 @@
 import { computed, nextTick, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcKeyCap from '@/components/atoms/GcKeyCap.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
-import { onTablistKeydown } from '@/composables/useTablistKeyboard'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import { MARKDOWN_TOOLBAR_ACTIONS, REVIEW_DRAFT_COPY as copy } from '@/constants/reviewDrafts'
 
 const props = withDefaults(defineProps<{ initialBody?: string; savedBody?: string; saving?: boolean; saveLabel?: string; disabled?: boolean; inline?: boolean; contextLabel?: string | null; contextPath?: string | null; statusLabel?: string | null }>(), {
@@ -22,8 +23,9 @@ const emit = defineEmits<{ save: [body: string]; cancel: []; 'update:body': [bod
 
 const body = ref(props.initialBody)
 const mode = ref<'write' | 'preview'>('write')
+const tabs = [{ id: 'write', label: copy.write }, { id: 'preview', label: copy.preview }] as const
 const confirmingDiscard = ref(false)
-const textarea = ref<HTMLTextAreaElement | null>(null)
+const textarea = ref<InstanceType<typeof GcTextarea> | null>(null)
 
 const dirty = computed(() => body.value.trim() !== props.savedBody.trim())
 const preview = computed(() => renderSafeMarkdown(body.value))
@@ -37,13 +39,9 @@ function setBody(value: string): void {
   emit('update:body', value)
 }
 
-function onBodyInput(event: Event): void {
-  if (event.target instanceof HTMLTextAreaElement) setBody(event.target.value)
-}
-
 function applyToolbarAction(action: (typeof MARKDOWN_TOOLBAR_ACTIONS)[number]): void {
-  const element = textarea.value
-  if (element === null) return
+  const element = textarea.value?.getElement()
+  if (element === null || element === undefined) return
   const start = element.selectionStart
   const end = element.selectionEnd
   const selected = body.value.slice(start, end) || action.placeholder
@@ -89,16 +87,14 @@ defineExpose({ focus: () => textarea.value?.focus() })
         <span v-if="contextPath" class="rv-composer-inline-path" :title="contextPath">{{ contextPath }}</span>
         <span class="rv-composer-inline-hint"><GcKeyCap :token="copy.escapeKey" /> {{ copy.escapeHint }}</span>
       </header>
-      <div v-if="!inline" class="rv-composer-tabs" role="tablist" @keydown="onTablistKeydown">
-        <button type="button" role="tab" :aria-selected="mode === 'write'" :tabindex="mode === 'write' ? 0 : -1" :class="{ active: mode === 'write' }" @click="mode = 'write'">{{ copy.write }}</button>
-        <button type="button" role="tab" :aria-selected="mode === 'preview'" :tabindex="mode === 'preview' ? 0 : -1" :class="{ active: mode === 'preview' }" @click="mode = 'preview'">{{ copy.preview }}</button>
-      </div>
+      <GcTabs v-if="!inline" class="rv-composer-tabs" :tabs="tabs" :model-value="mode" size="compact"
+        appearance="underline" @update:model-value="mode = $event" />
       <div v-if="!inline && mode === 'write'" class="rv-composer-toolbar" role="toolbar">
-        <button v-for="action in MARKDOWN_TOOLBAR_ACTIONS" :key="action.id" type="button" :disabled="saving || disabled" :aria-label="action.label" :title="action.label" @click="applyToolbarAction(action)">
+        <GcButton size="content" variant="ghost" v-for="action in MARKDOWN_TOOLBAR_ACTIONS" :key="action.id" type="button" :disabled="saving || disabled" :aria-label="action.label" :title="action.label" @click="applyToolbarAction(action)">
           {{ action.label.charAt(0) }}
-        </button>
+        </GcButton>
       </div>
-      <textarea v-if="inline || mode === 'write'" ref="textarea" :value="body" class="rv-composer-input" :class="{ 'rv-composer-input--inline': inline }" rows="4" :placeholder="copy.placeholder" :disabled="saving || disabled" @input="onBodyInput" />
+      <GcTextarea v-if="inline || mode === 'write'" ref="textarea" :model-value="body" class="rv-composer-input" :class="{ 'rv-composer-input--inline': inline }" rows="4" :placeholder="copy.placeholder" :disabled="saving || disabled" @update:model-value="setBody" />
       <div v-else-if="!inline" class="rv-composer-preview" v-html="preview.length ? preview : `<p>${copy.emptyPreview}</p>`" />
       <footer class="rv-composer-actions">
         <GcButton :disabled="saving" @click="requestCancel">{{ copy.cancel }}</GcButton>
@@ -117,8 +113,6 @@ defineExpose({ focus: () => textarea.value?.focus() })
 .rv-composer-inline-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--gc-font-mono); }
 .rv-composer-inline-hint { display: inline-flex; margin-left: auto; flex: none; align-items: center; gap: var(--gc-size-4); }
 .rv-composer-tabs { display: flex; gap: var(--gc-size-8); }
-.rv-composer-tabs button { padding: var(--gc-size-4) var(--gc-size-8); font-size: var(--gc-size-11); color: var(--gc-tx3); border-bottom: var(--gc-size-2) solid transparent; }
-.rv-composer-tabs button.active { color: var(--gc-tx); border-bottom-color: var(--gc-ac); }
 .rv-composer-toolbar { display: flex; gap: var(--gc-size-4); }
 .rv-composer-toolbar button { width: var(--gc-size-22); height: var(--gc-size-22); border-radius: var(--gc-size-4); font-size: var(--gc-size-11); font-weight: 700; color: var(--gc-tx3); }
 .rv-composer-toolbar button:hover, .rv-composer-toolbar button:focus-visible { background: var(--gc-elev2); color: var(--gc-tx); }

@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 
 import GcGraphRefMenuRow from '@/components/molecules/GcGraphRefMenuRow.vue'
+import GcPopover from '@/components/molecules/GcPopover.vue'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { trapTab } from '@/composables/useFocusTrap'
 import { graphRefMenuPlacement } from '@/composables/useGraphRefMenu'
@@ -80,10 +81,9 @@ defineExpose({ focusFirst })
 </script>
 
 <template>
-  <Teleport to="body">
-    <section
-      :id="menuId" ref="panelRef" :[GRAPH_REF_MENU_ATTRIBUTE]="menuId" role="dialog" tabindex="-1"
-      :aria-label="GRAPH_REF_MENU_COPY.heading" :data-flipped="placement.flipped"
+  <GcPopover :label="GRAPH_REF_MENU_COPY.heading" :aria-label="GRAPH_REF_MENU_COPY.heading" @element="panelRef = $event" @close="emit('hoverLeave')"
+      :id="menuId" :[GRAPH_REF_MENU_ATTRIBUTE]="menuId"
+      :data-flipped="placement.flipped"
       class="fixed flex flex-col overflow-hidden rounded-gc-6 border border-bd bg-panel text-tx shadow-lg"
       :style="{ zIndex: GRAPH_REF_MENU_GEOMETRY.layer, left: `${placement.left}px`, top: `${placement.top}px`, width: `${placement.width}px`, maxHeight: `${placement.maxHeight}px` }"
       @keydown="onKeydown" @focusin="emit('hoverEnter')" @mouseenter="emit('hoverEnter')" @mouseleave="emit('hoverLeave')"
@@ -101,6 +101,5 @@ defineExpose({ focusFirst })
           />
         </div>
       </div>
-    </section>
-  </Teleport>
+  </GcPopover>
 </template>

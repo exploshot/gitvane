@@ -2,7 +2,7 @@
 import { computed, onMounted } from 'vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
-import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
+import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import GcNumericSetting from '@/components/molecules/GcNumericSetting.vue'
 import { AGENT_CLI_OPTIONS, AGENT_CONCURRENCY_CONTROL_ID, AGENT_SETTINGS_COPY as copy, AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, AGENT_SETTINGS_MIN_CONCURRENCY, NUMERIC_SETTING_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
@@ -32,13 +32,13 @@ function invalid(): void {
 <template>
   <GcSettingsGroup :title="copy.cliGroup">
     <GcSettingsRow :label="copy.reviewer">
-      <GcSettingsSegmented :label="copy.reviewer" :model-value="settings.settings.agents.reviewerCli" :options="cliOptions" :disabled="!ready" @update:model-value="setCli('reviewerCli', $event)" />
+      <GcSegmentedControl :label="copy.reviewer" :model-value="settings.settings.agents.reviewerCli" :options="cliOptions" :disabled="!ready" @update:model-value="setCli('reviewerCli', $event)" />
     </GcSettingsRow>
     <GcSettingsRow :label="copy.feature">
-      <GcSettingsSegmented :label="copy.feature" :model-value="settings.settings.agents.featureCli" :options="cliOptions" :disabled="!ready" @update:model-value="setCli('featureCli', $event)" />
+      <GcSegmentedControl :label="copy.feature" :model-value="settings.settings.agents.featureCli" :options="cliOptions" :disabled="!ready" @update:model-value="setCli('featureCli', $event)" />
     </GcSettingsRow>
     <GcSettingsRow :label="copy.conflict">
-      <GcSettingsSegmented :label="copy.conflict" :model-value="settings.settings.agents.conflictCli" :options="cliOptions" :disabled="!ready" @update:model-value="setCli('conflictCli', $event)" />
+      <GcSegmentedControl :label="copy.conflict" :model-value="settings.settings.agents.conflictCli" :options="cliOptions" :disabled="!ready" @update:model-value="setCli('conflictCli', $event)" />
     </GcSettingsRow>
   </GcSettingsGroup>
   <GcSettingsGroup :title="copy.concurrencyGroup">

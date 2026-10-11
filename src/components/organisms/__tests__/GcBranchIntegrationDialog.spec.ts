@@ -432,9 +432,8 @@ describe('branch integration copy', () => {
     const options = dialog.findAll('[data-integration-option]')
     expect(options.length).toBeGreaterThan(0)
     for (const option of options) {
-      expect(option.classes()).toContain('gap-gc-8')
-      expect(option.classes()).not.toContain('gc-settings-row')
-      expect(option.get('input').element.parentElement).toBe(option.element)
+      expect(option.get('label').classes()).toContain('gc-segmented-radio')
+      expect(option.get('input').element.parentElement).toBe(option.get('label').element)
     }
   })
 })

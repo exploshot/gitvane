@@ -3,6 +3,8 @@ import { storeToRefs } from 'pinia'
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcPopover from '@/components/molecules/GcPopover.vue'
 import { trapTab } from '@/composables/useFocusTrap'
 import { repositoryDisplay, repositoryTabLabel } from '@/composables/useRepositoryPath'
 import {
@@ -16,7 +18,7 @@ import type { BackgroundTask } from '@/stores/backgroundTasks'
 const store = useBackgroundTasksStore()
 const { running, queued } = storeToRefs(store)
 const open = ref(false)
-const trigger = ref<HTMLButtonElement | null>(null)
+const trigger = ref<InstanceType<typeof GcButton> | null>(null)
 const panel = ref<HTMLElement | null>(null)
 const panelId = `gc-background-tasks-${useId()}`
 const headingId = `${panelId}-heading`
@@ -63,7 +65,7 @@ watch(() => [summary.value, current.value !== null] as const, ([text, busy], [, 
 })
 
 function place(): void {
-  const anchor = trigger.value
+  const anchor = trigger.value?.getElement() ?? null
   const element = panel.value
   if (anchor === null || element === null) return
   const rect = anchor.getBoundingClientRect()
@@ -74,7 +76,7 @@ function place(): void {
 
 function onOutside(event: Event): void {
   if (event.target instanceof Node
-    && (panel.value?.contains(event.target) === true || trigger.value?.contains(event.target) === true)) return
+    && (panel.value?.contains(event.target) === true || trigger.value?.getElement()?.contains(event.target) === true)) return
   close()
 }
 
@@ -92,7 +94,7 @@ function close(restore = false): void {
   open.value = false
   removeListeners()
   if (!restore || !wasOpen) return
-  void nextTick(() => { if (trigger.value?.isConnected === true) trigger.value.focus() })
+  void nextTick(() => { if (trigger.value?.getElement()?.isConnected === true) trigger.value.focus() })
 }
 
 async function show(): Promise<void> {
@@ -120,12 +122,6 @@ function onTriggerKeydown(event: KeyboardEvent): void {
 }
 
 function onPanelKeydown(event: KeyboardEvent): void {
-  if (event.key === CONTEXT_MENU_KEYS.dismiss) {
-    event.preventDefault()
-    event.stopPropagation()
-    close(true)
-    return
-  }
   trapTab(panel.value, event)
 }
 
@@ -137,7 +133,7 @@ onBeforeUnmount(() => {
 
 <template>
   <span class="inline-flex min-w-0 shrink items-center" data-ui="background-tasks">
-    <button
+    <GcButton size="content" variant="ghost"
       v-if="visible" ref="trigger" type="button" data-ui="background-tasks.trigger"
       aria-haspopup="dialog" :aria-expanded="open" :aria-controls="open ? panelId : undefined"
       :aria-label="`${copy.trigger}: ${summary}`"
@@ -155,11 +151,10 @@ onBeforeUnmount(() => {
         <span v-if="others > 0" class="font-mono text-tx2" data-ui="background-tasks.more">{{ copy.more(others) }}</span>
       </template>
       <GcIcon v-else name="check" size="tiny" aria-hidden="true" />
-    </button>
+    </GcButton>
     <span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-ui="background-tasks.announcement">{{ announcement }}</span>
-    <Teleport to="body">
-      <section
-        v-if="open" :id="panelId" ref="panel" role="dialog" tabindex="-1" :aria-labelledby="headingId"
+    <GcPopover :open="open" :anchor="trigger?.getElement()" :label="copy.heading" @element="panel = $event" @close="close(true)"
+        :id="panelId" :aria-labelledby="headingId"
         data-ui="background-tasks.panel"
         class="fixed w-gc-392 overflow-auto rounded-gc-6 border border-bd bg-panel p-gc-8 text-gc-12 text-tx shadow-lg focus:outline-none"
         :style="{
@@ -180,10 +175,10 @@ onBeforeUnmount(() => {
               <span class="min-w-0 flex-1 truncate" data-ui="background-tasks.task-label">{{ label(task) }}</span>
               <span class="shrink-0 font-mono text-tx3" data-ui="background-tasks.elapsed">{{ copy.elapsed(now - task.startedAt) }}</span>
               <span v-if="task.queuedWaitMs !== null" class="shrink-0 font-mono text-tx3" data-ui="background-tasks.queued-wait">{{ copy.waited(task.queuedWaitMs) }}</span>
-              <button
+              <GcButton size="content" variant="ghost"
                 v-if="task.cancel !== null" type="button" data-ui="background-tasks.cancel" class="gc-settings-button shrink-0"
                 :disabled="task.cancelling" :aria-label="copy.cancelTask(label(task))" @click="store.cancel(task.id)"
-              >{{ task.cancelling ? copy.cancelling : copy.cancel }}</button>
+              >{{ task.cancelling ? copy.cancelling : copy.cancel }}</GcButton>
             </div>
             <span v-if="task.detail !== null" class="truncate font-mono text-gc-11 text-tx2" :title="task.detail" data-ui="background-tasks.detail">{{ task.detail }}</span>
             <span v-if="task.repoPath !== null" class="truncate text-gc-11 text-tx3" :title="repositoryDisplay(task.repoPath).displayPath" data-ui="background-tasks.repository">{{ repositoryTabLabel(task.repoPath) }}</span>
@@ -208,14 +203,13 @@ onBeforeUnmount(() => {
             <li v-for="task in queued" :key="task.id" data-ui="background-tasks.queued-task" class="flex min-w-0 items-center gap-gc-6 rounded-gc-4 px-gc-4 py-gc-6">
               <span class="min-w-0 flex-1 truncate">{{ label(task) }}</span>
               <span class="shrink-0 font-mono text-tx3">{{ copy.elapsed(now - task.queuedAt) }}</span>
-              <button
+              <GcButton size="content" variant="ghost"
                 v-if="task.cancel !== null" type="button" data-ui="background-tasks.cancel" class="gc-settings-button shrink-0"
                 :disabled="task.cancelling" :aria-label="copy.cancelTask(label(task))" @click="store.cancel(task.id)"
-              >{{ task.cancelling ? copy.cancelling : copy.cancel }}</button>
+              >{{ task.cancelling ? copy.cancelling : copy.cancel }}</GcButton>
             </li>
           </ul>
         </template>
-      </section>
-    </Teleport>
+    </GcPopover>
   </span>
 </template>

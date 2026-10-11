@@ -17,7 +17,7 @@ import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_STEP_LABELS, STACK_ACTION_LABELS
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
+import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import GcStackImportOffer from '@/components/organisms/GcStackImportOffer.vue'
 import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
 import GcStackConflictAgentHook from '@/components/molecules/GcStackConflictAgentHook.vue'
@@ -835,7 +835,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
         <div v-if="editingTitle" class="sp-name-editor"><label for="stack-display-name">{{ STACK_VIEW_COPY.nameLabel }}</label><GcTextInput id="stack-display-name" v-model="titleDraft" data-stack-name-input :disabled="state.renameBusy" @keydown.enter.prevent="saveStackName" /><GcButton data-stack-rename-save :disabled="state.renameBusy" @click="saveStackName">{{ STACK_VIEW_COPY.saveName }}</GcButton><GcButton data-stack-rename-cancel variant="ghost" :disabled="state.renameBusy" @click="editingTitle = false">{{ STACK_VIEW_COPY.cancelName }}</GcButton></div>
 
         <p class="sp-subtitle">{{ STACK_VIEW_COPY.builtOn(stack.trunkBranch, stack.nodes.length, stackFork(stack)) }}</p>
-        <div class="sp-mode-row"><GcSettingsSegmented :label="STACK_VIEW_COPY.mode" :model-value="presentationMode" :options="modeOptions" @update:model-value="chooseMode" /><GcSectionLabel :label="STACK_ROW_COPY.summary" /></div>
+        <div class="sp-mode-row"><GcSegmentedControl :label="STACK_VIEW_COPY.mode" :model-value="presentationMode" :options="modeOptions" @update:model-value="chooseMode" /><GcSectionLabel :label="STACK_ROW_COPY.summary" /></div>
         <div class="sp-summary" role="status" data-stack-summary>
           <template v-if="summaryCounts.complete">
             <GcStatusPill tone="passed" :label="STACK_ROW_COPY.inSyncCount(summaryCounts.inSync)"><span class="sp-metric-dot" /></GcStatusPill>

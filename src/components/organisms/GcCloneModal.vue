@@ -4,11 +4,12 @@ import { computed, ref, useId, watch } from 'vue'
 import { errorMessage } from '@/utils/ipcError'
 import { commands } from '@/api/ipcCommands'
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcCloneProgress from '@/components/organisms/GcCloneProgress.vue'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
-import { onTablistKeydown } from '@/composables/useTablistKeyboard'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import { CLONE_MODAL_COPY, CLONE_TAB_LABELS, CLONE_TABS, localCloneDestination, localCloneDirectoryName } from '@/constants/clone'
 import { LOCAL_CLONE_COPY, LOCAL_CLONE_FAILURE_COPY } from '@/constants/localClone'
 import {
@@ -34,6 +35,7 @@ watch(() => localClones.listenerError, failure => {
 
 const open = ref(false)
 const tab = ref<CloneTab>('local')
+const tabs = CLONE_TABS.map(id => ({ id, label: CLONE_TAB_LABELS[id], attributes: { 'data-ui': `clone-modal.tab-${id}` } }))
 const url = ref('')
 const destination = ref('')
 const jobId = ref<string | null>(null)
@@ -189,33 +191,25 @@ defineExpose({ show, close, reopenOnRemoteTab })
 <template>
   <GcModal :open="open" :title="CLONE_MODAL_COPY.title" @close="close">
     <div class="flex w-gc-320 max-w-full min-w-0 flex-col gap-gc-16" data-ui="clone-modal.body">
-      <div role="tablist" :aria-label="CLONE_MODAL_COPY.title" class="flex gap-gc-4 border-b border-bd" @keydown="onTablistKeydown">
-        <button
-          v-for="tabId in CLONE_TABS" :key="tabId"
-          type="button" role="tab" :aria-selected="tab === tabId" :tabindex="tab === tabId ? 0 : -1" :data-ui="`clone-modal.tab-${tabId}`"
-          class="px-gc-12 py-gc-6 text-gc-12_5 font-semibold text-tx2 aria-selected:border-b-2 aria-selected:border-ac aria-selected:text-tx"
-          @click="selectTab(tabId)"
-        >
-          {{ CLONE_TAB_LABELS[tabId] }}
-        </button>
-      </div>
+      <GcTabs :tabs="tabs" :model-value="tab" :label="CLONE_MODAL_COPY.title" appearance="underline"
+        @update:model-value="selectTab" />
 
       <div v-if="tab === 'local'" role="tabpanel" data-ui="clone-modal.panel-local" class="flex flex-col gap-gc-16">
         <template v-if="localJob === null">
           <label class="flex flex-col gap-gc-4 text-gc-11_5 text-tx2" :for="urlInputId">
             {{ CLONE_MODAL_COPY.sourceUrlLabel }}
-            <input
-              :id="urlInputId" v-model.trim="url" type="text" data-ui="clone-modal.local-url"
+            <GcTextInput
+              :id="urlInputId" :model-value="url" @update:model-value="url = $event.trim()" type="text" data-ui="clone-modal.local-url"
               :placeholder="remoteCopy.urlPlaceholder" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
-            >
+             />
           </label>
           <div class="flex flex-col gap-gc-4 text-gc-11_5 text-tx2">
             <label :for="destinationInputId">{{ CLONE_MODAL_COPY.destinationLabel }}</label>
             <div class="flex gap-gc-8">
-              <input
-                :id="destinationInputId" v-model.trim="destination" type="text" data-ui="clone-modal.local-destination"
+              <GcTextInput
+                :id="destinationInputId" :model-value="destination" @update:model-value="destination = $event.trim()" type="text" data-ui="clone-modal.local-destination"
                 :placeholder="LOCAL_CLONE_COPY.destinationPlaceholder" class="min-w-0 flex-1 rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
-              >
+               />
               <GcButton data-ui="clone-modal.local-browse" variant="secondary" :disabled="browsing || localDirectoryName === null" @click="browseLocalDestination">
                 {{ CLONE_MODAL_COPY.browse }}
               </GcButton>
@@ -263,17 +257,17 @@ defineExpose({ show, close, reopenOnRemoteTab })
         <template v-else-if="job === null">
           <label class="flex flex-col gap-gc-4 text-gc-11_5 text-tx2" :for="`${urlInputId}-remote`">
             {{ CLONE_MODAL_COPY.sourceUrlLabel }}
-            <input
-              :id="`${urlInputId}-remote`" v-model.trim="url" type="text" data-ui="clone-modal.remote-url"
+            <GcTextInput
+              :id="`${urlInputId}-remote`" :model-value="url" @update:model-value="url = $event.trim()" type="text" data-ui="clone-modal.remote-url"
               :placeholder="remoteCopy.urlPlaceholder" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
-            >
+             />
           </label>
           <label class="flex flex-col gap-gc-4 text-gc-11_5 text-tx2" :for="`${destinationInputId}-remote`">
             {{ CLONE_MODAL_COPY.destinationLabel }}
-            <input
-              :id="`${destinationInputId}-remote`" v-model.trim="destination" type="text" data-ui="clone-modal.remote-destination"
+            <GcTextInput
+              :id="`${destinationInputId}-remote`" :model-value="destination" @update:model-value="destination = $event.trim()" type="text" data-ui="clone-modal.remote-destination"
               :placeholder="remoteCopy.destinationPlaceholder" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
-            >
+             />
           </label>
 
 

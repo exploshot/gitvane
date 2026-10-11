@@ -459,7 +459,7 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
 .agents-desk { display: flex; gap: var(--gc-island-gap); height: 100%; min-height: 0; }
 .agents-rail { display: flex; flex: 0 0 var(--gc-size-280); flex-direction: column; min-height: 0; overflow: hidden; }
 .agents-rail-header { padding: var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.agents-rail-header input, .agents-task-modal input, .agents-task-modal textarea { width: 100%; min-width: 0; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
+.agents-task-modal input, .agents-task-modal textarea { width: 100%; min-width: 0; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
 .agents-rail-list { flex: 1; min-height: 0; overflow: auto; padding: var(--gc-size-8); }
 .agents-rail-state { padding: var(--gc-size-12); color: var(--gc-tx2); }
 .agents-rail-list--empty { display: flex; flex-direction: column; }

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
-import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -38,11 +37,12 @@ defineEmits<{
           >
             <div class="agents-rail-header">
               <GcSectionHeader variant="panel" as="h3" :title="AGENT_WORKBENCH_COPY.workspaceAgents" :count="runList.length" class="mb-gc-8" />
-              <GcToolbar :label="AGENT_WORKBENCH_COPY.searchRuns" density="compact" bordered><template #start><GcSearchInput
+              <GcSearchInput
+                class="w-full"
                 :model-value="runQuery" @update:model-value="$emit('update:runQuery', $event)"
                 :label="AGENT_WORKBENCH_COPY.searchRuns"
                 :placeholder="AGENT_WORKBENCH_COPY.searchRuns"
-                data-ui="agent-workspace.search" /></template></GcToolbar>
+                data-ui="agent-workspace.search" />
             </div>
             <div class="agents-rail-list" :class="{ 'agents-rail-list--empty': agentRuns.phase === 'ready' && runList.length === 0 }">
               <div v-if="agentRuns.phase === 'repositoryUnavailable'" data-ui="agent-runs.unavailable" />

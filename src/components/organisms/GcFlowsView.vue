@@ -12,12 +12,14 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
+import GcFlowYamlEditor from '@/components/molecules/GcFlowYamlEditor.vue'
+import { layoutFlow, routeFlow } from '@/composables/flowLayout'
 import {
   FLOW_BUILTIN_ID, FLOW_CANVAS, FLOW_COPY, FLOW_DEFAULT_CONCURRENCY, FLOW_DEFAULT_ROLE,
   FLOW_DEFAULT_RETRIES, FLOW_DUPLICATE_SUFFIX, FLOW_EXECUTION_POLL_MS, FLOW_ID_PREFIX,
   FLOW_DELIVERY_INTEGRATE,
   FLOW_MAX_PARALLEL_AGENTS, FLOW_MAX_POSITION, FLOW_MAX_RETRIES, FLOW_MAX_STEPS, FLOW_NODE_TYPES,
-  FLOW_MAX_YAML_BYTES, FLOW_MILLIS_PER_SECOND, FLOW_PROVIDERS, FLOW_TABS, FLOW_VALIDATION_COPY, FLOW_WORKSPACE,
+  FLOW_MAX_YAML_BYTES, FLOW_MILLIS_PER_SECOND, FLOW_YAML_VALIDATION_DELAY_MS, FLOW_PROVIDERS, FLOW_TABS, FLOW_VALIDATION_COPY, FLOW_WORKSPACE,
   FLOW_FAILURE_STATES, visibleFlowState,
 } from '@/constants/flows'
 import { AGENT_BUS_COPY, AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus'
@@ -81,6 +83,29 @@ const importOpen = ref(false)
 const importText = ref('')
 const yamlText = ref('')
 const yamlError = ref<string | null>(null)
+const yamlErrorLine = ref<number | null>(null)
+let yamlValidationTimer: ReturnType<typeof setTimeout> | null = null
+let yamlValidationGeneration = 0
+function yamlLine(error: unknown): number {
+  const line = error instanceof FlowApiError ? /line\s+(\d+)/i.exec(error.ipcError.message) : null
+  return line === null ? 1 : Number(line[1])
+}
+watch(yamlText, value => {
+  yamlValidationGeneration += 1
+  if (yamlValidationTimer !== null) clearTimeout(yamlValidationTimer)
+  if (editor.value !== 'yaml' || !value.trim()) {
+    yamlErrorLine.value = null
+    return
+  }
+  const generation = yamlValidationGeneration
+  yamlValidationTimer = setTimeout(() => {
+    void parseFlowYaml(value).then(parsed => {
+      if (generation === yamlValidationGeneration) yamlErrorLine.value = parsed.id === draft.value?.id ? null : 1
+    }).catch(error => {
+      if (generation === yamlValidationGeneration) yamlErrorLine.value = yamlLine(error)
+    })
+  }, FLOW_YAML_VALIDATION_DELAY_MS)
+})
 const operationError = ref<string | null>(null)
 watch(operationError, error => {
   if (error !== null) backgroundTasks.recordFailure({ kind: 'component-progress',
@@ -252,7 +277,10 @@ const canvasGraph = computed<NodeCanvasGraph>(() => {
         .some(event => event.node_id === edge.from && event.outcome === edge.outcome),
     takenCount: tab.value === 'runs' ? selectedExecution.value?.events.filter(event => event.nodeId === edge.from && event.state === 'completed' && event.outcome === edge.outcome).length : undefined,
   }))
-  return { nodes, edges }
+  const graph = { nodes, edges }
+  if (tab.value === 'designer') return graph
+  const layout = layoutFlow(graph)
+  return { nodes: nodes.map(node => ({ ...node, ...layout.positions.get(node.id)! })), edges }
 })
 
 function errorText(error: unknown): string {
@@ -361,7 +389,20 @@ async function openFlow(id: string): Promise<void> {
       if (generation !== selectionGeneration) return
       executionList.value = { phase: 'unavailable', reason: FLOW_COPY.executionUnavailable }
     }
-    draft.value = clone(loaded.draft)
+    const positioned = clone(loaded.draft)
+    const initialGraph: NodeCanvasGraph = { nodes: positioned.nodes.map(node => ({
+      id: node.id, label: node.label, subtitle: node.type, icon: '', x: node.position.x, y: node.position.y,
+      state: 'idle', input: true, problems: [],
+      outputs: (nodeType(node.type)?.outcomes ?? []).map(outcome => ({ id: outcome, label: outcome })),
+    })), edges: positioned.edges.map(edge => ({
+      id: edgeId(edge), from: edge.from, port: edge.outcome, to: edge.to, label: edge.outcome, taken: false,
+    })) }
+    const initialLayout = layoutFlow(initialGraph)
+    for (const node of positioned.nodes) {
+      const position = initialLayout.positions.get(node.id)
+      if (position !== undefined) node.position = position
+    }
+    draft.value = positioned
     selectedNodeId.value = null
     simulation.value = loaded.simulations[0] ?? null
     simulationStep.value = 0
@@ -703,13 +744,12 @@ function duplicateNodes(ids: string[]): void {
 }
 
 function autoLayout(): void {
+  const layout = layoutFlow(canvasGraph.value)
   edit(definition => {
-    definition.nodes.forEach((node, index) => {
-      node.position.x = FLOW_CANVAS.fitPadding
-        + (index % FLOW_CANVAS.layoutColumns) * (FLOW_CANVAS.nodeWidth + FLOW_CANVAS.nodeHorizontalGap)
-      node.position.y = FLOW_CANVAS.fitPadding
-        + Math.floor(index / FLOW_CANVAS.layoutColumns) * (FLOW_CANVAS.nodeHeight + FLOW_CANVAS.nodeVerticalGap)
-    })
+    for (const node of definition.nodes) {
+      const position = layout.positions.get(node.id)
+      if (position !== undefined) node.position = position
+    }
   })
 }
 
@@ -758,10 +798,12 @@ async function applyYaml(): Promise<void> {
   const current = draft.value
   if (current === null) return
   yamlError.value = null
+  yamlErrorLine.value = null
   try {
     const parsed = await parseFlowYaml(yamlText.value)
     if (parsed.id !== current.id) {
       yamlError.value = FLOW_VALIDATION_COPY.flow_identity
+      yamlErrorLine.value = 1
       return
     }
     edit(definition => {
@@ -773,6 +815,7 @@ async function applyYaml(): Promise<void> {
     editor.value = 'visual'
   } catch (error) {
     yamlError.value = errorText(error)
+    yamlErrorLine.value = yamlLine(error)
   }
 }
 
@@ -870,12 +913,92 @@ onMounted(() => {
     }
   })()
 })
-onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll) })
+onBeforeUnmount(() => {
+  if (executionPoll !== null) clearInterval(executionPoll)
+  if (yamlValidationTimer !== null) clearTimeout(yamlValidationTimer)
+})
 </script>
 
 <template>
   <GcIsland class="flows-view" data-ui="agent-workspace.flows">
-    <aside class="agents-flow-list" data-ui="flow.run-ledger">
+    <template v-if="phase === 'unavailable'">
+      <GcButton @click="refresh">{{ FLOW_COPY.retry }}</GcButton>
+    </template>
+    <template v-else-if="phase === 'loading'">
+      <div data-ui="flow.loading" />
+    </template>
+    <template v-else-if="record === null || draft === null">
+      <header class="flows-head">
+        <div><h2>{{ FLOW_COPY.title }}</h2><p>{{ FLOW_COPY.subtitle }}</p></div>
+        <div class="flows-actions">
+          <GcButton @click="importOpen = true">{{ FLOW_COPY.importYaml }}</GcButton>
+          <GcButton variant="primary" data-ui="flow.new" @click="nameDialog = true">{{ FLOW_COPY.newFlow }}</GcButton>
+        </div>
+      </header>
+
+      <div v-if="nameDialog" class="flows-dialog">
+        <label>{{ FLOW_COPY.newFlowName }}<input v-model="newName" data-ui="flow.new-name"></label>
+        <GcButton @click="nameDialog = false">{{ FLOW_COPY.cancel }}</GcButton>
+        <GcButton variant="primary" :disabled="!newName.trim() || pending" data-ui="flow.create" @click="create">{{ FLOW_COPY.create }}</GcButton>
+      </div>
+      <div v-if="importOpen" class="flows-dialog">
+        <label>{{ FLOW_COPY.importText }}<textarea v-model="importText" data-ui="flow.import-text" /></label>
+        <label>{{ FLOW_COPY.importFile }}<input type="file" accept=".yaml,.yml,text/yaml" @change="readImportFile"></label>
+        <GcButton @click="importOpen = false">{{ FLOW_COPY.cancel }}</GcButton>
+        <GcButton variant="primary" :disabled="!importText.trim() || pending" @click="importYaml">{{ FLOW_COPY.importYaml }}</GcButton>
+      </div>
+      <input v-model="query" type="search" class="flows-search" :aria-label="FLOW_COPY.search" :placeholder="FLOW_COPY.search">
+      <GcEmptyState v-if="filteredSummaries.length === 0" icon="agents" :line="FLOW_COPY.emptyLibrary" />
+      <div v-else class="flows-library">
+        <article v-for="flow in filteredSummaries" :key="flow.id" class="flows-library-row" :data-flow="flow.id">
+          <div><h3>{{ flow.name }}</h3><small>{{ flow.archived ? FLOW_COPY.archived : FLOW_COPY.active }} · v{{ flow.latest_version }}</small></div>
+          <div class="flows-actions">
+            <GcButton @click="openFlow(flow.id)">{{ FLOW_COPY.open }}</GcButton>
+            <GcButton @click="duplicate(flow.id)">{{ FLOW_COPY.duplicate }}</GcButton>
+            <GcButton @click="setArchived(flow.id, !flow.archived)">{{ flow.archived ? FLOW_COPY.restore : FLOW_COPY.archive }}</GcButton>
+          </div>
+        </article>
+      </div>
+    </template>
+    <template v-else>
+      <header class="flows-head">
+        <div class="flows-title"><div class="flows-breadcrumb">
+          <button type="button" @click="back">{{ FLOW_COPY.back }}</button><span>/</span><h2>{{ draft.name }}</h2>
+          <small v-if="dirty">{{ FLOW_COPY.changesUnsaved }}</small>
+        </div><p>{{ FLOW_COPY.subtitle }}</p></div>
+        <nav class="flows-tabs">
+          <button v-for="item in FLOW_TABS" :key="item" type="button"
+            :aria-current="tab === item ? 'page' : undefined" :data-ui="`flow.tab.${item}`" @click="tab = item">
+            {{ FLOW_COPY[item] }}
+          </button>
+        </nav>
+      </header>
+
+      <div v-if="tab === 'overview'" class="flows-page flows-overview">
+        <section class="flows-card flows-graph-card">
+          <div class="flows-overview-canvas" :style="{ height: `${routeFlow(canvasGraph).height + FLOW_CANVAS.fitPadding}px` }"><GcNodeCanvas :graph="canvasGraph" mode="view" :selected-id="null" @select="selectedNodeId = $event" /></div>
+        </section>
+        <div class="flows-overview-grid">
+          <section v-if="record.versions.length > 0" class="flows-card flows-start">
+            <h3>{{ FLOW_COPY.startExecution }}</h3>
+            <div class="flows-form-grid">
+              <label>{{ FLOW_COPY.packageTitle }}<input v-model="packageTitle" :aria-label="FLOW_COPY.packageTitle"></label>
+              <label>{{ FLOW_COPY.packageBrief }}<textarea v-model="packageBrief" :aria-label="FLOW_COPY.packageBrief" /></label>
+              <label class="flows-form-wide">{{ FLOW_COPY.packagePlan }}<textarea v-model="packagePlan" :aria-label="FLOW_COPY.packagePlan" /></label>
+            </div>
+            <GcButton variant="primary" data-ui="flow.start-execution"
+              :disabled="!repositoryPath || !targetBranch || !packageTitle.trim() || !packageBrief.trim() || checkpointPending"
+              @click="startExecution">{{ FLOW_COPY.startExecution }}</GcButton>
+          </section>
+          <section class="flows-card flows-latest">
+            <h3>{{ FLOW_COPY.latestExecution }}</h3>
+            <GcButton v-if="latestExecution" data-ui="flow.latest-execution" @click="openExecution(latestExecution.id)">{{ latestExecution.id }} · {{ visibleFlowState(latestExecution.state) }}</GcButton>
+            <GcEmptyState v-else-if="!runUnavailable && executionList.phase !== 'unavailable'" icon="agents" :line="FLOW_COPY.noExecution" />
+          </section>
+        </div>
+      </div>
+      <div v-else-if="tab === 'runs'" class="flows-page">
+    <aside class="agents-flow-list flows-card" data-ui="flow.run-ledger">
       <h4>{{ AGENT_WORKBENCH_COPY.runLedger }}</h4>
       <button v-for="run in runs" :key="run.runId" type="button"
         :class="{ selected: showRun && runId === run.runId }"
@@ -887,7 +1010,7 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
         {{ runsPhase === 'ready' ? AGENT_WORKBENCH_COPY.noRuns : '' }}
       </p>
     </aside>
-    <section v-if="showRun && runId && selectedExecution === null && (record === null || tab === 'runs') && (runInCurrentFlow || recordedRun)" class="flows-page flows-run" data-ui="flow.selected-run">
+    <section v-if="showRun && runId && selectedExecution === null && (runInCurrentFlow || recordedRun || runHistoryPhase === 'loading')" class="flows-run flows-card" data-ui="flow.selected-run">
       <h3>{{ FLOW_COPY.selectedRun }} · {{ runId }}</h3>
       <GcButton v-if="runs?.some(run => run.runId === runId)" size="row"
         data-ui="agent-workspace.flows.open-workbench" @click="emit('openWorkbench')">
@@ -939,75 +1062,7 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
         </ul>
       </section>
     </section>
-    <template v-if="phase === 'unavailable'">
-      <GcButton @click="refresh">{{ FLOW_COPY.retry }}</GcButton>
-    </template>
-    <template v-else-if="phase === 'loading'">
-      <div data-ui="flow.loading" />
-    </template>
-    <template v-else-if="record === null || draft === null">
-      <header class="flows-head">
-        <div><h2>{{ FLOW_COPY.title }}</h2><p>{{ FLOW_COPY.subtitle }}</p></div>
-        <div class="flows-actions">
-          <GcButton @click="importOpen = true">{{ FLOW_COPY.importYaml }}</GcButton>
-          <GcButton variant="primary" data-ui="flow.new" @click="nameDialog = true">{{ FLOW_COPY.newFlow }}</GcButton>
-        </div>
-      </header>
 
-      <div v-if="nameDialog" class="flows-dialog">
-        <label>{{ FLOW_COPY.newFlowName }}<input v-model="newName" data-ui="flow.new-name"></label>
-        <GcButton @click="nameDialog = false">{{ FLOW_COPY.cancel }}</GcButton>
-        <GcButton variant="primary" :disabled="!newName.trim() || pending" data-ui="flow.create" @click="create">{{ FLOW_COPY.create }}</GcButton>
-      </div>
-      <div v-if="importOpen" class="flows-dialog">
-        <label>{{ FLOW_COPY.importText }}<textarea v-model="importText" data-ui="flow.import-text" /></label>
-        <label>{{ FLOW_COPY.importFile }}<input type="file" accept=".yaml,.yml,text/yaml" @change="readImportFile"></label>
-        <GcButton @click="importOpen = false">{{ FLOW_COPY.cancel }}</GcButton>
-        <GcButton variant="primary" :disabled="!importText.trim() || pending" @click="importYaml">{{ FLOW_COPY.importYaml }}</GcButton>
-      </div>
-      <input v-model="query" type="search" class="flows-search" :aria-label="FLOW_COPY.search" :placeholder="FLOW_COPY.search">
-      <GcEmptyState v-if="filteredSummaries.length === 0" icon="agents" :line="FLOW_COPY.emptyLibrary" />
-      <div v-else class="flows-library">
-        <article v-for="flow in filteredSummaries" :key="flow.id" class="flows-library-row" :data-flow="flow.id">
-          <div><h3>{{ flow.name }}</h3><small>{{ flow.archived ? FLOW_COPY.archived : FLOW_COPY.active }} · v{{ flow.latest_version }}</small></div>
-          <div class="flows-actions">
-            <GcButton size="row" @click="openFlow(flow.id)">{{ FLOW_COPY.open }}</GcButton>
-            <GcButton size="row" @click="duplicate(flow.id)">{{ FLOW_COPY.duplicate }}</GcButton>
-            <GcButton size="row" @click="setArchived(flow.id, !flow.archived)">{{ flow.archived ? FLOW_COPY.restore : FLOW_COPY.archive }}</GcButton>
-          </div>
-        </article>
-      </div>
-    </template>
-    <template v-else>
-      <header class="flows-head">
-        <div class="flows-breadcrumb">
-          <button type="button" @click="back">{{ FLOW_COPY.back }}</button><span>/</span><h2>{{ draft.name }}</h2>
-          <small v-if="dirty">{{ FLOW_COPY.changesUnsaved }}</small>
-        </div>
-        <nav class="flows-tabs">
-          <button v-for="item in FLOW_TABS" :key="item" type="button"
-            :aria-current="tab === item ? 'page' : undefined" :data-ui="`flow.tab.${item}`" @click="tab = item">
-            {{ FLOW_COPY[item] }}
-          </button>
-        </nav>
-      </header>
-
-      <div v-if="tab === 'overview'" class="flows-page">
-        <p>{{ FLOW_COPY.subtitle }}</p>
-        <div class="flows-overview-canvas"><GcNodeCanvas :graph="canvasGraph" mode="view" :selected-id="null" @select="selectedNodeId = $event" /></div>
-        <div v-if="record.versions.length > 0" class="flows-start">
-          <label>{{ FLOW_COPY.packageTitle }}<input v-model="packageTitle" :aria-label="FLOW_COPY.packageTitle"></label>
-          <label>{{ FLOW_COPY.packageBrief }}<textarea v-model="packageBrief" :aria-label="FLOW_COPY.packageBrief" /></label>
-          <label>{{ FLOW_COPY.packagePlan }}<textarea v-model="packagePlan" :aria-label="FLOW_COPY.packagePlan" /></label>
-          <GcButton variant="primary" data-ui="flow.start-execution"
-            :disabled="!repositoryPath || !targetBranch || !packageTitle.trim() || !packageBrief.trim() || checkpointPending"
-            @click="startExecution">{{ FLOW_COPY.startExecution }}</GcButton>
-        </div>
-        <h3>{{ FLOW_COPY.latestExecution }}</h3>
-        <GcButton v-if="latestExecution" data-ui="flow.latest-execution" @click="openExecution(latestExecution.id)">{{ latestExecution.id }} · {{ visibleFlowState(latestExecution.state) }}</GcButton>
-        <GcEmptyState v-else-if="!runUnavailable && executionList.phase !== 'unavailable'" icon="agents" :line="FLOW_COPY.noExecution" />
-      </div>
-      <div v-else-if="tab === 'runs'" class="flows-page">
         <h3>{{ FLOW_COPY.executions }}</h3>
         <GcEmptyState v-if="!runUnavailable && executionList.phase !== 'unavailable' && availableExecutions.length === 0 && selectedExecution === null" icon="agents" :line="FLOW_COPY.noExecution" />
         <div v-if="!runUnavailable && (availableExecutions.length > 0 || selectedExecution !== null)" class="flows-executions"
@@ -1060,8 +1115,8 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
         <GcEmptyState v-if="record.versions.length === 0" icon="file" :line="FLOW_COPY.noVersions" />
         <article v-for="version in record.versions" :key="version.number" class="flows-version">
           <div><strong>{{ FLOW_COPY.version }} {{ version.number }}</strong><small>{{ version.definition.nodes.length }} {{ FLOW_COPY.nodes }} · {{ version.definition.edges.length }} {{ FLOW_COPY.connections }}</small></div>
-          <GcButton size="row" @click="copyVersion(version.number)">{{ FLOW_COPY.copyToDraft }}</GcButton>
-          <GcButton size="row" @click="showVersionYaml(version.number)">{{ FLOW_COPY.viewYaml }}</GcButton>
+          <div class="flows-version-actions"><GcButton @click="copyVersion(version.number)">{{ FLOW_COPY.copyToDraft }}</GcButton>
+          <GcButton @click="showVersionYaml(version.number)">{{ FLOW_COPY.viewYaml }}</GcButton></div>
           <pre v-if="versionYaml[version.number]">{{ versionYaml[version.number] }}</pre>
         </article>
       </div>
@@ -1070,6 +1125,7 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
           <p>{{ FLOW_COPY.simulationNoWorkers }}</p>
           <label v-for="node in branchingNodes" :key="node.id">{{ node.label }}
             <select v-model="choices[node.id]">
+              <option disabled value="">{{ FLOW_COPY.chooseOutcome }}</option>
               <option v-for="outcome in nodeType(node.type)?.outcomes ?? []" :key="outcome" :value="outcome">{{ outcome }}</option>
             </select>
           </label>
@@ -1088,10 +1144,12 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
       <div v-else class="flows-editor">
         <div class="flows-editor-bar">
           <div class="flows-actions">
-            <GcButton size="row" :disabled="editor === 'visual'" data-ui="flow.editor.visual" @click="switchEditor('visual')">{{ FLOW_COPY.visual }}</GcButton>
-            <GcButton size="row" :disabled="editor === 'yaml'" data-ui="flow.editor.yaml" @click="switchEditor('yaml')">{{ FLOW_COPY.yaml }}</GcButton>
-            <GcButton size="row" :disabled="past.length === 0" data-ui="flow.undo" @click="undo">{{ FLOW_COPY.undo }}</GcButton>
-            <GcButton size="row" :disabled="future.length === 0" data-ui="flow.redo" @click="redo">{{ FLOW_COPY.redo }}</GcButton>
+            <div class="flows-segmented" role="group" :aria-label="FLOW_COPY.editorMode">
+              <button type="button" :aria-pressed="editor === 'visual'" data-ui="flow.editor.visual" @click="switchEditor('visual')">{{ FLOW_COPY.visual }}</button>
+              <button type="button" :aria-pressed="editor === 'yaml'" data-ui="flow.editor.yaml" @click="switchEditor('yaml')">{{ FLOW_COPY.yaml }}</button>
+            </div>
+            <button type="button" class="flows-icon-button" :title="FLOW_COPY.undo" :aria-label="FLOW_COPY.undo" :disabled="past.length === 0" data-ui="flow.undo" @click="undo">↶</button>
+            <button type="button" class="flows-icon-button" :title="FLOW_COPY.redo" :aria-label="FLOW_COPY.redo" :disabled="future.length === 0" data-ui="flow.redo" @click="redo">↷</button>
           </div>
           <div class="flows-actions">
             <GcButton :disabled="pending" data-ui="flow.save-draft" @click="saveDraft">{{ FLOW_COPY.saveDraft }}</GcButton>
@@ -1131,7 +1189,7 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
           </aside>
         </div>
         <div v-else class="flows-yaml">
-          <textarea v-model="yamlText" :aria-label="FLOW_COPY.yaml" data-ui="flow.yaml-editor" />
+          <GcFlowYamlEditor v-model="yamlText" :error-line="yamlErrorLine" />
 
           <GcButton variant="primary" data-ui="flow.yaml-apply" @click="applyYaml">{{ FLOW_COPY.applyYaml }}</GcButton>
         </div>
@@ -1142,8 +1200,8 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
 
 <style scoped>
 .flows-view { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
-.agents-flow-list { flex: none; max-height: var(--gc-size-120); overflow: auto; padding: var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.flows-run { flex: 0 1 auto; min-height: 0; max-height: var(--gc-size-180); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
+.agents-flow-list { overflow: auto; padding: var(--gc-size-12); }
+.flows-run { margin-block: var(--gc-size-12); }
 .agents-flow-list h4, .agents-receipts h4 { font-size: var(--gc-size-13); font-weight: 650; margin-bottom: var(--gc-size-12); }
 .agents-flow-list button { display: inline-grid; gap: var(--gc-size-4); min-width: var(--gc-size-180); max-width: var(--gc-size-260); text-align: left; padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); margin-right: var(--gc-size-6); }
 .agents-flow-list button.selected { border-color: var(--gc-ac); background: var(--gc-acbg); }
@@ -1166,7 +1224,7 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
 .flows-library-row small, .flows-version small { display: block; color: var(--gc-tx3); }
 .flows-page { overflow: auto; padding: var(--gc-size-16); }
 .flows-page h3 { margin-block: var(--gc-size-16) var(--gc-size-8); font-weight: 650; }
-.flows-overview-canvas { display: flex; height: var(--gc-size-300); margin-top: var(--gc-size-16); border: var(--gc-size-1) solid var(--gc-bd); }
+.flows-overview-canvas { display: flex; min-height: var(--gc-size-300); width: 100%; overflow: hidden; }
 .flows-editor { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .flows-editor-bar, .flows-simulation-bar, .flows-stepper { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-8) var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .flows-simulation-bar p { color: var(--gc-tx2); font-size: var(--gc-size-12); }
@@ -1176,10 +1234,10 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
 .flows-inspector { width: var(--gc-size-280); overflow: auto; padding: var(--gc-size-16); border-left: var(--gc-size-1) solid var(--gc-bd); }
 .flows-inspector h3 { margin-bottom: var(--gc-size-12); font-weight: 650; }
 .flows-inspector label, .flows-limits label { display: grid; gap: var(--gc-size-4); margin: var(--gc-size-12) 0; color: var(--gc-tx2); font-size: var(--gc-size-12); }
-.flows-inspector input, .flows-inspector select, .flows-yaml textarea, .flows-dialog input, .flows-dialog textarea { width: 100%; padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-panel); color: var(--gc-tx); }
+.flows-inspector input, .flows-inspector select, .flows-dialog input, .flows-dialog textarea { width: 100%; padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-panel); color: var(--gc-tx); }
 .flows-limits { margin-top: var(--gc-size-24); border-top: var(--gc-size-1) solid var(--gc-bd); }
 .flows-yaml { display: flex; flex: 1; flex-direction: column; gap: var(--gc-size-8); min-height: 0; padding: var(--gc-size-12); }
-.flows-yaml textarea { flex: 1; min-height: 0; resize: none; font-family: monospace; }
+
 .flows-yaml button { align-self: flex-end; }
 .flows-error, .flows-validation { padding: var(--gc-size-8) var(--gc-size-12); color: var(--gc-red); background: var(--gc-panel); }
 .flows-version { flex-wrap: wrap; }
@@ -1196,7 +1254,29 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
 .flows-execution-panel { border-right: 0; border-left: var(--gc-size-1) solid var(--gc-bd); overflow-wrap: anywhere; }
 .flows-execution-panel h4, .flows-execution-panel h5 { margin: var(--gc-size-12) 0 var(--gc-size-8); font-weight: 650; }
 .flows-execution-panel li { margin: var(--gc-size-4) 0; font-size: var(--gc-size-12); }
-.flows-start { display: grid; gap: var(--gc-size-8); max-width: var(--gc-size-392); padding: var(--gc-size-16) 0; }
+.flows-start { display: grid; gap: var(--gc-size-12); align-content: start; }
 .flows-start label { display: grid; gap: var(--gc-size-4); }
 .flows-start input, .flows-start textarea { padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-panel); color: var(--gc-tx); }
+.flows-title { display: grid; gap: var(--gc-size-4); min-width: 0; }
+.flows-title p { white-space: normal; }
+.flows-head { flex: none; flex-wrap: wrap; align-items: flex-start; }
+.flows-overview { display: grid; align-content: start; gap: var(--gc-size-16); }
+.flows-card { min-width: 0; padding: var(--gc-size-16); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); }
+.flows-graph-card { overflow: auto; }
+.flows-overview-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(var(--gc-size-260), 1fr); gap: var(--gc-size-16); align-items: start; }
+.flows-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gc-size-12); }
+.flows-form-wide { grid-column: 1 / -1; }
+.flows-start input, .flows-start textarea { width: 100%; min-width: 0; }
+.flows-start textarea { min-height: var(--gc-size-96); }
+.flows-start button { justify-self: start; }
+.flows-latest { display: grid; gap: var(--gc-size-8); }
+.flows-version-actions { display: flex; gap: var(--gc-size-8); margin-left: auto; }
+.flows-segmented { display: flex; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); overflow: hidden; }
+.flows-segmented button { padding: var(--gc-size-6) var(--gc-size-12); }
+.flows-segmented button[aria-pressed="true"] { background: var(--gc-acbg); color: var(--gc-ac2); }
+.flows-icon-button { display: grid; place-items: center; min-width: var(--gc-size-32); min-height: var(--gc-size-32); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); }
+.flows-icon-button:disabled { color: var(--gc-tx3); }
+.flows-simulation-bar { flex-wrap: wrap; }
+.flows-stepper { flex: none; min-height: var(--gc-size-56); }
+@media (max-width: 900px) { .flows-overview-grid, .flows-form-grid { grid-template-columns: 1fr; } }
 </style>

@@ -59,7 +59,7 @@ export const AGENT_DETAIL_TABS = ['overview', 'timeline', 'events', 'messages', 
 export const AGENT_RUN_SHORT_ID_LENGTH = 8
 export const AGENT_CONSOLE_TABS = ['output', 'commands', 'raw'] as const
 export const AGENT_MAP_LAYOUT = {
-  rootId: 'orchestrator', runPrefix: 'run:', flowPrefix: 'flow:', outputPort: 'out',
+  rootId: 'orchestrator', runPrefix: 'run:', flowPrefix: 'flow:', worktreePrefix: 'worktree:', outputPort: 'out',
   rootX: 48, rootY: 64, flowX: 292, runX: 292, groupedRunX: 536,
   rowGap: 116, shortId: AGENT_RUN_SHORT_ID_LENGTH, runningOrder: 0, reviewOrder: 1, queuedOrder: 2,
 } as const

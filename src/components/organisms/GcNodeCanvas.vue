@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { FLOW_CANVAS, FLOW_COPY, FLOW_GROUPS, FLOW_NODE_TYPES, FLOW_STATUS_ICONS } from '@/constants/flows'
 import type { NodeCanvasGraph, NodeCanvasNode } from '@/types/nodeCanvas'
+import { routeFlow } from '@/composables/flowLayout'
 
 const props = defineProps<{
   graph: NodeCanvasGraph
@@ -66,25 +67,21 @@ const invalidEdges = computed(() => props.mode === 'view' ? [] : props.graph.edg
 const filteredTypes = computed(() => FLOW_NODE_TYPES.filter(type =>
   type.label.toLocaleLowerCase().includes(creatorQuery.value.toLocaleLowerCase())
   || type.type.includes(creatorQuery.value.toLocaleLowerCase())))
-const sceneWidth = computed(() => Math.max(
-  FLOW_CANVAS.nodeWidth + FLOW_CANVAS.fitPadding * 2,
-  ...props.graph.nodes.map(node => node.x + FLOW_CANVAS.nodeWidth + FLOW_CANVAS.fitPadding),
-))
-const sceneHeight = computed(() => Math.max(
-  FLOW_CANVAS.nodeHeight + FLOW_CANVAS.fitPadding * 2,
-  ...props.graph.nodes.map(node => node.y + FLOW_CANVAS.nodeHeight + FLOW_CANVAS.fitPadding),
-))
+const routed = computed(() => routeFlow({ nodes: props.graph.nodes.map(node => ({ ...node, ...position(node) })), edges: props.graph.edges }))
+const routes = computed(() => new Map(routed.value.routes.map(route => [route.id, route])))
+const sceneWidth = computed(() => routed.value.width)
+const sceneHeight = computed(() => routed.value.height)
+watch(() => props.graph.nodes.map(node => `${node.id}:${node.x}:${node.y}`).join('|'), () => void nextTick(fit), { immediate: true })
+
 const deleteEdgePosition = computed(() => {
   const edge = props.graph.edges.find(item => item.id === selectedEdge.value || item.id === hoveredEdge.value)
   if (edge === undefined) return null
   const from = nodes.value.get(edge.from)
   const to = nodes.value.get(edge.to)
   if (from === undefined || to === undefined) return null
-  return {
-    id: edge.id,
-    x: edgeX(from, to),
-    y: edgeY(from, to, edge.port),
-  }
+  const label = routes.value.get(edge.id)?.label
+  return label === undefined ? null : { id: edge.id, x: label.x, y: label.y }
+
 })
 
 function position(node: NodeCanvasNode): { x: number; y: number } {
@@ -96,27 +93,14 @@ function portY(node: NodeCanvasNode, index: number): number {
     + (index - (node.outputs.length - 1) / 2) * FLOW_CANVAS.portOffset
 }
 
-function edgePath(from: NodeCanvasNode, port: string, to: NodeCanvasNode): string {
-  const index = from.outputs.findIndex(output => output.id === port)
-  const x1 = position(from).x + FLOW_CANVAS.nodeWidth
-  const y1 = portY(from, index)
-  const x2 = position(to).x
-  const y2 = position(to).y + FLOW_CANVAS.nodeHeight / 2
-  const bend = Math.max(FLOW_CANVAS.nodeHorizontalGap / 2, Math.abs(x2 - x1) / 2)
-  return `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`
+function edgePath(id: string): string {
+  const points = routes.value.get(id)?.points
+  return points === undefined ? '' : points.map((point, index) =>
+    `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ')
 }
 
-function invalidEdge(id: string): boolean {
-  return invalidEdges.value.some(edge => edge.id === id)
-}
-
-function edgeX(from: NodeCanvasNode, to: NodeCanvasNode): number {
-  return (position(from).x + FLOW_CANVAS.nodeWidth + position(to).x) / 2
-}
-
-function edgeY(from: NodeCanvasNode, to: NodeCanvasNode, port: string): number {
-  const index = from.outputs.findIndex(output => output.id === port)
-  return (portY(from, index) + position(to).y + FLOW_CANVAS.nodeHeight / 2) / 2
+function edgeLabel(id: string): { x: number; y: number } | undefined {
+  return routes.value.get(id)?.label
 }
 
 function pointAt(clientX: number, clientY: number): { x: number; y: number } {
@@ -387,20 +371,21 @@ function changeZoom(direction: -1 | 1): void {
         <template v-for="edge in graph.edges" :key="edge.id">
           <template v-if="nodes.get(edge.from) && nodes.get(edge.to)">
             <path
-              :d="edgePath(nodes.get(edge.from)!, edge.port, nodes.get(edge.to)!)"
+              :d="edgePath(edge.id)"
               class="node-canvas-wire-hit"
               :data-edge="edge.id"
               @click.stop="mode === 'edit' && selectEdge(edge.id)"
               @mouseenter="hoveredEdge = edge.id"
             />
             <path
-              :d="edgePath(nodes.get(edge.from)!, edge.port, nodes.get(edge.to)!)"
+              :d="edgePath(edge.id)"
               class="node-canvas-wire"
               :class="{ taken: edge.taken, selected: selectedEdge === edge.id, invalid: invalidEdge(edge.id) }"
             />
             <text
-              :x="edgeX(nodes.get(edge.from)!, nodes.get(edge.to)!)"
-              :y="edgeY(nodes.get(edge.from)!, nodes.get(edge.to)!, edge.port) - FLOW_CANVAS.grid / 2"
+              v-if="mode === 'view'"
+              :x="edgeLabel(edge.id)?.x"
+              :y="edgeLabel(edge.id)?.y"
               class="node-canvas-wire-label"
             >{{ edge.label }}{{ edge.takenCount ? ` · ${edge.takenCount}` : '' }}</text>
           </template>
@@ -463,7 +448,7 @@ function changeZoom(direction: -1 | 1): void {
         :style="{ left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` }"
       />
       <button
-        v-if="mode === 'edit' && deleteEdgePosition"
+        v-if="mode === 'edit' && selectedEdge && deleteEdgePosition"
         type="button"
         class="node-canvas-edge-delete"
         :style="{ left: `${deleteEdgePosition.x}px`, top: `${deleteEdgePosition.y}px` }"
@@ -472,10 +457,10 @@ function changeZoom(direction: -1 | 1): void {
       >×</button>
     </div>
     <div class="node-canvas-tools">
-      <GcButton v-if="mode === 'edit'" size="row" :aria-label="FLOW_COPY.creator" data-ui="flow.add-node" @click="openCreator()">+</GcButton>
-      <GcButton size="row" :aria-label="FLOW_COPY.zoomOut" @click="changeZoom(-1)">−</GcButton>
-      <GcButton size="row" :aria-label="FLOW_COPY.zoomIn" @click="changeZoom(1)">+</GcButton>
-      <GcButton size="row" :aria-label="FLOW_COPY.fit" @click="fit">{{ FLOW_COPY.fit }}</GcButton>
+      <GcButton v-if="mode === 'edit'" size="row" :aria-label="FLOW_COPY.creator" data-ui="flow.add-node" @click="openCreator()">{{ FLOW_COPY.creator }}</GcButton>
+      <GcButton  :aria-label="FLOW_COPY.zoomOut" @click="changeZoom(-1)">−</GcButton>
+      <GcButton  :aria-label="FLOW_COPY.zoomIn" @click="changeZoom(1)">+</GcButton>
+      <GcButton  :aria-label="FLOW_COPY.fit" @click="fit">{{ FLOW_COPY.fit }}</GcButton>
       <GcButton v-if="mode === 'edit'" size="row" :aria-label="FLOW_COPY.autoLayout" @click="emit('layout')">{{ FLOW_COPY.autoLayout }}</GcButton>
     </div>
     <ul v-if="invalidEdges.length" class="node-canvas-problems">

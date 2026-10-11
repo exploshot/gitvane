@@ -11,11 +11,10 @@ export const FLOW_CANVAS = {
   nodeHeight: 92,
   grid: 16,
   portSize: 24,
-  portOffset: 14,
-  nodeHorizontalGap: 80,
+  portOffset: 34,
+  nodeHorizontalGap: 180,
   nodeVerticalGap: 96,
-  layoutColumns: 20,
-  minZoom: 0.5,
+  minZoom: 0.2,
   maxZoom: 2,
   zoomStep: 0.1,
   initialZoom: 1,
@@ -55,6 +54,7 @@ export const FLOW_MAX_YAML_BYTES = 250_000
 export const FLOW_MAX_POSITION = 6_000
 export const FLOW_ID_PREFIX = 'flow-'
 export const FLOW_EXECUTION_POLL_MS = 1_000
+export const FLOW_YAML_VALIDATION_DELAY_MS = 400
 export const FLOW_MILLIS_PER_SECOND = 1_000
 export const FLOW_BUILTIN_ID = 'implement-review-deliver'
 export const FLOW_DELIVERY_INTEGRATE = 'delivery.integrate' as FlowNodeType
@@ -123,6 +123,8 @@ export const FLOW_COPY = {
   bytes: 'bytes',
   visual: 'Visual',
   yaml: 'YAML',
+  editorMode: 'Editor mode',
+  chooseOutcome: 'Choose outcome',
   applyYaml: 'Apply YAML',
   saveDraft: 'Save draft',
   saveVersion: 'Save version',

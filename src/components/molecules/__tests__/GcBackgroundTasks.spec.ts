@@ -39,6 +39,21 @@ describe('GcBackgroundTasks', () => {
     expect(panel()?.textContent).toContain(BACKGROUND_TASK_COPY.label('pr-sync', 'group/project'))
   })
 
+  it('shows queued jobs separately and deduplicates identical diff rows', async () => {
+    const { tasks, wrapper } = setup()
+    const first = tasks.begin({ kind: 'diff', repoPath: '/repo', detail: 'dirty.txt', phase: 'queued' })
+    const second = tasks.begin({ kind: 'diff', repoPath: '/repo', detail: 'dirty.txt', phase: 'queued' })
+    expect(second).toBe(first)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    await wrapper.get(TRIGGER).trigger('click')
+    expect(panel()?.querySelectorAll('[data-ui="background-tasks.queued-task"]')).toHaveLength(1)
+    expect(panel()?.querySelectorAll('[data-ui="background-tasks.task"]')).toHaveLength(0)
+    tasks.setPhase(first, 'running')
+    await nextTick()
+    expect(panel()?.querySelectorAll('[data-ui="background-tasks.queued-task"]')).toHaveLength(0)
+    expect(panel()?.querySelectorAll('[data-ui="background-tasks.task"]')).toHaveLength(1)
+  })
+
   it('shows a workspace restore in Background jobs until it settles', async () => {
     const { tasks, wrapper } = setup()
     const task = tasks.begin({ kind: 'workspace-restore', repoPath: '/repo' })

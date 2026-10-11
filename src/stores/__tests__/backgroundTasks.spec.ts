@@ -29,6 +29,31 @@ describe('background tasks store', () => {
     expect(tasks.failures).toHaveLength(0)
   })
 
+  it('keeps one visible row until both identical requests settle', async () => {
+    const tasks = useBackgroundTasksStore()
+    const first = tasks.begin({ kind: 'diff', repoPath: REPO, detail: 'dirty.txt' })
+    const second = tasks.begin({ kind: 'diff', repoPath: REPO, detail: 'dirty.txt' })
+    expect(second).toBe(first)
+    expect(tasks.tasks).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    expect(tasks.running).toHaveLength(1)
+    tasks.settle(first)
+    expect(tasks.running).toHaveLength(1)
+    tasks.settle(second)
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it('keeps queued and running jobs in separate snapshots', async () => {
+    const tasks = useBackgroundTasksStore()
+    const queued = tasks.begin({ kind: 'diff', repoPath: REPO, phase: 'queued' })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    expect(tasks.queued.map(task => task.id)).toEqual([queued])
+    expect(tasks.running).toHaveLength(0)
+    tasks.setPhase(queued, 'running')
+    expect(tasks.queued).toHaveLength(0)
+    expect(tasks.running.map(task => task.id)).toEqual([queued])
+  })
+
   it('never reveals a task that settles inside the reveal delay', async () => {
     const tasks = useBackgroundTasksStore()
     const id = tasks.begin({ kind: 'refresh', repoPath: REPO })

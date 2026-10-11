@@ -15,7 +15,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTask, BackgroundTaskFailure } from '@/stores/backgroundTasks'
 
 const store = useBackgroundTasksStore()
-const { running, failures } = storeToRefs(store)
+const { running, queued, failures } = storeToRefs(store)
 const open = ref(false)
 const trigger = ref<HTMLButtonElement | null>(null)
 const panel = ref<HTMLElement | null>(null)
@@ -29,12 +29,13 @@ let tick: ReturnType<typeof setInterval> | undefined
 let announceTimer: ReturnType<typeof setTimeout> | undefined
 let lastAnnouncedAt: number | null = null
 
-const current = computed(() => running.value[0] ?? null)
-const others = computed(() => Math.max(0, running.value.length - 1))
-const visible = computed(() => open.value || running.value.length > 0 || failures.value.length > 0)
+const current = computed(() => running.value[0] ?? queued.value[0] ?? null)
+const others = computed(() => Math.max(0, running.value.length + queued.value.length - 1))
+const visible = computed(() => open.value || running.value.length > 0 || queued.value.length > 0 || failures.value.length > 0)
 const summary = computed(() => {
   const task = current.value
-  if (task !== null) return copy.announceRunning(label(task), others.value)
+  if (task !== null) return task.phase === 'queued'
+    ? copy.announceQueued(label(task), others.value) : copy.announceRunning(label(task), others.value)
   const failure = failures.value[0]
   return failure === undefined ? copy.idle : copy.announceFailure(failureLabel(failure), failure.message)
 })
@@ -162,7 +163,8 @@ onBeforeUnmount(() => {
       @click="toggle" @keydown="onTriggerKeydown"
     >
       <template v-if="current !== null">
-        <GcIcon name="spinner" size="tiny" class="motion-safe:animate-spin" aria-hidden="true" />
+        <GcIcon v-if="current.phase === 'running'" name="spinner" size="tiny" class="motion-safe:animate-spin" aria-hidden="true" />
+        <span v-else class="font-mono text-tx3" aria-hidden="true">{{ copy.queued }}</span>
         <span class="truncate" data-ui="background-tasks.label">{{ label(current) }}</span>
         <span v-if="percent(current) !== null" data-ui="background-tasks.status-progress"
           class="h-1 w-gc-48 shrink-0 overflow-hidden rounded-full bg-bd" aria-hidden="true">
@@ -192,7 +194,7 @@ onBeforeUnmount(() => {
         @keydown="onPanelKeydown"
       >
         <h2 :id="headingId" class="px-gc-4 pb-gc-6 text-gc-11 font-semibold uppercase text-tx3">{{ copy.heading }}</h2>
-        <p v-if="running.length === 0 && failures.length === 0" class="px-gc-4 py-gc-6 text-tx3" data-ui="background-tasks.idle">{{ copy.idle }}</p>
+        <p v-if="running.length === 0 && queued.length === 0 && failures.length === 0" class="px-gc-4 py-gc-6 text-tx3" data-ui="background-tasks.idle">{{ copy.idle }}</p>
         <ul v-if="running.length > 0" :aria-label="copy.running" class="flex flex-col gap-gc-2">
           <li v-for="task in running" :key="task.id" data-ui="background-tasks.task" class="flex flex-col gap-gc-4 rounded-gc-4 px-gc-4 py-gc-6">
             <div class="flex min-w-0 items-center gap-gc-6">
@@ -221,6 +223,15 @@ onBeforeUnmount(() => {
             </span>
           </li>
         </ul>
+        <template v-if="queued.length > 0">
+          <h3 class="px-gc-4 pb-gc-4 pt-gc-8 text-gc-11 font-semibold uppercase text-tx3">{{ copy.queued }}</h3>
+          <ul :aria-label="copy.queued" class="flex flex-col gap-gc-2">
+            <li v-for="task in queued" :key="task.id" data-ui="background-tasks.queued-task" class="flex min-w-0 items-center gap-gc-6 rounded-gc-4 px-gc-4 py-gc-6">
+              <span class="min-w-0 flex-1 truncate">{{ label(task) }}</span>
+              <span class="shrink-0 font-mono text-tx3">{{ copy.elapsed(now - task.startedAt) }}</span>
+            </li>
+          </ul>
+        </template>
         <template v-if="failures.length > 0">
           <h3 class="px-gc-4 pb-gc-4 pt-gc-8 text-gc-11 font-semibold uppercase text-tx3">{{ copy.failures }}</h3>
           <ul :aria-label="copy.failures" class="flex flex-col gap-gc-2">

@@ -111,6 +111,7 @@ type RefChanges = Arc<Mutex<Option<BTreeSet<String>>>>;
 type SpawnedWatchWorker = (Arc<AtomicBool>, WatchWorker, Option<RefChanges>);
 
 struct Subscription {
+    repo_path: String,
     stop: Arc<AtomicBool>,
     worker: Option<WatchWorker>,
     directories: usize,
@@ -247,6 +248,9 @@ impl Drop for Subscription {
                 Ok(Err(error)) => eprintln!("repository watcher stopped with an error: {error}"),
                 Err(_) => eprintln!("repository watcher worker did not complete"),
             }
+        }
+        if let Err(error) = crate::reads::watch_stopped(&self.repo_path) {
+            eprintln!("{error}");
         }
     }
 }
@@ -510,17 +514,26 @@ impl RepositoryWatchService {
             recovery_ancestors,
             recovery_watch_roots,
         )?;
-        let (stop, worker, ref_changes) = self.spawn_watch_worker(
+        crate::reads::watch_started(repo_path, subscription)?;
+        let spawned = self.spawn_watch_worker(
             repo_path,
             generation,
             subscription,
             &paths,
             watched_paths,
             coverage,
-        )?;
+        );
+        let (stop, worker, ref_changes) = match spawned {
+            Ok(worker) => worker,
+            Err(error) => {
+                crate::reads::watch_stopped(repo_path)?;
+                return Err(error);
+            }
+        };
         state.subscriptions.insert(
             subscription,
             Subscription {
+                repo_path: repo_path.to_owned(),
                 stop,
                 worker: Some(worker),
                 directories: paths.len() + reserved_recovery_paths,
@@ -555,6 +568,7 @@ impl RepositoryWatchService {
         let last_error = Arc::new(Mutex::new(None::<String>));
         let callback_error = Arc::clone(&last_error);
         let callback_stop = Arc::clone(&stop);
+        let callback_repo_path = repo_path.to_owned();
         let topology_changed = Arc::new(AtomicBool::new(false));
         let callback_topology = Arc::clone(&topology_changed);
         let ref_changes: Option<RefChanges> =
@@ -648,6 +662,11 @@ impl RepositoryWatchService {
                         }
                     }
                 }
+                if let Err(error) = crate::reads::watch_changed(&callback_repo_path) {
+                    record_callback_error(&callback_error, &error.to_string());
+                    callback_stop.store(true, Ordering::Release);
+                    return;
+                }
                 match sender.try_send(()) {
                     Ok(()) | Err(mpsc::TrySendError::Full(())) => {}
                     Err(mpsc::TrySendError::Disconnected(())) => {
@@ -676,6 +695,7 @@ impl RepositoryWatchService {
         let policy = self.profile.policy();
         let worker_context =
             RecoveryWorker { policy, watcher, recovery, ref_changes: ref_changes.clone() };
+        let worker_repo_path = repo_path.to_owned();
         let worker = std::thread::Builder::new()
             .name(format!("gitvane-watch-{subscription}"))
             .spawn(move || {
@@ -688,6 +708,9 @@ impl RepositoryWatchService {
                     event_template,
                     worker_context,
                 );
+                if let Err(error) = crate::reads::watch_finished(&worker_repo_path, subscription) {
+                    eprintln!("{error}");
+                }
                 if let Err(error) = &result {
                     eprintln!("repository watcher stopped with an error: {error}");
                     if let Some(state) = state.upgrade() {

@@ -16,7 +16,7 @@ use shared_types::{
 };
 
 use crate::{
-    repository::{git_err, open_repository},
+    repository::{git_err, open_repository, with_read_repository},
     validation::{existing_repo_file_metadata_raw, validated_diff_path, validated_oid},
 };
 
@@ -356,35 +356,36 @@ fn selectable_diff(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
-    let repo = open_repository(repo_path)?;
-    let snapshot = crate::staging::snapshot(&repo)?;
-    let diff = live_diff(&repo, staged, false)?;
-    let mut files = collect_diff_files(&diff, checkpoint)?;
-    for (file_index, file) in files.iter_mut().enumerate() {
-        checkpoint()?;
-        if file.hunks.is_empty() {
-            continue;
-        }
-        let mut patch = git2::Patch::from_diff(&diff, file_index)
-            .map_err(|err| git_err("selection_patch", err))?
-            .ok_or_else(crate::staging::selection_error)?;
-        let patch_oid = patch_identity(&mut patch)?;
-        for (hunk_index, hunk) in file.hunks.iter_mut().enumerate() {
+    with_read_repository(repo_path, |repo| {
+        let snapshot = crate::staging::snapshot(&repo)?;
+        let diff = live_diff(&repo, staged, false)?;
+        let mut files = collect_diff_files(&diff, checkpoint)?;
+        for (file_index, file) in files.iter_mut().enumerate() {
             checkpoint()?;
-            hunk.selection = Some(shared_types::HunkSelection {
-                id: selection_id(&snapshot, &patch_oid, hunk_index, staged)?,
-                lines: shared_types::HunkLineSelection::WholeHunk,
-            });
+            if file.hunks.is_empty() {
+                continue;
+            }
+            let mut patch = git2::Patch::from_diff(&diff, file_index)
+                .map_err(|err| git_err("selection_patch", err))?
+                .ok_or_else(crate::staging::selection_error)?;
+            let patch_oid = patch_identity(&mut patch)?;
+            for (hunk_index, hunk) in file.hunks.iter_mut().enumerate() {
+                checkpoint()?;
+                hunk.selection = Some(shared_types::HunkSelection {
+                    id: selection_id(&snapshot, &patch_oid, hunk_index, staged)?,
+                    lines: shared_types::HunkLineSelection::WholeHunk,
+                });
+            }
         }
-    }
-    let target = if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
-    checkpoint()?;
-    attach_selected_context(&repo, &diff, &mut files, &target, None, None)?;
-    checkpoint()?;
-    if snapshot != crate::staging::snapshot(&repo)? {
-        return Err(crate::staging::selection_error());
-    }
-    Ok(files)
+        let target = if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
+        checkpoint()?;
+        attach_selected_context(&repo, &diff, &mut files, &target, None, None)?;
+        checkpoint()?;
+        if snapshot != crate::staging::snapshot(&repo)? {
+            return Err(crate::staging::selection_error());
+        }
+        Ok(files)
+    })
 }
 
 pub(crate) fn live_diff<'repo>(
@@ -473,19 +474,21 @@ fn tree_diff_files(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
-    let repo = open_repository(repo_path)?;
-    let diff = tree_diff(&repo, old_sha, new_sha)?;
-    let mut files = collect_diff_files(&diff, checkpoint)?;
-    let target = match old_sha {
-        Some(old_sha) => {
-            DiffTarget::TreeToTree { old_sha: old_sha.to_string(), new_sha: new_sha.to_string() }
-        }
-        None => DiffTarget::EmptyTreeToTree { new_sha: new_sha.to_string() },
-    };
-    checkpoint()?;
-    attach_selected_context(&repo, &diff, &mut files, &target, None, None)?;
-    checkpoint()?;
-    Ok(files)
+    with_read_repository(repo_path, |repo| {
+        let diff = tree_diff(&repo, old_sha, new_sha)?;
+        let mut files = collect_diff_files(&diff, checkpoint)?;
+        let target = match old_sha {
+            Some(old_sha) => DiffTarget::TreeToTree {
+                old_sha: old_sha.to_string(),
+                new_sha: new_sha.to_string(),
+            },
+            None => DiffTarget::EmptyTreeToTree { new_sha: new_sha.to_string() },
+        };
+        checkpoint()?;
+        attach_selected_context(&repo, &diff, &mut files, &target, None, None)?;
+        checkpoint()?;
+        Ok(files)
+    })
 }
 
 pub(crate) fn workdir_diff<'repo>(
@@ -519,15 +522,16 @@ fn workdir_diff_files(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
-    let repo = open_repository(repo_path)?;
-    let diff = workdir_diff(&repo, sha)?;
-    cache_workdir_renames(&repo, repo_path, sha, &diff)?;
-    let mut files = collect_diff_files(&diff, checkpoint)?;
-    let target = DiffTarget::TreeToWorkdir { sha: sha.to_string() };
-    checkpoint()?;
-    attach_selected_context(&repo, &diff, &mut files, &target, None, None)?;
-    checkpoint()?;
-    Ok(files)
+    with_read_repository(repo_path, |repo| {
+        let diff = workdir_diff(&repo, sha)?;
+        cache_workdir_renames(&repo, repo_path, sha, &diff)?;
+        let mut files = collect_diff_files(&diff, checkpoint)?;
+        let target = DiffTarget::TreeToWorkdir { sha: sha.to_string() };
+        checkpoint()?;
+        attach_selected_context(&repo, &diff, &mut files, &target, None, None)?;
+        checkpoint()?;
+        Ok(files)
+    })
 }
 
 pub fn get_worktree_wip_diff(
@@ -677,29 +681,34 @@ pub fn list_diff_files_filtered_with_checkpoint(
     tracked_only: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<DiffFileSummary>, Error> {
-    let repo = open_repository(repo_path)?;
-    let diff = match target {
-        DiffTarget::WorkdirToIndex => live_diff_with_untracked(&repo, false, false, !tracked_only)?,
-        DiffTarget::IndexToHead => live_diff(&repo, true, false)?,
-        DiffTarget::TreeToTree { old_sha, new_sha } => tree_diff(&repo, Some(old_sha), new_sha)?,
-        DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha)?,
-        DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha)?,
-    };
-    if let DiffTarget::TreeToWorkdir { sha } = target {
-        cache_workdir_renames(&repo, repo_path, sha, &diff)?;
-    }
-    checkpoint()?;
-    diff.deltas()
-        .map(|delta| {
-            checkpoint()?;
-            Ok(DiffFileSummary {
-                old_path: delta.old_file().path_bytes().map(crate::path_identity::encode),
-                new_path: delta.new_file().path_bytes().map(crate::path_identity::encode),
-                status: file_status(delta.status()),
-                identity: summary_identity(&repo, target, &delta)?,
+    with_read_repository(repo_path, |repo| {
+        let diff = match target {
+            DiffTarget::WorkdirToIndex => {
+                live_diff_with_untracked(&repo, false, false, !tracked_only)?
+            }
+            DiffTarget::IndexToHead => live_diff(&repo, true, false)?,
+            DiffTarget::TreeToTree { old_sha, new_sha } => {
+                tree_diff(&repo, Some(old_sha), new_sha)?
+            }
+            DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha)?,
+            DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha)?,
+        };
+        if let DiffTarget::TreeToWorkdir { sha } = target {
+            cache_workdir_renames(&repo, repo_path, sha, &diff)?;
+        }
+        checkpoint()?;
+        diff.deltas()
+            .map(|delta| {
+                checkpoint()?;
+                Ok(DiffFileSummary {
+                    old_path: delta.old_file().path_bytes().map(crate::path_identity::encode),
+                    new_path: delta.new_file().path_bytes().map(crate::path_identity::encode),
+                    status: file_status(delta.status()),
+                    identity: summary_identity(&repo, target, &delta)?,
+                })
             })
-        })
-        .collect()
+            .collect()
+    })
 }
 
 fn summary_identity(
@@ -856,127 +865,128 @@ fn get_diff_path_validated(
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
     let requested = validated_diff_path(path)?;
-    let repo = open_repository(repo_path)?;
-    let staged = matches!(target, DiffTarget::IndexToHead);
-    let live = matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead);
-    let snapshot = if live { Some(crate::staging::snapshot(&repo)?) } else { None };
-    let mut diff = pathspec_diff(&repo, target, &[path])?;
-    if !path.ends_with('/')
-        && let DiffTarget::TreeToWorkdir { sha } = target
-        && let Some(index) = selected_delta_index(&diff, Some(path))?
-    {
-        let delta = diff.get_delta(index).ok_or_else(missing_diff_file)?;
-        if matches!(delta.status(), Delta::Added | Delta::Deleted) {
-            let partner = match cached_rename_partner(&repo, repo_path, sha, path)? {
-                Some(partner) => partner,
-                None => {
-                    let mut partner = None;
-                    for cross_directory in [false, true] {
-                        let candidates = workdir_rename_candidates(
-                            &repo,
-                            sha,
-                            path,
-                            delta.status(),
-                            cross_directory,
-                            checkpoint,
-                        )?;
-                        let mut paths = Vec::with_capacity(candidates.len() + 1);
-                        paths.push(path);
-                        paths.extend(candidates.iter().map(String::as_str));
-                        let candidate_diff = pathspec_diff(&repo, target, &paths)?;
-                        let candidate_index = selected_delta_index(&candidate_diff, Some(path))?;
-                        if let Some(candidate_index) = candidate_index {
-                            let candidate = candidate_diff
-                                .get_delta(candidate_index)
-                                .ok_or_else(missing_diff_file)?;
-                            if candidate.status() == Delta::Renamed {
-                                let other = if delta.status() == Delta::Added {
-                                    candidate.old_file().path_bytes()
-                                } else {
-                                    candidate.new_file().path_bytes()
+    with_read_repository(repo_path, |repo| {
+        let staged = matches!(target, DiffTarget::IndexToHead);
+        let live = matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead);
+        let snapshot = if live { Some(crate::staging::snapshot(&repo)?) } else { None };
+        let mut diff = pathspec_diff(&repo, target, &[path])?;
+        if !path.ends_with('/')
+            && let DiffTarget::TreeToWorkdir { sha } = target
+            && let Some(index) = selected_delta_index(&diff, Some(path))?
+        {
+            let delta = diff.get_delta(index).ok_or_else(missing_diff_file)?;
+            if matches!(delta.status(), Delta::Added | Delta::Deleted) {
+                let partner = match cached_rename_partner(&repo, repo_path, sha, path)? {
+                    Some(partner) => partner,
+                    None => {
+                        let mut partner = None;
+                        for cross_directory in [false, true] {
+                            let candidates = workdir_rename_candidates(
+                                &repo,
+                                sha,
+                                path,
+                                delta.status(),
+                                cross_directory,
+                                checkpoint,
+                            )?;
+                            let mut paths = Vec::with_capacity(candidates.len() + 1);
+                            paths.push(path);
+                            paths.extend(candidates.iter().map(String::as_str));
+                            let candidate_diff = pathspec_diff(&repo, target, &paths)?;
+                            let candidate_index =
+                                selected_delta_index(&candidate_diff, Some(path))?;
+                            if let Some(candidate_index) = candidate_index {
+                                let candidate = candidate_diff
+                                    .get_delta(candidate_index)
+                                    .ok_or_else(missing_diff_file)?;
+                                if candidate.status() == Delta::Renamed {
+                                    let other = if delta.status() == Delta::Added {
+                                        candidate.old_file().path_bytes()
+                                    } else {
+                                        candidate.new_file().path_bytes()
+                                    }
+                                    .ok_or_else(missing_diff_file)?;
+                                    partner = Some(crate::path_identity::encode(other));
+                                    break;
                                 }
-                                .ok_or_else(missing_diff_file)?;
-                                partner = Some(crate::path_identity::encode(other));
-                                break;
                             }
                         }
+                        cache_selected_rename(&repo, repo_path, sha, path, partner.as_deref())?;
+                        partner
                     }
-                    cache_selected_rename(&repo, repo_path, sha, path, partner.as_deref())?;
-                    partner
+                };
+                if let Some(partner) = partner {
+                    diff = pathspec_diff(&repo, target, &[path, &partner])?;
                 }
-            };
-            if let Some(partner) = partner {
-                diff = pathspec_diff(&repo, target, &[path, &partner])?;
             }
         }
-    }
-    if (!matches!(target, DiffTarget::TreeToWorkdir { .. }) || path.ends_with('/'))
-        && diff.deltas().any(|delta| matches!(delta.status(), Delta::Added | Delta::Deleted))
-    {
-        checkpoint()?;
-        let pairs = rename_pairs(&repo, target, snapshot, checkpoint)?;
-        let mut paths = vec![path.to_owned()];
-        for (old, new) in pairs {
+        if (!matches!(target, DiffTarget::TreeToWorkdir { .. }) || path.ends_with('/'))
+            && diff.deltas().any(|delta| matches!(delta.status(), Delta::Added | Delta::Deleted))
+        {
             checkpoint()?;
-            if path_component_matches(&old, &requested, path.ends_with('/'))?
-                || path_component_matches(&new, &requested, path.ends_with('/'))?
-            {
-                paths.push(old);
-                paths.push(new);
-            }
-        }
-        if paths.len() > 1 {
-            diff = pathspec_diff(
-                &repo,
-                target,
-                &paths.iter().map(String::as_str).collect::<Vec<_>>(),
-            )?;
-        }
-    }
-    let descendants = diff.deltas().any(|delta| {
-        [delta.old_file().path(), delta.new_file().path()]
-            .into_iter()
-            .flatten()
-            .any(|candidate| candidate != requested.as_path() && candidate.starts_with(&requested))
-    });
-    let selected = if path.ends_with('/') || descendants {
-        None
-    } else {
-        selected_delta_index(&diff, Some(path))?
-    };
-    let mut files = match selected {
-        Some(index) => collect_diff_file_at(&diff, index, checkpoint)?,
-        None => collect_diff_files(&diff, checkpoint)?,
-    };
-    if let Some(snapshot) = snapshot {
-        for (file_index, file) in files.iter_mut().enumerate() {
-            checkpoint()?;
-            if file.hunks.is_empty() {
-                continue;
-            }
-            let patch_index = match selected {
-                Some(index) => index,
-                None => file_index,
-            };
-            let mut patch = git2::Patch::from_diff(&diff, patch_index)
-                .map_err(|err| git_err("selection_patch", err))?
-                .ok_or_else(crate::staging::selection_error)?;
-            let patch_oid = patch_identity(&mut patch)?;
-            for (hunk_index, hunk) in file.hunks.iter_mut().enumerate() {
+            let pairs = rename_pairs(&repo, target, snapshot, checkpoint)?;
+            let mut paths = vec![path.to_owned()];
+            for (old, new) in pairs {
                 checkpoint()?;
-                hunk.selection = Some(shared_types::HunkSelection {
-                    id: selection_id(&snapshot, &patch_oid, hunk_index, staged)?,
-                    lines: shared_types::HunkLineSelection::WholeHunk,
-                });
+                if path_component_matches(&old, &requested, path.ends_with('/'))?
+                    || path_component_matches(&new, &requested, path.ends_with('/'))?
+                {
+                    paths.push(old);
+                    paths.push(new);
+                }
+            }
+            if paths.len() > 1 {
+                diff = pathspec_diff(
+                    &repo,
+                    target,
+                    &paths.iter().map(String::as_str).collect::<Vec<_>>(),
+                )?;
             }
         }
-        if snapshot != crate::staging::snapshot(&repo)? {
-            return Err(crate::staging::selection_error());
+        let descendants = diff.deltas().any(|delta| {
+            [delta.old_file().path(), delta.new_file().path()].into_iter().flatten().any(
+                |candidate| candidate != requested.as_path() && candidate.starts_with(&requested),
+            )
+        });
+        let selected = if path.ends_with('/') || descendants {
+            None
+        } else {
+            selected_delta_index(&diff, Some(path))?
+        };
+        let mut files = match selected {
+            Some(index) => collect_diff_file_at(&diff, index, checkpoint)?,
+            None => collect_diff_files(&diff, checkpoint)?,
+        };
+        if let Some(snapshot) = snapshot {
+            for (file_index, file) in files.iter_mut().enumerate() {
+                checkpoint()?;
+                if file.hunks.is_empty() {
+                    continue;
+                }
+                let patch_index = match selected {
+                    Some(index) => index,
+                    None => file_index,
+                };
+                let mut patch = git2::Patch::from_diff(&diff, patch_index)
+                    .map_err(|err| git_err("selection_patch", err))?
+                    .ok_or_else(crate::staging::selection_error)?;
+                let patch_oid = patch_identity(&mut patch)?;
+                for (hunk_index, hunk) in file.hunks.iter_mut().enumerate() {
+                    checkpoint()?;
+                    hunk.selection = Some(shared_types::HunkSelection {
+                        id: selection_id(&snapshot, &patch_oid, hunk_index, staged)?,
+                        lines: shared_types::HunkLineSelection::WholeHunk,
+                    });
+                }
+            }
+            if snapshot != crate::staging::snapshot(&repo)? {
+                return Err(crate::staging::selection_error());
+            }
         }
-    }
-    checkpoint()?;
-    attach_selected_context(&repo, &diff, &mut files, target, None, selected)?;
-    Ok(files)
+        checkpoint()?;
+        attach_selected_context(&repo, &diff, &mut files, target, None, selected)?;
+        Ok(files)
+    })
 }
 
 fn rename_pairs(

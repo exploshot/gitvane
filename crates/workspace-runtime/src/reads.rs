@@ -14,8 +14,11 @@ use shared_types::{MergeConflict, RebasePause, RebasePlan, RebaseRecoveryListing
 use shared_types::{
     SubmoduleInspection, SubmoduleListing, Worktree, WorktreeState, WorktreeStateRead,
 };
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
+use tokio::sync::watch;
 
 use git_engine::GitEnvironmentPolicy;
 use serde::{Deserialize, Serialize};
@@ -23,7 +26,8 @@ use shared_errors::Error;
 use shared_types::{
     BranchRef, CommitNode, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
     DiffTarget, FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphSeedFilter,
-    HistorySearchOutcome, HistorySearchRequest, JobId, RepositoryStatus, WorkingFileRead,
+    HistorySearchOutcome, HistorySearchRequest, JobCancellationReason, JobId, RepositoryStatus,
+    WorkingFileRead,
 };
 
 use crate::graph_cache::GraphCacheService;
@@ -435,7 +439,7 @@ impl ReadOperation {
             Self::CurrentFileHotspots { .. } | Self::FileHotspots { .. } => {
                 GitOperationKind::HeavyRead
             }
-            Self::Coupling { .. } => GitOperationKind::HeavyRead,
+            Self::Coupling { .. } => GitOperationKind::BackgroundRead,
             Self::CommitIndexStatus { .. } | Self::CommitPosition { .. } => GitOperationKind::Read,
             Self::CommitIndexProgress { .. }
             | Self::CommitRange { .. }
@@ -467,7 +471,7 @@ impl ReadOperation {
             Self::WorktreeStates { .. } => GitOperationKind::Read,
             Self::Submodules { .. } => GitOperationKind::Read,
             Self::SubmoduleInspection { .. } => GitOperationKind::HeavyRead,
-            Self::Subtrees { .. } => GitOperationKind::HeavyRead,
+            Self::Subtrees { .. } => GitOperationKind::BackgroundRead,
             Self::Stashes { .. } => GitOperationKind::Read,
             Self::HistoryPurges { .. } => GitOperationKind::Read,
             Self::HistorySize { .. } => GitOperationKind::HeavyRead,
@@ -486,12 +490,12 @@ impl ReadOperation {
             Self::Status { .. } => GitOperationKind::Read,
             Self::StatusSnapshot { .. } => GitOperationKind::Read,
             Self::ChangeToken { .. } => GitOperationKind::Refresh,
-            Self::Diff { .. } => GitOperationKind::HeavyRead,
+            Self::Diff { .. } => GitOperationKind::Read,
             Self::WorktreeWipDiff { .. } => GitOperationKind::HeavyRead,
-            Self::DiffFiles { .. } => GitOperationKind::HeavyRead,
+            Self::DiffFiles { .. } => GitOperationKind::Read,
             Self::DiffStats { .. } => GitOperationKind::Read,
-            Self::DiffFile { .. } => GitOperationKind::HeavyRead,
-            Self::DiffPath { .. } => GitOperationKind::HeavyRead,
+            Self::DiffFile { .. } => GitOperationKind::Read,
+            Self::DiffPath { .. } => GitOperationKind::Read,
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
             Self::WorkingFile { .. } => GitOperationKind::Read,
             Self::FileHistory { .. } | Self::FileAtRevision { .. } | Self::FileBlame { .. } => {
@@ -759,7 +763,332 @@ pub struct LaneReadRequest {
     pub lane: JobLane,
 }
 
+const READ_CACHE_CAPACITY: usize = 8;
+const SUPERSEDED_INFLIGHT_SEQUENCE: u32 = 0;
+
+#[derive(Clone, Copy)]
+struct WatchEpoch {
+    subscriptions: usize,
+    revision: u64,
+    healthy: bool,
+    latest_subscription: u32,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct MetadataStamp {
+    bytes: u64,
+    modified: SystemTime,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct ReadCacheKey {
+    repository: PathBuf,
+    operation: String,
+    revision: u64,
+    index: Option<MetadataStamp>,
+    head: Option<MetadataStamp>,
+}
+
+static WATCH_EPOCHS: OnceLock<Mutex<HashMap<PathBuf, WatchEpoch>>> = OnceLock::new();
+static READ_CACHE: OnceLock<Mutex<VecDeque<(ReadCacheKey, ReadResult)>>> = OnceLock::new();
+
+fn watch_epochs() -> &'static Mutex<HashMap<PathBuf, WatchEpoch>> {
+    WATCH_EPOCHS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn read_cache() -> &'static Mutex<VecDeque<(ReadCacheKey, ReadResult)>> {
+    READ_CACHE.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+pub(crate) fn watch_started(path: &str, subscription: u32) -> Result<(), Error> {
+    let mut epochs = watch_epochs().lock().map_err(|_| Error::Ipc {
+        detail: "read watch revision registry is unavailable".to_owned(),
+    })?;
+    let entry = epochs.entry(PathBuf::from(path)).or_insert(WatchEpoch {
+        subscriptions: 0,
+        revision: 0,
+        healthy: true,
+        latest_subscription: subscription,
+    });
+    entry.healthy = true;
+    entry.latest_subscription = subscription;
+    entry.subscriptions = entry.subscriptions.checked_add(1).ok_or_else(|| Error::Ipc {
+        detail: "read watch subscription count is exhausted".to_owned(),
+    })?;
+    entry.revision = entry
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| Error::Ipc { detail: "read watch revision is exhausted".to_owned() })?;
+    Ok(())
+}
+
+pub(crate) fn watch_stopped(path: &str) -> Result<(), Error> {
+    let mut epochs = watch_epochs().lock().map_err(|_| Error::Ipc {
+        detail: "read watch revision registry is unavailable".to_owned(),
+    })?;
+    let entry = epochs
+        .get_mut(&PathBuf::from(path))
+        .ok_or_else(|| Error::Ipc { detail: "read watch subscription is missing".to_owned() })?;
+    entry.subscriptions = entry.subscriptions.checked_sub(1).ok_or_else(|| Error::Ipc {
+        detail: "read watch subscription count is inconsistent".to_owned(),
+    })?;
+    if entry.subscriptions == 0 {
+        epochs.remove(&PathBuf::from(path));
+        let mut cached = read_cache()
+            .lock()
+            .map_err(|_| Error::Ipc { detail: "read result cache is unavailable".to_owned() })?;
+        cached.retain(|(key, _)| key.repository != Path::new(path));
+    }
+    Ok(())
+}
+
+pub(crate) fn watch_finished(path: &str, subscription: u32) -> Result<(), Error> {
+    let mut epochs = watch_epochs().lock().map_err(|_| Error::Ipc {
+        detail: "read watch revision registry is unavailable".to_owned(),
+    })?;
+    if let Some(epoch) = epochs.get_mut(&PathBuf::from(path)) {
+        if epoch.latest_subscription != subscription {
+            return Ok(());
+        }
+        epoch.healthy = false;
+    }
+    let mut cached = read_cache()
+        .lock()
+        .map_err(|_| Error::Ipc { detail: "read result cache is unavailable".to_owned() })?;
+    cached.retain(|(key, _)| key.repository != Path::new(path));
+    Ok(())
+}
+
+pub(crate) fn watch_changed(path: &str) -> Result<(), Error> {
+    let mut epochs = watch_epochs().lock().map_err(|_| Error::Ipc {
+        detail: "read watch revision registry is unavailable".to_owned(),
+    })?;
+    let entry = epochs
+        .get_mut(&PathBuf::from(path))
+        .ok_or_else(|| Error::Ipc { detail: "read watch subscription is missing".to_owned() })?;
+    entry.revision = entry
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| Error::Ipc { detail: "read watch revision is exhausted".to_owned() })?;
+    Ok(())
+}
+
+fn metadata_stamp(path: &Path) -> Result<Option<MetadataStamp>, Error> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => Ok(Some(MetadataStamp {
+            bytes: metadata.len(),
+            modified: metadata.modified().map_err(|error| Error::Repo {
+                operation: "read_cache_stamp",
+                path: Some(path.to_path_buf()),
+                detail: error.to_string(),
+            })?,
+        })),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Error::Repo {
+            operation: "read_cache_stamp",
+            path: Some(path.to_path_buf()),
+            detail: error.to_string(),
+        }),
+    }
+}
+
+fn read_cache_key(
+    authority: &ReadAuthority,
+    path: &str,
+    operation: &ReadOperation,
+) -> Result<Option<ReadCacheKey>, Error> {
+    if !matches!(
+        operation,
+        ReadOperation::Status {}
+            | ReadOperation::Diff { .. }
+            | ReadOperation::DiffFiles { .. }
+            | ReadOperation::DiffFile { .. }
+            | ReadOperation::DiffPath { .. }
+    ) {
+        return Ok(None);
+    }
+    let epochs = watch_epochs().lock().map_err(|_| Error::Ipc {
+        detail: "read watch revision registry is unavailable".to_owned(),
+    })?;
+    let Some(epoch) = epochs.get(&PathBuf::from(path)).copied() else {
+        return Ok(None);
+    };
+    if epoch.subscriptions == 0 || !epoch.healthy {
+        return Ok(None);
+    }
+    drop(epochs);
+    Ok(Some(ReadCacheKey {
+        repository: PathBuf::from(path),
+        operation: serde_json::to_string(operation).map_err(|error| Error::Ipc {
+            detail: format!("read cache key serialization failed: {error}"),
+        })?,
+        revision: epoch.revision,
+        index: metadata_stamp(&authority.admission.gitdir().join("index"))?,
+        head: metadata_stamp(&authority.admission.gitdir().join("HEAD"))?,
+    }))
+}
+
+fn dispatch_cached_read(
+    path: &str,
+    operation: ReadOperation,
+    services: &ReadServices,
+    authority: &ReadAuthority,
+    environment: GitEnvironmentPolicy,
+    checkpoint: &impl Fn() -> Result<(), Error>,
+    progress: &impl Fn(u32) -> Result<(), Error>,
+) -> Result<ReadResult, Error> {
+    let key = read_cache_key(authority, path, &operation)?;
+    if let Some(key) = &key {
+        let cached = read_cache()
+            .lock()
+            .map_err(|_| Error::Ipc { detail: "read result cache is unavailable".to_owned() })?;
+        let hit =
+            cached.iter().find(|(candidate, _)| candidate == key).map(|(_, result)| result.clone());
+        drop(cached);
+        if let Some(result) = hit {
+            checkpoint()?;
+            return Ok(result);
+        }
+    }
+    let result =
+        dispatch_read(path, operation, services, authority, environment, checkpoint, progress)?;
+    if let Some(key) = key {
+        let mut cached = read_cache()
+            .lock()
+            .map_err(|_| Error::Ipc { detail: "read result cache is unavailable".to_owned() })?;
+        cached.retain(|(candidate, _)| candidate != &key);
+        if cached.len() >= READ_CACHE_CAPACITY {
+            cached.pop_front().ok_or_else(|| Error::Ipc {
+                detail: "read result cache is inconsistent".to_owned(),
+            })?;
+        }
+        cached.push_back((key, result.clone()));
+    }
+    Ok(result)
+}
+
+type InflightRead = watch::Receiver<Option<Result<ReadResult, Error>>>;
+type InflightKey = (usize, PathBuf, String, JobLane, String, Option<u64>);
+
+struct InflightEntry {
+    receiver: InflightRead,
+    cancel: watch::Sender<bool>,
+}
+
+static INFLIGHT_READS: OnceLock<Mutex<HashMap<InflightKey, InflightEntry>>> = OnceLock::new();
+
+struct InflightLeader(InflightKey);
+
+impl Drop for InflightLeader {
+    fn drop(&mut self) {
+        if let Some(inflight) = INFLIGHT_READS.get() {
+            match inflight.lock() {
+                Ok(mut flights) => {
+                    flights.remove(&self.0);
+                }
+                Err(_) => eprintln!("in-flight read registry is unavailable"),
+            }
+        }
+    }
+}
+
+fn current_watch_revision(path: &Path) -> Result<Option<u64>, Error> {
+    let epochs = watch_epochs().lock().map_err(|_| Error::Ipc {
+        detail: "read watch revision registry is unavailable".to_owned(),
+    })?;
+    Ok(epochs.get(path).filter(|epoch| epoch.healthy).map(|epoch| epoch.revision))
+}
+
 pub async fn execute_read_in_lane(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    services: ReadServices,
+    path: PathBuf,
+    request: LaneReadRequest,
+) -> Result<ReadResult, Error> {
+    if request.job.is_some()
+        || request.lane != JobLane::Interactive
+        || !matches!(
+            &request.operation,
+            ReadOperation::Status {}
+                | ReadOperation::Diff { .. }
+                | ReadOperation::DiffFiles { .. }
+                | ReadOperation::DiffFile { .. }
+                | ReadOperation::DiffPath { .. }
+                | ReadOperation::ChangeToken {}
+        )
+    {
+        return execute_read_in_lane_inner(scope, scheduler, services, path, request).await;
+    }
+    let operation = serde_json::to_string(&request.operation).map_err(|error| Error::Ipc {
+        detail: format!("read query serialization failed: {error}"),
+    })?;
+    let revision = current_watch_revision(&path)?;
+    let key = (
+        Arc::as_ptr(&scope) as usize,
+        path.clone(),
+        operation,
+        request.lane,
+        format!("{:?}", request.environment),
+        revision,
+    );
+    let flights = INFLIGHT_READS.get_or_init(|| Mutex::new(HashMap::new()));
+    let follower = {
+        let mut flights = flights.lock().map_err(|_| Error::Ipc {
+            detail: "in-flight read registry is unavailable".to_owned(),
+        })?;
+        if let Some(entry) = flights.get(&key) {
+            Some(entry.receiver.clone())
+        } else {
+            if revision.is_some() {
+                for (candidate, entry) in flights.iter() {
+                    if candidate.0 == key.0
+                        && candidate.1 == key.1
+                        && candidate.2 == key.2
+                        && candidate.3 == key.3
+                        && candidate.4 == key.4
+                        && candidate.5 != key.5
+                    {
+                        entry.cancel.send_replace(true);
+                    }
+                }
+            }
+            let (sender, receiver) = watch::channel(None);
+            let (cancel, mut cancelled) = watch::channel(false);
+            flights.insert(key.clone(), InflightEntry { receiver, cancel });
+            drop(flights);
+            let leader = InflightLeader(key.clone());
+            let result = tokio::select! {
+                changed = cancelled.changed() => {
+                    changed.map_err(|_| Error::Ipc {
+                        detail: "read supersession channel ended".to_owned(),
+                    })?;
+                    Err(Error::JobCancelled {
+                        query_key: key.2.clone(),
+                        sequence: SUPERSEDED_INFLIGHT_SEQUENCE,
+                        reason: format!("{:?}", JobCancellationReason::SupersededByNewerRequest),
+                    })
+                }
+                result = execute_read_in_lane_inner(scope, scheduler, services, path, request) => result,
+            };
+            sender.send_replace(Some(result.clone()));
+            drop(leader);
+            return result;
+        }
+    };
+    let mut receiver = follower
+        .ok_or_else(|| Error::Ipc { detail: "in-flight read receiver is missing".to_owned() })?;
+    loop {
+        if let Some(result) = receiver.borrow_and_update().clone() {
+            return result;
+        }
+        receiver.changed().await.map_err(|_| Error::Ipc {
+            detail: "in-flight read ended before completion".to_owned(),
+        })?;
+    }
+}
+
+async fn execute_read_in_lane_inner(
     scope: Arc<RepositoryScope>,
     scheduler: &GitScheduler,
     services: ReadServices,
@@ -787,7 +1116,7 @@ pub async fn execute_read_in_lane(
             context.checkpoint()?;
             let path = authority.canonical_path()?;
             let result = authority.admission.with_binding(|| {
-                dispatch_read(
+                dispatch_cached_read(
                     path,
                     operation,
                     &services,
@@ -847,7 +1176,7 @@ where
             context.checkpoint()?;
             let path = authority.canonical_path()?;
             let result = authority.admission.with_binding(|| {
-                dispatch_read(
+                dispatch_cached_read(
                     path,
                     operation,
                     &services,

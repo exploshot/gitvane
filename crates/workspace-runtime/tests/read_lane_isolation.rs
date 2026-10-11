@@ -19,7 +19,6 @@ use workspace_runtime::repository_scope::{
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);
-const ORDINARY_POOL_CAPACITY: usize = 2;
 const CHANGE_TOKEN_HEX_LEN: usize = 40;
 const ISOLATED_ADMISSION_CAPACITY: usize = 1;
 const ISOLATED_RECORD_CAPACITY: usize = 1;
@@ -477,10 +476,12 @@ async fn change_token_and_initial_commit_graph_execute_while_ordinary_reads_satu
     };
 
     let mut holders = Vec::new();
-    for name in ["scan-a", "scan-b"] {
-        holders.push(hold_started(&scheduler, GitOperationKind::Read, Some(name)).await);
+    let capacity = scheduler.interactive_read_capacity();
+    for index in 0..capacity {
+        let name = format!("scan-{index}");
+        holders.push(hold_started(&scheduler, GitOperationKind::Read, Some(&name)).await);
     }
-    assert_eq!(holders.len(), ORDINARY_POOL_CAPACITY);
+    assert_eq!(holders.len(), capacity);
     let mut status = Box::pin(execute_read(
         scope.clone(),
         &scheduler,

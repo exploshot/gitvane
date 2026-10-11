@@ -10,6 +10,7 @@ export type BackgroundTaskId = number
 export type BackgroundFailureId = number
 
 export interface BackgroundTaskStart {
+  phase?: 'queued' | 'running'
   kind: BackgroundTaskKind
   repoPath?: string | null
   subject?: string | null
@@ -24,6 +25,7 @@ export interface BackgroundTaskProgress {
 }
 
 export interface BackgroundTask {
+  phase: 'queued' | 'running'
   id: BackgroundTaskId
   kind: BackgroundTaskKind
   repoPath: string | null
@@ -88,13 +90,22 @@ function sameSource(left: { kind: BackgroundTaskKind; repoPath: string | null; s
     && left.identityKey === right.identityKey
 }
 
+function sameTask(left: BackgroundTask, right: BackgroundTaskStart): boolean {
+  return sameSource(left, { kind: right.kind, repoPath: right.repoPath ?? null,
+    subject: right.subject ?? null, identityKey: right.identityKey ?? null })
+    && left.detail === (right.detail ?? null)
+}
+
+
 export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   const tasks = ref<BackgroundTask[]>([])
   const failures = ref<BackgroundTaskFailure[]>([])
   const revealTimers = new Map<BackgroundTaskId, ReturnType<typeof setTimeout>>()
+  const owners = new Map<BackgroundTaskId, number>()
   let nextId = 0
 
-  const running = computed(() => tasks.value.filter(task => task.revealed))
+  const running = computed(() => tasks.value.filter(task => task.revealed && task.phase === 'running'))
+  const queued = computed(() => tasks.value.filter(task => task.revealed && task.phase === 'queued'))
 
   function find(id: BackgroundTaskId): BackgroundTask | undefined {
     return tasks.value.find(task => task.id === id)
@@ -104,15 +115,22 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const timer = revealTimers.get(id)
     if (timer !== undefined) clearTimeout(timer)
     revealTimers.delete(id)
+    owners.delete(id)
     const task = find(id)
     if (task !== undefined) tasks.value = tasks.value.filter(candidate => candidate.id !== id)
     return task
   }
 
   function begin(start: BackgroundTaskStart): BackgroundTaskId {
+    const existing = tasks.value.find(task => sameTask(task, start))
+    if (existing !== undefined) {
+      owners.set(existing.id, (owners.get(existing.id) ?? 0) + 1)
+      return existing.id
+    }
     const id = ++nextId
+    owners.set(id, 1)
     tasks.value = [...tasks.value, {
-      id, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
+      id, phase: start.phase ?? 'running', kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
       identityKey: start.identityKey ?? null, detail: start.detail ?? null,
       startedAt: Date.now(), revealed: false, progress: null, cancel: start.cancel ?? null, cancelling: false,
     }]
@@ -122,6 +140,21 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       if (task !== undefined) task.revealed = true
     }, BACKGROUND_TASK_REVEAL_MS))
     return id
+  }
+
+  function setPhase(id: BackgroundTaskId, phase: 'queued' | 'running'): void {
+    const task = find(id)
+    if (task !== undefined) task.phase = phase
+  }
+
+  function release(id: BackgroundTaskId): BackgroundTask | undefined {
+    const count = owners.get(id)
+    if (count === undefined) return undefined
+    if (count > 1) {
+      owners.set(id, count - 1)
+      return undefined
+    }
+    return remove(id)
   }
 
   function report(id: BackgroundTaskId, completed: number, total: number | null): void {
@@ -141,12 +174,12 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function settle(id: BackgroundTaskId): void {
-    const task = remove(id)
+    const task = release(id)
     if (task !== undefined) clearFailures(task)
   }
 
   function abandon(id: BackgroundTaskId): void {
-    remove(id)
+    release(id)
   }
 
   function abandonOwner(identityKey: string, kinds?: readonly BackgroundTaskKind[], clearFailures = true): void {
@@ -169,7 +202,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null): BackgroundFailureId | null {
-    const task = remove(id)
+    const task = release(id)
     return task === undefined ? null : recordFailure(task, message, retry)
   }
 
@@ -206,5 +239,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
   }
 
-  return { tasks, failures, running, begin, report, describe, settle, abandon, abandonOwner, fail, recordFailure, cancel, dismiss, retry, track }
+  return { tasks, failures, running, queued, begin, setPhase, report, describe, settle, abandon, abandonOwner, fail, recordFailure, cancel, dismiss, retry, track }
 })

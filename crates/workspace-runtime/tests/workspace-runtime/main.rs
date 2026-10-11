@@ -64,6 +64,8 @@ mod history_size;
 mod indexed_history_contract;
 #[path = "../indexed_history_reads.rs"]
 mod indexed_history_reads;
+#[path = "../interactive_reads.rs"]
+mod interactive_reads;
 #[path = "../jobs.rs"]
 mod jobs;
 #[path = "../lease_gate.rs"]

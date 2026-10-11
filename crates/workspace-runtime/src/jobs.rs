@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use shared_errors::Error;
@@ -26,7 +27,9 @@ pub enum GitOperationKind {
     BackgroundTransportMutation,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, specta::Type,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum JobLane {
     Interactive,
@@ -50,13 +53,12 @@ impl GitOperationKind {
     }
 }
 
-const READ_CAPACITY: usize = 2;
-const REFRESH_CAPACITY: usize = 2;
-const INDEXED_READ_CAPACITY: usize = 1;
-const HEAVY_READ_CAPACITY: usize = 2;
-const REPOSITORY_READ_CAPACITY: usize = 1;
-const BACKGROUND_READ_CAPACITY: usize = 2;
-const BACKGROUND_REPOSITORY_CAPACITY: usize = 1;
+const INTERACTIVE_SLOT_FLOOR: usize = 4;
+const INTERACTIVE_SLOT_CAP: usize = 32;
+const BACKGROUND_SLOT_FLOOR: usize = 1;
+const BACKGROUND_SLOT_CAP: usize = 8;
+const BACKGROUND_SLOT_DIVISOR: usize = 4;
+pub const INTERACTIVE_READ_BUDGET: std::time::Duration = std::time::Duration::from_millis(100);
 const BACKGROUND_ADMISSION_CAPACITY: usize = 128;
 const MUTATION_CAPACITY: usize = 4;
 const MUTATION_REPOSITORY_CAPACITY: usize = 1;
@@ -122,11 +124,13 @@ struct State {
 struct Inner {
     state: Mutex<State>,
     active_mutations: AtomicUsize,
+    submitted_jobs: AtomicUsize,
     mutations_drained: Notify,
     admission: Arc<Semaphore>,
     background_admission: Arc<Semaphore>,
     admission_changed: Arc<Notify>,
     reads: Arc<Semaphore>,
+    interactive_capacity: usize,
     refresh: Arc<Semaphore>,
     indexed: Arc<Semaphore>,
     heavy: Arc<Semaphore>,
@@ -165,6 +169,7 @@ struct Record {
     lane: JobLane,
     interruption: MutationInterruption,
     notify: Notify,
+    submitted_at: Instant,
 }
 
 struct AdmissionLease {
@@ -324,18 +329,27 @@ impl GitScheduler {
     }
 
     fn with_limits(limits: SchedulerLimits) -> Self {
+        let parallelism = match std::thread::available_parallelism() {
+            Ok(count) => count.get(),
+            Err(_) => INTERACTIVE_SLOT_FLOOR,
+        };
+        let interactive = parallelism.clamp(INTERACTIVE_SLOT_FLOOR, INTERACTIVE_SLOT_CAP);
+        let background = (parallelism / BACKGROUND_SLOT_DIVISOR)
+            .clamp(BACKGROUND_SLOT_FLOOR, BACKGROUND_SLOT_CAP);
         Self {
             inner: Arc::new(Inner {
                 active_mutations: AtomicUsize::new(0),
+                submitted_jobs: AtomicUsize::new(0),
                 mutations_drained: Notify::new(),
                 admission: Arc::new(Semaphore::new(limits.admitted)),
                 background_admission: Arc::new(Semaphore::new(BACKGROUND_ADMISSION_CAPACITY)),
                 admission_changed: Arc::new(Notify::new()),
-                reads: Arc::new(Semaphore::new(READ_CAPACITY)),
-                refresh: Arc::new(Semaphore::new(REFRESH_CAPACITY)),
-                indexed: Arc::new(Semaphore::new(INDEXED_READ_CAPACITY)),
-                heavy: Arc::new(Semaphore::new(HEAVY_READ_CAPACITY)),
-                background: Arc::new(Semaphore::new(BACKGROUND_READ_CAPACITY)),
+                reads: Arc::new(Semaphore::new(interactive)),
+                interactive_capacity: interactive,
+                refresh: Arc::new(Semaphore::new(interactive)),
+                indexed: Arc::new(Semaphore::new(interactive)),
+                heavy: Arc::new(Semaphore::new(interactive)),
+                background: Arc::new(Semaphore::new(background)),
                 mutations: Arc::new(Semaphore::new(MUTATION_CAPACITY)),
                 legacy_mutation: Arc::new(Semaphore::new(MUTATION_REPOSITORY_CAPACITY)),
                 state: Mutex::new(State {
@@ -375,6 +389,14 @@ impl GitScheduler {
 
     pub fn retained_sequence_count(&self) -> Result<usize, Error> {
         Ok(lock(&self.inner.state)?.latest_sequences.len())
+    }
+
+    pub fn submitted_job_count(&self) -> usize {
+        self.inner.submitted_jobs.load(Ordering::Acquire)
+    }
+
+    pub fn interactive_read_capacity(&self) -> usize {
+        self.inner.interactive_capacity
     }
 
     pub fn admitted_count(&self) -> usize {
@@ -671,6 +693,7 @@ impl GitScheduler {
             (_, GitOperationKind::BackgroundRead) => &self.inner.background,
         };
         acquire(Arc::clone(slots), &record).await?;
+        let queued = record.submitted_at.elapsed();
         let permits = {
             let mut state = lock(&record.state)?;
             if let Some(reason) = state.cancellation {
@@ -695,16 +718,23 @@ impl GitScheduler {
                 let _mutation = mutation;
                 let _permits = permits;
                 let context = JobContext { record: Arc::clone(&record) };
+                git_engine::take_read_open_time();
+                let compute_started = Instant::now();
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     operation(context.clone())
                 }))
                 .map_err(|_| ipc(FAILED_WORKER))
-                .and_then(|result| result)
-                .and_then(|value| {
+                .and_then(|result| result);
+                let open = git_engine::take_read_open_time();
+                let compute = compute_started.elapsed().saturating_sub(open);
+                let serialize_started = Instant::now();
+                let result = result.and_then(|value| {
                     context.checkpoint()?;
                     check_result(&value, result_bytes)?;
                     Ok(value)
                 });
+                let serialize = serialize_started.elapsed();
+                report_slow_job(&record, queued, open, compute, serialize);
                 finish(&record, &result)?;
                 result
             })
@@ -839,6 +869,7 @@ impl GitScheduler {
             lane,
             interruption,
             notify: Notify::new(),
+            submitted_at: Instant::now(),
             state: Mutex::new(RecordState {
                 admission: None,
                 slot_acquisition: None,
@@ -858,6 +889,7 @@ impl GitScheduler {
             state.sequence_order.push_back(job.query_key.clone());
         }
         state.records.insert(job, Arc::clone(&record));
+        self.inner.submitted_jobs.fetch_add(1, Ordering::AcqRel);
         match lane {
             JobLane::Interactive => state.interactive_waiters.push_back(Arc::clone(&record)),
             JobLane::Background => state.background_waiters.push_back(Arc::clone(&record)),
@@ -876,7 +908,7 @@ impl GitScheduler {
                 let slot = match state.read_slots.get(&key).and_then(Weak::upgrade) {
                     Some(slot) => slot,
                     None => {
-                        let slot = Arc::new(Semaphore::new(REPOSITORY_READ_CAPACITY));
+                        let slot = Arc::new(Semaphore::new(interactive));
                         state.read_slots.insert(key, Arc::downgrade(&slot));
                         slot
                     }
@@ -916,7 +948,7 @@ impl GitScheduler {
                     {
                         Some(slot) => slot,
                         None => {
-                            let slot = Arc::new(Semaphore::new(BACKGROUND_REPOSITORY_CAPACITY));
+                            let slot = Arc::new(Semaphore::new(background));
                             state.background_repository_slots.insert(path, Arc::downgrade(&slot));
                             slot
                         }
@@ -924,12 +956,7 @@ impl GitScheduler {
                     Some(slot)
                 }
             }
-        } else if matches!(
-            kind,
-            GitOperationKind::Mutation
-                | GitOperationKind::TransportMutation
-                | GitOperationKind::Refresh
-        ) {
+        } else if matches!(kind, GitOperationKind::Mutation | GitOperationKind::TransportMutation) {
             match repository {
                 None => None,
                 Some(path) => {
@@ -1246,6 +1273,52 @@ fn invalid(detail: &str) -> Error {
 }
 fn ipc(detail: &str) -> Error {
     Error::Ipc { detail: detail.to_string() }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SlowJobEvent {
+    event: &'static str,
+    job: JobId,
+    lane: JobLane,
+    queued_ms: u128,
+    open_ms: u128,
+    compute_ms: u128,
+    serialize_ms: u128,
+    total_ms: u128,
+}
+
+fn report_slow_job(
+    record: &Record,
+    queued: Duration,
+    open: Duration,
+    compute: Duration,
+    serialize: Duration,
+) {
+    let total = record.submitted_at.elapsed();
+    if record.lane != JobLane::Interactive
+        || !matches!(record.kind, GitOperationKind::Read | GitOperationKind::Refresh)
+        || total <= INTERACTIVE_READ_BUDGET
+    {
+        return;
+    }
+    let job = match record.state.lock() {
+        Ok(state) => state.progress.job.clone(),
+        Err(_) => return,
+    };
+    let event = SlowJobEvent {
+        event: "slowGitJob",
+        job,
+        lane: record.lane,
+        queued_ms: queued.as_millis(),
+        open_ms: open.as_millis(),
+        compute_ms: compute.as_millis(),
+        serialize_ms: serialize.as_millis(),
+        total_ms: total.as_millis(),
+    };
+    if let Ok(encoded) = serde_json::to_string(&event) {
+        eprintln!("{encoded}");
+    }
 }
 
 struct ResultBudget {

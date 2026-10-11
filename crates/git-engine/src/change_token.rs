@@ -4,7 +4,7 @@ use std::path::Path;
 use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 
-use crate::repository::{git_err, open_repository};
+use crate::repository::{git_err, open_repository, with_read_repository};
 use crate::worktrees::list_worktrees;
 
 // Bounded git metadata only; working-tree content is covered by the native
@@ -42,24 +42,29 @@ pub(crate) const COMMON_ENTRIES: [&str; 9] = [
 ];
 
 pub fn get_repository_change_token(repo_path: &str) -> Result<String, Error> {
-    let active = open_repository(repo_path)?;
-    let mut bytes = Vec::new();
-    append_bytes(&mut bytes, active.path().as_os_str().as_encoded_bytes());
-    let mut worktrees = list_worktrees(repo_path)?;
-    worktrees.sort_by(|left, right| left.path.cmp(&right.path));
-    for worktree in worktrees {
-        append_bytes(&mut bytes, worktree.path.as_bytes());
-        bytes.extend_from_slice(&[u8::from(worktree.locked), u8::from(worktree.prunable)]);
-        append_optional_text(&mut bytes, worktree.branch_name.as_deref());
-        append_optional_text(&mut bytes, worktree.head_oid.as_deref());
-        if !worktree.prunable {
-            let repo = open_repository(&worktree.path)?;
-            append_repository_metadata(&repo, &mut bytes)?;
+    with_read_repository(repo_path, |active| {
+        let mut bytes = Vec::new();
+        append_bytes(&mut bytes, active.path().as_os_str().as_encoded_bytes());
+        let mut worktrees = list_worktrees(repo_path)?;
+        worktrees.sort_by(|left, right| left.path.cmp(&right.path));
+        for worktree in worktrees {
+            append_bytes(&mut bytes, worktree.path.as_bytes());
+            bytes.extend_from_slice(&[u8::from(worktree.locked), u8::from(worktree.prunable)]);
+            append_optional_text(&mut bytes, worktree.branch_name.as_deref());
+            append_optional_text(&mut bytes, worktree.head_oid.as_deref());
+            if !worktree.prunable {
+                if worktree.path == repo_path {
+                    append_repository_metadata(active, &mut bytes)?;
+                } else {
+                    let repo = open_repository(&worktree.path)?;
+                    append_repository_metadata(&repo, &mut bytes)?;
+                }
+            }
         }
-    }
-    Oid::hash_object(ObjectType::Blob, &bytes)
-        .map(|oid| oid.to_string())
-        .map_err(|err| git_err(CHANGE_TOKEN_OPERATION, err))
+        Oid::hash_object(ObjectType::Blob, &bytes)
+            .map(|oid| oid.to_string())
+            .map_err(|err| git_err(CHANGE_TOKEN_OPERATION, err))
+    })
 }
 
 fn append_repository_metadata(repo: &Repository, bytes: &mut Vec<u8>) -> Result<(), Error> {

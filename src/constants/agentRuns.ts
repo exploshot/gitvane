@@ -100,7 +100,7 @@ export const AGENT_DATE_KEY_LENGTH = 10
 export const AGENT_WORKBENCH_COPY = {
   newTask: 'New agent task',
   workspaceAgents: 'Workspace agents',
-  searchRuns: 'Search runs, names, providers, tickets or worktrees',
+  searchRuns: 'Search runs',
   noMatches: 'No matching agent runs.',
   selectRun: 'Select a run to inspect its activity.',
   runningCount: 'running',

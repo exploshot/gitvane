@@ -129,6 +129,17 @@ function firstEgressArtifactPage() {
 }
 
 describe('GcAgentsView', () => {
+  it('shows the repository basename as a navigation chip and a short run search prompt', async () => {
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+    const chip = wrapper.get('[data-ui="agent-workspace.repository"]')
+    expect(chip.text()).toBe('repository')
+    expect(chip.attributes('title')).toBe(AGENT_TEST_REPOSITORY)
+    expect(chip.classes()).toContain('border')
+    expect(wrapper.get('[data-ui="agent-workspace.search"]').attributes('placeholder')).toBe(AGENT_WORKBENCH_COPY.searchRuns)
+    await chip.trigger('click')
+    expect(useShellStore(pinia).activeView).toBe('home')
+  })
   it('shows coalesced denial counts and overflow from run history', async () => {
     mocks.getAgentRunDetail.mockResolvedValue({
       run: agentRun(), worktreeAvailability: 'none', steps: [], artifacts: [],

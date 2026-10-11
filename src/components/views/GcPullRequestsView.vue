@@ -74,9 +74,6 @@ onMounted(() => { void providers.loadAccounts() })
       </div>
     </header></template>
     <div class="provider-content" data-ui="provider.content" style="overflow: hidden;">
-      <section v-if="providers.unavailable.length" class="provider-unavailable" role="status">
-        <GcButton :disabled="providers.busy" @click="providers.loadAccounts()">{{ copy.retryAccounts }}</GcButton>
-      </section>
       <GcPullRequestInbox @create-local="createOpen = true" />
     </div>
     <GcLocalPullRequests :open="createOpen" @close="createOpen = false" />
@@ -90,5 +87,4 @@ onMounted(() => { void providers.loadAccounts() })
 .pr-page-header p { color: var(--gc-tx3); font-size: var(--gc-size-12); }
 .pr-page-actions { display: flex; align-items: center; gap: var(--gc-size-8); }
 .provider-content { display: flex; flex-direction: column; flex: 1; gap: var(--gc-island-gap); min-height: 0; }
-.provider-unavailable { border: var(--gc-size-1) solid var(--gc-bd); border-left: var(--gc-size-3) solid var(--gc-ac); border-radius: var(--gc-size-8); padding: var(--gc-size-12) var(--gc-size-16); font-size: var(--gc-size-13); overflow-wrap: anywhere; }
 </style>

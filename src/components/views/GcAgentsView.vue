@@ -54,12 +54,17 @@ const {
           <h2>
             {{ AGENT_RUN_COPY.title }}
           </h2>
-          <span
+          <GcButton
+            v-if="repository.repoPath !== null"
+            variant="repository"
+            size="row"
             class="agents-repository"
-            :title="repository.repoPath ?? undefined"
+            data-ui="agent-workspace.repository"
+            :title="repository.repoPath"
+            @click="returnFromWorkspace"
           >
-            {{ repository.repoPath === null ? '' : visibleRepositoryText(repository.repoPath) }}
-          </span>
+            {{ repository.repositoryName }}
+          </GcButton>
           <span class="agents-context">
             / {{ AGENT_WORKSPACE_COPY.title }}
           </span>
@@ -481,7 +486,7 @@ const {
 .agents-header { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); min-height: var(--gc-size-48); }
 .agents-heading, .agents-header-actions { display: flex; align-items: center; gap: var(--gc-size-12); min-width: 0; }
 .agents-heading h2 { font-size: calc(var(--gc-size-16) + var(--gc-ui-font-offset)); font-weight: 650; }
-.agents-repository { max-width: var(--gc-size-260); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); padding: var(--gc-size-3) var(--gc-size-8); color: var(--gc-ac2); }
+.agents-repository { max-width: var(--gc-size-260); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agents-context, .agents-counts, .agents-muted { color: var(--gc-tx3); }
 .agents-nav, .agents-detail-tabs, .agents-console-tabs, .agents-flow-tabs { display: flex; align-items: center; gap: var(--gc-size-4); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .agents-nav button, .agents-detail-tabs button, .agents-console-tabs button, .agents-flow-tabs button { padding: var(--gc-size-8) var(--gc-size-12); color: var(--gc-tx2); border-bottom: var(--gc-size-2) solid transparent; white-space: nowrap; }

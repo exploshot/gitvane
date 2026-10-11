@@ -5,6 +5,7 @@ use crate::reply::{Failure, result_mismatch};
 use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
+use providers::token_credentials::StoredProviderCredentialSource;
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use shared_errors::{Error, RemoteProtocolRefusal};
 use shared_types::agent_runtime::AgentRun;
@@ -103,6 +104,8 @@ const JOB_OWNER: &str =
     "the GitVane GUI or a reachable gitvane-daemon; select its runtime with --daemon";
 const PREVIEW_MAPPING_COMMAND: &str = "preview.mapping";
 const REMOTE_GRANT_UNAVAILABLE_CODE: &str = "repository_not_in_session";
+const PROVIDER_CREDENTIAL_STATE_UNAVAILABLE: &str =
+    "provider credential resolution state is unavailable";
 
 pub(crate) type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
@@ -135,6 +138,64 @@ pub struct Remote {
 pub struct TransportResponse {
     pub result: TransportResult,
     pub warning: Option<String>,
+}
+
+struct ProviderFirstCredentials {
+    remote: git_engine::RemoteIdentity,
+    helper: Arc<dyn git_engine::CredentialSource>,
+    selected: Mutex<Option<Arc<dyn git_engine::CredentialSource>>>,
+}
+
+impl ProviderFirstCredentials {
+    fn resolve(&self) -> shared_errors::Result<Arc<dyn git_engine::CredentialSource>> {
+        let mut selected = self
+            .selected
+            .lock()
+            .map_err(|_| Error::Ipc { detail: PROVIDER_CREDENTIAL_STATE_UNAVAILABLE.to_owned() })?;
+        if let Some(source) = selected.as_ref() {
+            return Ok(Arc::clone(source));
+        }
+        let sql = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
+        let loaded = store::list_provider_profiles(&sql)?;
+        for profile in loaded.profiles {
+            let account_remote = git_engine::RemoteIdentity::parse(&profile.account.web_origin)?;
+            if account_remote == self.remote {
+                let scope = gitvane_core::provider_commands::profile_scope(&profile)?;
+                let source: Arc<dyn git_engine::CredentialSource> =
+                    Arc::new(StoredProviderCredentialSource::new(
+                        self.remote.clone(),
+                        scope,
+                        profile,
+                        Arc::clone(&self.helper),
+                    ));
+                *selected = Some(Arc::clone(&source));
+                return Ok(source);
+            }
+        }
+        *selected = Some(Arc::clone(&self.helper));
+        Ok(Arc::clone(&self.helper))
+    }
+}
+
+impl git_engine::CredentialSource for ProviderFirstCredentials {
+    fn credential(
+        &self,
+        request: &git_engine::CredentialRequest,
+    ) -> shared_errors::Result<git_engine::GitCredential> {
+        self.resolve()?.credential(request)
+    }
+
+    fn authenticated(&self) {
+        self.helper.authenticated();
+    }
+
+    fn rejected(&self) {
+        self.helper.rejected();
+    }
+
+    fn take_warning(&self) -> Option<String> {
+        self.helper.take_warning()
+    }
 }
 
 pub enum PathDisplay {
@@ -1072,9 +1133,41 @@ impl Local {
             let result = self.execute_transport(operation, credentials).await?;
             return Ok(TransportResponse { result, warning: None });
         }
-        let source = Arc::clone(&self.credential_source);
+        let source = self.default_credentials(&operation)?;
         let result = self.execute_transport(operation, source.clone()).await;
         settle_transport_result(source, result).await
+    }
+
+    fn default_credentials(
+        &self,
+        operation: &TransportOperation,
+    ) -> Result<Arc<dyn git_engine::CredentialSource>, Failure> {
+        let helper: Arc<dyn git_engine::CredentialSource> = self.credential_source.clone();
+        let path = self
+            .path
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
+        let remote = match operation {
+            TransportOperation::Fetch { request } => {
+                git_engine::configured_remote_credential_identity(
+                    path,
+                    &request.remote_name,
+                    git_engine::RemoteIntent::Fetch,
+                    git_engine::GitEnvironmentPolicy::HonourCaller,
+                )?
+            }
+            TransportOperation::UpdateSubmodule { submodule_path } => {
+                git_engine::submodule_credential_identity(path, submodule_path)?
+            }
+            _ => None,
+        };
+        let Some(remote) = remote else {
+            return Ok(helper);
+        };
+        if remote.scheme() != git_engine::RemoteScheme::Https {
+            return Ok(helper);
+        }
+        Ok(Arc::new(ProviderFirstCredentials { remote, helper, selected: Mutex::new(None) }))
     }
 
     async fn execute_transport(
@@ -1109,6 +1202,15 @@ impl Local {
         let (name, intent) = match operation {
             TransportOperation::Fetch { request } => {
                 (Some(request.remote_name.clone()), git_engine::RemoteIntent::Fetch)
+            }
+            TransportOperation::UpdateSubmodule { submodule_path } => {
+                let remote = git_engine::submodule_credential_identity(path, submodule_path)?;
+                return match remote {
+                    Some(remote) => {
+                        Ok(Some(Arc::new(token.source(remote, git_engine::RemoteIntent::Fetch)?)))
+                    }
+                    None => Ok(None),
+                };
             }
             TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. } => (
                 git_engine::pull_remote_name(path, git_engine::GitEnvironmentPolicy::HonourCaller)?,
@@ -1186,7 +1288,7 @@ fn canonicalize_argument_path(path: &Path) -> Result<PathBuf, Failure> {
 }
 
 pub async fn settle_transport_result(
-    source: Arc<GitConfigCredentialSource>,
+    source: Arc<dyn git_engine::CredentialSource>,
     result: shared_errors::Result<TransportResult>,
 ) -> Result<TransportResponse, Failure> {
     let settlement = settle_credentials_off_runtime(source, result).await;

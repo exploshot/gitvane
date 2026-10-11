@@ -291,6 +291,42 @@ fn submodule_list_inspect_init_sync_update_and_remove_share_runtime_operations()
     assert!(index.get_path(Path::new(SUBMODULE_PATH), 0).is_none());
 }
 
+#[test]
+fn submodule_update_clones_file_remote_at_recorded_pin_without_credentials() {
+    let remote = remote_repository();
+    let parent = common::repository();
+    let url = format!("file://{}", remote.path.display());
+    let mut submodule = parent.repo.submodule(&url, Path::new(SUBMODULE_PATH), true).unwrap();
+    std::fs::remove_dir_all(parent.path.join(SUBMODULE_PATH)).unwrap();
+    Repository::clone(&url, parent.path.join(SUBMODULE_PATH)).unwrap();
+    submodule.add_to_index(false).unwrap();
+    submodule.add_finalize().unwrap();
+    drop(submodule);
+    commit(&parent.repo, ".gitmodules", SUBPROJECT_COMMIT);
+    let recorded = remote.repo.head().unwrap().target().unwrap();
+    std::fs::write(remote.path.join(REMOTE_FILE), REMOTE_SECOND).unwrap();
+    let newer = commit(&remote.repo, REMOTE_FILE, SECOND_COMMIT);
+    assert_ne!(recorded, newer);
+    std::fs::remove_dir_all(parent.path.join(SUBMODULE_PATH)).unwrap();
+    let (init_exit, initialized) = json_in(&parent.path, ["submodule", "init", SUBMODULE_PATH]);
+    assert_eq!(init_exit, 0, "{initialized}");
+
+    let (exit, reply) = json_in(&parent.path, ["submodule", "update", SUBMODULE_PATH]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_submodule_mutation(
+        &reply,
+        "submodule.update",
+        "updateSubmoduleToRecordedCommit",
+        "updatedToRecordedCommit",
+    );
+    let child = Repository::open(parent.path.join(SUBMODULE_PATH)).unwrap();
+    assert_eq!(child.head().unwrap().target(), Some(recorded));
+    assert_eq!(
+        std::fs::read_to_string(parent.path.join(SUBMODULE_PATH).join(REMOTE_FILE)).unwrap(),
+        REMOTE_FIRST,
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn subproject_mutations_reject_in_repository_symlink_aliases() {

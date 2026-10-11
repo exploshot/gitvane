@@ -72,6 +72,27 @@ fn request_preserves_absent_username_and_https_fetch() {
 }
 
 #[test]
+fn missing_credential_source_reports_challenge_after_anonymous_attempt() {
+    let request = CredentialRequest::for_remote_url(
+        "https://example.test/repository.git",
+        None,
+        AllowedCredentialKinds {
+            default_helper: false,
+            username: false,
+            ssh_agent: false,
+            user_pass_plaintext: true,
+        },
+        RemoteIntent::Fetch,
+    )
+    .unwrap();
+    let source = git_engine::MissingCredentialSource;
+    let error = source.credential(&request).err().unwrap();
+    assert!(
+        matches!(error, Error::MissingCredential { host, username: None } if host == "example.test")
+    );
+}
+
+#[test]
 fn sibling_consumer_can_read_all_credential_variants() {
     assert!(matches!(GitCredential::DefaultHelper, GitCredential::DefaultHelper));
     let username_only = GitCredential::Username { username: SSH_USERNAME.into() };

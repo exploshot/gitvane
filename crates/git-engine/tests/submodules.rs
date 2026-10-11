@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use git2::{ConfigLevel, IndexEntry, IndexTime, Oid, Repository, Signature, WorktreeAddOptions};
@@ -115,6 +116,7 @@ const SENTINEL_FILE: &str = "sentinel.txt";
 const SENTINEL_BODY: &str = "sentinel\n";
 
 const HTTPS_URL: &str = "https://carol:s3cr3t@example.test/org/repo.git?token=abc#fragment";
+const UNREACHABLE_HTTPS_URL: &str = "https://127.0.0.1:1/repository.git";
 const HTTPS_DISPLAY: &str = "https://example.test/org/repo.git";
 const SCP_URL: &str = "git@example.test:org/repo.git";
 const SCP_DISPLAY: &str = "example.test:org/repo.git";
@@ -1273,21 +1275,39 @@ fn sync_submodule_url_rejects_path_not_declared_in_gitmodules() {
 }
 
 #[test]
-fn update_submodule_to_recorded_commit_rejects_network_url_without_credentials() {
+fn update_submodule_attempts_anonymous_https_before_requesting_credentials() {
     let fixture = Fixture::new();
     let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
-    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, UNREACHABLE_HTTPS_URL)]);
     fixture.stage_gitmodules();
     fixture.stage_gitlink(ALPHA_PATH, alpha);
     fixture.commit_parent();
+    std::fs::remove_dir_all(fixture.parent_path().join(ALPHA_PATH)).unwrap();
+    git_engine::init_submodule(&fixture.parent_argument(), ALPHA_PATH).unwrap();
 
-    let result = git_engine::update_submodule_to_recorded_commit(
+    struct MissingCredentials(AtomicUsize);
+    impl git_engine::CredentialSource for MissingCredentials {
+        fn credential(
+            &self,
+            request: &git_engine::CredentialRequest,
+        ) -> Result<git_engine::GitCredential, Error> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(Error::MissingCredential {
+                host: request.remote().host().to_owned(),
+                username: None,
+            })
+        }
+    }
+    let credentials = MissingCredentials(AtomicUsize::new(0));
+    let result = git_engine::update_submodule_with_credentials(
         &fixture.parent_argument(),
         ALPHA_PATH,
         None,
+        &credentials,
         || Ok(()),
     );
-    assert!(matches!(result, Err(Error::MissingCredential { .. })), "got {result:?}");
+    assert!(matches!(result, Err(Error::Transport { .. })), "got {result:?}");
+    assert_eq!(credentials.0.load(Ordering::SeqCst), 0);
 }
 
 #[test]

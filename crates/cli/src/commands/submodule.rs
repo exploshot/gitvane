@@ -1,10 +1,13 @@
+use crate::commands::transport::TokenArgs;
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
 use serde::Serialize;
+use shared_errors::Error;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 const LIST_COMMAND: &str = "submodule.list";
 const INSPECT_COMMAND: &str = "submodule.inspect";
@@ -16,6 +19,7 @@ const INIT_COMPLETE: &str = "Initialized submodule";
 const SYNC_URL_COMPLETE: &str = "Synchronized submodule URL";
 const UPDATE_COMPLETE: &str = "Updated submodule";
 const REMOVE_COMPLETE: &str = "Removed submodule";
+const TOKEN_MCP_UNSUPPORTED: &str = "token flags are unavailable for MCP submodule updates";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +75,8 @@ pub enum SubmoduleCommand {
     Update {
         #[arg(help = "Submodule path", value_parser = crate::parse_text)]
         path: String,
+        #[command(flatten)]
+        token: TokenArgs,
     },
     #[command(about = "Remove a submodule")]
     Remove {
@@ -108,11 +114,20 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
             })
             .await
         }
-        SubmoduleCommand::Update { path } => {
-            mutate(target, path, UPDATE_COMMAND, UPDATE_COMPLETE, mcp, |submodule_path| {
-                MutationOperation::UpdateSubmoduleToRecordedCommit { submodule_path }
-            })
-            .await
+        SubmoduleCommand::Update { path, token } => {
+            if mcp {
+                if token.selected() {
+                    return Err(
+                        Error::Validation { reason: TOKEN_MCP_UNSUPPORTED.to_owned() }.into()
+                    );
+                }
+                mutate(target, path, UPDATE_COMMAND, UPDATE_COMPLETE, mcp, |submodule_path| {
+                    MutationOperation::UpdateSubmoduleToRecordedCommit { submodule_path }
+                })
+                .await
+            } else {
+                update(target, path, &token).await
+            }
         }
         SubmoduleCommand::Remove { path } => {
             mutate(target, path, REMOVE_COMMAND, REMOVE_COMPLETE, mcp, |submodule_path| {
@@ -121,6 +136,28 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
             .await
         }
     }
+}
+
+async fn update(target: &Target, path: String, token: &TokenArgs) -> Result<Output, Failure> {
+    let submodule_path = target.subproject_path_argument(&path)?;
+    let response = target
+        .transport(
+            TransportOperation::UpdateSubmodule { submodule_path: submodule_path.clone() },
+            token,
+        )
+        .await?;
+    let TransportResult::UpdateSubmodule(()) = response.result else {
+        return Err(result_mismatch(UPDATE_COMMAND));
+    };
+    let reply = SubmoduleMutationReply {
+        operation: SubmoduleMutationOperation::UpdateSubmoduleToRecordedCommit,
+        data: SubmoduleMutationData {
+            path: submodule_path.clone(),
+            outcome: SubmoduleMutationOutcome::UpdatedToRecordedCommit,
+        },
+    };
+    let human = format!("{UPDATE_COMPLETE} {}\n", views::sanitize(&submodule_path));
+    Ok(Output::new(UPDATE_COMMAND, &reply, human)?.with_warning(response.warning))
 }
 
 async fn mutate(

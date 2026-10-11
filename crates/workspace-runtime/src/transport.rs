@@ -18,6 +18,7 @@ const PUBLICATION_MISSING_RESULT: &str = "repository transport publication retur
 #[derive(Debug, Clone)]
 pub enum TransportOperation {
     Fetch { request: FetchRequest },
+    UpdateSubmodule { submodule_path: String },
     Pull { request: PullRequest },
     PullAbortingConflicts { request: PullRequest },
     Push { request: PushRequest },
@@ -28,6 +29,7 @@ pub enum TransportOperation {
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum TransportResult {
     Fetch(FetchOutcome),
+    UpdateSubmodule(()),
     Pull(PullOutcome),
     Push(PushOutcome),
     PushRefspec(PushOutcome),
@@ -42,6 +44,7 @@ impl TransportOperation {
     pub fn command_name(&self) -> &'static str {
         match self {
             Self::Fetch { .. } => "fetch_remote",
+            Self::UpdateSubmodule { .. } => "update_submodule_to_recorded_commit",
             Self::Pull { .. } => "pull_pausing_conflicts",
             Self::PullAbortingConflicts { .. } => "pull_branch",
             Self::Push { .. } => "push_branch",
@@ -55,6 +58,7 @@ impl TransportOperation {
                 GitOperationKind::TransportMutation
             }
             Self::Fetch { .. }
+            | Self::UpdateSubmodule { .. }
             | Self::Push { .. }
             | Self::PushRefspec { .. }
             | Self::DeleteRemoteBranch { .. } => GitOperationKind::Mutation,
@@ -64,6 +68,7 @@ impl TransportOperation {
 impl TransportResult {
     crate::result_accessors::result_accessors!(RESULT_MISMATCH;
         into_fetch_remote => Fetch: FetchOutcome,
+        into_update_submodule => UpdateSubmodule: (),
         into_pull_branch => Pull: PullOutcome,
         into_delete_remote_branch => DeleteRemoteBranch: DeleteRemoteBranchOutcome,
         into_push_branch => Push: PushOutcome,
@@ -73,6 +78,7 @@ impl TransportResult {
         matches!(
             (self, operation),
             (Self::Fetch(_), TransportOperation::Fetch { .. })
+                | (Self::UpdateSubmodule(_), TransportOperation::UpdateSubmodule { .. })
                 | (Self::Pull(_), TransportOperation::Pull { .. })
                 | (Self::Pull(_), TransportOperation::PullAbortingConflicts { .. })
                 | (Self::Push(_), TransportOperation::Push { .. })
@@ -206,6 +212,20 @@ fn dispatch_transport(
             environment,
         )
         .map(TransportResult::Fetch),
+        TransportOperation::UpdateSubmodule { submodule_path } => {
+            crate::subproject_path::validate_subproject_path(
+                std::path::Path::new(path),
+                std::path::Path::new(&submodule_path),
+            )?;
+            git_engine::update_submodule_with_credentials(
+                path,
+                &submodule_path,
+                None,
+                credentials,
+                || authority(git_engine::TransportCheckpointPhase::BeforeDispatch),
+            )
+            .map(TransportResult::UpdateSubmodule)
+        }
         TransportOperation::DeleteRemoteBranch { request } => {
             git_engine::delete_remote_branch_with_checkpoint(
                 path,

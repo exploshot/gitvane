@@ -1364,6 +1364,47 @@ fn transport_token_flags_parse_and_conflict() {
     );
 }
 
+#[test]
+fn submodule_update_token_flags_parse_and_conflict() {
+    let env =
+        Cli::try_parse_from(["gv", "submodule", "update", "vendor/lib", "--token-env", "GV_TOKEN"])
+            .unwrap();
+    assert!(matches!(
+        env.command,
+        Command::Submodule {
+            command: gitvane_cli::commands::submodule::SubmoduleCommand::Update { token, .. }
+        } if token.token_env.as_deref() == Some("GV_TOKEN")
+    ));
+    let file = Cli::try_parse_from([
+        "gv",
+        "submodule",
+        "update",
+        "vendor/lib",
+        "--token-file",
+        "/tmp/token",
+    ])
+    .unwrap();
+    assert!(matches!(
+        file.command,
+        Command::Submodule {
+            command: gitvane_cli::commands::submodule::SubmoduleCommand::Update { token, .. }
+        } if token.token_file.is_some()
+    ));
+    assert!(
+        Cli::try_parse_from([
+            "gv",
+            "submodule",
+            "update",
+            "vendor/lib",
+            "--token-env",
+            "GV_TOKEN",
+            "--token-file",
+            "/tmp/token",
+        ])
+        .is_err()
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn insecure_token_file_refusal_redacts_json_and_stderr() {

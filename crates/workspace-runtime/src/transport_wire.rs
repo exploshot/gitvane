@@ -13,6 +13,7 @@ const INVALID_REQUEST: &str = "repository transport request exceeds its text or 
 #[serde(tag = "operation", content = "parameters", rename_all = "camelCase", deny_unknown_fields)]
 enum WireOperation {
     Fetch { request: FetchRequest },
+    UpdateSubmodule { submodule_path: String },
     Pull { request: PullRequest },
     PullAbortingConflicts { request: PullRequest },
     Push { request: PushRequest },
@@ -31,6 +32,9 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
                 && !request.refspecs.is_empty()
                 && request.refspecs.len() <= MAX_REFSPECS
                 && request.refspecs.iter().all(|value| text_valid(value, MAX_REFSPEC_BYTES))
+        }
+        TransportOperation::UpdateSubmodule { submodule_path } => {
+            text_valid(submodule_path, MAX_REFSPEC_BYTES)
         }
         TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. } => true,
         TransportOperation::DeleteRemoteBranch { request } => {
@@ -63,6 +67,9 @@ impl From<&TransportOperation> for WireOperation {
     fn from(value: &TransportOperation) -> Self {
         match value {
             TransportOperation::Fetch { request } => Self::Fetch { request: request.clone() },
+            TransportOperation::UpdateSubmodule { submodule_path } => {
+                Self::UpdateSubmodule { submodule_path: submodule_path.clone() }
+            }
             TransportOperation::Pull { request } => Self::Pull { request: request.clone() },
             TransportOperation::PullAbortingConflicts { request } => {
                 Self::PullAbortingConflicts { request: request.clone() }
@@ -89,6 +96,9 @@ impl<'de> Deserialize<'de> for TransportOperation {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let operation = match WireOperation::deserialize(deserializer)? {
             WireOperation::Fetch { request } => Self::Fetch { request },
+            WireOperation::UpdateSubmodule { submodule_path } => {
+                Self::UpdateSubmodule { submodule_path }
+            }
             WireOperation::Pull { request } => Self::Pull { request },
             WireOperation::PullAbortingConflicts { request } => {
                 Self::PullAbortingConflicts { request }

@@ -11,15 +11,15 @@ import { useProvidersStore } from '@/stores/providers'
 import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
 import type { LinkedProviderRepository } from '@/types/generated/bindings'
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 
 export type RepositoryProviderLink =
   | { kind: 'notLinked'; reason: NotLinkedReason }
-  | { kind: 'authorization'; message: string }
-  | { kind: 'unavailable'; scope: 'repository' | 'remoteSession'; message: string }
+  | { kind: 'authorization'; message: string; code?: string }
+  | { kind: 'unavailable'; scope: 'repository' | 'remoteSession'; message: string; code?: string }
   | { kind: 'ambiguousRepositories'; candidates: LinkedProviderRepository[] }
   | { kind: 'connected'; repository: LinkedProviderRepository; connectionId: string; linkedRemoteId?: string }
-  | { kind: 'error'; message: string }
+  | { kind: 'error'; message: string; code?: string }
 
 async function connectedLink(linked: LinkedProviderRepository, providers: ReturnType<typeof useProvidersStore>, linkedRemoteId?: string): Promise<RepositoryProviderLink> {
   await bootstrapProviderAccounts(providers)
@@ -33,13 +33,13 @@ async function connectedLink(linked: LinkedProviderRepository, providers: Return
 
 function unavailableForCode(code: string): RepositoryProviderLink | null {
   if (code === REPOSITORY_SESSION_ERROR_CODE) {
-    return { kind: 'authorization', message: REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session }
+    return { kind: 'authorization', message: REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session, code }
   }
   if (REPOSITORY_GONE_ERROR_CODES.has(code)) {
-    return { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
+    return { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable, code }
   }
   if (REMOTE_SESSION_ERROR_CODES.has(code) || code === REMOTE_SESSION_UNAVAILABLE_ERROR_CODE) {
-    return { kind: 'unavailable', scope: 'remoteSession', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.remoteSessionUnavailable }
+    return { kind: 'unavailable', scope: 'remoteSession', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.remoteSessionUnavailable, code }
   }
   return null
 }
@@ -50,8 +50,9 @@ async function resolveProviderLink(repoPath: string, allowUnverified: boolean): 
   try {
     outcome = await commands.resolveRepositoryProviderLink(repoPath)
   } catch (reason: unknown) {
-    if (typeof reason === 'object' && reason !== null && 'code' in reason && typeof reason.code === 'string') {
-      const unavailable = unavailableForCode(reason.code)
+    const code = ipcErrorCode(reason)
+    if (code !== undefined) {
+      const unavailable = unavailableForCode(code)
       if (unavailable !== null) return unavailable
     }
     if (classifyProviderRepositoryError(reason) === 'unavailable') return { kind: 'notLinked', reason: 'unavailable' }
@@ -62,7 +63,7 @@ async function resolveProviderLink(repoPath: string, allowUnverified: boolean): 
     if (unavailable !== null) return unavailable
     return classifyProviderRepositoryError(outcome.error) === 'unavailable'
       ? { kind: 'notLinked', reason: 'unavailable' }
-      : { kind: 'error', message: outcome.error.message }
+      : { kind: 'error', message: outcome.error.message, code: outcome.error.code }
   }
   const resolution = outcome.data.resolution
   switch (resolution.kind) {
@@ -114,7 +115,8 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
         failure.value = link.message
         useMessagesStore().add({ key: `repository-provider-link:${path}`,
           identity: { kind: 'repository-provider-link', subject: path }, severity: 'error',
-          source: SAVED_PR_VIEW_COPY.accountFailed, text: link.message })
+          source: SAVED_PR_VIEW_COPY.accountFailed, text: link.message,
+          failure: { kind: 'repository-provider-link', code: link.code } })
       }
     } catch (reason: unknown) {
       if (owner === generation) {
@@ -122,7 +124,8 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
         failure.value = message
         useMessagesStore().add({ key: `repository-provider-link:${path}`,
           identity: { kind: 'repository-provider-link', subject: path }, severity: 'error',
-          source: SAVED_PR_VIEW_COPY.accountFailed, text: message })
+          source: SAVED_PR_VIEW_COPY.accountFailed, text: message,
+          failure: { kind: 'repository-provider-link', code: ipcErrorCode(reason) } })
       }
     }
   }

@@ -260,6 +260,7 @@ watch([() => props.repositoryKey, history.error, commitIndexError], ([repository
   const error = indexError?.message ?? historyError
   if (error !== null) toasts.show({
     key,
+    failure: { kind: 'indexing', code: indexError?.code ?? history.ipcError.value?.code },
     kind: 'error',
     message: INDEX_COPY.historyLoadFailed,
     details: error,

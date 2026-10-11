@@ -1,4 +1,5 @@
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, ref } from 'vue'
@@ -19,6 +20,19 @@ const EXACT_DISPLAY_COUNT = 1_000_002
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 beforeEach(() => { setActivePinia(createPinia()); vi.useFakeTimers(); vi.resetAllMocks() })
 afterEach(() => { vi.useRealTimers() })
+
+it.each(['repository_not_in_session', 'index'])('publishes indexing failures by typed code: %s', async code => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    snapshot: 'indexing', indexedCount: 0, totalCount: 1, isComplete: false,
+  } })
+  commands.getCommitIndexProgress.mockResolvedValue({ status: 'error', error: { code, message: 'Index failed' } })
+  const scope = effectScope()
+  scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))
+  await vi.advanceTimersByTimeAsync(350)
+  expect(useMessagesStore().items).toHaveLength(code === 'repository_not_in_session' ? 0 : 1)
+  expect(useBackgroundTasksStore().failures).toHaveLength(code === 'repository_not_in_session' ? 0 : 1)
+  scope.stop()
+})
 
 it('maps the complete million-row scroll track through CSS-safe physical coordinates', () => {
   const count = 1_000_000

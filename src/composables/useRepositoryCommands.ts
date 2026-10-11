@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, unref, watch } from 'vue'
 
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 import { isRecord as record } from '@/composables/validation'
 import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, SIGNATURE_MILLISECONDS_PER_SECOND, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
 import { READ_LANE } from '@/constants/repositoryRefresh'
@@ -33,6 +33,7 @@ export function useRepositoryCommands() {
   const tasks = useBackgroundTasksStore()
   const pending = ref(false)
   const error = ref<string | null>(null)
+  const errorCode = ref<string | null>(null)
   const notice = ref<string | null>(null)
   const commitOutput = ref<string[]>([])
   const remotes = ref<RemoteEntry[]>([])
@@ -53,7 +54,7 @@ export function useRepositoryCommands() {
   const deletableBranches = computed(() => repository.localBranches.filter(branch => !branch.isHead
     && !repository.worktreeRows.some(row => row.worktree.branchName === branch.name)))
   watch([() => repository.repoPath, () => repository.activeTabId, () => repository.loadGeneration], () => {
-    epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; notice.value = null; commitOutput.value = []; remotes.value = []; remotesLoading.value = false; remotesLoaded.value = false; pullOutcome.value = null; pullJob.value = null
+    epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; errorCode.value = null; notice.value = null; commitOutput.value = []; remotes.value = []; remotesLoading.value = false; remotesLoaded.value = false; pullOutcome.value = null; pullJob.value = null
     fetchOutcome.value = null; pushOutcome.value = null; pushWarnings.value = []
   })
   watch(notice, (message, _previous, onCleanup) => {
@@ -67,7 +68,7 @@ export function useRepositoryCommands() {
   }, { flush: 'sync' })
   onScopeDispose(() => { epoch += 1; remoteRequest += 1 })
 
-  function clearFeedback(): void { error.value = null; notice.value = null; pullOutcome.value = null }
+  function clearFeedback(): void { error.value = null; errorCode.value = null; notice.value = null; pullOutcome.value = null }
 
   function resultOutcome(result: Result<unknown, IpcError>): BackgroundTaskOutcome {
     return result.status === 'error' ? taskFailed(result.error.message, result.error.code) : TASK_SETTLED
@@ -124,7 +125,7 @@ export function useRepositoryCommands() {
       if (slice === null) return false
       if (result.status === 'error') {
         releaseLock()
-        if (epoch === requestEpoch) error.value = result.error.message
+        if (epoch === requestEpoch) { error.value = result.error.message; errorCode.value = result.error.code }
         return false
       }
       if (!validate(result.data)) {
@@ -151,7 +152,7 @@ export function useRepositoryCommands() {
       notice.value = copy.completed
       return true
     } catch (reason: unknown) {
-      if (epoch === requestEpoch) error.value = errorMessage(reason, copy.error)
+      if (epoch === requestEpoch) { error.value = errorMessage(reason, copy.error); errorCode.value = ipcErrorCode(reason) ?? null }
       return false
     } finally {
       stopRefreshWatch?.()
@@ -284,5 +285,5 @@ export function useRepositoryCommands() {
       if (requestEpoch === epoch) error.value = errorMessage(reason, copy.error)
     }
   }
-  return { pending, busy, error, notice, commitOutput, remotes, remotesLoading, remotesLoaded, stagedCount, deletableBranches, clearFeedback, loadRemotes, commit, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }
+  return { pending, busy, error, errorCode, notice, commitOutput, remotes, remotesLoading, remotesLoaded, stagedCount, deletableBranches, clearFeedback, loadRemotes, commit, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }
 }

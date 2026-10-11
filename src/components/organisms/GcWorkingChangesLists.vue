@@ -2,7 +2,7 @@
 import { computed, onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
@@ -64,9 +64,10 @@ const peerEntries = shallowRef<DiffFileSummary[]>([])
 const peerLoading = ref(false)
 const peerSettled = ref(false)
 const peerError = ref<string | null>(null)
+const peerErrorCode = ref<string | null>(null)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => peerLoading.value,
   repoPath: () => props.repoPath, subject: () => copy.loading,
-  identityKey: () => peerComparison.value, failure: () => peerError.value })
+  identityKey: () => peerComparison.value, failure: () => peerError.value, failureCode: () => peerErrorCode.value })
 const activeSettled = computed(() => props.loadedFor?.repoPath === props.repoPath && props.loadedFor.target === diffTargetKey(props.target))
 const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
 watch(() => workdirFileError.value?.message, failure => {
@@ -194,20 +195,21 @@ async function loadPeer(): Promise<void> {
   scope = { path, comparison }
   peerLoading.value = true
   peerError.value = null
+  peerErrorCode.value = null
   const current = () => generation === request && props.repoPath === path
     && peerComparison.value === comparison && props.revision === revision
     && props.collectionRevision === collectionRevision
   try {
     const result = await repository.listDiffFiles(path, { kind: comparison })
     if (!current()) return
-    if (result.status === 'error') { peerError.value = result.error.message; return }
+    if (result.status === 'error') { peerError.value = result.error.message; peerErrorCode.value = result.error.code; return }
     if (!isDiffFileSummaryArray(result.data)) { peerError.value = copy.invalidDiff; return }
     peerEntries.value = result.data
     peerCounts.start(path, { kind: comparison }, result.data, current, sameScope)
     if (!expanded.value[comparison]) peerCounts.pause()
     prioritizePeer()
   } catch (reason: unknown) {
-    if (current()) peerError.value = errorMessage(reason, copy.diffFailed)
+    if (current()) { peerError.value = errorMessage(reason, copy.diffFailed); peerErrorCode.value = ipcErrorCode(reason) ?? null }
   } finally {
     if (current()) { peerLoading.value = false; peerSettled.value = true }
   }

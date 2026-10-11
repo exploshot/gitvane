@@ -8,6 +8,7 @@ import { bootstrapProviderAccounts, resetProviderAccountsBootstrap } from '@/com
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import { useProvidersStore } from '@/stores/providers'
+import { useMessagesStore } from '@/stores/messages'
 import type {
   ForwardRepositoryLinkOutcome, IpcError, LinkedProviderRepository, ProviderAccountView, Result,
 } from '@/types/generated/bindings'
@@ -53,6 +54,21 @@ afterEach(() => {
 })
 
 describe('useRepositoryProviderAccount', () => {
+  it.each(['repository_not_in_session', 'provider'])('publishes provider-link failures by typed code: %s', async code => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: { code, message: 'Link failed' } })
+    setup()
+    await flushPromises()
+    expect(useMessagesStore().items).toHaveLength(code === 'repository_not_in_session' ? 0 : 1)
+    if (code === 'provider') expect(useMessagesStore().items[0]?.failure?.code).toBe(code)
+  })
+
+  it.each(['repository_not_in_session', 'provider'])('preserves thrown provider-link codes: %s', async code => {
+    bindings.resolveRepositoryProviderLink.mockRejectedValue({ code, message: 'Link failed' })
+    setup()
+    await flushPromises()
+    expect(useMessagesStore().items).toHaveLength(code === 'repository_not_in_session' ? 0 : 1)
+    if (code === 'provider') expect(useMessagesStore().items[0]?.failure?.code).toBe(code)
+  })
   it('resolves the account from the repository link without the pull request dashboard', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
     const { accountId, failure } = setup()

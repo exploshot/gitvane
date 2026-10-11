@@ -143,7 +143,7 @@ const repositoryFailure = computed(() => {
     : repository.refreshState === 'error' ? repository.refreshError : null
   return failure
 })
-const repositoryUnavailable = computed(() => (sessionGrantRequired.value && (remoteRepository.value || recentUnavailableReason.value !== null))
+const repositoryUnavailable = computed(() => recentUnavailableReason.value !== null || (sessionGrantRequired.value && remoteRepository.value)
   || (repositoryFailure.value !== null && repositoryFailure.value !== undefined
     && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repositoryFailure.value.code)))
 async function removeUnavailableRepository(): Promise<void> {
@@ -1143,6 +1143,7 @@ watch(tab, async value => {
       <GcButton data-ui="repo.remove-unavailable" @click="removeUnavailableRepository">{{ REPOSITORY_COPY.removeUnavailable }}</GcButton>
     </div>
   </div>
+  <GcEmptyState v-else-if="repository.loadState === 'loading' || repository.loadState === 'idle'" icon="repository" :line="REPOSITORY_COPY.loading" />
   <div v-else ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" :data-refresh-state="repository.refreshState" :data-staging-state="Object.values(stagingPending).some(Boolean) ? 'pending' : 'idle'" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @click.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
     <GcWorkspaceToolbar class="repo-toolbar">
       <button v-if="parentTab" data-ui="repo.back-to-parent" class="parent-link inline-flex items-center gap-gc-4" :aria-label="SUBMODULE_COPY.backToParent(parentTab.label)" :title="SUBMODULE_COPY.backToParent(parentTab.label)" @click="backToParent"><GcIcon name="chevronLeft" aria-hidden="true" /><span>{{ parentTab.label }}</span></button>

@@ -2042,15 +2042,32 @@ export const useRepositoryStore = defineStore('repository', {
       if (tab === null || tab.state.repoPath !== repoPath) return
       tab.state.commitIndexError = null
     },
-    loadRepository(repoPath: string, tabId: TabId | null = null): Promise<RepositoryLoadResult> {
+    markRecentUnavailable(repoPath: string, scope: TabId): boolean {
+      const availability = useRecentRepositories().repositories.find(entry => entry.path === repoPath)?.availability
+      if (availability === undefined || availability === 'available') return false
+      const tab = this.resolveTab(scope)
+      if (tab !== null) {
+        tab.state.repoPath = repoPath
+        tab.state.loadState = 'error'
+        tab.state.error = { code: REPOSITORY_SESSION_ERROR_CODE, message: REPOSITORY_COPY.unavailableDetail }
+      }
+      return true
+    },
+    loadRepository(repoPath: string, tabId: TabId | null = null, reloadGranted = false): Promise<RepositoryLoadResult> {
       const scope = tabId ?? this.activeTabId
       if (scope === null) return Promise.resolve({ status: 'unavailable', error: null })
+      const recents = useRecentRepositories()
+      if (!reloadGranted && this.markRecentUnavailable(repoPath, scope)) {
+        return Promise.resolve({ status: 'unavailable', error: this.resolveTab(scope)?.state.error ?? null })
+      }
       const entries = loadEntries(toRaw(this))
       const tasks = useBackgroundTasksStore()
       const previous = entries.get(scope)
       if (previous !== undefined) tasks.abandon(previous.task)
       const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'repository-load', repoPath })
       const result = (async () => {
+        await recents.load()
+        if (!reloadGranted && this.markRecentUnavailable(repoPath, scope)) return
         for (let attempt = 0; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
           await this.performRepositoryLoad(repoPath, scope, task)
           const loaded = this.resolveTab(scope)

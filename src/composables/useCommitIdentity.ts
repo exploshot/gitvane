@@ -1,6 +1,6 @@
 import { onScopeDispose, ref, watch } from 'vue'
 
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/api/ipcCommands'
@@ -21,13 +21,14 @@ export function useCommitIdentity() {
   const loading = ref(false)
   const missing = ref(false)
   const error = ref<string | null>(null)
+  const errorCode = ref<string | null>(null)
   const overridden = ref(false)
   let request = 0
 
   function reset(): void {
     request += 1
     name.value = ''; email.value = ''; editing.value = false
-    loading.value = false; missing.value = false; error.value = null
+    loading.value = false; missing.value = false; error.value = null; errorCode.value = null
     overridden.value = false
   }
   // see NGG-136: a deliberate author edit outranks the configured default,
@@ -59,13 +60,13 @@ export function useCommitIdentity() {
     try {
       const result = await commands.getCommitIdentity(path)
       if (!current()) return
-      if (result.status === 'error') { error.value = result.error.message; editing.value = true; return }
+      if (result.status === 'error') { error.value = result.error.message; errorCode.value = result.error.code; editing.value = true; return }
       if (result.data === null) { missing.value = true; editing.value = true; return }
       if (!isIdentity(result.data)) { error.value = copy.invalid; editing.value = true; return }
       if (overridden.value) return
       name.value = result.data.name; email.value = result.data.email
     } catch (reason: unknown) {
-      if (current()) { error.value = errorMessage(reason, copy.identityFailed); editing.value = true }
+      if (current()) { error.value = errorMessage(reason, copy.identityFailed); errorCode.value = ipcErrorCode(reason) ?? null; editing.value = true }
     } finally { if (current()) loading.value = false }
   }
   async function settle(): Promise<void> {
@@ -78,5 +79,5 @@ export function useCommitIdentity() {
     }
   }
   onScopeDispose(reset)
-  return { name, email, editing, loading, missing, error, overridden, load, settle, reset, applyOverride, markOverride, clearOverride }
+  return { name, email, editing, loading, missing, error, errorCode, overridden, load, settle, reset, applyOverride, markOverride, clearOverride }
 }

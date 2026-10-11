@@ -33,18 +33,18 @@ const tasks = useBackgroundTasksStore()
 const messages = useMessagesStore()
 const workspace = useWorkspaceStore()
 const actions = useRepositoryCommands()
-const { pending, busy, error, notice, stagedCount } = actions
+const { pending, busy, error, errorCode, notice, stagedCount } = actions
 watch(notice, message => {
   if (message) messages.add({ key: `${repository.repoPath}:${message}`, severity: 'info', source: copy.commit, text: message })
 })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => pending.value,
   repoPath: () => repository.repoPath, subject: () => copy.working,
-  failure: () => error.value })
+  failure: () => error.value, failureCode: () => errorCode.value })
 const identity = useCommitIdentity()
-const { name, email, editing, loading: identityLoading, missing, error: identityError, overridden } = identity
+const { name, email, editing, loading: identityLoading, missing, error: identityError, errorCode: identityErrorCode, overridden } = identity
 useBackgroundStatusTask({ kind: 'component-progress', active: () => identityLoading.value,
   repoPath: () => repository.repoPath, subject: () => copy.loadingIdentity,
-  failure: () => identityError.value })
+  failure: () => identityError.value, failureCode: () => identityErrorCode.value })
 const summary = ref('')
 const insights = ref<MessageInsights | null>(null)
 const insightsUnavailable = ref<MessageUnavailableReason | null>(null)

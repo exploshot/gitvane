@@ -64,7 +64,7 @@ const base = useRepositoryViewBase({
 })
 const persisted = useRepositoryViewState(base, value => { controls = value })
 const {
-  repository, historyPurge, workspace, picker, sessionGrantRequired, remoteRepository, recentUnavailableReason, repositoryFailure,
+  repository, historyPurge, picker, sessionGrantRequired, remoteRepository, recentUnavailableReason, repositoryFailure,
   repositoryUnavailable, removeUnavailableRepository, reopenRepository, inspection, submodules, submoduleActionPending, isSubtreePullPending, isAddSubtreePending,
   inspectorContent, commitComposer, repositoryCommands, workspaceSidebar, worktreeInitialBranch, now, leftWidth, rightWidth,
   diffHeight, leftCollapsed, rightCollapsed, settingsOpen, stashSaveDialogOpen, tab, historySearchOpen, search,
@@ -76,9 +76,9 @@ const {
   ignoreWorkingFile, mutateWorkingFile, mutateWorkingFiles, selectRef, openStackHistory, openStackDiff, inspectSubmodule, retrySubmodule,
   openSubmodule, openInspectedWorktree, initSubmodule, syncSubmoduleUrl, updateSubmodule, removeSubmodule, pullSubtree, addSubtree,
   parentTab, backToParent, closeDiff, retryInspection, retryDiff, refresh, repoPath, selectedSha,
-  selectedPath, commitDiffLoadState, status, workingDiffPath, diffTarget, diffLoadState, diffError, stagingPending,
+  selectedPath, commitDiffLoadState, workingDiffPath, diffTarget, diffLoadState, diffError, stagingPending,
   discardConfirmation, surface, managingWorktrees, integrationConflicts, branchIntegration, integrationConflictPath, integrationConflictSourcePath, inspectRecoveredIntegration,
-  inspectIntegrationConflicts, continueIntegrationRebase, abortIntegrationRebase, continueIntegrationMerge, abortIntegrationMerge, modes, rebase, operation,
+  inspectIntegrationConflicts, continueIntegrationRebase, abortIntegrationRebase, continueIntegrationMerge, abortIntegrationMerge, modes, operation,
   rebaseMode, selectedShas, rangeEnd, compareSha, clearComparison, toggleCommitSha, selectCommitRange, compareSelected,
   resolveOperation, continueOperation, abortOperation, selectView, inspectionPath, inspectionOperationPath, inspectionSelectedPath, inspectionRow,
   inspectionError, inspectionLoading, submoduleEntries, submoduleIssues, submoduleTruncation, submoduleListState, submoduleListError, submodulePath,
@@ -87,7 +87,7 @@ const {
   saveStash, applyStash, popStash, dropStash, stashPreviewPart, activeStashPreview, showStashPart, selectStash,
   workingStats,
 } = base
-const { viewPersistence, captureScroll, restoringView } = persisted
+const { viewPersistence, captureScroll } = persisted
 const inspectorTabs = computed(() => [
   { id: 'history', label: REPOSITORY_INSPECTOR_COPY.commits, dataUi: 'repo.history' },
   { id: 'changes', label: REPOSITORY_INSPECTOR_COPY.workingChanges, count: changeCount.value ?? copy.unknownCount, dataUi: 'repo.changes' },

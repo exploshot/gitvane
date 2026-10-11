@@ -67,9 +67,10 @@ beforeEach(() => {
     ok({ id: 'saved-1', name: input.name, filter: input.filter, sortOrder: input.sortOrder, updatedAt: 5, origin: 'custom' }))
 })
 
-async function mountInbox(attachTo?: Element) {
+async function mountInbox(attachTo?: Element, openFilters = false) {
   const wrapper = mount(GcPullRequestInbox, attachTo === undefined ? {} : { attachTo })
   await flushPromises()
+  if (openFilters) await wrapper.get('[data-ui="pr-inbox.filters-toggle"]').trigger('click')
   return wrapper
 }
 
@@ -290,7 +291,7 @@ describe('GcPullRequestInbox', () => {
   })
 
   it('renders removable chips for every editable active filter', async () => {
-    const wrapper = await mountInbox()
+    const wrapper = await mountInbox(undefined, true)
     await wrapper.get('[data-ui="pr-inbox.filter-title"]').setValue('widget')
     await wrapper.get('[data-ui="pr-inbox.filter-repository"]').setValue('next-git-gui')
     await wrapper.get('[data-ui="pr-inbox.filter-drafts"]').setValue(false)
@@ -320,7 +321,7 @@ describe('GcPullRequestInbox', () => {
       }
       return ok({ ...inboxPage(request.bucket as 'authored', rows, statuses), authoredCount: rows.length, reviewRequestedCount: 0 })
     })
-    const wrapper = await mountInbox()
+    const wrapper = await mountInbox(undefined, true)
     await wrapper.get('[data-ui="pr-inbox.filter-repository"]').setValue('next-git-gui')
     await wrapper.get('[data-ui="pr-inbox.filter-apply"]').trigger('click')
     await flushPromises()
@@ -330,7 +331,7 @@ describe('GcPullRequestInbox', () => {
 
   it('shows inbox error copy when the hidden count query fails', async () => {
     const { useToastStore } = await import('@/stores/toasts')
-    const wrapper = await mountInbox()
+    const wrapper = await mountInbox(undefined, true)
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { filter: { query: unknown; includeDrafts: boolean } }) => {
       if (request.filter.query !== null || !request.filter.includeDrafts) return ok(inboxPage('authored', [], statuses))
       return { status: 'error', error: { code: 'provider', message: 'Count failed' } }
@@ -468,7 +469,7 @@ describe('GcPullRequestInbox', () => {
   })
 
   it('applies and saves a custom filter that becomes the last used filter', async () => {
-    const wrapper = await mountInbox()
+    const wrapper = await mountInbox(undefined, true)
     await wrapper.get('[data-ui="pr-inbox.filter-title"]').setValue('widget')
     await wrapper.get('[data-ui="pr-inbox.filter-repository"]').setValue('acme')
     await wrapper.get('[data-ui="pr-inbox.filter-drafts"]').setValue(false)
@@ -489,7 +490,7 @@ describe('GcPullRequestInbox', () => {
   it('disables saving while a filter save is pending', async () => {
     let resolveSave!: (value: unknown) => void
     mockCommands.upsertSavedPrInboxFilter.mockImplementation(() => new Promise((resolve) => { resolveSave = resolve }))
-    const wrapper = await mountInbox()
+    const wrapper = await mountInbox(undefined, true)
     await wrapper.get('[data-ui="pr-inbox.filter-name"]').setValue('Pending')
     const button = wrapper.get('[data-ui="pr-inbox.filter-save"]')
     await button.trigger('click')
@@ -504,7 +505,7 @@ describe('GcPullRequestInbox', () => {
   it('keeps a new filter name when an earlier save resolves', async () => {
     let resolveSave!: (value: unknown) => void
     mockCommands.upsertSavedPrInboxFilter.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve }))
-    const wrapper = await mountInbox()
+    const wrapper = await mountInbox(undefined, true)
     const name = wrapper.get('[data-ui="pr-inbox.filter-name"]')
     await name.setValue('Earlier')
     await wrapper.get('[data-ui="pr-inbox.filter-save"]').trigger('click')
@@ -520,7 +521,7 @@ describe('GcPullRequestInbox', () => {
   it('keeps the filter name when selection changes before its save resolves', async () => {
     let resolveSave!: (value: unknown) => void
     mockCommands.upsertSavedPrInboxFilter.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve }))
-    const wrapper = await mountInbox()
+    const wrapper = await mountInbox(undefined, true)
     const name = wrapper.get('[data-ui="pr-inbox.filter-name"]')
     await name.setValue('Earlier')
     await wrapper.get('[data-ui="pr-inbox.filter-save"]').trigger('click')
@@ -550,7 +551,7 @@ describe('GcPullRequestInbox', () => {
     await flushPromises()
     expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(1)
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
-    expect(useMessagesStore().items.at(-1)?.text).toBe(PR_INBOX_COPY.syncFailed(PR_INBOX_COPY.operationFailed))
+    expect(useMessagesStore().items.filter(item => item.text === PR_INBOX_COPY.syncFailed(PR_INBOX_COPY.operationFailed))).toHaveLength(1)
   })
 
   it('keeps the scroll container and offset during a background account-status refresh', async () => {
@@ -586,7 +587,7 @@ describe('GcPullRequestInbox', () => {
     await store.refreshAccountStatuses()
     await flushPromises()
     expect(store.statusRefreshError).toBe(PR_INBOX_COPY.operationFailed)
-    expect(useMessagesStore().items.at(-1)?.text).toBe(PR_INBOX_COPY.operationFailed)
+    expect(useMessagesStore().items.filter(item => item.text === PR_INBOX_COPY.operationFailed)).toHaveLength(1)
 
     mockCommands.setPrInboxLastUsedFilter.mockRejectedValueOnce(new Error('Persistence unavailable'))
     await store.rememberFilter()
@@ -595,7 +596,7 @@ describe('GcPullRequestInbox', () => {
 
     expect(store.statusRefreshError).toBeNull()
     expect(store.error).toBe(PR_INBOX_COPY.operationFailed)
-    expect(useMessagesStore().items.at(-1)?.text).toBe(PR_INBOX_COPY.operationFailed)
+    expect(useMessagesStore().items.filter(item => item.text === PR_INBOX_COPY.operationFailed)).toHaveLength(1)
   })
 
   it('labels only provider update times, never the local fetch time', async () => {

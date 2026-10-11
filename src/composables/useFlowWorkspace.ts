@@ -16,7 +16,6 @@ import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks';
 
 type FlowTab = 'overview' | 'designer' | 'runs' | 'simulations' | 'versions'
 type FlowNode = FlowDefinition['nodes'][number]
-type FlowEdge = FlowDefinition['edges'][number]
 type Phase = 'loading' | 'ready' | 'unavailable'
 type ExecutionListState = { phase: 'loading' }
   | { phase: 'available'; executions: FlowExecution[] }

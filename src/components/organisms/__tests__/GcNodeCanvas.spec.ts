@@ -319,7 +319,9 @@ describe('GcNodeCanvas', () => {
     expect(observer).toBeDefined()
     observer!.callback([{ target: host, contentRect: hostSize } as ResizeObserverEntry], {} as ResizeObserver)
     await nextTick()
-    const { x, y, zoom } = stageTransform(wrapper.get('.node-canvas-stage').attributes('style'))
+    const style = wrapper.get('.node-canvas-stage').attributes('style')
+    expect(style).toBeDefined()
+    const { x, y, zoom } = stageTransform(style!)
     expect(data.nodes.length).toBeGreaterThan(0)
     for (const node of data.nodes) {
       expect(x + node.x * zoom).toBeGreaterThanOrEqual(FLOW_CANVAS.fitPadding)

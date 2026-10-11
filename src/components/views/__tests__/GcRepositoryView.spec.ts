@@ -125,7 +125,7 @@ it('starts history with a compact search and a resizable persisted-width inspect
   const { wrapper } = mountView()
   const search = wrapper.get<HTMLInputElement>('.repo-viewbar input[type="search"]')
   expect(search.attributes('placeholder')).toBe(WORKBENCH_COPY.search)
-  expect(search.classes()).toContain('gc-text-input-settings')
+  expect(search.classes()).toContain('gc-search-input__control')
   expect(wrapper.get('.repo-inspector').attributes('style')).toContain(`width: ${REPO_LAYOUT.inspector}px`)
   expect(wrapper.get('.repo-inspector').getComponent(GcSectionHeader).props('variant')).toBe('panel')
   const inspectorResize = wrapper.findAllComponents(GcResizeHandle).find(handle => handle.props('label') === WORKBENCH_COPY.resizeInspector)
@@ -207,7 +207,7 @@ describe('GcRepositoryView', () => {
 
   it.each(repositorySurfaceCases)('hides $surface $tab when bindings are out of date', async ({ surface, tab }) => {
     commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
-      snapshot: 'indexed-repository', indexedCount: 0, totalCount: 0, isComplete: true,
+      snapshot: 'indexed-repository', refs: [], indexedCount: 0, totalCount: 0, isComplete: true,
     } })
     const { store, wrapper, pinia } = mountView()
     useShellStore(pinia).navigate({ view: 'repository', surface })
@@ -233,7 +233,7 @@ describe('GcRepositoryView', () => {
 
     store.$patch({ loadState: 'error', error: { code: 'ipc', message: IPC_CONTRACT_COPY.recovery } })
     await nextTick()
-    expect(wrapper.find('[data-ui="repo.bindings-out-of-date"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="repo.bindings-out-of-date"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="repo.workspace"]').exists()).toBe(false)
   })
 
@@ -577,7 +577,8 @@ describe('GcRepositoryView', () => {
     const path = '/history-failure'
     commands.getCommitIndexStatus.mockReturnValue(new Promise(() => {}))
     const { store, pinia } = mountView()
-    store.$patch({ repoPath: path, loadState: 'ready', commitIndexError: { code, message: 'History failed' } })
+    store.$patch({ repoPath: path, loadState: 'ready' })
+    store.commitIndexError = { code, message: 'History failed' }
     await flushPromises()
     expect(useMessagesStore(pinia).items.filter(item => item.text === INDEX_COPY.historyLoadFailed))
       .toHaveLength(code === 'repository_not_in_session' ? 0 : 1)

@@ -69,7 +69,7 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
   const { props, state, issues, trackerIssues, mentionedProviderIssues, mentionedTrackerIssues,
     lookupFailures, trackerBindings, trackerLoading, trackerError, trackerOffsets, trackerPages,
     trackerHosts, mentioned, mentionsReady, providerListReady, trackerListReady, filter,
-    issueState, providerLogin, providerSource, branchLinks, lastSyncedAt, history, cursor,
+    issueState, providerLogin, branchLinks, lastSyncedAt, history, cursor,
     nextCursor, loading, loadError, selectedKey, detailState, menuKey, background, messages,
     generation, detailRequest, trackerRequest, mentionRequest, issueLookupRequest,
     providerRequest, nextSyncAt, clearSyncTimer, scheduleSync } = context

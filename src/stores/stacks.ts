@@ -1573,17 +1573,15 @@ export const useStacksStore = defineStore('stacks', {
       try {
         const detections = await source.detect(repoPath)
         if (this.importDetectionGenerations[repoPath] !== generation) return
-        state.importDetectionError = null
-        const successfulDetections = detections.filter((detection): detection is ForeignStackDetection => {
-          if (detection.kind !== 'failed') return true
-          if (state.importDetectionError === null) state.importDetectionError = detection.error
-          return false
-        })
-        if (state.importDetectionError !== null) useMessagesStore().add({
+        const failedDetection = detections.find(detection => detection.kind === 'failed')
+        const detectionError = failedDetection?.kind === 'failed' ? failedDetection.error : null
+        state.importDetectionError = detectionError
+        const successfulDetections = detections.filter((detection): detection is ForeignStackDetection => detection.kind !== 'failed')
+        if (detectionError !== null) useMessagesStore().add({
           key: `stack-import-detection:${repoPath}`,
           identity: { kind: 'stack-import', subject: `${repoPath}:detection` },
-          severity: 'error', source: STACK_COPY.importPreviewHeading, text: state.importDetectionError.message,
-          detail: state.importDetectionError.code,
+          severity: 'error', source: STACK_COPY.importPreviewHeading, text: detectionError.message,
+          detail: detectionError.code,
         })
         for (const detection of successfulDetections) if (detection.kind === 'importable') {
           for (const item of detection.preview.unimportable) useMessagesStore().add({

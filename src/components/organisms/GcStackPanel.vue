@@ -413,7 +413,7 @@ function toggleRestorePoint(operationId: string) {
                   <GcCountBadge :count="STACK_COPY.nodeCount(point.branches.length)" />
                   <time v-if="point.writtenAtUnixMs !== null" :datetime="dateTime(point.writtenAtUnixMs)" class="text-gc-11_5 text-tx3">{{ relativeTimestamp(point.writtenAtUnixMs) }}</time>
                   <GcStatusPill v-if="point.status.kind === 'refused' && point.status.reason === 'stackChanged'" data-stack-restore-refused tone="neutral" :label="STACK_COPY.restorePointStackChanged" />
-                  <span v-else-if="point.status.kind === 'refused'" data-stack-restore-refused class="text-gc-11 text-tx3">{{ STACK_RESTORE_POINT_REFUSAL_COPY[point.status.reason] }}</span>
+                  <GcStatusPill v-else-if="point.status.kind === 'refused'" data-stack-restore-refused tone="warning" :label="STACK_RESTORE_POINT_REFUSAL_COPY[point.status.reason]" />
                 </div>
                 <GcButton v-if="point.status.kind === 'restorable' && !state.restorePointOperationErrors[point.operationId] && confirmingRestorePointId !== point.operationId" data-stack-restore-action size="row" variant="ghost" :disabled="mutationBusy" @click="confirmingRestorePointId = point.operationId">{{ STACK_COPY.undo }}</GcButton>
               </div>

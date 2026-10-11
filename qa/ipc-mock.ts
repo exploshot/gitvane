@@ -1138,10 +1138,10 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   search_history: unavailableQaCommand,
   get_file_blame: unavailableQaCommand,
   get_commit_index_status: (): HistoryIndexStatus => ({
-    snapshot: HEAD_SHA, indexedCount: commits.length, isComplete: true, totalCount: commits.length,
+    snapshot: HEAD_SHA, refs: [], indexedCount: commits.length, isComplete: true, totalCount: commits.length,
   }),
   get_commit_index_progress: (): HistoryIndexStatus => ({
-    snapshot: HEAD_SHA, indexedCount: commits.length, isComplete: true, totalCount: commits.length,
+    snapshot: HEAD_SHA, refs: [], indexedCount: commits.length, isComplete: true, totalCount: commits.length,
   }),
   get_commit_range: (): CommitRange => ({
     snapshot: HEAD_SHA, start: 0, nodes: commits, layout: graphLayout, indexedCount: commits.length, isComplete: true, layoutPending: false,

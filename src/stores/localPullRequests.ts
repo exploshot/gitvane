@@ -9,6 +9,7 @@ import { useMessagesStore } from '@/stores/messages'
 import {
   LOCAL_PULL_REQUEST_COPY,
   LOCAL_PULL_REQUEST_ID_PREFIX,
+  LOCAL_PULL_REQUEST_OPEN_JOB_PREFIX,
   LOCAL_PULL_REQUEST_LOAD_TOAST_KEY,
   LOCAL_REVIEW_REPLY_ID_PREFIX,
   localPullRequestLoadError,
@@ -37,7 +38,6 @@ import type {
 } from '@/types/generated/bindings'
 
 const LOCAL_PULL_REQUEST_LIST_JOB_PREFIX = 'local-pull-request-list:'
-const LOCAL_PULL_REQUEST_OPEN_JOB_PREFIX = 'local-pull-request-open:'
 const LOCAL_REVIEW_THREADS_JOB_PREFIX = 'local-review-threads:'
 
 export interface LocalPullRequestIdentity {

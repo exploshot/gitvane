@@ -104,7 +104,7 @@ const repositoryFailure = computed(() => {
 })
 const repositoryUnavailable = computed(() => recentUnavailableReason.value !== null || (sessionGrantRequired.value && remoteRepository.value)
   || (repositoryFailure.value !== null && repositoryFailure.value !== undefined
-    && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repositoryFailure.value.code)))
+    && !sessionGrantRequired.value && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repositoryFailure.value.code)))
 async function removeUnavailableRepository(): Promise<void> {
   const path = repoPath.value
   if (path === null) return

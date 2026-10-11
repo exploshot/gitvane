@@ -41,6 +41,7 @@ beforeEach(() => {
 function mountView() {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
+  repository.loadState = 'ready'
   const wrapper = mount(GcRepositoryView, {
     global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
   })

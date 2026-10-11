@@ -71,11 +71,12 @@ export const useMessagesStore = defineStore('messages', {
         previous.action = input.action
         previous.identity = identity
         this.items = [...this.items.filter(item => item.id !== previous.id), previous]
-        useToastStore().update({
-          key: previous.key, kind: input.severity === 'info' ? 'success' : input.severity,
+        const toast = { key: previous.key, kind: input.severity === 'info' ? 'success' as const : input.severity,
           message: `${input.text} (${MESSAGE_COPY.repeated(previous.count)})`, details: input.detail, action: input.action,
-          journaled: true,
-        })
+          journaled: true }
+        const toasts = useToastStore()
+        if (toasts.items.some(item => item.key === previous.key)) toasts.update(toast)
+        else toasts.show(toast)
         return previous.id
       }
       const id = ++this.sequence

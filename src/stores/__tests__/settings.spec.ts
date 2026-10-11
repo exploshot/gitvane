@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { AGENT_SETTINGS_MAX_CONCURRENCY, DEFAULT_UI_FONT_SIZE_PX, SANDBOX_MAX_CPU, SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
+import { AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, DEFAULT_UI_FONT_SIZE_PX, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 import { useToastStore } from '@/stores/toasts'
 
@@ -11,6 +11,11 @@ const commands = vi.hoisted(() => ({
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const compactSettings = { general: { restoreSessionOnLaunch: true }, appearance: { density: 'compact' as const, theme: 'system' as const, accent: 'violet' as const, fontSizePx: 13, contentWidth: 'fluid' as const }, performance: { graphPageSize: 5000, graphNodeLimit: 200000, refreshIntervalMs: 15000, reconciliationIntervalMs: 60000 }, keyboard: { bindings: {} } }
+const resolvedSettings = { ...compactSettings,
+  agents: { reviewerCli: 'codex', featureCli: 'codex', conflictCli: 'codex', maxConcurrentAgents: AGENT_SETTINGS_DEFAULT_CONCURRENCY },
+  sandboxing: { isolationBackend: 'microVm', networkPolicy: 'allowlist', cpuCount: SANDBOX_DEFAULT_CPU,
+    memoryBytes: SANDBOX_DEFAULT_MEMORY_BYTES, runtimeSeconds: SANDBOX_DEFAULT_RUNTIME_SECONDS, outputBytes: SANDBOX_DEFAULT_OUTPUT_BYTES },
+  worktrees: { defaultParentTemplate: '', branchPrefix: '', pruneStaleOnOpen: false } }
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -94,7 +99,7 @@ describe('settings store', () => {
     await settings.load()
     expect(await settings.setTheme('light')).toBe(true)
     expect(commands.saveAppSettings).toHaveBeenCalledWith({
-      ...compactSettings,
+      ...resolvedSettings,
       appearance: { ...compactSettings.appearance, theme: 'light' },
     })
     expect(settings.theme).toBe('light')
@@ -108,7 +113,7 @@ describe('settings store', () => {
     expect(await settings.setFontSizePx(18)).toBe(true)
     expect(await settings.setContentWidth('readable')).toBe(true)
     expect(commands.saveAppSettings).toHaveBeenLastCalledWith({
-      ...compactSettings,
+      ...resolvedSettings,
       appearance: { ...compactSettings.appearance, accent: 'teal', fontSizePx: 18, contentWidth: 'readable' },
     })
     expect(document.documentElement.dataset.gcAccent).toBe('teal')
@@ -189,7 +194,7 @@ describe('settings store', () => {
     const settings = useSettingsStore()
     await settings.load()
     expect(await settings.setDensity('comfortable')).toBe(true)
-    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...compactSettings, appearance: { ...compactSettings.appearance, density: 'comfortable' } })
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...resolvedSettings, appearance: { ...compactSettings.appearance, density: 'comfortable' } })
     expect(settings.error).toBeNull()
   })
 
@@ -379,10 +384,10 @@ describe('settings store', () => {
 
     expect([first, second]).toEqual([true, true])
     expect(writes).toEqual([
-      { ...compactSettings, appearance: { ...compactSettings.appearance, density: 'comfortable' } },
-      { ...compactSettings, general: { restoreSessionOnLaunch: false }, appearance: { ...compactSettings.appearance, density: 'comfortable' } },
+      { ...resolvedSettings, appearance: { ...compactSettings.appearance, density: 'comfortable' } },
+      { ...resolvedSettings, general: { restoreSessionOnLaunch: false }, appearance: { ...compactSettings.appearance, density: 'comfortable' } },
     ])
-    expect(settings.settings).toEqual({ ...compactSettings, general: { restoreSessionOnLaunch: false }, appearance: { ...compactSettings.appearance, density: 'comfortable' } })
+    expect(settings.settings).toEqual({ ...resolvedSettings, general: { restoreSessionOnLaunch: false }, appearance: { ...compactSettings.appearance, density: 'comfortable' } })
   })
 
   it('does not roll a failed write back over a newer settled value', async () => {

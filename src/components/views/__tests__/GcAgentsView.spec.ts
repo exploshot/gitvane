@@ -15,6 +15,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { AGENT_TEST_REPOSITORY, agentEvent, agentOwners, agentReplay, agentRun } from '@/tests/support/agentRunFixtures'
+import { commitSha, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 
 const WAITING_RESET_AT_MS = Date.UTC(2026, 9, 7, 12)
 const OTHER_REPOSITORY = '/work/other-repository'
@@ -935,7 +936,8 @@ describe('GcAgentsView', () => {
     mocks.listAgentRuns.mockResolvedValueOnce({ rows: [sandboxRun], nextCursor: null })
     mocks.getAgentRunDetail.mockResolvedValue({ run: sandboxRun, worktreeAvailability: 'none',
       steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null })
-    const { wrapper } = mountView()
+    const { wrapper, repository } = mountView()
+    repository.branches = [{ ...makeBranch('main', commitSha), isHead: true }]
     await flushPromises()
     await wrapper.get('[data-ui="agent-workspace.new-task"]').trigger('click')
     expect(wrapper.get('[data-ui="agent-author.os-sandbox-warning"]').text()).toContain('weaker')

@@ -2,6 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
+import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import { useStacksStore } from '@/stores/stacks'
 import { useRepositoryStore } from '@/stores/repository'
 import { STACK_NODE_VERDICT_LABELS, STACK_RESTORE_POINT_REFUSAL_COPY, STACK_UNIMPORTABLE_REASON_LABELS } from '@/constants/stacks'
@@ -458,7 +459,7 @@ describe('stack panel review regressions', () => {
     expect(wrapper.get('[data-branch="feature/a"] [data-stack-outcome]').attributes('data-stack-outcome')).toBe('orphaned')
   })
 
-  it('numbers recorded c, b siblings in the same order as backend restack steps', async () => {
+  it('orders recorded c, b siblings in the same order as backend restack steps', async () => {
     const { state, stack, wrapper, stacks } = setup()
     await flushPromises()
     const byBranch = new Map(stack.nodes.map((node) => [node.branchName, node]))
@@ -474,9 +475,7 @@ describe('stack panel review regressions', () => {
     const operation = stackOperationFixture()
     state.operation = { ...operation, stackId: stack.id, steps: operation.steps.slice(0, 2) }
     await flushPromises()
-    await wrapper.findAll('.sp-mode-row button')[2]!.trigger('click')
-    expect(wrapper.get('[data-branch="feature/b"] .stack-lane-graph__step').text()).toBe('2')
-    expect(wrapper.get('[data-branch="feature/c"] .stack-lane-graph__step').text()).toBe('3')
+    expect(wrapper.getComponent(GcStackLaneGraph).props('canonicalStepOrder')).toEqual(engineOrder)
     const steps = wrapper.findAll('[data-stack-step-table] tbody tr')
     expect(steps).toHaveLength(2)
     expect(steps.map((row) => row.findAll('td')[1]!.text())).toEqual(['feature/b', 'feature/c'])

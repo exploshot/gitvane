@@ -23,7 +23,9 @@ beforeEach(() => {
 
 it('shows a compact accessible search row with short placeholders and closes on Escape', async () => {
   const wrapper = mount(GcHistoryCodeSearch, { props: { repoPath: '/repo', available: true }, global: { plugins: [createPinia()] } })
-  expect(wrapper.findAll('.history-search-form > *')).toHaveLength(5)
+  const toolbar = wrapper.get('[role="toolbar"]')
+  expect(toolbar.attributes('aria-label')).toBe(HISTORY_SEARCH_COPY.heading)
+  expect(toolbar.findAll('select, input, button')).toHaveLength(5)
   expect(wrapper.get('[data-ui="history-search.pattern"]').attributes('placeholder')).toBe(HISTORY_SEARCH_COPY.patternPlaceholder)
   expect(wrapper.get('[data-ui="history-search.path"]').attributes('placeholder')).toBe(HISTORY_SEARCH_COPY.pathPlaceholder)
   expect(wrapper.get('[data-ui="history-search.path"]').attributes('aria-label')).toBe(HISTORY_SEARCH_COPY.path)

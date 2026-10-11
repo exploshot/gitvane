@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import { provide } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
@@ -49,7 +51,7 @@ const { phase, record, draft, query, tab, nameDialog, newName, importOpen, impor
         <GcButton @click="importOpen = false">{{ FLOW_COPY.cancel }}</GcButton>
         <GcButton variant="primary" :disabled="!importText.trim() || pending" @click="importYaml">{{ FLOW_COPY.importYaml }}</GcButton>
       </div>
-      <GcTextInput v-model="query" type="search" class="flows-search" :aria-label="FLOW_COPY.search" :placeholder="FLOW_COPY.search" />
+      <GcToolbar :label="FLOW_COPY.search" density="compact" bordered><template #start><GcSearchInput v-model="query" :label="FLOW_COPY.search" :placeholder="FLOW_COPY.search" /></template></GcToolbar>
       <GcEmptyState v-if="filteredSummaries.length === 0" icon="agents" :line="FLOW_COPY.emptyLibrary" />
       <div v-else class="flows-library">
         <article v-for="flow in filteredSummaries" :key="flow.id" class="flows-library-row" :data-flow="flow.id">
@@ -106,7 +108,6 @@ const { phase, record, draft, query, tab, nameDialog, newName, importOpen, impor
 .flows-dialog label { flex: 1; }
 .flows-dialog :deep(input), .flows-dialog :deep(textarea) { width: 100%; padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-panel); color: var(--gc-tx); }
 .flows-dialog :deep(textarea) { min-height: var(--gc-size-120); }
-.flows-search { margin: var(--gc-size-16); padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-panel); }
 .flows-library { overflow: auto; padding: 0 var(--gc-size-16) var(--gc-size-16); }
 .flows-library-row { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .flows-library-row h3 { font-weight: 650; }

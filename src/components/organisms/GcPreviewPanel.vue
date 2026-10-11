@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -545,14 +546,14 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       v-model:editor="editor" :unsaved-draft="unsavedDraft"
       :export-text="exportText" :repository-path="repositoryPath"
       @save="store.saveDetectedDraft(tabId)" @export="exportDraft" />
-    <div class="preview-controls">
+    <GcToolbar :label="copy.title" bordered><template #start>
       <GcButton v-if="state?.status.kind === 'configured' && state.settings && !state.settings.localAuthorization" data-ui="preview.approve" :disabled="stale || unsavedDraft || startAllowed === false" @click="store.approve(tabId)">{{ copy.approve }}</GcButton>
       <GcButton v-if="!needsStop && !repositoryUnavailable" data-ui="preview.start" :disabled="state?.starting || state?.status.kind !== 'configured' || state?.settings?.localAuthorization == null || !state?.settings?.proposal.capabilities.browser || stale || unsavedDraft || startAllowed === false"
         @click="start">{{ copy.start }}</GcButton>
       <GcButton v-if="needsStop || state?.starting" :disabled="state?.stopping" @click="store.stop(tabId)">{{ copy.stop }}</GcButton>
       <GcButton :disabled="state?.status.kind === 'loading' || state?.starting" @click="retry">{{ copy.retry }}</GcButton>
-    </div>
-    <div v-if="!repositoryUnavailable" class="preview-browser-controls" role="group" :aria-label="copy.title">
+      </template></GcToolbar>
+    <GcToolbar v-if="!repositoryUnavailable" class="preview-browser-controls" :label="copy.title" bordered><template #start>
       <GcButton :disabled="!browserReady" :aria-label="copy.back" @click="navigate('back')">{{ copy.back }}</GcButton>
       <GcButton :disabled="!browserReady" :aria-label="copy.forward" @click="navigate('forward')">{{ copy.forward }}</GcButton>
       <GcButton :disabled="!browserReady" :aria-label="copy.reload" @click="navigate('reload')">{{ copy.reload }}</GcButton>
@@ -568,7 +569,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
         <GcTextInput v-model="route" :aria-label="copy.route" :disabled="!browserReady" @keydown.enter="navigateRoute" />
       </label>
       <GcButton :disabled="!browserReady" :aria-label="copy.openRoute" @click="navigateRoute">{{ copy.openRoute }}</GcButton>
-    </div>
+      </template></GcToolbar>
     <div ref="surface" class="preview-surface" role="status" data-ui="preview.surface">
       <p v-if="status && (!browserReady || repositoryUnavailable)">{{ status }}</p>
     </div>
@@ -588,8 +589,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
 .preview-panel { position: absolute; z-index: 3; inset: 0 0 0 auto; display: flex; flex-direction: column; min-width: 0; max-width: 65%; border-left: 1px solid var(--gc-bd); background: var(--gc-elev); }
 .preview-resize { position: absolute; inset: 0 auto 0 -5px; width: 10px; cursor: col-resize; touch-action: none; }
 .preview-resize:focus-visible { outline: 2px solid var(--gc-ac); }
-.preview-header, .preview-controls, .preview-browser-controls { display: flex; align-items: center; gap: var(--gc-size-8); padding: var(--gc-size-8); border-bottom: 1px solid var(--gc-bd); }
-.preview-browser-controls { flex-wrap: wrap; }
+.preview-header { display: flex; align-items: center; gap: var(--gc-size-8); padding: var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .preview-browser-controls input { min-width: 0; flex: 1; }
 .preview-surface { flex: 1; display: grid; place-content: center; padding: var(--gc-size-16); text-align: center; }
 .preview-logs { max-height: 30%; overflow: auto; border-top: 1px solid var(--gc-bd); padding: var(--gc-size-8); }

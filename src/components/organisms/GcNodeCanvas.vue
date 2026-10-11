@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
+import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
-import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import GcCanvasHost from '@/components/organisms/GcCanvasHost.vue'
 import GcCanvasControls from '@/components/molecules/GcCanvasControls.vue'
@@ -44,7 +45,7 @@ const emit = defineEmits<{
 }>()
 
 const canvasHost = ref<InstanceType<typeof GcCanvasHost> | null>(null)
-const creatorSearch = ref<InstanceType<typeof GcTextInput> | null>(null)
+const creatorSearch = ref<InstanceType<typeof GcSearchInput> | null>(null)
 const selectedIds = ref<string[]>([])
 const selectedEdge = ref<string | null>(null)
 const hoveredEdge = ref<string | null>(null)
@@ -522,7 +523,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
       :nodes="minimapNodes" :content-width="sceneWidth" :content-height="sceneHeight"
       :visible-rect="canvasViewport.visibleRect.value" @center="centerFromMinimap" />
     <div v-if="creatorOpen && mode === 'edit'" class="node-canvas-creator" data-ui="flow.node-creator">
-      <GcTextInput ref="creatorSearch" v-model="creatorQuery" type="search" :placeholder="FLOW_COPY.searchNodes" :aria-label="FLOW_COPY.searchNodes" />
+      <GcToolbar :label="FLOW_COPY.searchNodes" density="compact"><template #start><GcSearchInput ref="creatorSearch" v-model="creatorQuery" :placeholder="FLOW_COPY.searchNodes" :label="FLOW_COPY.searchNodes" /></template></GcToolbar>
       <template v-for="group in FLOW_GROUPS" :key="group">
         <section v-if="filteredTypes.some(type => type.group === group)">
           <GcSectionHeader variant="eyebrow" as="h4" :title="group" class="mt-gc-8 mb-gc-4" />

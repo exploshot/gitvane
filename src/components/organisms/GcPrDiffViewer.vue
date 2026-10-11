@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
@@ -278,7 +279,8 @@ function downloadPatch(): void {
     class="diff-viewer relative"
     @keydown="onViewerKeydown"
   >
-    <div class="diff-toolbar">
+    <GcToolbar :label="REVIEW_DIFF_COPY.viewMode" density="compact" bordered>
+      <template #start>
       <GcSegmentedControl
         :label="REVIEW_DIFF_COPY.viewMode"
         :model-value="mode"
@@ -309,7 +311,8 @@ function downloadPatch(): void {
           </template>
         </GcTooltip>
       </div>
-      <div class="ml-auto flex items-center gap-gc-8">
+      </template>
+      <template #end>
         <span
           v-if="draftRecord?.syncState === 'saved'"
           class="text-gc-11 text-tx3"
@@ -326,8 +329,8 @@ function downloadPatch(): void {
             </GcMenuItem>
           </template>
         </GcMenuButton>
-      </div>
-    </div>
+      </template>
+    </GcToolbar>
     <div class="diff-layout">
       <GcPrFileTree ref="fileTreeRef" :scoped-files="scopedFiles" :resolved-index="resolvedIndex"
         :files="files" :files-truncated="filesTruncated" :expected-file-count="expectedFileCount"
@@ -532,7 +535,6 @@ function downloadPatch(): void {
 
 <style scoped>
 .diff-viewer { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; gap: var(--gc-size-8); color: var(--gc-tx); }
-.diff-toolbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--gc-size-6); min-height: var(--gc-size-34); border-bottom: var(--gc-size-1) solid var(--gc-bd); padding-bottom: var(--gc-size-6); }
 .diff-layout { display: grid; min-width: 0; min-height: 0; flex: 1; grid-template-columns: minmax(var(--gc-size-180), 18rem) minmax(0, 1fr); gap: var(--gc-size-8); }
 .diff-pane { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; overflow-y: auto; }
 .diff-file-header { position: sticky; top: 0; z-index: 3; height: var(--diff-file-header-height); flex: none; background: var(--gc-panel); }

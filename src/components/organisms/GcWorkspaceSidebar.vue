@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -103,15 +105,14 @@ const {
           {{ headStatus }}
         </span>
       </GcButton>
-      <GcTextInput
+      <GcToolbar :label="EXPLORER_COPY.filter" density="compact"><template #start><GcSearchInput
         v-model="explorerQuery"
-        :aria-label="EXPLORER_COPY.filter"
+        :label="EXPLORER_COPY.filter"
         :placeholder="EXPLORER_COPY.filterPlaceholder"
         :disabled="repoPath === null"
         data-ui="explorer-filter"
-        type="search"
-        surface="sunken" class="h-gc-28 w-full min-w-0 px-gc-6 text-gc-11 text-tx placeholder:text-tx3 focus-visible:outline focus-visible:outline-ac"
-        @input="filterInput" />
+        class="w-full"
+        @input="filterInput" /></template></GcToolbar>
     </div>
 
     <div v-if="messages.some(entry => entry.tone === 'status')" v-show="!collapsed" data-ui="explorer-messages" class="flex shrink-0 flex-col gap-gc-4 border-b border-bd px-gc-12 py-gc-6 text-gc-11">

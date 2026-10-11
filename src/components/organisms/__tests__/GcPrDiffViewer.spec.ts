@@ -126,7 +126,9 @@ afterEach(() => {
 describe('GcPrDiffViewer', () => {
   it('keeps file actions out of the labeled file and hunk arrow groups', () => {
     const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts' } })
-    const toolbar = wrapper.get('.diff-toolbar')
+    const toolbar = wrapper.get('[role="toolbar"]')
+    expect(toolbar.attributes('role')).toBe('toolbar')
+    expect(toolbar.attributes('aria-label')).toBe(REVIEW_DIFF_COPY.viewMode)
     const fileGroup = toolbar.get(`[role="group"][aria-label="${REVIEW_DIFF_COPY.files}"]`)
     const hunkGroup = toolbar.get(`[role="group"][aria-label="${REVIEW_DIFF_COPY.hunks}"]`)
     expect(fileGroup.get(`[aria-label="${REVIEW_DIFF_COPY.previousFile}"]`).attributes('aria-describedby')).toBeDefined()

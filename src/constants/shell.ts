@@ -85,6 +85,11 @@ export const LIST_ROW_DENSITIES = {
 export const LIST_ROW_BASE_CLASSES = 'group flex w-full min-w-0 items-center border-b border-bd2 text-left text-tx hover:bg-elev disabled:cursor-not-allowed disabled:opacity-dimmed aria-disabled:cursor-not-allowed aria-disabled:opacity-dimmed'
 export const LIST_ROW_SELECTED_CLASSES = 'bg-acbg text-tx hover:bg-acbg'
 
+export const TOOLBAR_DENSITY_CLASSES = {
+  compact: 'h-gc-32 gap-gc-8 px-gc-8',
+  comfortable: 'h-gc-40 gap-gc-12 px-gc-12',
+} as const
+
 export const BUTTON_SIZES = {
   default: 'h-gc-34 gap-gc-7 rounded-gc-8 px-gc-15 text-gc-13 font-semibold',
   row: 'h-gc-19 gap-gc-4 rounded-gc-4 px-gc-7 text-gc-10_5 font-semibold',

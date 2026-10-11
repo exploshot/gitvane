@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -101,7 +102,8 @@ function onInput(event: Event): void {
     :aria-busy="loading === true"
     :data-staging-ready="stagingReady"
   >
-    <header>
+    <GcToolbar class="diff-header" :label="path" density="compact" bordered>
+      <template #start>
       <GcButton size="iconSmall" variant="subtle"
         data-ui="repo.diff.close"
         :aria-label="copy.closeDiff"
@@ -112,12 +114,16 @@ function onInput(event: Event): void {
           aria-hidden="true"
        />
       </GcButton>
+      </template>
+      <template #center>
       <span
         class="path"
         :title="path"
       >
         {{ path }}
       </span>
+      </template>
+      <template #end>
       <GcButton unstyled
         :aria-pressed="mode === 'unified'"
         @click="mode = 'unified'"
@@ -130,11 +136,15 @@ function onInput(event: Event): void {
       >
         {{ copy.split }}
       </GcButton>
-    </header>
-    <div class="comparison">
+      </template>
+    </GcToolbar>
+    <GcToolbar class="comparison" :label="comparison" density="compact" bordered>
+      <template #start>
       <span>
         {{ comparison }}
       </span>
+      </template>
+      <template #end>
       <div class="diff-actions">
         <span
           v-if="editable !== true"
@@ -170,7 +180,8 @@ function onInput(event: Event): void {
           {{ focused ? copy.restoreDiff : copy.focusDiff }}
         </GcButton>
       </div>
-    </div>
+      </template>
+    </GcToolbar>
     <GcDiffComparisonLabels v-if="mode === 'split' && editorPhase === 'closed'" :target="target ?? file?.context?.target ?? null" />
     <section
       v-if="editorPhase !== 'closed'"
@@ -322,12 +333,11 @@ function onInput(event: Event): void {
 
 <style scoped>
 .repo-diff { position: relative; min-width: 0; display: flex; flex-direction: column; min-height: 0; height: 100%; background: var(--gc-bg); font-size: var(--gc-size-12); }
-header, .comparison { flex: none; display: flex; align-items: center; gap: var(--gc-size-8); padding: var(--gc-size-5) var(--gc-size-10); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-header { background: var(--gc-elev2); }
-header button[aria-pressed] { padding: var(--gc-size-3) var(--gc-size-7); border-radius: var(--gc-size-3); white-space: nowrap; }
-header button[aria-pressed]:hover, header button[aria-pressed=true] { background: var(--gc-acbg); }
+.diff-header { background: var(--gc-elev2); }
+.diff-header button[aria-pressed] { padding: var(--gc-size-3) var(--gc-size-7); border-radius: var(--gc-size-3); white-space: nowrap; }
+.diff-header button[aria-pressed]:hover, .diff-header button[aria-pressed=true] { background: var(--gc-acbg); }
 .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; }
-.comparison { color: var(--gc-tx2); font-size: var(--gc-size-11); justify-content: space-between; }
+.comparison { color: var(--gc-tx2); font-size: var(--gc-size-11); }
 .comparison span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .context-unavailable { flex: none; padding: var(--gc-size-4) var(--gc-size-10); color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .diff-actions { display: flex; align-items: center; flex: none; gap: var(--gc-size-8); }

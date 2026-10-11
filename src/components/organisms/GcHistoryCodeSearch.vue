@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
+import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -17,7 +19,7 @@ import { issueJobId } from '@/utils/jobId'
 
 const props = defineProps<{ repoPath: string | null; available: boolean }>()
 const emit = defineEmits<{ reveal: [sha: string]; close: [] }>()
-const patternInput = ref<InstanceType<typeof GcTextInput> | null>(null)
+const patternInput = ref<InstanceType<typeof GcSearchInput> | null>(null)
 onMounted(() => patternInput.value?.focus())
 const tasks = useBackgroundTasksStore()
 const toasts = useToastStore()
@@ -134,13 +136,21 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <section class="shrink-0 border-b border-bd p-gc-6 text-gc-12" data-ui="history-search" @keydown.esc.stop.prevent="emit('close')">
-    <form class="history-search-form" @submit.prevent="submit">
+  <section class="shrink-0 border-b border-bd text-gc-12" data-ui="history-search" @keydown.esc.stop.prevent="emit('close')">
+    <form @submit.prevent="submit">
+    <GcToolbar :label="copy.heading" bordered>
+      <template #start>
       <GcSelect :model-value="mode" size="compact" data-ui="history-search.mode" :aria-label="copy.heading" @update:model-value="selectMode"><option value="occurrences">{{ copy.stringMode }}</option><option value="changedLines">{{ copy.regexMode }}</option></GcSelect>
-      <GcTextInput ref="patternInput" v-model="pattern" data-ui="history-search.pattern" :aria-label="copy.pattern" :placeholder="copy.patternPlaceholder" />
-      <GcTextInput v-model="path" data-ui="history-search.path" :aria-label="copy.path" :placeholder="copy.pathPlaceholder" />
+      </template>
+      <template #center>
+      <GcSearchInput ref="patternInput" v-model="pattern" data-ui="history-search.pattern" :label="copy.pattern" :placeholder="copy.patternPlaceholder" />
+      <GcTextInput v-model="path" data-ui="history-search.path" surface="raised" class="min-w-0 px-gc-8 py-gc-4 text-tx" :aria-label="copy.path" :placeholder="copy.pathPlaceholder" />
+      </template>
+      <template #end>
       <GcButton data-ui="history-search.submit" size="sm" :disabled="!available || repoPath === null || state === 'running'" @click="submit">{{ copy.search }}</GcButton>
       <GcIconButton icon="close" :label="copy.close" data-ui="history-search.close" @click="emit('close')" />
+      </template>
+    </GcToolbar>
     </form>
     <GcEmptyState v-if="state === 'ready' && hits.length === 0" icon="search" :line="copy.empty" role="status" />
     <ol v-if="hits.length > 0" class="max-h-40 overflow-y-auto">
@@ -150,7 +160,4 @@ async function submit(): Promise<void> {
 </template>
 
 <style scoped>
-.history-search-form { display: flex; align-items: center; gap: var(--gc-size-6); min-width: 0; }
-.history-search-form input { min-width: 0; flex: 1; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); padding: var(--gc-size-5) var(--gc-size-8); color: var(--gc-tx); }
-.history-search-form input:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); }
 </style>

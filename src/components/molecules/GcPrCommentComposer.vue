@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 
@@ -90,11 +91,13 @@ defineExpose({ focus: () => textarea.value?.focus() })
       </header>
       <GcTabs v-if="!inline" class="rv-composer-tabs" :tabs="tabs" :model-value="mode" size="compact"
         appearance="underline" @update:model-value="mode = $event" />
-      <div v-if="!inline && mode === 'write'" class="rv-composer-toolbar" role="toolbar">
+      <GcToolbar v-if="!inline && mode === 'write'" :label="copy.addComment" density="compact" bordered>
+        <template #start>
         <GcButton size="content" variant="ghost" v-for="action in MARKDOWN_TOOLBAR_ACTIONS" :key="action.id" type="button" :disabled="saving || disabled" :aria-label="action.label" :title="action.label" @click="applyToolbarAction(action)">
           {{ action.label.charAt(0) }}
         </GcButton>
-      </div>
+        </template>
+      </GcToolbar>
       <GcTextarea v-if="inline || mode === 'write'" ref="textarea" :model-value="body" class="rv-composer-input" :class="{ 'rv-composer-input--inline': inline }" rows="4" :placeholder="copy.placeholder" :disabled="saving || disabled" @update:model-value="setBody" />
       <GcEmptyState v-else-if="!inline && !preview.length" class="rv-composer-preview" icon="messageSquare" :line="copy.emptyPreview" />
       <div v-else-if="!inline" class="rv-composer-preview" v-html="preview" />
@@ -115,9 +118,6 @@ defineExpose({ focus: () => textarea.value?.focus() })
 .rv-composer-inline-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--gc-font-mono); }
 .rv-composer-inline-hint { display: inline-flex; margin-left: auto; flex: none; align-items: center; gap: var(--gc-size-4); }
 .rv-composer-tabs { display: flex; gap: var(--gc-size-8); }
-.rv-composer-toolbar { display: flex; gap: var(--gc-size-4); }
-.rv-composer-toolbar button { width: var(--gc-size-22); height: var(--gc-size-22); border-radius: var(--gc-size-4); font-size: var(--gc-size-11); font-weight: 700; color: var(--gc-tx3); }
-.rv-composer-toolbar button:hover, .rv-composer-toolbar button:focus-visible { background: var(--gc-elev2); color: var(--gc-tx); }
 .rv-composer-input { min-height: var(--gc-size-72); resize: vertical; background: var(--gc-bg); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); padding: var(--gc-size-8); color: var(--gc-tx); font-size: var(--gc-size-13); font-family: inherit; }
 .rv-composer-input--inline { min-height: var(--gc-size-72); }
 .rv-composer-input:focus { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }

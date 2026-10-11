@@ -277,7 +277,7 @@ function publishedResolved(line: DiffLine): boolean {
             <GcPrCommentComposer
               v-if="activeComposerMatches(line)"
               :ref="setLineComposerRef"
-              inline
+              inline flush-inline-margin
               :initial-body="composerBody(path, line)"
               :context-label="commentLineLabel(line)"
               :context-path="path"
@@ -313,7 +313,6 @@ function publishedResolved(line: DiffLine): boolean {
   gap: var(--gc-size-4);
   padding: var(--gc-size-4) 0 var(--gc-size-6) var(--gc-review-gutter-width);
 }
-.rv-line-actions--expanded :deep(.rv-composer--inline) { margin-left: 0; }
 .rv-line-comments { display: grid; gap: var(--gc-size-4); }
 .rv-line-comments li {
   display: flex;

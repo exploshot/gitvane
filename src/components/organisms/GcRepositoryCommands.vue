@@ -235,7 +235,7 @@ onBeforeUnmount(() => {
             :aria-controls="active === kind ? panelId : undefined"
             :disabled="commandDisabled(kind)" @click="onCommandClick(kind, $event)">{{ copy[kind] }}</GcButton>
         </GcTooltip>
-        <GcMenuButton v-if="kind === 'branch'" :label="headerCopy.branchMenu" data-ui="repo.command.branch-menu" :disabled="locked" trigger-class="branch-menu-trigger" panel-class="command-menu">
+        <GcMenuButton v-if="kind === 'branch'" :label="headerCopy.branchMenu" data-ui="repo.command.branch-menu" :disabled="locked" trigger-class="branch-menu-trigger" appearance="command" panel-class="command-menu">
           <GcIcon name="chevronDown" size="tiny" />
           <template #panel>
             <GcButton unstyled type="button" role="menuitem" data-ui="repo.branch-menu.new" :disabled="commandDisabled('branch')" @click="openBranchSection('create')">{{ headerCopy.newBranch }}</GcButton>
@@ -249,7 +249,7 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="compact" class="command-group network-split" role="group" :aria-label="copy.networkCommands">
       <GcButton size="control" variant="quiet" type="button" data-ui="repo.command.fetch" :disabled="commandDisabled('fetch')" @click="onCommandClick('fetch', $event)">{{ copy.fetch }}</GcButton>
-      <GcMenuButton :label="copy.networkCommands" data-ui="repo.command.overflow" :disabled="locked" trigger-class="command-overflow" panel-class="command-menu">
+      <GcMenuButton :label="copy.networkCommands" data-ui="repo.command.overflow" :disabled="locked" trigger-class="command-overflow" appearance="command" panel-class="command-menu">
         <GcIcon name="chevronDown" size="tiny" />
         <template #panel><GcButton unstyled v-for="kind in REPOSITORY_COMMAND_NETWORK_MENU_KINDS" :key="kind" type="button" role="menuitem" :data-ui="`repo.overflow.${kind}`" :disabled="commandDisabled(kind)" @click="openFromMenu(kind)">{{ copy[kind] }}</GcButton></template>
       </GcMenuButton>
@@ -306,14 +306,6 @@ onBeforeUnmount(() => {
 <style scoped>
 .repository-commands { position: relative; display: flex; flex-wrap: nowrap; min-width: 0; align-items: center; gap: var(--gc-size-4); white-space: nowrap; }
 .repository-commands > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.command-group :deep(.branch-menu-trigger), .repository-commands :deep(.command-overflow) { padding: var(--gc-size-4); border-radius: var(--gc-size-4); color: var(--gc-tx2); }
-.command-group :deep(.branch-menu-trigger:hover:not(:disabled)), .repository-commands :deep(.command-overflow:hover:not(:disabled)) { background: var(--gc-elev); }
-:global(.command-menu) { min-width: var(--gc-size-210); }
-:global(.command-menu [role=menuitem]) { display: block; width: 100%; padding: var(--gc-size-6) var(--gc-size-8); border-radius: var(--gc-size-4); text-align: left; font-size: var(--gc-size-12); }
-:global(.command-menu [role=menuitem]:hover:not(:disabled)) { background: var(--gc-elev); }
-:global(.command-menu [role=menuitem]:disabled) { opacity: .5; cursor: default; }
-:global(.command-menu .menu-separator) { height: var(--gc-size-1); margin: var(--gc-size-4) 0; background: var(--gc-bd); }
-:global(.command-menu .menu-danger) { color: var(--gc-red); }
 .command-group { display: flex; align-items: center; gap: var(--gc-size-4); }
 .command-group + .command-group { border-left: var(--gc-size-1) solid var(--gc-bd); padding-left: var(--gc-size-8); margin-left: var(--gc-size-4); }
 .command-pending { display: inline-flex; align-items: center; gap: var(--gc-size-6); }

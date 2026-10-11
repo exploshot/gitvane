@@ -251,7 +251,7 @@ onScopeDispose(() => { generation += 1 })
         <div class="changes-virtual-space" :style="{ height: `${virtualRows[group.comparison].totalHeightPx.value}px` }">
           <GcContextMenu v-for="(row, index) in virtualRows[group.comparison].visibleItems.value" :key="row.path" :label="row.path" :actions="fileActions(group.comparison, row.path)" class="changes-virtual-row" :style="{ top: `${(virtualRows[group.comparison].range.value.first + index) * COMMIT_ROW_HEIGHT_PX}px`, height: `${COMMIT_ROW_HEIGHT_PX}px` }" @select="chooseFileAction($event, row.path, group.comparison)">
             <div class="changes-file-action-row" @keydown="onFileShortcut($event, row.path, group.comparison)">
-              <GcCommitFileRow :file="row.file" :path="row.path" :stats="group.stats[row.path]" :updating="group.updating?.has(row.path) ?? false" :selected="group.active && row.path === selectedPath" @select="path => emit('select', path, group.comparison)" />
+              <GcCommitFileRow class="changes-file-row" :file="row.file" :path="row.path" :stats="group.stats[row.path]" :updating="group.updating?.has(row.path) ?? false" :selected="group.active && row.path === selectedPath" @select="path => emit('select', path, group.comparison)" />
               <GcButton size="textStrong" :variant="group.comparison === 'workdirToIndex' ? 'successOutline' : 'dangerOutline'"
                 type="button"
                 class="changes-file-action"
@@ -281,7 +281,7 @@ onScopeDispose(() => { generation += 1 })
 .changes-virtual-space { position: relative; }
 .changes-virtual-row { position: absolute; inset-inline: 0; }
 .changes-file-action-row { display: flex; min-width: 0; align-items: center; }
-.changes-file-action-row :deep([data-commit-file-row]) { min-width: 0; flex: 1; }
+.changes-file-row { min-width: 0; flex: 1; }
 .changes-file-action { width: 0; height: var(--gc-size-28); flex: none; margin-right: 0; overflow: hidden; border: 0 solid currentColor; border-radius: var(--gc-size-4); background: var(--gc-panel); font-size: var(--gc-size-15); font-weight: 700; line-height: 1; opacity: 0; pointer-events: none; transition: width 140ms ease, margin-right 140ms ease, opacity 100ms ease, border-width 140ms ease; }
 .changes-file-action-row:hover .changes-file-action, .changes-file-action-row:focus-within .changes-file-action { width: var(--gc-size-28); margin-right: var(--gc-size-4); border-width: var(--gc-size-1); opacity: 1; pointer-events: auto; }
 .changes-file-action:hover:not(:disabled) { background: var(--gc-elev); }

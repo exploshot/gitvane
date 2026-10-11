@@ -153,7 +153,7 @@ onBeforeUnmount(removeListeners)
     :label="active === null ? copy.repositories : copy[active]" @element="panel = $event" @close="close(true)"
     :id="panelId" class="repository-switch-menu"
       :style="{ left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${maxHeight}px` }" @keydown="move">
-      <header><GcSectionHeader variant="panel" :title="copy[active]" /><GcToolbar :label="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" density="compact"><template #start><GcSearchInput ref="search" v-model="query" :label="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" :placeholder="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" /></template></GcToolbar></header>
+      <header><GcSectionHeader variant="panel" :title="copy[active]" /><GcToolbar :label="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" density="compact"><template #start><GcSearchInput ref="search" v-model="query" variant="switcher" :label="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" :placeholder="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" /></template></GcToolbar></header>
       <div class="switch-options">
         <template v-if="active === 'repositories'">
           <GcTooltip v-for="entry in entries" :key="entry.path" v-slot="{ describedBy }" :text="entry.displayPath">
@@ -189,7 +189,6 @@ onBeforeUnmount(removeListeners)
 .branch-trigger { color: var(--gc-teal); }
 .repository-switch-menu { position: fixed; z-index: 900; display: flex; flex-direction: column; color: var(--gc-tx); font-size: var(--gc-size-12); overflow: hidden; }
 .repository-switch-menu header { display: flex; flex-direction: column; gap: var(--gc-size-8); padding: var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.repository-switch-menu :deep(input) { padding: var(--gc-size-6) var(--gc-size-8); width: 100%; }
 .switch-options { overflow: auto; min-height: 0; padding: var(--gc-size-4); }
 .switch-options em { font-size: var(--gc-size-10); color: var(--gc-tx2); font-style: normal; flex-shrink: 0; }
 .repository-switch-menu button:focus-visible, .repository-switchers button:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: calc(-1 * var(--gc-size-2)); }

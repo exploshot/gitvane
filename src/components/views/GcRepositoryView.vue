@@ -211,8 +211,8 @@ const stashTabs = computed(() => [
             <GcRepositoryDiffPanel :repo-path="inspectionPath !== null ? inspectionOperationPath : repoPath" :file="file" :path="filePath ?? DIFF_COPY.heading" :loading="paneLoading" :hydration-status="hydrationStatus" :error="paneError" :comparison="comparisonLabel" :context-key="diffContextKey" :target="comparisonTarget" :focused="focused" :selectable="canStage" :editable="canEditSource" :edit-pending="diffLoadState !== 'ready'" :save="saveWorkingFile" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused" @retry="retryDiff">
               <template #actions="{ hunk, selection, selectedCount }">
                 <div v-if="canStage && selection !== null" class="hunk-actions">
-                  <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" :data-staging-verb="diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage'" :aria-label="hunkControlLabel(hunkStageText(diffTarget.kind === 'indexToHead', selectedCount), filePath ?? DIFF_COPY.heading, hunk)" @click="repository.mutateHunk(selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage', null, selection.lines)">{{ hunkStageText(diffTarget.kind === 'indexToHead', selectedCount) }}</GcButton>
-                  <GcButton v-if="diffTarget.kind === 'workdirToIndex'" :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" :aria-label="hunkControlLabel(hunkDiscardText(selectedCount), filePath ?? DIFF_COPY.heading, hunk)" @click="repository.requestDiscard(selection.id, null, selection.lines)">{{ hunkDiscardText(selectedCount) }}</GcButton>
+                  <GcButton class="hunk-action-button" :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" :data-staging-verb="diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage'" :aria-label="hunkControlLabel(hunkStageText(diffTarget.kind === 'indexToHead', selectedCount), filePath ?? DIFF_COPY.heading, hunk)" @click="repository.mutateHunk(selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage', null, selection.lines)">{{ hunkStageText(diffTarget.kind === 'indexToHead', selectedCount) }}</GcButton>
+                  <GcButton v-if="diffTarget.kind === 'workdirToIndex'" class="hunk-action-button" :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" :aria-label="hunkControlLabel(hunkDiscardText(selectedCount), filePath ?? DIFF_COPY.heading, hunk)" @click="repository.requestDiscard(selection.id, null, selection.lines)">{{ hunkDiscardText(selectedCount) }}</GcButton>
                 </div>
               </template>
             </GcRepositoryDiffPanel>
@@ -236,7 +236,7 @@ const stashTabs = computed(() => [
             <template v-if="inspectionPath !== null">
               <div class="inspection-summary"><b>{{ inspectionRow?.worktree.branchName ?? copy.detached }}</b><p>{{ visibleRepositoryText(inspectionPath) }}</p><template v-if="repoPath === null || canonicalRepositoryPath(inspectionPath) !== canonicalRepositoryPath(repoPath)"><GcButton size="text" variant="accent" data-ui="inspection.open-worktree" class="inline-flex items-center gap-gc-3" @click="openInspectedWorktree()"><span>{{ copy.openWorktree }}</span><GcIcon name="externalLink" aria-hidden="true" size="utility" /></GcButton><small>{{ copy.inspecting }}</small></template></div>
             </template>
-            <GcCommitDetailPanel v-else-if="selectedSha !== null" :now="now" :inline-diff="false" :scroll-container="inspectorContent" @select-file="acceptSelection(); diffClosed = false" @navigate="selectRef" />
+            <GcCommitDetailPanel v-else-if="selectedSha !== null" class="inspector-child" :now="now" :inline-diff="false" :scroll-container="inspectorContent" @select-file="acceptSelection(); diffClosed = false" @navigate="selectRef" />
             <template v-if="inspectionPath !== null || selectedSha === null">
               <GcButton size="sm" v-if="inspectionError || inspectionPath === null && diffError" class="inspection-note" @click="inspectionPath ? retryInspection() : repository.loadDiff(true)">{{ copy.retry }}</GcButton>
               <GcWorkingChangesLists v-if="(tab !== 'changes' || inspectionPath !== null) && (inspectionPath !== null ? inspectionOperationPath : repoPath) !== null" v-model:query="fileQuery"
@@ -331,12 +331,12 @@ button[aria-pressed]:disabled, button[role=menuitem]:disabled { opacity: .4; cur
 .repo-inspector { display: flex; flex-direction: column; }
 .repo-inspector>header { display: flex; align-items: center; gap: var(--gc-size-10); height: var(--gc-size-36); border-bottom: var(--gc-size-1) solid var(--gc-bd2); padding: var(--gc-size-4); color: var(--gc-tx2); flex: none; }
 .inspector-content { flex: 1; min-height: 0; overflow: auto; }
-.inspector-content :deep(aside) { width: 100%; border: 0; background: transparent; }
+.inspector-child { width: 100%; border: 0; background: transparent; }
 .inspection-summary { padding: var(--gc-size-14) var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd2); }
 .inspection-summary p { overflow-wrap: anywhere; font-size: var(--gc-size-11); color: var(--gc-tx2); margin: var(--gc-size-8) 0; }
 .inspection-summary small { display: block; color: var(--gc-tx2); margin-top: var(--gc-size-12); }
 
 .hunk-actions { padding: var(--gc-size-4) var(--gc-size-12); }
-.hunk-actions :deep(button) { height: var(--gc-size-24); font-size: var(--gc-size-11); border-radius: var(--gc-size-3); }
+.hunk-action-button { height: var(--gc-size-24); font-size: var(--gc-size-11); border-radius: var(--gc-size-3); }
 @media(max-width:1000px) { .remote-label { max-width: var(--gc-size-150); } }
 </style>

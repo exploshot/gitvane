@@ -155,7 +155,6 @@ const selectedIssueRepository = computed({
   font-weight: 650;
 }
 .review-title-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.review-identity :deep(.stack-review) { padding: 0; }
 a { color: var(--gc-ac); font-size: var(--gc-size-12); }
 .review-head-oid { display: inline-flex; align-items: center; gap: var(--gc-size-4); }
 .review-number, .review-meta, .review-supporting-meta { color: var(--gc-tx3); }

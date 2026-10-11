@@ -29,6 +29,7 @@ const props = withDefaults(defineProps<{
   startAllowed?: boolean
   comparisonViewport?: 'desktop' | 'tablet' | 'mobile'
   browserVisible?: boolean
+  comparison?: boolean
   changedPaths?: string[] | null
   changedPathsComplete?: boolean
   selectedPath?: string | null
@@ -530,7 +531,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
 </script>
 
 <template>
-  <aside ref="panel" class="preview-panel" :style="{ width: `${width}px` }" :aria-label="copy.title" data-ui="preview.panel">
+  <aside ref="panel" class="preview-panel" :class="{ 'preview-panel--comparison': comparison }" :style="{ width: `${width}px` }" :aria-label="copy.title" data-ui="preview.panel">
     <div class="preview-resize" role="separator" tabindex="0" aria-orientation="vertical" :aria-label="copy.resize"
       :aria-valuenow="width" :aria-valuemin="PREVIEW_PANEL_MIN_WIDTH_PX"
       @pointerdown="beginResize" @pointermove="moveResize" @pointerup="endResize" @lostpointercapture="endResize"
@@ -596,4 +597,6 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
 .preview-logs { max-height: 30%; overflow: auto; border-top: 1px solid var(--gc-bd); padding: var(--gc-size-8); }
 .preview-logs pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 900px) { .preview-panel { inset: auto 0 0; width: 100% !important; max-width: none; height: 55%; border-left: 0; border-top: 1px solid var(--gc-bd); } .preview-resize { display: none; } }
+.preview-panel--comparison { position: relative; inset: auto; width: 100% !important; max-width: none; height: 100%; border-left: 0; }
+.preview-panel--comparison .preview-resize { display: none; }
 </style>

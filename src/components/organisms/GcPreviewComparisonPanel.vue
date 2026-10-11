@@ -324,7 +324,7 @@ defineExpose({
       <section v-if="!identicalRevisions" :hidden="view === 'after'" class="comparison-side" :aria-label="copy.before" data-ui="preview.before">
         <p v-if="pair.baseRevision === null" role="status">{{ copy.baseAbsent }}</p>
         <template v-else>
-          <GcPreviewPanel ref="basePane" :key="baseId" :tab-id="baseId"
+          <GcPreviewPanel comparison ref="basePane" :key="baseId" :tab-id="baseId"
             :repository-path="pair.repositoryPath" :pull-request-id="pair.pullRequestId"
             :revision="pair.baseRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
             :changed-paths="stale ? pair.baseChangedPaths : baseChangedPaths"
@@ -340,7 +340,7 @@ defineExpose({
         </template>
       </section>
       <section :hidden="!identicalRevisions && view === 'before'" class="comparison-side" :aria-label="identicalRevisions ? copy.identicalRevisions : copy.after" data-ui="preview.after">
-        <GcPreviewPanel ref="headPane" :key="headId" :tab-id="headId"
+        <GcPreviewPanel comparison ref="headPane" :key="headId" :tab-id="headId"
           :repository-path="pair.repositoryPath" :pull-request-id="pair.pullRequestId"
           :revision="pair.headRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
           :changed-paths="stale ? pair.headChangedPaths : headChangedPaths"
@@ -371,7 +371,5 @@ defineExpose({
 .comparison-side { position: relative; min-width: 0; display: flex; flex-direction: column; }
 .comparison-side[hidden] { display: none; }
 .comparison-side > p { padding: var(--gc-size-16); }
-.comparison-side :deep(.preview-panel) { position: relative; inset: auto; width: 100% !important; max-width: none; height: 100%; border-left: 0; }
-.comparison-side :deep(.preview-resize) { display: none; }
 @media (max-width: 900px) { .comparison-panel { inset: auto 0 0; width: 100% !important; max-width: none; height: 65%; } .comparison-sides { grid-template-columns: minmax(0, 1fr); } }
 </style>

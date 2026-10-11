@@ -156,14 +156,14 @@ function selectNode(id: string): void {
 
 <style scoped>
 .agents-map { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
-.agents-panel-head { padding: var(--gc-size-14) var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
+.agents-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-14) var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .agents-map-main { display: flex; flex: 1; min-height: 0; }
 .agents-map-surface { position: relative; flex: 1; min-width: 0; overflow: auto; background-image: radial-gradient(var(--gc-bd) var(--gc-size-1), transparent var(--gc-size-1)); background-size: var(--gc-size-16) var(--gc-size-16); }
 .agents-map-list { padding: var(--gc-size-24); }
 .agents-map-list > ul { display: grid; grid-template-columns: repeat(6, minmax(var(--gc-size-168), 1fr)); gap: var(--gc-size-24); align-items: flex-start; min-width: max-content; }
 .agents-map-list li { list-style: none; }
 .agents-map-list ul ul { display: grid; gap: var(--gc-size-8); }
-.agents-map-node { display: grid; gap: var(--gc-size-4); width: 100%; padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); text-align: left; }
+.agents-map-node { position: absolute; display: grid; gap: var(--gc-size-4); width: 100%; padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); text-align: left; pointer-events: auto; }
 .agents-map-node strong, .agents-map-node span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agents-map-node span { color: var(--gc-tx3); }
 .agents-map-node[aria-pressed="true"] { border-color: var(--gc-ac); box-shadow: 0 0 0 var(--gc-size-2) var(--gc-ac); }

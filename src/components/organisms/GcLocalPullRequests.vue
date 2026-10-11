@@ -65,12 +65,12 @@ async function create(): Promise<void> {
 <template>
   <GcModal :open="open" :title="copy.createTitle" @close="close">
     <form class="local-pr-form" @submit.prevent="create">
-      <GcFormField required :label="copy.titleLabel"><GcTextInput v-model="title" required :maxlength="LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH" /></GcFormField>
+      <GcFormField required :label="copy.titleLabel"><GcTextInput v-model="title" class="local-pr-field" required :maxlength="LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH" /></GcFormField>
       <GcFormField :label="copy.baseLabel">
-        <GcSelect v-model="baseRef" required><option v-for="branch in branches" :key="branch.fullName" :value="branch.name">{{ branch.name }}</option></GcSelect>
+        <GcSelect v-model="baseRef" class="local-pr-field" required><option v-for="branch in branches" :key="branch.fullName" :value="branch.name">{{ branch.name }}</option></GcSelect>
       </GcFormField>
       <GcFormField :label="copy.headLabel">
-        <GcSelect v-model="headRef" required><option v-for="branch in branches" :key="branch.fullName" :value="branch.name">{{ branch.name }}</option></GcSelect>
+        <GcSelect v-model="headRef" class="local-pr-field" required><option v-for="branch in branches" :key="branch.fullName" :value="branch.name">{{ branch.name }}</option></GcSelect>
       </GcFormField>
     </form>
     <template #actions>
@@ -82,5 +82,5 @@ async function create(): Promise<void> {
 
 <style scoped>
 .local-pr-form { display: grid; min-width: min(26rem, 80vw); gap: var(--gc-size-12); }
-.local-pr-form :deep(input), .local-pr-form :deep(select) { width: 100%; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-bg); padding: var(--gc-size-8); color: var(--gc-tx); }
+.local-pr-field { width: 100%; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-bg); padding: var(--gc-size-8); color: var(--gc-tx); }
 </style>

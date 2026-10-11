@@ -23,10 +23,12 @@ import {
 } from '@/constants/pullRequestInbox'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { useProvidersStore } from '@/stores/providers'
+import { useMessagesStore } from '@/stores/messages'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import type { PrInboxAccountStatus } from '@/types/generated/bindings'
 
 const store = usePullRequestInboxStore()
+const messages = useMessagesStore()
 const {
   bucket, rows, counts, loading, syncing, error, statusRefreshError, syncError, accountStatuses, reconnectAccounts, neverSyncedAccounts, failedAccounts,
   accountTruncated, page, filter, filterFields, savedFilterId, savedFilters, rejectedFilterCount, pendingSaveCount,
@@ -70,6 +72,12 @@ const activeFilterCount = computed(() => activeFilterChips.value.length)
 const hasUnavailableResults = computed(() =>
   failedAccounts.value.length > 0 || neverSyncedAccounts.value.length > 0 || accountTruncated.value)
 const displayedError = computed(() => error.value ?? statusRefreshError.value)
+watch([displayedError, rows], ([failure, currentRows]) => {
+  if (failure !== null && currentRows.length > 0) messages.add({ key: 'pr-inbox:refresh', severity: 'error', source: copy.tabs, text: failure })
+})
+watch(syncError, failure => {
+  if (failure !== null) messages.add({ key: 'pr-inbox:sync', severity: 'error', source: copy.tabs, text: copy.syncFailed(failure) })
+})
 const teamStatuses = computed(() => accountStatuses.value.filter((status) =>
   (bucket.value === null || status.bucket === bucket.value) && status.teamMembership !== null && status.teamMembership !== undefined))
 const pageTruncated = computed(() => bucket.value === null
@@ -212,8 +220,6 @@ async function saveFilter(): Promise<void> {
 
     <p v-if="!editable" role="status" class="pr-inbox-note">{{ copy.unsupportedFilter }}</p>
     <p v-if="rejectedFilterCount > 0" role="status" class="pr-inbox-note">{{ copy.rejectedFilters(rejectedFilterCount) }}</p>
-    <p v-if="displayedError !== null && rows.length > 0" role="alert" class="pr-inbox-note text-red" data-ui="pr-inbox.error">{{ displayedError }}</p>
-    <p v-if="syncError !== null" role="alert" class="pr-inbox-note text-red" data-ui="pr-inbox.sync-error">{{ copy.syncFailed(syncError) }}</p>
     <p v-if="rankingError !== null" role="status" class="pr-inbox-note" data-ui="pr-inbox.ranking-error">{{ REVIEW_ANALYSIS_COPY.rankingUnavailable }}</p>
     <ul v-if="reconnectAccounts.length > 0" class="pr-inbox-note" data-ui="pr-inbox.reconnect">
       <li v-for="status in reconnectAccounts" :key="status.connectionId" data-ui="pr-inbox.reconnect-row"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ copy.reconnect }}</li>

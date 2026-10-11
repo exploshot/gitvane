@@ -18,6 +18,7 @@ import { REVIEW_CANVAS_ICONS } from '@/constants/reviewAnalysis'
 import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_DIFF_SPLIT_MIN_WIDTH_PX, REVIEW_SCOPED_DIFF_COPY } from '@/constants/reviewDiff'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
+import { useMessagesStore } from '@/stores/messages'
 import type { DiffHunk, DiffLine, ProviderReviewComment, ReviewAnchor } from '@/types/generated/bindings'
 
 defineOptions({ inheritAttrs: false })
@@ -52,6 +53,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ dependencyDetails: [anchor: HTMLElement | null] }>()
 const preferences = useReviewDiffPreferencesStore()
+const messages = useMessagesStore()
 const wholeFileRevealed = ref(false)
 const shellRef = ref<HTMLElement | null>(null)
 const shellWidth = ref(Number.POSITIVE_INFINITY)
@@ -116,6 +118,10 @@ const {
   cancelEditComment,
   saveEditComment,
 } = lineComments
+watch(actionError, failure => {
+  if (failure) messages.add({ key: `${props.reviewTabId}:${props.path}:${failure}`, severity: 'error',
+    source: draftCopy.addComment, text: failure, detail: props.path })
+})
 
 const commentingEnabled = computed(() => props.reviewTabId !== null && props.baseOid !== null && props.headOid !== null)
 const activeLine = computed(() => commentingPath.value === props.path ? commentingLine.value : null)
@@ -298,13 +304,6 @@ function publishedResolved(line: DiffLine): boolean {
               @update:body="setComposerBody(path, line, $event)"
               @cancel="discardComposer"
             />
-            <p
-              v-if="actionError && (activeComposerMatches(line) || replyingKey === lineKey(line))"
-              role="alert"
-              class="rv-line-error"
-            >
-              {{ actionError }}
-            </p>
           </div>
         </template>
       </GcVirtualDiff>
@@ -350,6 +349,5 @@ function publishedResolved(line: DiffLine): boolean {
 }
 .rv-line-comment-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rv-line-comments button { text-decoration: underline; }
-.rv-line-error { color: var(--gc-red); }
 .line-comment-affordance { display: inline-flex; align-items: center; justify-content: center; }
 </style>

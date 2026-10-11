@@ -10,9 +10,11 @@ import {
   AGENT_BUS_COPY, AGENT_BUS_INITIAL_SEQUENCE, AGENT_BUS_MAILBOX_POLL_MS, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_UNAVAILABLE_CODES,
 } from '@/constants/agentBus'
 import { isRepositoryUnavailableCode } from '@/constants/repositoryRefresh'
+import { useMessagesStore } from '@/stores/messages'
 import type { AgentRunId, BusDeliveryId, BusMailbox, BusPage, MailboxMode } from '@/types/generated/bindings'
 
 const props = defineProps<{ runId: AgentRunId; runRevision: number }>()
+const messages = useMessagesStore()
 const mailboxes = ref<BusMailbox[]>([])
 const heldPages = ref<Record<string, BusPage>>({})
 const pending = ref<string | null>(null)
@@ -167,11 +169,12 @@ async function changeMode(mailbox: BusMailbox, event: Event): Promise<void> {
   } catch (reason) {
     if (generation === current) {
       select.value = mailbox.mode
-      failure.value = failureText(reason)
       if (reason instanceof AgentBusApiError && isUnavailable(reason)) {
+        failure.value = failureText(reason)
         mailboxes.value = []
         heldPages.value = {}
-      }
+      } else messages.add({ key: `agent-mailbox:mode:${runId}:${mailbox.principalId}`, severity: 'error',
+        source: AGENT_BUS_COPY.runMailboxes, text: failureText(reason) })
     }
   } finally {
     if (writeRunId === runId) {
@@ -200,11 +203,12 @@ async function loadMoreHeld(mailbox: BusMailbox): Promise<void> {
     }
   } catch (reason) {
     if (props.runId === runId) {
-      failure.value = failureText(reason)
       if (reason instanceof AgentBusApiError && isUnavailable(reason)) {
+        failure.value = failureText(reason)
         mailboxes.value = []
         heldPages.value = {}
-      }
+      } else messages.add({ key: `agent-mailbox:page:${runId}:${mailbox.principalId}`, severity: 'error',
+        source: AGENT_BUS_COPY.runMailboxes, text: failureText(reason) })
     }
   } finally {
     pending.value = null
@@ -222,11 +226,12 @@ async function releaseHeld(mailbox: BusMailbox, deliveryId: BusDeliveryId): Prom
     if (props.runId === runId) await refresh(runId)
   } catch (reason) {
     if (props.runId === runId) {
-      failure.value = failureText(reason)
       if (reason instanceof AgentBusApiError && isUnavailable(reason)) {
+        failure.value = failureText(reason)
         mailboxes.value = []
         heldPages.value = {}
-      }
+      } else messages.add({ key: `agent-mailbox:release:${runId}:${mailbox.principalId}`, severity: 'error',
+        source: AGENT_BUS_COPY.runMailboxes, text: failureText(reason) })
     }
   } finally {
     pending.value = null

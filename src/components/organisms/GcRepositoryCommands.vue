@@ -17,11 +17,14 @@ import type { RepositoryCommandKind } from '@/constants/repositoryCommands'
 import type { PullPolicy } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
+import { useMessagesStore } from '@/stores/messages'
+import { SHELL_COPY } from '@/constants/copy'
 
 const props = withDefaults(defineProps<{ inlineCommit?: boolean; compact?: boolean; locked?: boolean }>(), { inlineCommit: false, compact: false, locked: false })
 const emit = defineEmits<{ focusCommit: []; rebaseInteractive: []; compareWithCurrent: [] }>()
 
 const repository = useRepositoryStore()
+const messages = useMessagesStore()
 const shell = useShellStore()
 const actions = useRepositoryCommands()
 const { pending, busy, error, notice, remotes, remotesLoading, remotesLoaded, deletableBranches, pullOutcome, pullJob } = actions
@@ -29,6 +32,9 @@ const branchUnavailable = computed(() => repository.loadState === 'error' || rep
 const branchLabel = computed(() => branchUnavailable.value ? copy.repositoryUnavailable : repository.currentBranch?.name ?? copy.detached)
 const remotesUnavailable = computed(() => repository.loadState === 'error' || repository.remoteEntriesError !== null || repository.branchLoadError !== null)
 const active = ref<RepositoryCommandKind | null>(null)
+watch(error, failure => {
+  if (failure && active.value === null) messages.add({ key: `${repository.repoPath}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
+})
 const pendingAction = ref<typeof active.value>(null)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => remotesLoading.value,
   repoPath: () => repository.repoPath, subject: () => copy.loadingRemotes,
@@ -247,7 +253,6 @@ onBeforeUnmount(() => {
       </template>
     </div>
     <span v-if="notice && active === null" role="status">{{ notice }}</span>
-    <span v-if="error && active === null" role="alert" class="command-error">{{ error }}</span>
     <section v-if="active" :id="panelId" ref="panel" class="command-panel" :style="panelStyle" :aria-label="copy[active]">
       <header><b>{{ copy[active] }}</b><button type="button" @click="close()">{{ copy.close }}</button></header>
       <p v-if="error" role="alert" class="command-error">{{ error }}</p>

@@ -9,6 +9,7 @@ import { HISTORY_PURGE_COPY as copy, HISTORY_SIZE_CONTROL_MAX_CODE, HISTORY_SIZE
   HISTORY_SIZE_RESULT_LIMIT, HISTORY_SIZE_SCHEMA_VERSION, HISTORY_SIZE_SNAPSHOT_HEX_LENGTH,
   HISTORY_SIZE_UNAVAILABLE_REASONS } from '@/constants/historyPurge'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
+import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
 import type { RemoteRef } from '@/types/generated/bindings'
 import type { HistorySizeOutcome, IpcError } from '@/types/generated/bindings'
@@ -16,13 +17,13 @@ import { toIpcError } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
 
 const purge = useHistoryPurgeStore()
+const messages = useMessagesStore()
 const { sessionId, repoPath, step, pathsText, exactAuditPaths, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
   confirmationName, finalizeConfirmed, busy, purgeJob, progress, cancelling, error, previewReport, report, repositoryName,
   canConfirm, validInput, purges, existing } = storeToRefs(purge)
 const selectedRemote = ref<RemoteRef | null>(null)
 const remoteConfirmed = ref(false)
 const pushPending = ref(false)
-const pushError = ref<string | null>(null)
 const pushedRefs = ref<string[]>([])
 const sizeAudit = ref<HistorySizeOutcome | null>(null)
 const sizeAuditError = ref<IpcError | null>(null)
@@ -74,7 +75,6 @@ watch(sessionId, () => {
   selectedRemote.value = null
   remoteConfirmed.value = false
   pushedRefs.value = []
-  pushError.value = null
   pushPending.value = false
   sizeAudit.value = null
   sizeAuditError.value = null
@@ -87,7 +87,7 @@ watch([allRefs, refsText], () => {
   sizeAuditBusy.value = false
   selectedAuditPaths.value = []
 }, { flush: 'sync' })
-watch(selectedRemote, () => { remoteConfirmed.value = false; pushError.value = null })
+watch(selectedRemote, () => { remoteConfirmed.value = false })
 
 async function pushRemote(): Promise<void> {
   const path = repoPath.value
@@ -95,18 +95,22 @@ async function pushRemote(): Promise<void> {
   if (path === null || remote === null || !remoteConfirmed.value || pushPending.value) return
   const activeSession = sessionId.value
   pushPending.value = true
-  pushError.value = null
   try {
     const result = await commands.pushRefspec(path, {
       remoteName: remote.remote, sourceBranch: remote.branch, destinationBranch: remote.branch,
       expectedRemoteOid: remote.oldRemoteOid,
     })
     if (sessionId.value !== activeSession) return
-    if (result.status === 'error') { pushError.value = result.error.message; return }
+    if (result.status === 'error') {
+      messages.add({ key: `history-purge:push:${path}:${remote.refName}`, severity: 'error', source: copy.title,
+        text: result.error.message })
+      return
+    }
     pushedRefs.value = [...pushedRefs.value, remote.refName]
     selectedRemote.value = null
   } catch (reason: unknown) {
-    if (sessionId.value === activeSession) pushError.value = toIpcError(reason, copy.failed).message
+    if (sessionId.value === activeSession) messages.add({ key: `history-purge:push:${path}:${remote.refName}`,
+      severity: 'error', source: copy.title, text: toIpcError(reason, copy.failed).message })
   } finally {
     if (sessionId.value === activeSession) pushPending.value = false
   }
@@ -259,7 +263,6 @@ function addSelectedAuditPaths(): void {
           <label><input v-model="remoteConfirmed" type="checkbox"> {{ copy.forcePushConfirm }}</label>
           <button type="button" :disabled="!remoteConfirmed || pushPending" class="self-start rounded-gc-6 border border-bd px-gc-8 py-gc-4" @click="pushRemote">{{ copy.forcePush }}</button>
         </div>
-        <p v-if="pushError" role="alert" class="text-red">{{ pushError }}</p>
         <h3 class="font-semibold">{{ copy.finalize }}</h3>
         <p>{{ copy.finalizeWarning }}</p>
         <label><input v-model="finalizeConfirmed" type="checkbox" data-ui="history-purge.finalize-confirm"> {{ copy.finalizeConfirm }}</label>

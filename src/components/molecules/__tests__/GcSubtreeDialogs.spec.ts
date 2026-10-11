@@ -1,5 +1,6 @@
 import { DOMWrapper, enableAutoUnmount, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcSubtreeDialogs from '@/components/molecules/GcSubtreeDialogs.vue'
@@ -9,6 +10,7 @@ import type { SubtreeEntry } from '@/types/generated/bindings'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 
 const NAMESPACE = 'explorer-subtrees'
+beforeEach(() => setActivePinia(createPinia()))
 
 function mountGroup(overrides: Partial<InstanceType<typeof GcSubtreeDialogs>['$props']> = {}) {
   return mount(GcSubtreeDialogs, {

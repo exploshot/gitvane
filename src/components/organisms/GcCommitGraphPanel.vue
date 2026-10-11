@@ -49,6 +49,7 @@ import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
 import { INDEX_COPY } from '@/constants/indexedHistory'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRebaseStore } from '@/stores/rebase'
@@ -144,6 +145,10 @@ const refActionPending = computed(() => refOperationPending.value || store.branc
   || store.worktreeMutationPending || Object.values(store.stagingPending).some(Boolean))
 const refActionError = computed(() => refOperationError.value ?? store.branchCheckoutError?.message ?? null)
 const commits = useCommitActions(computed(() => store.repoPath), async () => { await store.refreshRepository() })
+const messages = useMessagesStore()
+watch(() => commits.error.value, failure => {
+  if (failure) messages.add({ key: `${store.repoPath}:${failure}`, severity: 'error', source: COMMIT_ACTION_COPY.failed, text: failure })
+})
 const confirmation = useDestructiveConfirmation(computed(() => store.repoPath ?? ''))
 const prompt = ref<CommitActionPrompt | null>(null)
 const promptCopy = computed(() => prompt.value === null ? null : COMMIT_ACTION_COPY.prompts[prompt.value.kind])
@@ -423,9 +428,8 @@ async function onSelect(sha: string): Promise<void> {
       </div>
       <p v-if="selectionUnavailable !== null" role="status" data-ui="history-selection.unavailable" :data-reason="selectionUnavailable" class="border-t border-bd p-gc-8 text-gc-12 text-tx3">{{ INDEX_COPY.rangeUnavailable }}</p>
     </div>
-    <div v-if="commits.error.value !== null || commits.notice.value !== null" class="flex shrink-0 items-center gap-gc-8 border-t border-bd px-gc-8 py-gc-4 text-gc-12">
-      <span v-if="commits.error.value !== null" role="alert" data-ui="commit-action.error" class="text-red">{{ commits.error.value }}</span>
-      <span v-else role="status" data-ui="commit-action.notice" class="text-tx2">{{ commits.notice.value }}</span>
+    <div v-if="commits.notice.value !== null" class="flex shrink-0 items-center gap-gc-8 border-t border-bd px-gc-8 py-gc-4 text-gc-12">
+      <span role="status" data-ui="commit-action.notice" class="text-tx2">{{ commits.notice.value }}</span>
       <GcButton data-ui="commit-action.dismiss" @click="commits.dismiss()">{{ HISTORY_ACTION_COPY.close }}</GcButton>
     </div>
     <GcModal v-if="promptCopy !== null" open :title="promptCopy.title" @close="prompt = null">

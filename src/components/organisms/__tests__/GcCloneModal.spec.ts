@@ -7,6 +7,7 @@ import { CLONE_MODAL_COPY } from '@/constants/clone'
 import { LOCAL_CLONE_COPY, LOCAL_CLONE_FAILURE_COPY } from '@/constants/localClone'
 import { REMOTE_CLONE_COPY, REMOTE_CLONE_FAILURE_COPY, REMOTE_CLONE_REFUSAL_COPY } from '@/constants/remoteClone'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
+import { useMessagesStore } from '@/stores/messages'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { OpenRepositoryPathResult } from '@/composables/useRepositoryNavigation'
 
@@ -136,7 +137,7 @@ describe('GcCloneModal', () => {
 
   it('keeps the destination and error clear when the clone folder dialog is cancelled', async () => {
     commands.pickCloneDestination.mockResolvedValue({ status: 'ok', data: null })
-    const { wrapper } = mountModal()
+    const { wrapper, pinia } = mountModal()
     ;(wrapper.vm as unknown as { show: () => void }).show()
     await wrapper.vm.$nextTick()
     await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
@@ -144,18 +145,18 @@ describe('GcCloneModal', () => {
     await wrapper.get('[data-ui="clone-modal.local-browse"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-ui="clone-modal.local-destination"]').element).toHaveProperty('value', DESTINATION)
-    expect(wrapper.find('[data-ui="clone-modal.local-browse-error"]').exists()).toBe(false)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
   })
 
-  it('shows a typed clone folder picker failure inline', async () => {
+  it('records a typed clone folder picker failure', async () => {
     commands.pickCloneDestination.mockResolvedValue({ status: 'error', error: { code: 'repo', message: 'Folder unavailable' } })
-    const { wrapper } = mountModal()
+    const { wrapper, pinia } = mountModal()
     ;(wrapper.vm as unknown as { show: () => void }).show()
     await wrapper.vm.$nextTick()
     await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
     await wrapper.get('[data-ui="clone-modal.local-browse"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="clone-modal.local-browse-error"]').text()).toBe('Folder unavailable')
+    expect(useMessagesStore(pinia).items.at(-1)?.text).toBe('Folder unavailable')
   })
 
   it('starts a local clone from valid form input and shows the running stage', async () => {
@@ -238,7 +239,7 @@ describe('GcCloneModal', () => {
     await open.wrapper.get('[data-ui="clone-modal.local-open"]').trigger('click')
     await flushPromises()
     expect(open.wrapper.find('[data-ui="clone-modal.body"]').exists()).toBe(true)
-    expect(open.wrapper.get('[data-ui="clone-modal.local-open-error"]').text()).toBe('gone')
+    expect(useMessagesStore(open.pinia).items.at(-1)?.text).toBe('gone')
   })
 
   it('uses a platform-neutral destination placeholder on the Local tab', async () => {
@@ -300,7 +301,7 @@ describe('GcCloneModal', () => {
       status: 'error',
       error: { code: 'remote_clone', message: 'local clone consent was declined', remoteClone: { schemaVersion: 1, code: 'consentDeclined' } },
     })
-    const { wrapper } = mountModal()
+    const { wrapper, pinia } = mountModal()
     const instance = wrapper.vm as unknown as { show: () => void }
     instance.show()
     await wrapper.vm.$nextTick()
@@ -308,7 +309,7 @@ describe('GcCloneModal', () => {
     await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue(DESTINATION)
     await wrapper.get('[data-ui="clone-modal.local-start"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="clone-modal.local-start-error"]').text()).toBe(REMOTE_CLONE_REFUSAL_COPY.consentDeclined)
+    expect(useMessagesStore(pinia).items.at(-1)?.text).toBe(REMOTE_CLONE_REFUSAL_COPY.consentDeclined)
   })
 
   it('reaches a terminal failed state with mapped failure copy from a local clone progress event', async () => {
@@ -401,12 +402,12 @@ describe('GcCloneModal', () => {
       status: 'error',
       error: { code: 'remote_clone', message: 'clone url must not contain embedded credentials', remoteClone: { schemaVersion: 1, code: 'embeddedCredentials' } },
     })
-    const { wrapper, connections } = mountModal()
+    const { wrapper, connections, pinia } = mountModal()
     connectSession(connections)
     await openAndFillRemote(wrapper)
     await wrapper.get('[data-ui="clone-modal.remote-start"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="clone-modal.remote-start-error"]').text()).toBe(REMOTE_CLONE_REFUSAL_COPY.embeddedCredentials)
+    expect(useMessagesStore(pinia).items.at(-1)?.text).toBe(REMOTE_CLONE_REFUSAL_COPY.embeddedCredentials)
   })
 
   it('falls back to the raw backend message for an unmapped start error', async () => {
@@ -414,13 +415,12 @@ describe('GcCloneModal', () => {
       status: 'error',
       error: { code: 'remote_clone', message: 'clone refusal variant added after this frontend shipped' },
     })
-    const { wrapper, connections } = mountModal()
+    const { wrapper, connections, pinia } = mountModal()
     connectSession(connections)
     await openAndFillRemote(wrapper)
     await wrapper.get('[data-ui="clone-modal.remote-start"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="clone-modal.remote-start-error"]').text())
-      .toBe('clone refusal variant added after this frontend shipped')
+    expect(useMessagesStore(pinia).items.at(-1)?.text).toBe('clone refusal variant added after this frontend shipped')
   })
 
   it('reaches a terminal failed state with mapped failure copy from a progress frame', async () => {
@@ -460,7 +460,7 @@ describe('GcCloneModal', () => {
   it('shows a typed local cancellation error while the clone remains active', async () => {
     commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
     commands.cancelLocalClone.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Cancellation was refused' } })
-    const { wrapper } = mountModal()
+    const { wrapper, pinia } = mountModal()
     const instance = wrapper.vm as unknown as { show: () => void }
     instance.show()
     await wrapper.vm.$nextTick()
@@ -470,21 +470,21 @@ describe('GcCloneModal', () => {
     await flushPromises()
     await wrapper.get('[data-ui="clone-progress.cancel"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="clone-modal.local-cancel-error"]').text()).toBe('Cancellation was refused')
+    expect(useMessagesStore(pinia).items.at(-1)?.text).toBe('Cancellation was refused')
     expect(wrapper.get('[data-ui="clone-progress.cancel"]').text()).not.toBe(REMOTE_CLONE_COPY.cancelling)
   })
 
   it('shows a typed remote cancellation error while the clone remains active', async () => {
     commands.startRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
     commands.cancelRemoteClone.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Remote cancellation was refused' } })
-    const { wrapper, connections } = mountModal()
+    const { wrapper, connections, pinia } = mountModal()
     connectSession(connections)
     await openAndFillRemote(wrapper)
     await wrapper.get('[data-ui="clone-modal.remote-start"]').trigger('click')
     await flushPromises()
     await wrapper.get('[data-ui="clone-progress.cancel"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="clone-modal.remote-cancel-error"]').text()).toBe('Remote cancellation was refused')
+    expect(useMessagesStore(pinia).items.at(-1)?.text).toBe('Remote cancellation was refused')
     expect(wrapper.get('[data-ui="clone-progress.cancel"]').text()).not.toBe(REMOTE_CLONE_COPY.cancelling)
   })
 
@@ -515,7 +515,7 @@ describe('GcCloneModal', () => {
     const { useLocalCloneStore } = await import('@/stores/localClone')
     const localClones = useLocalCloneStore(pinia)
     expect(localClones.jobFor(NEXT_JOB)).not.toBeNull()
-    expect(wrapper.find('[data-ui="clone-modal.local-cancel-error"]').exists()).toBe(false)
+    expect(useMessagesStore(pinia).items.some(item => item.text === 'Old local cancellation failed')).toBe(false)
   })
 
   it('keeps a late remote cancellation error off the next clone', async () => {
@@ -540,7 +540,7 @@ describe('GcCloneModal', () => {
     const { useRemoteCloneStore } = await import('@/stores/remoteClone')
     const clones = useRemoteCloneStore(pinia)
     expect(clones.jobFor(NEXT_JOB)).not.toBeNull()
-    expect(wrapper.find('[data-ui="clone-modal.remote-cancel-error"]').exists()).toBe(false)
+    expect(useMessagesStore(pinia).items.some(item => item.text === 'Old remote cancellation failed')).toBe(false)
   })
 
   it('does not attach a late local clone result to a reopened dialog session', async () => {

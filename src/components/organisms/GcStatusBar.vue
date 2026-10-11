@@ -6,6 +6,7 @@ import { storeToRefs } from 'pinia'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
 import GcBackgroundTasks from '@/components/molecules/GcBackgroundTasks.vue'
+import GcMessages from '@/components/molecules/GcMessages.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import { SHELL_COPY } from '@/constants/copy'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
@@ -57,6 +58,7 @@ function openSessionSettings(): void {
     </template>
     <span v-else class="truncate font-mono">{{ displayRepositoryPath ?? SHELL_COPY.noRepository }}</span>
     <GcBackgroundTasks />
+    <GcMessages />
     <span v-if="sessionError !== null && !sessionNoticeDismissed" role="status" data-ui="session-degraded-notice" class="flex shrink-0 items-center gap-gc-7 text-amber">
       <GcIcon name="warning" size="status" />
       <span class="truncate" :title="sessionError">{{ SHELL_COPY.sessionDegraded }}</span>

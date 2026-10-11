@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
@@ -11,11 +11,13 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { MODAL_ROOT_SELECTOR } from '@/constants/modal'
 import { SWITCHER_COPY as copy, SWITCHER_GEOMETRY as geometry } from '@/constants/repositorySwitchers'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { BranchRef } from '@/types/generated/bindings'
 
 const emit = defineEmits<{ switched: [sha: string | null] }>()
 const repository = useRepositoryStore()
+const messages = useMessagesStore()
 const recent = useRecentRepositories()
 const navigation = useRepositoryNavigation()
 const picker = useOpenRepository()
@@ -45,7 +47,12 @@ const branches = computed(() => repository.branchLoadError === null
   ? repository.localBranches.filter(branch => branch.name.toLocaleLowerCase().includes(query.value.toLocaleLowerCase()))
     .sort((a, b) => Number(b.isHead) - Number(a.isHead) || a.name.localeCompare(b.name))
   : [])
-const error = computed(() => active.value === 'branches' ? worktreeOpenError.value ?? repository.branchCheckoutError?.message ?? repository.branchLoadError?.message : picker.error.value ?? repository.error?.message)
+function recordFailure(source: string, failure: string | null | undefined): void {
+  if (failure) messages.add({ key: `${repository.repoPath}:${failure}`, severity: 'error', source, text: failure })
+}
+watch(() => repository.branchCheckoutError?.message, failure => recordFailure(copy.branches, failure), { immediate: true })
+watch(worktreeOpenError, failure => recordFailure(copy.branches, failure))
+watch(() => picker.error.value, failure => recordFailure(copy.repositories, failure), { immediate: true })
 function occupiedPath(branch: BranchRef): string | null {
   if (branch.isHead) return null
   return repository.worktreeRows.find(row => row.worktree.branchName === branch.name && row.worktree.path !== repository.repoPath)?.worktree.path ?? null
@@ -153,16 +160,11 @@ onBeforeUnmount(removeListeners)
         <GcIcon name="branch" size="branch" /><span>{{ branchLabel }}</span><GcIcon name="chevron" size="tiny" />
       </button>
     </GcTooltip>
-    <GcTooltip v-if="repository.branchCheckoutError && active === null" :text="repository.branchCheckoutError.message">
-      <span role="alert" class="switch-error switch-error-summary">{{ repository.branchCheckoutError.message }}</span>
-    </GcTooltip>
-    <span v-if="picker.error.value && active === null" role="alert">{{ picker.error.value }}</span>
   </div>
   <Teleport to="body">
     <section v-if="active" :id="panelId" ref="panel" class="repository-switch-menu" role="dialog" :aria-label="copy[active]"
       :style="{ left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${maxHeight}px` }" @keydown="move">
       <header><b>{{ copy[active] }}</b><input ref="search" v-model="query" type="search" :aria-label="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" :placeholder="active === 'repositories' ? copy.repositorySearch : copy.branchSearch"></header>
-      <p v-if="error" role="alert" class="switch-error">{{ error }}</p>
       <div class="switch-options">
         <template v-if="active === 'repositories'">
           <GcTooltip v-for="entry in entries" :key="entry.path" v-slot="{ describedBy }" :text="entry.displayPath">
@@ -209,6 +211,4 @@ onBeforeUnmount(removeListeners)
 .repository-switch-menu button:disabled, .repository-switchers button:disabled { opacity: .5; cursor: wait; }
 .repository-switch-menu p, footer { padding: var(--gc-size-8) var(--gc-size-12); }
 .repository-switch-menu footer { border-top: var(--gc-size-1) solid var(--gc-bd); color: var(--gc-tx2); }
-.switch-error-summary { max-width: var(--gc-size-260); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.switch-error { color: var(--gc-red); }
 </style>

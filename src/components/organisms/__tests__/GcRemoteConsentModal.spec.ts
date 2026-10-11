@@ -1,4 +1,5 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -40,6 +41,7 @@ const REQUEST: RemoteDeploymentConsentRequest = {
 }
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   vi.resetAllMocks()
   commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: REQUEST })
 })

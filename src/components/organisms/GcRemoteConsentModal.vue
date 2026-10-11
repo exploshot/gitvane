@@ -8,12 +8,14 @@ import { useRemoteDeploymentConsent } from '@/composables/useRemoteDeploymentCon
 import { REMOTE_CONSENT_COPY as copy, remoteConsentCleanupCopy, remoteConsentPrepareErrorMessage, remoteDeploymentConsentKey, truncatedSha256 } from '@/constants/remoteDeploymentConsent'
 import { UI_LOCALE } from '@/constants/locale'
 import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
+import { useMessagesStore } from '@/stores/messages'
 import type { RemoteDeploymentTarget } from '@/types/generated/bindings'
 
 const props = defineProps<{ open: boolean; target: RemoteDeploymentTarget | null; reapproval: boolean }>()
 const emit = defineEmits<{ approve: []; decline: [] }>()
 
 const { preparing, request, prepareError, prepare, invalidatePrepare, matchesRequest, granting, grantError, grant } = useRemoteDeploymentConsent()
+const messages = useMessagesStore()
 const digestFeedback = ref<Record<string, 'idle' | 'copied' | 'failed'>>({})
 let approvalGeneration = 0
 
@@ -23,6 +25,10 @@ const cleanupText = computed(() => request.value === null
   : remoteConsentCleanupCopy(request.value.stagingRemovedAfterLaunch, request.value.stagingMayRemainAfterInterruptedUpload))
 const proxyCommand = computed(() => (request.value as (typeof request.value & { proxyCommand?: string | null }))?.proxyCommand ?? null)
 const proxyJump = computed(() => (request.value as (typeof request.value & { proxyJump?: string | null }))?.proxyJump ?? null)
+watch(grantError, error => {
+  if (error !== null) messages.add({ key: `remote-consent:grant:${props.target === null ? '' : remoteDeploymentConsentKey(props.target)}`,
+    severity: 'error', source: copy.title, text: `${copy.grantFailedPrefix}${error.message}` })
+})
 
 watch(() => props.open && props.target !== null
   ? JSON.stringify([props.target.schemaVersion, remoteDeploymentConsentKey(props.target)])
@@ -138,7 +144,6 @@ async function onApprove(): Promise<void> {
         </section>
       </template>
 
-      <p v-if="grantError !== null" role="alert" data-ui="remote-consent.grant-error" class="text-gc-12 text-red">{{ copy.grantFailedPrefix }}{{ grantError.message }}</p>
 
       <div class="flex gap-gc-8">
         <GcButton autofocus data-ui="remote-consent.decline" variant="secondary" :disabled="granting" :aria-label="copy.declineLabel" @click="onDecline">{{ copy.decline }}</GcButton>

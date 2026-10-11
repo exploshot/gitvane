@@ -1,4 +1,5 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcAgentMailboxControl from '@/components/organisms/GcAgentMailboxControl.vue'
 import { AGENT_TEST_RUN_ID } from '@/tests/support/agentRunFixtures'
@@ -18,6 +19,7 @@ vi.mock('@/api/agentBus', () => ({
 enableAutoUnmount(afterEach)
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   for (const mock of Object.values(mocks)) mock.mockReset()
   mocks.listAgentBusHeldDeliveries.mockResolvedValue({ rows: [], nextSeq: 0, hasMore: false })
 })

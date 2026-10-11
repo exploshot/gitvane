@@ -23,6 +23,7 @@ import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/re
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
 import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
@@ -33,6 +34,7 @@ const props = withDefaults(defineProps<{ selectedKey?: string | null; query?: st
 const emit = defineEmits<{ select: [path: string, group: RepositoryStatusGroup]; 'update:query': [query: string] }>()
 
 const store = useRepositoryStore()
+const messages = useMessagesStore()
 const historyPurge = useHistoryPurgeStore()
 const { loadState, ipcContractState, error, repoPath, status, stagingPending, stagingError, stagingBatch } = storeToRefs(store)
 const ownership = useOwnershipGaps(() => repoPath.value)
@@ -49,6 +51,24 @@ const knownClean = computed(() => loadState.value === 'ready' && valid.value && 
 const bulkPending = computed(() => stagingBatch.value.pending)
 const bulkFailures = computed(() => stagingBatch.value.failures)
 const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
+let seenBulkFailures = new Set<string>()
+watch(() => stagingError.value?.message, failure => {
+  if (failure && status.value !== null) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: REPOSITORY_STATUS_COPY.heading, text: failure })
+})
+watch(() => JSON.stringify(bulkFailures.value), () => {
+  const current = new Set<string>()
+  for (const failure of bulkFailures.value) {
+    const key = `${repoPath.value}:${failure.path}:${failure.message}`
+    current.add(key)
+    if (!seenBulkFailures.has(key)) messages.add({ key, severity: 'error', source: REPOSITORY_STATUS_COPY.heading,
+      text: STAGING_COPY.failureDetail(failure.path, failure.message) })
+  }
+  seenBulkFailures = current
+}, { immediate: true })
+watch(() => workdirFileError.value?.message, failure => {
+  if (failure) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: REPOSITORY_STATUS_COPY.heading, text: failure,
+    detail: workdirFileError.value?.code })
+})
 
 const stageableRows = () => filtered.value.filter(row => row.group !== 'staged')
 const unstageableRows = () => filtered.value.filter(row => row.group === 'staged')
@@ -129,12 +149,6 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
     class="flex min-h-0 min-w-0 flex-1 flex-col bg-bg font-sans"
     @keydown="onSelectedFileShortcut"
   >
-    <p v-if="stagingError && status !== null" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ stagingError.message }}</p>
-      <div v-if="bulkFailures.length > 0" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">
-        <p>{{ STAGING_COPY.failureCount(bulkFailures.length) }}</p>
-        <p v-for="failure in bulkFailures" :key="failure.path">{{ STAGING_COPY.failureDetail(failure.path, failure.message) }}</p>
-      </div>
-      <p v-if="workdirFileError" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ workdirFileError.code }}: {{ workdirFileError.message }}</p>
     <template v-if="loadState === 'ready' && valid">
       <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" />
       <GcFileSearch v-if="!knownClean" v-model="fileQuery" :matched="filtered.length" :total="rows.length" />

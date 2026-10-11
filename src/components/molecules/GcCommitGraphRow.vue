@@ -24,6 +24,7 @@ import { COMMIT_DETAILS_SHORTCUT, matchesKeyboardShortcut } from '@/constants/ke
 import { CONTEXT_MENU_COPY, conditionalItem, menuItem, menuSeparator } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { COMMIT_ROW_COPY, COMMIT_ROW_KEYS } from '@/constants/commitGraphRow'
+import { useMessagesStore } from '@/stores/messages'
 import { COMMIT_ROW_SELECT_ATTRIBUTE, GRAPH_REF_MENU_ATTRIBUTE, GRAPH_REF_MENU_COPY, GRAPH_REF_MENU_GEOMETRY, GRAPH_REF_MENU_KEYS, GRAPH_REF_MENU_TRIGGER_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_COLUMN_IDS, GRAPH_REF_PREVIEW_LIMIT, GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
 import type { GraphColumnWidths } from '@/constants/graphWorkspace'
@@ -46,6 +47,7 @@ const emit = defineEmits<{
   commitAction: [request: CommitActionRequest]; commitHover: [anchor: HTMLElement | null]; commitCardFocus: [anchor: HTMLElement]; issueHover: []
 }>()
 const isCurrent = computed(() => props.current ?? props.selected)
+const messages = useMessagesStore()
 
 const issueText = ref<InstanceType<typeof GcIssueText> | null>(null)
 const attrs = useAttrs()
@@ -218,6 +220,9 @@ const { labels: menuLabels, unavailable } = CONTEXT_MENU_COPY
 const primaryRef = computed(() => props.refs[0] ?? null)
 const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() =>
   props.refs.find(branch => branch.kind === 'remoteBranch') ?? primaryRef.value))
+watch(() => startPullRequest.error.value, failure => {
+  if (failure) messages.add({ key: `${props.repositoryKey}:${failure}`, severity: 'error', source: menuLabels.startPullRequest, text: failure })
+})
 const rebaseAvailability = useInteractiveRebaseAvailability(computed(() => props.commit.sha))
 const pinnedHere = computed(() => primaryRef.value !== null && primaryRef.value.fullName === props.pinnedRef)
 const targetState = useContextTargetState(
@@ -363,10 +368,6 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
       </button>
       <GcIssueText ref="issueText" :text="commit.summary" :pill-tabindex="-1" :class="selected ? 'font-semibold' : 'font-medium'" @chip-enter="emit('issueHover')" @keydown="onIssueKeydown"
         class="pointer-events-none relative z-10 col-start-2 row-start-1 min-w-0 truncate px-gc-8 text-gc-13 text-tx" />
-      <span v-if="startPullRequest.error.value !== null" role="alert" data-ui="start-pr.error"
-        class="fixed bottom-4 right-4 z-50 max-w-sm rounded-gc-6 bg-elev px-gc-8 py-gc-6 text-red">
-        {{ startPullRequest.error.value }}
-      </span>
     </span>
     <GcGraphRefMenu v-if="menuOpen" ref="menuRef" :entries="entries" :anchor="anchor" :viewport="viewport"
       :pending="refActionPending" :error="refActionError" :menu-id="menuId"

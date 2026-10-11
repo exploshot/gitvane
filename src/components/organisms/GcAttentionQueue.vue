@@ -13,14 +13,14 @@ import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
 import { useRepositoryStore } from '@/stores/repository'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useShellStore } from '@/stores/shell'
-import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { errorMessage } from '@/utils/ipcError'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 
 const repository = useRepositoryStore()
 const dashboard = useDashboardRepositoriesStore()
 const shell = useShellStore()
-const toasts = useToastStore()
+const messages = useMessagesStore()
 const { repoPath, loadState } = storeToRefs(repository)
 const { groups, valid, hasStatus, empty, checking, incomplete } = useDashboardAttention()
 const { openPath } = useRepositoryNavigation()
@@ -43,7 +43,7 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
       const message = errorMessage(repository.error ?? repository.graphLoadError ?? repository.stagingError,
         DASHBOARD_ATTENTION_COPY.openFailed)
       actionError.value = message
-      toasts.show({ key: `dashboard-attention-open:${path}`, kind: 'error', message })
+      messages.add({ key: `${path}:${message}`, severity: 'error', source: WORKSPACE_COPY.attention, text: message })
       return
     }
     const refreshed = await repository.refreshRepository()
@@ -53,7 +53,7 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
       const message = errorMessage(repository.refreshError ?? repository.branchLoadError ?? repository.graphLoadError
         ?? repository.stagingError ?? repository.error, DASHBOARD_ATTENTION_COPY.refreshFailed)
       actionError.value = message
-      toasts.show({ key: `dashboard-attention-refresh:${path}`, kind: 'error', message })
+      messages.add({ key: `${path}:${message}`, severity: 'error', source: WORKSPACE_COPY.attention, text: message })
       return
     }
     if (shell.navigationRevision !== navigationRevision) return
@@ -66,7 +66,7 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
   } catch (reason: unknown) {
     const message = errorMessage(reason, DASHBOARD_ATTENTION_COPY.openFailed)
     actionError.value = message
-    toasts.show({ key: `dashboard-attention-open:${path}`, kind: 'error', message })
+    messages.add({ key: `${path}:${message}`, severity: 'error', source: WORKSPACE_COPY.attention, text: message })
   } finally {
     pendingPath.value = null
     pendingAction.value = null
@@ -80,7 +80,6 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
       <h2 class="text-gc-14 font-semibold text-tx">{{ WORKSPACE_COPY.attention }}</h2>
     </div>
     <div class="attention-scroll focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-ac" role="region" :aria-label="WORKSPACE_COPY.attention" tabindex="0">
-      <p v-if="actionError" role="alert" class="p-gc-14 text-gc-12 text-red">{{ actionError }}</p>
       <div v-if="groups.length > 0" class="attention-groups">
         <section v-for="group in groups" :key="group.id" class="attention-group px-gc-14 py-gc-10" :class="{ 'attention-group-conflicts': group.id === 'conflicts' }">
           <h3 class="mb-gc-8 text-gc-11 font-semibold text-tx2">{{ group.title }}</h3>

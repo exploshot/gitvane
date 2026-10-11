@@ -13,6 +13,7 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { bridgeReviewBusComment } from '@/api/agentBus'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { useAgentBusStore } from '@/stores/agentBus'
+import { useMessagesStore } from '@/stores/messages'
 import { useShellStore } from '@/stores/shell'
 import { PROVIDER_COPY as copy, PROVIDER_TERMINAL_CHECK_STATUSES } from '@/constants/providers'
 import { REVIEW_DIFF_COPY, reviewFilesCountLabel } from '@/constants/reviewDiff'
@@ -41,10 +42,9 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => jobLog.value
   identityKey: () => props.id, failure: () => jobLog.value?.error ?? null })
 const commentGroups = computed(() => groupProviderComments(props.detail.comments.items))
 const agentBus = useAgentBusStore()
+const messages = useMessagesStore()
 const shell = useShellStore()
-const reviewBridgeError = ref<string | null>(null)
 async function openAgentThread(group: { key: string; comments: readonly ProviderReviewComment[] }): Promise<void> {
-  reviewBridgeError.value = null
   const reviewRef = `${props.detail.request.webUrl}#thread=${group.key}`
   try {
     let bridge: BusReviewBridge | null = null
@@ -54,7 +54,8 @@ async function openAgentThread(group: { key: string; comments: readonly Provider
     if (bridge !== null) agentBus.focusBridge(bridge)
     shell.navigate({ view: 'agents', surface: shell.repositorySurface })
   } catch (reason) {
-    reviewBridgeError.value = reason instanceof Error ? reason.message : AGENT_BUS_COPY.reviewBridgeFailed
+    messages.add({ key: `review:bridge:${props.id}`, severity: 'error', source: copy.title,
+      text: reason instanceof Error ? reason.message : AGENT_BUS_COPY.reviewBridgeFailed })
   }
 }
 const finishReviewOpen = ref(false)
@@ -241,7 +242,6 @@ function updateAction(event: Event): void {
         @clear-stack-scope="emit('clearStackScope')" />
     </div>
     <div v-else-if="section === 'comments'" class="review-comments">
-      <p v-if="reviewBridgeError" role="alert">{{ reviewBridgeError }}</p>
       <div v-for="group in commentGroups" :key="group.key">
       <GcPrCommentThread :comments="group.comments.map(toReviewThreadComment)"
         :pr-author="detail.request.author" :resolved="group.comments.some(comment => comment.resolved === true)"

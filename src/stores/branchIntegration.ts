@@ -5,6 +5,7 @@ import { BRANCH_INTEGRATION_COMMIT_PAGE_SIZE, BRANCH_INTEGRATION_COPY, branchInt
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
+import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
 import type { BranchIntegrationCandidate, BranchIntegrationDefault, BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, BranchRef, RebasePause } from '@/types/generated/bindings'
 
@@ -107,6 +108,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         if (generation !== this.recoveryGeneration || useRepositoryStore().repoPath !== repoPath) return
         if (result.status === 'error') {
           this.recoveryError = `${BRANCH_INTEGRATION_COPY.recoveryFailed} ${result.error.message}`
+          useMessagesStore().add({ key: `${repoPath}:${result.error.message}`, severity: 'error', source: BRANCH_INTEGRATION_COPY.recoveryFailed, text: this.recoveryError })
           return
         }
         this.sessions = result.data
@@ -115,6 +117,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
       } catch (reason: unknown) {
         if (generation === this.recoveryGeneration && useRepositoryStore().repoPath === repoPath) {
           this.recoveryError = `${BRANCH_INTEGRATION_COPY.recoveryFailed} ${errorMessage(reason, String(reason))}`
+          useMessagesStore().add({ key: `${repoPath}:${errorMessage(reason, String(reason))}`, severity: 'error', source: BRANCH_INTEGRATION_COPY.recoveryFailed, text: this.recoveryError })
         }
       }
     },

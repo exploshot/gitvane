@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcKeyboardShortcutsModal from '@/components/organisms/GcKeyboardShortcutsModal.vue'
 import GcRepositorySwitchers from '@/components/organisms/GcRepositorySwitchers.vue'
+import { useMessagesStore } from '@/stores/messages'
 import GcWorkspaceTab from '@/components/molecules/GcWorkspaceTab.vue'
 import { makeBranch, childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRepositoryStore } from '@/stores/repository'
@@ -256,7 +257,7 @@ describe('GcRepositorySwitchers', () => {
   })
 
   it('surfaces the grant failure and never opens a tab when the linked worktree is refused', async () => {
-    const { wrapper, store, feature, workspace } = mountSwitchers()
+    const { wrapper, store, feature, workspace, pinia } = mountSwitchers()
     store.worktreeRows = [{ worktree: { path: '/linked worktree', branchName: feature.name, headOid: feature.targetSha, locked: false, lockReason: null, prunable: false }, state: null, error: null }]
     vi.spyOn(commands, 'getWorktreeState').mockResolvedValue({ status: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
     const load = vi.spyOn(store, 'loadRepository')
@@ -266,11 +267,11 @@ describe('GcRepositorySwitchers', () => {
     await flushPromises()
     expect(load).not.toHaveBeenCalled()
     expect(workspace.repositoryTabFor('/linked worktree')).toBeNull()
-    expect(popup().querySelector('[role="alert"]')?.textContent).toContain('not open in this session')
+    expect(useMessagesStore(pinia).items.some(item => item.text.includes('not open in this session'))).toBe(true)
   })
 
   it('retains a refused checkout error and does not announce a switch', async () => {
-    const { wrapper, store } = mountSwitchers()
+    const { wrapper, store, pinia } = mountSwitchers()
     vi.spyOn(store, 'checkoutBranch').mockImplementation(async () => {
       store.branchCheckoutError = { code: 'git', message: 'Local changes would be overwritten' }
       return false
@@ -279,13 +280,13 @@ describe('GcRepositorySwitchers', () => {
     await search('feature')
     popup().querySelector<HTMLButtonElement>('[data-branch-target]')!.click()
     await flushPromises()
-    expect(popup().querySelector('[role="alert"]')?.textContent).toContain('Local changes would be overwritten')
+    expect(useMessagesStore(pinia).items.some(item => item.text === 'Local changes would be overwritten')).toBe(true)
     expect(wrapper.emitted('switched')).toBeUndefined()
     expect(store.currentBranch?.name).toBe('main')
   })
 
-  it('keeps a delayed checkout failure visible after Escape and when reopened', async () => {
-    const { wrapper, store } = mountSwitchers()
+  it('records a delayed checkout failure after Escape', async () => {
+    const { wrapper, store, pinia } = mountSwitchers()
     let finish!: () => void
     vi.spyOn(store, 'checkoutBranch').mockImplementation(() => new Promise<boolean>(resolve => {
       store.branchCheckoutPending = true
@@ -302,9 +303,9 @@ describe('GcRepositorySwitchers', () => {
     await flushPromises()
     finish()
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toBe('Checkout refused')
+    expect(useMessagesStore(pinia).items.some(item => item.text === 'Checkout refused')).toBe(true)
     await wrapper.get('[data-ui="branch.switch"]').trigger('click')
-    expect(popup().querySelector('[role="alert"]')?.textContent).toBe('Checkout refused')
+    expect(popup().querySelector('[role="alert"]')).toBeNull()
   })
 
   it('disables the branch switcher and its options while a checkout is pending', async () => {

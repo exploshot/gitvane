@@ -25,6 +25,7 @@ import {
   SUBMODULE_URL_SCHEME_LABELS,
 } from '@/constants/submodules'
 import type { IpcError, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue, SubtreeEntry } from '@/types/generated/bindings'
+import { useMessagesStore } from '@/stores/messages'
 
 const props = defineProps<{
   path: string
@@ -48,6 +49,10 @@ const emit = defineEmits<{
   init: []; syncUrl: []; update: []; remove: []
   pullSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
 }>()
+const messages = useMessagesStore()
+watch(() => props.actionError?.message, failure => {
+  if (failure) messages.add({ key: `${props.repoPath}:${failure}`, severity: 'error', source: copy.inspector, text: failure, detail: props.path })
+}, { immediate: true })
 
 const entry = computed(() => props.inspection?.entry ?? props.entry)
 const checkout = computed(() => props.inspection === null ? null : props.inspection.checkout)
@@ -195,7 +200,6 @@ function confirmRemove(): void {
     </section>
 
     <section v-if="entry" data-ui="submodule-inspector.actions" class="flex flex-col gap-gc-4">
-      <p v-if="actionError" role="alert" data-ui="submodule-inspector.action-error" class="break-words text-red">{{ actionError.message }}</p>
       <div class="flex flex-wrap gap-gc-4">
         <GcButton v-if="isUninitialized" data-ui="submodule-inspector.action-init" :disabled="actionPending" @click="emit('init')">{{ copy.initSubmodule }}</GcButton>
         <GcButton data-ui="submodule-inspector.action-sync-url" :disabled="actionPending" @click="emit('syncUrl')">{{ copy.syncUrlSubmodule }}</GcButton>

@@ -10,6 +10,7 @@ import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import { useShellStore } from '@/stores/shell'
 import { useStashStore } from '@/stores/stash'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import GcSavedPrViewPanel from '@/components/organisms/GcSavedPrViewPanel.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
@@ -989,12 +990,13 @@ describe('GcWorkspaceSidebar Explorer', () => {
     const retry = vi.spyOn(store, 'loadRemoteEntries').mockResolvedValue()
     store.remoteEntriesError = { code: 'git', message: 'remote config failed' }
     await nextTick()
-    expect(wrapper.get(ui('explorer-remotes-error')).text()).toContain('remote config failed')
+    const message = useMessagesStore().items.find(item => item.detail === 'remote config failed')
+    expect(message?.source).toBe(EXPLORER_COPY.references)
     expect(store.remoteBranches.length).toBeGreaterThan(0)
     expect(sectionCount(wrapper, 'remotes')).toBe(String(store.remoteBranches.length))
     expect(wrapper.get('[data-tree-key="section:remotes/note:error"]').text()).toBe(EXPLORER_COPY.remoteMetadataError)
     expect(wrapper.get(`[data-tree-key="ref:${remote.fullName}"]`).text()).toContain(remote.name.slice(remote.name.indexOf('/') + 1))
-    await wrapper.get(ui('explorer-remotes-retry')).trigger('click')
+    await message?.action?.run()
     expect(retry).toHaveBeenCalledOnce()
   })
 
@@ -1004,9 +1006,10 @@ describe('GcWorkspaceSidebar Explorer', () => {
     store.branchLoadError = { code: 'git', message: 'branch listing failed' }
     store.remoteEntriesError = { code: 'git', message: 'remote config failed' }
     await nextTick()
-    expect(wrapper.get(ui('explorer-branches-error')).text()).toContain('branch listing failed')
-    expect(wrapper.get(ui('explorer-remotes-error')).text()).toContain('remote config failed')
-    await wrapper.get(ui('explorer-remotes-retry')).trigger('click')
+    expect(useMessagesStore().items.some(item => item.detail === 'branch listing failed')).toBe(true)
+    const message = useMessagesStore().items.find(item => item.detail === 'remote config failed')
+    expect(message).toBeDefined()
+    await message?.action?.run()
     expect(retry).toHaveBeenCalledOnce()
   })
 
@@ -1211,10 +1214,8 @@ describe('GcWorkspaceSidebar Explorer', () => {
     for (let index = 0; index < TOPIC_POPULATION; index += 1) store.branches.push(makeBranch(`topic-${index}`, FEATURE_SHA))
     await flushPromises()
     expect(wrapper.findAll(ui('explorer-stashes.row'))).toHaveLength(0)
-    const alert = wrapper.get(ui('explorer-stashes.action-error'))
-    expect(alert.attributes('role')).toBe('alert')
-    expect(alert.text()).toBe('stash apply refused')
-    expect(alert.element.closest(ui('explorer-tree'))).toBeNull()
+    expect(useMessagesStore().items.some(item => item.text === 'stash apply refused')).toBe(true)
+    expect(wrapper.find(ui('explorer-stashes.action-error')).exists()).toBe(false)
   })
 
   it('exposes tree semantics with levels, set positions and one roving tab stop', async () => {
@@ -1267,7 +1268,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     await wrapper.get(ui('explorer-tags.toggle')).trigger('click')
     expect(wrapper.get(ui('explorer-tags.toggle')).attributes('aria-expanded')).toBe('true')
     expect(wrapper.text()).not.toContain(REPOSITORY_COPY.noTags)
-    expect(wrapper.get(ui('explorer-branches-error')).text()).toContain('branch listing failed')
+    expect(useMessagesStore().items.some(item => item.detail === 'branch listing failed')).toBe(true)
   })
 
   it('names the only tracking branch on a remote row and shows no divergence when several track it', async () => {
@@ -1407,7 +1408,7 @@ describe('GcWorkspaceSidebar submodules', () => {
   it('reports a failed listing rather than claiming there are no submodules', async () => {
     const { wrapper } = mountSidebar(true, { submodule: { submoduleState: 'error', submoduleError: { code: 'git', message: 'Submodule discovery rejected' } } })
     await flushPromises()
-    expect(wrapper.get(ui('explorer-submodules-error')).text()).toBe('Submodule discovery rejected')
+    expect(useMessagesStore().items.some(item => item.text === 'Submodule discovery rejected')).toBe(true)
     expect(wrapper.text()).not.toContain(SUBMODULE_COPY.empty)
   })
 
@@ -1587,7 +1588,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
     await menuEntry(entries, menuLabels.openWorktreeInNewTab).trigger('click')
     await flushPromises()
-    expect(wrapper.get(ui('explorer-worktree-open-error')).text()).toBe('Repository is not open in this session.')
+    expect(useMessagesStore().items.some(item => item.text === 'Repository is not open in this session.')).toBe(true)
   })
 
   it('shows sidebar removal confirmation and cancels without invoking removal', async () => {
@@ -1671,7 +1672,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     await flushPromises()
     expect(commands.removeWorktree).toHaveBeenCalledTimes(1)
     expect(commands.removeWorktree).toHaveBeenCalledWith(REPO_PATH, LINKED_PATH, false)
-    expect(wrapper.get(`${ui('explorer-messages')} [role="alert"]`).text()).toContain(refusal.message)
+    expect(useMessagesStore().items.some(item => item.text.includes(refusal.message))).toBe(true)
     expect(wrapper.get(ui('explorer-worktrees.toggle')).attributes('aria-expanded')).toBe('true')
     const retained = wrapper.findAll(ui('explorer-worktree'))
     expect(retained).toHaveLength(worktrees.length)
@@ -1720,9 +1721,8 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
     await menuEntry(entries, menuLabels.lockWorktree).trigger('click')
     await flushPromises()
-    const alert = wrapper.get(ui('explorer-worktree-action.error'))
-    expect(alert.text()).toContain(lockRefusal.message)
-    expect(alert.text()).toContain(lockRefusal.code)
+    const message = useMessagesStore().items.find(item => item.text.includes(lockRefusal.message))
+    expect(message?.detail).toBe(lockRefusal.code)
     expect(wrapper.find(ui('explorer-worktree-action.notice')).exists()).toBe(false)
     expect(commands.listWorktrees.mock.calls.length).toBe(listings)
   })
@@ -1766,14 +1766,13 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     await flushPromises()
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
-    const partial = wrapper.get(ui('explorer-worktree-action.partial'))
-    expect(partial.text()).toContain(WORKTREE_COPY.branchSurvives(LINKED_PATH, LINKED_BRANCH))
-    expect(partial.text()).toContain(branchSurvivesRefusal.message)
+    const partial = useMessagesStore().items.find(item => item.text === WORKTREE_COPY.branchSurvives(LINKED_PATH, LINKED_BRANCH))
+    expect(partial?.detail).toBe(branchSurvivesRefusal.message)
     expect(wrapper.find(ui('explorer-worktree-action.error')).exists()).toBe(false)
     const rows = wrapper.findAll(ui('explorer-worktree'))
     expect(rows.length).toBeGreaterThan(0)
     expect(rows).toHaveLength(worktrees.length - 1)
-    await wrapper.get(ui('explorer-worktree-action.dismiss')).trigger('click')
+    if (partial !== undefined) useMessagesStore().dismiss(partial.id)
     expect(wrapper.find(ui('explorer-worktree-action.partial')).exists()).toBe(false)
   })
 })
@@ -1884,7 +1883,7 @@ describe('GcWorkspaceSidebar remote host section', () => {
     await flushPromises()
     await wrapper.findAll(ui('explorer-remote-switch'))[0]!.trigger('click')
     await flushPromises()
-    expect(wrapper.get(ui('explorer-worktree-open-error')).text()).toBe('Repository is not open in this session.')
+    expect(useMessagesStore().items.some(item => item.text === 'Repository is not open in this session.')).toBe(true)
   })
 })
 

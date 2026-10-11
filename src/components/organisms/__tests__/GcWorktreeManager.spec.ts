@@ -13,6 +13,7 @@ import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/wor
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
 import { WORKING_TREE_COPY } from '@/constants/workingTree'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -319,7 +320,7 @@ describe('GcWorktreeManager', () => {
     await wrapper.get(`[data-worktree-path="${linked.path}"]`).trigger('contextmenu', { clientX: 40, clientY: 40 })
     await menuEntry(wrapper.get('[role="menu"]').findAll('button'), WORKTREE_COPY.open).trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-ui="worktree-open.error"]').exists()).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === lockRefusal.message)).toBe(true)
 
     store.activateTab('tab-b')
     await flushPromises()
@@ -346,9 +347,7 @@ describe('GcWorktreeManager', () => {
     const entries = await openRowMenu(wrapper, linked.path)
     await menuEntry(entries, WORKTREE_COPY.open).trigger('click')
     await flushPromises()
-    const alert = wrapper.get('[data-ui="worktree-open.error"]')
-    expect(alert.text()).toContain(failure.message)
-    expect(alert.text()).toBe(failure.message)
+    expect(useMessagesStore().items.some(item => item.text === failure.message)).toBe(true)
     expect(workspace.repositoryTabFor(linked.path)).toBeNull()
   })
 
@@ -619,9 +618,7 @@ describe('GcWorktreeManager', () => {
     const entries = await openRowMenu(wrapper, linked.path)
     await menuEntry(entries, menuLabels.lockWorktree).trigger('click')
     await flushPromises()
-    const alert = wrapper.get('[data-ui="worktree-action.error"]')
-    expect(alert.text()).toContain(lockRefusal.message)
-    expect(alert.text()).toBe(lockRefusal.message)
+    expect(useMessagesStore().items.some(item => item.text === lockRefusal.message)).toBe(true)
     expect(wrapper.find('[data-ui="worktree-action.notice"]').exists()).toBe(false)
     expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
   })
@@ -700,9 +697,9 @@ describe('GcWorktreeManager', () => {
     await flushPromises()
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
-    const partial = wrapper.get('[data-ui="worktree-action.partial"]')
-    expect(partial.text()).toContain(linked.path)
-    expect(partial.text()).toContain(branchSurvivesFailure.message)
+    const partial = useMessagesStore().items.find(item => item.severity === 'warning')
+    expect(partial?.text).toContain(linked.path)
+    expect(partial?.detail).toContain(branchSurvivesFailure.message)
     expect(wrapper.find('[data-ui="worktree-action.error"]').exists()).toBe(false)
     const rows = wrapper.findAll('[data-worktree-path]')
     expect(rows.length).toBeGreaterThan(0)
@@ -831,10 +828,9 @@ describe('GcWorktreeManager', () => {
     const entries = await openRowMenu(wrapper, linked.path)
     await menuEntry(entries, menuLabels.lockWorktree).trigger('click')
     await flushPromises()
-    const alert = wrapper.get('[data-ui="worktree-action.error"]')
-    expect(alert.text()).toContain(occupiedRefusal.message)
-    expect(alert.text()).toContain(AGENT_LEASE.owner)
-    expect(alert.text()).toContain(AGENT_LEASE.taskId)
+    const message = useMessagesStore().items.find(item => item.text === occupiedRefusal.message)
+    expect(message?.text).toContain(AGENT_LEASE.owner)
+    expect(message?.text).toContain(AGENT_LEASE.taskId)
   })
 
   it('sends the exact lease id when stopping an agent, honestly labeled and confirm-gated', async () => {

@@ -19,6 +19,7 @@ import {
 import type { ConflictChoiceKind } from '@/constants/conflict'
 import { integrationBranchName } from '@/constants/branchIntegration'
 import { useConflictStore } from '@/stores/conflict'
+import { useMessagesStore } from '@/stores/messages'
 import type { BranchIntegrationRequest, RebasePause } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
@@ -33,10 +34,15 @@ const props = withDefaults(defineProps<{
 }>(), { scopeRepoPath: null, sourceWorktreePath: null, mergeRequest: null, rebaseRequest: null, rebasePause: null, ourLabel: null, theirLabel: null })
 
 const store = useConflictStore()
+const messages = useMessagesStore()
 const {
   conflicts, rows, loadState, error, selectedPath, selectedRow, selectedHunkIndex, choices,
   mergedText, resolvedCount, unresolvedCount, ancestorVisible, submitting, submitError, canSubmit,
 } = storeToRefs(store)
+watch(() => submitError.value?.message, failure => {
+  if (failure) messages.add({ key: `${props.repoPath}:${failure}`, severity: 'error', source: CONFLICT_COPY.submitFailed,
+    text: failure, detail: submitError.value?.code })
+}, { immediate: true })
 useBackgroundStatusTask({
   kind: 'component-progress', active: () => loadState.value === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => CONFLICT_COPY.loading,
@@ -167,9 +173,6 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
               @choose="selectedRow !== null && store.chooseSide(selectedRow.conflict.path, 'theirs')"
             />
           </div>
-          <p v-if="submitError" role="alert" data-submit-error class="shrink-0 border-t border-bd px-gc-12 py-gc-8 text-gc-12 text-red">
-            {{ CONFLICT_COPY.submitFailed }} {{ submitError.code }}: {{ submitError.message }}
-          </p>
           <footer :class="CONFLICT_LAYOUT.bar" class="flex shrink-0 items-center gap-gc-8 border-t border-bd bg-panel px-gc-16">
             <GcButton :disabled="selectedHunkIndex <= FIRST_HUNK_INDEX" data-previous-hunk @click="store.previousHunk()">{{ CONFLICT_COPY.previousHunk }}</GcButton>
             <GcButton :disabled="selectedHunkIndex >= hunkTotal - HUNK_STEP" data-next-hunk @click="store.nextHunk()">{{ CONFLICT_COPY.nextHunk }}</GcButton>

@@ -1,12 +1,15 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 
 import GcFeedbackButton from '@/components/organisms/GcFeedbackButton.vue'
+import { useMessagesStore } from '@/stores/messages'
 
 const { getFeedbackKinds, submitFeedback } = vi.hoisted(() => ({ getFeedbackKinds: vi.fn(), submitFeedback: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: { getFeedbackKinds, submitFeedback } }))
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   getFeedbackKinds.mockReset().mockResolvedValue({ status: 'ok', data: [{ id: 'kind-1', name: 'Question' }] })
   submitFeedback.mockReset()
 })
@@ -87,7 +90,7 @@ describe('native feedback form', () => {
     await flushPromises()
     expect(submitFeedback).toHaveBeenCalledTimes(1)
     expect(wrapper.get('textarea').element.value).toBe('Keep these reproduction steps')
-    expect(wrapper.get('[role="alert"]').text()).toContain('Check your email')
+    expect(useMessagesStore().items.at(-1)?.text).toContain('Check your email')
     wrapper.unmount()
   })
 

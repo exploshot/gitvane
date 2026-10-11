@@ -7,6 +7,7 @@ import { SUBMODULE_COPY as copy, SUBTREE_DEFAULT_REF } from '@/constants/submodu
 import { validateSubtreeRemoteUrl } from '@/composables/useSubmodules'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import type { IpcError, SubtreeEntry } from '@/types/generated/bindings'
+import { useMessagesStore } from '@/stores/messages'
 
 const props = defineProps<{
   namespace: string
@@ -19,6 +20,10 @@ const props = defineProps<{
   repoPath?: string | null
 }>()
 const emit = defineEmits<{ pull: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean] }>()
+const messages = useMessagesStore()
+watch(() => props.actionError?.message, failure => {
+  if (failure) messages.add({ key: `${props.repoPath}:${failure}`, severity: 'error', source: copy.subtreesHeading, text: failure })
+}, { immediate: true })
 
 interface SubtreeFormState {
   remoteUrl: string
@@ -75,7 +80,6 @@ function pull(subtree: SubtreeEntry): void {
     <p v-else-if="subtrees.length === 0 && subtreeComplete !== false" :data-ui="`${namespace}.subtrees-empty`" class="text-tx3">{{ copy.subtreesEmpty }}</p>
     <template v-else>
       <p v-if="subtreeComplete === false" role="status" :data-ui="`${namespace}.subtrees-incomplete`" class="text-tx3">{{ copy.subtreesIncomplete }}</p>
-      <p v-if="actionError" role="alert" :data-ui="`${namespace}.subtree-action-error`" class="break-words text-red">{{ actionError.message }}</p>
       <ul>
         <li v-for="subtree in subtrees" :key="subtree.prefix" :data-ui="`${namespace}.subtree`" class="flex flex-col gap-gc-2 py-gc-2">
           <span :data-ui="`${namespace}.subtree-prefix`" class="overflow-wrap-anywhere text-tx">{{ subtree.prefix }}</span>

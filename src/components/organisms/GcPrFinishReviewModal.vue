@@ -6,6 +6,7 @@ import GcModal from '@/components/atoms/GcModal.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { MAX_REVIEW_SUMMARY_BYTES, REVIEW_DRAFT_COPY as copy, REVIEW_DRAFT_VERDICT_OPTIONS } from '@/constants/reviewDrafts'
 import type { PendingCommentSummary, SelectableVerdict } from '@/constants/reviewDrafts'
+import { useMessagesStore } from '@/stores/messages'
 
 const props = withDefaults(defineProps<{
   open: boolean
@@ -14,6 +15,10 @@ const props = withDefaults(defineProps<{
   submitError?: string | null
 }>(), { submitting: false, submitError: null })
 const emit = defineEmits<{ close: []; submit: [verdict: SelectableVerdict, summary: string] }>()
+const messages = useMessagesStore()
+watch(() => props.submitError, failure => {
+  if (failure) messages.add({ key: `review-submit:${failure}`, severity: 'error', source: copy.finishReviewTitle, text: failure })
+}, { immediate: true })
 
 const verdict = ref<SelectableVerdict>('commented')
 const summary = ref('')
@@ -69,7 +74,6 @@ function submit(): void {
           </li>
         </ul>
       </div>
-      <p v-if="submitError" class="rv-finish-error" role="alert">{{ submitError }}</p>
       <div class="rv-finish-actions">
         <GcButton :disabled="submitting" @click="emit('close')">{{ copy.cancel }}</GcButton>
         <GcButton variant="primary" :disabled="submitting || summaryTooLong" @click="submit">{{ submitting ? copy.submitting : copy.submit }}</GcButton>

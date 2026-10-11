@@ -62,6 +62,7 @@ import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegrat
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import type { StashLoadState } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useMessagesStore } from '@/stores/messages'
 import type { AgentRunId, BranchRef, DiffFile, IpcError, StashEntry, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
@@ -402,6 +403,30 @@ const { rows, messages } = useExplorerTreeRows({
   subtreeError: () => props.subtreeError,
   subtreeActionError: () => props.subtreeActionError,
 })
+const messageStore = useMessagesStore()
+watch(comparisonError, failure => {
+  if (failure) messageStore.add({ key: `${repoPath.value}:${comparisonPath.value}:${failure}`, severity: 'error', source: WORKTREE_COPY.heading, text: failure })
+})
+const transientMessages = computed(() => messages.value.filter(entry => entry.tone === 'alert' || entry.tone === 'warning'))
+let seenMessages = new Set<string>()
+watch(() => JSON.stringify(transientMessages.value.map(entry => [entry.key, entry.text, entry.detail, repoPath.value])), () => {
+  const current = new Set<string>()
+  for (const entry of transientMessages.value) {
+    const signature = JSON.stringify([repoPath.value, entry.key, entry.text, entry.detail])
+    current.add(signature)
+    if (seenMessages.has(signature) || repoPath.value === null) continue
+    messageStore.add({
+      key: `${repoPath.value}:${entry.detail ?? entry.text}`,
+      severity: entry.tone === 'warning' ? 'warning' : 'error',
+      source: EXPLORER_COPY.references,
+      text: entry.text,
+      ...(entry.detail === null ? {} : { detail: entry.detail }),
+      ...(entry.action === null ? {} : { action: { label: NOTE_ACTIONS[entry.action].label,
+        run: async () => { if (entry.action !== null) runNoteAction(entry.action) } } }),
+    })
+  }
+  seenMessages = current
+}, { immediate: true })
 const headerIndices = computed(() => rows.value.flatMap((row, index) => row.kind === 'section' ? [index] : []))
 const virtualizer = useFixedRowVirtualizer(rows, EXPLORER_REF_ROW_HEIGHT_PX, EXPLORER_LIST_OVERSCAN_ROWS, { clampScroll: false })
 const { containerRef: scrollElement, visibleItems: visibleRows, range, totalHeightPx } = virtualizer
@@ -735,8 +760,8 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
       >
     </div>
 
-    <div v-if="messages.length > 0" v-show="!collapsed" data-ui="explorer-messages" class="flex shrink-0 flex-col gap-gc-4 border-b border-bd px-gc-12 py-gc-6 text-gc-11">
-      <div v-for="entry in messages" :key="entry.key" :data-ui="entry.ui" :role="NOTE_ROLES[entry.tone]" class="flex min-w-0 items-start gap-gc-6 break-words" :class="NOTE_TONES[entry.tone]">
+    <div v-if="messages.some(entry => entry.tone === 'status')" v-show="!collapsed" data-ui="explorer-messages" class="flex shrink-0 flex-col gap-gc-4 border-b border-bd px-gc-12 py-gc-6 text-gc-11">
+      <div v-for="entry in messages.filter(entry => entry.tone === 'status')" :key="entry.key" :data-ui="entry.ui" :role="NOTE_ROLES[entry.tone]" class="flex min-w-0 items-start gap-gc-6 break-words" :class="NOTE_TONES[entry.tone]">
         <p class="min-w-0 flex-1">{{ entry.text }}<template v-if="entry.detail !== null"> <span class="font-mono">{{ entry.detail }}</span></template></p>
         <button v-if="entry.action !== null" type="button" :data-ui="NOTE_ACTIONS[entry.action].ui" class="shrink-0 underline" @click="runNoteAction(entry.action)">{{ NOTE_ACTIONS[entry.action].label }}</button>
       </div>
@@ -934,7 +959,6 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
             </datalist>
             <button type="submit" :disabled="comparisonLoading" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-gc-12">{{ WORKTREE_COPY.compareLoad }}</button>
           </form>
-          <p v-if="comparisonError" role="alert" class="p-gc-12 text-gc-12 text-red">{{ comparisonError }}</p>
           <p v-if="comparisonLoaded && !comparisonLoading && !comparisonError && comparisonFiles.length === 0" class="p-gc-12 text-gc-12 text-tx3">{{ WORKTREE_COPY.compareEmpty }}</p>
           <template v-if="comparisonFiles.length > 0">
             <label class="flex items-center gap-gc-8 border-b border-bd p-gc-12 text-gc-12">

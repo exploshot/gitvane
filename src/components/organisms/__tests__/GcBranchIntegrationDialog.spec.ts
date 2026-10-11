@@ -7,6 +7,7 @@ import GcModal from '@/components/atoms/GcModal.vue'
 import GcBranchIntegrationDialog from '@/components/organisms/GcBranchIntegrationDialog.vue'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
+import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import type { BranchRef } from '@/types/generated/bindings'
@@ -158,6 +159,7 @@ describe('branch integration recovery', () => {
     await integration.recover('/repo')
     expect(commands.listBranchIntegrationSessions).toHaveBeenCalledTimes(1)
     expect(integration.recoveryError).toContain(message)
+    expect(useMessagesStore().items.find(item => item.text.includes(message))?.source).toBe(BRANCH_INTEGRATION_COPY.recoveryFailed)
     expect(integration.error).toBeNull()
     expect(dialog.getComponent(GcModal).props('open')).toBe(false)
   })

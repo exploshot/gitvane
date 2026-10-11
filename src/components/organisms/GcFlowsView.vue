@@ -27,6 +27,7 @@ import type {
 } from '@/types/generated/bindings'
 import type { NodeCanvasGraph, NodeCanvasNode, NodeCanvasState } from '@/types/nodeCanvas'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 
 type FlowTab = 'overview' | 'designer' | 'runs' | 'simulations' | 'versions'
 type FlowNode = FlowDefinition['nodes'][number]
@@ -63,6 +64,7 @@ function runTitle(run: AgentRun): string {
     AGENT_WORKBENCH_COPY.runKinds[run.kind], run.runId.slice(0, AGENT_RUN_SHORT_ID_LENGTH))
 }
 const backgroundTasks = useBackgroundTasksStore()
+const messages = useMessagesStore()
 
 const phase = ref<Phase>('loading')
 const summaries = ref<FlowSummary[]>([])
@@ -80,6 +82,14 @@ const importText = ref('')
 const yamlText = ref('')
 const yamlError = ref<string | null>(null)
 const operationError = ref<string | null>(null)
+const inlineOperationError = computed(() => operationError.value !== null
+  && (operationError.value === FLOW_COPY.unavailableDetail || Object.values(FLOW_VALIDATION_COPY).includes(operationError.value))
+  ? operationError.value : null)
+watch(operationError, error => {
+  if (error !== null && inlineOperationError.value === null) messages.add({
+    key: `flows:operation:${props.repositoryPath ?? ''}:${error}`, severity: 'error', source: FLOW_COPY.title, text: error,
+  })
+})
 const validationError = ref<string | null>(null)
 const validating = ref(false)
 const pending = ref(false)
@@ -920,7 +930,7 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
           <GcButton variant="primary" data-ui="flow.new" @click="nameDialog = true">{{ FLOW_COPY.newFlow }}</GcButton>
         </div>
       </header>
-      <p v-if="operationError" class="flows-error" role="alert">{{ operationError }}</p>
+      <p v-if="inlineOperationError" class="flows-error" role="alert">{{ inlineOperationError }}</p>
       <div v-if="nameDialog" class="flows-dialog">
         <label>{{ FLOW_COPY.newFlowName }}<input v-model="newName" data-ui="flow.new-name"></label>
         <GcButton @click="nameDialog = false">{{ FLOW_COPY.cancel }}</GcButton>
@@ -958,7 +968,7 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
           </button>
         </nav>
       </header>
-      <p v-if="operationError" class="flows-error" role="alert">{{ operationError }}</p>
+      <p v-if="inlineOperationError" class="flows-error" role="alert">{{ inlineOperationError }}</p>
       <div v-if="tab === 'overview'" class="flows-page">
         <p>{{ FLOW_COPY.subtitle }}</p>
         <div class="flows-overview-canvas"><GcNodeCanvas :graph="canvasGraph" mode="view" :selected-id="null" @select="selectedNodeId = $event" /></div>

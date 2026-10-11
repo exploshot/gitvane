@@ -40,6 +40,7 @@ import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import { useReviewLineComments } from '@/composables/useReviewLineComments'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { useMessagesStore } from '@/stores/messages'
 import type { DiffHunk, DiffLine, ProviderChangedFile, ProviderReviewComment, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
 
 const props = defineProps<{ files: readonly ProviderChangedFile[]; selectedPath?: string | null
@@ -54,6 +55,7 @@ const emit = defineEmits<{ selectedPath: [value: string | null]; clearStackScope
 
 const preferences = useReviewDiffPreferencesStore()
 const reviews = useReviewTabsStore()
+const messages = useMessagesStore()
 const { mode } = storeToRefs(preferences)
 
 const lineComposer = ref<{ focus: () => void } | null>(null)
@@ -93,6 +95,10 @@ const {
   cancelEditComment,
   saveEditComment,
 } = lineComments
+watch(actionError, failure => {
+  if (failure) messages.add({ key: `${props.reviewTabId}:${props.selectedPath}:${failure}`, severity: 'error',
+    source: draftCopy.addComment, text: failure, detail: props.selectedPath ?? undefined })
+})
 useBackgroundStatusTask({ kind: 'component-progress',
   status: () => ({ state: draftsSaving.value, error: draftRecord.value?.error ?? null }),
   repoPath: () => props.linkedRepositoryPath ?? null, subject: () => draftCopy.saving,
@@ -725,13 +731,6 @@ function downloadPatch(): void {
                           @update:body="setComposerBody(selectedFile.path, line, $event)"
                           @cancel="discardComposer"
                         />
-                        <p
-                          v-if="actionError && (activeComposerMatches(line) || replyingKey === lineKey(line))"
-                          role="alert"
-                          class="rv-line-error"
-                        >
-                          {{ actionError }}
-                        </p>
                       </div>
                     </template>
                   </GcDiffHunk>
@@ -802,7 +801,6 @@ function downloadPatch(): void {
 .rv-line-comment-pending { font-size: var(--gc-size-10); padding: var(--gc-size-1) var(--gc-size-6); border-radius: var(--gc-size-14); background: var(--gc-ac); color: var(--gc-bg); }
 .rv-line-comment-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rv-line-comments button { text-decoration: underline; }
-.rv-line-error { color: var(--gc-red); }
 @media (max-width: 760px) {
   .diff-layout { grid-template-columns: 1fr; grid-template-rows: minmax(var(--gc-size-96), 25%) minmax(0, 1fr); }
   .diff-toolbar > div:last-child { width: 100%; margin-left: 0; }

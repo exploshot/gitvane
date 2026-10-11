@@ -1,11 +1,13 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcSubtreeList from '@/components/molecules/GcSubtreeList.vue'
 import { SUBMODULE_COPY, SUBTREE_DEFAULT_REF } from '@/constants/submodules'
 import { subtreeEntry } from '@/composables/__tests__/submoduleFixtures'
 
 const NAMESPACE = 'repo.subtrees'
+beforeEach(() => setActivePinia(createPinia()))
 
 function mountList(overrides: Partial<InstanceType<typeof GcSubtreeList>['$props']> = {}) {
   return mount(GcSubtreeList, {

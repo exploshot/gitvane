@@ -1,10 +1,23 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPrFinishReviewModal from '@/components/organisms/GcPrFinishReviewModal.vue'
 import { MAX_REVIEW_SUMMARY_BYTES, REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
+import { useMessagesStore } from '@/stores/messages'
+
+beforeEach(() => setActivePinia(createPinia()))
 
 describe('GcPrFinishReviewModal', () => {
+  it('records submission failure while keeping summary validation inline', () => {
+    const wrapper = mount(GcPrFinishReviewModal, {
+      props: { open: true, comments: [], submitError: 'Submission failed' },
+      global: { stubs: { teleport: true } },
+    })
+    expect(useMessagesStore().items[0]?.text).toBe('Submission failed')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
   it('rejects summaries over the UTF-8 byte limit and permits the boundary', async () => {
     const wrapper = mount(GcPrFinishReviewModal, {
       props: { open: true, comments: [] },

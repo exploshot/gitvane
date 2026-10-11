@@ -17,12 +17,18 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 
 defineProps<{ fixedTarget?: boolean }>()
 
 const store = useRepositoryStore()
+const messages = useMessagesStore()
 const { repoPath, branches, diffTarget, diffFiles, diffFileSummaries, workingDiffPath: selectedPath, diffLoadState, diffError, stagingPending, stagingError, discardConfirmation } = storeToRefs(store)
+watch(() => stagingError.value?.message, failure => {
+  if (failure) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: DIFF_COPY.heading, text: failure,
+    detail: stagingError.value?.code })
+})
 const availableRefs = computed(() => repoPath.value === null ? [] : branches.value)
 const selectedRefs = reactive({ oldSha: '', newSha: '' })
 watch([() => store.activeTabId, repoPath], () => {
@@ -119,7 +125,6 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
         </template>
         <GcButton :disabled="repoPath === null" @click="store.loadDiff()">{{ DIFF_COPY.load }}</GcButton>
       </form>
-      <p v-if="stagingError" role="alert" class="p-gc-12 text-gc-13 text-red">{{ stagingError.code }}: {{ stagingError.message }}</p>
       <GcDiscardConfirmation v-if="discardConfirmation" :confirmation="discardConfirmation" @cancel="store.cancelDiscard()" @confirm="store.confirmDiscard()" />
       <div class="min-h-0 min-w-0 flex-1 overflow-y-auto p-gc-12">
         <p v-if="repoPath === null" role="status" data-ui="diff.unavailable" class="text-gc-13 text-tx3">{{ DIFF_COPY.noRepository }}</p>

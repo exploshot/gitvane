@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
 import GcGraphRefMenuRow from '@/components/molecules/GcGraphRefMenuRow.vue'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
@@ -7,12 +7,17 @@ import { trapTab } from '@/composables/useFocusTrap'
 import { graphRefMenuPlacement } from '@/composables/useGraphRefMenu'
 import type { GraphRefAnchor, GraphRefEntry, GraphRefViewport } from '@/composables/useGraphRefMenu'
 import { GRAPH_REF_MENU_ATTRIBUTE, GRAPH_REF_MENU_COPY, GRAPH_REF_MENU_ITEM_ATTRIBUTE, GRAPH_REF_MENU_KEYS, GRAPH_REF_MENU_GEOMETRY, GRAPH_REF_MENU_OVERSCAN_ROWS, GRAPH_REF_MENU_ROW_HEIGHT_PX } from '@/constants/graphRefMenu'
+import { useMessagesStore } from '@/stores/messages'
 
 const props = defineProps<{
   entries: readonly GraphRefEntry[]; anchor: GraphRefAnchor; viewport: GraphRefViewport
   pending: boolean; error: string | null; menuId: string
 }>()
 const emit = defineEmits<{ act: [entry: GraphRefEntry]; hoverEnter: []; hoverLeave: [] }>()
+const messages = useMessagesStore()
+watch(() => props.error, failure => {
+  if (failure) messages.add({ key: `graph-ref:${failure}`, severity: 'error', source: GRAPH_REF_MENU_COPY.heading, text: failure })
+}, { immediate: true })
 
 const panelRef = ref<HTMLElement | null>(null)
 const items = computed(() => props.entries)
@@ -85,7 +90,6 @@ defineExpose({ focusFirst })
       :style="{ zIndex: GRAPH_REF_MENU_GEOMETRY.layer, left: `${placement.left}px`, top: `${placement.top}px`, width: `${placement.width}px`, maxHeight: `${placement.maxHeight}px` }"
       @keydown="onKeydown" @focusin="emit('hoverEnter')" @mouseenter="emit('hoverEnter')" @mouseleave="emit('hoverLeave')"
     >
-      <p v-if="error !== null" role="alert" class="px-gc-8 py-gc-4 text-gc-10 text-red">{{ error }}</p>
       <p v-if="entries.length === 0" class="px-gc-8 py-gc-4 text-gc-11 text-tx2">{{ GRAPH_REF_MENU_COPY.empty }}</p>
       <div
         v-else ref="containerRef" data-graph-ref-list role="list" :aria-label="GRAPH_REF_MENU_COPY.heading"

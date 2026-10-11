@@ -1,5 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
@@ -23,6 +24,7 @@ import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 const PATH = 'vendor/child'
 
 enableAutoUnmount(afterEach)
+beforeEach(() => setActivePinia(createPinia()))
 
 function render(options: {
   entry?: SubmoduleEntry | null

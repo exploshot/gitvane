@@ -21,6 +21,7 @@ import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/wor
 import { useClock } from '@/composables/useClock'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useWorktreeActions } from '@/composables/useWorktreeActions'
 import { retainOpenWorktreeTabs } from '@/utils/worktreeLoadCache'
@@ -31,6 +32,7 @@ import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 
 
 const store = useRepositoryStore()
+const messages = useMessagesStore()
 const remoteConnections = useRemoteConnectionsStore()
 const props = withDefaults(defineProps<{ initialBranch?: string }>(), { initialBranch: '' })
 const navigation = useRepositoryNavigation()
@@ -47,6 +49,16 @@ const actions = useWorktreeActions()
 const {
   pending: actionPending, actionError, notice: actionNotice, partialRemoval,
 } = actions
+watch(() => actionError.value?.message, failure => {
+  if (failure) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: WORKTREE_COPY.heading, text: failure,
+    detail: actionError.value?.code })
+}, { immediate: true })
+watch(() => partialRemoval.value?.message, failure => {
+  const partial = partialRemoval.value
+  if (failure && partial) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'warning', source: WORKTREE_COPY.heading,
+    text: WORKTREE_COPY.branchSurvives(partial.worktreePath, partial.branchName), detail: failure,
+    action: { label: WORKTREE_COPY.dismiss, run: async () => actions.dismissOutcome() } })
+}, { immediate: true })
 const {
   state: confirmationState, cancel: cancelConfirmation, confirm: confirmRemoval, selectMainline,
 } = actions.confirmation
@@ -98,6 +110,9 @@ function canPrepareRemoval(row: WorktreeRow): boolean {
     && (row.state === null ? row.error === null : !row.state.isCurrent)
 }
 const worktreeOpenError = ref<IpcError | null>(null)
+watch(() => worktreeOpenError.value?.message, failure => {
+  if (failure) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: WORKTREE_COPY.heading, text: failure })
+})
 watch(() => [store.activeTabId, repoPath.value] as const, () => {
   worktreeOpenError.value = null
 })
@@ -204,17 +219,6 @@ function requestBreakLease(leaseId: string): void {
         </form>
         <div v-if="worktreeError" role="alert" class="text-red">
           <p>{{ worktreeError.message }}</p>
-        </div>
-        <div v-if="actionError" role="alert" data-ui="worktree-action.error" class="text-red">
-          <p>{{ actionError.message }}</p>
-        </div>
-        <div v-if="worktreeOpenError" role="alert" data-ui="worktree-open.error" class="text-red">
-          <p>{{ worktreeOpenError.message }}</p>
-        </div>
-        <div v-if="partialRemoval" role="alert" data-ui="worktree-action.partial" class="text-amber">
-          <p>{{ WORKTREE_COPY.branchSurvives(partialRemoval.worktreePath, partialRemoval.branchName) }}</p>
-          <p>{{ partialRemoval.message }}</p>
-          <GcButton data-ui="worktree-action.dismiss" @click="actions.dismissOutcome()">{{ WORKTREE_COPY.dismiss }}</GcButton>
         </div>
         <p v-if="actionNotice" role="status" data-ui="worktree-action.notice" class="text-tx2">{{ actionNotice }}</p>
         <GcDestructiveConfirmation

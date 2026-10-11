@@ -12,6 +12,7 @@ import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { LOCAL_AGENT_REVIEW_COPY } from '@/constants/localAgentReview'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import { useMessagesStore } from '@/stores/messages'
 import type { LocalReviewState } from '@/stores/localPullRequests'
 import type { LocalReviewThread } from '@/types/generated/bindings'
 
@@ -575,7 +576,7 @@ describe('GcLocalReview', () => {
       strategy: 'merge',
       target_branch: 'refs/heads/main',
     }))
-    expect(wrapper.get('[data-ui="local-review.merge-refusal"]').text()).toBe(JSON.stringify(refusal))
+    expect(useMessagesStore().items.at(-1)?.text).toBe(JSON.stringify(refusal))
     expect(wrapper.find('[data-ui="local-review.merge-success"]').exists()).toBe(false)
     expect(wrapper.findComponent(GcDestructiveConfirmation).exists()).toBe(true)
   })

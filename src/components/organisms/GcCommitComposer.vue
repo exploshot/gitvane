@@ -15,6 +15,7 @@ import { couplingFilePaths } from '@/utils/repositoryCoupling'
 import { errorMessage } from '@/utils/ipcError'
 import { COMMIT_DRAFT_SUSPENSION_NONE, COMMIT_DRAFT_SUSPENSION_STEP } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { useWorkspaceStore, type CommitDraftInput, type TabId } from '@/stores/workspace'
 
 interface CommitDraftOwner { key: TabId, path: string }
@@ -27,9 +28,13 @@ function ticketPrefix(subject: string): string {
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })
 const emit = defineEmits<{ committed: [] }>()
 const repository = useRepositoryStore()
+const messages = useMessagesStore()
 const workspace = useWorkspaceStore()
 const actions = useRepositoryCommands()
 const { pending, busy, error, notice, commitOutput, stagedCount } = actions
+watch(error, failure => {
+  if (failure) messages.add({ key: `${repository.repoPath}:${failure}`, severity: 'error', source: copy.commit, text: failure })
+})
 useBackgroundStatusTask({ kind: 'component-progress', active: () => pending.value,
   repoPath: () => repository.repoPath, subject: () => copy.working,
   failure: () => error.value })
@@ -277,7 +282,6 @@ defineExpose({ focus })
     <GcCouplingWarnings v-if="stagedPaths.length > 0" :repo-path="repository.repoPath"
       :paths="stagedPaths" context="commit" />
     <p v-if="stagedCount === 0 && !amend">{{ copy.noStaged }}</p>
-    <p v-if="error" role="alert" class="command-error">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <pre v-if="commitOutput.length" role="status" data-ui="commit.output">{{ commitOutput.join('') }}</pre>
     <label>{{ copy.summary }}<input ref="summaryInput" v-model="summary" data-ui="commit.summary" required :disabled="pending || !active" @input="onDraftInput"></label>

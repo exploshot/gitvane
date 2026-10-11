@@ -65,6 +65,7 @@ export const REMOTE_CLONE_COPY = {
   urlInvalid: 'Enter a repository URL.',
   destinationInvalid: 'Enter an absolute destination path on the remote host.',
   startFailed: 'Could not start the clone.',
+  failureSource: 'Clone',
   cancelFailed: 'Could not cancel the clone.',
   jobInsertMissing: 'Remote clone job was not readable immediately after insertion.',
   notificationsUnavailable: 'Remote clone progress notifications unavailable.',

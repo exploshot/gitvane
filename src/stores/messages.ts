@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { MESSAGE_COPY, MESSAGE_LIMIT } from '@/constants/messages'
+import { MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
 
@@ -39,7 +39,8 @@ export const useMessagesStore = defineStore('messages', {
       const timestamp = Date.now()
       const key = input.key
       const identity = input.identity ?? { kind: 'message' as const, subject: key }
-      const previous = this.items.find(item => item.identity.kind === identity.kind && item.identity.subject === identity.subject)
+      const previous = this.items.find(item => item.identity.kind === identity.kind && item.identity.subject === identity.subject
+        && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
       if (previous !== undefined) {
         previous.count += 1
         previous.timestamp = timestamp

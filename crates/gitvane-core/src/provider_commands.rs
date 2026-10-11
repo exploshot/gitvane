@@ -692,28 +692,40 @@ pub async fn get_provider_review_impl(
     let files = match files {
         Ok(page) => page,
         Err(error) => {
-            diagnostics.push(format!("Files: {error}"));
+            diagnostics.push(ProviderReviewDiagnostic {
+                kind: ProviderReviewDiagnosticKind::Files,
+                message: error.to_string(),
+            });
             ProviderFilePage { items: Vec::new(), next_cursor: None }
         }
     };
     let comments = match comments {
         Ok(page) => page,
         Err(error) => {
-            diagnostics.push(format!("Comments: {error}"));
+            diagnostics.push(ProviderReviewDiagnostic {
+                kind: ProviderReviewDiagnosticKind::Comments,
+                message: error.to_string(),
+            });
             ProviderCommentPage { items: Vec::new(), next_cursor: None }
         }
     };
     let checks = match checks {
         Ok(page) => page,
         Err(error) => {
-            diagnostics.push(format!("Checks: {error}"));
+            diagnostics.push(ProviderReviewDiagnostic {
+                kind: ProviderReviewDiagnosticKind::Checks,
+                message: error.to_string(),
+            });
             ProviderCheckPage { items: Vec::new(), next_cursor: None }
         }
     };
     let statuses = match statuses {
         Ok(page) => page,
         Err(error) => {
-            diagnostics.push(format!("Commit statuses: {error}"));
+            diagnostics.push(ProviderReviewDiagnostic {
+                kind: ProviderReviewDiagnosticKind::Statuses,
+                message: error.to_string(),
+            });
             ProviderCheckPage { items: Vec::new(), next_cursor: None }
         }
     };
@@ -733,25 +745,40 @@ pub async fn get_provider_review_impl(
                             vec![ProviderReviewAction::Comment, ProviderReviewAction::Approve]
                         }
                         Ok(CapabilityOutcome::Unavailable { detail, .. }) => {
-                            diagnostics.push(format!("Approvals: {detail}"));
+                            diagnostics.push(ProviderReviewDiagnostic {
+                                kind: ProviderReviewDiagnosticKind::Approvals,
+                                message: detail.to_string(),
+                            });
                             vec![ProviderReviewAction::Comment]
                         }
                         Err(error) => {
-                            diagnostics.push(format!("Approvals: {error}"));
+                            diagnostics.push(ProviderReviewDiagnostic {
+                                kind: ProviderReviewDiagnosticKind::Approvals,
+                                message: error.to_string(),
+                            });
                             vec![ProviderReviewAction::Comment]
                         }
                     }
                 }
                 Ok(TokenWriteAccess::ReadOnly) => {
-                    diagnostics.push(TOKEN_WRITE_SCOPE_MISSING.to_owned());
+                    diagnostics.push(ProviderReviewDiagnostic {
+                        kind: ProviderReviewDiagnosticKind::TokenScope,
+                        message: TOKEN_WRITE_SCOPE_MISSING.to_owned(),
+                    });
                     Vec::new()
                 }
                 Ok(TokenWriteAccess::Unverifiable) => {
-                    diagnostics.push(TOKEN_WRITE_SCOPE_UNVERIFIABLE.to_owned());
+                    diagnostics.push(ProviderReviewDiagnostic {
+                        kind: ProviderReviewDiagnosticKind::TokenScope,
+                        message: TOKEN_WRITE_SCOPE_UNVERIFIABLE.to_owned(),
+                    });
                     Vec::new()
                 }
                 Err(error) => {
-                    diagnostics.push(format!("Token scope: {error}"));
+                    diagnostics.push(ProviderReviewDiagnostic {
+                        kind: ProviderReviewDiagnosticKind::TokenScope,
+                        message: error.to_string(),
+                    });
                     Vec::new()
                 }
             },

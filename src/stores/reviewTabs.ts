@@ -10,7 +10,7 @@ import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { commands } from '@/api/ipcCommands'
-import type { DiffFileSummary, ProviderChangedFile, ProviderCheck, ProviderJobLog, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
+import type { DiffFileSummary, ProviderChangedFile, ProviderCheck, ProviderJobLog, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
 
 import { errorMessage } from '@/utils/ipcError'
@@ -77,11 +77,11 @@ function providerFilesFromDiff(files: readonly DiffFileSummary[]): ProviderChang
   }
   return result
 }
-function diagnosticTaskKind(section: string): 'pr-files' | 'pr-comments' | 'pr-checks' | 'pr-approvals' | 'pr-load' {
-  if (section === 'Files') return 'pr-files'
-  if (section === 'Comments') return 'pr-comments'
-  if (section === 'Checks' || section === 'Commit statuses') return 'pr-checks'
-  if (section === 'Approvals') return 'pr-approvals'
+function diagnosticTaskKind(kind: ProviderReviewDiagnosticKind): 'pr-files' | 'pr-comments' | 'pr-checks' | 'pr-approvals' | 'pr-load' {
+  if (kind === 'files') return 'pr-files'
+  if (kind === 'comments') return 'pr-comments'
+  if (kind === 'checks' || kind === 'statuses') return 'pr-checks'
+  if (kind === 'approvals') return 'pr-approvals'
   return 'pr-load'
 }
 
@@ -248,12 +248,12 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (!this.current(id, record, generation)) return false
         if (!this.available(record)) {
           const message = REVIEW_TAB_COPY.unavailable
-          reportCachedLoadFailure(record, message, () => this.load(id))
+          record.error = record.detail === null ? message : null
           tasks.fail(taskId, message, retryAlways(() => { void this.load(id) }))
           return false
         }
         if (result.status === 'error') {
-          reportCachedLoadFailure(record, result.error.message, () => this.load(id))
+          record.error = record.detail === null ? result.error.message : null
           tasks.fail(taskId, result.error.message, retryAlways(() => { void this.load(id) }))
           return false
         }
@@ -272,14 +272,11 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         record.filesTruncated = 0
         record.pageCounts = { files: 1, comments: 1, checks: 1, statuses: 1 }
         const diagnostics = [...result.data.diagnostics]
-        const reportedKinds = diagnostics.map(diagnostic => {
-          const separator = diagnostic.indexOf(':')
-          return diagnosticTaskKind(separator < 0 ? '' : diagnostic.slice(0, separator))
-        })
+        const reportedKinds = diagnostics.map(diagnostic => diagnosticTaskKind(diagnostic.kind))
         if (result.data.files.items.length === 0 && result.data.files.nextCursor === null) {
-          const diagnostic = diagnostics.find(value => value.startsWith('Files:'))
+          const diagnostic = diagnostics.find(value => value.kind === 'files')
           if (diagnostic !== undefined) {
-            const message = diagnostic.slice('Files:'.length).trim()
+            const message = diagnostic.message
             record.filesPageError = message
             diagnostics.splice(diagnostics.indexOf(diagnostic), 1)
             const fileTask = tasks.begin({ kind: 'pr-files', subject: taskSubject(record.context), identityKey })
@@ -290,10 +287,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           }
         }
         for (const diagnostic of diagnostics) {
-          const separator = diagnostic.indexOf(':')
-          const section = separator < 0 ? '' : diagnostic.slice(0, separator)
-          const kind = diagnosticTaskKind(section)
-          const message = separator < 0 ? diagnostic : diagnostic.slice(separator + 1).trim()
+          const kind = diagnosticTaskKind(diagnostic.kind)
+          const message = diagnostic.message
           const diagnosticTask = tasks.begin({ kind, subject: taskSubject(record.context), identityKey })
           tasks.fail(diagnosticTask, message, retryAlways(() => { void this.load(id, kind) }))
         }
@@ -307,7 +302,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       } catch (error) {
         if (this.current(id, record, generation)) {
           const message = errorMessage(error, PROVIDER_COPY.operationFailed)
-          reportCachedLoadFailure(record, message, () => this.load(id))
+          record.error = record.detail === null ? message : null
           tasks.fail(taskId, message, retryAlways(() => { void this.load(id) }))
         }
         return false

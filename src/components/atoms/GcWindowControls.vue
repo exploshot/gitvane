@@ -3,12 +3,11 @@ import { watch } from 'vue'
 import { useWindowChrome } from '@/composables/useWindowChrome'
 import { WINDOW_CHROME_COPY as copy } from '@/constants/windowChrome'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import { useMessagesStore } from '@/stores/messages'
 
 const { enabled, maximized, error, minimize, close, toggleMaximize } = useWindowChrome()
-const messages = useMessagesStore()
+const emit = defineEmits<{ failure: [message: string] }>()
 watch(error, failure => {
-  if (failure) messages.add({ key: `window:${failure}`, severity: 'error', source: copy.controls, text: failure })
+  if (failure) emit('failure', failure)
 })
 </script>
 

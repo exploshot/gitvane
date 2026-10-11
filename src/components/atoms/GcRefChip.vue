@@ -1,33 +1,22 @@
 <script setup lang="ts">
-import { getActivePinia } from 'pinia'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { REF_ICONS, REF_TONES } from '@/constants/repositoryView'
-import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegration'
 import type { RefTone } from '@/constants/repositoryView'
-import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import type { BranchRef } from '@/types/generated/bindings'
 
-const props = defineProps<{ label: string; tone: RefTone; branch?: BranchRef; worktreeTitle?: string }>()
-const integration = getActivePinia() === undefined ? null : useBranchIntegrationStore()
+const props = defineProps<{ label: string; tone: RefTone; branch?: BranchRef; worktreeTitle?: string; validDrop?: boolean }>()
+const emit = defineEmits<{ dragStart: [event: DragEvent]; dragEnd: []; dragOver: [event: DragEvent]; drop: [event: DragEvent] }>()
 const local = () => props.branch?.kind === 'localBranch'
 
 function start(event: DragEvent): void {
-  if (!local() || props.branch === undefined || integration === null) { event.preventDefault(); return }
-  event.stopPropagation()
-  event.dataTransfer?.setData(BRANCH_DRAG_MIME, BRANCH_DRAG_MARKER)
-  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
-  void integration.start(props.branch)
+  if (!local()) { event.preventDefault(); return }
+  emit('dragStart', event)
 }
 function over(event: DragEvent): void {
-  if (props.branch === undefined || integration === null || integration.candidate(props.branch.fullName) === null) return
-  event.preventDefault()
-  event.stopPropagation()
+  emit('dragOver', event)
 }
 function drop(event: DragEvent): void {
-  if (props.branch === undefined || integration === null || integration.candidate(props.branch.fullName) === null) return
-  event.preventDefault()
-  event.stopPropagation()
-  void integration.drop(props.branch.fullName)
+  emit('drop', event)
 }
 </script>
 
@@ -35,11 +24,11 @@ function drop(event: DragEvent): void {
   <span
     :draggable="local()"
     :data-integration-target="branch?.fullName"
-    :data-valid-drop="branch !== undefined && integration?.validTarget(branch.fullName) === true"
+    :data-valid-drop="branch !== undefined && validDrop === true"
     :data-ref-tone="tone"
-    :class="[REF_TONES[tone], branch !== undefined && integration?.validTarget(branch.fullName) === true ? 'ring-2 ring-teal' : '']"
+    :class="[REF_TONES[tone], branch !== undefined && validDrop === true ? 'ring-2 ring-teal' : '']"
     class="inline-flex h-gc-19 w-full min-w-0 items-center gap-gc-5 rounded-gc-5 border px-gc-7 text-gc-11 font-semibold leading-none"
-    @dragstart="start" @dragend="integration?.end()" @dragover="over" @drop="drop"
+    @dragstart="start" @dragend="emit('dragEnd')" @dragover="over" @drop="drop"
   >
     <GcIcon class="shrink-0" :name="REF_ICONS[tone]" size="chip" />
     <span class="min-w-0 truncate">{{ label }}</span>

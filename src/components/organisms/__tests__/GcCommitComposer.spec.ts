@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
-import GcCouplingWarnings from '@/components/molecules/GcCouplingWarnings.vue'
+import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import { COMMIT_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_SHORTCUTS } from '@/constants/repositoryCommands'

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcRepositorySubmoduleSettings from '@/components/organisms/GcRepositorySubmoduleSettings.vue'
-import GcAddSubtreeForm from '@/components/molecules/GcAddSubtreeForm.vue'
+import GcAddSubtreeForm from '@/components/organisms/GcAddSubtreeForm.vue'
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
 import { entry, subtreeEntry } from '@/composables/__tests__/submoduleFixtures'
 import { SUBMODULE_COPY } from '@/constants/submodules'

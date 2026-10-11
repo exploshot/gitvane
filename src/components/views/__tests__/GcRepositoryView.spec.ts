@@ -41,7 +41,7 @@ import { DIFF_COPY } from '@/constants/diff'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { INDEX_COPY } from '@/constants/indexedHistory'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
-import { REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { REFRESH_COPY, REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_SURFACES, type RepositorySurface } from '@/constants/repositoryView'
@@ -338,6 +338,43 @@ describe('GcRepositoryView', () => {
     expect(commands.openRepository).toHaveBeenCalledOnce()
   })
 
+  it.each(['missing', 'invalidRepository', 'permissionDenied'] as const)('shows %s recent repository as unavailable after a session refusal', async availability => {
+    const path = '/unavailable-recent'
+    commands.loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [{ path, openedAt: 1, availability }] })
+    const { store, wrapper, pinia } = mountView()
+    await useRecentRepositories(pinia).load()
+    store.$patch({ repoPath: path, loadState: 'error',
+      error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
+    await flushPromises()
+
+    const unavailable = wrapper.get('[data-ui="repo.unavailable"]')
+    expect(unavailable.text()).toContain(path)
+    expect(unavailable.text()).toContain(REPOSITORY_UNAVAILABLE_REASON_COPY[availability])
+    expect(wrapper.find('[data-ui="repo.session-grant"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="repo.reopen"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="repo.locate"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="repo.remove-unavailable"]').exists()).toBe(true)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+    expect(useToastStore(pinia).items).toHaveLength(0)
+    expect(commands.getRepositoryStatus).not.toHaveBeenCalled()
+    expect(commands.getCommitGraph).not.toHaveBeenCalled()
+    expect(commands.listBranches).not.toHaveBeenCalled()
+    expect(commands.listBranchIntegrationSessions).not.toHaveBeenCalledWith(path)
+  })
+
+  it('keeps the session grant for an available recent repository', async () => {
+    const path = '/available-recent'
+    commands.loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [{ path, openedAt: 1, availability: 'available' }] })
+    const { store, wrapper, pinia } = mountView()
+    await useRecentRepositories(pinia).load()
+    store.$patch({ repoPath: path, loadState: 'error',
+      error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
+    await flushPromises()
+
+    expect(wrapper.find('[data-ui="repo.session-grant"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="repo.unavailable"]').exists()).toBe(false)
+  })
+
   it('offers remote reconnect instead of the local picker for an unavailable remote repository', async () => {
     const { store, wrapper, pinia } = mountView()
     const remoteConnections = useRemoteConnectionsStore(pinia)
@@ -384,8 +421,10 @@ describe('GcRepositoryView', () => {
       refreshError: { code: 'repository_path_unavailable', message: 'Repository path is unavailable.' } })
     await nextTick()
     expect(wrapper.get('[data-ui="repo.unavailable"]').text()).not.toContain(REPOSITORY_COPY.unavailableHeading)
-    expect(wrapper.get('[data-ui="repo.unavailable"]').text()).not.toContain(REPOSITORY_UNAVAILABLE_COPY.repository_path_unavailable)
-    expect(wrapper.get('[data-ui="repo.unavailable"]').text()).not.toContain('Repository path is unavailable.')
+    expect(wrapper.get('[data-ui="repo.unavailable"]').text()).toContain('/missing')
+    expect(wrapper.get('[data-ui="repo.unavailable"]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.repository_path_unavailable)
+    expect(useToastStore(pinia).items).toHaveLength(0)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
     expect(wrapper.find('[data-ui="repo.workspace"]').exists()).toBe(false)
     commands.openRepository.mockResolvedValue({ status: 'ok', data: null })
     await wrapper.get('[data-ui="repo.reopen"]').trigger('click')

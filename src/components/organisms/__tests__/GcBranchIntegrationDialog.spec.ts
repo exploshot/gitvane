@@ -2,7 +2,6 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcBranchIntegrationDialog from '@/components/organisms/GcBranchIntegrationDialog.vue'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
@@ -40,10 +39,6 @@ function candidate(fastForward: boolean) {
 
 function mountDialog() {
   return mount(GcBranchIntegrationDialog, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
-}
-
-function dragTransfer() {
-  return { setData: vi.fn(), effectAllowed: 'none' }
 }
 
 beforeEach(() => {
@@ -569,13 +564,11 @@ describe('branch integration drag and drop', () => {
       sourceRef: source.fullName, sourceOid: feature,
       candidates: [{ ...candidate(false), blockedReason: { kind: 'checkedOutElsewhere', branchRef: main.fullName, path: '/repo/other' } }],
     } })
-    const sourceChip = mount(GcRefChip, { props: { label: 'feature', tone: 'untracked', branch: source }, global: { plugins: [pinia] } })
-    const targetChip = mount(GcRefChip, { props: { label: 'main', tone: 'head', branch: main }, global: { plugins: [pinia] } })
-    await sourceChip.trigger('dragstart', { dataTransfer: dragTransfer() })
+    await useBranchIntegrationStore().start(source)
     await flushPromises()
-    expect(targetChip.attributes('data-valid-drop')).toBe('false')
-    expect(targetChip.attributes('title')).toContain('another worktree')
-    await targetChip.trigger('drop', { dataTransfer: dragTransfer() })
+    expect(String(useBranchIntegrationStore().validTarget(main.fullName))).toBe('false')
+    expect(useBranchIntegrationStore().targetReason(main.fullName)).toContain('another worktree')
+    await useBranchIntegrationStore().drop(main.fullName)
     expect(useBranchIntegrationStore().error).toContain('another worktree')
     expect(commands.integrateBranches).not.toHaveBeenCalled()
   })
@@ -584,27 +577,23 @@ describe('branch integration drag and drop', () => {
       sourceRef: source.fullName, sourceOid: feature,
       candidates: [{ ...candidate(false), blockedReason: { kind: 'checkedOutElsewhere', branchRef: main.fullName, path: '/repo/other' } }],
     } })
-    const sourceChip = mount(GcRefChip, { props: { label: 'feature', tone: 'untracked', branch: source }, global: { plugins: [pinia] } })
-    const targetChip = mount(GcRefChip, { props: { label: 'main', tone: 'head', branch: main }, global: { plugins: [pinia] } })
     const dialog = mountDialog()
-    await sourceChip.trigger('dragstart', { dataTransfer: dragTransfer() })
+    await useBranchIntegrationStore().start(source)
     await flushPromises()
-    expect(targetChip.attributes('data-valid-drop')).toBe('true')
-    await targetChip.trigger('drop', { dataTransfer: dragTransfer() })
+    expect(String(useBranchIntegrationStore().validTarget(main.fullName))).toBe('true')
+    await useBranchIntegrationStore().drop(main.fullName)
     await flushPromises()
     expect(dialog.get('[data-integration-option="merge"] [data-integration-disabled-reason]').text()).toContain('another worktree')
     expect(dialog.get('[data-integration-option="rebase"] input').element).toHaveProperty('checked', true)
     expect(commands.integrateBranches).not.toHaveBeenCalled()
   })
   it('precomputes targets once, highlights a legal target, and shows inline fast-forward refusal', async () => {
-    const sourceChip = mount(GcRefChip, { props: { label: 'feature', tone: 'untracked', branch: source }, global: { plugins: [pinia] } })
-    const targetChip = mount(GcRefChip, { props: { label: 'main', tone: 'head', branch: main }, global: { plugins: [pinia] } })
     const dialog = mountDialog()
-    await sourceChip.trigger('dragstart', { dataTransfer: dragTransfer() })
+    await useBranchIntegrationStore().start(source)
     await flushPromises()
     expect(commands.previewBranchIntegration).toHaveBeenCalledTimes(1)
-    expect(targetChip.attributes('data-valid-drop')).toBe('true')
-    await targetChip.trigger('drop', { dataTransfer: dragTransfer() })
+    expect(String(useBranchIntegrationStore().validTarget(main.fullName))).toBe('true')
+    await useBranchIntegrationStore().drop(main.fullName)
     await flushPromises()
     expect(useBranchIntegrationStore().choice?.candidate.targetRef).toBe(main.fullName)
     expect(dialog.get('[data-integration-option="fastForward"] input').attributes('disabled')).toBeDefined()
@@ -623,12 +612,10 @@ describe('branch integration drag and drop', () => {
     commands.previewBranchIntegration.mockResolvedValue({ status: 'ok', data: {
       sourceRef: source.fullName, sourceOid: feature, candidates: [candidate(true)],
     } })
-    const sourceChip = mount(GcRefChip, { props: { label: 'feature', tone: 'untracked', branch: source }, global: { plugins: [pinia] } })
-    const targetChip = mount(GcRefChip, { props: { label: 'main', tone: 'head', branch: main }, global: { plugins: [pinia] } })
     const dialog = mountDialog()
-    await sourceChip.trigger('dragstart', { dataTransfer: dragTransfer() })
+    await useBranchIntegrationStore().start(source)
     await flushPromises()
-    await targetChip.trigger('drop', { dataTransfer: dragTransfer() })
+    await useBranchIntegrationStore().drop(main.fullName)
     await flushPromises()
     expect(commands.integrateBranches).toHaveBeenCalledWith('/repo', expect.objectContaining({ operation: 'fastForward' }))
     expect(useMessagesStore().items.at(-1)?.text).toContain('2 commits integrated')
@@ -646,13 +633,11 @@ describe('branch integration drag and drop', () => {
       sourceRef: source.fullName, sourceOid: feature,
       candidates: [{ ...candidate(false), rebaseReason: { kind: 'mergeCommitReplay' } }],
     } })
-    const sourceChip = mount(GcRefChip, { props: { label: 'feature', tone: 'untracked', branch: source }, global: { plugins: [pinia] } })
-    const targetChip = mount(GcRefChip, { props: { label: 'main', tone: 'head', branch: main }, global: { plugins: [pinia] } })
-    await sourceChip.trigger('dragstart', { dataTransfer: dragTransfer() })
+    await useBranchIntegrationStore().start(source)
     await flushPromises()
-    expect(targetChip.attributes('data-valid-drop')).toBe('false')
-    expect(targetChip.attributes('title')).toContain('merge commits')
-    await targetChip.trigger('drop', { dataTransfer: dragTransfer() })
+    expect(String(useBranchIntegrationStore().validTarget(main.fullName))).toBe('false')
+    expect(useBranchIntegrationStore().targetReason(main.fullName)).toContain('merge commits')
+    await useBranchIntegrationStore().drop(main.fullName)
     expect(commands.integrateBranches).not.toHaveBeenCalled()
   })
   it('loads every moved commit identity through the paginated detail command', async () => {
@@ -662,12 +647,10 @@ describe('branch integration drag and drop', () => {
       candidates: [{ ...candidate(false), sourceCommitCount: 3, movedCommitIds: [feature] }],
     } })
     commands.listBranchIntegrationMovedCommits.mockResolvedValue({ status: 'ok', data: [base, third] })
-    const sourceChip = mount(GcRefChip, { props: { label: 'feature', tone: 'untracked', branch: source }, global: { plugins: [pinia] } })
-    const targetChip = mount(GcRefChip, { props: { label: 'main', tone: 'head', branch: main }, global: { plugins: [pinia] } })
     const dialog = mountDialog()
-    await sourceChip.trigger('dragstart', { dataTransfer: dragTransfer() })
+    await useBranchIntegrationStore().start(source)
     await flushPromises()
-    await targetChip.trigger('drop', { dataTransfer: dragTransfer() })
+    await useBranchIntegrationStore().drop(main.fullName)
     await flushPromises()
     await dialog.get('[data-integration-more-commits]').trigger('click')
     await flushPromises()

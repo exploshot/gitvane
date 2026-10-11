@@ -1,8 +1,6 @@
 <script setup lang="ts">
-import { DEPENDENCY_SETTINGS_SECTION } from '@/constants/dependencyInsights'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import GcDependencySettings from '@/components/molecules/GcDependencySettings.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcSettingsNavigation from '@/components/organisms/GcSettingsNavigation.vue'
 import GcSettingsSectionContent from '@/components/organisms/GcSettingsSectionContent.vue'
@@ -66,7 +64,6 @@ onMounted(() => {
           <p v-else class="gc-settings-description" role="status">{{ SETTINGS_COPY.unknownSectionReason }}</p>
         </header>
         <GcSettingsSectionContent v-if="current" :section="current" />
-        <GcDependencySettings v-if="current?.id === DEPENDENCY_SETTINGS_SECTION" />
       </div>
       <GcSettingsLiveEffect v-if="current" :section="current" />
     </div>

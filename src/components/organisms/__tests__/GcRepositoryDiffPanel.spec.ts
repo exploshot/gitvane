@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
-import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
+import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 
 const { getDiffContext } = vi.hoisted(() => ({ getDiffContext: vi.fn() }))

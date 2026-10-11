@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import GcToast from '@/components/molecules/GcToast.vue'
+import GcToast from '@/components/organisms/GcToast.vue'
 import { computed, onBeforeUnmount, watch } from 'vue'
 import { TOAST_ERROR_MS, TOAST_NOTICE_MS, TOAST_SUCCESS_MS, TOAST_VISIBLE_LIMIT } from '@/constants/toasts'
 import { MESSAGE_COPY } from '@/constants/messages'

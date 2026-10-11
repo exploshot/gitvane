@@ -1,12 +1,9 @@
 <script setup lang="ts">
-import { storeToRefs } from 'pinia'
-
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { NAVIGATION_COPY, NAVIGATION_HISTORY_BUTTON_CLASSES } from '@/constants/shell'
-import { useShellStore } from '@/stores/shell'
 
-const shell = useShellStore()
-const { canGoBack, canGoForward } = storeToRefs(shell)
+defineProps<{ canGoBack: boolean; canGoForward: boolean }>()
+const emit = defineEmits<{ back: []; forward: [] }>()
 </script>
 
 <template>
@@ -18,7 +15,7 @@ const { canGoBack, canGoForward } = storeToRefs(shell)
       :title="NAVIGATION_COPY.back"
       :disabled="!canGoBack"
       :class="NAVIGATION_HISTORY_BUTTON_CLASSES"
-      @click="shell.goBack()"
+      @click="emit('back')"
     >
       <GcIcon name="chevron" size="control" class="rotate-90" />
     </button>
@@ -29,7 +26,7 @@ const { canGoBack, canGoForward } = storeToRefs(shell)
       :title="NAVIGATION_COPY.forward"
       :disabled="!canGoForward"
       :class="NAVIGATION_HISTORY_BUTTON_CLASSES"
-      @click="shell.goForward()"
+      @click="emit('forward')"
     >
       <GcIcon name="chevron" size="control" class="-rotate-90" />
     </button>

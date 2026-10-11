@@ -7,17 +7,18 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId,
 
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
-import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
+import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY, SHELL_COPY } from '@/constants/copy'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
-import GcRemoteConnectionBanner from '@/components/molecules/GcRemoteConnectionBanner.vue'
+import GcRemoteConnectionBanner from '@/components/organisms/GcRemoteConnectionBanner.vue'
 import GcRepositoryOperationBanner from '@/components/molecules/GcRepositoryOperationBanner.vue'
 import GcRepositoryViewSwitcher from '@/components/molecules/GcRepositoryViewSwitcher.vue'
 import { matchesKeyboardShortcut, REFRESH_REPOSITORY_SHORTCUT, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED_FILE_SHORTCUT } from '@/constants/keyboardShortcuts'
-import GcRebasePreview from '@/components/molecules/GcRebasePreview.vue'
+import GcRebasePreview from '@/components/organisms/GcRebasePreview.vue'
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
@@ -76,7 +77,7 @@ import type { RepositorySurface } from '@/constants/repositoryView'
 import { REBASE_MODE_SURFACE, REPOSITORY_HEADER_COMPACT_BELOW_PX, REPOSITORY_HEADER_COPY } from '@/constants/repositoryHeader'
 import { REPO_LAYOUT, REPO_PANE_FOCUS, REPO_DIFF_RETURN_FOCUS, RESIZE_HANDLE_MIN_HIT_AREA_PX, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
-import { REFRESH_COPY, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REFRESH_COPY, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { REPOSITORY_INSPECTOR_COPY } from '@/constants/repositoryInspector'
 import { STASH_COPY } from '@/constants/stash'
 import { hunkControlLabel, hunkDiscardText, hunkStageText, stagingKey } from '@/constants/staging'
@@ -99,20 +100,22 @@ const integrationConflicts = useConflictStore()
 const branchIntegration = useBranchIntegrationStore()
 const { repoPath, selectedSha, selectedPath, selectedDiffFile, commitDiffLoadState, commitDiffError, remoteNames, status,
   diffFiles, diffFileSummaries, workingDiffPath, diffTarget, diffLoadState, diffError, stagingError, stagingPending, discardConfirmation } = storeToRefs(repository)
-watch(() => [repoPath.value, repository.refreshError?.message] as const, ([path, failure]) => {
-  if (path === null || failure === undefined) return
+watch(() => [repoPath.value, repository.refreshError?.code, repository.refreshError?.message] as const, ([path, code, failure]) => {
+  if (path === null || failure === undefined || code !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(code)) return
   messageStore.add({ key: `${path}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure,
     action: { label: REFRESH_COPY.retry, run: refresh } })
 }, { immediate: true })
-watch(() => [repoPath.value, repository.error?.code, repository.error?.message, repository.graphLoadError?.message] as const,
-  ([path, code, loadFailure, graphFailure]) => {
+watch(() => [repoPath.value, repository.error?.code, repository.error?.message, repository.graphLoadError?.code, repository.graphLoadError?.message] as const,
+  ([path, code, loadFailure, graphCode, graphFailure]) => {
     if (path === null) return
-    for (const failure of new Set([code !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(code) ? undefined : loadFailure, graphFailure])) {
+    for (const failure of new Set([code !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(code) ? undefined : loadFailure,
+      graphCode !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(graphCode) ? undefined : graphFailure])) {
       if (failure) messageStore.add({ key: `${path}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
     }
   }, { immediate: true })
 watch(() => stagingError.value?.message, failure => {
-  if (failure && !repository.stagingBatch.pending) messageStore.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
+  if (failure && (repository.stagingError === null || !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.stagingError.code))
+    && !repository.stagingBatch.pending) messageStore.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
 })
 watch(() => branchIntegration.error, failure => {
   if (failure && (branchIntegration.mergeRequest !== null || branchIntegration.rebaseRequest !== null)) {
@@ -131,12 +134,16 @@ const picker = useOpenRepository()
 const recentRepositories = useRecentRepositories()
 const sessionGrantRequired = computed(() => repository.error?.code === 'repository_not_in_session')
 const remoteRepository = computed(() => isRemoteRepository(repoPath.value))
+const recentUnavailableReason = computed(() => {
+  const availability = recentRepositories.repositories.find(entry => entry.path === repoPath.value)?.availability
+  return availability !== undefined && availability !== 'available' ? REPOSITORY_UNAVAILABLE_REASON_COPY[availability] : null
+})
 const repositoryFailure = computed(() => {
   const failure = repository.loadState === 'error' ? repository.error
     : repository.refreshState === 'error' ? repository.refreshError : null
   return failure
 })
-const repositoryUnavailable = computed(() => (remoteRepository.value && sessionGrantRequired.value)
+const repositoryUnavailable = computed(() => (sessionGrantRequired.value && (remoteRepository.value || recentUnavailableReason.value !== null))
   || (repositoryFailure.value !== null && repositoryFailure.value !== undefined
     && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repositoryFailure.value.code)))
 async function removeUnavailableRepository(): Promise<void> {
@@ -1113,17 +1120,19 @@ watch(tab, async value => {
 
 <template>
   <template v-if="repository.ipcContractState === 'bindings-out-of-date'"></template>
-  <div v-else-if="sessionGrantRequired && !remoteRepository" data-ui="repo.session-grant" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
+  <div v-else-if="sessionGrantRequired && !repositoryUnavailable" data-ui="repo.session-grant" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
     <p class="break-all" data-ui="repo.unavailable-path">{{ repoPath }}</p>
-    <button type="button" data-ui="repo.grant-action" class="gc-settings-button" :disabled="picker.opening.value" @click="reopenRepository">{{ REPOSITORY_COPY.sessionGrantAction }}</button>
+    <GcEmptyState icon="warning" :line="REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session" />
+    <GcButton data-ui="repo.grant-action" :disabled="picker.opening.value" @click="reopenRepository">{{ REPOSITORY_COPY.sessionGrantAction }}</GcButton>
   </div>
   <div v-else-if="repositoryUnavailable" data-ui="repo.unavailable" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
-    <p class="break-all">{{ repoPath }}</p>
+    <p class="break-all" data-ui="repo.unavailable-path">{{ repoPath }}</p>
+    <GcEmptyState icon="warning" :line="recentUnavailableReason ?? REPOSITORY_UNAVAILABLE_COPY[repositoryFailure?.code ?? ''] ?? REPOSITORY_COPY.unavailableDetail" />
     <GcRemoteConnectionBanner :repo-path="repoPath" :unavailable-reason="repositoryFailure?.code ?? null" />
     <div class="flex gap-gc-8">
-      <button v-if="!remoteRepository" type="button" data-ui="repo.reopen" class="gc-settings-button" :disabled="picker.opening.value" @click="reopenRepository">{{ REPOSITORY_COPY.reopenRepository }}</button>
-      <button v-if="!remoteRepository" type="button" data-ui="repo.locate" class="gc-settings-button" :disabled="picker.opening.value" @click="picker.openRepository()">{{ REPOSITORY_COPY.locateRepository }}</button>
-      <button type="button" data-ui="repo.remove-unavailable" class="gc-settings-button" @click="removeUnavailableRepository">{{ REPOSITORY_COPY.removeUnavailable }}</button>
+      <GcButton v-if="!remoteRepository" data-ui="repo.reopen" :disabled="picker.opening.value" @click="reopenRepository">{{ REPOSITORY_COPY.reopenRepository }}</GcButton>
+      <GcButton v-if="!remoteRepository" data-ui="repo.locate" :disabled="picker.opening.value" @click="picker.openRepository()">{{ REPOSITORY_COPY.locateRepository }}</GcButton>
+      <GcButton data-ui="repo.remove-unavailable" @click="removeUnavailableRepository">{{ REPOSITORY_COPY.removeUnavailable }}</GcButton>
     </div>
   </div>
   <div v-else ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" :data-refresh-state="repository.refreshState" :data-staging-state="Object.values(stagingPending).some(Boolean) ? 'pending' : 'idle'" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @click.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">

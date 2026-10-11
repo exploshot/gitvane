@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { TOAST_COPY } from '@/stores/toasts'
+import { TOAST_COPY } from '@/constants/toasts'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 
 defineProps<{ text: string }>()

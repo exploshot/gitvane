@@ -2,7 +2,7 @@
 import type { DependencyDecorations, DependencyTokenInteraction } from '@/constants/dependencyInsights'
 import { computed } from 'vue'
 
-import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
+import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import type { DiffHunk, DiffLine, ReviewAnchor } from '@/types/generated/bindings'
 

@@ -878,8 +878,9 @@ export const useRepositoryStore = defineStore('repository', {
       const loadGeneration = tab.handles.loadGeneration
       const lane = options.lane ?? READ_LANE.background
       const holdsCommandLock = options.holdsCommandLock === true
-      if (repoPath === null || tab.state.loadState !== 'ready' || tab.state.branchCheckoutPending
-        || tab.state.worktreeMutationPending
+      if (repoPath === null || tab.state.loadState !== 'ready'
+        || tab.state.refreshError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(tab.state.refreshError.code)
+        || tab.state.branchCheckoutPending || tab.state.worktreeMutationPending
         || stagingBlocked(tab.state, holdsCommandLock)) return false
       const entries = refreshEntries(toRaw(this))
       const entryKey = scope ?? UNATTACHED_TAB_KEY
@@ -1330,7 +1331,10 @@ export const useRepositoryStore = defineStore('repository', {
     loadWorktrees(tabId: TabId | null = null, lazy = false): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
-      if (tab === null || tab.state.worktreeMutationPending || tab.state.repoPath === null) return Promise.resolve()
+      if (tab === null || tab.state.worktreeMutationPending || tab.state.repoPath === null
+        || tab.state.loadState === 'error' && tab.state.error !== null
+          && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(tab.state.error.code)
+        || tab.state.refreshError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(tab.state.refreshError.code)) return Promise.resolve()
       const repoPath = tab.state.repoPath
       const entries = worktreeLoadEntries(toRaw(this))
       const pending = entries.get(repoPath)
@@ -2081,6 +2085,7 @@ export const useRepositoryStore = defineStore('repository', {
         }
         if (error === null) tasks.abandon(task)
         else if (isSchedulerSaturated(error)) tasks.abandon(task)
+        else if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) tasks.abandon(task)
         else tasks.fail(task, error.message, null)
         return { status: 'unavailable', error }
       }).catch((reason: unknown): RepositoryLoadResult => {
@@ -2095,7 +2100,7 @@ export const useRepositoryStore = defineStore('repository', {
           loaded.state.loadState = 'error'
           markBindingsOutOfDate(loaded.state, error)
         }
-        if (isSchedulerSaturated(error)) tasks.abandon(task)
+        if (isSchedulerSaturated(error) || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) tasks.abandon(task)
         else tasks.fail(task, error.message, null)
         return { status: 'unavailable', error }
       }).finally(() => {
@@ -2194,7 +2199,7 @@ export const useRepositoryStore = defineStore('repository', {
             live.state.error = result.error
             live.state.loadState = 'error'
           }
-          if (isSchedulerSaturated(result.error)) statusTasks.abandon(statusTask)
+          if (isSchedulerSaturated(result.error) || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) statusTasks.abandon(statusTask)
           else statusTasks.fail(statusTask, result.error.message, null)
         } else if (!isRepositoryStatus(result.data)) {
           live.state.stagingError = { code: 'validation', message: SHELL_COPY.invalidDto }
@@ -2215,7 +2220,7 @@ export const useRepositoryStore = defineStore('repository', {
             live.state.error = error
             live.state.loadState = 'error'
           }
-          if (isSchedulerSaturated(error)) statusTasks.abandon(statusTask)
+          if (isSchedulerSaturated(error) || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) statusTasks.abandon(statusTask)
           else statusTasks.fail(statusTask, error.message, null)
         } else {
           statusTasks.abandon(statusTask)

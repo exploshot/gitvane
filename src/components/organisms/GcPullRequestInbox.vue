@@ -7,9 +7,10 @@ import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcCredentialWaitingState from '@/components/molecules/GcCredentialWaitingState.vue'
+import GcIsland from '@/components/atoms/GcIsland.vue'
 import { retryCredentialStore } from '@/api/credentialStore'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { PROVIDER_COPY } from '@/constants/providers'
+import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
@@ -218,6 +219,7 @@ async function saveFilter(): Promise<void> {
       </div>
     </div>
 
+    <GcIsland class="pr-inbox-card">
     <template v-if="localSelected">
       <GcEmptyState v-if="repository.repoPath === null" icon="pullRequests" :line="LOCAL_PULL_REQUEST_COPY.noRepository">
         <GcButton disabled :title="LOCAL_PULL_REQUEST_COPY.noRepository">{{ LOCAL_PULL_REQUEST_COPY.create }}</GcButton>
@@ -232,9 +234,9 @@ async function saveFilter(): Promise<void> {
       </div>
     </template>
     <template v-else>
-    <GcEmptyState v-if="credentialStoreWaiting" data-ui="pr-inbox.credential-store-unavailable" icon="warning" :line="CREDENTIAL_STORE_COPY.unavailable" :detail="CREDENTIAL_STORE_COPY.detail">
-      <GcButton variant="primary" :disabled="providerStore.busy || loading" @click="retrySavedAccounts">{{ PROVIDER_COPY.retryAccounts }}</GcButton>
-    </GcEmptyState>
+    <GcCredentialWaitingState v-if="credentialStoreWaiting" data-ui="pr-inbox.credential-store-unavailable"
+      :retry-disabled="providerStore.busy || loading" show-account-settings
+      @retry="retrySavedAccounts" @open-settings="shell.openSettings('accounts')" />
     <GcEmptyState v-else-if="accounts.length === 0 && !accountsLoading" data-ui="provider.no-accounts" icon="pullRequests" :line="copy.noAccounts" />
     <template v-else-if="accounts.length > 0">
 
@@ -275,11 +277,13 @@ async function saveFilter(): Promise<void> {
     </div>
     </template>
     </template>
+    </GcIsland>
   </section>
 </template>
 
 <style scoped>
 .pr-inbox { display: flex; flex-direction: column; gap: var(--gc-island-gap); min-height: 0; flex: 1; }
+.pr-inbox-card { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: hidden; }
 .pr-inbox-toolbar { position: relative; display: flex; align-items: center; gap: var(--gc-size-8); min-width: 0; }
 .pr-inbox-title { flex: none; font-size: var(--gc-size-13); font-weight: 650; }
 .pr-inbox-tabs { display: flex; gap: var(--gc-size-4); }

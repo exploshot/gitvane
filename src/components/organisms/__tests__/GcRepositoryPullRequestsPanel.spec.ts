@@ -139,9 +139,13 @@ describe('GcRepositoryPullRequestsPanel', () => {
     } })
     const { wrapper } = mountPanel('/repos/keychain')
     await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('credentialStoreUnavailable'))
-    expect(wrapper.get('[data-ui="pr-panel.credential-store-unavailable"]').text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
+    const waiting = wrapper.get('[data-ui="pr-panel.credential-store-unavailable"]')
+    expect(waiting.text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
+    expect(waiting.classes()).toContain('gc-empty-state--stage')
+    expect(waiting.element.closest('[data-ui="pr-panel.card"]')).not.toBeNull()
     expect(wrapper.find('[data-pr-panel-loading]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="pr-panel.credential-store-unavailable"] button').text()).toBe(CREDENTIAL_STORE_COPY.retry)
+    expect(waiting.findAll('button')).toHaveLength(2)
+    expect(waiting.get('button').text()).toBe(CREDENTIAL_STORE_COPY.retryAccounts)
   })
   it('words the unrecognized remote reason grammatically', () => {
     const copy = COPY.notLinkedReason.unrecognizedRemotes

@@ -65,7 +65,9 @@ describe('GcPullRequestsView', () => {
 
     expect(wrapper.find('.provider-unavailable').exists()).toBe(false)
     expect(wrapper.findAll('[data-ui="pr-inbox.credential-store-unavailable"]')).toHaveLength(1)
-    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]').text()).toContain(CREDENTIAL_STORE_COPY.detail)
+    const waiting = wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]')
+    expect(waiting.text()).toContain(CREDENTIAL_STORE_COPY.detail)
+    expect(waiting.element.closest('.pr-inbox-card')).not.toBeNull()
     await wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"] button').trigger('click')
     await flushPromises()
     expect(retryCredentialStore).toHaveBeenCalledTimes(1)

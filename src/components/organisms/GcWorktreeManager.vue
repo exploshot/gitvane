@@ -19,7 +19,7 @@ import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { worktreeDefaults } from '@/utils/worktreeSettings'
 import { useSettingsStore } from '@/stores/settings'
-import GcSettingsTextInput from '@/components/atoms/GcSettingsTextInput.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { useClock } from '@/composables/useClock'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useRepositoryStore } from '@/stores/repository'
@@ -217,15 +217,15 @@ function requestBreakLease(leaseId: string): void {
         <form class="flex flex-col gap-gc-8" @submit.prevent="createWorktree">
           <label class="flex flex-col gap-gc-4">
             {{ WORKTREE_COPY.name }}
-            <GcSettingsTextInput v-model="worktreeDraft.name" :label="WORKTREE_COPY.name" name="worktreeName" :disabled="busy" />
+            <GcTextInput variant="settings" v-model="worktreeDraft.name" :label="WORKTREE_COPY.name" name="worktreeName" :disabled="busy" />
           </label>
           <label class="flex flex-col gap-gc-4">
             {{ WORKTREE_COPY.path }}
-            <GcSettingsTextInput v-model="worktreeDraft.path" :label="WORKTREE_COPY.path" name="worktreePath" :disabled="busy" />
+            <GcTextInput variant="settings" v-model="worktreeDraft.path" mono :label="WORKTREE_COPY.path" name="worktreePath" :disabled="busy" />
           </label>
           <label class="flex flex-col gap-gc-4">
             {{ WORKTREE_COPY.branch }}
-            <GcSettingsTextInput v-model="worktreeDraft.branch" :label="WORKTREE_COPY.branch" name="worktreeBranch" :disabled="busy" />
+            <GcTextInput variant="settings" v-model="worktreeDraft.branch" :label="WORKTREE_COPY.branch" name="worktreeBranch" :disabled="busy" />
           </label>
           <GcButton type="submit" variant="primary" :disabled="busy || worktreeConfirmation !== null">
             {{ WORKTREE_COPY.add }}

@@ -89,7 +89,6 @@ function mountDiff() {
       stubs: {
         GcDependencyDiffInsights: DependencyInsightsStub,
         GcVirtualDiff: VirtualDiffStub,
-        GcSettingsSegmented: true,
       },
     },
   })
@@ -231,8 +230,7 @@ describe('GcReviewCommentableDiff session comments', () => {
         stubs: {
           GcDependencyDiffInsights: DependencyInsightsStub,
           GcVirtualDiff: SplitContextDiffStub,
-          GcSettingsSegmented: true,
-        },
+          },
       },
     })
     const buttons = wrapper.findAll('.line-comment-affordance')

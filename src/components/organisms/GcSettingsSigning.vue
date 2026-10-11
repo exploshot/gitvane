@@ -3,8 +3,8 @@ import { computed, ref, watch } from 'vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
-import GcSettingsToggle from '@/components/atoms/GcSettingsToggle.vue'
-import GcSettingsTextInput from '@/components/atoms/GcSettingsTextInput.vue'
+import GcToggle from '@/components/atoms/GcToggle.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { SIGNING_COPY as copy, SIGNING_EFFECTIVE_FIELDS, SIGNING_FORMAT_OPTIONS, SIGNING_KEYS } from '@/constants/settings'
 import { useRepositoryStore } from '@/stores/repository'
@@ -40,21 +40,21 @@ function show(value: { value: string | null; level: string | null }): string {
           :disabled="signing.saving" @update:model-value="save(SIGNING_KEYS.format, $event)" />
       </GcSettingsRow>
       <GcSettingsRow :label="copy.key" :description="copy.keyHint">
-        <GcSettingsTextInput v-model="key" :label="copy.key" :placeholder="copy.keyPlaceholder" mono :disabled="signing.saving" @blur="save(SIGNING_KEYS.key, key)" />
+        <GcTextInput variant="settings" v-model="key" :label="copy.key" :placeholder="copy.keyPlaceholder" mono :disabled="signing.saving" @blur="save(SIGNING_KEYS.key, key)" />
       </GcSettingsRow>
       <GcSettingsRow :label="copy.commits" control-id="sign-commits">
-        <GcSettingsToggle id="sign-commits" :checked="signing.value.global.commitSign" :disabled="signing.saving"
+        <GcToggle id="sign-commits" :checked="signing.value.global.commitSign" :disabled="signing.saving"
           @change="save(SIGNING_KEYS.commits, String($event))" />
       </GcSettingsRow>
       <GcSettingsRow :label="copy.tags" control-id="sign-tags">
-        <GcSettingsToggle id="sign-tags" :checked="signing.value.global.tagSign" :disabled="signing.saving"
+        <GcToggle id="sign-tags" :checked="signing.value.global.tagSign" :disabled="signing.saving"
           @change="save(SIGNING_KEYS.tags, String($event))" />
       </GcSettingsRow>
       <GcSettingsRow :label="copy.gpgProgram">
-        <GcSettingsTextInput v-model="gpgProgram" :label="copy.gpgProgram" :placeholder="copy.gpgProgramPlaceholder" mono :disabled="signing.saving" @blur="save(SIGNING_KEYS.gpgProgram, gpgProgram)" />
+        <GcTextInput variant="settings" v-model="gpgProgram" :label="copy.gpgProgram" :placeholder="copy.gpgProgramPlaceholder" mono :disabled="signing.saving" @blur="save(SIGNING_KEYS.gpgProgram, gpgProgram)" />
       </GcSettingsRow>
       <GcSettingsRow :label="copy.sshProgram">
-        <GcSettingsTextInput v-model="sshProgram" :label="copy.sshProgram" :placeholder="copy.sshProgramPlaceholder" mono :disabled="signing.saving" @blur="save(SIGNING_KEYS.sshProgram, sshProgram)" />
+        <GcTextInput variant="settings" v-model="sshProgram" :label="copy.sshProgram" :placeholder="copy.sshProgramPlaceholder" mono :disabled="signing.saving" @blur="save(SIGNING_KEYS.sshProgram, sshProgram)" />
       </GcSettingsRow>
     </template>
   </GcSettingsGroup>

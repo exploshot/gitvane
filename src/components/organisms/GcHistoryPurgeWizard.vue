@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcRadio from '@/components/atoms/GcRadio.vue'
+import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -173,6 +175,12 @@ watch(repoPath, path => {
     identity: { kind: 'history-purge', subject: `${path}:rotation` }, source: copy.title, text: copy.rotation })
 }, { immediate: true })
 
+function toggleAuditPath(path: string, checked: boolean): void {
+  selectedAuditPaths.value = checked
+    ? [...selectedAuditPaths.value, path]
+    : selectedAuditPaths.value.filter(value => value !== path)
+}
+
 function addSelectedAuditPaths(): void {
   const selected = new Set(selectedAuditPaths.value)
   if (selected.size === 0 || readySizeAudit.value === null) return
@@ -211,15 +219,15 @@ function addSelectedAuditPaths(): void {
           <GcEmptyState v-if="readySizeAudit.blobs.length === 0" icon="search" :line="copy.sizeAuditEmpty" />
           <p>{{ copy.sizeAuditEstimate(readySizeAudit.estimatedReclaimableBytes) }}</p>
           <label v-for="blob in readySizeAudit.blobs" :key="`${blob.path}:${blob.oid}`" class="flex gap-gc-6">
-            <input v-model="selectedAuditPaths" type="checkbox" :value="blob.path" data-ui="history-purge.size-select">
+            <GcCheckbox :model-value="selectedAuditPaths.includes(blob.path)" :label="blob.path" data-ui="history-purge.size-select" @update:model-value="toggleAuditPath(blob.path, $event)" />
             <span class="min-w-0 break-all font-mono">{{ blob.path }}<br><span class="font-sans text-tx3">{{ copy.sizeAuditRow(blob.sizeBytes, blob.atHead, blob.retainedAtHead) }} · {{ copy.sizeAuditFirst }} {{ blob.firstCommit }} · {{ copy.sizeAuditLast }} {{ blob.lastCommit }}</span></span>
           </label>
           <GcButton unstyled type="button" data-ui="history-purge.size-apply" :disabled="selectedAuditPaths.length === 0" class="self-start rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="addSelectedAuditPaths">{{ copy.sizeAuditApply }}</GcButton>
         </section>
         <fieldset class="flex flex-col gap-gc-4 text-gc-12">
           <legend>{{ copy.refs }}</legend>
-          <label><input v-model="allRefs" type="radio" :value="true"> {{ copy.allRefs }}</label>
-          <label><input v-model="allRefs" type="radio" :value="false"> {{ copy.selectedRefs }}</label>
+          <label><GcRadio :value="true" :checked="allRefs === true" @change="allRefs = true" /> {{ copy.allRefs }}</label>
+          <label><GcRadio :value="false" :checked="allRefs === false" @change="allRefs = false" /> {{ copy.selectedRefs }}</label>
           <GcTextarea v-if="!allRefs" v-model="refsText" rows="3" data-ui="history-purge.refs" :aria-label="copy.selectedRefs" class="rounded-gc-6 border border-bd bg-elev p-gc-8 font-mono text-gc-12" />
           <p v-if="!allRefs" class="text-gc-11 text-tx3">{{ copy.refHelp }}</p>
         </fieldset>
@@ -227,8 +235,8 @@ function addSelectedAuditPaths(): void {
           <GcTextarea v-model="secretsText" rows="3" data-ui="history-purge.secrets" class="rounded-gc-6 border border-bd bg-elev p-gc-8 font-mono text-gc-12" />
         </label>
         <p class="text-gc-11 text-tx3">{{ copy.secretHelp }}</p>
-        <label class="text-gc-12"><input v-model="keepEmpty" type="checkbox"> {{ copy.keepEmpty }}</label>
-        <label class="text-gc-12"><input v-model="addToGitignore" type="checkbox"> {{ copy.addToGitignore }}</label>
+        <label class="text-gc-12"><GcCheckbox v-model="keepEmpty" :label="copy.keepEmpty" /> {{ copy.keepEmpty }}</label>
+        <label class="text-gc-12"><GcCheckbox v-model="addToGitignore" :label="copy.addToGitignore" /> {{ copy.addToGitignore }}</label>
         <GcButton unstyled type="button" data-ui="history-purge.preview" :disabled="!validInput || busy" class="self-end rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="purge.preview()">{{ busy ? copy.working : copy.preview }}</GcButton>
         <GcButton unstyled type="button" data-ui="history-purge.load-previous" class="self-start rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="repoPath !== null && purge.list(repoPath)">{{ copy.loadPrevious }}</GcButton>
         <section v-if="purges.length > 0" class="flex flex-col gap-gc-4"><h3>{{ copy.previous }}</h3>
@@ -275,11 +283,11 @@ function addSelectedAuditPaths(): void {
         </li></ul>
         <div v-if="selectedRemote" class="flex flex-col gap-gc-6 rounded-gc-6 border border-bd p-gc-8">
           <p class="break-all font-mono text-gc-11">{{ selectedRemote.refName }}: {{ selectedRemote.oldRemoteOid }}</p>
-          <label><input v-model="remoteConfirmed" type="checkbox"> {{ copy.forcePushConfirm }}</label>
+          <label><GcCheckbox v-model="remoteConfirmed" :label="copy.forcePushConfirm" /> {{ copy.forcePushConfirm }}</label>
           <GcButton unstyled type="button" :disabled="!remoteConfirmed || pushPending" class="self-start rounded-gc-6 border border-bd px-gc-8 py-gc-4" @click="pushRemote">{{ copy.forcePush }}</GcButton>
         </div>
         <h3 class="font-semibold">{{ copy.finalize }}</h3>
-        <label><input v-model="finalizeConfirmed" type="checkbox" data-ui="history-purge.finalize-confirm"> {{ copy.finalizeConfirm }}</label>
+        <label><GcCheckbox v-model="finalizeConfirmed" :label="copy.finalizeConfirm" data-ui="history-purge.finalize-confirm" /> {{ copy.finalizeConfirm }}</label>
         <GcButton unstyled type="button" data-ui="history-purge.finalize" :disabled="!finalizeConfirmed || busy" class="self-start rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="purge.finalize()">{{ copy.finalize }}</GcButton>
       </template>
     </div>

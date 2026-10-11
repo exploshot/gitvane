@@ -6,7 +6,7 @@ import { computed, ref, watch } from 'vue'
 import { commands } from '@/types/generated/bindings'
 import type { MessageInsights, MessageUnavailableReason, MessageWarning } from '@/types/generated/bindings'
 
-import GcSettingsCheckbox from '@/components/atoms/GcSettingsCheckbox.vue'
+import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
 import { useCommitIdentity } from '@/composables/useCommitIdentity'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
@@ -314,7 +314,7 @@ defineExpose({ focus })
       <GcButton unstyled type="button" :disabled="pending || !active" @click="applySuggestion">{{ copy.applyMessageSuggestion }}</GcButton>
     </div>
     <label>{{ copy.description }}<GcTextarea v-model="description" data-ui="commit.description" rows="3" :disabled="pending || !active" @input="onDraftInput" /></label>
-    <label class="checkbox"><GcSettingsCheckbox :model-value="amend" data-ui="commit.amend" :label="copy.amend" :disabled="pending || !active || (!repository.status?.headSha && !amend)" @update:model-value="onAmendChange" />{{ copy.amend }}</label>
+    <label class="checkbox"><GcCheckbox :model-value="amend" data-ui="commit.amend" :label="copy.amend" :disabled="pending || !active || (!repository.status?.headSha && !amend)" @update:model-value="onAmendChange" />{{ copy.amend }}</label>
     <GcButton unstyled v-if="amendStale" type="button" data-ui="commit.amendRetarget" :disabled="pending || !active || !repository.status?.headSha" @click="retargetAmend">{{ copy.amendRetarget }}</GcButton>
     <p v-else-if="!editing && name && email" data-ui="commit.identity">{{ copy.identity(name, email) }}</p>
     <details :open="optionsOpen" @toggle="toggleOptions">

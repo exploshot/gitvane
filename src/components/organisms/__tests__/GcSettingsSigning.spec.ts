@@ -18,7 +18,7 @@ describe('GcSettingsSigning', () => {
     expect(wrapper.text()).toContain('OpenPGP')
     expect(wrapper.get(`input[aria-label="${SIGNING_COPY.key}"]`).attributes('placeholder')).toBe(SIGNING_COPY.keyPlaceholder)
     expect(wrapper.get(`input[aria-label="${SIGNING_COPY.gpgProgram}"]`).attributes('placeholder')).toBe(SIGNING_COPY.gpgProgramPlaceholder)
-    expect(wrapper.get(`input[aria-label="${SIGNING_COPY.sshProgram}"]`).classes()).toContain('gc-settings-input-mono')
+    expect(wrapper.get(`input[aria-label="${SIGNING_COPY.sshProgram}"]`).classes()).toContain('gc-text-input-mono')
     const signing = useSigningStore(pinia)
     const set = vi.spyOn(signing, 'set').mockResolvedValue(true)
     await wrapper.findAll('[role="group"] button').find(option => option.text().includes('SSH'))?.trigger('click')

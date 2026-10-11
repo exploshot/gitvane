@@ -19,7 +19,7 @@ describe('GcSettingsWorktrees', () => {
     const inputs = wrapper.findAll('input[type="text"]')
     expect(inputs).toHaveLength(2)
     expect(inputs[0]!.attributes('placeholder')).toBe(WORKTREE_SETTINGS_COPY.parentPlaceholder)
-    expect(inputs[0]!.classes()).toContain('gc-settings-input-mono')
+    expect(inputs[0]!.classes()).toContain('gc-text-input-mono')
     expect(inputs[1]!.attributes('placeholder')).toBe(WORKTREE_SETTINGS_COPY.prefixPlaceholder)
     await inputs[0]!.setValue('/tmp/{repo}')
     await inputs[0]!.trigger('blur')

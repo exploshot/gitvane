@@ -56,11 +56,11 @@ const allCount = computed(() => {
     .map(row => JSON.stringify([row.providerAccountId, row.repositoryRemoteId, row.pullRequest.remotePullRequestId]))
   return new Set(identities).size
 })
-const tabs = computed(() => [
+const tabs = computed(() => ([
   { id: 'all', label: copy.allBuckets, count: allCount.value, countDataUi: 'pr-inbox.count', attributes: { 'data-ui': 'pr-inbox.bucket', 'data-bucket': 'all' } },
   ...PR_INBOX_BUCKETS.map(entry => ({ id: entry, label: PR_INBOX_BUCKET_COPY[entry], count: counts.value[entry], countDataUi: 'pr-inbox.count', attributes: { 'data-ui': 'pr-inbox.bucket', 'data-bucket': entry } })),
   { id: 'local', label: copy.localScope, count: localPullRequests.records.length, countDataUi: 'pr-inbox.count', attributes: { 'data-ui': 'pr-inbox.bucket', 'data-bucket': 'local' } },
-]) as const)
+] as const))
 function selectTab(value: string): void {
   if (value === 'local') { localSelected.value = true; return }
   selectProvider(value === 'all' ? null : value as typeof bucket.value)

@@ -88,7 +88,6 @@ function mountScoped(changedRanges: readonly ReviewAnchor[], hunks: readonly Dif
       stubs: {
         GcVirtualDiff: VirtualDiffStub,
         GcDependencyDiffInsights: DependencyInsightsStub,
-        GcSettingsSegmented: true,
       },
     },
   })

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcRadio from '@/components/atoms/GcRadio.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import { computed, ref, watch } from 'vue'
 
@@ -56,7 +57,7 @@ function submit(): void {
       <fieldset class="rv-finish-verdict">
         <legend>{{ copy.verdictLegend }}</legend>
         <label v-for="option in REVIEW_DRAFT_VERDICT_OPTIONS" :key="option.value" class="rv-finish-verdict-option">
-          <input v-model="verdict" type="radio" name="rv-finish-verdict" :value="option.value">
+          <GcRadio name="rv-finish-verdict" :value="option.value" :checked="verdict === option.value" @change="verdict = option.value" />
           {{ option.label }}
         </label>
       </fieldset>

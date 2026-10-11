@@ -6,7 +6,7 @@ import { BRANCH_HEALTH_COPY as copy, BRANCH_HEALTH_LOCAL_REF_PREFIX, BRANCH_HEAL
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
-import GcSettingsCheckbox from '@/components/atoms/GcSettingsCheckbox.vue'
+import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcNumericSetting from '@/components/molecules/GcNumericSetting.vue'
 import type { StatusTone } from '@/constants/shell'
@@ -180,7 +180,7 @@ async function deleteSelected(): Promise<void> {
           <span role="columnheader" :aria-label="copy.selection" /> <span role="columnheader">{{ copy.branch }}</span> <span role="columnheader">{{ copy.status }}</span> <span role="columnheader">{{ copy.age }}</span> <span role="columnheader">{{ copy.ahead }}</span> <span role="columnheader">{{ copy.behind }}</span> <span role="columnheader">{{ copy.debt }}</span>
         </div>
         <div v-for="row in rows" :key="row.branchName" class="branch-health-row" role="row">
-          <span role="cell"><GcSettingsCheckbox :model-value="selected.has(row.branchName)" :label="copy.select(row.branchName)"
+          <span role="cell"><GcCheckbox :model-value="selected.has(row.branchName)" :label="copy.select(row.branchName)"
             :disabled="deleting || !removable(row.branchName)" @update:model-value="toggle(row.branchName)" /></span>
           <div class="min-w-0" role="cell">
             <GcButton unstyled type="button" class="text-ac hover:underline" :aria-label="copy.openGraph(row.branchName)"

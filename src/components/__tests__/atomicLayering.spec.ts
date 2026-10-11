@@ -3,9 +3,7 @@ import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'vue/compiler-sfc'
 
-const componentListing = import.meta.glob('/src/components/{atoms,molecules,organisms,templates,views}/*.vue')
-const COMPONENT_POPULATION_FLOOR = Object.keys(componentListing).length
-const componentSources = import.meta.glob<string>('/src/components/{atoms,molecules,organisms,templates,views}/*.vue', {
+const componentSources = import.meta.glob<string>('/src/components/**/*.vue', {
   query: '?raw', import: 'default', eager: true,
 })
 const composableSources = import.meta.glob<string>('/src/composables/**/*.ts', {
@@ -14,6 +12,16 @@ const composableSources = import.meta.glob<string>('/src/composables/**/*.ts', {
 const layerRank = new Map([
   ['atoms', 0], ['molecules', 1], ['organisms', 2], ['templates', 3], ['views', 4],
 ])
+const rawControlTags = new Set(['input', 'button', 'select', 'textarea'])
+const MIN_COMPONENT_FILES = 250
+const MIN_ATOM_FILES = 30
+
+function assertPopulation(): void {
+  const paths = Object.keys(componentSources)
+  const atoms = paths.filter(path => path.startsWith('/src/components/atoms/'))
+  expect(paths.length).toBeGreaterThanOrEqual(MIN_COMPONENT_FILES)
+  expect(atoms.length).toBeGreaterThanOrEqual(MIN_ATOM_FILES)
+}
 
 function importedModules(path: string, source: string): string[] {
   const scripts = path.endsWith('.ts') ? [source] : (() => {
@@ -31,7 +39,7 @@ function importedModules(path: string, source: string): string[] {
           || node.importClause.namedBindings.elements.some(element => !element.isTypeOnly)))
         || (ts.isExportDeclaration(node) && !node.isTypeOnly)) {
         if (node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
-        modules.push(node.moduleSpecifier.text)
+          modules.push(node.moduleSpecifier.text)
         }
       }
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
@@ -74,46 +82,61 @@ function usesStore(path: string, visited = new Set<string>()): boolean {
   })
 }
 
+function rawControls(path: string, source: string): string[] {
+  const parsed = parse(source, { filename: path })
+  expect(parsed.errors, path).toEqual([])
+  expect(parsed.descriptor.template?.ast, path).toBeDefined()
+  const offenders: string[] = []
+  function visit(node: unknown): void {
+    if (typeof node !== 'object' || node === null) return
+    if ('tag' in node && typeof node.tag === 'string' && rawControlTags.has(node.tag)) {
+      offenders.push(`${path}: <${node.tag}>`)
+    }
+    if ('children' in node && Array.isArray(node.children)) node.children.forEach(visit)
+  }
+  visit(parsed.descriptor.template?.ast)
+  return offenders
+}
+
 describe('atomic component layering', () => {
-  it('inspects the populated component directories', () => {
-    expect(COMPONENT_POPULATION_FLOOR).toBeGreaterThan(0)
-    expect(Object.keys(componentSources).length).toBeGreaterThanOrEqual(COMPONENT_POPULATION_FLOOR)
+  it('places native controls only in atoms', () => {
+    assertPopulation()
+    const violations = Object.entries(componentSources).flatMap(([path, source]) =>
+      path.startsWith('/src/components/atoms/') ? [] : rawControls(path, source))
+    expect(violations).toEqual([])
   })
 
   it('keeps component imports within the same or a lower layer', () => {
-    expect(COMPONENT_POPULATION_FLOOR).toBeGreaterThan(0)
-    expect(Object.keys(componentSources).length).toBeGreaterThanOrEqual(COMPONENT_POPULATION_FLOOR)
+    assertPopulation()
     const violations = Object.entries(componentSources).flatMap(([path, source]) => {
-      const sourceLayer = path.split('/')[3]
-      const sourceRank = layerRank.get(sourceLayer ?? '')
+      const sourceRank = layerRank.get(path.split('/')[3] ?? '')
       if (sourceRank === undefined) return []
       return importedModules(path, source).flatMap(module => {
         const target = resolvedModule(path, module)
         if (target === null || !target.startsWith('/src/components/')) return []
-        const targetLayer = target.split('/')[3]
-        const targetRank = layerRank.get(targetLayer ?? '')
+        const targetRank = layerRank.get(target.split('/')[3] ?? '')
         return targetRank !== undefined && targetRank > sourceRank ? [`${path} -> ${target}`] : []
       })
     })
     expect(violations).toEqual([])
   })
 
-  it('keeps store imports out of atoms and molecules', () => {
-    expect(COMPONENT_POPULATION_FLOOR).toBeGreaterThan(0)
-    expect(Object.keys(componentSources).length).toBeGreaterThanOrEqual(COMPONENT_POPULATION_FLOOR)
+  it('keeps store and IPC imports out of atoms and molecules', () => {
+    assertPopulation()
     const violations = Object.entries(componentSources).flatMap(([path, source]) => {
       if (!/^\/src\/components\/(atoms|molecules)\//.test(path)) return []
       return importedModules(path, source).flatMap(module => {
         const target = resolvedModule(path, module)
-        return target?.startsWith('/src/stores/') === true ? [`${path} -> ${target}`] : []
+        if (target === null) return []
+        return target.startsWith('/src/stores/') || target.startsWith('/src/api/ipcCommands')
+          || target === '/src/types/generated/bindings' ? [`${path} -> ${target}`] : []
       })
     })
     expect(violations).toEqual([])
   })
 
   it('keeps store-using composables out of atoms and molecules', () => {
-    expect(COMPONENT_POPULATION_FLOOR).toBeGreaterThan(0)
-    expect(Object.keys(componentSources).length).toBeGreaterThanOrEqual(COMPONENT_POPULATION_FLOOR)
+    assertPopulation()
     const violations = Object.entries(componentSources).flatMap(([path, source]) => {
       if (!/^\/src\/components\/(atoms|molecules)\//.test(path)) return []
       return importedModules(path, source).flatMap(module => {

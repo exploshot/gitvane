@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { reactive, watch } from 'vue'
@@ -112,12 +113,12 @@ function pull(subtree: SubtreeEntry): void {
               />
             </label>
             <label :data-ui="`${namespace}.subtree-pull-squash-label`" class="text-tx3">
-              <input
+              <GcCheckbox
                 v-model="stateByPrefix[subtree.prefix].squash"
-                type="checkbox"
+                :label="copy.subtreePullSquashLabel"
                 :disabled="isPullPending(subtree.prefix)"
                 :data-ui="`${namespace}.subtree-pull-squash`"
-              >
+              />
               {{ copy.subtreePullSquashLabel }}
             </label>
             <GcButton

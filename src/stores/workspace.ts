@@ -57,7 +57,7 @@ export interface RepositoryTabViewRecord {
   inspectorWidth: number
   diffHeight: number
   explorerQuery: string
-  graphScrollTop: number
+  graphScrollAnchor: { sha: string; offset: number } | null
   diffScrollTop: number
   diffScrollLeft: number
   explorerCollapsed: boolean

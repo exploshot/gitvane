@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 use diesel::prelude::*;
 use diesel::sql_types::{Binary, Text};
 use shared_types::{
-    GraphRevealTarget, RepositoryPaneLayout, RepositorySurfaceTab, WorktreeInspectionComparison,
-    WorktreeInspectionState, WorktreeViewPatch, WorktreeViewState,
+    GraphRevealTarget, HistoryScrollAnchor, RepositoryPaneLayout, RepositorySurfaceTab,
+    WorktreeInspectionComparison, WorktreeInspectionState, WorktreeViewPatch, WorktreeViewState,
 };
 
 const VIEW_STATE_ENCODING_VERSION: u8 = 1;
@@ -88,7 +88,7 @@ fn view_state(path: &Path) -> WorktreeViewState {
     WorktreeViewState {
         graph_seed_filter: None,
         working_comparison: WorktreeInspectionComparison::WorkdirToIndex,
-        graph_scroll_top: 840,
+        graph_scroll_anchor: Some(HistoryScrollAnchor { sha: "abc123".into(), offset: 11 }),
         diff_scroll_top: 128,
         diff_scroll_left: 0,
         worktree_path: path.to_string_lossy().into_owned(),
@@ -222,7 +222,7 @@ fn sqlite_round_trip_keeps_the_canonical_worktree_identity() {
     assert!(read.recovery.is_none());
     let restored = read.state.unwrap();
     assert_eq!(restored.working_comparison, saved.working_comparison);
-    assert_eq!(restored.graph_scroll_top, saved.graph_scroll_top);
+    assert_eq!(restored.graph_scroll_anchor, saved.graph_scroll_anchor);
     assert_eq!(restored.diff_scroll_top, saved.diff_scroll_top);
     assert_eq!(restored.diff_scroll_left, saved.diff_scroll_left);
     assert_eq!(restored.surface, saved.surface);
@@ -251,8 +251,11 @@ fn sqlite_round_trip_keeps_the_canonical_worktree_identity() {
     assert_eq!(restored.layout.diff_closed, saved.layout.diff_closed);
     let mut legacy = serde_json::to_value(&saved).unwrap();
     legacy.as_object_mut().unwrap().remove("explorerSections");
+    legacy.as_object_mut().unwrap().remove("graphScrollAnchor");
+    legacy.as_object_mut().unwrap().insert("graphScrollTop".into(), serde_json::json!(840));
     let restored_legacy: WorktreeViewState = serde_json::from_value(legacy).unwrap();
     assert!(restored_legacy.explorer_sections.is_empty());
+    assert!(restored_legacy.graph_scroll_anchor.is_none());
 }
 
 #[cfg(unix)]
@@ -375,7 +378,7 @@ fn oversized_persisted_search_is_reset_without_losing_preferences_and_can_be_rep
     assert_eq!(restored.explorer_query, oversized.explorer_query);
     assert_eq!(restored.layout.explorer_width, oversized.layout.explorer_width);
     assert_eq!(restored.selected_sha, oversized.selected_sha);
-    assert_eq!(restored.graph_scroll_top, oversized.graph_scroll_top);
+    assert_eq!(restored.graph_scroll_anchor, oversized.graph_scroll_anchor);
     assert_eq!(1, recovered.recovery.iter().count());
     assert!(matches!(
         recovered.recovery,
@@ -477,7 +480,7 @@ fn every_variable_sheddable_field_recovers_without_losing_layout_selection_or_sc
     let expected = BTreeSet::from([
         "graphSeedFilter",
         "workingComparison",
-        "graphScrollTop",
+        "graphScrollAnchor",
         "diffScrollTop",
         "diffScrollLeft",
         "worktreePath",
@@ -534,7 +537,7 @@ fn every_variable_sheddable_field_recovers_without_losing_layout_selection_or_sc
             oversized.inspection.as_ref().unwrap().selected_path,
             "{field}"
         );
-        assert_eq!(restored.graph_scroll_top, oversized.graph_scroll_top, "{field}");
+        assert_eq!(restored.graph_scroll_anchor, oversized.graph_scroll_anchor, "{field}");
         assert_eq!(restored.diff_scroll_top, oversized.diff_scroll_top, "{field}");
         assert_eq!(restored.diff_scroll_left, oversized.diff_scroll_left, "{field}");
         if field == "explorer_sections" {
@@ -578,7 +581,7 @@ fn oversized_inspection_path_recovers_during_bulk_load() {
     assert_eq!(loaded.states[0].inspection.as_ref().unwrap().path, "");
     assert_eq!(loaded.states[0].layout.explorer_width, oversized.layout.explorer_width);
     assert_eq!(loaded.states[0].selected_sha, oversized.selected_sha);
-    assert_eq!(loaded.states[0].graph_scroll_top, oversized.graph_scroll_top);
+    assert_eq!(loaded.states[0].graph_scroll_anchor, oversized.graph_scroll_anchor);
     assert_eq!(store::load_worktree_view_states(&sql).unwrap().recoveries.len(), 0);
 }
 
@@ -634,7 +637,7 @@ fn oversized_graph_filter_sheds_only_the_ref_that_does_not_fit() {
     assert_eq!(state.explorer_query, oversized.explorer_query);
     assert_eq!(state.layout.explorer_width, oversized.layout.explorer_width);
     assert_eq!(state.selected_sha, oversized.selected_sha);
-    assert_eq!(state.graph_scroll_top, oversized.graph_scroll_top);
+    assert_eq!(state.graph_scroll_anchor, oversized.graph_scroll_anchor);
     assert!(store::get_worktree_view_state(&sql, &worktree).unwrap().recovery.is_none());
 }
 
@@ -672,7 +675,7 @@ fn oversized_selection_fields_recover_without_losing_layout_or_scroll() {
         let restored = read.state.unwrap();
         assert_eq!(restored.layout.explorer_width, oversized.layout.explorer_width);
         assert_eq!(restored.layout.inspector_width, oversized.layout.inspector_width);
-        assert_eq!(restored.graph_scroll_top, oversized.graph_scroll_top);
+        assert_eq!(restored.graph_scroll_anchor, oversized.graph_scroll_anchor);
         assert_eq!(restored.diff_scroll_top, oversized.diff_scroll_top);
         assert_eq!(restored.diff_scroll_left, oversized.diff_scroll_left);
         match field {
@@ -688,7 +691,7 @@ fn oversized_selection_fields_recover_without_losing_layout_or_scroll() {
         let reopened = sql_store(root.path());
         let reloaded = store::get_worktree_view_state(&reopened, &worktree).unwrap();
         assert!(reloaded.recovery.is_none());
-        assert_eq!(reloaded.state.unwrap().graph_scroll_top, oversized.graph_scroll_top);
+        assert_eq!(reloaded.state.unwrap().graph_scroll_anchor, oversized.graph_scroll_anchor);
         let mut later = view_state(&worktree);
         later.search = "later save".into();
         store::put_worktree_view_state(&reopened, &later).unwrap();

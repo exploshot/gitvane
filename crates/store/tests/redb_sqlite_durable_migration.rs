@@ -179,7 +179,7 @@ fn view_state(worktree: &Path) -> WorktreeViewState {
     WorktreeViewState {
         graph_seed_filter: None,
         working_comparison: WorktreeInspectionComparison::WorkdirToIndex,
-        graph_scroll_top: 0,
+        graph_scroll_anchor: None,
         diff_scroll_top: 0,
         diff_scroll_left: 0,
         worktree_path: worktree.to_str().unwrap().to_owned(),

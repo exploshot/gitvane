@@ -29,6 +29,7 @@ import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
 import { useRepositoryStatusTasks } from '@/composables/useRepositoryStatusTasks'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import type { NormalizedWorktreeViewState } from '@/composables/useWorktreeViewPersistence'
+import type { HistoryScrollAnchor } from '@/composables/historyScrollAnchor'
 import { DIFF_COPY } from '@/constants/diff'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
@@ -48,7 +49,7 @@ import { useRepositoryStash } from '@/composables/useRepositoryStash'
 export function useRepositoryViewBase(persistence: {
   clearNotice: () => void
   interact: (event?: Event) => void
-  restoreScroll: (state: Pick<NormalizedWorktreeViewState, 'graphScrollTop' | 'diffScrollTop' | 'diffScrollLeft'>, current: () => boolean) => Promise<void>
+  restoreScroll: (state: Pick<NormalizedWorktreeViewState, 'graphScrollAnchor' | 'diffScrollTop' | 'diffScrollLeft'>, current: () => boolean) => Promise<void>
 }) {
 const repository = useRepositoryStore()
 const historyPurge = useHistoryPurgeStore()
@@ -189,7 +190,7 @@ const search = ref('')
 const explorerQuery = ref('')
 const workspaceElement = ref<HTMLElement | null>(null)
 const compactHeader = useCompactWidth(workspaceElement, REPOSITORY_HEADER_COMPACT_BELOW_PX)
-const graphScrollTop = ref(0)
+const graphScrollAnchor = ref<HistoryScrollAnchor | null>(null)
 const diffScrollTop = ref(0)
 const diffScrollLeft = ref(0)
 const graphReveal = ref<GraphRevealTarget | null>(null)
@@ -326,7 +327,7 @@ function rememberHistorySelection(): void {
   repository.historySelection = {
     repoPath: repoPath.value, loadGeneration: repository.loadGeneration,
     sha: selectedSha.value, path: selectedPath.value, node: repository.selectedCommit ?? null,
-    graphScrollTop: graphScrollTop.value, diffScrollTop: diffScrollTop.value, diffScrollLeft: diffScrollLeft.value,
+    graphScrollAnchor: graphScrollAnchor.value, diffScrollTop: diffScrollTop.value, diffScrollLeft: diffScrollLeft.value,
   }
 }
 async function focusCommit(): Promise<void> {
@@ -382,7 +383,7 @@ async function showHistory(): Promise<void> {
     await repository.selectPath(saved.path, owner)
     if (!current()) return
   }
-  graphScrollTop.value = saved.graphScrollTop
+  graphScrollAnchor.value = saved.graphScrollAnchor
   diffScrollTop.value = saved.diffScrollTop
   diffScrollLeft.value = saved.diffScrollLeft
   await persistence.restoreScroll(saved, current)
@@ -581,7 +582,7 @@ return {
   repository, historyPurge, workspace, picker, sessionGrantRequired, remoteRepository, recentUnavailableReason, repositoryFailure, repositoryUnavailable, removeUnavailableRepository, reopenRepository, inspection,
   toasts, submodules, submoduleActionPending, isSubtreePullPending, isAddSubtreePending, inspectorContent, commitComposer, repositoryCommands, workspaceSidebar, worktreeInitialBranch, now, leftWidth,
   rightWidth, diffHeight, leftCollapsed, rightCollapsed, settingsOpen, stashSaveDialogOpen, tab, historySearchOpen, search, explorerQuery, workspaceElement, compactHeader,
-  graphScrollTop, diffScrollTop, diffScrollLeft, graphReveal, focused, diffClosed, columnsElement, availableDiffHeight, displayedDiffHeight, workingPath, workingRowKey, workingCounts,
+  graphScrollAnchor, diffScrollTop, diffScrollLeft, graphReveal, focused, diffClosed, columnsElement, availableDiffHeight, displayedDiffHeight, workingPath, workingRowKey, workingCounts,
   file, filePath, paneLoading, paneError, hydrationStatus, showDiff, expandedDiff, canStage, canEditSource, saveWorkingFile, diffContextKey, comparisonLabel,
   comparisonTarget, inspectorHeading, inspectorEntries, fileQuery, workingComparison, onWorkspaceKeydown, changeCount, acceptSelection, focusCommit, showChanges, showHistory, createBranchAt,
   checkoutBranch, createWorktreeFromBranch, inspectWorktree, selectStatusFile, selectChangesFile, ignoreWorkingFile, mutateWorkingFile, mutateWorkingFiles, selectRef, openStackHistory, openStackDiff, inspectSubmodule,

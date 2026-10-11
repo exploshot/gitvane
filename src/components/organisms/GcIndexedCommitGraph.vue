@@ -29,6 +29,7 @@ import type { HistoryReorderDrop } from '@/composables/historyReorder'
 import { useHistoryReorderModifier } from '@/composables/useHistoryReorderModifier'
 import { HISTORY_REORDER_COPY, HISTORY_REORDER_DRAG_DATA, HISTORY_REORDER_TOP_HALF } from '@/constants/historyReorder'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
+import { registerHistoryScrollSurface } from '@/composables/historyScrollAnchor'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
@@ -205,6 +206,11 @@ watch([mapping, count, viewport, () => props.repositoryKey, () => props.contextK
     }
     if (mappingChanged) focused.value = relocate(focused.value) ?? focused.value
     const oldLogical = logicalScroll(scroll.value, previousCount, previousViewport)
+    if (oldLogical < INDEX_ROW_HEIGHT) {
+      scroll.value = 0
+      if (container.value !== null) container.value.scrollTop = 0
+      return
+    }
     const topRow = Math.floor(oldLogical / INDEX_ROW_HEIGHT)
     const topNext = mappingChanged ? relocate(topRow) ?? topRow : topRow
     if (topNext === topRow && nextCount === previousCount && nextViewport === previousViewport) return
@@ -227,6 +233,32 @@ const rows = computed(() => Array.from({ length: Math.max(0, Math.min(visibleCou
   const node = history.indexedCount.value === 0 ? props.commits[lookup.commitIndex] : indexedNode(lookup.commitIndex)
   return { index, top, worktree: undefined as GraphWorktree | undefined, node, commitIndex: lookup.commitIndex }
 }))
+watch(container, (element, _, onCleanup) => {
+  if (element === null) return
+  onCleanup(registerHistoryScrollSurface(element, {
+    capture: top => {
+      const position = Math.round(logicalScroll(top, count.value, viewport.value))
+      if (position < INDEX_ROW_HEIGHT) return null
+      const index = Math.floor(position / INDEX_ROW_HEIGHT)
+      const window = dateWindow.value
+      const lookup = window === null ? mapping.value.fromDisplayRow(index)
+        : { kind: 'commit' as const, commitIndex: window.first + index }
+      if (lookup.kind === 'worktree') return null
+      const node = history.indexedCount.value === 0 ? props.commits[lookup.commitIndex] : indexedNode(lookup.commitIndex)
+      return node === undefined ? null : { sha: node.sha, offset: position - index * INDEX_ROW_HEIGHT }
+    },
+    restore: anchor => {
+      if (anchor === null) return 0
+      let commitIndex = [...history.nodes.value, ...history.retiredNodes.value].find(([, node]) => node.sha === anchor.sha)?.[0]
+      if (commitIndex === undefined && history.indexedCount.value === 0) commitIndex = props.commits.findIndex(commit => commit.sha === anchor.sha)
+      if (commitIndex === undefined || commitIndex < 0) return 0
+      const window = dateWindow.value
+      const index = window === null ? mapping.value.toDisplayRow(commitIndex) : commitIndex - window.first
+      if (index < 0 || index >= count.value) return 0
+      return physicalScroll(index * INDEX_ROW_HEIGHT + anchor.offset, count.value, viewport.value)
+    },
+  }))
+})
 const commitHover = ref<InstanceType<typeof GcCommitHoverHost> | null>(null)
 const commitCardSha = ref<string | null>(null)
 const renderedCommitShas = computed(() => rows.value.flatMap(row => row.node === undefined || !inDateRange(row.node) ? [] : [row.node.sha]))

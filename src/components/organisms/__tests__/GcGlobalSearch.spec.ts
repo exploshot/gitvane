@@ -564,7 +564,7 @@ describe('GcGlobalSearch', () => {
         surface: 'changes', search: 'old filter', graphReveal: null,
         workingPath: null, workingRowKey: null, diffClosed: true,
         explorerWidth: 200, inspectorWidth: 200, diffHeight: 200,
-        explorerQuery: '', graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+        explorerQuery: '', graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
         explorerCollapsed: false, inspectorCollapsed: false, focused: true,
       })
       const shell = useShellStore()

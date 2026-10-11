@@ -247,7 +247,10 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
         WorktreeViewState {
             graph_seed_filter: None,
             working_comparison: WorktreeInspectionComparison::WorkdirToIndex,
-            graph_scroll_top: 840,
+            graph_scroll_anchor: Some(shared_types::HistoryScrollAnchor {
+                sha: "a1b2c3".into(),
+                offset: 11
+            }),
             diff_scroll_top: 128,
             diff_scroll_left: 0,
             worktree_path: "/repo/tree".into(),
@@ -273,7 +276,7 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
             "explorerQuery",
             "explorerSections",
             "graphReveal",
-            "graphScrollTop",
+            "graphScrollAnchor",
             "graphSeedFilter",
             "inspection",
             "layout",

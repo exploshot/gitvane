@@ -9,6 +9,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { retryCredentialStore } from '@/api/credentialStore'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { PROVIDER_COPY } from '@/constants/providers'
 import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
@@ -49,6 +50,10 @@ const providerStore = useProvidersStore()
 const { accounts, accountsLoading } = storeToRefs(providerStore)
 const providerCredentialUnavailable = computed(() => providerStore.accountLoadCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
   || providerStore.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE))
+const credentialStoreWaiting = computed(() => !accountsLoading.value && (
+  (accounts.value.length === 0 && providerCredentialUnavailable.value)
+  || (rows.value.length === 0 && errorCode.value === CREDENTIAL_STORE_UNAVAILABLE_CODE)
+))
 const selectedTab = computed(() => localSelected.value ? 'local' : bucket.value ?? 'all')
 const allCount = computed(() => {
   if (bucket.value === null) return rows.value.length
@@ -68,6 +73,9 @@ function selectTab(value: string): void {
 function selectProvider(selected: typeof bucket.value): void {
   localSelected.value = false
   void store.selectBucket(selected)
+}
+function retrySavedAccounts(): Promise<void> {
+  return retryCredentialStore(() => providerCredentialUnavailable.value ? providerStore.loadAccounts() : store.load())
 }
 function openLocal(id: string, title: string): void {
   const path = repository.repoPath
@@ -224,8 +232,8 @@ async function saveFilter(): Promise<void> {
       </div>
     </template>
     <template v-else>
-    <GcEmptyState v-if="accounts.length === 0 && !accountsLoading && providerCredentialUnavailable" data-ui="pr-inbox.credential-store-unavailable" icon="warning" :line="CREDENTIAL_STORE_COPY.unavailable" :detail="CREDENTIAL_STORE_COPY.detail">
-      <GcButton @click="retryCredentialStore(() => providerStore.loadAccounts())">{{ CREDENTIAL_STORE_COPY.retry }}</GcButton>
+    <GcEmptyState v-if="credentialStoreWaiting" data-ui="pr-inbox.credential-store-unavailable" icon="warning" :line="CREDENTIAL_STORE_COPY.unavailable" :detail="CREDENTIAL_STORE_COPY.detail">
+      <GcButton variant="primary" :disabled="providerStore.busy || loading" @click="retrySavedAccounts">{{ PROVIDER_COPY.retryAccounts }}</GcButton>
     </GcEmptyState>
     <GcEmptyState v-else-if="accounts.length === 0 && !accountsLoading" data-ui="provider.no-accounts" icon="pullRequests" :line="copy.noAccounts" />
     <template v-else-if="accounts.length > 0">
@@ -248,9 +256,6 @@ async function saveFilter(): Promise<void> {
     </div>
 
     <div v-if="rows.length === 0 && loading" />
-    <GcEmptyState v-else-if="rows.length === 0 && errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE" data-ui="pr-inbox.credential-store-unavailable" icon="warning" :line="CREDENTIAL_STORE_COPY.unavailable" :detail="CREDENTIAL_STORE_COPY.detail">
-      <GcButton @click="retryCredentialStore(() => store.load())">{{ CREDENTIAL_STORE_COPY.retry }}</GcButton>
-    </GcEmptyState>
     <div v-else-if="rows.length === 0 && displayedError !== null" class="pr-inbox-load-error" data-ui="pr-inbox.load-error">
       <GcButton data-ui="pr-inbox.retry" variant="secondary" @click="store.load()">{{ copy.refresh }}</GcButton>
     </div>

@@ -6,8 +6,9 @@ import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
-import { PR_INBOX_BUCKETS, PR_INBOX_COPY, providerFailureCopy } from '@/constants/pullRequestInbox'
+import { PR_INBOX_BUCKET_COPY, PR_INBOX_BUCKETS, PR_INBOX_COPY, providerFailureCopy } from '@/constants/pullRequestInbox'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { PROVIDER_COPY } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -79,7 +80,10 @@ describe('GcPullRequestInbox', () => {
     } })
     const wrapper = await mountInbox()
     expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]').text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
-    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"] button').text()).toBe(CREDENTIAL_STORE_COPY.retry)
+    expect(wrapper.findAll('[data-ui="pr-inbox.credential-store-unavailable"]')).toHaveLength(1)
+    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]').text()).toContain(CREDENTIAL_STORE_COPY.detail)
+    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"] button').text()).toBe(PROVIDER_COPY.retryAccounts)
+    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"] button').classes()).toContain('bg-ac')
   })
   it('opens filters from a labelled icon button', async () => {
     const wrapper = await mountInbox()
@@ -180,6 +184,12 @@ describe('GcPullRequestInbox', () => {
     const tabs = wrapper.findAll('[data-ui="pr-inbox.bucket"]')
     expect(tabs).toHaveLength(PR_INBOX_BUCKETS.length + 2)
     expect(tabs.map((tab) => tab.attributes('data-bucket'))).toEqual(['all', 'authored', 'reviewRequested', 'local'])
+    expect(tabs.map((tab) => tab.text())).toEqual([
+      expect.stringContaining(PR_INBOX_COPY.allBuckets),
+      expect.stringContaining(PR_INBOX_BUCKET_COPY.authored),
+      expect.stringContaining(PR_INBOX_BUCKET_COPY.reviewRequested),
+      expect.stringContaining(PR_INBOX_COPY.localScope),
+    ])
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(3)
     expect(wrapper.findAll('[data-ui="pr-inbox.repository"]').map((label) => label.text())).toEqual(['acme/widgets', 'acme/gadgets', 'group/sub/tools'])
   })

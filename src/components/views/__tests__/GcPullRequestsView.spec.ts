@@ -6,6 +6,7 @@ import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_TOAST_KEY } from '@/constants/localPullRequests'
 import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
 import { PR_INBOX_BUCKETS, PR_INBOX_COPY } from '@/constants/pullRequestInbox'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -25,6 +26,11 @@ const mockCommands = vi.hoisted(() => ({
   listLocalPullRequests: vi.fn(),
   createLocalPullRequest: vi.fn(),
 }))
+const retryCredentialStore = vi.hoisted(() => vi.fn(async (reload: () => void | Promise<void>) => { await reload() }))
+
+vi.mock('@/api/credentialStore', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/credentialStore')>(), retryCredentialStore,
+}))
 
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
@@ -39,6 +45,7 @@ enableAutoUnmount(afterEach)
 beforeEach(() => {
   setActivePinia(createPinia())
   for (const command of Object.values(mockCommands)) command.mockReset()
+  retryCredentialStore.mockClear()
   mockCommands.listProviderAccounts.mockResolvedValue(ok({ accounts: [account], unavailable: [] }))
   mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [inboxRow(1), inboxRow(2, { isDraft: true })])))
   mockCommands.sweepPullRequestInbox.mockResolvedValue(ok({ accounts: [], changed: false }))
@@ -48,6 +55,22 @@ beforeEach(() => {
 })
 
 describe('GcPullRequestsView', () => {
+  it('shows one keychain state in the inbox and retries saved accounts from its action', async () => {
+    mockCommands.listProviderAccounts.mockResolvedValue(ok({ accounts: [], unavailable: [{
+      connectionId: account.connectionId, detail: CREDENTIAL_STORE_COPY.unavailable,
+      canDisconnect: true, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE,
+    }] }))
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+
+    expect(wrapper.find('.provider-unavailable').exists()).toBe(false)
+    expect(wrapper.findAll('[data-ui="pr-inbox.credential-store-unavailable"]')).toHaveLength(1)
+    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]').text()).toContain(CREDENTIAL_STORE_COPY.detail)
+    await wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"] button').trigger('click')
+    await flushPromises()
+    expect(retryCredentialStore).toHaveBeenCalledTimes(1)
+    expect(mockCommands.listProviderAccounts).toHaveBeenCalledTimes(2)
+  })
   it('shows a visible header with creation and refresh actions', async () => {
     const wrapper = mount(GcPullRequestsView)
     await flushPromises()

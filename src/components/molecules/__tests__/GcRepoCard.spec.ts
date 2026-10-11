@@ -24,4 +24,14 @@ describe('GcRepoCard', () => {
     const badge = wrapper.findAll('span').find((span) => span.text() === 'Current')
     expect(badge?.classes()).toContain('shrink-0')
   })
+
+  it('orders freshness, open and overflow in one trailing group', () => {
+    const wrapper = mount(GcRepoCard, {
+      props: { path: '/qa/repository', name: 'repository', openedAt: 'Sep 26', openedAtIso: new Date(0).toISOString(), removable: true },
+    })
+    const actions = wrapper.get('.repo-actions')
+    expect(Array.from(actions.element.children).map(child => child.classList.contains('repo-freshness')
+      ? 'freshness' : child.classList.contains('repo-open') ? 'open' : 'overflow'))
+      .toEqual(['freshness', 'open', 'overflow'])
+  })
 })

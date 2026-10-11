@@ -146,6 +146,7 @@ defineExpose({ showAllRepositories })
         :opened-at-iso="new Date(recent.openedAt).toISOString()"
         :active="recent.path === repoPath && loadState === 'ready'"
         :disabled="loadState === 'loading'"
+        :unavailable="recent.phase === 'unavailable'"
         removable
         :status-tone="recent.phase !== 'ready' || recent.summary === null ? 'unknown' : recent.summary.conflicts > 0 ? 'conflicted' : recent.summary.dirty > 0 ? 'changed' : 'clean'"
         @open="openPath(recent.path)"
@@ -155,10 +156,11 @@ defineExpose({ showAllRepositories })
           <span v-if="recent.phase === 'unavailable'" class="repository-unavailable-badge" role="status" :title="recent.detail ?? recent.message">{{ WORKSPACE_COPY.unavailableBadge }}</span>
           <span v-else-if="recent.phase !== 'ready'" role="status">{{ recent.message }}</span>
         </template>
+        <template #unavailable>{{ WORKSPACE_COPY.unavailable }}</template>
         <template #branch>
           <template v-if="recent.summary">
             <span v-if="recent.summary.detached" class="text-amber">{{ WORKSPACE_COPY.detachedHead }}</span>
-            <GcBranchChip v-else-if="recent.summary.head !== null" :name="recent.summary.head" class="repository-branch-chip max-w-full !text-tx2" />
+            <GcBranchChip v-else-if="recent.summary.head !== null" :name="recent.summary.head" class="max-w-full !text-tx2" />
             <span v-else class="text-tx2">{{ WORKSPACE_COPY.unbornHead }}</span>
           </template>
           <span v-else :aria-label="DASHBOARD_ROW_COPY.unknown" class="text-tx2">{{ DASHBOARD_ROW_COPY.unknown }}</span>
@@ -190,11 +192,10 @@ defineExpose({ showAllRepositories })
 </template>
 
 <style scoped>
-.recent-repositories { display: flex; flex: 1; flex-direction: column; width: 100%; min-width: 0; min-height: 0; max-height: 100%; border-color: var(--gc-bd2); container-type: inline-size; container-name: recent-repositories; --gc-dashboard-row-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr) var(--gc-size-96); }
+.recent-repositories { display: flex; flex: 1; flex-direction: column; width: 100%; min-width: 0; min-height: 0; max-height: 100%; border-color: var(--gc-bd2); container-type: inline-size; container-name: recent-repositories; --gc-dashboard-row-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr) var(--gc-size-260); }
 .recent-repositories > :not(.repository-scroll) { flex-shrink: 0; }
 .repository-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; background: linear-gradient(var(--gc-island-background), var(--gc-island-background)) center top / 100% var(--gc-size-16) local no-repeat, linear-gradient(var(--gc-island-background), var(--gc-island-background)) center bottom / 100% var(--gc-size-16) local no-repeat, linear-gradient(var(--gc-bd2), transparent) center top / 100% var(--gc-size-12) scroll no-repeat, linear-gradient(transparent, var(--gc-bd2)) center bottom / 100% var(--gc-size-12) scroll no-repeat; }
 .repository-column-labels { display: none; }
-.repository-branch-chip { border: var(--gc-size-1) solid var(--gc-bd2); border-radius: var(--gc-size-12); background: var(--gc-elev); padding: var(--gc-size-4) var(--gc-size-8); }
 .repository-filter-chip { display: inline-flex; align-items: center; border: var(--gc-size-1) solid var(--gc-bd2); border-radius: var(--gc-size-12); background: var(--gc-elev); padding: var(--gc-size-4) var(--gc-size-8); color: var(--gc-amber); }
 .repository-unavailable-badge { display: inline-block; border-radius: var(--gc-size-12); background: var(--gc-elev2); padding: var(--gc-size-2) var(--gc-size-6); color: var(--gc-amber); }
 

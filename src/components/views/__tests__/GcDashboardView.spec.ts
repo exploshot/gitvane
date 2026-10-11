@@ -59,6 +59,30 @@ describe('GcDashboardView', () => {
     expect(dashboard.rows[1]?.detail).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.invalidRepository)
     expect(dashboard.rows[2]?.detail).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.permissionDenied)
     expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(3)
+    const cards = wrapper.findAllComponents(GcRepoCard)
+    expect(cards.length).toBeGreaterThan(0)
+    for (const card of cards) {
+      expect(card.get('.repository-unavailable-badge').text()).toBe(WORKSPACE_COPY.unavailableBadge)
+      expect(card.get('.repo-unavailable').text()).toBe(WORKSPACE_COPY.unavailable)
+      expect(card.findAll('.repo-metric')).toHaveLength(0)
+    }
+  })
+
+  it('uses the same plain branch treatment for every ready repository', async () => {
+    const { wrapper, recent, dashboard } = mountDashboard()
+    for (const name of ['main', 'phase4']) {
+      const path = `/work/${name}`
+      recent.recordRepository(path, 1)
+      dashboard.snapshots[path] = {
+        phase: 'ready', status: { head: name, headSha: null, detached: false, entries: [] },
+        branches: null, checkedAt: 1, message: null, detail: null,
+      }
+    }
+    await wrapper.vm.$nextTick()
+    const chips = wrapper.findAll('.repo-branch .inline-flex')
+    expect(chips).toHaveLength(2)
+    expect(chips.map(chip => chip.text()).sort()).toEqual(['main', 'phase4'])
+    expect(wrapper.findAll('.repository-branch-chip')).toHaveLength(0)
   })
 
   it('activates repository status tracking and disposes it on unmount', () => {

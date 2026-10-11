@@ -37,8 +37,8 @@ export const PR_INBOX_POLL = {
 } as const
 
 export const PR_INBOX_BUCKET_COPY: Record<PrInboxBucket, string> = {
-  authored: 'My Pull Requests',
-  reviewRequested: 'Needs My Review',
+  authored: 'My pull requests',
+  reviewRequested: 'Needs my review',
 }
 
 export const PR_INBOX_STALE_REASON_COPY: Record<Extract<PrInboxStaleReason, string>, string> = {

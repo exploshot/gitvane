@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -36,7 +37,7 @@ onMounted(() => {
     <header class="gc-settings-toolbar">
       <h1>{{ SETTINGS_COPY.title }}</h1>
       <span v-if="section === 'engine' && !settings.loading && !settings.saving" class="gc-settings-description">{{ SETTINGS_ENGINE_COPY.optionsNote }}</span>
-      <button
+      <GcButton
         type="button"
         :aria-label="SETTINGS_COPY.back"
         class="gc-settings-button"
@@ -47,7 +48,7 @@ onMounted(() => {
           name="close"
           size="tiny"
         />
-      </button>
+      </GcButton>
     </header>
     <div class="gc-settings-body">
       <GcSettingsNavigation

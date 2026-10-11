@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 
-import GcSettingsCheckbox from '@/components/atoms/GcSettingsCheckbox.vue'
+import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
-import GcSettingsSelect from '@/components/atoms/GcSettingsSelect.vue'
+import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcRemoteDeploymentConsentPanel from '@/components/organisms/GcRemoteDeploymentConsentPanel.vue'
 import { repositoryBranchLabel } from '@/composables/repositoryBranchLabel'
@@ -76,10 +77,10 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
 <template>
   <GcSettingsGroup :title="BRANCH_INTEGRATION_COPY.group">
     <GcSettingsRow :label="BRANCH_INTEGRATION_COPY.defaultOperation">
-      <GcSettingsSelect v-model="integrationDefault" :label="BRANCH_INTEGRATION_COPY.defaultOperation" :options="BRANCH_INTEGRATION_OPTIONS" :disabled="settings.busy || !settings.loaded" data-settings-integration-default />
+      <GcSelect variant="settings" v-model="integrationDefault" :label="BRANCH_INTEGRATION_COPY.defaultOperation" :options="BRANCH_INTEGRATION_OPTIONS" :disabled="settings.busy || !settings.loaded" data-settings-integration-default />
     </GcSettingsRow>
     <GcSettingsRow :label="BRANCH_INTEGRATION_COPY.choiceMenu" :description="BRANCH_INTEGRATION_COPY.choiceHint">
-      <GcSettingsCheckbox v-model="showChoiceMenu" :label="BRANCH_INTEGRATION_COPY.choiceMenu" :disabled="settings.busy || !settings.loaded" data-settings-integration-menu />
+      <GcCheckbox v-model="showChoiceMenu" :label="BRANCH_INTEGRATION_COPY.choiceMenu" :disabled="settings.busy || !settings.loaded" data-settings-integration-menu />
     </GcSettingsRow>
   </GcSettingsGroup>
   <GcSettingsGroup :title="REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.heading">
@@ -111,25 +112,25 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
         <span class="gc-settings-value">{{ entry.sanitizedUrl }}</span>
       </div>
       <GcSettingsRow v-if="remotes.length" :label="copy.remote">
-        <GcSettingsSelect v-model="selected" :label="copy.remote" :options="options" :disabled="pending || remotesLoading" />
+        <GcSelect variant="settings" v-model="selected" :label="copy.remote" :options="options" :disabled="pending || remotesLoading" />
       </GcSettingsRow>
       <GcSettingsRow v-if="!remotesUnavailable && remotesLoaded && !remotesLoading && !error && !remotes.length" :label="copy.noRemotes" :description="copy.noRemotesHint" />
       <div v-if="remotesRetryable" class="gc-settings-row">
-        <button type="button" class="gc-settings-button" data-settings-engine-retry :disabled="pending || remotesLoading" @click="load">{{ copy.retry }}</button>
+        <GcButton type="button" class="gc-settings-button" data-settings-engine-retry :disabled="pending || remotesLoading" @click="load">{{ copy.retry }}</GcButton>
       </div>
     </GcSettingsGroup>
     <GcSettingsGroup :title="copy.operationGroup">
       <GcSettingsRow :label="copy.prune" :description="copy.optionsNote">
-        <GcSettingsCheckbox v-model="prune" :label="copy.prune" :disabled="pending" data-settings-engine-prune />
+        <GcCheckbox v-model="prune" :label="copy.prune" :disabled="pending" data-settings-engine-prune />
       </GcSettingsRow>
       <GcSettingsRow :label="copy.tags">
-        <GcSettingsCheckbox v-model="downloadTags" :label="copy.tags" :disabled="pending" data-settings-engine-tags />
+        <GcCheckbox v-model="downloadTags" :label="copy.tags" :disabled="pending" data-settings-engine-tags />
       </GcSettingsRow>
       <div class="gc-settings-row">
-        <button type="button" class="gc-settings-button" data-settings-engine-fetch :disabled="blocked" @click="runFetch">{{ copy.fetch }}</button>
+        <GcButton type="button" class="gc-settings-button" data-settings-engine-fetch :disabled="blocked" @click="runFetch">{{ copy.fetch }}</GcButton>
       </div>
       <GcSettingsRow :label="copy.push" :description="branchName === null && repository.branchesLoaded && !remotesUnavailable ? copy.detachedHint : copy.pushHint">
-        <button type="button" class="gc-settings-button" data-settings-engine-push :disabled="blocked || branchName === null" @click="runPush">{{ copy.push }}</button>
+        <GcButton type="button" class="gc-settings-button" data-settings-engine-push :disabled="blocked || branchName === null" @click="runPush">{{ copy.push }}</GcButton>
       </GcSettingsRow>
 
     </GcSettingsGroup>

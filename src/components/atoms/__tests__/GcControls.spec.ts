@@ -1,19 +1,19 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
-import GcSettingsCheckbox from '@/components/atoms/GcSettingsCheckbox.vue'
+import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
-import GcSettingsSelect from '@/components/atoms/GcSettingsSelect.vue'
-import GcSettingsTextInput from '@/components/atoms/GcSettingsTextInput.vue'
+import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 
 const options = [{ value: 'day', label: 'After 24 hours' }, { value: 'week', label: 'After a week' }] as const
 
 describe('Settings control atoms', () => {
   it('labels text input, emits edits, and exposes invalid and disabled states', async () => {
-    const wrapper = mount(GcSettingsTextInput, { props: { modelValue: '', label: 'Search settings', type: 'search' } })
+    const wrapper = mount(GcTextInput, { props: { modelValue: '', label: 'Search settings', type: 'search', variant: 'settings' } })
     expect(wrapper.attributes('aria-label')).toBe('Search settings')
     expect(wrapper.attributes('type')).toBe('search')
-    await wrapper.get('input').setValue('appearance')
+    await wrapper.setValue('appearance')
     expect(wrapper.emitted('update:modelValue')).toEqual([['appearance']])
     await wrapper.setProps({ disabled: true, invalid: true })
     expect(wrapper.attributes('disabled')).toBeDefined()
@@ -21,10 +21,10 @@ describe('Settings control atoms', () => {
   })
 
   it('uses native checkbox state for a labelled boolean setting', async () => {
-    const wrapper = mount(GcSettingsCheckbox, { props: { modelValue: false, label: 'Amend' } })
+    const wrapper = mount(GcCheckbox, { props: { modelValue: false, label: 'Amend' } })
     expect(wrapper.attributes('type')).toBe('checkbox')
     expect(wrapper.attributes('aria-label')).toBe('Amend')
-    await wrapper.get('input').setValue(true)
+    await wrapper.setValue(true)
     expect(wrapper.emitted('update:modelValue')).toEqual([[true]])
     await wrapper.setProps({ modelValue: true, disabled: true })
     expect((wrapper.element as HTMLInputElement).checked).toBe(true)
@@ -32,11 +32,11 @@ describe('Settings control atoms', () => {
   })
 
   it('renders the supplied select choices and emits the selected value', async () => {
-    const wrapper = mount(GcSettingsSelect, { props: { modelValue: 'day', label: 'Reclaim worktree', options } })
+    const wrapper = mount(GcSelect, { props: { modelValue: 'day', label: 'Reclaim worktree', options, variant: 'settings' } })
     expect(wrapper.findAll('option')).toHaveLength(options.length)
     expect(wrapper.findAll('option').length).toBeGreaterThan(0)
     expect(wrapper.attributes('aria-label')).toBe('Reclaim worktree')
-    await wrapper.get('select').setValue('week')
+    await wrapper.setValue('week')
     expect(wrapper.emitted('update:modelValue')).toEqual([['week']])
     await wrapper.setProps({ disabled: true })
     expect((wrapper.element as HTMLSelectElement).disabled).toBe(true)

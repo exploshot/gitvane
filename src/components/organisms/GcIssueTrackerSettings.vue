@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, ref, watch } from 'vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { ISSUE_TRACKER_COPY as copy, ISSUE_TRACKER_LIMITS as limits } from '@/constants/issueTracker'
@@ -64,24 +67,24 @@ function prefixes(connectionId: string): void {
     <h3>{{ copy.title }}</h3>
 
     
-    <button v-if="tracker.error" :disabled="tracker.pending" @click="tracker.load">{{ copy.retry }}</button>
-    <div v-if="tracker.recovery"><button :disabled="tracker.pending" @click="tracker.disconnect(tracker.recovery.connection)">{{ copy.cleanup }}</button><button :disabled="tracker.pending" @click="edit(tracker.recovery.connection)">{{ copy.retry }}</button></div>
+    <GcButton v-if="tracker.error" :disabled="tracker.pending" @click="tracker.load">{{ copy.retry }}</GcButton>
+    <div v-if="tracker.recovery"><GcButton :disabled="tracker.pending" @click="tracker.disconnect(tracker.recovery.connection)">{{ copy.cleanup }}</GcButton><GcButton :disabled="tracker.pending" @click="edit(tracker.recovery.connection)">{{ copy.retry }}</GcButton></div>
     <form @submit.prevent="connect">
-      <select :value="selectedId" :disabled="tracker.pending" :aria-label="copy.title" @change="edit(tracker.connections.find(connection => connection.connectionId === ($event.target as HTMLSelectElement).value))">
+      <GcSelect :value="selectedId" :disabled="tracker.pending" :label="copy.title" @update:model-value="edit(tracker.connections.find(connection => connection.connectionId === $event))">
         <option value="">{{ copy.add }}</option><option v-for="connection in tracker.connections" :key="connection.connectionId" :value="connection.connectionId">{{ connection.label }}</option>
-      </select>
-      <label>{{ copy.label }}<input v-model="label" :maxlength="limits.label" :disabled="tracker.pending" autocomplete="off" required /></label>
-      <label>{{ copy.url }}<input v-model="baseUrl" type="url" :maxlength="limits.url" :readonly="!!existing || tracker.recovery?.connection.connectionId === selectedId" :disabled="tracker.pending" autocomplete="off" required /></label>
-      <label>{{ copy.token }}<input v-model="token" type="password" :disabled="tracker.pending" autocomplete="new-password" required /></label>
-      <button type="submit" :disabled="tracker.pending || tracker.loading">{{ existing ? copy.update : copy.save }}</button>
+      </GcSelect>
+      <label>{{ copy.label }}<GcTextInput v-model="label" :maxlength="limits.label" :disabled="tracker.pending" autocomplete="off" required /></label>
+      <label>{{ copy.url }}<GcTextInput v-model="baseUrl" type="url" :maxlength="limits.url" :readonly="!!existing || tracker.recovery?.connection.connectionId === selectedId" :disabled="tracker.pending" autocomplete="off" required /></label>
+      <label>{{ copy.token }}<GcTextInput v-model="token" type="password" :disabled="tracker.pending" autocomplete="new-password" required /></label>
+      <GcButton type="submit" :disabled="tracker.pending || tracker.loading">{{ existing ? copy.update : copy.save }}</GcButton>
     </form>
     <article v-for="connection in tracker.connections" :key="connection.connectionId">
-      <header><strong>{{ connection.label }}</strong><button :disabled="tracker.pending" @click="tracker.disconnect(connection)">{{ copy.disconnect }}</button></header>
+      <header><strong>{{ connection.label }}</strong><GcButton :disabled="tracker.pending" @click="tracker.disconnect(connection)">{{ copy.disconnect }}</GcButton></header>
       <p>{{ connection.baseUrl }}</p>
       <template v-if="tracker.repoPath">
-        <label>{{ copy.prefixes }}<input v-model="prefixDrafts[connection.connectionId]" :disabled="tracker.pending || tracker.loading" :aria-label="`${connection.label} ${copy.prefixes}`" /></label>
+        <label>{{ copy.prefixes }}<GcTextInput v-model="prefixDrafts[connection.connectionId]" :disabled="tracker.pending || tracker.loading" :label="`${connection.label} ${copy.prefixes}`" /></label>
         <small>{{ copy.prefixHint }}</small>
-        <div class="actions"><button :disabled="tracker.pending || tracker.loading" @click="prefixes(connection.connectionId)">{{ copy.bind }}</button><button :disabled="tracker.pending || tracker.loading" @click="tracker.removePrefixes(connection.connectionId)">{{ copy.unbind }}</button></div>
+        <div class="actions"><GcButton :disabled="tracker.pending || tracker.loading" @click="prefixes(connection.connectionId)">{{ copy.bind }}</GcButton><GcButton :disabled="tracker.pending || tracker.loading" @click="tracker.removePrefixes(connection.connectionId)">{{ copy.unbind }}</GcButton></div>
       </template>
       <p v-else>{{ copy.noRepository }}</p>
     </article>

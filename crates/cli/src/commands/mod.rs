@@ -148,6 +148,11 @@ const INSIGHTS_ABOUT: &str = "Inspect repository insights";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = "Show or change application settings")]
+    Settings {
+        #[command(subcommand)]
+        command: repo::SettingsCommand,
+    },
     #[command(about = FLOW_ABOUT)]
     Flow {
         #[command(subcommand)]
@@ -668,6 +673,7 @@ where
         Command::Repo { command } if repo::global(&command) => {
             return repo::run_global(command, global);
         }
+        Command::Settings { command } => return repo::run_app_settings(command, global),
         other => other,
     };
     if let Command::Dependency { command: dependency::DependencyCommand::Corpus { command } } =
@@ -812,6 +818,7 @@ async fn dispatch(
         Command::Agent { command } => agent::run(command, target).await,
         Command::Job { command } => job::run(command, target).await,
         Command::Repo { command } => repo::run(command, target).await,
+        Command::Settings { command } => repo::run_app_settings(command, global),
         Command::Pr { command } => pr::run(command, target).await,
         Command::Preview { command: preview::PreviewCommand::Mapping } => {
             preview::run_mapping(target).await

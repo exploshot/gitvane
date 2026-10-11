@@ -487,7 +487,10 @@ impl LiveFlowRunner {
     ) -> Result<FlowNodeResult> {
         let role = node.settings.role.as_deref().ok_or_else(unavailable)?;
         let provider = node.settings.provider.as_deref().ok_or_else(unavailable)?;
-        let concurrency = node.settings.concurrency.ok_or_else(unavailable)?;
+        let configured = crate::operational_settings::app_settings(self.store.as_ref())?
+            .agents
+            .max_concurrent_agents;
+        let concurrency = node.settings.concurrency.ok_or_else(unavailable)?.min(configured);
         if concurrency == 0 || execution.plan.is_empty() {
             return Err(unavailable());
         }

@@ -187,6 +187,19 @@ pub fn configured_resource_limits() -> Result<ResourceLimits> {
     )
 }
 
+pub fn limits_for_app_settings(
+    base: ResourceLimits,
+    settings: &shared_types::SandboxingSettings,
+) -> Result<ResourceLimits> {
+    ResourceLimits::new(
+        settings.cpu_count,
+        settings.memory_bytes,
+        base.scratch_bytes(),
+        settings.output_bytes,
+        Duration::from_secs(settings.runtime_seconds),
+    )
+}
+
 pub struct MicroVmBundle {
     architecture: GuestArchitecture,
     manifest_digest: String,

@@ -762,6 +762,10 @@ impl ResourceLimits {
         self.memory_bytes
     }
 
+    pub fn scratch_bytes(&self) -> u64 {
+        self.scratch_bytes
+    }
+
     pub fn new(
         vcpus: u8,
         memory_bytes: u64,
@@ -3711,6 +3715,7 @@ pub struct MicroVmRunner {
     egress_revision: u64,
     services: SessionServices,
     selected_cli_profile: Option<Arc<SelectedCliProfileLoader>>,
+    limits_loader: Option<Arc<dyn Fn() -> Result<ResourceLimits> + Send + Sync>>,
 }
 
 pub type SelectedCliProfileLoader = dyn Fn(&AccountId) -> Result<SelectedCliProfile> + Send + Sync;
@@ -3743,11 +3748,20 @@ impl MicroVmRunner {
             egress_revision,
             services,
             selected_cli_profile: None,
+            limits_loader: None,
         })
     }
 
     pub fn with_selected_cli_profile(mut self, loader: Arc<SelectedCliProfileLoader>) -> Self {
         self.selected_cli_profile = Some(loader);
+        self
+    }
+
+    pub fn with_limits_loader(
+        mut self,
+        loader: Arc<dyn Fn() -> Result<ResourceLimits> + Send + Sync>,
+    ) -> Self {
+        self.limits_loader = Some(loader);
         self
     }
 }
@@ -3847,10 +3861,15 @@ impl AgentRunner for MicroVmRunner {
         let artifacts = self.artifacts.clone();
         let scratch_root = self.scratch_root.clone();
         let limits = self.limits;
+        let limits_loader = self.limits_loader.clone();
         let revision = self.egress_revision;
         let services = self.services.clone().for_session();
         let selected_cli_profile = self.selected_cli_profile.clone();
         Box::pin(async move {
+            let limits = match limits_loader {
+                Some(loader) => loader()?,
+                None => limits,
+            };
             context.input.validate()?;
             if context.account_lease.as_ref().is_some_and(|lease| lease.run_id != context.run_id) {
                 return Err(Error::AgentRun { reason: AgentRunError::InvalidRequest });

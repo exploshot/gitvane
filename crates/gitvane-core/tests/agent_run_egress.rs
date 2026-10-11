@@ -10,6 +10,7 @@ use shared_types::microvm::EgressDenyReason;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
+use shared_types::{AgentNetworkPolicy, AppSettings};
 use std::sync::Arc;
 use store::AccountRegistryMutation;
 
@@ -127,6 +128,42 @@ async fn configured_gateway_applies_connected_gitlab_host_policy() {
     assert!(matches!(
         &outcome.decisions[0].verdict,
         GatewayEgressVerdict::Denied(EgressDenyReason::AddressForbidden)
+    ));
+    assert!(outcome.response.is_err());
+}
+
+#[tokio::test]
+async fn disabled_agent_network_rejects_a_configured_provider_host() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
+    store::put_provider_profile(&store, &profile(None)).expect("connected profile");
+    let mut settings = AppSettings::default();
+    settings.sandboxing.network_policy = AgentNetworkPolicy::Off;
+    store::put_app_settings(&store, &settings).expect("network policy");
+    let gateway = ProviderSessionGateway::configured(store);
+    let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
+    let nonce = [7_u8; NONCE_BYTES];
+    let capability = gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("launch");
+    let outcome = gateway
+        .request(
+            session,
+            nonce,
+            EGRESS_REVISION,
+            GatewayEgressRequest {
+                capability,
+                url: format!("{API_ORIGIN}/repos"),
+                method: GatewayEgressMethod::Get,
+                account_id: PROVIDER_ACCOUNT_ID.to_owned(),
+                body: Vec::new(),
+                headers: Vec::new(),
+            },
+        )
+        .await
+        .expect("egress outcome");
+    assert_eq!(outcome.decisions.len(), 1);
+    assert!(matches!(
+        outcome.decisions[0].verdict,
+        GatewayEgressVerdict::Denied(EgressDenyReason::HostNotAllowed)
     ));
     assert!(outcome.response.is_err());
 }

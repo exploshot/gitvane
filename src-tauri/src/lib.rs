@@ -177,6 +177,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             agent_run_commands::set_pool_history_retention,
             agent_run_commands::read_agent_artifact_chunk,
             agent_run_commands::get_model_provider_snapshot,
+            agent_run_commands::get_agent_settings_status,
             agent_run_commands::add_model_provider_account,
             agent_run_commands::remove_model_provider_account,
             agent_run_commands::reorder_model_provider_accounts,

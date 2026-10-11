@@ -181,6 +181,16 @@ enum SettingsKey {
     DependencyCorpusBudgetBytes,
     BranchIntegrationDefaultOperation,
     BranchIntegrationShowChoiceMenu,
+    AgentsReviewerCli,
+    AgentsFeatureCli,
+    AgentsConflictCli,
+    AgentsMaxConcurrentAgents,
+    SandboxingIsolationBackend,
+    SandboxingNetworkPolicy,
+    SandboxingCpuCount,
+    SandboxingMemoryBytes,
+    SandboxingRuntimeSeconds,
+    SandboxingOutputBytes,
 }
 
 impl SettingsKey {
@@ -202,6 +212,28 @@ impl SettingsKey {
             "app.dependencyInsights.corpusBudgetBytes" => Ok(Self::DependencyCorpusBudgetBytes),
             "app.branchIntegration.defaultOperation" => Ok(Self::BranchIntegrationDefaultOperation),
             "app.branchIntegration.showChoiceMenu" => Ok(Self::BranchIntegrationShowChoiceMenu),
+            "agents.reviewerCli" | "app.agents.reviewerCli" => Ok(Self::AgentsReviewerCli),
+            "agents.featureCli" | "app.agents.featureCli" => Ok(Self::AgentsFeatureCli),
+            "agents.conflictCli" | "app.agents.conflictCli" => Ok(Self::AgentsConflictCli),
+            "agents.maxConcurrentAgents" | "app.agents.maxConcurrentAgents" => {
+                Ok(Self::AgentsMaxConcurrentAgents)
+            }
+            "sandboxing.isolationBackend" | "app.sandboxing.isolationBackend" => {
+                Ok(Self::SandboxingIsolationBackend)
+            }
+            "sandboxing.networkPolicy" | "app.sandboxing.networkPolicy" => {
+                Ok(Self::SandboxingNetworkPolicy)
+            }
+            "sandboxing.cpuCount" | "app.sandboxing.cpuCount" => Ok(Self::SandboxingCpuCount),
+            "sandboxing.memoryBytes" | "app.sandboxing.memoryBytes" => {
+                Ok(Self::SandboxingMemoryBytes)
+            }
+            "sandboxing.runtimeSeconds" | "app.sandboxing.runtimeSeconds" => {
+                Ok(Self::SandboxingRuntimeSeconds)
+            }
+            "sandboxing.outputBytes" | "app.sandboxing.outputBytes" => {
+                Ok(Self::SandboxingOutputBytes)
+            }
             _ => Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }),
         }
     }
@@ -271,6 +303,41 @@ impl SettingsKey {
             Self::BranchIntegrationShowChoiceMenu => {
                 settings.app.branch_integration.show_choice_menu =
                     value.parse().map_err(|_| invalid())?
+            }
+            Self::AgentsReviewerCli => {
+                settings.app.agents.reviewer_cli =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::AgentsFeatureCli => {
+                settings.app.agents.feature_cli =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::AgentsConflictCli => {
+                settings.app.agents.conflict_cli =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::AgentsMaxConcurrentAgents => {
+                settings.app.agents.max_concurrent_agents = value.parse().map_err(|_| invalid())?
+            }
+            Self::SandboxingIsolationBackend => {
+                settings.app.sandboxing.isolation_backend =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::SandboxingNetworkPolicy => {
+                settings.app.sandboxing.network_policy =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::SandboxingCpuCount => {
+                settings.app.sandboxing.cpu_count = value.parse().map_err(|_| invalid())?
+            }
+            Self::SandboxingMemoryBytes => {
+                settings.app.sandboxing.memory_bytes = value.parse().map_err(|_| invalid())?
+            }
+            Self::SandboxingRuntimeSeconds => {
+                settings.app.sandboxing.runtime_seconds = value.parse().map_err(|_| invalid())?
+            }
+            Self::SandboxingOutputBytes => {
+                settings.app.sandboxing.output_bytes = value.parse().map_err(|_| invalid())?
             }
         }
         Ok(())
@@ -430,6 +497,38 @@ fn settings_text(settings: &SettingsScopes) -> String {
         } else {
             SETTINGS_DISABLED
         },
+    )
+}
+
+pub fn run_app_settings(command: SettingsCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+    if global.remote.is_some() || global.daemon.is_some() {
+        return Err(remote_settings_refusal());
+    }
+    let directory = data_dir::app_data_dir()?;
+    let store = store::open_peer_sql_store(&directory)?;
+    let mut settings = SettingsScopes {
+        app: operational_settings::app_settings(&store)?,
+        repository: RepositorySettings::default(),
+    };
+    let name = match command {
+        SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
+        SettingsCommand::Set { key, value } => {
+            let key = SettingsKey::parse(&key)?;
+            if matches!(
+                key,
+                SettingsKey::StructuralMergeEnabled | SettingsKey::OsSandboxAgentsEnabled
+            ) {
+                return Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }.into());
+            }
+            key.apply(&mut settings, &value)?;
+            operational_settings::save_app_settings(&store, &settings.app)?;
+            SETTINGS_SET_COMMAND
+        }
+    };
+    Output::new(
+        name,
+        &settings.app,
+        format!("agents {:?}, sandboxing {:?}\n", settings.app.agents, settings.app.sandboxing),
     )
 }
 

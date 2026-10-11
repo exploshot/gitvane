@@ -3,18 +3,21 @@ use crate::error::IpcError;
 use crate::ipc::dispatch;
 use agents::microvm::session::MicroVmRunner;
 use gitvane_core::model_providers::ModelProviderSnapshot;
+use shared_errors::MicroVmRefusal;
 use shared_errors::{Error, Result};
+use shared_types::AgentSettingsStatus;
 use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::agent_history::{
     AgentArtifactChunk, AgentRunDetail, PoolHistoryRetentionOutcome, PoolHistoryRetentionSettings,
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
-    AgentWorktreeOwnershipSnapshot,
+    AgentWorktreeOwnershipSnapshot, IsolationClass,
 };
 use shared_types::microvm::SessionDescription;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -32,6 +35,51 @@ const AGENT_RUN_SUBSCRIPTION_LIFETIME: Duration = Duration::from_secs(30);
 const AGENT_RUN_CHANNEL_UNAVAILABLE: &str = "agent run channel is unavailable";
 const AGENT_RUN_EVENT_UNAVAILABLE: &str = "agent run event is unavailable";
 const AGENT_HISTORY_RETENTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
+const CODEX_PROGRAM: &str = "codex";
+const CLAUDE_PROGRAM: &str = "claude";
+const PATH_ENVIRONMENT: &str = "PATH";
+const EXECUTABLE_BITS: u32 = 0o111;
+
+fn cli_installed(program: &str) -> bool {
+    std::env::var_os(PATH_ENVIRONMENT).is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|directory| {
+            std::fs::metadata(directory.join(program)).is_ok_and(|metadata| {
+                metadata.is_file() && metadata.permissions().mode() & EXECUTABLE_BITS != 0
+            })
+        })
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_agent_settings_status(
+    services: State<'_, Arc<RunServices>>,
+) -> std::result::Result<AgentSettingsStatus, IpcError> {
+    let effective_backend = if services.select_runner(IsolationClass::MicroVm).is_ok() {
+        Some(IsolationClass::MicroVm)
+    } else if services.select_runner(IsolationClass::OsSandbox).is_ok() {
+        Some(IsolationClass::OsSandbox)
+    } else {
+        None
+    };
+    let fallback_reason = if effective_backend == Some(IsolationClass::OsSandbox) {
+        Some(match agents::microvm::session::native_virtualization_available() {
+            Err(Error::MicroVmRefused { reason, .. }) => reason,
+            Err(_) => MicroVmRefusal::InsufficientIsolation,
+            Ok(()) => MicroVmRefusal::GuestLayerUnavailable,
+        })
+    } else {
+        None
+    };
+    Ok(AgentSettingsStatus {
+        codex_installed: cli_installed(CODEX_PROGRAM),
+        claude_code_installed: cli_installed(CLAUDE_PROGRAM),
+        effective_backend,
+        fallback_reason,
+        mcp_endpoint_enabled: false,
+        mcp_endpoint_address: None,
+    })
+}
 
 async fn require_granted_run(
     store: &store::SqlStore,

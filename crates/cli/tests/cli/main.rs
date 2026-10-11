@@ -14,6 +14,8 @@ mod agent_interaction;
 mod agent_lease;
 #[path = "../agent_runs.rs"]
 mod agent_runs;
+#[path = "../agent_settings.rs"]
+mod agent_settings;
 #[path = "../agent_tool_interaction.rs"]
 mod agent_tool_interaction;
 #[path = "../branch.rs"]

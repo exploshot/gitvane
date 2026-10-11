@@ -4,6 +4,8 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import GcSettingsAccounts from '@/components/organisms/GcSettingsAccounts.vue'
 import GcSettingsEngine from '@/components/organisms/GcSettingsEngine.vue'
 import GcSettingsModelProviders from '@/components/organisms/GcSettingsModelProviders.vue'
+import GcSettingsAgents from '@/components/organisms/GcSettingsAgents.vue'
+import GcSettingsSandboxing from '@/components/organisms/GcSettingsSandboxing.vue'
 import GcKeyCap from '@/components/atoms/GcKeyCap.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
@@ -101,7 +103,9 @@ function saveFontSize(): void {
   </template>
   <GcSettingsEngine v-else-if="section.id === 'engine'" />
   <GcSettingsAccounts v-else-if="section.id === 'accounts'" />
+  <GcSettingsAgents v-else-if="section.id === 'agents'" />
   <GcSettingsModelProviders v-else-if="section.id === 'providers'" />
+  <GcSettingsSandboxing v-else-if="section.id === 'sandboxing'" />
   <GcSettingsGroup v-else-if="section.id === 'storage'" :title="SETTINGS_DETAIL_COPY.storeGroup">
     <template v-if="store">
       <div v-for="field in SETTINGS_STORE_FIELDS" :key="field.key" class="gc-settings-row">

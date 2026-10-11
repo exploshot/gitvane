@@ -28,6 +28,32 @@ fn payload<T: serde::Serialize>(value: &T) -> Vec<u8> {
 }
 
 #[test]
+fn legacy_app_settings_without_agent_sections_decode_with_defaults() {
+    let root = tempfile::tempdir().expect("temporary root");
+    {
+        let store = open_app_sql_store(root.path()).expect("store");
+        put_app_settings(&store, &AppSettings::default()).expect("settings row");
+    }
+    let mut document = serde_json::to_value(AppSettings::default()).unwrap();
+    let fields = document.as_object_mut().expect("settings object");
+    assert!(fields.remove("agents").is_some());
+    assert!(fields.remove("sandboxing").is_some());
+    let encoded = payload(&document);
+    let connection = rusqlite::Connection::open(sql_database_path(root.path())).expect("database");
+    connection
+        .execute(
+            "UPDATE durable_app_settings SET payload = ?1 WHERE record_key = ?2",
+            params![encoded, APP_SETTINGS_CURRENT_KEY],
+        )
+        .expect("legacy document");
+    drop(connection);
+    let store = open_app_sql_store(root.path()).expect("reopened store");
+    let decoded = get_app_settings(&store).expect("legacy settings decode").expect("settings row");
+    assert_eq!(decoded.agents, shared_types::AgentsSettings::default());
+    assert_eq!(decoded.sandboxing, shared_types::SandboxingSettings::default());
+}
+
+#[test]
 fn settings_and_mixed_workspace_session_survive_sql_reopen() {
     let root = tempfile::tempdir().unwrap();
     let settings = AppSettings {
@@ -42,6 +68,8 @@ fn settings_and_mixed_workspace_session_survive_sql_reopen() {
         review_order: shared_types::ReviewOrderRules::default(),
         dependency_insights: shared_types::DependencyInsightSettings::default(),
         branch_integration: shared_types::BranchIntegrationSettings::default(),
+        agents: shared_types::AgentsSettings::default(),
+        sandboxing: shared_types::SandboxingSettings::default(),
     };
     let mut saved = session();
     saved.tabs.push(WorkspaceTab {
@@ -100,6 +128,8 @@ fn app_settings_round_trips_populated_review_order_rules_and_overrides() {
         review_order: populated_review_order_rules(),
         dependency_insights: shared_types::DependencyInsightSettings::default(),
         branch_integration: shared_types::BranchIntegrationSettings::default(),
+        agents: shared_types::AgentsSettings::default(),
+        sandboxing: shared_types::SandboxingSettings::default(),
     };
     {
         let store = open_app_sql_store(root.path()).unwrap();

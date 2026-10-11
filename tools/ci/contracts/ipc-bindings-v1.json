@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "854bc27a9b62281a487765a45fe5b9517697a1b2",
-  "commandCount": 380,
+  "commandCount": 381,
   "commands": [
     "list_flows",
     "list_flow_executions",
@@ -55,6 +55,7 @@
     "set_pool_history_retention",
     "read_agent_artifact_chunk",
     "get_model_provider_snapshot",
+    "get_agent_settings_status",
     "add_model_provider_account",
     "remove_model_provider_account",
     "reorder_model_provider_accounts",

@@ -29,6 +29,7 @@ use git_engine::{
 };
 use rustix::fs::{Mode, OFlags, open};
 use shared_errors::{AgentRunError, AgentToolingRejection, ConflictAgentRefusal, Error, Result};
+use shared_types::AgentCli;
 use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_bus::{
     BusDeliveryId, BusMailbox, BusPage, BusPageRequest, BusPrincipalId, MailboxMode,
@@ -71,6 +72,8 @@ use crate::repository_leases::{RepositoryLocalLeaseBackend, RepositoryLocalLease
 use crate::repository_scope::RepositoryAdmission;
 
 pub const DEFAULT_RUN_CAPACITY: usize = 4;
+const CODEX_MODEL_FAMILY: &str = "codex";
+const CLAUDE_MODEL_FAMILY: &str = "claude";
 pub const MAX_RETAINED_RUN_OUTPUTS: usize = 16;
 const INVALID_EGRESS_HOST: &str = "<invalid>";
 const EGRESS_EVENT_TRANSITION_RETRIES: usize = 3;
@@ -1319,7 +1322,12 @@ impl RunServices {
         let family = match &self.pool_family {
             Some(family) => family.clone(),
             None if run.required_isolation == IsolationClass::MicroVm => {
-                self.launch.resolve_guest(LOCAL_TASK_PROFILE)?.program
+                let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+                let cli = crate::operational_settings::cli_for_role(&settings, run.kind)?;
+                match cli {
+                    AgentCli::Codex => CODEX_MODEL_FAMILY.to_owned(),
+                    AgentCli::ClaudeCode => CLAUDE_MODEL_FAMILY.to_owned(),
+                }
             }
             None => return Ok(None),
         };
@@ -1406,11 +1414,18 @@ impl RunServices {
 
     fn dispatch_capacity(&self, record: &AgentRunRecord) -> Result<usize> {
         let worker_limit = self.leases.capacity();
+        let configured = crate::operational_settings::app_settings(self.store.as_ref())?
+            .agents
+            .max_concurrent_agents as usize;
         let Some(package) = self.account_package(record)? else {
-            return Ok(self.capacity.min(worker_limit));
+            return Ok(self.capacity.min(configured).min(worker_limit));
         };
         let pool = self.current_account_pool()?.ok_or_else(persistence)?;
-        Ok(self.capacity.min(pool.capacity(&package.model_family)?).min(worker_limit))
+        Ok(self
+            .capacity
+            .min(configured)
+            .min(pool.capacity(&package.model_family)?)
+            .min(worker_limit))
     }
 
     pub fn select_runner(&self, isolation: IsolationClass) -> Result<Arc<dyn AgentRunner>> {
@@ -1699,7 +1714,12 @@ impl RunServices {
         };
         let (occupied, repository_conflicts) =
             active_run_counts(self.store.as_ref(), &run, in_flight_admissions).await?;
-        if occupied >= self.capacity.min(self.leases.capacity())
+        if occupied
+            >= self.capacity.min(self.leases.capacity()).min(
+                crate::operational_settings::app_settings(self.store.as_ref())?
+                    .agents
+                    .max_concurrent_agents as usize,
+            )
             || (capacity > 0 && occupied >= capacity)
             || repository_conflicts > 0
         {
@@ -1847,10 +1867,15 @@ impl RunServices {
     async fn dispatch(
         &self,
         run: AgentRun,
-        launch: agents::WorkerProcessLaunch,
+        mut launch: agents::WorkerProcessLaunch,
         account_lease: Option<AccountLeaseGuard>,
         lane_launch: Option<LaneLaunch>,
     ) -> Result<AgentRun> {
+        launch.limits.max_runtime = std::time::Duration::from_secs(
+            crate::operational_settings::app_settings(self.store.as_ref())?
+                .sandboxing
+                .runtime_seconds,
+        );
         self.select_runner(run.required_isolation)?;
         if run.required_isolation == IsolationClass::OsSandbox {
             self.require_os_sandbox_opt_in(Path::new(&run.repository_id))?;
@@ -1931,7 +1956,15 @@ impl RunServices {
                 run.revision,
                 permit.as_ref(),
                 now_ms()?.max(run.updated_at_ms),
-                if capacity > 0 { capacity } else { self.capacity.min(self.leases.capacity()) },
+                if capacity > 0 {
+                    capacity
+                } else {
+                    self.capacity.min(self.leases.capacity()).min(
+                        crate::operational_settings::app_settings(self.store.as_ref())?
+                            .agents
+                            .max_concurrent_agents as usize,
+                    )
+                },
                 MAX_RETAINED_RUN_OUTPUTS
                     .checked_sub(
                         self.retained_outputs.lock().await.values().map(VecDeque::len).sum(),

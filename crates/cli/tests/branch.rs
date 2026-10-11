@@ -505,7 +505,7 @@ fn branch_hygiene_cleanup_skips_new_worktree_at_base_with_typed_reason() {
         let (exit, reply) = json_in(&fixture.path, args);
         assert_eq!(exit, 0, "{reply}");
         let skipped = reply["result"]["skipped"].as_array().unwrap();
-        assert!(skipped.len() >= 1);
+        assert!(!skipped.is_empty());
         assert!(
             skipped
                 .iter()
@@ -544,7 +544,7 @@ fn branch_hygiene_grace_skips_recent_contained_worktree_and_zero_grace_removes_i
         json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--fresh-grace", "10m"]);
     assert_eq!(skip_exit, 0, "{skip_reply}");
     let skipped = skip_reply["result"]["skipped"].as_array().unwrap();
-    assert!(skipped.len() >= 1);
+    assert!(!skipped.is_empty());
     assert!(
         skipped
             .iter()

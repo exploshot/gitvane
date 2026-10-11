@@ -2,7 +2,7 @@
 import { storeToRefs } from 'pinia'
 import { ref, watch } from 'vue'
 
-import GcExplorerIconButton from '@/components/atoms/GcExplorerIconButton.vue'
+import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcExplorerSectionHeader from '@/components/molecules/GcExplorerSectionHeader.vue'
 import GcSavedPrViewRow from '@/components/molecules/GcSavedPrViewRow.vue'
 import GcSavedPrViewEditor from '@/components/organisms/GcSavedPrViewEditor.vue'
@@ -82,7 +82,7 @@ async function confirmRemoval(id: string): Promise<void> {
       @toggle="open = !open"
     >
       <template #actions>
-        <GcExplorerIconButton
+        <GcIconButton
           :label="SAVED_PR_VIEW_COPY.create"
           icon="plus"
           :data-ui="`${NAMESPACE}.create`"

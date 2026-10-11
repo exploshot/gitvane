@@ -3,7 +3,7 @@ import { storeToRefs } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 
 import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
-import GcExplorerIconButton from '@/components/atoms/GcExplorerIconButton.vue'
+import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcExplorerWorktreeBadge from '@/components/atoms/GcExplorerWorktreeBadge.vue'
 import { listAgentWorktreeOwners } from '@/api/agentRuns'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -699,8 +699,8 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
           {{ displayRepositoryName }}
         </span>
         <div class="flex shrink-0 items-center gap-gc-2">
-          <GcExplorerIconButton :label="EXPLORER_COPY.newBranch" icon="plus" :disabled="headTarget === null" data-ui="explorer-new-branch" @click="createBranchAtHead" />
-          <GcExplorerIconButton :label="EXPLORER_COPY.fetchAll" icon="remote" :disabled="repoPath === null || fetchPending || remoteNames.length === 0" data-ui="explorer-fetch-all" @click="void fetchRemotes(remoteNames)" />
+          <GcIconButton :label="EXPLORER_COPY.newBranch" icon="plus" :disabled="headTarget === null" data-ui="explorer-new-branch" @click="createBranchAtHead" />
+          <GcIconButton :label="EXPLORER_COPY.fetchAll" icon="remote" :disabled="repoPath === null || fetchPending || remoteNames.length === 0" data-ui="explorer-fetch-all" @click="void fetchRemotes(remoteNames)" />
           <GcMenuButton :label="EXPLORER_COPY.moreActions" :disabled="repoPath === null" data-ui="explorer-more" trigger-class="h-gc-24 w-gc-24 rounded-gc-4 text-tx2 hover:bg-elev2" panel-class="min-w-gc-210">
             <GcIcon name="moreHorizontal" size="branch" />
             <template #panel>
@@ -786,11 +786,11 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
             <GcExplorerSectionHeader v-if="row.kind === 'section'" :label="SECTION_LABELS[row.section]" :count="row.count" :expanded="row.expanded"
               :toggle-ui="`explorer-${row.section}.toggle`" :tree-item="treeItem(row)" @toggle="toggleRow(row.key)">
               <template v-if="SECTIONS_WITH_ACTIONS.includes(row.section)" #actions>
-                <GcExplorerIconButton v-if="row.section === 'stashes'" :label="STASH_COPY.stashChanges" icon="plus" :disabled="repoPath === null || isSaveStashPending" data-ui="explorer-stashes.save" @click="shell.openStashSave()" />
-                <GcExplorerIconButton v-else-if="row.section === 'worktrees'" :label="managingWorktrees ? REPOSITORY_SURFACE_COPY.hideWorktrees : REPOSITORY_SURFACE_COPY.manageWorktrees"
+                <GcIconButton v-if="row.section === 'stashes'" :label="STASH_COPY.stashChanges" icon="plus" :disabled="repoPath === null || isSaveStashPending" data-ui="explorer-stashes.save" @click="shell.openStashSave()" />
+                <GcIconButton v-else-if="row.section === 'worktrees'" :label="managingWorktrees ? REPOSITORY_SURFACE_COPY.hideWorktrees : REPOSITORY_SURFACE_COPY.manageWorktrees"
                   icon="settings" :disabled="repoPath === null" :aria-expanded="managingWorktrees" data-manage-worktrees data-ui="explorer-manage-worktrees" @click="emit('manageWorktrees')" />
-                <GcExplorerIconButton v-else-if="row.section === 'submodules'" :label="SUBMODULE_COPY.refresh" icon="clone" :disabled="repoPath === null || submoduleState === 'loading'" data-ui="explorer-submodules-refresh" @click="emit('reloadSubmodules')" />
-                <GcExplorerIconButton v-else :label="SUBMODULE_COPY.addSubtreeHeading" icon="plus" :disabled="repoPath === null" data-ui="explorer-subtrees.add" @click="subtreeDialogs?.openAdd()" />
+                <GcIconButton v-else-if="row.section === 'submodules'" :label="SUBMODULE_COPY.refresh" icon="clone" :disabled="repoPath === null || submoduleState === 'loading'" data-ui="explorer-submodules-refresh" @click="emit('reloadSubmodules')" />
+                <GcIconButton v-else :label="SUBMODULE_COPY.addSubtreeHeading" icon="plus" :disabled="repoPath === null" data-ui="explorer-subtrees.add" @click="subtreeDialogs?.openAdd()" />
               </template>
             </GcExplorerSectionHeader>
 

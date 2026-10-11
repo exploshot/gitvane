@@ -2,6 +2,7 @@ import { computed, onScopeDispose, ref } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
 
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
+import { CANVAS_KEYBOARD } from '@/constants/canvas'
 import {
   REVIEW_CANVAS_CARD_SELECTOR,
   REVIEW_CANVAS_CENTER_MOTION_MS,
@@ -21,35 +22,35 @@ const WHEEL_DELTA_MODE_PAGE = 2
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 const PANNABLE_POINTER_BUTTONS: readonly number[] = [0, 1]
 
-export interface ReviewCanvasPoint { x: number; y: number }
-export interface ReviewCanvasRect { top: number; left: number; width: number; height: number }
-export interface ReviewCanvasContentSize { width: number; height: number }
+export interface CanvasPoint { x: number; y: number }
+export interface CanvasRect { top: number; left: number; width: number; height: number }
+export interface CanvasContentSize { width: number; height: number }
 
-export interface ReviewCanvasViewport {
-  offset: Readonly<Ref<ReviewCanvasPoint>>
+export interface CanvasViewport {
+  offset: Readonly<Ref<CanvasPoint>>
   zoom: Readonly<Ref<number>>
   interactionRevision: Readonly<Ref<number>>
   isPanning: Readonly<Ref<boolean>>
-  visibleRect: ComputedRef<ReviewCanvasRect>
+  visibleRect: ComputedRef<CanvasRect>
   panBy(dx: number, dy: number): void
   zoomAt(factor: number, clientX: number, clientY: number): void
   setZoom(value: number): void
   fitToView(): void
-  centerOn(target: ReviewCanvasRect, animate: boolean, force?: boolean): void
+  centerOn(target: CanvasRect, animate: boolean, force?: boolean): void
   attach(element: HTMLElement): void
   detach(): void
 }
 
-export function isReviewCanvasPanStart(target: EventTarget | null): boolean {
+export function isCanvasPanStart(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false
   return target.closest(REVIEW_CANVAS_PAN_BLOCKED_SELECTOR) === null
 }
 
-export function reviewCanvasRectIntersects(a: ReviewCanvasRect, b: ReviewCanvasRect): boolean {
+export function canvasRectIntersects(a: CanvasRect, b: CanvasRect): boolean {
   return a.left < b.left + b.width && a.left + a.width > b.left && a.top < b.top + b.height && a.top + a.height > b.top
 }
 
-function reviewCanvasRectContains(outer: ReviewCanvasRect, inner: ReviewCanvasRect): boolean {
+function canvasRectContains(outer: CanvasRect, inner: CanvasRect): boolean {
   return inner.left >= outer.left
     && inner.top >= outer.top
     && inner.left + inner.width <= outer.left + outer.width
@@ -97,7 +98,7 @@ function wheelScrollsInsideCard(event: WheelEvent, card: HTMLElement): boolean {
   return false
 }
 
-function wheelDelta(event: WheelEvent, width: number, height: number): ReviewCanvasPoint {
+function wheelDelta(event: WheelEvent, width: number, height: number): CanvasPoint {
   if (event.deltaMode === WHEEL_DELTA_MODE_PAGE) {
     return { x: event.deltaX * width, y: event.deltaY * height }
   }
@@ -113,8 +114,8 @@ function now(): number {
   return typeof performance !== 'undefined' ? performance.now() : Date.now()
 }
 
-export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSize): ReviewCanvasViewport {
-  const offset = ref<ReviewCanvasPoint>({ x: 0, y: 0 })
+export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanStart: (event: PointerEvent) => boolean = () => true, minimumFitZoom = Number.EPSILON): CanvasViewport {
+  const offset = ref<CanvasPoint>({ x: 0, y: 0 })
   const zoom = ref(1)
   const isPanning = ref(false)
   const interactionRevision = ref(0)
@@ -126,10 +127,10 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
   let interactionGeneration = 0
 
   let activePointerId: number | null = null
-  let dragOrigin: ReviewCanvasPoint | null = null
-  let dragStartOffset: ReviewCanvasPoint | null = null
+  let dragOrigin: CanvasPoint | null = null
+  let dragStartOffset: CanvasPoint | null = null
   let dragFrame: number | null = null
-  let dragPendingOffset: ReviewCanvasPoint | null = null
+  let dragPendingOffset: CanvasPoint | null = null
 
   let centerFrame: number | null = null
 
@@ -138,7 +139,7 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
     interactionRevision.value += 1
   }
 
-  function clampOffset(point: ReviewCanvasPoint, zoomValue: number = zoom.value): ReviewCanvasPoint {
+  function clampOffset(point: CanvasPoint, zoomValue: number = zoom.value): CanvasPoint {
     const size = contentSize()
     return {
       x: clampAxis(point.x, size.width * zoomValue, elementWidth.value),
@@ -146,7 +147,7 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
     }
   }
 
-  const visibleRect = computed<ReviewCanvasRect>(() => ({
+  const visibleRect = computed<CanvasRect>(() => ({
     left: -offset.value.x / zoom.value,
     top: -offset.value.y / zoom.value,
     width: elementWidth.value / zoom.value,
@@ -160,7 +161,7 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
 
   function setZoom(value: number): void {
     markInteraction()
-    const nextZoom = clampZoom(value)
+    const nextZoom = clampZoom(value, Math.max(minimumFitZoom, REVIEW_CANVAS_ZOOM_MIN))
     zoom.value = nextZoom
     offset.value = clampOffset(offset.value, nextZoom)
   }
@@ -170,9 +171,9 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
     if (elementWidth.value === 0 || elementHeight.value === 0 || size.width === 0 || size.height === 0) return 1
     const availableWidth = elementWidth.value - REVIEW_CANVAS_FIT_PADDING_PX * 2
     const availableHeight = elementHeight.value - REVIEW_CANVAS_FIT_PADDING_PX * 2
-    const fitted = clampZoom(Math.min(availableWidth / size.width, availableHeight / size.height), Number.EPSILON)
+    const fitted = clampZoom(Math.min(availableWidth / size.width, availableHeight / size.height), minimumFitZoom)
     const exceedsBounds = size.width * fitted > availableWidth || size.height * fitted > availableHeight
-    return exceedsBounds ? fitted * (1 - Number.EPSILON) : fitted
+    return exceedsBounds && fitted > minimumFitZoom ? fitted * (1 - Number.EPSILON) : fitted
   }
 
   function zoomAt(factor: number, clientX: number, clientY: number): void {
@@ -183,7 +184,7 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
     const currentZoom = zoom.value
     const requestedZoom = currentZoom * factor
     const crossesNativeZoom = (currentZoom < 1 && requestedZoom > 1) || (currentZoom > 1 && requestedZoom < 1)
-    const nextZoom = clampZoom(crossesNativeZoom ? 1 : requestedZoom, Math.min(fittedZoom(), REVIEW_CANVAS_ZOOM_MIN))
+    const nextZoom = clampZoom(crossesNativeZoom ? 1 : requestedZoom, Math.max(minimumFitZoom, Math.min(fittedZoom(), REVIEW_CANVAS_ZOOM_MIN)))
     const layoutX = (screenX - offset.value.x) / currentZoom
     const layoutY = (screenY - offset.value.y) / currentZoom
     zoom.value = nextZoom
@@ -211,8 +212,8 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
     centerFrame = null
   }
 
-  function centerOn(target: ReviewCanvasRect, animate: boolean, force = false): void {
-    if (!force && reviewCanvasRectContains(visibleRect.value, target)) return
+  function centerOn(target: CanvasRect, animate: boolean, force = false): void {
+    if (!force && canvasRectContains(visibleRect.value, target)) return
     const centerX = target.left + target.width / 2
     const centerY = target.top + target.height / 2
     const desired = clampOffset({
@@ -252,8 +253,8 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
   }
 
   function onPointerDown(event: PointerEvent): void {
-    if (!PANNABLE_POINTER_BUTTONS.includes(event.button)) return
-    if (!isReviewCanvasPanStart(event.target)) return
+    if (!PANNABLE_POINTER_BUTTONS.includes(event.button) || !canPanStart(event)) return
+    if (!isCanvasPanStart(event.target)) return
     activePointerId = event.pointerId
     dragOrigin = { x: event.clientX, y: event.clientY }
     dragStartOffset = { ...offset.value }
@@ -305,6 +306,20 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
     panBy(-delta.x, -delta.y)
   }
 
+  function onKeydown(event: KeyboardEvent): void {
+    if (event.target !== attachedElement || event.altKey || event.ctrlKey || event.metaKey) return
+    const center = attachedElement?.getBoundingClientRect()
+    if (event.key === 'ArrowLeft') panBy(CANVAS_KEYBOARD.panStep, 0)
+    else if (event.key === 'ArrowRight') panBy(-CANVAS_KEYBOARD.panStep, 0)
+    else if (event.key === 'ArrowUp') panBy(0, CANVAS_KEYBOARD.panStep)
+    else if (event.key === 'ArrowDown') panBy(0, -CANVAS_KEYBOARD.panStep)
+    else if (event.key === CANVAS_KEYBOARD.fitKey) fitToView()
+    else if (center && (event.key === '+' || event.key === '=')) zoomAt(CANVAS_KEYBOARD.zoomFactor, center.left + center.width / 2, center.top + center.height / 2)
+    else if (center && event.key === '-') zoomAt(1 / CANVAS_KEYBOARD.zoomFactor, center.left + center.width / 2, center.top + center.height / 2)
+    else return
+    event.preventDefault()
+  }
+
   function attach(element: HTMLElement): void {
     detach()
     attachedElement = element
@@ -327,6 +342,7 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
     element.addEventListener('pointercancel', endDrag)
     element.addEventListener('lostpointercapture', endDrag as EventListener)
     element.addEventListener('wheel', onWheel, { passive: false })
+    element.addEventListener('keydown', onKeydown)
   }
 
   function detach(): void {
@@ -339,6 +355,7 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
       attachedElement.removeEventListener('pointercancel', endDrag)
       attachedElement.removeEventListener('lostpointercapture', endDrag as EventListener)
       attachedElement.removeEventListener('wheel', onWheel)
+      attachedElement.removeEventListener('keydown', onKeydown)
     }
     attachedElement = null
     elementWidth.value = 0

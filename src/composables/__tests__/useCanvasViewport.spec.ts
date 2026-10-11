@@ -9,10 +9,10 @@ import {
   REVIEW_CANVAS_ZOOM_STEP,
 } from '@/constants/reviewCanvas'
 import {
-  isReviewCanvasPanStart,
-  reviewCanvasRectIntersects,
-  useReviewCanvasViewport,
-} from '@/composables/useReviewCanvasViewport'
+  isCanvasPanStart,
+  canvasRectIntersects,
+  useCanvasViewport,
+} from '@/composables/useCanvasViewport'
 import { pointerEvent } from '@/tests/support/pointerEvents'
 
 class RecordingResizeObserver {
@@ -73,16 +73,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('useReviewCanvasViewport', () => {
+describe('useCanvasViewport', () => {
   it('reports an empty visible rect before the first ResizeObserver measurement', () => {
-    const viewport = useReviewCanvasViewport(() => ({ width: 4000, height: 3000 }))
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 3000 }))
     viewport.attach(makeCanvasElement())
     expect(viewport.visibleRect.value.width).toBe(0)
     expect(viewport.visibleRect.value.height).toBe(0)
   })
 
   it('anchors zoom at the pointer so the layout point under the cursor does not move', () => {
-    const viewport = useReviewCanvasViewport(() => ({ width: 4000, height: 3000 }))
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 3000 }))
     const element = makeCanvasElement()
     Object.defineProperty(element, 'getBoundingClientRect', { value: () => ({ left: 100, top: 50, width: 800, height: 600, right: 900, bottom: 650, x: 100, y: 50, toJSON: () => undefined }) })
     viewport.attach(element)
@@ -102,7 +102,7 @@ describe('useReviewCanvasViewport', () => {
   })
 
   it('clamps zoom to REVIEW_CANVAS_ZOOM_MIN/MAX', () => {
-    const viewport = useReviewCanvasViewport(() => ({ width: 1000, height: 1000 }))
+    const viewport = useCanvasViewport(() => ({ width: 1000, height: 1000 }))
     viewport.setZoom(100)
     expect(viewport.zoom.value).toBe(REVIEW_CANVAS_ZOOM_MAX)
     viewport.setZoom(-5)
@@ -111,7 +111,7 @@ describe('useReviewCanvasViewport', () => {
 
   it('coalesces N pointermove events into one reactive commit per frame', () => {
     const POINTERMOVE_COUNT = 20
-    const viewport = useReviewCanvasViewport(() => ({ width: 4000, height: 3000 }))
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 3000 }))
     const element = makeCanvasElement()
     viewport.attach(element)
     resize(element, 800, 600)
@@ -127,7 +127,7 @@ describe('useReviewCanvasViewport', () => {
   })
 
   it('fits the whole layout bounding box with padding', () => {
-    const viewport = useReviewCanvasViewport(() => ({ width: 4000, height: 2000 }))
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 2000 }))
     const element = makeCanvasElement()
     viewport.attach(element)
     resize(element, 1000, 800)
@@ -141,8 +141,32 @@ describe('useReviewCanvasViewport', () => {
     expect(viewport.offset.value.y).toBeCloseTo((800 - 2000 * expectedZoom) / 2)
   })
 
+  it('keeps a flow canvas readable when fitting content wider than the viewport', () => {
+    const minimumReadableZoom = 0.85
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 1200 }), () => true, minimumReadableZoom)
+    const element = makeCanvasElement()
+    viewport.attach(element)
+    resize(element, 1000, 600)
+    viewport.fitToView()
+    expect(viewport.zoom.value).toBe(minimumReadableZoom)
+    expect(viewport.visibleRect.value.width).toBeCloseTo(1000 / minimumReadableZoom)
+    viewport.zoomAt(0.1, 500, 300)
+    expect(viewport.zoom.value).toBe(minimumReadableZoom)
+  })
+
+  it('supports keyboard pan and fit when the canvas has focus', () => {
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 1200 }))
+    const element = makeCanvasElement()
+    viewport.attach(element)
+    resize(element, 1000, 600)
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    expect(viewport.offset.value.x).toBeLessThan(0)
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true }))
+    expect(viewport.zoom.value).toBeLessThan(1)
+  })
+
   it('contains wheel input at the end of an in-card diff and pans only from the canvas background', () => {
-    const viewport = useReviewCanvasViewport(() => ({ width: 4000, height: 3000 }))
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 3000 }))
     const element = makeCanvasElement()
     viewport.attach(element)
     resize(element, 1000, 800)
@@ -174,7 +198,7 @@ describe('useReviewCanvasViewport', () => {
   })
 
   it('scales page-mode wheel input by the canvas viewport dimensions', () => {
-    const viewport = useReviewCanvasViewport(() => ({ width: 4000, height: 3000 }))
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 3000 }))
     const element = makeCanvasElement()
     viewport.attach(element)
     resize(element, 1000, 800)
@@ -187,14 +211,14 @@ describe('useReviewCanvasViewport', () => {
   })
 
   it('starts a pan only from canvas background or card chrome, never from diff text or interactive controls', () => {
-    expect(isReviewCanvasPanStart(null)).toBe(false)
-    expect(isReviewCanvasPanStart(document.createElement('div'))).toBe(true)
-    expect(isReviewCanvasPanStart(document.createElement('button'))).toBe(false)
+    expect(isCanvasPanStart(null)).toBe(false)
+    expect(isCanvasPanStart(document.createElement('div'))).toBe(true)
+    expect(isCanvasPanStart(document.createElement('button'))).toBe(false)
     const diffLine = document.createElement('div')
     diffLine.className = 'diff-line'
-    expect(isReviewCanvasPanStart(diffLine)).toBe(false)
+    expect(isCanvasPanStart(diffLine)).toBe(false)
 
-    const viewport = useReviewCanvasViewport(() => ({ width: 4000, height: 3000 }))
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 3000 }))
     const element = makeCanvasElement()
     viewport.attach(element)
     resize(element, 1000, 800)
@@ -207,13 +231,13 @@ describe('useReviewCanvasViewport', () => {
 
   it('reports two rects as intersecting only when they overlap', () => {
     const base = { left: 0, top: 0, width: 100, height: 100 }
-    expect(reviewCanvasRectIntersects(base, { left: 50, top: 50, width: 100, height: 100 })).toBe(true)
-    expect(reviewCanvasRectIntersects(base, { left: 100, top: 100, width: 100, height: 100 })).toBe(false)
-    expect(reviewCanvasRectIntersects(base, { left: 200, top: 200, width: 10, height: 10 })).toBe(false)
+    expect(canvasRectIntersects(base, { left: 50, top: 50, width: 100, height: 100 })).toBe(true)
+    expect(canvasRectIntersects(base, { left: 100, top: 100, width: 100, height: 100 })).toBe(false)
+    expect(canvasRectIntersects(base, { left: 200, top: 200, width: 10, height: 10 })).toBe(false)
   })
 
   it('clamps oversized content to the viewport edges', () => {
-    const viewport = useReviewCanvasViewport(() => ({ width: 4000, height: 3000 }))
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 3000 }))
     const element = makeCanvasElement()
     viewport.attach(element)
     resize(element, 1000, 800)
@@ -224,7 +248,7 @@ describe('useReviewCanvasViewport', () => {
   })
 
   it('keeps content smaller than the viewport centered on both axes', () => {
-    const viewport = useReviewCanvasViewport(() => ({ width: 400, height: 300 }))
+    const viewport = useCanvasViewport(() => ({ width: 400, height: 300 }))
     const element = makeCanvasElement()
     viewport.attach(element)
     resize(element, 1000, 800)
@@ -245,7 +269,7 @@ describe('useReviewCanvasViewport', () => {
     let elapsed = 0
     vi.stubGlobal('performance', { now: () => elapsed })
     vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }))
-    const viewport = useReviewCanvasViewport(() => contentSize)
+    const viewport = useCanvasViewport(() => contentSize)
     const element = makeCanvasElement()
     viewport.attach(element)
     resize(element, initialSize.width, initialSize.height)
@@ -266,7 +290,7 @@ describe('useReviewCanvasViewport', () => {
   })
 
   it('does not move the viewport when the target is already fully visible', () => {
-    const viewport = useReviewCanvasViewport(() => ({ width: 4000, height: 3000 }))
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 3000 }))
     const element = makeCanvasElement()
     viewport.attach(element)
     resize(element, 1000, 800)
@@ -277,7 +301,7 @@ describe('useReviewCanvasViewport', () => {
 
   it('centers instantly when prefers-reduced-motion is active', () => {
     vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }))
-    const viewport = useReviewCanvasViewport(() => ({ width: 4000, height: 3000 }))
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 3000 }))
     const element = makeCanvasElement()
     viewport.attach(element)
     resize(element, 1000, 800)
@@ -290,7 +314,7 @@ describe('useReviewCanvasViewport', () => {
 describe('large canvas fit and native zoom regressions', () => {
   it('fits content wider than the manual minimum zoom can display', () => {
     const size = { width: 16000, height: 12000 }
-    const viewport = useReviewCanvasViewport(() => size)
+    const viewport = useCanvasViewport(() => size)
     const element = makeCanvasElement()
     viewport.attach(element)
     resize(element, 800, 600)
@@ -309,7 +333,7 @@ describe('large canvas fit and native zoom regressions', () => {
   })
 
   it('lands exactly on native zoom from either direction and then continues past it', () => {
-    const viewport = useReviewCanvasViewport(() => ({ width: 4000, height: 3000 }))
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 3000 }))
     const element = makeCanvasElement()
     viewport.attach(element)
     resize(element, 800, 600)

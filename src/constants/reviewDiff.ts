@@ -61,7 +61,6 @@ export const REVIEW_DIFF_COPY = {
   hunkSummary: (index: number, total: number): string => `Hunk ${index} of ${total}`,
   addCommentGlyph: '+',
   fileActions: 'File actions',
-  fileActionsGlyph: '…',
   collapsedHunks: (count: number): string => `${pluralize(count, 'hunk')} · expand`,
   expandAllHunks: 'Expand all',
   collapseAllHunks: 'Collapse all',

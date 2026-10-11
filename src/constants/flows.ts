@@ -1,4 +1,9 @@
 import type { FlowNodeType } from '@/types/generated/bindings'
+import type { NodeCanvasEdge } from '@/types/nodeCanvas'
+
+export function flowEdgeLabel(edge: Pick<NodeCanvasEdge, 'label' | 'takenCount'>): string {
+  return `${edge.label}${edge.takenCount ? ` · ${edge.takenCount}` : ''}`
+}
 
 export const FLOW_FAILURE_STATES = new Set(['failed', 'failure', 'unavailable', 'error', 'rejected', 'interrupted', 'exhausted', 'needs_attention'])
 
@@ -7,17 +12,19 @@ export function visibleFlowState(value: string | null | undefined): string {
 }
 
 export const FLOW_CANVAS = {
-  nodeWidth: 168,
-  nodeHeight: 92,
+  nodeWidth: 288,
+  nodeHeight: 96,
   grid: 16,
   portSize: 24,
   portOffset: 34,
-  nodeHorizontalGap: 180,
+  edgeCornerRadius: 12,
+  nodeHorizontalGap: 120,
   nodeVerticalGap: 96,
-  minZoom: 0.2,
-  maxZoom: 2,
-  zoomStep: 0.1,
-  initialZoom: 1,
+  minZoom: 0.85,
+  zoomFactor: 1.2,
+  percent: 100,
+  overviewHeightMin: 360,
+  overviewHeightMax: 620,
   fitPadding: 40,
 } as const
 
@@ -41,9 +48,6 @@ export const FLOW_NODE_TYPES: readonly {
 ]
 
 export const FLOW_GROUPS = ['Trigger', 'Agents', 'Control', 'Delivery'] as const
-export const FLOW_STATUS_ICONS = {
-  idle: '○', queued: '◌', running: '◉', waiting: '◇', done: '✓', failed: '×', attention: '!',
-} as const
 export const FLOW_TABS = ['overview', 'designer', 'runs', 'simulations', 'versions'] as const
 export const FLOW_MAX_PARALLEL_AGENTS = 16
 export const FLOW_MAX_STEPS = 500
@@ -89,8 +93,11 @@ export const FLOW_COPY = {
   executions: 'Executions',
   startExecution: 'Start execution',
   packageTitle: 'Package title',
+  packageTitlePlaceholder: 'Name this package',
   packageBrief: 'Package brief',
+  packageBriefPlaceholder: 'Describe what the agents should deliver',
   packagePlan: 'Supplied plan, one task per line',
+  packagePlanPlaceholder: 'One task per line',
   stop: 'Stop',
   execution: 'Execution',
   allRuns: 'All runs',

@@ -1,15 +1,12 @@
 <script setup lang="ts">
+import GcBareButton from '@/components/atoms/GcBareButton.vue'
 import { computed, ref } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import {
-  REVIEW_CANVAS_MAX_RENDERED_NODES,
-  REVIEW_CANVAS_MINIMAP,
-  REVIEW_CANVAS_MINIMAP_DOT_PX,
-} from '@/constants/reviewCanvas'
-import { REVIEW_CANVAS_ARIA, REVIEW_CANVAS_ICONS, REVIEW_PRIORITY_ORDER } from '@/constants/reviewAnalysis'
-import type { ReviewCanvasMinimapNode } from '@/composables/useReviewConstellationLayout'
-import type { ReviewCanvasPoint, ReviewCanvasRect } from '@/composables/useReviewCanvasViewport'
+import { CANVAS_ARIA, CANVAS_ICONS, CANVAS_MINIMAP, CANVAS_MINIMAP_PRIORITY } from '@/constants/canvas'
+import type { CanvasPoint, CanvasRect } from '@/composables/useCanvasViewport'
+
+interface CanvasMinimapNode { id: string; x: number; y: number; width: number; height: number; priority: 'primary' | 'secondary' | 'skim' }
 
 interface MinimapDot {
   key: string
@@ -18,24 +15,24 @@ interface MinimapDot {
   width: number
   height: number
   selected: boolean
-  priority: ReviewCanvasMinimapNode['priority']
+  priority: CanvasMinimapNode['priority']
 }
 
 const props = withDefaults(defineProps<{
   selectedId?: string | null
-  nodes: readonly ReviewCanvasMinimapNode[]
+  nodes: readonly CanvasMinimapNode[]
   contentWidth: number
   contentHeight: number
-  visibleRect: ReviewCanvasRect
+  visibleRect: CanvasRect
 }>(), { selectedId: null })
-const emit = defineEmits<{ center: [point: ReviewCanvasPoint] }>()
+const emit = defineEmits<{ center: [point: CanvasPoint] }>()
 
 const open = ref(true)
 const surface = ref<SVGSVGElement | null>(null)
 
 const scale = computed(() => {
-  const horizontal = props.contentWidth > 0 ? REVIEW_CANVAS_MINIMAP.width / props.contentWidth : 0
-  const vertical = props.contentHeight > 0 ? REVIEW_CANVAS_MINIMAP.height / props.contentHeight : 0
+  const horizontal = props.contentWidth > 0 ? CANVAS_MINIMAP.width / props.contentWidth : 0
+  const vertical = props.contentHeight > 0 ? CANVAS_MINIMAP.height / props.contentHeight : 0
   const fitted = Math.min(horizontal, vertical)
   return fitted > 0 ? fitted : 0
 })
@@ -45,23 +42,23 @@ const dots = computed<readonly MinimapDot[]>(() => {
   if (factor === 0) return []
   const buckets = new Map<string, MinimapDot>()
   for (const node of props.nodes) {
-    const x = Math.round((node.x + node.width / 2) * factor / REVIEW_CANVAS_MINIMAP_DOT_PX) * REVIEW_CANVAS_MINIMAP_DOT_PX
-    const y = Math.round((node.y + node.height / 2) * factor / REVIEW_CANVAS_MINIMAP_DOT_PX) * REVIEW_CANVAS_MINIMAP_DOT_PX
+    const x = Math.round((node.x + node.width / 2) * factor / CANVAS_MINIMAP.dotSize) * CANVAS_MINIMAP.dotSize
+    const y = Math.round((node.y + node.height / 2) * factor / CANVAS_MINIMAP.dotSize) * CANVAS_MINIMAP.dotSize
     const key = `${x}:${y}`
     const current = buckets.get(key)
     if (current === undefined || node.id === props.selectedId
-      || !current.selected && REVIEW_PRIORITY_ORDER.indexOf(node.priority) < REVIEW_PRIORITY_ORDER.indexOf(current.priority)) {
+      || !current.selected && CANVAS_MINIMAP_PRIORITY.indexOf(node.priority) < CANVAS_MINIMAP_PRIORITY.indexOf(current.priority)) {
       buckets.set(key, { key, x: node.x * factor, y: node.y * factor,
-        width: Math.max(REVIEW_CANVAS_MINIMAP_DOT_PX, node.width * factor),
-        height: Math.max(REVIEW_CANVAS_MINIMAP_DOT_PX, node.height * factor),
+        width: Math.max(CANVAS_MINIMAP.dotSize, node.width * factor),
+        height: Math.max(CANVAS_MINIMAP.dotSize, node.height * factor),
         selected: node.id === props.selectedId, priority: node.priority })
     }
   }
   const all = [...buckets.values()]
-  if (all.length <= REVIEW_CANVAS_MAX_RENDERED_NODES) return all
+  if (all.length <= CANVAS_MINIMAP.maxNodes) return all
   return all
-    .sort((left, right) => Number(right.selected) - Number(left.selected) || REVIEW_PRIORITY_ORDER.indexOf(left.priority) - REVIEW_PRIORITY_ORDER.indexOf(right.priority))
-    .slice(0, REVIEW_CANVAS_MAX_RENDERED_NODES)
+    .sort((left, right) => Number(right.selected) - Number(left.selected) || CANVAS_MINIMAP_PRIORITY.indexOf(left.priority) - CANVAS_MINIMAP_PRIORITY.indexOf(right.priority))
+    .slice(0, CANVAS_MINIMAP.maxNodes)
 })
 
 const viewportBox = computed(() => {
@@ -93,24 +90,24 @@ function onPointerMove(event: PointerEvent): void {
 </script>
 
 <template>
-  <div class="review-canvas-minimap" data-review-canvas-no-pan>
-    <button
+  <div class="canvas-minimap" data-canvas-no-pan>
+    <GcBareButton
       type="button"
-      class="review-canvas-minimap-toggle"
-      :aria-label="REVIEW_CANVAS_ARIA.minimapToggle"
+      class="canvas-minimap-toggle"
+      :aria-label="CANVAS_ARIA.minimapToggle"
       :aria-expanded="open"
       @click="open = !open"
     >
-      <GcIcon :name="REVIEW_CANVAS_ICONS.minimap" size="control" />
-    </button>
+      <GcIcon :name="CANVAS_ICONS.minimap" size="control" />
+    </GcBareButton>
     <svg
       v-show="open"
       ref="surface"
-      class="review-canvas-minimap-surface"
+      class="canvas-minimap-surface"
       aria-hidden="true"
-      :width="REVIEW_CANVAS_MINIMAP.width"
-      :height="REVIEW_CANVAS_MINIMAP.height"
-      :viewBox="`0 0 ${REVIEW_CANVAS_MINIMAP.width} ${REVIEW_CANVAS_MINIMAP.height}`"
+      :width="CANVAS_MINIMAP.width"
+      :height="CANVAS_MINIMAP.height"
+      :viewBox="`0 0 ${CANVAS_MINIMAP.width} ${CANVAS_MINIMAP.height}`"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
     >
@@ -136,40 +133,40 @@ function onPointerMove(event: PointerEvent): void {
 </template>
 
 <style scoped>
-.review-canvas-minimap {
+.canvas-minimap {
   display: grid;
   justify-items: end;
   gap: var(--gc-size-4);
   pointer-events: auto;
 }
-.review-canvas-minimap-toggle {
+.canvas-minimap-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--gc-review-node-chrome-size);
-  height: var(--gc-review-node-chrome-size);
+  width: var(--gc-review-node-chrome-size, var(--gc-size-32));
+  height: var(--gc-review-node-chrome-size, var(--gc-size-32));
   border: var(--gc-size-1) solid var(--gc-bd);
-  border-radius: var(--gc-review-overlay-radius);
-  background: var(--gc-review-overlay-bg);
+  border-radius: var(--gc-review-overlay-radius, var(--gc-size-8));
+  background: var(--gc-review-overlay-bg, var(--gc-elev));
   color: var(--gc-tx2);
   cursor: pointer;
 }
-.review-canvas-minimap-toggle:hover { color: var(--gc-tx); }
-.review-canvas-minimap-toggle:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
-.review-canvas-minimap-surface {
+.canvas-minimap-toggle:hover { color: var(--gc-tx); }
+.canvas-minimap-toggle:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
+.canvas-minimap-surface {
   border: var(--gc-size-1) solid var(--gc-bd);
-  border-radius: var(--gc-review-overlay-radius);
-  background: var(--gc-review-overlay-bg);
+  border-radius: var(--gc-review-overlay-radius, var(--gc-size-8));
+  background: var(--gc-review-overlay-bg, var(--gc-elev));
   cursor: crosshair;
   touch-action: none;
 }
-.minimap-dot-primary { fill: var(--gc-review-primary); }
-.minimap-dot-secondary { fill: var(--gc-review-secondary); }
-.minimap-dot-skim { fill: var(--gc-review-skim); }
+.minimap-dot-primary { fill: var(--gc-review-primary, var(--gc-ac)); }
+.minimap-dot-secondary { fill: var(--gc-review-secondary, var(--gc-tx2)); }
+.minimap-dot-skim { fill: var(--gc-review-skim, var(--gc-tx3)); }
 .selected { fill: var(--gc-ac); stroke: var(--gc-ac2); }
 .minimap-viewport {
   fill: none;
-  stroke: var(--gc-review-minimap-viewport);
+  stroke: var(--gc-review-minimap-viewport, var(--gc-ac2));
   stroke-width: var(--gc-size-1);
 }
 </style>

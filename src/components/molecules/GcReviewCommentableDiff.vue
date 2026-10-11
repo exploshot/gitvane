@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import GcBareButton from '@/components/atoms/GcBareButton.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import GcDependencyDiffInsights from '@/components/molecules/GcDependencyDiffInsights.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
-import type { ReviewCanvasRect } from '@/composables/useReviewCanvasViewport'
+import type { CanvasRect } from '@/composables/useCanvasViewport'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcPrCommentComposer from '@/components/molecules/GcPrCommentComposer.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
@@ -25,7 +26,7 @@ defineOptions({ inheritAttrs: false })
 
 const props = withDefaults(defineProps<{
   embeddedDependencyPane?: boolean
-  dependencyVisibleRect?: ReviewCanvasRect
+  dependencyVisibleRect?: CanvasRect
   hunks: readonly DiffHunk[]
   changedRanges?: readonly ReviewAnchor[]
   path: string
@@ -167,12 +168,12 @@ function publishedResolved(line: DiffLine): boolean {
       data-review-scoped-diff-notice
     >
       <span>{{ REVIEW_SCOPED_DIFF_COPY.hiddenHunks(hiddenHunkCount) }}</span>
-      <button
+      <GcBareButton
         type="button"
         class="review-scoped-diff-toggle"
         :aria-pressed="wholeFileRevealed"
         @click="wholeFileRevealed = !wholeFileRevealed"
-      >{{ scopeToggleLabel }}</button>
+      >{{ scopeToggleLabel }}</GcBareButton>
     </div>
     <GcDependencyDiffInsights
       :context="dependencyContext"
@@ -197,7 +198,7 @@ function publishedResolved(line: DiffLine): boolean {
           v-if="commentingEnabled"
           #line-affordance="{ line, side }"
         >
-          <button
+          <GcBareButton
             v-if="(side !== 'old' || line.origin !== 'context') && commentAffordanceLabel(path, line)"
             type="button"
             class="line-comment-affordance"
@@ -209,7 +210,7 @@ function publishedResolved(line: DiffLine): boolean {
               :name="REVIEW_CANVAS_ICONS.comment"
               size="chip"
             />
-          </button>
+          </GcBareButton>
         </template>
         <template
           v-if="commentingEnabled"
@@ -257,20 +258,20 @@ function publishedResolved(line: DiffLine): boolean {
                     class="rv-line-comment-body"
                     v-html="renderSafeMarkdown(comment.body)"
                   />
-                  <button
+                  <GcBareButton
                     type="button"
                     :disabled="commentActionsDisabled"
                     @click="startEditComment(comment.id)"
                   >
                     {{ draftCopy.editComment }}
-                  </button>
-                  <button
+                  </GcBareButton>
+                  <GcBareButton
                     type="button"
                     :disabled="commentActionsDisabled"
                     @click="void removeLineComment(comment.id)"
                   >
                     {{ draftCopy.removeDraftComment }}
-                  </button>
+                  </GcBareButton>
                 </template>
               </li>
             </ul>

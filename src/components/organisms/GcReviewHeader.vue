@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue'
 
-import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
+import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
+import GcReviewHeaderActions from '@/components/molecules/GcReviewHeaderActions.vue'
 import GcReviewModeTabs from '@/components/molecules/GcReviewModeTabs.vue'
 import { REVIEW_ISSUE_REPOSITORY_CONTEXT } from '@/composables/reviewIssueRepository'
 import { ISSUE_TRACKER_COPY as issueCopy } from '@/constants/issueTracker'
@@ -13,8 +13,6 @@ import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { REVIEW_ANALYSIS_COPY, REVIEW_RECOVERY_COPY } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 import { LOCAL_PULL_REQUEST_COPY, shortLocalOid } from '@/constants/localPullRequests'
-import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
-import { PREVIEW_COPY } from '@/constants/preview'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import type { LocalPullRequestRecord, ProviderReviewDetail } from '@/types/generated/bindings'
 
@@ -33,6 +31,10 @@ const props = withDefaults(defineProps<{
   draftCanLink?: boolean
   recovering?: boolean
   canRecover?: boolean
+  hasDraft?: boolean
+  draftCount?: number
+  canDiscard?: boolean
+  draftActionDisabled?: boolean
 }>(), {
   detail: null,
   localRecord: null,
@@ -47,8 +49,12 @@ const props = withDefaults(defineProps<{
   draftCanLink: false,
   recovering: false,
   canRecover: false,
+  hasDraft: false,
+  draftCount: 0,
+  canDiscard: false,
+  draftActionDisabled: false,
 })
-const emit = defineEmits<{ refresh: []; analyze: []; recover: []; preview: []; linkRepository: []; 'update:mode': [mode: ReviewMode] }>()
+const emit = defineEmits<{ refresh: []; analyze: []; recover: []; preview: []; review: []; discard: []; linkRepository: []; 'update:mode': [mode: ReviewMode] }>()
 
 const issueRepository = inject(REVIEW_ISSUE_REPOSITORY_CONTEXT, null)
 const title = computed(() => props.localRecord?.title ?? props.detail?.request.title ?? '')
@@ -68,21 +74,19 @@ const selectedIssueRepository = computed({
         <span class="review-number">{{ identity }}</span>
         <span class="review-title-text"><GcIssueText :text="title" /></span>
       </h2>
-      <div class="review-header-actions">
-        <GcButton v-if="detail" data-ui="preview.action" @click="emit('preview')">{{ PREVIEW_COPY.action }}</GcButton>
-        <GcMenuButton :label="REVIEW_DIFF_COPY.actions" :disabled="busy || submitting" trigger-class="rounded-gc-4 border border-bd p-gc-6 text-tx3 hover:bg-elev hover:text-tx">
-          <GcIcon name="moreHorizontal" />
-          <template #panel>
-            <button type="button" role="menuitem" class="review-menu-item" :disabled="busy || submitting" @click="emit('refresh')">{{ copy.refresh }}</button>
-            <button v-if="detail && canAnalyze" type="button" role="menuitem" class="review-menu-item" :disabled="busy || analyzing" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.analyze }}</button>
-            <button v-if="canRecover" type="button" role="menuitem" class="review-menu-item" :disabled="recovering" data-review-recover @click="emit('recover')">
-              {{ recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry }}
-            </button>
-            <a v-if="detail" role="menuitem" class="review-menu-item" :href="detail.request.webUrl" target="_blank" rel="noopener noreferrer">{{ copy.openProvider }}</a>
-            <slot name="actions" />
-          </template>
-        </GcMenuButton>
-      </div>
+      <GcReviewHeaderActions :provider="detail !== null" :busy="busy" :submitting="submitting"
+        :has-draft="hasDraft" :draft-count="draftCount" :can-discard="canDiscard"
+        :draft-action-disabled="draftActionDisabled" @preview="emit('preview')" @review="emit('review')" @discard="emit('discard')">
+        <template #menu>
+          <GcMenuItem :disabled="busy || submitting" @click="emit('refresh')">{{ copy.refresh }}</GcMenuItem>
+          <GcMenuItem v-if="detail && canAnalyze" :disabled="busy || analyzing" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.analyze }}</GcMenuItem>
+          <GcMenuItem v-if="canRecover" :disabled="recovering" data-review-recover @click="emit('recover')">
+            {{ recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry }}
+          </GcMenuItem>
+          <GcMenuItem v-if="detail" :href="detail.request.webUrl">{{ copy.openProvider }}</GcMenuItem>
+          <slot name="actions" />
+        </template>
+      </GcReviewHeaderActions>
     </div>
     <GcReviewModeTabs v-if="detail" class="review-header-tabs" :mode="mode" :plan-ready="planReady" :working="working" @update:mode="emit('update:mode', $event)" />
     <p v-if="detail" class="review-meta">
@@ -134,19 +138,8 @@ const selectedIssueRepository = computed({
   font-weight: 650;
 }
 .review-title-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.review-header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--gc-size-6);
-  margin-left: auto;
-}
-.review-header-actions :deep(.stack-review) { padding: 0; }
+.review-identity :deep(.stack-review) { padding: 0; }
 a { color: var(--gc-ac); font-size: var(--gc-size-12); }
-.review-menu-item { display: block; width: 100%; padding: var(--gc-size-6) var(--gc-size-8); border-radius: var(--gc-size-4); color: var(--gc-tx2); text-align: left; white-space: nowrap; }
-.review-menu-item:hover:not(:disabled) { background: var(--gc-elev); color: var(--gc-tx); }
-.review-menu-item:disabled { opacity: var(--gc-opacity-disabled); }
 .review-head-oid { display: inline-flex; align-items: center; gap: var(--gc-size-4); }
 .review-number, .review-meta, .review-supporting-meta { color: var(--gc-tx3); }
 .review-state-badge { color: var(--gc-tx2); font-weight: 600; }
@@ -182,7 +175,6 @@ a { color: var(--gc-ac); font-size: var(--gc-size-12); }
 }
 @media (max-width: 700px) {
   .review-identity { align-items: flex-start; flex-direction: column; }
-  .review-header-actions { justify-content: flex-start; margin-left: 0; }
   .review-header { padding-inline: var(--gc-size-10); }
 }
 </style>

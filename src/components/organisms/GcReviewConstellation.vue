@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { provide } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcCanvasControls from '@/components/molecules/GcCanvasControls.vue'
 import GcCanvasHost from '@/components/organisms/GcCanvasHost.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -67,10 +68,11 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
 <template>
   <section
     class="review-constellation"
+    :class="{ 'has-rail': analysis !== null && !repositoryUnavailable }"
     :aria-label="copy.canvas"
   >
     <aside
-      v-if="!repositoryUnavailable"
+      v-if="analysis !== null && !repositoryUnavailable"
       class="review-rail"
       role="group"
       :aria-label="copy.toolbar"
@@ -80,11 +82,10 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
         :density="density"
         :shown="view.visibleCount.value"
         :folded="view.foldedCount.value"
-        :busy="analysis === null || densityBusy"
+        :busy="densityBusy"
         @update:density="chooseDensity"
       />
       <GcReviewStackRail
-        v-if="analysis"
         class="review-rail-stacks"
         :analysis="analysis"
         :manifest="manifest"
@@ -106,12 +107,14 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
     >
       <div v-if="repositoryUnavailable" class="review-constellation-empty">
         <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" :detail="emptyDetail" />
-        <GcButton variant="ghost" @click="emit('linkRepository')">{{ actionLabel }}</GcButton>
+        <GcButton variant="primary" @click="emit('linkRepository')">{{ actionLabel }}</GcButton>
       </div>
       <div v-else-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
         class="review-constellation-empty">
-        <GcButton v-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'retry'" @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.pageRetry }}</GcButton>
-        <GcButton v-else-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'reanalyze'" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.reanalyze }}</GcButton>
+        <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" />
+        <GcButton v-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'retry'" variant="primary" @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.pageRetry }}</GcButton>
+        <GcButton v-else-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'reanalyze'" variant="primary" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.reanalyze }}</GcButton>
+        <GcButton v-else variant="primary" :disabled="actionDisabled" @click="primaryAction">{{ actionLabel }}</GcButton>
       </div>
       <div
         v-else-if="layout.nodes.length === 0"
@@ -123,8 +126,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
           :detail="emptyDetail"
         />
         <GcButton
-          v-if="error === null || recovery === 'linkLocalRepository' || canRecover"
-          variant="ghost"
+          variant="primary"
           :disabled="actionDisabled"
           @click="primaryAction"
         >
@@ -270,13 +272,17 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
             @zoom-in="zoomIn"
             @toggle-minimap="toggleMinimap"
           />
-          <p
-            class="review-constellation-step"
-            data-review-canvas-pill
-            :aria-label="positionLabel"
-          >
-            {{ stepCounter }}
-          </p>
+          <div class="review-constellation-steps" data-review-canvas-pill>
+            <GcButton size="roundIcon" variant="roundSurface" :aria-label="copy.previousStep"
+              :disabled="currentStepId === null || stepDisabled(currentStepId, -1)" @click="previousStep">
+              <GcIcon name="chevronLeft" size="tiny" />
+            </GcButton>
+            <p class="review-constellation-step" :aria-label="positionLabel">{{ stepCounter }}</p>
+            <GcButton size="roundIcon" variant="roundSurface" :aria-label="copy.nextStep"
+              :disabled="currentStepId === null || stepDisabled(currentStepId, 1)" @click="nextStep">
+              <GcIcon name="chevronRight" size="tiny" />
+            </GcButton>
+          </div>
         </div>
       </template>
     </GcCanvasHost>
@@ -299,9 +305,10 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   width: 100%;
   height: 100%;
   min-height: 0;
-  grid-template-columns: var(--gc-review-rail-width) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: minmax(0, 1fr);
 }
+.review-constellation.has-rail { grid-template-columns: var(--gc-review-rail-width) minmax(0, 1fr) auto; }
 .review-rail {
   display: flex;
   min-width: 0;
@@ -366,11 +373,16 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   font-size: var(--gc-size-12_5);
   text-align: center;
 }
-.review-constellation-step {
+.review-constellation-steps {
   position: absolute;
   bottom: var(--gc-size-10);
   left: var(--gc-size-10);
-  justify-self: start;
+  display: flex;
+  align-items: center;
+  gap: var(--gc-size-6);
+  pointer-events: auto;
+}
+.review-constellation-step {
   border: var(--gc-size-1) solid var(--gc-bd);
   border-radius: var(--gc-review-overlay-radius);
   background: var(--gc-review-overlay-bg);
@@ -379,7 +391,6 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   font-family: var(--gc-font-mono);
   font-size: var(--gc-size-11_5);
   font-variant-numeric: tabular-nums;
-  pointer-events: auto;
 }
 .review-constellation-edges { position: absolute; inset: 0; pointer-events: none; }
 .review-constellation-edge { stroke-linecap: round; }
@@ -411,6 +422,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
 }
 .review-constellation-node:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
 .review-constellation-node.current { z-index: 2; }
+.review-constellation-node.current .review-canvas-tile { outline: var(--gc-size-2) solid var(--gc-ac); background: var(--gc-acbg); }
 .review-constellation-node.expanded {
   z-index: 3;
   border-radius: var(--gc-review-node-radius);
@@ -489,7 +501,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   white-space: nowrap;
 }
 @media (max-width: 900px) {
-  .review-constellation { grid-template-columns: minmax(0, 1fr); }
+  .review-constellation, .review-constellation.has-rail { grid-template-columns: minmax(0, 1fr); }
   .review-rail { display: none; }
   .review-detail-column { position: absolute; inset: 0; z-index: 4; }
 }

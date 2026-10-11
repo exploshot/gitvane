@@ -53,7 +53,7 @@ function openDependencyDetails(anchor: HTMLElement | null): void {
   dependencyPaneOpen.value = true
 }
 const dependencyInsights = useDependencyInsightsStore()
-const detailPaneOpen = ref(true)
+const detailPaneOpen = ref(false)
 const shortcutSheetOpen = ref(false)
 const content = ref<InstanceType<typeof GcReviewWorkspaceContent> | null>(null)
 const previewOpen = ref(false)
@@ -512,7 +512,7 @@ watch(() => analysis.active.manifest?.stackIds, (stackIds) => {
   selectedStackId.value = stackIds[0] ?? null
 }, { immediate: true })
 watch(mode, (next) => {
-  if (next === 'constellation') { detailPaneOpen.value = true; return }
+  if (next === 'constellation') return
   dependencyPaneOpen.value = false
   dependencyInsights.clearSelection()
   detailPaneOpen.value = false
@@ -534,7 +534,7 @@ watch(mode, (next) => {
       :detail-animation-origin="detailAnimationOrigin" :detail-maximize-on-open="detailMaximizeOnOpen"
       :preview-open="previewOpen" :preview-context="previewContext" :shortcut-sheet-open="shortcutSheetOpen"
       @load-analysis="loadAnalysis" @back="back" @load="load" @analyze="analyze" @link-repository="linkRepository"
-      @recover="recover" @toggle-preview="togglePreview" @set-mode="setMode" @select-stack="selectStack"
+      @recover="recover" @toggle-preview="togglePreview" @select-stack="selectStack"
       @open-dependency-details="openDependencyDetails" @open-detail-from-canvas="openDetailFromCanvas"
       @select-anchor="selectAnchor" @select-file-anchor="selectFileAnchor" @select-review-node="selectReviewNode"
       @request-stack="requestStack" @finish-detail-pane-close="finishDetailPaneClose" @close-detail-pane="closeDetailPane"

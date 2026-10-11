@@ -48,16 +48,18 @@ const positionLabel = computed(() => REVIEW_CANVAS_ARIA.positionPill(
   stacks.value.length,
 ))
 const actionLabel = computed(() => {
-  if (props.recovery === 'linkLocalRepository') return REVIEW_ANALYSIS_COPY.linkLocalRepository
+  if (props.repositoryUnavailable || props.recovery === 'linkLocalRepository') return REVIEW_ANALYSIS_COPY.linkLocalRepository
   if (props.canRecover) return props.recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry
+  if (props.error !== null && props.analysis === null) return REVIEW_ANALYSIS_COPY.retry
   return props.analysis === null ? REVIEW_ANALYSIS_COPY.analyze : REVIEW_ANALYSIS_COPY.reanalyze
 })
 const actionDisabled = computed(() => busy.value || props.recovering)
-const emptyLine = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanTitle : copy.noSteps)
+const emptyLine = computed(() => props.error !== null ? REVIEW_ANALYSIS_COPY.analysisFailedTitle
+  : props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanTitle : copy.noSteps)
 const emptyDetail = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanBody : undefined)
 
 function primaryAction(): void {
-  if (props.recovery === 'linkLocalRepository') emit('linkRepository')
+  if (props.repositoryUnavailable || props.recovery === 'linkLocalRepository') emit('linkRepository')
   else if (props.canRecover) emit('recover')
   else emit('analyze')
 }
@@ -297,7 +299,7 @@ function selectNode(node: ReviewNodeId): void {
     })
   if (id === undefined) return
   const index = steps.value.indexOf(id)
-  if (index >= 0) { goToStep(index); return }
+  if (index >= 0) { viewport.setZoom(1); goToStep(index); return }
   const card = fullConstellation.value.cards.get(id)
   if (card === undefined || card.kind === 'fold') return
   pendingNodeId.value = id
@@ -394,9 +396,7 @@ function focusMeasuredCanvas(stackFocus: boolean): void {
     focusStack(stacks.value.find((stack) => stack.id === props.selectedStackId) ?? null)
     return
   }
-  viewport.setZoom(1)
-  const targetStep = steps.value[stepIndex.value]
-  if (targetStep !== undefined) focusNode(targetStep, true, false)
+  viewport.fitToView()
 }
 
 watch(() => props.analysis?.scope, () => {
@@ -415,11 +415,13 @@ watch(steps, () => {
   const stack = stacks.value.find(stack => stack.id === props.selectedStackId) ?? null
   const id = fallback ?? firstStepForStack(stack) ?? steps.value[0] ?? null
   if (id === selectedId.value) return
-  if (id !== null) goToStep(steps.value.indexOf(id))
+  if (id !== null) selectedId.value = id
   else selectedId.value = null
 }, { immediate: true })
 watch(() => props.selectedStackId, (stackId) => {
-  const currentStack = selectedId.value === null ? null : stackForStep(selectedId.value)
+  const id = selectedId.value
+  if (id === null) return
+  const currentStack = stackForStep(id)
   if (stackId !== null && currentStack?.id !== stackId) focusStack(stacks.value.find(stack => stack.id === stackId) ?? null)
 })
 watch([layoutMode, () => props.density], () => {

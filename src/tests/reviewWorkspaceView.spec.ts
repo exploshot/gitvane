@@ -944,13 +944,16 @@ describe('GcReviewWorkspaceView', () => {
     wrapper.unmount()
   })
 
-  it('swaps the analysis panel for the constellation when the header changes mode', async () => {
+  it('keeps one tab strip with Constellation available in Files mode', async () => {
     const id = openReviewWorkspace()
     const reviews = useReviewTabsStore()
     fixtureAnalysis.mockResolvedValue({ status: 'ok', data: analysis() })
     const wrapper = mountWorkspace()
     await flushPromises()
     expect(reviews.records[id]?.section).toBe('files')
+    expect(wrapper.findAll('.review-tabs')).toHaveLength(1)
+    expect(wrapper.find('.review-header [role="tablist"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-review-mode="constellation"]')).toHaveLength(1)
     expect(wrapper.findAll('.review-analysis-panel')).toHaveLength(1)
     expect(wrapper.find('.review-constellation-host').exists()).toBe(false)
 
@@ -971,24 +974,30 @@ describe('GcReviewWorkspaceView', () => {
     wrapper.unmount()
   })
 
-  it('mounts the selected section detail pane inside the constellation by default', async () => {
+  it('collapses the exact diff until a change is selected', async () => {
     const wrapper = await mountConstellationWorkspace()
-    expect(wrapper.findComponent(GcReviewDetailPane).exists()).toBe(true)
+    expect(wrapper.findComponent(GcReviewDetailPane).exists()).toBe(false)
 
     const tabId = useWorkspaceStore().activeTab?.id
     expect(tabId).toBeDefined()
+    const node = { kind: 'section' as const, fileId: 'runtime', sectionId: 'handler' }
+    wrapper.getComponent(GcReviewConstellation).vm.$emit('selectNode', node)
+    await flushPromises()
     const pane = wrapper.getComponent(GcReviewDetailPane)
     expect(pane.props('viewerKey')).toBe(tabId)
+    expect(pane.props('reviewNodeId')).toEqual(node)
     expect(wrapper.get('.review-detail-column').element.contains(pane.element)).toBe(true)
     wrapper.unmount()
   })
 
   it('reopens the context pane on card selection after closing it', async () => {
     const wrapper = await mountConstellationWorkspace()
+    const node = { kind: 'section' as const, fileId: 'runtime', sectionId: 'handler' }
+    wrapper.getComponent(GcReviewConstellation).vm.$emit('selectNode', node)
+    await flushPromises()
     wrapper.getComponent(GcReviewDetailPane).vm.$emit('close')
     await flushPromises()
     expect(wrapper.findComponent(GcReviewDetailPane).exists()).toBe(false)
-    const node = { kind: 'section' as const, fileId: 'runtime', sectionId: 'handler' }
     wrapper.getComponent(GcReviewConstellation).vm.$emit('selectNode', node)
     await flushPromises()
     expect(wrapper.getComponent(GcReviewDetailPane).props('reviewNodeId')).toEqual(node)

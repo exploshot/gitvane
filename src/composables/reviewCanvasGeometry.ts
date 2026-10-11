@@ -207,6 +207,14 @@ function treeEdgePath(parent: ReviewCanvasNode, child: ReviewCanvasNode): string
   return `M ${startX} ${parent.y} V ${middleY} H ${endX} V ${endY}`
 }
 
+function relationEdgePath(from: ReviewCanvasNode, to: ReviewCanvasNode, nodes: readonly ReviewCanvasNode[]): string {
+  if (from.depth !== to.depth) return treeEdgePath(from, to)
+  const laneY = Math.min(...nodes.filter(node => node.depth === from.depth).map(node => node.y)) - REVIEW_CANVAS_ARROW_GAP_PX
+  const fromX = from.x + from.width / 2
+  const toX = to.x + to.width / 2
+  return `M ${fromX} ${from.y} V ${laneY} H ${toX} V ${to.y}`
+}
+
 function layoutEdges(nodes: readonly ReviewCanvasNode[], relations: readonly ReviewCanvasRelationInput[]) {
   const placed = new Map(nodes.map((node) => [node.id, node]))
   const edges: ReviewCanvasEdge[] = []
@@ -227,7 +235,7 @@ function layoutEdges(nodes: readonly ReviewCanvasNode[], relations: readonly Rev
     const from = placed.get(relation.fromId)
     const to = placed.get(relation.toId)
     if (from === undefined || to === undefined) continue
-    relationEdges.push({ ...relation, path: treeEdgePath(from, to) })
+    relationEdges.push({ ...relation, path: relationEdgePath(from, to, nodes) })
   }
   return { edges, relationEdges }
 }
@@ -319,4 +327,3 @@ export function computeReviewSourceLayout(inputs: readonly ReviewCanvasNodeInput
     height: y - REVIEW_CANVAS_ROW_GAP_PX + REVIEW_CANVAS_PADDING_PX,
   }
 }
-

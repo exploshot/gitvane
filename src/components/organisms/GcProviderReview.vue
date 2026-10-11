@@ -40,10 +40,10 @@ const emit = defineEmits<{ draft: [body: string]; action: [action: ProviderRevie
 const filesCountLabel = computed(() => reviewFilesCountLabel(props.detail.request.changedFiles,
   props.detail.files.items.length, props.detail.files.nextCursor !== null || props.filesAutoPaging === true))
 const reviewSectionTabs = computed(() => [
-  { id: 'files', label: copy.files, count: filesCountLabel.value },
+  { id: 'files', label: copy.files, count: filesCountLabel.value, attributes: { 'data-review-mode': 'files' } },
   { id: 'comments', label: copy.comments, count: props.detail.comments.items.length },
   { id: 'checks', label: copy.checks, count: checks.value.length },
-  ...(section.value === 'constellation' ? [{ id: 'constellation' as const, label: REVIEW_MODE_COPY.constellation }] : []),
+  { id: 'constellation', label: REVIEW_MODE_COPY.constellation, attributes: { 'data-review-mode': 'constellation' } },
 ] as const)
 
 const drafts = useReviewDraftsStore()

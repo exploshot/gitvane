@@ -159,7 +159,7 @@ describe('workspace issue integration', () => {
       review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 1 } })
     workspace.activeTabId = 'review1'
     const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: {
-      default: () => [h(GcReviewHeader, { detail: reviewDetailFixture, mode: 'files' }), h(GcIssueText, { text: 'NGG-978' })],
+      default: () => [h(GcReviewHeader, { detail: reviewDetailFixture }), h(GcIssueText, { text: 'NGG-978' })],
     } })
     await flushPromises()
     await wrapper.get('.review-issue-repository select').setValue('/one')
@@ -347,7 +347,7 @@ describe('workspace issue integration', () => {
     workspace.tabs.push({ id: 'review1', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true, review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 1 } })
     workspace.tabs.push({ id: 'review2', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'Other PR', available: true, review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 2 } })
     workspace.activeTabId = 'review1'
-    const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: { default: () => [h(GcReviewHeader, { detail: reviewDetailFixture, mode: 'files' }), h(GcIssueText, { text: 'NGG-1' })] } })
+    const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: { default: () => [h(GcReviewHeader, { detail: reviewDetailFixture }), h(GcIssueText, { text: 'NGG-1' })] } })
     await flushPromises(); expect(wrapper.findAll('.issue-pill')).toHaveLength(0)
     const workspaceRoot = wrapper.get('.issue-workspace')
     expect(wrapper.get('.review-issue-repository').element.closest('.issue-workspace')).toBe(workspaceRoot.element)

@@ -757,7 +757,6 @@ pub async fn execute_read_in_lane(
             Some(path.clone()),
             job,
             issued_at,
-            false,
             move |context| {
                 context.checkpoint()?;
                 let admission = Arc::new(scope.admit(&path)?);

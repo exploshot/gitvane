@@ -196,6 +196,15 @@ impl Drop for AdmissionLease {
     }
 }
 
+struct JobSubmission {
+    kind: GitOperationKind,
+    lane: JobLane,
+    interruption: MutationInterruption,
+    repository: Option<PathBuf>,
+    job: Option<JobId>,
+    submitted_at: Instant,
+}
+
 struct RegisteredJob {
     record: Arc<Record>,
     mutation_slot: Option<Arc<Semaphore>>,
@@ -574,13 +583,14 @@ impl GitScheduler {
             kind
         };
         self.submit(
-            kind,
-            kind.lane(),
-            MutationInterruption::Unsupported,
-            repository,
-            job,
-            Instant::now(),
-            false,
+            JobSubmission {
+                kind,
+                lane: kind.lane(),
+                interruption: MutationInterruption::Unsupported,
+                repository,
+                job,
+                submitted_at: Instant::now(),
+            },
             operation,
         )
         .await
@@ -598,8 +608,7 @@ impl GitScheduler {
         T: Serialize + Send + 'static,
         F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
     {
-        self.run_read_in_lane_started(kind, lane, repository, job, Instant::now(), false, operation)
-            .await
+        self.run_read_in_lane_started(kind, lane, repository, job, Instant::now(), operation).await
     }
 
     pub(crate) async fn run_read_in_lane_started<T, F>(
@@ -609,7 +618,6 @@ impl GitScheduler {
         repository: Option<PathBuf>,
         job: Option<JobId>,
         submitted_at: Instant,
-        internal: bool,
         operation: F,
     ) -> Result<T, Error>
     where
@@ -625,13 +633,14 @@ impl GitScheduler {
             lane
         };
         self.submit(
-            kind,
-            lane,
-            MutationInterruption::Unsupported,
-            repository,
-            job,
-            submitted_at,
-            internal,
+            JobSubmission {
+                kind,
+                lane,
+                interruption: MutationInterruption::Unsupported,
+                repository,
+                job,
+                submitted_at,
+            },
             operation,
         )
         .await
@@ -648,15 +657,14 @@ impl GitScheduler {
         } else {
             GitOperationKind::Read
         };
-        let RegisteredJob { record, .. } = self.register(
+        let RegisteredJob { record, .. } = self.register(JobSubmission {
             kind,
-            kind.lane(),
-            MutationInterruption::Unsupported,
-            None,
-            Some(job),
-            Instant::now(),
-            false,
-        )?;
+            lane: kind.lane(),
+            interruption: MutationInterruption::Unsupported,
+            repository: None,
+            job: Some(job),
+            submitted_at: Instant::now(),
+        })?;
         let _guard = AsyncReadGuard(Arc::clone(&record), Arc::clone(&self.inner));
         let slot = if kind.lane() == JobLane::Background {
             &self.inner.background
@@ -705,37 +713,29 @@ impl GitScheduler {
         F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
     {
         self.submit(
-            GitOperationKind::Mutation,
-            JobLane::Interactive,
-            interruption,
-            repository,
-            job,
-            Instant::now(),
-            false,
+            JobSubmission {
+                kind: GitOperationKind::Mutation,
+                lane: JobLane::Interactive,
+                interruption,
+                repository,
+                job,
+                submitted_at: Instant::now(),
+            },
             operation,
         )
         .await
     }
 
-    async fn submit<T, F>(
-        &self,
-        kind: GitOperationKind,
-        lane: JobLane,
-        interruption: MutationInterruption,
-        repository: Option<PathBuf>,
-        job: Option<JobId>,
-        submitted_at: Instant,
-        internal: bool,
-        operation: F,
-    ) -> Result<T, Error>
+    async fn submit<T, F>(&self, submission: JobSubmission, operation: F) -> Result<T, Error>
     where
         T: Serialize + Send + 'static,
         F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
     {
         let runtime =
             tokio::runtime::Handle::try_current().map_err(|_| ipc(RUNTIME_UNAVAILABLE))?;
+        let (kind, lane) = (submission.kind, submission.lane);
         let RegisteredJob { record, mutation_slot, repository_slot, read_slot } =
-            self.register(kind, lane, interruption, repository, job, submitted_at, internal)?;
+            self.register(submission)?;
         let mut guard = QueuedGuard {
             record: Arc::clone(&record),
             inner: Arc::clone(&self.inner),
@@ -833,21 +833,13 @@ impl GitScheduler {
             .map_err(|_| ipc(FAILED_WORKER))?
     }
 
-    fn register(
-        &self,
-        kind: GitOperationKind,
-        lane: JobLane,
-        interruption: MutationInterruption,
-        repository: Option<PathBuf>,
-        job: Option<JobId>,
-        submitted_at: Instant,
-        internal: bool,
-    ) -> Result<RegisteredJob, Error> {
+    fn register(&self, submission: JobSubmission) -> Result<RegisteredJob, Error> {
+        let JobSubmission { kind, lane, interruption, repository, job, submitted_at } = submission;
         let mut state = lock(&self.inner.state)?;
         if state.closed {
             return Err(ipc(CLOSED));
         }
-        let explicit = job.is_some() && !internal;
+        let explicit = job.is_some();
         let job = match job {
             Some(job) => {
                 validate_job(&job)?;

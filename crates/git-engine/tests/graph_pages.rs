@@ -356,6 +356,7 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
     let commits = fixture.chain(INCREMENTAL_GRAPH_POPULATION);
     assert_eq!(commits.len(), INCREMENTAL_GRAPH_POPULATION);
     assert!(commits.len() > MAX_FIRST_GRAPH_CHECKPOINTS);
+    fixture.repo.set_head("refs/heads/main").unwrap();
     let mut store = GraphPageStore::new(test_limits()).unwrap();
     let mut checkpoints = 0;
     let mut page = store
@@ -375,6 +376,9 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
         )
         .unwrap();
     assert_eq!(page.nodes.len(), INCREMENTAL_GRAPH_PAGE_LIMIT as usize);
+    assert_eq!(page.refs.len(), 1);
+    assert_eq!(page.refs[0].target_sha, commits[commits.len() - 1].to_string());
+    assert!(page.refs[0].is_head);
     assert!(page.has_more);
     assert!(checkpoints >= page.nodes.len());
     assert!(checkpoints <= MAX_FIRST_GRAPH_CHECKPOINTS);
@@ -399,6 +403,9 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
                 || Ok(()),
             )
             .unwrap();
+        assert_eq!(page.refs.len(), 1);
+        assert_eq!(page.refs[0].target_sha, commits[commits.len() - 1].to_string());
+        assert!(page.refs[0].is_head);
     }
     assert_eq!(actual.len(), commits.len());
     assert_eq!(actual, commits.iter().rev().map(Oid::to_string).collect::<Vec<_>>());

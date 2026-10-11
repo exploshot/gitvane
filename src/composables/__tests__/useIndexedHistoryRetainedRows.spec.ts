@@ -35,8 +35,8 @@ function range(snapshot: string, start: number, nodes: CommitNode[]) {
 it('keeps the previous rows displayable until a restarted index delivers fresh ones', async () => {
   let deliverFresh!: () => void
   commands.getCommitIndexStatus
-    .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'first', indexedCount: 1, totalCount: 1, isComplete: true } })
-    .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'second', indexedCount: 1, totalCount: 1, isComplete: true } })
+    .mockResolvedValueOnce({ status: 'ok', data: { refs: [], snapshot: 'first', indexedCount: 1, totalCount: 1, isComplete: true } })
+    .mockResolvedValueOnce({ status: 'ok', data: { refs: [], snapshot: 'second', indexedCount: 1, totalCount: 1, isComplete: true } })
   commands.getCommitRange.mockImplementation((_path: string, { snapshot, start }: { snapshot: string; start: number }) => snapshot === 'first'
     ? Promise.resolve(range(snapshot, start, [node(OLD_SHA, 'old')]))
     : new Promise(resolve => { deliverFresh = () => resolve(range(snapshot, start, [node(NEW_SHA, 'new')])) }))
@@ -64,7 +64,7 @@ it('keeps the previous rows displayable until a restarted index delivers fresh o
 })
 
 it('drops retained rows when the repository itself changes', async () => {
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'first', indexedCount: 1, totalCount: 1, isComplete: true } })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'first', indexedCount: 1, totalCount: 1, isComplete: true } })
   commands.getCommitRange.mockImplementation((_path: string, { snapshot, start }: { snapshot: string; start: number }) => Promise.resolve(range(snapshot, start, [node(OLD_SHA, 'old')])))
   const path = ref('/repo')
   const scope = effectScope()
@@ -90,7 +90,7 @@ it('registers indexing as a background task that settles when the index complete
   await vi.advanceTimersByTimeAsync(0)
   expect(tasks.tasks.filter(task => task.kind === 'indexing')).toHaveLength(0)
   expect(tasks.failures.map(failure => [failure.kind, failure.repoPath, failure.message])).toEqual([['indexing', '/repo', 'index unavailable']])
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'first', indexedCount: 1, totalCount: 1, isComplete: true } })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'first', indexedCount: 1, totalCount: 1, isComplete: true } })
   tasks.retry(tasks.failures[0]!.id)
   expect(tasks.failures).toHaveLength(0)
   await vi.advanceTimersByTimeAsync(SETTLE_MS)

@@ -21,7 +21,7 @@ const VIEWPORT_HEIGHT = 560
 const EXPECTED_MOUNTED_ROWS = Math.ceil(VIEWPORT_HEIGHT / INDEX_ROW_HEIGHT) + INDEX_VISIBLE_ROW_PADDING
 
 it('seeks into million-commit history with bounded IPC ranges and mounted rows', async () => {
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'scale', indexedCount: COMMIT_COUNT, totalCount: COMMIT_COUNT, isComplete: true } })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'scale', indexedCount: COMMIT_COUNT, totalCount: COMMIT_COUNT, isComplete: true } })
   commands.getCommitRange.mockImplementation(async (_path, { snapshot, start, count }) => ({ status: 'ok', data: {
     snapshot, start, layoutPending: false, indexedCount: COMMIT_COUNT, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => ({ ...childCommit, sha: (start + offset).toString(16).padStart(40, '0'), parents: [], summary: `Commit ${start + offset}` })),
@@ -72,4 +72,45 @@ it('seeks into million-commit history with bounded IPC ranges and mounted rows',
   expect(ranges.some(([, { start, count }]) => start <= DEEP_ROW && start + count > DEEP_ROW)).toBe(true)
   expect(ranges.every(([, { count }]) => count > 0 && count <= INDEX_RANGE_LIMIT)).toBe(true)
   expect(ranges.reduce((total, [, { count }]) => total + count, 0)).toBeLessThanOrEqual(INDEX_CACHE_LIMIT)
+})
+
+it('draws indexed rows with snapshot refs while repository refs are stale', async () => {
+  const oldHead = { ...childCommit, sha: '1'.repeat(40), parents: [] }
+  const newHead = { ...childCommit, sha: '2'.repeat(40), parents: [oldHead.sha] }
+  const oldTopic = { ...childCommit, sha: '3'.repeat(40), parents: [] }
+  const newTopic = { ...childCommit, sha: '4'.repeat(40), parents: [oldTopic.sha] }
+  const oldBranch = { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch' as const,
+    remoteName: null, targetSha: oldHead.sha, isHead: true, upstream: null, ahead: 0, behind: 0 }
+  const oldTopicBranch = { ...oldBranch, name: 'topic', fullName: 'refs/heads/topic', targetSha: oldTopic.sha, isHead: false }
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    snapshot: 'new-rows', refs: [
+      { fullName: oldBranch.fullName, targetSha: newHead.sha, isHead: true },
+      { fullName: oldTopicBranch.fullName, targetSha: newTopic.sha, isHead: false },
+    ],
+    indexedCount: 4, totalCount: 4, isComplete: true,
+  } })
+  commands.getCommitRange.mockResolvedValue({ status: 'ok', data: {
+    snapshot: 'new-rows', start: 0, indexedCount: 4, isComplete: true, layoutPending: false,
+    nodes: [newHead, newTopic, oldHead, oldTopic], layout: [newHead, newTopic, oldHead, oldTopic].map((node, row) => ({ sha: node.sha, row, lane: 0, edges: [] })),
+  } })
+  const pinia = createPinia()
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'stale-refs', seedFilter: null,
+      commits: [oldHead, oldTopic], layout: [oldHead, oldTopic].map((node, row) => ({ sha: node.sha, row, lane: 0, edges: [] })),
+      refsBySha: new Map([[oldHead.sha, [oldBranch]], [oldTopic.sha, [oldTopicBranch]]]), selectedSha: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [pinia], stubs: {
+      GcCommitGraphCanvas: true,
+      GcCommitGraphRow: { props: ['commit', 'refs'], template: '<div :data-commit-sha="commit.sha" :data-ref-count="refs.length" :data-head="refs.some(ref => ref.isHead)" :data-label="refs[0]?.name" />' },
+    } },
+  })
+  await vi.advanceTimersByTimeAsync(250)
+  expect(wrapper.get(`[data-commit-sha="${newHead.sha}"]`).attributes('data-head')).toBe('true')
+  expect(wrapper.get(`[data-commit-sha="${newTopic.sha}"]`).attributes('data-label')).toBe('topic')
+  expect(wrapper.get(`[data-commit-sha="${oldHead.sha}"]`).attributes('data-ref-count')).toBe('0')
+  expect(wrapper.get(`[data-commit-sha="${oldTopic.sha}"]`).attributes('data-ref-count')).toBe('0')
+  expect(wrapper.props('refsBySha').get(oldHead.sha)).toEqual([oldBranch])
 })

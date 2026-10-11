@@ -26,6 +26,9 @@ const INSIGHT_SNAPSHOT_BYTES: usize = 64;
 const FILE_PATH_BYTES: usize = 4096;
 const SHA_LENGTHS: [usize; 2] = [40, 64];
 const REF_PREFIX: &str = "refs/";
+const LOCAL_REF_PREFIX: &str = "refs/heads/";
+const REMOTE_REF_PREFIX: &str = "refs/remotes/";
+const TAG_REF_PREFIX: &str = "refs/tags/";
 const INVALID_REQUEST: &str = "indexed history request is invalid";
 const INVALID_RESPONSE: &str = "indexed history response is invalid";
 
@@ -53,6 +56,23 @@ fn status(value: &HistoryIndexStatus) -> bool {
     snapshot(&value.snapshot)
         && value.total_count.is_none_or(|total| total >= value.indexed_count)
         && (!value.is_complete || value.total_count == Some(value.indexed_count))
+        && value.refs.len() <= FILTER_REFS
+        && value.refs.iter().all(|reference| {
+            valid_seed_ref(&reference.full_name)
+                && (reference.full_name.starts_with(LOCAL_REF_PREFIX)
+                    || reference.full_name.starts_with(REMOTE_REF_PREFIX)
+                    || reference.full_name.starts_with(TAG_REF_PREFIX))
+                && sha(&reference.target_sha)
+                && (!reference.is_head || reference.full_name.starts_with(LOCAL_REF_PREFIX))
+        })
+        && value.refs.iter().filter(|reference| reference.is_head).count() <= 1
+        && value
+            .refs
+            .iter()
+            .map(|reference| reference.full_name.as_str())
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            == value.refs.len()
 }
 fn valid_seed_ref(name: &str) -> bool {
     name.len() <= REF_BYTES

@@ -162,6 +162,7 @@ impl ReadHandler for RemoteInsightsHost {
             }
             RepositoryOperation::Read(ReadOperation::CommitIndexStatus { .. }) => {
                 Ok(RepositoryResult::Read(ReadResult::CommitIndexStatus(HistoryIndexStatus {
+                    refs: Vec::new(),
                     snapshot: INDEX_SNAPSHOT.to_owned(),
                     indexed_count: INDEXED_COUNT,
                     is_complete: !matches!(

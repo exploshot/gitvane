@@ -2756,6 +2756,7 @@ impl GraphPageStore {
         if starts.is_empty() {
             return Ok(GraphPage {
                 snapshot_id: id,
+                refs: session.snapshot.graph_refs(),
                 nodes: Vec::new(),
                 layout: Vec::new(),
                 opening_rails: Vec::new(),
@@ -2811,6 +2812,7 @@ impl GraphPageStore {
         };
         let page = GraphPage {
             snapshot_id: id,
+            refs: session.snapshot.graph_refs(),
             nodes: body.nodes,
             layout: body.layout,
             opening_rails: body.opening_rails,
@@ -2924,6 +2926,7 @@ impl GraphPageStore {
             .ok_or_else(|| invalid("log cursor overflow"))?;
         let mut page = GraphPage {
             snapshot_id: id.clone(),
+            refs: snapshot.graph_refs(),
             nodes,
             layout,
             opening_rails,
@@ -3508,6 +3511,7 @@ impl GraphPageStore {
         };
         let page = GraphPage {
             snapshot_id: id.to_string(),
+            refs: session.snapshot.graph_refs(),
             nodes: session.nodes[start..end].to_vec(),
             layout: session.layout[start..end].to_vec(),
             opening_rails,
@@ -3571,6 +3575,9 @@ fn portable_snapshot_id(session: &GraphPageSession) -> Result<String, Error> {
         hash_field(&mut hasher, tip.name().as_bytes());
         hash_field(&mut hasher, tip.target_oid().as_bytes());
     }
+    let head = serde_json::to_vec(&session.snapshot.head_ref_name())
+        .map_err(|error| invalid(&format!("graph head serialization failed: {error}")))?;
+    hash_field(&mut hasher, &head);
     let mut shallow: Vec<_> = session.snapshot.shallow_boundaries().collect();
     shallow.sort_unstable();
     hash_field(&mut hasher, &(shallow.len() as u64).to_be_bytes());
@@ -3603,6 +3610,9 @@ fn streamed_log_snapshot_id(
         hash_field(&mut hasher, tip.name().as_bytes());
         hash_field(&mut hasher, tip.target_oid().as_bytes());
     }
+    let head = serde_json::to_vec(&snapshot.head_ref_name())
+        .map_err(|error| invalid(&format!("graph head serialization failed: {error}")))?;
+    hash_field(&mut hasher, &head);
     let mut shallow: Vec<_> = snapshot.shallow_boundaries().collect();
     shallow.sort_unstable();
     hash_field(&mut hasher, &(shallow.len() as u64).to_be_bytes());

@@ -4,12 +4,13 @@ import { errorMessage } from '@/utils/ipcError'
 import { appendPendingEdge } from '@/composables/graphPendingEdges'
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { graphPinFor } from '@/composables/graphPin'
+import { graphPageRefsBySha, isGraphPageRef } from '@/composables/graphPageRefs'
 import { GRAPH_PAGES } from '@/constants/graphPages'
 import { useSettingsStore } from '@/stores/settings'
 import { isGraphLayout, useRepositoryStore } from '@/stores/repository'
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
-import type { GraphCursor, GraphPage, JobId } from '@/types/generated/bindings'
+import type { BranchRef, GraphCursor, GraphPage, GraphPageRef, JobId } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
 
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
@@ -21,6 +22,9 @@ const signature = (value: unknown): boolean => object(value) && typeof value.nam
 export function isGraphPage(value: unknown): value is GraphPage {
   if (!object(value) || !token(value.snapshotId) || typeof value.hasMore !== 'boolean' || !Array.isArray(value.nodes)
     || value.nodes.length > useSettingsStore().settings.performance.graphPageSize || value.hasMore && value.nodes.length === 0) return false
+  if (!Array.isArray(value.refs) || !value.refs.every(isGraphPageRef)) return false
+  const refs = value.refs as GraphPageRef[]
+  if (new Set(refs.map(ref => ref.fullName)).size !== refs.length || refs.filter(ref => ref.isHead).length > 1) return false
   if (value.truncation !== null && value.truncation !== 'nodeBudgetExhausted' && value.truncation !== 'responseSizeBudgetExhausted') return false
   if (value.hasMore !== (value.nextCursor !== null)) return false
   if (value.nextCursor !== null && (!object(value.nextCursor) || value.nextCursor.snapshotId !== value.snapshotId || !token(value.nextCursor.position))) return false
@@ -38,7 +42,9 @@ export function useGraphPages() {
   const more = ref(true)
   const truncated = ref(false)
   const cursor = shallowRef<GraphCursor | null>(null)
+  const refsBySha = shallowRef<Map<string, BranchRef[]> | null>(null)
   let snapshot: string | null = null
+  let snapshotRefs: GraphPageRef[] | null = null
   let generation = 0
   let disposed = false
   const queryKey = `history-pages-${crypto.randomUUID()}`
@@ -71,7 +77,7 @@ export function useGraphPages() {
   function reset(): void {
     void stop(false)
     initialized.value = false; more.value = true; truncated.value = false
-    cursor.value = null; snapshot = null; error.value = null
+    cursor.value = null; snapshot = null; snapshotRefs = null; refsBySha.value = null; error.value = null
     pendingEdges = new Map()
     ownedGraph = repository.commitGraph; ownedScope = scope()
   }
@@ -119,6 +125,7 @@ export function useGraphPages() {
         if (result.status === 'error') { error.value = result.error.message; return false }
         const page = result.data
         if (!isGraphPage(page) || snapshot !== null && snapshot !== page.snapshotId
+          || snapshotRefs !== null && JSON.stringify(snapshotRefs) !== JSON.stringify(page.refs)
           || requestedCursor !== null && page.nextCursor?.position === requestedCursor.position) throw new Error(GRAPH_PAGES.invalid)
         const previousLayout = initialized.value ? repository.commitGraphLayout : []
         if (previous.length + page.nodes.length > performance.graphNodeLimit) throw new Error(GRAPH_PAGES.invalid)
@@ -127,7 +134,7 @@ export function useGraphPages() {
           if (ids.has(node.sha)) throw new Error(GRAPH_PAGES.invalid)
           ids.add(node.sha)
         }
-        snapshot = page.snapshotId; cursor.value = page.nextCursor
+        snapshot = page.snapshotId; snapshotRefs = page.refs; cursor.value = page.nextCursor
         more.value = page.hasMore; truncated.value = page.truncation !== null
         const layout = previousLayout.concat(page.layout.map((row, index) => ({ ...row, row: previous.length + index })))
         const nextPending = new Map(pendingEdges)
@@ -149,6 +156,7 @@ export function useGraphPages() {
         })
         pendingEdges = nextPending
         ownedGraph = markRaw(previous.concat(page.nodes))
+        refsBySha.value = graphPageRefsBySha(page.refs, repository.branches)
         repository.commitGraph = ownedGraph
         repository.commitGraphLayout = markRaw(layout)
         initialized.value = true
@@ -185,6 +193,6 @@ export function useGraphPages() {
   }, { flush: 'post', immediate: true })
   function restart(): Promise<boolean> { reset(); return loadMore() }
   onScopeDispose(() => { disposed = true; void stop(false) })
-  return { busy, error, initialized, more, truncated, loadMore, cancel, restart,
+  return { busy, error, initialized, more, truncated, refsBySha, loadMore, cancel, restart,
     message: computed(() => busy.value ? GRAPH_PAGES.loading : !initialized.value ? null : more.value ? null : truncated.value ? GRAPH_PAGES.limited : GRAPH_PAGES.complete) }
 }

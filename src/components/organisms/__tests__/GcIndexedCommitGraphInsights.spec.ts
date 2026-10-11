@@ -111,7 +111,7 @@ function graph() {
 
 function readyHistory(): void {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
-    snapshot: 'snapshot', indexedCount: commits.length, totalCount: commits.length, isComplete: true,
+    refs: [], snapshot: 'snapshot', indexedCount: commits.length, totalCount: commits.length, isComplete: true,
   } })
   commands.getCommitRange.mockImplementation(async (_repo, { snapshot, start, count }) => ({ status: 'ok', data: {
     snapshot, start, indexedCount: commits.length, isComplete: true, layoutPending: false,
@@ -119,7 +119,7 @@ function readyHistory(): void {
   } }))
   insights.dateMap.mockResolvedValue({ status: 'ready', data: COMMIT_DATE_MAP })
   insights.dateSelection.mockResolvedValue({ status: 'ready', data: {
-    snapshot: 'snapshot', indexedCount: commits.length,
+    refs: [], snapshot: 'snapshot', indexedCount: commits.length,
     fromTimestamp: MIDDLE_TO_END[0], toTimestamp: MIDDLE_TO_END[1],
     firstPosition: 1, lastPosition: 2,
   } })
@@ -310,7 +310,7 @@ it('removes loaded row heat after a later heat range becomes unavailable', async
 it('removes row heat and date selection when a date read becomes unavailable', async () => {
   readyHistory()
   insights.dateSelection.mockResolvedValueOnce({ status: 'ready', data: {
-    snapshot: 'snapshot', indexedCount: commits.length,
+    refs: [], snapshot: 'snapshot', indexedCount: commits.length,
     fromTimestamp: MIDDLE_TO_END[0], toTimestamp: MIDDLE_TO_END[1],
     firstPosition: 1, lastPosition: 2,
   } }).mockResolvedValueOnce({ status: 'unavailable', data: { reason: 'remoteSession' } })
@@ -388,7 +388,7 @@ it('ignores an old heat failure after insights are restarted', async () => {
 it('rejects an inconsistent minimap response before showing repository data', async () => {
   readyHistory()
   insights.dateMap.mockResolvedValue({ status: 'ready', data: {
-    snapshot: 'snapshot', indexedCount: commits.length, earliestTimestamp: 100,
+    refs: [], snapshot: 'snapshot', indexedCount: commits.length, earliestTimestamp: 100,
     latestTimestamp: 300, bins: [{ startTimestamp: 100, count: 1 }],
   } })
   const wrapper = graph()
@@ -445,7 +445,7 @@ it('hides out-of-range commits inside a nonmonotonic history span', async () => 
   } }))
   insights.dateMap.mockResolvedValue({ status: 'ready', data: COMMIT_DATE_MAP })
   insights.dateSelection.mockResolvedValue({ status: 'ready', data: {
-    snapshot: 'snapshot', indexedCount: commits.length,
+    refs: [], snapshot: 'snapshot', indexedCount: commits.length,
     fromTimestamp: START_TO_MIDDLE[0], toTimestamp: START_TO_MIDDLE[1],
     firstPosition: 0, lastPosition: 2,
   } })
@@ -466,7 +466,7 @@ it('hides out-of-range commits inside a nonmonotonic history span', async () => 
 it('keeps overlay requests and mounted rows bounded at the 100k history fixture', async () => {
   readyHistory()
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
-    snapshot: 'snapshot', indexedCount: SCALE_COMMITS, totalCount: SCALE_COMMITS, isComplete: true,
+    refs: [], snapshot: 'snapshot', indexedCount: SCALE_COMMITS, totalCount: SCALE_COMMITS, isComplete: true,
   } })
   commands.getCommitRange.mockImplementation(async (_repo, { snapshot, start, count }) => {
     const nodes = Array.from({ length: Math.min(count, SCALE_COMMITS - start) }, (_, offset) => ({
@@ -478,7 +478,7 @@ it('keeps overlay requests and mounted rows bounded at the 100k history fixture'
     } }
   })
   insights.dateMap.mockResolvedValue({ status: 'ready', data: {
-    snapshot: 'snapshot', indexedCount: SCALE_COMMITS, earliestTimestamp: 100,
+    refs: [], snapshot: 'snapshot', indexedCount: SCALE_COMMITS, earliestTimestamp: 100,
     latestTimestamp: 100, bins: [{ startTimestamp: 100, count: SCALE_COMMITS }],
   } })
   const wrapper = graph()

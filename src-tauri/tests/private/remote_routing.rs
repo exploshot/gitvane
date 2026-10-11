@@ -315,6 +315,7 @@ impl Script {
             }),
             ReadOperation::CommitIndexStatus { .. } => {
                 ReadResult::CommitIndexStatus(HistoryIndexStatus {
+                    refs: Vec::new(),
                     snapshot: SNAPSHOT.to_owned(),
                     indexed_count: INDEXED_COUNT,
                     is_complete: true,
@@ -325,6 +326,7 @@ impl Script {
                 self.blocked.notify_one();
                 self.gate.notified().await;
                 ReadResult::CommitIndexProgress(HistoryIndexStatus {
+                    refs: Vec::new(),
                     snapshot,
                     indexed_count: INDEXED_COUNT,
                     is_complete: true,

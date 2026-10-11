@@ -62,6 +62,7 @@ fn populated_status(
     assert_eq!(range.nodes.len(), 1);
     assert_eq!(range.nodes[0].summary, "retained indexed row");
     Ok(shared_types::HistoryIndexStatus {
+        refs: Vec::new(),
         snapshot: status.snapshot,
         indexed_count: status.indexed_count,
         is_complete: status.is_complete,

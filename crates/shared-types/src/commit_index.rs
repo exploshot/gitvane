@@ -1,4 +1,4 @@
-use crate::{CommitNode, GraphLayoutRow};
+use crate::{CommitNode, GraphLayoutRow, GraphPageRef};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +24,7 @@ pub struct CommitRange {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HistoryIndexStatus {
     pub snapshot: String,
+    pub refs: Vec<GraphPageRef>,
     pub indexed_count: u64,
     pub is_complete: bool,
     pub total_count: Option<u64>,

@@ -19,7 +19,7 @@ function node(index: number): CommitNode {
   return { sha: index.toString(16).padStart(40, '0'), parents: [], author: signature, committer: signature, summary: `Commit ${index}`, body: null }
 }
 function page(nodes: CommitNode[], position: string | null, snapshotId = 'snapshot-a'): GraphPage {
-  return { snapshotId, nodes, layout: nodes.map((node, row) => ({ sha: node.sha, row, lane: 0, edges: [] })), openingRails: [], nextCursor: position === null ? null : { snapshotId, position }, hasMore: position !== null, truncation: null }
+  return { snapshotId, refs: [], nodes, layout: nodes.map((node, row) => ({ sha: node.sha, row, lane: 0, edges: [] })), openingRails: [], nextCursor: position === null ? null : { snapshotId, position }, hasMore: position !== null, truncation: null }
 }
 function respond(value: GraphPage) { return { status: 'ok', data: value } }
 function setup(nodes: CommitNode[] = []) {
@@ -33,6 +33,28 @@ beforeEach(() => { setActivePinia(createPinia()); clearGraphSeedFilters(); vi.re
 afterEach(() => { for (const scope of scopes.splice(0)) scope.stop() })
 
 describe('history snapshot paging', () => {
+  it('publishes page rows with their captured refs before repository refs catch up', async () => {
+    const oldHead = node(1)
+    const oldTopic = node(2)
+    const newHead = node(3)
+    const newTopic = node(4)
+    const { repository, pages } = setup([oldHead, oldTopic])
+    repository.branches = [
+      { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: oldHead.sha, isHead: true, upstream: null, ahead: 0, behind: 0 },
+      { name: 'topic', fullName: 'refs/heads/topic', kind: 'localBranch', remoteName: null, targetSha: oldTopic.sha, isHead: false, upstream: null, ahead: 0, behind: 0 },
+    ]
+    getCommitGraphPage.mockResolvedValueOnce(respond({ ...page([newHead, newTopic, oldHead, oldTopic], null), refs: [
+      { fullName: 'refs/heads/main', targetSha: newHead.sha, isHead: true },
+      { fullName: 'refs/heads/topic', targetSha: newTopic.sha, isHead: false },
+    ] }))
+    expect(await pages.loadMore()).toBe(true)
+    expect(repository.branches[0]?.targetSha).toBe(oldHead.sha)
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([newHead.sha, newTopic.sha, oldHead.sha, oldTopic.sha])
+    expect(pages.refsBySha.value?.get(oldHead.sha)).toBeUndefined()
+    expect(pages.refsBySha.value?.get(oldTopic.sha)).toBeUndefined()
+    expect(pages.refsBySha.value?.get(newHead.sha)?.[0]?.isHead).toBe(true)
+    expect(pages.refsBySha.value?.get(newTopic.sha)?.[0]?.name).toBe('topic')
+  })
   it('uses the saved page size at the request source', async () => {
     useSettingsStore().settings.performance.graphPageSize = 100
     const { pages } = setup()
@@ -169,6 +191,8 @@ describe('history snapshot paging', () => {
     expect(isGraphPage({ ...valid, hasMore: 'yes' })).toBe(false)
     expect(isGraphPage({ ...valid, nextCursor: undefined })).toBe(false)
     expect(isGraphPage({ ...valid, nodes: [] })).toBe(false)
+    expect(isGraphPage({ ...valid, refs: undefined })).toBe(false)
+    expect(isGraphPage({ ...valid, refs: [{ fullName: 'refs/heads/main', targetSha: node(1).sha, isHead: true }, { fullName: 'refs/heads/topic', targetSha: node(1).sha, isHead: true }] })).toBe(false)
     expect(isGraphPage({ ...valid, truncation: 'invented' })).toBe(false)
     expect(isGraphPage({ ...valid, openingRails: ["invalid"] })).toBe(false)
     expect(isGraphPage({ ...valid, nodes: [{ ...node(1), author: null }] })).toBe(false)

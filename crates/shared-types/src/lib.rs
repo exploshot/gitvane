@@ -1031,12 +1031,21 @@ pub enum GraphTruncation {
 #[serde(rename_all = "camelCase")]
 pub struct GraphPage {
     pub snapshot_id: String,
+    pub refs: Vec<GraphPageRef>,
     pub nodes: Vec<CommitNode>,
     pub layout: Vec<GraphLayoutRow>,
     pub opening_rails: Vec<Option<usize>>,
     pub next_cursor: Option<GraphCursor>,
     pub has_more: bool,
     pub truncation: Option<GraphTruncation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphPageRef {
+    pub full_name: String,
+    pub target_sha: String,
+    pub is_head: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

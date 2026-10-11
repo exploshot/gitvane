@@ -129,7 +129,7 @@ function formatted(value: number, unit: NumericSettingUnit): string {
       </section>
       <section v-else-if="section.id === 'sandboxing'" class="gc-settings-effect-card">
         <h3>{{ SANDBOX_SETTINGS_COPY.liveGroup }}</h3>
-        <GcStatusPill v-if="sandboxBackend" :tone="sandboxBackend === SANDBOX_SETTINGS_COPY.unavailable ? 'neutral' : 'passed'" :label="sandboxBackend" />
+        <GcStatusPill v-if="sandboxBackend" :tone="sandboxBackend === SANDBOX_SETTINGS_COPY.unavailable ? 'neutral' : 'success'" :label="sandboxBackend" />
         <template v-if="loaded">
           <h3 class="gc-settings-effect-subheading">{{ SANDBOX_SETTINGS_COPY.liveNetwork }}</h3>
           <p class="gc-settings-description">{{ networkPolicy }}</p>

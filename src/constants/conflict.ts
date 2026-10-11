@@ -125,9 +125,9 @@ export const CONFLICT_COPY = {
 
 export const CONFLICT_CASE_TONES = {
   bothModified: 'neutral',
-  addAdd: 'draft',
-  modifyDelete: 'failed',
-  deleteModify: 'failed',
+  addAdd: 'neutral',
+  modifyDelete: 'danger',
+  deleteModify: 'danger',
 } as const satisfies Record<ConflictCase, StatusTone>
 
 export const CONFLICT_SIDE_TONES = {

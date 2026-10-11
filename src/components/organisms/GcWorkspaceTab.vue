@@ -2,9 +2,7 @@
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, ref } from 'vue'
 
-import GcAgentCountBadge from '@/components/atoms/GcAgentCountBadge.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcRemoteHostChip from '@/components/atoms/GcRemoteHostChip.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { remoteConnectionLabel, remoteConnectionTone } from '@/composables/remoteConnectionPresentation'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
@@ -12,7 +10,7 @@ import { workspaceTabDisplayLabel } from '@/composables/workspaceTabPresentation
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { matchesKeyboardShortcut, MOVE_TAB_LEFT_SHORTCUT, MOVE_TAB_RIGHT_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { REMOTE_CONNECTION_PRESENTATION_COPY, WORKSPACE_TAB_REMOTE_FALLBACK_HOST } from '@/constants/remoteConnect'
-import { STATUS_TONES, type StatusTone } from '@/constants/shell'
+import type { StatusTone } from '@/constants/shell'
 import {
   REPOSITORY_TAB_KIND,
   TAB_MOVE_LEFT_DELTA,
@@ -21,6 +19,7 @@ import {
   WORKSPACE_TAB_CLOSE_HIDDEN_CLASS,
   WORKSPACE_TAB_CLOSE_VISIBLE_CLASSES,
   WORKSPACE_TAB_COPY,
+  WORKSPACE_TAB_AGENT_BADGE_COPY,
   WORKSPACE_TAB_DRAGGING_CLASSES,
   WORKSPACE_TAB_DRAG_TRANSITION_CLASS,
   WORKSPACE_TAB_ICONS,
@@ -53,7 +52,7 @@ const record = computed(() => connections.recordFor(repositoryPath.value))
 const displayLabel = computed(() => workspaceTabDisplayLabel(props.tab, record.value))
 const hostLabel = computed(() => record.value?.host ?? WORKSPACE_TAB_REMOTE_FALLBACK_HOST)
 const healthLabel = computed(() => record.value === null ? REMOTE_CONNECTION_PRESENTATION_COPY.disconnected : remoteConnectionLabel(record.value.health))
-const healthTone = computed<StatusTone>(() => record.value === null ? 'failed' : remoteConnectionTone(record.value.health))
+const healthTone = computed<StatusTone>(() => record.value === null ? 'danger' : remoteConnectionTone(record.value.health))
 // see NGG-244: no per-tab agent-count IPC yet - crates/agents is a placeholder.
 const agentCount = 0
 
@@ -115,10 +114,10 @@ defineExpose({ focus })
       <span class="min-w-0 truncate">{{ displayLabel }}</span>
     </GcButton>
     <div v-if="showStatus" data-ui="workspace-tab-status" :class="[WORKSPACE_TAB_STATUS_LAYOUT_CLASSES, remote ? WORKSPACE_TAB_REMOTE_STATUS_LAYOUT_CLASSES : '']">
-      <GcRemoteHostChip v-if="remote" :host="hostLabel" />
-      <span v-if="remote" data-ui="workspace-tab-health" role="status" :aria-label="healthLabel" :title="healthLabel" :class="STATUS_TONES[healthTone]" class="h-gc-8 w-gc-8 shrink-0 rounded-full" />
+      <GcStatusPill v-if="remote" data-ui="remote-host-chip" tone="info" icon="remote" :label="hostLabel" class="min-w-0 flex-1" />
+      <GcStatusPill v-if="remote" data-ui="workspace-tab-health" role="status" :aria-label="healthLabel" :title="healthLabel" :tone="healthTone" label="" dot />
       <GcStatusPill v-else data-ui="workspace-tab-local" tone="neutral" :label="REPOSITORY_COPY.local" />
-      <GcAgentCountBadge :count="agentCount" />
+      <GcStatusPill v-if="agentCount > 0" data-ui="agent-count-badge" tone="neutral" icon="agents" :label="String(agentCount)" :aria-label="WORKSPACE_TAB_AGENT_BADGE_COPY.label(agentCount)" />
     </div>
     <GcButton size="iconSmall" variant="icon"
       type="button"

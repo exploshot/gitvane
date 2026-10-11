@@ -19,9 +19,9 @@ export function leaseStatusTone(status: AgentLeaseStatus): StatusTone {
   switch (status) {
     case 'active':
     case 'draining':
-      return 'running'
+      return 'warning'
     case 'broken':
-      return 'failed'
+      return 'danger'
     case 'expired':
     case 'ownerClosed':
       return 'neutral'

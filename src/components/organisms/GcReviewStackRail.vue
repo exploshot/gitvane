@@ -3,8 +3,8 @@ import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, ref, watch } from 'vue'
 
-import GcReviewBadge from '@/components/atoms/GcReviewBadge.vue'
-import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY as routeCopy, REVIEW_PRIORITY_ORDER, REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_FILE_WINDOW_OVERSCAN, REVIEW_STACK_FILE_WINDOW_THRESHOLD, REVIEW_STACK_RAIL_MAX_HEIGHT_PX, REVIEW_STACK_ROW_HEIGHT_PX, REVIEW_STACK_WINDOW_OVERSCAN, REVIEW_STACK_WINDOW_THRESHOLD } from '@/constants/reviewAnalysis'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
+import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY as routeCopy, REVIEW_PRIORITY_ORDER, REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_FILE_WINDOW_OVERSCAN, REVIEW_STACK_FILE_WINDOW_THRESHOLD, REVIEW_STACK_RAIL_MAX_HEIGHT_PX, REVIEW_STACK_ROW_HEIGHT_PX, REVIEW_STACK_WINDOW_OVERSCAN, REVIEW_STACK_WINDOW_THRESHOLD, REVIEW_CHANGE_KIND_GROUPS, REVIEW_CHANGE_KIND_LABELS, REVIEW_KIND_TONES, REVIEW_PRIORITY_LABELS, REVIEW_PRIORITY_TONES } from '@/constants/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import type { ReviewPageRecovery } from '@/stores/reviewAnalysis'
@@ -183,7 +183,7 @@ watch(() => props.selectedStackId, (id) => {
         <span v-if="row.stack && row.id === selectedStackId" class="review-stack-explanation" :title="row.stack.explanation">{{ row.stack.explanation }}</span>
         <span v-if="row.stack === null && !row.pending && !pageLoading[row.index]" class="review-stack-counts" :title="routeCopy.pageLoad">{{ routeCopy.pageLoad }}</span>
         <span v-if="row.stack" class="review-stack-meta">
-          <GcReviewBadge variant="priority" :value="row.priority" />
+          <GcStatusPill :tone="REVIEW_PRIORITY_TONES[row.priority]" :label="REVIEW_PRIORITY_LABELS[row.priority]" :data-review-priority="row.priority" />
           <span class="review-stack-counts" :title="copy.stackCounts(row.fileCount, row.changedLineCount)">{{ copy.stackCounts(row.fileCount, row.changedLineCount) }}</span>
           <span class="review-stack-counts" data-review-progress :title="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)">{{ REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total) }}</span>
         </span>
@@ -210,7 +210,7 @@ watch(() => props.selectedStackId, (id) => {
       <div v-if="fileWindowStart" :style="{ height: `${fileWindowStart * REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
       <GcButton unstyled v-for="row in visibleFiles" :key="row.file.id" type="button" class="review-stack-file" :data-review-file="row.file.id" :data-reviewed="row.read" :aria-current="row.file.id === selectedFileId ? 'true' : undefined" :style="{ height: `${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" :title="row.file.path" @click="emit('selectFile', row.file)">
         <span class="review-stack-file-path">{{ row.file.path }}</span>
-        <span class="review-stack-meta"><GcReviewBadge variant="priority" :value="row.file.reviewPriority" /><GcReviewBadge variant="kind" :value="row.file.changeKind" /></span>
+        <span class="review-stack-meta"><GcStatusPill :tone="REVIEW_PRIORITY_TONES[row.file.reviewPriority]" :label="REVIEW_PRIORITY_LABELS[row.file.reviewPriority]" :data-review-priority="row.file.reviewPriority" /><GcStatusPill :tone="REVIEW_KIND_TONES[REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]]" :label="REVIEW_CHANGE_KIND_LABELS[row.file.changeKind]" :data-review-kind="row.file.changeKind" :data-review-kind-group="REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]" /></span>
         <span class="review-stack-meta"><span v-if="row.changes">{{ row.changes }}</span><span v-if="row.folded">{{ REVIEW_DETAIL_PANE_COPY.folded(row.folded) }}</span><span v-if="row.read">{{ REVIEW_DETAIL_PANE_COPY.reviewProgress(1, 1) }}</span></span>
       </GcButton>
       <div v-if="fileWindowEnd < currentFiles.length" :style="{ height: `${(currentFiles.length - fileWindowEnd) * REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />

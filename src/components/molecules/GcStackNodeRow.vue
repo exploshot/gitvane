@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { STACK_OUTCOME_LABELS, STACK_OUTCOME_COLORS, STACK_VERDICT_COLORS, STACK_ROW_COPY, STACK_VERDICT_EXPLAINERS } from '@/constants/stackView'
+import { STACK_OUTCOME_LABELS, STACK_OUTCOME_TONES, STACK_VERDICT_COLORS, STACK_ROW_COPY, STACK_VERDICT_EXPLAINERS } from '@/constants/stackView'
 
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import {
@@ -121,9 +121,9 @@ const resolutionProvenance = computed(() => props.resolutionTier === 'structural
       :tone="STACK_JOIN_GATE_TONES[joinGate]" :label="STACK_JOIN_GATE_LABELS[joinGate]"
       :title="joinExplanation"
     />
-    <GcStatusPill v-if="!historical && skipped" :data-stack-skipped="branchName" tone="running" :label="STACK_COPY.skippedBranch" :title="STACK_ROW_COPY.skippedExplainer" />
+    <GcStatusPill v-if="!historical && skipped" :data-stack-skipped="branchName" tone="warning" :label="STACK_COPY.skippedBranch" :title="STACK_ROW_COPY.skippedExplainer" />
     <GcStatusPill v-else-if="!historical && stateLabel !== undefined" data-stack-current-state tone="neutral" :label="stateLabel" :title="STACK_ROW_COPY.layerExplainer" />
-    <span v-else-if="!historical && verdict === null && outcome" data-stack-current-state :data-stack-outcome="outcome" class="rounded-full border px-gc-6 text-gc-11_5" :style="{ color: STACK_OUTCOME_COLORS[outcome] }" :title="STACK_ROW_COPY[outcome]">{{ STACK_OUTCOME_LABELS[outcome] }}</span>
+    <GcStatusPill v-else-if="!historical && verdict === null && outcome" data-stack-current-state :data-stack-outcome="outcome" :tone="STACK_OUTCOME_TONES[outcome]" :label="STACK_OUTCOME_LABELS[outcome]" :title="STACK_ROW_COPY[outcome]" />
     <GcStatusPill v-else-if="!historical" :style="verdict === null ? undefined : { color: STACK_VERDICT_COLORS[verdict] }" data-stack-current-state :tone="verdict === null ? 'neutral' : STACK_NODE_VERDICT_TONES[verdict]" :label="verdict === null ? STACK_COPY.nodeNotChecked : STACK_NODE_VERDICT_LABELS[verdict]" :title="verdict === null ? STACK_COPY.nodeNotChecked : STACK_VERDICT_EXPLAINERS[verdict]" />
   </component>
 </template>

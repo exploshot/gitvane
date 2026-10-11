@@ -2,7 +2,8 @@
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
-import GcReviewBadge from '@/components/atoms/GcReviewBadge.vue'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
+import { REVIEW_CHANGE_KIND_GROUPS, REVIEW_CHANGE_KIND_LABELS, REVIEW_KIND_TONES, REVIEW_PRIORITY_LABELS, REVIEW_PRIORITY_TONES } from '@/constants/reviewAnalysis'
 import { buildReviewConstellation, reviewCanvasSectionNodeId } from '@/composables/useReviewConstellationLayout'
 import { REVIEW_DETAIL_PANE_COPY as copy, REVIEW_ROLE_LABELS, REVIEW_SIGNAL_LABELS, REVIEW_RELATION_LABELS } from '@/constants/reviewDetailPane'
 import type { ReviewAnalysis, ReviewNodeId } from '@/types/generated/bindings'
@@ -127,7 +128,7 @@ const signals = computed(() => selected.value?.ranking.scoreBreakdown.filter(sig
 
 <template>
   <div v-if="selected && file" class="review-section-context" data-review-section-context>
-    <div class="review-section-badges"><GcReviewBadge variant="kind" :value="selected.changeKind" /><GcReviewBadge variant="priority" :value="selected.reviewPriority" /></div>
+    <div class="review-section-badges"><GcStatusPill :tone="REVIEW_KIND_TONES[REVIEW_CHANGE_KIND_GROUPS[selected.changeKind]]" :label="REVIEW_CHANGE_KIND_LABELS[selected.changeKind]" :data-review-kind="selected.changeKind" :data-review-kind-group="REVIEW_CHANGE_KIND_GROUPS[selected.changeKind]" /><GcStatusPill :tone="REVIEW_PRIORITY_TONES[selected.reviewPriority]" :label="REVIEW_PRIORITY_LABELS[selected.reviewPriority]" :data-review-priority="selected.reviewPriority" /></div>
     <GcSectionHeader variant="panel" :title="section?.title ?? file.path" class="mt-gc-12" />
     <p class="review-section-path">{{ file.path }}<template v-for="range in section?.changedLineRanges ?? []" :key="`${range.side}:${range.lineStart}:${range.lineEnd}`">:{{ copy.lineRange(range.lineStart, range.lineEnd) }}</template></p>
     <p v-if="symbol !== null" class="review-section-symbol">{{ copy.symbol }} <code>{{ symbol }}</code></p>

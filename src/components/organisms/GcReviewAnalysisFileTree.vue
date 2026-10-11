@@ -4,7 +4,7 @@ import { computed } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
-import GcReviewBadge from '@/components/atoms/GcReviewBadge.vue'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcReviewNodeCard from '@/components/organisms/GcReviewNodeCard.vue'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
@@ -13,6 +13,11 @@ import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY as copy,
   REVIEW_DISCLOSURE_ICONS,
+  REVIEW_CHANGE_KIND_GROUPS,
+  REVIEW_CHANGE_KIND_LABELS,
+  REVIEW_KIND_TONES,
+  REVIEW_PRIORITY_LABELS,
+  REVIEW_PRIORITY_TONES,
   reviewLineCoverageLabel,
 } from '@/constants/reviewAnalysis'
 import type {
@@ -118,8 +123,8 @@ function toggle(nodeId: ReviewNodeId): void {
       <GcButton size="micro" variant="ghost" type="button" :disabled="marks.pending || marks.scope === null" :aria-label="fileMarkLabel" :title="fileMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : fileMarkLabel" @click="marks.toggle(fileNode)">{{ fileMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : fileMarkLabel }}</GcButton>
       <div class="review-analysis-file-badges">
         <span v-if="hotspot" class="review-analysis-hotspot" :title="copy.hotspotDetail(hotspot)">{{ copy.hotspotBadge(hotspot) }}</span>
-        <GcReviewBadge variant="kind" :value="file.changeKind" />
-        <GcReviewBadge variant="priority" :value="file.reviewPriority" />
+        <GcStatusPill :tone="REVIEW_KIND_TONES[REVIEW_CHANGE_KIND_GROUPS[file.changeKind]]" :label="REVIEW_CHANGE_KIND_LABELS[file.changeKind]" :data-review-kind="file.changeKind" :data-review-kind-group="REVIEW_CHANGE_KIND_GROUPS[file.changeKind]" />
+        <GcStatusPill :tone="REVIEW_PRIORITY_TONES[file.reviewPriority]" :label="REVIEW_PRIORITY_LABELS[file.reviewPriority]" :data-review-priority="file.reviewPriority" />
       </div>
     </header>
     <div v-if="showSections && expanded && !unavailable" class="review-analysis-sections">

@@ -34,17 +34,17 @@ const tool = computed(() => MODEL_PROVIDER_TOOL_LABELS[props.account.tool])
 const lane = computed(() => MODEL_PROVIDER_LANE_LABELS[props.account.lane])
 const status = computed((): { label: string; tone: StatusTone } => {
   const account = props.account
-  if (props.signingIn) return { label: copy.signingInStatus, tone: 'running' }
+  if (props.signingIn) return { label: copy.signingInStatus, tone: 'warning' }
   if (!account.enabled) return { label: account.running > 0 ? copy.disabledRunning(account.running) : copy.disabled, tone: 'neutral' }
   if (account.availability === 'signedOut') return { label: copy.signedOut, tone: 'neutral' }
-  if (account.availability === 'unavailable') return { label: account.lane === 'subscription' && !props.cliAvailable ? copy.cliMissingStatus : copy.accountStatusUnavailable, tone: 'failed' }
-  if (account.availability === 'unreachable') return { label: copy.unreachable, tone: 'failed' }
+  if (account.availability === 'unavailable') return { label: account.lane === 'subscription' && !props.cliAvailable ? copy.cliMissingStatus : copy.accountStatusUnavailable, tone: 'danger' }
+  if (account.availability === 'unreachable') return { label: copy.unreachable, tone: 'danger' }
   if (account.cooling) {
     const time = new Date(account.cooling.untilMs).toLocaleTimeString(undefined, MODEL_PROVIDER_TIME_OPTIONS)
-    return { label: account.cooling.estimated ? copy.coolingEstimated(time) : copy.cooling(time), tone: 'running' }
+    return { label: account.cooling.estimated ? copy.coolingEstimated(time) : copy.cooling(time), tone: 'warning' }
   }
-  if (account.running > 0) return { label: copy.running(account.running), tone: 'running' }
-  return { label: account.availability === 'signedIn' ? copy.signedIn : copy.availableStatus, tone: 'passed' }
+  if (account.running > 0) return { label: copy.running(account.running), tone: 'warning' }
+  return { label: account.availability === 'signedIn' ? copy.signedIn : copy.availableStatus, tone: 'success' }
 })
 
 function saveLabel(): void {

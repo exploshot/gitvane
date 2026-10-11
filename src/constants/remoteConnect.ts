@@ -288,10 +288,10 @@ export const REMOTE_CONNECTION_PRESENTATION_COPY: Record<RemoteConnectionPresent
 }
 
 export const REMOTE_CONNECTION_TONES: Record<RemoteConnectionPresentationKey, StatusTone> = {
-  connected: 'passed',
-  syncing: 'running',
-  reconnecting: 'running',
-  disconnected: 'failed',
+  connected: 'success',
+  syncing: 'warning',
+  reconnecting: 'warning',
+  disconnected: 'danger',
 }
 
 export const REMOTE_CONNECTION_BANNER_COPY = {

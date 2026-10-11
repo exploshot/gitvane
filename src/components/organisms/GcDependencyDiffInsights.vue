@@ -113,7 +113,7 @@ async function details(identity: DependencyIdentity): Promise<void> {
       >
         <GcStatusPill
           tabindex="0"
-          :tone="insights.onlineEnabled.value ? 'passed' : 'neutral'"
+          :tone="insights.onlineEnabled.value ? 'success' : 'neutral'"
           :label="insights.onlineEnabled.value ? COPY.onlineOn : COPY.onlineOff"
           :aria-describedby="describedBy"
           :data-online="String(insights.onlineEnabled.value)"

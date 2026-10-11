@@ -3,10 +3,15 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcReviewBadge from '@/components/atoms/GcReviewBadge.vue'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import {
   REVIEW_ANALYSIS_COPY as copy,
   REVIEW_DISCLOSURE_ICONS,
+  REVIEW_CHANGE_KIND_GROUPS,
+  REVIEW_CHANGE_KIND_LABELS,
+  REVIEW_KIND_TONES,
+  REVIEW_PRIORITY_LABELS,
+  REVIEW_PRIORITY_TONES,
   REVIEW_NODE_PREVIEW_LINES,
 } from '@/constants/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
@@ -69,8 +74,8 @@ function isSelected(anchor: ReviewAnchor): boolean {
       <GcButton size="content" variant="ghost" type="button" :disabled="marks.pending || marks.scope === null" :aria-label="markLabel" :title="markStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : markLabel" @click="marks.toggle(nodeId)">{{ markStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : markLabel }}</GcButton>
     </header>
     <div class="review-node-meta">
-      <GcReviewBadge variant="kind" :value="section.changeKind" />
-      <GcReviewBadge variant="priority" :value="section.reviewPriority" />
+      <GcStatusPill :tone="REVIEW_KIND_TONES[REVIEW_CHANGE_KIND_GROUPS[section.changeKind]]" :label="REVIEW_CHANGE_KIND_LABELS[section.changeKind]" :data-review-kind="section.changeKind" :data-review-kind-group="REVIEW_CHANGE_KIND_GROUPS[section.changeKind]" />
+      <GcStatusPill :tone="REVIEW_PRIORITY_TONES[section.reviewPriority]" :label="REVIEW_PRIORITY_LABELS[section.reviewPriority]" :data-review-priority="section.reviewPriority" />
     </div>
     <div
       v-if="previewAnchors.length > 0"

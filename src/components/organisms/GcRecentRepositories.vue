@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { storeToRefs } from 'pinia'
@@ -123,7 +124,7 @@ defineExpose({ showAllRepositories })
     <div v-if="repositories.length > 0" class="border-b border-bd2 px-gc-16 pb-gc-14">
       <GcTextInput v-model="query" type="search" :aria-label="WORKSPACE_COPY.filter" :placeholder="WORKSPACE_COPY.filter" class="h-gc-32 w-full rounded-gc-6 border border-bd bg-bg px-gc-10 text-gc-12 text-tx placeholder:text-tx2 outline-none focus:border-ac" />
       <div v-if="statusIssuesOnly || attentionOnly" class="mt-gc-8 flex flex-wrap items-center justify-between gap-gc-8 text-gc-12">
-        <span class="repository-filter-chip">{{ attentionOnly ? WORKSPACE_COPY.attention : DASHBOARD_ATTENTION_COPY.statusFilter }} · {{ attentionOnly ? attentionPathSet.size : statusIssues.length }}</span>
+        <GcStatusPill tone="warning" :label="`${attentionOnly ? WORKSPACE_COPY.attention : DASHBOARD_ATTENTION_COPY.statusFilter} · ${attentionOnly ? attentionPathSet.size : statusIssues.length}`" />
         <GcButton size="text" variant="accentSoft" type="button" @click="showAllRepositories">{{ DASHBOARD_ATTENTION_COPY.clearStatusFilter }}</GcButton>
       </div>
     </div>
@@ -154,7 +155,7 @@ defineExpose({ showAllRepositories })
         @remove="removeRepository(recent.path)"
       >
         <template #status>
-          <span v-if="recent.phase === 'unavailable'" class="repository-unavailable-badge" role="status" :title="recent.detail ?? recent.message">{{ WORKSPACE_COPY.unavailableBadge }}</span>
+          <GcStatusPill v-if="recent.phase === 'unavailable'" data-ui="repository-unavailable-badge" role="status" tone="warning" :label="WORKSPACE_COPY.unavailableBadge" :title="recent.detail ?? recent.message" />
           <span v-else-if="recent.phase !== 'ready'" role="status">{{ recent.message }}</span>
         </template>
         <template #unavailable>{{ WORKSPACE_COPY.unavailable }}</template>
@@ -197,8 +198,6 @@ defineExpose({ showAllRepositories })
 .recent-repositories > :not(.repository-scroll) { flex-shrink: 0; }
 .repository-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; background: linear-gradient(var(--gc-island-background), var(--gc-island-background)) center top / 100% var(--gc-size-16) local no-repeat, linear-gradient(var(--gc-island-background), var(--gc-island-background)) center bottom / 100% var(--gc-size-16) local no-repeat, linear-gradient(var(--gc-bd2), transparent) center top / 100% var(--gc-size-12) scroll no-repeat, linear-gradient(transparent, var(--gc-bd2)) center bottom / 100% var(--gc-size-12) scroll no-repeat; }
 .repository-column-labels { display: none; }
-.repository-filter-chip { display: inline-flex; align-items: center; border: var(--gc-size-1) solid var(--gc-bd2); border-radius: var(--gc-size-12); background: var(--gc-elev); padding: var(--gc-size-4) var(--gc-size-8); color: var(--gc-amber); }
-.repository-unavailable-badge { display: inline-block; border-radius: var(--gc-size-12); background: var(--gc-elev2); padding: var(--gc-size-2) var(--gc-size-6); color: var(--gc-amber); }
 
 @container recent-repositories (min-width: 52rem) {
   .repository-column-labels { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: var(--gc-dashboard-row-columns); gap: var(--gc-size-16); padding: var(--gc-size-8) var(--gc-size-16); background: var(--gc-island-background); color: var(--gc-tx2); font-size: var(--gc-size-11); }

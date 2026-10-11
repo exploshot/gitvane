@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -16,7 +17,7 @@ import GcAgentMap from '@/components/organisms/GcAgentMap.vue'
 import GcAgentWorkerConsole from '@/components/organisms/GcAgentWorkerConsole.vue'
 import GcAgentRunRail from '@/components/organisms/GcAgentRunRail.vue'
 import GcAgentMetrics from '@/components/organisms/GcAgentMetrics.vue'
-import { AGENT_DETAIL_TABS, AGENT_RUN_COPY, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY, AGENT_WORKSPACE_SURFACES } from '@/constants/agentRuns'
+import { AGENT_DETAIL_TABS, AGENT_RUN_COPY, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY, AGENT_WORKSPACE_SURFACES, agentRunGroup } from '@/constants/agentRuns'
 import { LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import type { BusPrincipalId } from '@/types/generated/bindings'
@@ -143,13 +144,9 @@ const {
                       {{ selectedRunId }}
                     </p>
                   </div>
-                  <span
-                    v-if="selectedRun"
-                    class="agents-state"
-                    :data-state="selectedRun.state"
-                  >
-                    {{ selectedRun.state === 'failed' || selectedRun.state === 'recoveryBlocked' ? '' : selectedRun.state }}
-                  </span>
+                  <GcStatusPill v-if="selectedRun" :data-state="selectedRun.state"
+                    :tone="selectedRun.state === 'failed' || selectedRun.state === 'recoveryBlocked' ? 'danger' : selectedRun.state === 'completed' ? 'success' : selectedRun.state === 'running' || selectedRun.state === 'waitingForAccount' || selectedRun.state === 'queued' ? 'warning' : 'accent'"
+                    :label="AGENT_RUN_COPY.groups[agentRunGroup(selectedRun.state)]" />
                 </div>
                 <div
                   v-if="selectedRun"
@@ -497,10 +494,6 @@ const {
 .agents-avatar.large { width: var(--gc-size-36); height: var(--gc-size-36); }
 .agents-run-meta, .agents-run-bottom { font-size: calc(var(--gc-size-11) + var(--gc-ui-font-offset)); color: var(--gc-tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agents-run-bottom > span:last-child { overflow: hidden; text-overflow: ellipsis; }
-.agents-state { display: inline-flex; flex: none; border-radius: var(--gc-size-4); padding: var(--gc-size-2) var(--gc-size-6); background: var(--gc-acbg); color: var(--gc-ac2); font-size: calc(var(--gc-size-11) + var(--gc-ui-font-offset)); }
-.agents-state[data-state="running"], .agents-state[data-state="completed"] { color: var(--gc-green); background: var(--gc-passed); }
-.agents-state[data-state="failed"], .agents-state[data-state="recoveryBlocked"] { color: var(--gc-red); background: var(--gc-failed); }
-.agents-state[data-state="waitingForAccount"], .agents-state[data-state="queued"] { color: var(--gc-amber); background: var(--gc-running); }
 .agents-rail-footer { border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8); max-height: 36%; overflow: auto; }
 .agents-ownership { padding: var(--gc-size-8); overflow-wrap: anywhere; }
 .agents-ownership li { display: grid; gap: var(--gc-size-4); border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8) 0; }

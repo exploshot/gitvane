@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { useId } from 'vue'
 
@@ -30,7 +31,7 @@ const statusId = useId()
     <GcButton unstyled type="button" :disabled="disabled" :aria-current="active ? 'true' : undefined" :aria-label="`${active ? WORKSPACE_COPY.resume : WORKSPACE_COPY.open}: ${name}`" :aria-describedby="`${pathId} ${summaryId} ${statusId}`" :title="path" class="repo-identity text-left focus-visible:outline focus-visible:outline-ac disabled:cursor-wait" @click.stop="$emit('open')">
       <GcIcon name="folder" size="card" class="shrink-0 text-tx2" />
       <span class="min-w-0 flex-1">
-        <span class="flex min-w-0 items-center gap-gc-8"><span class="repo-status-dot" :class="`repo-status-${statusTone}`" aria-hidden="true" /><span class="min-w-0 truncate text-gc-13 font-semibold">{{ name }}</span><span v-if="active" class="shrink-0 text-gc-11 text-tx2">{{ WORKSPACE_COPY.active }}</span></span>
+        <span class="flex min-w-0 items-center gap-gc-8"><span class="repo-status-dot" :class="`repo-status-${statusTone}`" aria-hidden="true" /><span class="min-w-0 truncate text-gc-13 font-semibold">{{ name }}</span><GcStatusPill v-if="active" tone="accent" :label="WORKSPACE_COPY.active" /></span>
         <span :id="pathId" :title="path" class="repo-path mt-gc-4 block truncate text-gc-12">{{ path }}</span>
         <span :id="statusId" class="block text-gc-11 text-tx2"><slot name="status" /></span>
       </span>

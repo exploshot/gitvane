@@ -93,22 +93,22 @@ export function useStackPanelPresentation(context: StackPanelPresentationContext
     return edge === undefined ? null : { name: edge.parentBranch, fork: edge.forkOid.slice(0, STACK_SHORT_OID_LENGTH) }
   }
 
-  function pullRequestStatus(branchName: string): { label: string; tone: 'passed' | 'neutral' | 'draft'; unavailable: boolean } {
+  function pullRequestStatus(branchName: string): { label: string; tone: 'success' | 'neutral'; unavailable: boolean } {
     const binding = stack.value?.nodes.find((node) => node.branchName === branchName)?.providerBinding
-    if (binding === null || binding === undefined) return { label: STACK_VIEW_COPY.noPullRequest, tone: 'draft', unavailable: false }
+    if (binding === null || binding === undefined) return { label: STACK_VIEW_COPY.noPullRequest, tone: 'neutral', unavailable: false }
     const row = state.value.branchSummaryState === 'ready' ? rowSummary(branchName) : null
     const summary = row !== null && row.unavailable === null ? row.pullRequest : null
     if (summary === null || summary === undefined || summary.stale) return { label: '', tone: 'neutral', unavailable: true }
     const ciPassed = summary.ciStatus === 'passed'
     return {
       label: STACK_VIEW_COPY.pullRequestChip(binding.changeRequestNumber, summary.state, ciPassed ? STACK_VIEW_COPY.ciShort : null),
-      tone: summary.state === 'open' && ciPassed ? 'passed' : 'neutral', unavailable: false,
+      tone: summary.state === 'open' && ciPassed ? 'success' : 'neutral', unavailable: false,
     }
   }
 
-  function pullRequestDetail(branchName: string): { label: string; tone: 'passed' | 'neutral' | 'draft' } {
+  function pullRequestDetail(branchName: string): { label: string; tone: 'success' | 'neutral' } {
     const binding = stack.value?.nodes.find((node) => node.branchName === branchName)?.providerBinding
-    if (binding === null || binding === undefined) return { label: STACK_VIEW_COPY.noPullRequest, tone: 'draft' }
+    if (binding === null || binding === undefined) return { label: STACK_VIEW_COPY.noPullRequest, tone: 'neutral' }
     const status = pullRequestStatus(branchName)
     if (status.unavailable) return status
     const summary = rowSummary(branchName)?.pullRequest

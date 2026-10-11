@@ -170,7 +170,7 @@ describe('useStackPlan type guards', () => {
       'declinedUpstreamRebaseMerged',
       'declinedForkPatchUnpaired',
     ] as const
-    const failedToneCount = Object.values(STACK_ANCHOR_VERDICT_TONES).filter((tone) => tone === 'failed').length
+    const failedToneCount = Object.values(STACK_ANCHOR_VERDICT_TONES).filter((tone) => tone === 'danger').length
     expect(failedToneCount).toBeGreaterThan(0)
     expect(declined).toHaveLength(failedToneCount)
     declined.forEach((anchorVerdict) => {

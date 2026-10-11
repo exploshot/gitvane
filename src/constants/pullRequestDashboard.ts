@@ -53,14 +53,14 @@ export const PR_REVIEW_DECISION_COPY: Record<PrReviewDecision, string> = {
 export const PR_REVIEW_DECISION_DEFAULT: PrReviewDecision = 'reviewRequired'
 
 export const PR_REVIEW_DECISION_TONE: Record<PrReviewDecision, StatusTone> = {
-  approved: 'passed',
-  changesRequested: 'failed',
-  reviewRequired: 'running',
+  approved: 'success',
+  changesRequested: 'danger',
+  reviewRequired: 'warning',
 }
 
 export const PR_STATE_COPY: Record<PrQueryState, string> = { open: 'Open', merged: 'Merged', closed: 'Closed', locked: 'Locked' }
 export const PR_STATE_TONE: Record<PrQueryState, StatusTone> = {
-  open: 'passed', merged: 'draft', closed: 'neutral', locked: 'neutral',
+  open: 'success', merged: 'neutral', closed: 'neutral', locked: 'neutral',
 }
 
 export const PR_STALE_REASON_COPY: Record<PrStaleReason, string> = {

@@ -14,7 +14,7 @@ const steps = computed(() => props.events.map((event, index) => {
     number: index + 1,
     label: node.label,
     outcome: event.outcome ?? FLOW_COPY.doneNode,
-    tone: FLOW_FAILURE_STATES.has(event.outcome ?? '') ? 'failed' : 'passed',
+    tone: FLOW_FAILURE_STATES.has(event.outcome ?? '') ? 'danger' : 'success',
   } as const
 }))
 </script>

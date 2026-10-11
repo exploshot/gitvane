@@ -4,7 +4,7 @@ import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import { AGENT_MAP_COPY, AGENT_MAP_LAYOUT, AGENT_WORKBENCH_COPY } from '@/constants/agentRuns'
+import { AGENT_MAP_COPY, AGENT_MAP_LAYOUT, AGENT_RUN_COPY, AGENT_WORKBENCH_COPY, agentRunGroup } from '@/constants/agentRuns'
 import type { StatusTone } from '@/constants/shell'
 import type { AgentRun, AgentRunDetail, AgentWorktreeOwnership } from '@/types/generated/bindings'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
@@ -33,9 +33,9 @@ const leaseHolder = computed(() => ownership.value?.owner?.runId ?? null)
 const worktreeAvailable = computed(() => visibleDetail.value?.worktreeAvailability === 'available'
   && ownership.value?.availability === 'available')
 const tone = computed<StatusTone>(() => {
-  if (props.run?.state === 'completed') return 'passed'
-  if (props.run?.state === 'failed' || props.run?.state === 'recoveryBlocked') return 'failed'
-  if (props.run?.state === 'running') return 'running'
+  if (props.run?.state === 'completed') return 'success'
+  if (props.run?.state === 'failed' || props.run?.state === 'recoveryBlocked') return 'danger'
+  if (props.run?.state === 'running') return 'warning'
   return 'neutral'
 })
 </script>
@@ -45,7 +45,7 @@ const tone = computed<StatusTone>(() => {
     <GcSectionHeader variant="panel" as="h4" :title="AGENT_WORKBENCH_COPY.mapInspector" class="mb-gc-12" />
     <div v-if="runUnavailable" />
     <template v-else-if="run !== null">
-      <GcStatusPill :tone="tone" :label="run.state === 'failed' || run.state === 'recoveryBlocked' ? '' : run.state" />
+      <GcStatusPill :tone="tone" :label="AGENT_RUN_COPY.groups[agentRunGroup(run.state)]" />
       <h3>{{ run.displayName ?? AGENT_WORKBENCH_COPY.runTitle(AGENT_WORKBENCH_COPY.runKinds[run.kind], run.runId.slice(0, AGENT_MAP_LAYOUT.shortId)) }}</h3>
       <p v-if="run.provider !== null">{{ AGENT_WORKBENCH_COPY.provider }}: {{ run.provider }} · {{ run.runId }}</p>
       <p v-if="run.ticketRef !== null">{{ AGENT_WORKBENCH_COPY.ticket }}: {{ run.ticketRef }}</p>

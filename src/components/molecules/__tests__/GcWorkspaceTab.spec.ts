@@ -3,7 +3,6 @@ import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 
-import GcAgentCountBadge from '@/components/atoms/GcAgentCountBadge.vue'
 import GcWorkspaceTab from '@/components/organisms/GcWorkspaceTab.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import {
@@ -90,11 +89,6 @@ describe('GcWorkspaceTab host and health presentation', () => {
   it('hides the agent-count badge on the tab while no agent-count IPC exists', () => {
     const wrapper = mountTab(LOCAL_TAB)
     expect(wrapper.find(AGENT_BADGE_SELECTOR).exists()).toBe(false)
-  })
-
-  it('GcAgentCountBadge itself renders once a positive count is passed in', () => {
-    const badge = mount(GcAgentCountBadge, { props: { count: 3 } })
-    expect(badge.get(AGENT_BADGE_SELECTOR).text()).toContain('3')
   })
 
   it('keeps exactly one decorative icon inside the tab member button regardless of the added status block', () => {

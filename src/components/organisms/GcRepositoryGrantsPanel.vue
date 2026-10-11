@@ -61,7 +61,7 @@ async function confirmRevoke(): Promise<void> {
         <p data-ui="repo.grants.row.path" class="truncate font-mono text-gc-13">{{ grant.canonicalPath }}</p>
         <p data-ui="repo.grants.row.granted" class="text-gc-11_5 text-tx2">{{ copy.granted }}: {{ formatGrantedAt(grant.grantedAtUnixSeconds) }}</p>
         <template #trailing>
-          <GcStatusPill data-ui="repo.grants.row.status" :tone="grant.active ? 'passed' : 'neutral'" :label="grant.active ? copy.activeStatus : copy.restoredStatus" />
+          <GcStatusPill data-ui="repo.grants.row.status" :tone="grant.active ? 'success' : 'neutral'" :label="grant.active ? copy.activeStatus : copy.restoredStatus" />
           <GcButton
             data-ui="repo.grants.row.revoke"
             variant="secondary"

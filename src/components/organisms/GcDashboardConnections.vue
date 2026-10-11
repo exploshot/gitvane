@@ -125,7 +125,7 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
                   <span v-if="updatedLabel(row.pullRequest.providerUpdatedAt) !== null" class="ml-auto shrink-0">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
                 </span>
                 <span v-if="row.isDraft || row.pullRequest.reviewDecision !== null" class="mt-gc-4 flex flex-wrap items-center gap-x-gc-8 gap-y-gc-4 text-gc-12 text-tx2">
-                  <GcStatusPill v-if="row.isDraft" tone="draft" :label="copy.draft" />
+                  <GcStatusPill v-if="row.isDraft" tone="neutral" :label="copy.draft" />
                   <GcStatusPill v-if="row.pullRequest.reviewDecision !== null" :tone="PR_REVIEW_DECISION_TONE[row.pullRequest.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[row.pullRequest.reviewDecision]" />
                 </span>
               </GcButton>

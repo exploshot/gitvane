@@ -1,4 +1,5 @@
 import type { StackBranchUnavailable, StackNodeOutcome, StackOperation, StackOperationStep } from '@/types/generated/bindings'
+import type { StatusTone } from '@/constants/shell'
 import { pluralize } from '@/utils/pluralize'
 
 export const STACK_RESTORE_POINT_PREVIEW_LIMIT = 3
@@ -120,6 +121,12 @@ export const STACK_OUTCOME_COLORS = {
   parentMovedAndTipMovedExternally: 'var(--gc-agent-conflict)', parentMerged: 'var(--gc-ac2)',
   conflicted: 'var(--gc-red)', orphaned: 'var(--gc-pink)', joinBlocked: 'var(--gc-tx3)',
 } as const satisfies Record<StackNodeOutcome['kind'], string>
+
+export const STACK_OUTCOME_TONES = {
+  inSync: 'success', parentMoved: 'warning', tipMovedExternally: 'info',
+  parentMovedAndTipMovedExternally: 'danger', parentMerged: 'accent',
+  conflicted: 'danger', orphaned: 'danger', joinBlocked: 'neutral',
+} as const satisfies Record<StackNodeOutcome['kind'], StatusTone>
 
 export const STACK_VERDICT_COLORS = {
   unchanged: 'var(--gc-tx3)', clean: 'var(--gc-green)', autoResolved: 'var(--gc-teal)',

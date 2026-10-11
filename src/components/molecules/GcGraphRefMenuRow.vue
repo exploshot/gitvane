@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
 
@@ -27,9 +28,7 @@ const detail = computed(() => props.entry.worktreePath === null
       <span data-ref-full-name class="truncate">{{ entry.fullName }}</span>
       <small class="truncate text-gc-9 text-tx3">{{ detail }}</small>
     </span>
-    <span v-if="entry.isCurrent" data-ref-current class="flex shrink-0 items-center gap-gc-3 text-gc-10 text-teal">
-      <GcIcon name="check" size="chip" />{{ GRAPH_REF_MENU_COPY.current }}
-    </span>
+    <GcStatusPill v-if="entry.isCurrent" data-ref-current tone="success" icon="check" :label="GRAPH_REF_MENU_COPY.current" />
     <GcIcon v-if="entry.worktreePath !== null" name="worktree" size="chip" data-ref-worktree class="shrink-0 text-teal" />
     <GcButton size="row"
       v-if="entry.action !== 'none'" type="button" :[GRAPH_REF_MENU_ACTION_ATTRIBUTE]="entry.action"

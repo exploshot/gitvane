@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, ref } from 'vue'
 import type { GraphChangeCounts } from '@/composables/useGraphWorktrees'
@@ -56,7 +57,7 @@ function onOpenKeydown(event: KeyboardEvent): void {
     </span>
     <span role="gridcell" />
     <span role="gridcell" class="flex min-w-0 items-center gap-gc-8 overflow-hidden whitespace-nowrap px-gc-8">
-      <span class="rounded-gc-3 border border-ref-amber-edge bg-ref-amber px-gc-4 text-gc-10 text-amber">{{ GRAPH_WORKSPACE_COPY.wip }}</span>
+      <GcStatusPill tone="warning" :label="GRAPH_WORKSPACE_COPY.wip" />
       <span v-if="counts" data-worktree-counts class="flex shrink-0 gap-gc-8 font-mono text-gc-10">
         <span v-if="counts.conflicted" class="text-red" :title="GRAPH_WORKSPACE_COPY.conflicted(counts.conflicted)">! {{ counts.conflicted }}</span>
         <span class="text-amber" :title="GRAPH_WORKSPACE_COPY.modified(counts.modified)">M {{ counts.modified }}</span>

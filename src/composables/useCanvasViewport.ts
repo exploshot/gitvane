@@ -15,7 +15,7 @@ import {
   REVIEW_CANVAS_ZOOM_MAX,
   REVIEW_CANVAS_ZOOM_MIN,
   REVIEW_CANVAS_ZOOM_STEP,
-} from '@/constants/canvas'
+} from '@/constants/reviewCanvas'
 
 const WHEEL_DELTA_MODE_LINE = 1
 const WHEEL_DELTA_MODE_PAGE = 2

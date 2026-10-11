@@ -17,13 +17,13 @@ function side(text: string, compareText: string) {
   })
 }
 
-function editor(ours: string, theirs: string, hunks: ConflictHunkText[]) {
+function editor(ours: string, _theirs: string, hunks: ConflictHunkText[]) {
   const offsets = [0]
   for (let index = 0; index < ours.length; index++) {
     if (ours[index] === '\n') offsets.push(index + 1)
   }
   return mount(GcConflictMergedEditor, {
-    props: { path: PATH, text: ours, ours, theirs,
+    props: { path: PATH, text: ours,
       editor: { kind: 'ready' as const, text: ours, ranges: hunks.map((part) => ({
         start: offsets[part.oursStart] ?? ours.length, end: offsets[part.oursEnd] ?? ours.length,
       })) },
@@ -31,10 +31,12 @@ function editor(ours: string, theirs: string, hunks: ConflictHunkText[]) {
   })
 }
 
-async function replaceSelection(wrapper: ReturnType<typeof editor>, start: number, end: number, text: string) {
+async function replaceSelection(wrapper: ReturnType<typeof editor>, start: number, end: number, text: string,
+  inputType = 'insertText') {
   const textarea = wrapper.get<HTMLTextAreaElement>('[data-merged-text]')
   textarea.element.setSelectionRange(start, end)
-  await textarea.trigger('beforeinput')
+  const before = new InputEvent('beforeinput', { bubbles: true, inputType })
+  textarea.element.dispatchEvent(before)
   textarea.element.value = textarea.element.value.slice(0, start) + text + textarea.element.value.slice(end)
   await textarea.trigger('input')
 }
@@ -160,6 +162,57 @@ it('keeps the original hunk unresolved when a duplicate line is inserted before 
   const rows = wrapper.findAll('[data-merged-mirror] [data-provenance]')
   expect(rows[1]?.attributes('data-provenance')).toBe('manual')
   expect(rows[2]?.attributes('data-provenance')).toBe('unresolved')
+})
+
+it.each([
+  ['deleteContentBackward', 3, 2, 3],
+  ['deleteContentForward', 3, 3, 4],
+  ['deleteWordBackward', 6, 0, 6],
+  ['deleteWordForward', 0, 0, 6],
+  ['deleteSoftLineBackward', 6, 0, 6],
+  ['deleteSoftLineForward', 0, 0, 6],
+  ['deleteHardLineBackward', 6, 0, 6],
+  ['deleteHardLineForward', 0, 0, 6],
+] as const)('keeps the hunk unresolved after collapsed %s', async (inputType, caret, start, end) => {
+  const original = 'prefix\nhunk\nsuffix'
+  const wrapper = editor(original, 'prefix\nother\nsuffix', [hunk('hunk\n', 'other\n', 1, 2)])
+  const next = original.slice(0, start) + original.slice(end)
+  const textarea = wrapper.get<HTMLTextAreaElement>('[data-merged-text]')
+  textarea.element.setSelectionRange(caret, caret)
+  textarea.element.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType }))
+  textarea.element.value = next
+  await textarea.trigger('input')
+  await wrapper.setProps({ text: next, choice: 'merged' })
+  expect(wrapper.get('[data-hunk-summary]').text()).toContain('1 unresolved hunk')
+  expect(wrapper.findAll('[data-merged-mirror] [data-provenance]')
+    .filter((row) => row.attributes('data-provenance') === 'unresolved')).toHaveLength(1)
+})
+
+it.each(['deleteWordBackward', 'deleteWordForward', 'deleteSoftLineBackward',
+  'deleteSoftLineForward', 'deleteHardLineBackward', 'deleteHardLineForward'])('uses target ranges for %s', async (inputType) => {
+  const original = 'prefix\nhunk\nsuffix'
+  const wrapper = editor(original, 'prefix\nother\nsuffix', [hunk('hunk\n', 'other\n', 1, 2)])
+  const next = original.slice(0, 1) + original.slice(6)
+  const textarea = wrapper.get<HTMLTextAreaElement>('[data-merged-text]')
+  textarea.element.setSelectionRange(3, 3)
+  const before = new InputEvent('beforeinput', { bubbles: true, inputType })
+  Object.defineProperty(before, 'getTargetRanges', { value: () => [{ startOffset: 1, endOffset: 6 }] })
+  textarea.element.dispatchEvent(before)
+  textarea.element.value = next
+  await textarea.trigger('input')
+  await wrapper.setProps({ text: next, choice: 'merged' })
+  expect(wrapper.get('[data-hunk-summary]').text()).toContain('1 unresolved hunk')
+})
+
+it('shows an unavailable result when a chosen side disagrees with backend ranges', async () => {
+  const wrapper = editor('head\nours\nend', 'head\ntheirs\nend', [hunk('ours\n', 'theirs\n', 1, 2)])
+  await wrapper.setProps({ choice: 'theirs', text: 'changed\ntheirs\nend' })
+  expect(wrapper.get('[data-merged-unavailable]').text()).toBeTruthy()
+  expect(wrapper.find('[data-merged-mirror]').exists()).toBe(false)
+  expect(wrapper.find('[data-merged-text]').exists()).toBe(false)
+  await wrapper.setProps({ choice: 'merged' })
+  expect(wrapper.find('[data-merged-mirror]').exists()).toBe(false)
+  expect(wrapper.get('[data-choose="merged"]').attributes('disabled')).toBeDefined()
 })
 
 it('marks both hunks edited when a selection spanning them is pasted over', async () => {

@@ -10,6 +10,7 @@ export type ConflictSide = typeof CONFLICT_SIDES[number]
 
 export const CONFLICT_CHOICE_KINDS = ['ours', 'theirs', 'merged'] as const satisfies readonly ConflictResolutionChoice['kind'][]
 export type ConflictChoiceKind = typeof CONFLICT_CHOICE_KINDS[number]
+export type ConflictHunkProvenance = 'ours' | 'theirs' | 'manual' | 'unresolved'
 
 export const NUL_BYTE = 0
 export const TEXT_ENCODING = 'utf-8'
@@ -26,6 +27,15 @@ export const CONFLICT_WORD_PAIR_TOKEN_BUDGET = 512
 export const CONFLICT_LINE_PAIR_CELL_BUDGET = 4096
 export const CONFLICT_LINE_PAIR_WORD_LIMIT = 32
 export const CONFLICT_LINE_WORDS = /[\p{L}\p{N}_]+/gu
+
+const CONFLICT_PROVENANCE_LABELS = {
+  ancestor: 'Base',
+  common: 'Common',
+  ours: 'Ours',
+  theirs: 'Theirs',
+  manual: 'Edited',
+  unresolved: 'Unresolved hunk',
+} as const
 
 export const CONFLICT_COPY = {
   heading: 'Resolve conflicts',
@@ -51,6 +61,10 @@ export const CONFLICT_COPY = {
   resolvedOf: (resolved: number, total: number) => `${resolved} of ${pluralize(total, 'file')} resolved`,
   remaining: (count: number) => `${pluralize(count, 'conflict')} remaining`,
   hunkPosition: (index: number, total: number) => `Hunk ${index} of ${total}`,
+  hunkState: (index: number, provenance: ConflictHunkProvenance) => `Hunk ${index}: ${CONFLICT_PROVENANCE_LABELS[provenance]}`,
+  hunkSummary: (count: number, states: string[]) => `${pluralize(count, 'unresolved hunk')}.${states.length === EMPTY_COUNT ? '' : ` ${states.join('. ')}.`}`,
+  hunkTarget: (direction: string, index: number, total: number, provenance: ConflictHunkProvenance) =>
+    `${direction}: hunk ${index} of ${total}, ${CONFLICT_PROVENANCE_LABELS[provenance]}, ${provenance === 'unresolved' ? 'unresolved' : 'resolved'}`,
   wholeFile: 'Whole file',
   noSelection: 'Select a conflicted file.',
   previousHunk: 'Prev hunk',
@@ -66,14 +80,7 @@ export const CONFLICT_COPY = {
   resultEditorLabel: 'Result editor. Line markers: C common, O ours, T theirs, M edited, ! unresolved.',
   resultUnavailable: 'The merged result is unavailable for this conflict. Choose a side instead.',
   lineNumber: 'Line',
-  provenance: {
-    ancestor: 'Base',
-    common: 'Common',
-    ours: 'Ours',
-    theirs: 'Theirs',
-    manual: 'Edited',
-    unresolved: 'Unresolved hunk',
-  },
+  provenance: CONFLICT_PROVENANCE_LABELS,
   markers: {
     ancestor: 'B',
     common: 'C',

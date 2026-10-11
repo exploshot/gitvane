@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcConflictProgress from '@/components/atoms/GcConflictProgress.vue'
@@ -16,7 +16,7 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import {
   CONFLICT_COPY, CONFLICT_LAYOUT, EMPTY_COUNT, FIRST_HUNK_INDEX, HUNK_LABEL_OFFSET, HUNK_STEP,
 } from '@/constants/conflict'
-import type { ConflictChoiceKind } from '@/constants/conflict'
+import type { ConflictChoiceKind, ConflictHunkProvenance } from '@/constants/conflict'
 import { integrationBranchName } from '@/constants/branchIntegration'
 import { useConflictStore } from '@/stores/conflict'
 import type { BranchIntegrationRequest, RebasePause } from '@/types/generated/bindings'
@@ -64,6 +64,13 @@ const mergingLabel = computed(() => {
     : CONFLICT_COPY.rebasing(theirsBranch.value, oursBranch.value)
 })
 const hunkTotal = computed(() => selectedRow.value === null ? EMPTY_COUNT : selectedRow.value.hunks.length)
+const hunkStates = ref<ConflictHunkProvenance[]>([])
+const previousIndex = computed(() => Math.max(FIRST_HUNK_INDEX, selectedHunkIndex.value - HUNK_STEP))
+const nextIndex = computed(() => Math.min(hunkTotal.value - HUNK_STEP, selectedHunkIndex.value + HUNK_STEP))
+const previousTarget = computed(() => CONFLICT_COPY.hunkTarget(CONFLICT_COPY.previousHunk,
+  previousIndex.value + HUNK_LABEL_OFFSET, hunkTotal.value, hunkStates.value[previousIndex.value] ?? 'unresolved'))
+const nextTarget = computed(() => CONFLICT_COPY.hunkTarget(CONFLICT_COPY.nextHunk,
+  nextIndex.value + HUNK_LABEL_OFFSET, hunkTotal.value, hunkStates.value[nextIndex.value] ?? 'unresolved'))
 const hunkLabel = computed(() => hunkTotal.value === EMPTY_COUNT
   ? CONFLICT_COPY.wholeFile
   : CONFLICT_COPY.hunkPosition(selectedHunkIndex.value + HUNK_LABEL_OFFSET, hunkTotal.value))
@@ -188,13 +195,13 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
             />
             <GcConflictMergedEditor
               v-if="!selectedRow.binary && selectedRow.editor.kind === 'ready'" :text="resultText" :choice="selectedChoice"
-              :ours="selectedRow.ours" :theirs="selectedRow.theirs"
               :editor="selectedRow.editor"
               :hunks="selectedRow.hunks" :hunk-index="selectedHunkIndex"
               :path="selectedRow.conflict.path"
               :active="isChosen(selectedRow.conflict.path, 'merged')"
               @choose="chooseMerged"
               @update="updateResult"
+              @provenance="hunkStates = $event"
             />
             <p v-else-if="!selectedRow.binary" data-merged-unavailable :class="CONFLICT_LAYOUT.resultPane" class="border-x border-bd p-gc-12 text-gc-12 text-tx3">
               {{ CONFLICT_COPY.resultUnavailable }}
@@ -210,8 +217,8 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
             {{ CONFLICT_COPY.submitFailed }} {{ submitError.code }}: {{ submitError.message }}
           </p>
           <footer :class="CONFLICT_LAYOUT.bar" class="flex shrink-0 items-center gap-gc-8 border-t border-bd bg-panel px-gc-16">
-            <GcButton :disabled="selectedHunkIndex <= FIRST_HUNK_INDEX" data-previous-hunk @click="store.previousHunk()">{{ CONFLICT_COPY.previousHunk }}</GcButton>
-            <GcButton :disabled="selectedHunkIndex >= hunkTotal - HUNK_STEP" data-next-hunk @click="store.nextHunk()">{{ CONFLICT_COPY.nextHunk }}</GcButton>
+            <GcButton :disabled="selectedHunkIndex <= FIRST_HUNK_INDEX" :aria-label="previousTarget" data-previous-hunk @click="store.previousHunk()">{{ CONFLICT_COPY.previousHunk }}</GcButton>
+            <GcButton :disabled="selectedHunkIndex >= hunkTotal - HUNK_STEP" :aria-label="nextTarget" data-next-hunk @click="store.nextHunk()">{{ CONFLICT_COPY.nextHunk }}</GcButton>
             <span data-remaining class="ml-auto text-gc-12 text-tx2">{{ CONFLICT_COPY.remaining(unresolvedCount) }}</span>
             <GcButton :disabled="!canSubmit" variant="primary" data-submit @click="store.submit()">
               {{ submitting ? CONFLICT_COPY.submitting : CONFLICT_COPY.submit }}

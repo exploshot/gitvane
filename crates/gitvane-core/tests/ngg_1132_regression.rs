@@ -21,7 +21,7 @@ use providers::transport::pagination::{Page, PageCursor};
 use shared_errors::Error;
 use shared_types::provider::{
     ProviderCheckPage, ProviderCommentPage, ProviderFilePage, ProviderIssue, ProviderRepository,
-    ProviderReviewAction, ProviderReviewReceipt, ProviderReviewSection,
+    ProviderReviewAction, ProviderReviewDiagnosticKind, ProviderReviewReceipt, ProviderReviewSection,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -88,6 +88,15 @@ async fn gitlab_review_actions_follow_token_write_scope() {
 
         let detail = get_provider_review_impl(&source, repository, REQUESTED_NUMBER).await.unwrap();
         assert_eq!(detail.actions, expected_actions, "{access:?}");
+        assert!(detail.diagnostics.len() >= 2);
+        assert!(detail.diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == ProviderReviewDiagnosticKind::Files
+                && diagnostic.message == UNAVAILABLE
+        }));
+        assert!(detail.diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == ProviderReviewDiagnosticKind::Comments
+                && diagnostic.message == UNAVAILABLE
+        }));
     }
 }
 

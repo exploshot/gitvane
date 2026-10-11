@@ -101,7 +101,7 @@ pub fn provider_review(detail: &ProviderReviewDetail) -> String {
         }
     }
     for diagnostic in &detail.diagnostics {
-        lines.push(format!("{REVIEW_WARNING_LABEL}\t{}", sanitize(diagnostic)));
+        lines.push(format!("{REVIEW_WARNING_LABEL}\t{}", sanitize(&diagnostic.message)));
     }
     format!("{}\n", lines.join("\n"))
 }

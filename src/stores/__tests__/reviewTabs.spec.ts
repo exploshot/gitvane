@@ -12,6 +12,7 @@ import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
@@ -233,7 +234,7 @@ describe('independent provider review tabs', () => {
     const firstDetail = review(7)
     firstDetail.request.changedFiles = 0
     firstDetail.files = { items: [], nextCursor: null }
-    firstDetail.diagnostics = ['Files: File list unavailable']
+    firstDetail.diagnostics = [{ kind: 'files', message: 'File list unavailable' }]
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: firstDetail })
     await reviews.load(first)
     await reviews.load(second)
@@ -641,7 +642,7 @@ describe('auto-paging the files section', () => {
     const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore()
     const id = open()
     const failedChecks = review()
-    failedChecks.diagnostics = ['Checks: Provider checks unavailable.', 'Approvals: Provider approvals unavailable.']
+    failedChecks.diagnostics = [{ kind: 'checks', message: 'Provider checks unavailable.' }, { kind: 'approvals', message: 'Provider approvals unavailable.' }]
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failedChecks })
 
     await reviews.load(id)
@@ -665,7 +666,7 @@ describe('auto-paging the files section', () => {
     const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore()
     const id = open()
     const failedSections = review()
-    failedSections.diagnostics = ['Checks: Provider checks unavailable.', 'Approvals: Provider approvals unavailable.']
+    failedSections.diagnostics = [{ kind: 'checks', message: 'Provider checks unavailable.' }, { kind: 'approvals', message: 'Provider approvals unavailable.' }]
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failedSections })
     await reviews.load(id)
     commands.getProviderReview.mockResolvedValueOnce({ status: 'error', error: { code: 'transport', message: 'Second refresh failed' } })
@@ -677,6 +678,32 @@ describe('auto-paging the files section', () => {
       && failure.message === 'Provider approvals unavailable.')).toBe(true)
     expect(tasks.failures.some(failure => failure.kind === 'pr-load'
       && failure.message === 'Second refresh failed')).toBe(true)
+  })
+
+  it('publishes one message and toast for a failed review load', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open()
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'error', error: { code: 'transport', message: 'Review unavailable' } })
+
+    await reviews.load(id)
+
+    expect(useMessagesStore().items.filter(item => item.text === 'Review unavailable')).toHaveLength(1)
+    expect(useToastStore().items.filter(item => item.message === 'Review unavailable')).toHaveLength(1)
+    expect(useBackgroundTasksStore().failures.filter(failure => failure.message === 'Review unavailable')).toHaveLength(1)
+  })
+
+  it('routes typed status diagnostics to the checks task', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open()
+    const detail = review()
+    detail.diagnostics = [{ kind: 'statuses', message: 'Status service unavailable' }]
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+
+    await reviews.load(id)
+
+    expect(useBackgroundTasksStore().failures).toContainEqual(expect.objectContaining({
+      kind: 'pr-checks', message: 'Status service unavailable',
+    }))
   })
 
   it('shows the GitLab metadata total from first paint while page progress streams separately', async () => {
@@ -824,7 +851,7 @@ describe('auto-paging the files section', () => {
     detail.request.changedFiles = 3145
     detail.files.items = []
     detail.files.nextCursor = null
-    detail.diagnostics = ['Files: Provider file listing failed.']
+    detail.diagnostics = [{ kind: 'files', message: 'Provider file listing failed.' }]
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
 
     await reviews.load(id)
@@ -848,7 +875,7 @@ describe('auto-paging the files section', () => {
     detail.request.changedFiles = null
     detail.files.items = []
     detail.files.nextCursor = null
-    detail.diagnostics = ['Files: GitLab could not list merge request changes.']
+    detail.diagnostics = [{ kind: 'files', message: 'GitLab could not list merge request changes.' }]
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
 
     await reviews.load(id)

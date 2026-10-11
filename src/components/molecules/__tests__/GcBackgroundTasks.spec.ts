@@ -234,13 +234,14 @@ describe('GcBackgroundTasks', () => {
   it('records a task failure and its retry in the message centre', async () => {
     const { tasks, messages, wrapper } = setup()
     const retry = vi.fn()
-    tasks.fail(tasks.begin({ phase: 'running', kind: 'pr-load', subject: 'group/project#14' }), 'Provider unavailable', retryAlways(retry))
+    tasks.fail(tasks.begin({ phase: 'running', kind: 'pr-load', subject: 'group/project#14', detail: 'Timed out reading the review' }),
+      'Provider unavailable', retryAlways(retry))
     await nextTick()
     expect(tasks.tasks).toHaveLength(0)
     expect(wrapper.find(TRIGGER).exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Provider unavailable')
     expect(messages.items).toHaveLength(1)
-    expect(messages.items).toMatchObject([{ text: 'Provider unavailable', identity: { kind: 'pr-load' } }])
+    expect(messages.items).toMatchObject([{ text: 'Provider unavailable', detail: 'Timed out reading the review', identity: { kind: 'pr-load' } }])
     await messages.act(messages.items[0]!.id)
     expect(retry).toHaveBeenCalledOnce()
   })

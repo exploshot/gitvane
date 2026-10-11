@@ -328,8 +328,11 @@ describe('GcCloneModal', () => {
       jobId: JOB, update: { kind: 'finished', value: { type: 'failed', failure: 'destinationConflict', detail: 'already exists' } },
     })
     await flushPromises()
-    expect(wrapper.get('[data-ui="clone-progress.terminal"]').text()).toContain(LOCAL_CLONE_FAILURE_COPY.destinationConflict)
-    expect(wrapper.get('[data-ui="clone-progress.terminal-detail"]').text()).toBe('already exists')
+    expect(wrapper.find('[data-ui="clone-progress.terminal"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="clone-progress.terminal-detail"]').exists()).toBe(false)
+    expect(useMessagesStore(pinia).items).toMatchObject([{ text: LOCAL_CLONE_FAILURE_COPY.destinationConflict, detail: 'already exists' }])
+    await wrapper.vm.$nextTick()
+    expect(useMessagesStore(pinia).items).toHaveLength(1)
     expect(wrapper.find('[data-ui="clone-modal.local-open"]').exists()).toBe(false)
   })
 
@@ -438,9 +441,12 @@ describe('GcCloneModal', () => {
       update: { kind: 'finished', value: { type: 'failed', failure: 'authenticationRejected', detail: 'bad key' } },
     })
     await flushPromises()
-    expect(wrapper.get('[data-ui="clone-progress.terminal"]').text()).toContain(REMOTE_CLONE_FAILURE_COPY.authenticationRejected)
+    expect(wrapper.find('[data-ui="clone-progress.terminal"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="clone-progress.cancel"]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="clone-progress.terminal-detail"]').text()).toBe('bad key')
+    expect(wrapper.find('[data-ui="clone-progress.terminal-detail"]').exists()).toBe(false)
+    expect(useMessagesStore(pinia).items).toMatchObject([{ text: REMOTE_CLONE_FAILURE_COPY.authenticationRejected, detail: 'bad key' }])
+    await wrapper.vm.$nextTick()
+    expect(useMessagesStore(pinia).items).toHaveLength(1)
   })
 
   it('cancels a running clone through the store action', async () => {

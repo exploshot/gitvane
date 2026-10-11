@@ -22,6 +22,9 @@ import type {
   AgentRunReplay,
   AgentWorktreeLease,
   AgentWorktreeOwnershipSnapshot,
+  AgentSettingsStatus,
+  ModelProviderLoginStatus,
+  SigningSettings,
   AppSettings,
   ApplicationIdentity,
   BranchRef,
@@ -740,6 +743,21 @@ const BUS_DELIVERY: BusDelivery = {
 
 const MODEL_PROVIDER_SNAPSHOT: ModelProviderSnapshot = {
   revision: 'qa-model-provider-revision', accounts: [], availableCapacity: 0, coolingCapacity: 0,
+  claudeAvailable: false, codexAvailable: false,
+}
+
+const MODEL_PROVIDER_LOGIN_UNAVAILABLE: ModelProviderLoginStatus = {
+  accountId: null, phase: 'unavailable', code: null, terminalCommand: null, terminalFallback: false,
+}
+
+const AGENT_SETTINGS_STATUS: AgentSettingsStatus = {
+  codexInstalled: false, claudeCodeInstalled: false, effectiveBackend: null, fallbackReason: null,
+  mcpEndpointEnabled: false, mcpEndpointAddress: null,
+}
+
+const SIGNING_SETTINGS: SigningSettings = {
+  global: { format: 'openpgp', key: null, commitSign: false, tagSign: false, gpgProgram: null, sshProgram: null },
+  effective: null,
 }
 
 function unavailableConflictAgent(): never {
@@ -801,6 +819,14 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   reorder_model_provider_accounts: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
   set_model_provider_account_enabled: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
   set_model_provider_account_concurrency: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  rename_model_provider_account: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  begin_model_provider_login: (): ModelProviderLoginStatus => MODEL_PROVIDER_LOGIN_UNAVAILABLE,
+  poll_model_provider_login: (): ModelProviderLoginStatus => MODEL_PROVIDER_LOGIN_UNAVAILABLE,
+  cancel_model_provider_login: (): ModelProviderLoginStatus => MODEL_PROVIDER_LOGIN_UNAVAILABLE,
+  get_agent_settings_status: (): AgentSettingsStatus => AGENT_SETTINGS_STATUS,
+  retry_credential_store: (): null => null,
+  get_signing_settings: (): SigningSettings => SIGNING_SETTINGS,
+  set_global_signing_value: (): null => null,
   start_agent_run: (): AgentRun => AGENT_RUN,
   conflict_agent_available: (): null => null,
   get_conflict_agent_bundle: unavailableConflictAgent,
@@ -1365,7 +1391,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_workspace_session: (): null => null,
   save_workspace_session: (): null => null,
   get_store_identity: (): StoreIdentity => ({
-    fileName: 'state.redb', schemaVersion: 20, commitGraphCacheRows: commits.length,
+    fileName: 'state.redb', schemaVersion: 21, commitGraphCacheRows: commits.length,
     worktreeViewStateRows: 0, appSettingsRows: 1, workspaceSessionRows: 1,
   }),
   get_application_identity: (): ApplicationIdentity => ({ name: 'GitVane', version: '0.0.0-qa' }),

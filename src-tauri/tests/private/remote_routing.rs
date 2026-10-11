@@ -540,6 +540,7 @@ fn rotated(operation: TransportOperation) -> TransportOperation {
         TransportOperation::Push { .. } => pull(PullPolicy::FastForwardOnly),
         TransportOperation::PushRefspec { .. } => pull(PullPolicy::FastForwardOnly),
         TransportOperation::DeleteRemoteBranch { .. } => push(),
+        TransportOperation::UpdateSubmodule { .. } => fetch(),
     }
 }
 fn delete_remote() -> TransportOperation {

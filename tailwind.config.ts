@@ -51,6 +51,7 @@ export default {
         'branch-current': 'var(--gc-branch-current)',
         'ours-bg': 'var(--gc-ours-bg)',
         'theirs-bg': 'var(--gc-theirs-bg)',
+        'conflict-ours': 'var(--gc-conflict-ours-text)',
         'diff-surface': 'var(--gc-diff-surface)',
         'diff-hunk': 'var(--gc-diff-hunk)',
         'diff-hunk-bg': 'var(--gc-diff-hunk-bg)',

@@ -99,11 +99,9 @@ function applyProgrammatic(nextText: string, choice: ConflictChoiceKind | null):
   const previous = tracked.value
   if (previous === null) return
   if (choice === 'ours' || choice === 'theirs') {
-    const offsets = lineOffsets(nextText)
-    const regions = props.hunks.map((hunk) => ({
-      start: offsets[choice === 'ours' ? hunk.oursStart : hunk.theirsStart] ?? nextText.length,
-      end: offsets[choice === 'ours' ? hunk.oursEnd : hunk.theirsEnd] ?? nextText.length,
-    }))
+    if (props.editor.kind !== 'ready') return
+    const ranges = choice === 'ours' ? props.editor.oursRanges : props.editor.theirsRanges
+    const regions = ranges.map((range) => ({ ...range }))
     tracked.value = { ...previous, text: nextText, regions, manual: [], acceptedSide: choice }
     return
   }

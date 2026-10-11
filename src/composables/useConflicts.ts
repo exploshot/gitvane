@@ -30,8 +30,10 @@ export interface ConflictRow {
 }
 
 export type ConflictEditorState =
-  | { kind: 'ready'; text: string; ranges: { start: number; end: number }[] }
+  | { kind: 'ready'; text: string; ranges: EditorRange[]; oursRanges: EditorRange[]; theirsRanges: EditorRange[] }
   | { kind: 'unavailable' }
+
+interface EditorRange { start: number; end: number }
 
 const decoder = new TextDecoder(TEXT_ENCODING, { fatal: true })
 const encoder = new TextEncoder()
@@ -116,33 +118,45 @@ function hunkText(hunk: ConflictHunk): ConflictHunkText {
   }
 }
 
-function editorState(conflict: MergeConflict, hunks: ConflictHunkText[]): ConflictEditorState {
-  const editor = conflict.editor
-  if (editor === null) return { kind: 'unavailable' }
-  const text = decodeConflictText(editor.content)
-  if (text === null || editor.hunks.length !== hunks.length) return { kind: 'unavailable' }
+function validatedRanges(text: string, ranges: { startLine: number; endLine: number }[],
+  hunks: ConflictHunkText[], side: 'ours' | 'theirs'): EditorRange[] | null {
+  if (ranges.length !== hunks.length) return null
   const offsets = [NUL_BYTE]
   for (let index = NUL_BYTE; index < text.length; index++) {
     if (text[index] === LINE_BREAK) offsets.push(index + FIRST_LINE_NUMBER)
   }
   const lineCount = text.length === NUL_BYTE ? NUL_BYTE
     : text.endsWith(LINE_BREAK) ? offsets.length - FIRST_LINE_NUMBER : offsets.length
-  const ranges: { start: number; end: number }[] = []
+  const result: EditorRange[] = []
   let previousEnd = NUL_BYTE
   for (let index = NUL_BYTE; index < hunks.length; index++) {
-    const range = editor.hunks[index]
+    const range = ranges[index]
     const hunk = hunks[index]
-    if (range === undefined || hunk === undefined || hunk.ours === null
-      || range.startLine > range.endLine || range.endLine > lineCount) return { kind: 'unavailable' }
+    if (range === undefined || hunk === undefined || hunk[side] === null
+      || range.startLine > range.endLine || range.endLine > lineCount) return null
     const start = offsets[range.startLine] ?? (range.startLine === offsets.length ? text.length : null)
     const end = offsets[range.endLine] ?? (range.endLine === offsets.length ? text.length : null)
-    if (start === null || end === null || start < previousEnd || text.slice(start, end) !== hunk.ours) {
-      return { kind: 'unavailable' }
-    }
-    ranges.push({ start, end })
+    if (start === null || end === null || start < previousEnd || text.slice(start, end) !== hunk[side]) return null
+    result.push({ start, end })
     previousEnd = end
   }
-  return { kind: 'ready', text, ranges }
+  return result
+}
+
+function editorState(conflict: MergeConflict, hunks: ConflictHunkText[]): ConflictEditorState {
+  const editor = conflict.editor
+  if (editor === null) return { kind: 'unavailable' }
+  const text = decodeConflictText(editor.content)
+  const ours = blobText(conflict.ours)
+  const theirs = blobText(conflict.theirs)
+  if (text === null) return { kind: 'unavailable' }
+  const ranges = validatedRanges(text, editor.hunks, hunks, 'ours')
+  const oursRanges = ours === null ? hunks.map(() => ({ start: NUL_BYTE, end: NUL_BYTE }))
+    : validatedRanges(ours, hunks.map((hunk) => ({ startLine: hunk.oursStart, endLine: hunk.oursEnd })), hunks, 'ours')
+  const theirsRanges = theirs === null ? hunks.map(() => ({ start: NUL_BYTE, end: NUL_BYTE }))
+    : validatedRanges(theirs, hunks.map((hunk) => ({ startLine: hunk.theirsStart, endLine: hunk.theirsEnd })), hunks, 'theirs')
+  if (ranges === null || oursRanges === null || theirsRanges === null) return { kind: 'unavailable' }
+  return { kind: 'ready', text, ranges, oursRanges, theirsRanges }
 }
 
 export function conflictRow(conflict: MergeConflict): ConflictRow {

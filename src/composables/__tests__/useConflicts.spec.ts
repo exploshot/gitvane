@@ -184,6 +184,37 @@ describe('useConflicts rows', () => {
     expect(outOfRange.seed).toBe('')
   })
 
+  it('rejects side ranges that do not select their own stage hunk text', () => {
+    const source = bothModified.hunks[0]
+    if (source === undefined) throw new Error('text fixture needs a hunk')
+    const ours = conflictRow({ ...bothModified, hunks: [{ ...source, oursStart: 1, oursEnd: 1 }] })
+    const theirs = conflictRow({ ...bothModified, hunks: [{ ...source, theirsStart: 0, theirsEnd: 0 }] })
+    expect(ours.editor).toEqual({ kind: 'unavailable' })
+    expect(theirs.editor).toEqual({ kind: 'unavailable' })
+  })
+
+  it('keeps working and stage offsets separate when context lines differ', () => {
+    const source = bothModified.hunks[0]
+    if (source === undefined) throw new Error('text fixture needs a hunk')
+    const working = 'head\nours-context\ntheirs-context\nlet ours = 1;\ntail\n'
+    const ours = 'head\nours-context\nlet ours = 1;\ntail\n'
+    const theirs = 'head\ntheirs-context\nlet theirs = 1;\ntail\n'
+    const conflict: MergeConflict = {
+      ...bothModified,
+      ours: blob('ours-context', ours),
+      theirs: blob('theirs-context', theirs),
+      hunks: [{ ...source, oursStart: 2, oursEnd: 3, theirsStart: 2, theirsEnd: 3 }],
+      editor: { content: Array.from(encoder.encode(working)),
+        hunks: [{ startLine: 3, endLine: 4 }] },
+    }
+    const editor = conflictRow(conflict).editor
+    expect(editor.kind).toBe('ready')
+    if (editor.kind !== 'ready') throw new Error('stage ranges should be ready')
+    expect(editor.ranges).toEqual([{ start: working.indexOf('let ours'), end: working.indexOf('tail') }])
+    expect(editor.oursRanges).toEqual([{ start: ours.indexOf('let ours'), end: ours.indexOf('tail') }])
+    expect(editor.theirsRanges).toEqual([{ start: theirs.indexOf('let theirs'), end: theirs.indexOf('tail') }])
+  })
+
   it('marks a binary conflict and blanks its text and hunks', () => {
     const row = conflictRow(binary)
     expect(row.binary).toBe(true)

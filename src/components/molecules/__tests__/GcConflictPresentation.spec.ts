@@ -17,16 +17,21 @@ function side(text: string, compareText: string) {
   })
 }
 
-function editor(ours: string, hunks: ConflictHunkText[]) {
-  const offsets = [0]
-  for (let index = 0; index < ours.length; index++) {
-    if (ours[index] === '\n') offsets.push(index + 1)
+function editor(ours: string, hunks: ConflictHunkText[], theirs = ours) {
+  function ranges(text: string, side: 'ours' | 'theirs') {
+    const offsets = [0]
+    for (let index = 0; index < text.length; index++) {
+      if (text[index] === '\n') offsets.push(index + 1)
+    }
+    return hunks.map((part) => ({
+      start: offsets[side === 'ours' ? part.oursStart : part.theirsStart] ?? text.length,
+      end: offsets[side === 'ours' ? part.oursEnd : part.theirsEnd] ?? text.length,
+    }))
   }
   return mount(GcConflictMergedEditor, {
     props: { path: PATH, text: ours,
-      editor: { kind: 'ready' as const, text: ours, ranges: hunks.map((part) => ({
-        start: offsets[part.oursStart] ?? ours.length, end: offsets[part.oursEnd] ?? ours.length,
-      })) },
+      editor: { kind: 'ready' as const, text: ours, ranges: ranges(ours, 'ours'),
+        oursRanges: ranges(ours, 'ours'), theirsRanges: ranges(theirs, 'theirs') },
       hunks, hunkIndex: 0, choice: null, active: false },
   })
 }
@@ -101,13 +106,37 @@ it('anchors identical fragments by supplied ranges and hunk order', async () => 
 })
 
 it('labels accepted hunk lines by the chosen side and surrounding lines as common', async () => {
-  const wrapper = editor('common\nours\nend', [hunk('ours\n', 'theirs\n', 1, 2)])
+  const wrapper = editor('common\nours\nend', [hunk('ours\n', 'theirs\n', 1, 2)], 'common\ntheirs\nend')
   await wrapper.setProps({ choice: 'ours' })
   expect(wrapper.findAll('[data-merged-mirror] [data-provenance]').map((row) => row.attributes('data-provenance')))
     .toEqual(['common', 'ours', 'common'])
   await wrapper.setProps({ choice: 'theirs', text: 'common\ntheirs\nend' })
   expect(wrapper.findAll('[data-merged-mirror] [data-provenance]').map((row) => row.attributes('data-provenance')))
     .toEqual(['common', 'theirs', 'common'])
+})
+
+it('uses stage ranges when surrounding lines differ from the working merge', async () => {
+  const working = 'head\ninserted\nshared\nours\ntail\n'
+  const ours = 'head\nshared\nours\ntail\n'
+  const theirs = 'head\ninserted\nshared\ntheirs\ntail\n'
+  const wrapper = mount(GcConflictMergedEditor, {
+    props: { path: PATH, text: working, choice: null, active: false, hunkIndex: 0,
+      hunks: [hunk('ours\n', 'theirs\n', 2, 3, 3, 4)],
+      editor: { kind: 'ready', text: working,
+        ranges: [{ start: working.indexOf('ours'), end: working.indexOf('tail') }],
+        oursRanges: [{ start: ours.indexOf('ours'), end: ours.indexOf('tail') }],
+        theirsRanges: [{ start: theirs.indexOf('theirs'), end: theirs.indexOf('tail') }],
+      },
+    },
+  })
+  await wrapper.setProps({ text: ours, choice: 'ours' })
+  expect(wrapper.findAll('[data-merged-mirror] [data-provenance]').map((row) => row.attributes('data-provenance')))
+    .toEqual(['common', 'common', 'ours', 'common', 'common'])
+  expect(wrapper.emitted('provenance')?.at(-1)?.[0]).toEqual(['ours'])
+  await wrapper.setProps({ text: theirs, choice: 'theirs' })
+  expect(wrapper.findAll('[data-merged-mirror] [data-provenance]').map((row) => row.attributes('data-provenance')))
+    .toEqual(['common', 'common', 'common', 'theirs', 'common', 'common'])
+  expect(wrapper.emitted('provenance')?.at(-1)?.[0]).toEqual(['theirs'])
 })
 
 it('marks an empty hunk at its boundary and navigates to the next hunk', async () => {

@@ -357,6 +357,21 @@ describe('GcConflictResolutionPanel rendering', () => {
     expect(wrapper.get('[data-merged-unavailable]').text()).toBe(CONFLICT_COPY.resultUnavailable)
     expect(wrapper.get('[data-next-hunk]').attributes('aria-label')).toContain('Unresolved hunk, unresolved')
   })
+
+  it('announces every chosen hunk when the merged editor is unavailable', async () => {
+    commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: [{ ...twoHunks, editor: null }, ...conflicts.slice(1)] })
+    const { wrapper, store } = await mountPanel()
+    expect(wrapper.findComponent(GcConflictMergedEditor).exists()).toBe(false)
+    await wrapper.get('[data-choose="ours"]').trigger('click')
+    expect(store.choices[twoHunks.path]).toBe('ours')
+    expect(wrapper.get('[data-next-hunk]').attributes('aria-label')).toContain('Ours, resolved')
+    await wrapper.get('[data-next-hunk]').trigger('click')
+    expect(wrapper.get('[data-previous-hunk]').attributes('aria-label')).toContain('Ours, resolved')
+    await wrapper.get('[data-choose="theirs"]').trigger('click')
+    expect(wrapper.get('[data-previous-hunk]').attributes('aria-label')).toContain('Theirs, resolved')
+    await wrapper.get('[data-previous-hunk]').trigger('click')
+    expect(wrapper.get('[data-next-hunk]').attributes('aria-label')).toContain('Theirs, resolved')
+  })
 })
 
 describe('GcConflictResolutionPanel choices', () => {

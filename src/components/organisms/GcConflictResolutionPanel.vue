@@ -111,6 +111,13 @@ function chooseMerged(): void {
   store.chooseSide(row.conflict.path, 'merged')
 }
 
+function chooseSide(side: 'ours' | 'theirs'): void {
+  const row = selectedRow.value
+  if (row === null) return
+  hunkStates.value = row.hunks.map(() => side)
+  store.chooseSide(row.conflict.path, side)
+}
+
 function isResolved(path: string): boolean {
   return Object.hasOwn(choices.value, path)
 }
@@ -192,7 +199,7 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
               side="ours" :branch="oursBranch" :text="paneText.ours" :binary="selectedRow.binary"
               :compare-text="paneText.theirs"
               :action="CONFLICT_COPY.choices.ours" :active="isChosen(selectedRow.conflict.path, 'ours')"
-              @choose="selectedRow !== null && store.chooseSide(selectedRow.conflict.path, 'ours')"
+              @choose="chooseSide('ours')"
             />
             <GcConflictMergedEditor
               v-if="!selectedRow.binary && selectedRow.editor.kind === 'ready'" :text="resultText" :choice="selectedChoice"
@@ -211,7 +218,7 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
               side="theirs" :branch="theirsBranch" :text="paneText.theirs" :binary="selectedRow.binary"
               :compare-text="paneText.ours"
               :action="CONFLICT_COPY.choices.theirs" :active="isChosen(selectedRow.conflict.path, 'theirs')"
-              @choose="selectedRow !== null && store.chooseSide(selectedRow.conflict.path, 'theirs')"
+              @choose="chooseSide('theirs')"
             />
           </div>
           <p v-if="submitError" role="alert" data-submit-error class="shrink-0 border-t border-bd px-gc-12 py-gc-8 text-gc-12 text-red">

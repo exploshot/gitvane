@@ -330,22 +330,26 @@ fn conflict_editor_ranges_follow_auto_merged_insertion_before_conflict() {
     let fixture = build_fixture_with_contents(
         "auto-merged-insertion",
         CONFLICT_FILE,
-        "head\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\nshared\ntail\n",
-        "head\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\nours\ntail\n",
-        "head\ninserted\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\ntheirs\ntail\n",
+        "head\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\nspacer-g\nspacer-h\nspacer-i\nspacer-j\nspacer-k\nspacer-l\nshared\ntail\n",
+        "head\nours-context\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\nspacer-g\nspacer-h\nspacer-i\nspacer-j\nspacer-k\nspacer-l\nours\ntail\n",
+        "head\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\ntheirs-context\nspacer-g\nspacer-h\nspacer-i\nspacer-j\nspacer-k\nspacer-l\ntheirs\ntail\n",
     );
     let conflict = single_conflict(&fixture);
     let editor = conflict.editor.expect("regular conflict has editor content");
+    let ours = conflict.ours.expect("ours stage");
+    let theirs = conflict.theirs.expect("theirs stage");
     assert_eq!(editor.hunks.len(), EXPECTED_HUNK_COUNT);
-    assert_eq!(editor.hunks[0].start_line, 8);
-    assert_eq!(editor.hunks[0].end_line, 9);
+    assert_eq!(conflict.hunks.len(), EXPECTED_HUNK_COUNT);
+    assert_eq!((editor.hunks[0].start_line, editor.hunks[0].end_line), (15, 16));
+    assert_eq!((conflict.hunks[0].ours_start, conflict.hunks[0].ours_end), (14, 15));
+    assert_eq!((conflict.hunks[0].theirs_start, conflict.hunks[0].theirs_end), (14, 15));
     assert_eq!(
-        editor.content,
-        b"head\ninserted\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\nours\ntail\n"
+        ours.content.split_inclusive(|byte| *byte == b'\n').nth(14),
+        Some(b"ours\n".as_slice())
     );
     assert_eq!(
-        conflict.ours.expect("ours stage").content,
-        b"head\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\nours\ntail\n"
+        theirs.content.split_inclusive(|byte| *byte == b'\n').nth(14),
+        Some(b"theirs\n".as_slice())
     );
 }
 

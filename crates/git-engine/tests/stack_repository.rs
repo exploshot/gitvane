@@ -267,6 +267,31 @@ fn automatic_local_discovery_detects_plain_chain_without_reflogs() {
 }
 
 #[test]
+fn local_discovery_excludes_trunk_and_branches_at_its_tip() {
+    const PHASE: &str = "phase4";
+    const CAL: &str = "p4/cal";
+    const KC: &str = "p4/kc";
+    const PHASE_TRACKING_REF: &str = "refs/remotes/origin/phase4";
+    const LOCAL_BRANCHES: usize = 4;
+    let fixture = BareRemoteFixture::new("stack-trunk-aliases");
+    let repo = &fixture.local;
+    let phase_tip = branch_commit(repo, PHASE, &[main_tip(repo)]);
+    set_branch(repo, CAL, phase_tip);
+    set_branch(repo, KC, phase_tip);
+    assert_eq!(repo.branches(Some(git2::BranchType::Local)).unwrap().count(), LOCAL_BRANCHES);
+
+    let discovery = open(&fixture).discover_local_stacks(REPOSITORY_IDENTITY, PHASE).unwrap();
+    assert!(discovery.stacks.is_empty());
+    assert!(discovery.rejected.is_empty());
+
+    repo.reference(PHASE_TRACKING_REF, phase_tip, true, REF_LOG).unwrap();
+    repo.reference_symbolic(ORIGIN_HEAD_REF, PHASE_TRACKING_REF, true, REF_LOG).unwrap();
+    let automatic = open(&fixture).discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap();
+    assert!(automatic.stacks.is_empty());
+    assert!(automatic.rejected.is_empty());
+}
+
+#[test]
 fn automatic_local_discovery_finds_init_develop_without_config_or_origin_head() {
     const DEVELOP: &str = "develop";
     let directory = tempfile::tempdir().unwrap();
@@ -922,6 +947,25 @@ fn provider_discovery_accepts_zero_last_seen_head_oid() {
         node.provider_binding.as_ref().expect("provider binding").last_seen_head_oid
             == Oid::ZERO_SHA1.to_string()
     }));
+}
+
+#[test]
+fn provider_discovery_excludes_trunk_and_heads_without_parent_commits() {
+    let fixture = BareRemoteFixture::new("stack-provider-trunk-aliases");
+    let repo = &fixture.local;
+    let trunk = main_tip(repo);
+    set_branch(repo, BRANCH_A, trunk);
+    set_branch(repo, BRANCH_B, trunk);
+    let links = [
+        link(MAIN_BRANCH, MAIN_BRANCH, FIRST_CHANGE_REQUEST, ProviderRequestState::Open),
+        link(BRANCH_A, MAIN_BRANCH, FIRST_CHANGE_REQUEST + 1, ProviderRequestState::Open),
+        link(BRANCH_B, BRANCH_A, FIRST_CHANGE_REQUEST + 2, ProviderRequestState::Open),
+    ];
+    assert_eq!(links.len(), 3);
+    let discovery =
+        open(&fixture).discover_provider_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH, &links).unwrap();
+    assert!(discovery.stacks.is_empty());
+    assert!(discovery.rejected.is_empty());
 }
 
 #[test]

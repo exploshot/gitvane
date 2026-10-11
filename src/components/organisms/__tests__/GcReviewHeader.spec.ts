@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
+import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
-import type { ProviderReviewDetail } from '@/types/generated/bindings'
+import type { LocalPullRequestRecord, ProviderReviewDetail } from '@/types/generated/bindings'
 
 const HEAD_OID = 'b'.repeat(40)
 const detail: ProviderReviewDetail = {
@@ -19,11 +20,48 @@ const detail: ProviderReviewDetail = {
   checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null },
   actions: [], diagnostics: [],
 }
+const localRecord: LocalPullRequestRecord = {
+  repository_identity: 'repository-1', id: 'local-review-1', title: 'Review local work', state: 'open',
+  base_oid: 'a'.repeat(40), head_oid: 'b'.repeat(40), revision: 0, revision_oid: 'c'.repeat(40),
+}
 
 beforeEach(() => setActivePinia(createPinia()))
 afterEach(() => vi.unstubAllGlobals())
 
 describe('GcReviewHeader', () => {
+  it('keeps provider review actions in one header group and one overflow menu', async () => {
+    const wrapper = mount(GcReviewHeader, {
+      props: { detail, mode: 'files', hasDraft: true, draftCount: 2, canDiscard: true },
+      slots: { actions: '<button type="button" role="menuitem">Local stack</button>' },
+      attachTo: document.body,
+    })
+    const group = wrapper.get('.review-header-actions')
+    expect(wrapper.find('.review-actions-bar').exists()).toBe(false)
+    expect(group.find('[data-ui="preview.action"]').exists()).toBe(true)
+    expect(group.find('[data-ui="review.action"]').text()).toBe(`${REVIEW_DRAFT_COPY.finishReview} (2)`)
+    expect(group.find('[data-ui="review.discard"]').exists()).toBe(true)
+    expect(group.findAll('[data-ui="menu-button.trigger"]')).toHaveLength(1)
+    await group.get('[data-ui="menu-button.trigger"]').trigger('click')
+    expect(document.body.textContent).toContain('Local stack')
+    wrapper.unmount()
+  })
+
+  it('shows Review without discard for a provider review without a draft', () => {
+    const wrapper = mount(GcReviewHeader, { props: { detail, mode: 'files' } })
+    expect(wrapper.get('[data-ui="review.action"]').text()).toBe(PROVIDER_COPY.review)
+    expect(wrapper.find('[data-ui="review.discard"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-ui="menu-button.trigger"]')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('keeps local review chrome in the header without provider actions', () => {
+    const wrapper = mount(GcReviewHeader, { props: { localRecord, mode: 'files' } })
+    expect(wrapper.find('[data-ui="review.action"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="preview.action"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-ui="menu-button.trigger"]')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
   it('keeps navigation out of the header and exposes the shortened copyable head oid', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { clipboard: { writeText } })

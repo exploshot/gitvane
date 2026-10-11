@@ -419,6 +419,15 @@ function downloadPatch(): void {
             <button type="button" class="diff-navigation-button" :disabled="scopedFiles.length === 0" :aria-label="REVIEW_DIFF_COPY.nextFile" :aria-describedby="describedBy" @click="stepFile(1)"><GcIcon name="chevronRight" /></button>
           </template>
         </GcTooltip>
+        <GcMenuButton :label="REVIEW_DIFF_COPY.fileActions" trigger-class="diff-overflow-trigger">
+          {{ REVIEW_DIFF_COPY.fileActionsGlyph }}
+          <template #panel>
+            <button type="button" class="diff-overflow-item"
+              :disabled="selectedFile === null || selectedFile.patch === null" @click="downloadPatch">
+              {{ REVIEW_DIFF_COPY.downloadPatch }}
+            </button>
+          </template>
+        </GcMenuButton>
       </div>
       <div class="flex items-center gap-gc-4" role="group" :aria-label="REVIEW_DIFF_COPY.hunks">
         <GcTooltip :text="REVIEW_DIFF_COPY.navigationTooltip(REVIEW_DIFF_COPY.previousHunk, REVIEW_DIFF_COPY.previousHunkShortcut)">
@@ -440,22 +449,6 @@ function downloadPatch(): void {
         >
           {{ draftCopy.saved }}
         </span>
-        <GcMenuButton
-          :label="REVIEW_DIFF_COPY.fileActions"
-          trigger-class="diff-overflow-trigger"
-        >
-          {{ REVIEW_DIFF_COPY.fileActionsGlyph }}
-          <template #panel>
-            <button
-              type="button"
-              class="diff-overflow-item"
-              :disabled="selectedFile === null || selectedFile.patch === null"
-              @click="downloadPatch"
-            >
-              {{ REVIEW_DIFF_COPY.downloadPatch }}
-            </button>
-          </template>
-        </GcMenuButton>
       </div>
     </div>
     <div class="diff-layout">

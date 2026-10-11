@@ -2,21 +2,20 @@
 import { computed, nextTick, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
 import GcCiInsights from '@/components/organisms/GcCiInsights.vue'
 import GcPrFinishReviewModal from '@/components/organisms/GcPrFinishReviewModal.vue'
 import { groupProviderComments, toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useFocusTrap } from '@/composables/useFocusTrap'
 import { bridgeReviewBusComment } from '@/api/agentBus'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { useAgentBusStore } from '@/stores/agentBus'
 import { useMessagesStore } from '@/stores/messages'
 import { useShellStore } from '@/stores/shell'
 import { PROVIDER_COPY as copy, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_TERMINAL_CHECK_STATUSES } from '@/constants/providers'
-import { REVIEW_DIFF_COPY, reviewFilesCountLabel } from '@/constants/reviewDiff'
+import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import type { PendingCommentSummary, SelectableVerdict } from '@/constants/reviewDrafts'
@@ -130,6 +129,13 @@ function requestDiscardReview(): void {
   if (!isDraftUnavailable.value) confirmingDiscardReview.value = true
 }
 function cancelDiscardReview(): void { confirmingDiscardReview.value = false }
+const recoveryDialog = ref<HTMLElement | null>(null)
+const recoveryOpen = computed(() => isInterrupted.value || (isUnconfirmed.value && !isDraftUnavailable.value) || confirmingDiscardReview.value)
+const { onKeydown: onRecoveryKeydown } = useFocusTrap({
+  container: recoveryDialog,
+  active: recoveryOpen,
+  onDismiss: () => { if (confirmingDiscardReview.value) cancelDiscardReview() },
+})
 async function confirmDiscardReview(): Promise<void> {
   confirmingDiscardReview.value = false
   if (isDraftUnavailable.value) return
@@ -140,7 +146,6 @@ const localPath = ref<string | null>(null)
 const section = computed({ get: () => props.section ?? localSection.value, set: (value: ReviewTabSection) => { localSection.value = value; emit('section', value) } })
 const selectedPath = computed({ get: () => props.selectedPath === undefined ? localPath.value : props.selectedPath, set: (value: string | null) => { localPath.value = value; emit('selectedPath', value) } })
 const reviewForm = ref<HTMLFormElement | null>(null)
-const reviewTrigger = ref<InstanceType<typeof GcButton> | null>(null)
 const diffViewer = ref<InstanceType<typeof GcPrDiffViewer> | null>(null)
 const reviewComposerOpen = ref(false)
 function showSection(value: ReviewTabSection): void { section.value = value }
@@ -157,10 +162,10 @@ function focusReview(): void {
 }
 function closeReviewComposer(): void {
   reviewComposerOpen.value = false
-  void nextTick(() => reviewTrigger.value?.focus())
+  void nextTick(() => document.querySelector<HTMLElement>('[data-ui="review.action"]')?.focus())
 }
 function stepFile(delta: number): void { diffViewer.value?.stepFile(delta) }
-defineExpose({ showSection, focusReview, stepFile })
+defineExpose({ showSection, focusReview, stepFile, requestDiscardReview })
 const checks = computed(() => [...props.detail.checks.items, ...props.detail.statuses.items])
 const ciRepository = computed(() => {
   const context = reviews.records[props.id]?.context
@@ -191,29 +196,23 @@ function updateAction(event: Event): void {
 
 <template>
   <section class="provider-review">
-    <header class="review-actions-bar">
-      <div class="review-toolbar">
-        <GcButton v-if="hasDraftRecord" variant="primary" :disabled="busy || isDraftUnavailable || isUnconfirmed || isSubmittingDraft" @click="openFinishReview">{{ draftCopy.finishReview }}<template v-if="drafts.pendingCount(id) > 0"> ({{ drafts.pendingCount(id) }})</template></GcButton>
-        <GcButton v-else ref="reviewTrigger" variant="primary" :disabled="busy || submitting" @click="focusReview">{{ copy.review }}</GcButton>
-        <GcButton v-if="hasDraftRecord && drafts.records[id]?.draft" :disabled="busy || isDraftUnavailable || isUnconfirmed || isSubmittingDraft" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton>
-        <GcMenuButton :label="REVIEW_DIFF_COPY.stackActions" :disabled="busy || submitting"
-          trigger-class="rounded-gc-4 border border-bd p-gc-6 text-tx3 hover:bg-elev hover:text-tx">
-          <GcIcon name="moreHorizontal" />
-          <template #panel><slot name="stack-navigation" /></template>
-        </GcMenuButton>
-      </div>
-
-      
-      <div v-if="isInterrupted" class="discard-review-confirm"><GcButton data-ui="review-draft.discard-interrupted" :disabled="unconfirmedBusy || drafts.records[id]?.submitting || submitting" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton><GcButton data-ui="review-draft.check-interrupted" :disabled="unconfirmedBusy || drafts.records[id]?.submitting || submitting" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton></div>
-      <div v-if="isUnconfirmed && !isDraftUnavailable" class="discard-review-confirm"><GcButton :disabled="unconfirmedBusy" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton><GcButton :disabled="unconfirmedBusy" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton><GcButton :disabled="unconfirmedBusy" @click="reopenDraftSubmission">{{ draftCopy.reopenSubmission }}</GcButton><GcButton variant="primary" :disabled="unconfirmedBusy" @click="confirmDraftSubmitted">{{ draftCopy.confirmSubmitted }}</GcButton></div>
-      <div v-if="confirmingDiscardReview" class="discard-review-confirm" role="alertdialog" :aria-label="draftCopy.discardReviewTitle">
+    <div v-if="recoveryOpen" ref="recoveryDialog" class="review-recovery-backdrop" tabindex="-1" @keydown="onRecoveryKeydown">
+      <div v-if="confirmingDiscardReview" class="discard-review-confirm" role="alertdialog" aria-modal="true" :aria-label="draftCopy.discardReviewTitle">
         <p>{{ draftCopy.discardReviewBody }}</p>
         <div class="discard-review-confirm-actions">
           <GcButton @click="cancelDiscardReview">{{ draftCopy.keepEditing }}</GcButton>
           <GcButton variant="primary" @click="confirmDiscardReview">{{ draftCopy.discardReviewConfirm }}</GcButton>
         </div>
       </div>
-    </header>
+      <div v-else-if="isInterrupted" class="discard-review-confirm" role="alertdialog" aria-modal="true" :aria-label="draftCopy.interruptedTitle">
+        <p>{{ draftCopy.interruptedBody }}</p>
+        <div class="discard-review-confirm-actions"><GcButton data-ui="review-draft.discard-interrupted" :disabled="unconfirmedBusy || drafts.records[id]?.submitting || submitting" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton><GcButton data-ui="review-draft.check-interrupted" :disabled="unconfirmedBusy || drafts.records[id]?.submitting || submitting" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton></div>
+      </div>
+      <div v-else class="discard-review-confirm" role="alertdialog" aria-modal="true" :aria-label="draftCopy.unconfirmedTitle">
+        <p>{{ draftCopy.unconfirmedBody }}</p>
+        <div class="discard-review-confirm-actions"><GcButton :disabled="unconfirmedBusy" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton><GcButton :disabled="unconfirmedBusy" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton><GcButton :disabled="unconfirmedBusy" @click="reopenDraftSubmission">{{ draftCopy.reopenSubmission }}</GcButton><GcButton variant="primary" :disabled="unconfirmedBusy" @click="confirmDraftSubmitted">{{ draftCopy.confirmSubmitted }}</GcButton></div>
+      </div>
+    </div>
     <nav class="review-tabs" :aria-label="copy.review">
       <button type="button" :class="{ active: section === 'files' }" @click="section = 'files'">{{ copy.files }} ({{ filesCountLabel }})</button>
       <button type="button" :class="{ active: section === 'comments' }" @click="section = 'comments'">{{ copy.comments }} ({{ detail.comments.items.length }})</button>
@@ -277,11 +276,9 @@ function updateAction(event: Event): void {
 
 <style scoped>
 .provider-review { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; }
-.review-actions-bar { flex: none; padding: var(--gc-size-6) var(--gc-size-12); }
-.review-toolbar { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--gc-size-6); }
 .review-constellation-host { display: flex; flex: 1; min-height: 0; min-width: 0; }
-.review-toolbar :deep(.stack-review) { padding: 0; }
-.discard-review-confirm { display: grid; gap: var(--gc-size-8); margin-top: var(--gc-size-10); padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); font-size: var(--gc-size-12); }
+.review-recovery-backdrop { --review-recovery-layer: 1000; position: fixed; inset: 0; z-index: var(--review-recovery-layer); display: grid; place-items: center; padding: var(--gc-size-16); background: var(--gc-scrim); }
+.discard-review-confirm { display: grid; gap: var(--gc-size-8); max-width: min(100%, var(--gc-settings-content-width)); padding: var(--gc-size-16); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-panel); font-size: var(--gc-size-12); }
 .discard-review-confirm-actions { display: flex; justify-content: flex-end; gap: var(--gc-size-8); }
 .review-tabs { display: flex; flex: none; gap: var(--gc-size-14); padding: 0 var(--gc-size-12); border-block: var(--gc-size-1) solid var(--gc-bd); }
 .review-tabs button { padding: var(--gc-size-8) 0; color: var(--gc-tx3); font-size: var(--gc-size-12); border-bottom: var(--gc-size-2) solid transparent; }
@@ -306,8 +303,4 @@ textarea:focus, select:focus { outline: var(--gc-size-2) solid var(--gc-ac); out
 .review-submit-actions { display: flex; gap: var(--gc-size-10); justify-content: flex-end; }
 .review-submit > p { font-size: var(--gc-size-12); }
 .review-uncertain { color: var(--gc-ac); }
-@media (max-width: 700px) {
-  .review-toolbar { justify-content: flex-start; }
-  .review-actions-bar { padding-inline: var(--gc-size-10); }
-}
 </style>

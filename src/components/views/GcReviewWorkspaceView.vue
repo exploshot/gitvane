@@ -597,13 +597,27 @@ watch(mode, (next) => {
           :analyzing="analysis.active.analyzing"
           :can-recover="canRecover"
           :recovering="recovering"
+          :has-draft="drafts.isDurable(providerTab.id) || drafts.pendingCount(providerTab.id) > 0"
+          :draft-count="drafts.pendingCount(providerTab.id)"
+          :can-discard="drafts.records[providerTab.id]?.draft !== null && drafts.records[providerTab.id]?.draft !== undefined"
+          :draft-action-disabled="record.busy || drafts.records[providerTab.id]?.syncState === 'unavailable'
+            || drafts.records[providerTab.id]?.syncState === 'authorization'
+            || drafts.records[providerTab.id]?.draft?.state === 'unconfirmed'
+            || drafts.records[providerTab.id]?.draft?.state === 'submitting'"
           @refresh="load"
           @analyze="analyze"
           @link-repository="linkRepository"
           @recover="recover"
           @preview="togglePreview"
+          @review="providerReview?.focusReview()"
+          @discard="providerReview?.requestDiscardReview()"
           @update:mode="setMode"
-        />
+        >
+          <template #actions>
+            <div class="review-stack-menu-section"><GcStackReviewNavigation
+              :id="providerTab.id" :disabled="record.busy || record.submitting" /></div>
+          </template>
+        </GcReviewHeader>
 
         <div
           class="review-workspace-main"
@@ -639,12 +653,6 @@ watch(mode, (next) => {
             @submit="reviews.submit(providerTab.id)"
             @clear-stack-scope="selectStack(null)"
           >
-            <template #stack-navigation>
-              <GcStackReviewNavigation
-                :id="providerTab.id"
-                :disabled="record.busy || record.submitting"
-              />
-            </template>
             <template #constellation>
               <GcReviewConstellation
                 ref="constellation"
@@ -800,6 +808,8 @@ watch(mode, (next) => {
 .page-heading { position: absolute; width: var(--gc-size-1); height: var(--gc-size-1); overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .review-content { min-height: 0; overflow: hidden; display: flex; flex: 1; flex-direction: column; gap: var(--gc-island-gap); }
 .review-workspace-main { position: relative; display: grid; min-width: 0; min-height: 0; flex: 1; gap: var(--gc-island-gap); overflow: hidden; }
+.review-stack-menu-section { border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-4) var(--gc-size-8); }
+.review-stack-menu-section :deep(.stack-review) { align-items: stretch; flex-direction: column; }
 .recovery { padding: var(--gc-size-16); }
 @media (max-width: 900px) { .review-workspace-main { grid-template-columns: minmax(0, 1fr) !important; overflow: auto; padding-right: 0 !important; } }
 </style>

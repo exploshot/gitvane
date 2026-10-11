@@ -11,8 +11,9 @@ const props = withDefaults(defineProps<{
   disabled?: boolean
   triggerClass?: string
   panelClass?: string
+  appearance?: 'default' | 'command'
   align?: 'start' | 'end'
-}>(), { disabled: false, triggerClass: '', panelClass: '', align: 'end' })
+}>(), { disabled: false, triggerClass: '', panelClass: '', align: 'end', appearance: 'default' })
 
 defineSlots<{ default(): unknown; panel(): unknown }>()
 
@@ -154,7 +155,7 @@ defineExpose({ close })
       unstyled ref="trigger" type="button" data-ui="menu-button.trigger" :disabled="disabled"
       aria-haspopup="menu" :aria-expanded="open" :aria-controls="open ? panelId : undefined" :aria-label="label"
       class="inline-flex items-center justify-center focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed"
-      :class="triggerClass" @click="toggle" @keydown="onTriggerKeydown"
+      :class="[triggerClass, { 'gc-menu-button-trigger--command': appearance === 'command' }]" @click="toggle" @keydown="onTriggerKeydown"
     >
       <slot />
     </GcButton>
@@ -162,7 +163,7 @@ defineExpose({ close })
         :open="open" :anchor="trigger?.getElement()" :id="panelId" :label="label" role="menu" :aria-label="label"
         data-ui="menu-button.panel"
         class="fixed overflow-auto p-gc-4 text-tx"
-        :class="panelClass"
+        :class="[panelClass, { 'gc-menu-button-panel--command': appearance === 'command' }]"
         :style="{
           top: `${panelTop}px`,
           left: `${panelLeft}px`,
@@ -177,3 +178,14 @@ defineExpose({ close })
     </GcPopover>
   </div>
 </template>
+
+<style scoped>
+.gc-menu-button-trigger--command { padding: var(--gc-size-4); border-radius: var(--gc-size-4); color: var(--gc-tx2); }
+.gc-menu-button-trigger--command:hover:not(:disabled) { background: var(--gc-elev); }
+.gc-menu-button-panel--command { min-width: var(--gc-size-210); }
+.gc-menu-button-panel--command :deep([role=menuitem]) { display: block; width: 100%; padding: var(--gc-size-6) var(--gc-size-8); border-radius: var(--gc-size-4); text-align: left; font-size: var(--gc-size-12); }
+.gc-menu-button-panel--command :deep([role=menuitem]:hover:not(:disabled)) { background: var(--gc-elev); }
+.gc-menu-button-panel--command :deep([role=menuitem]:disabled) { opacity: .5; cursor: default; }
+.gc-menu-button-panel--command :deep(.menu-separator) { height: var(--gc-size-1); margin: var(--gc-size-4) 0; background: var(--gc-bd); }
+.gc-menu-button-panel--command :deep(.menu-danger) { color: var(--gc-red); }
+</style>

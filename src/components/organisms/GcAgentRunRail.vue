@@ -156,3 +156,16 @@ defineEmits<{
             </div>
           </GcIsland>
 </template>
+
+<style scoped>
+.agents-rail { display: flex; flex: 0 0 var(--gc-size-280); flex-direction: column; min-height: 0; overflow: hidden; }
+.agents-rail-header { padding: var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
+.agents-rail-list { flex: 1; min-height: 0; overflow: auto; padding: var(--gc-size-8); }
+.agents-rail-state { padding: var(--gc-size-12); color: var(--gc-tx2); }
+.agents-rail-list--empty { display: flex; flex-direction: column; }
+.agents-rail-footer { border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8); max-height: 36%; overflow: auto; }
+.agents-ownership { padding: var(--gc-size-8); overflow-wrap: anywhere; }
+.agents-ownership li { display: grid; gap: var(--gc-size-4); border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8) 0; }
+.agents-muted { color: var(--gc-tx3); }
+@media (max-width: 900px) { .agents-rail { flex-basis: var(--gc-size-210); } }
+</style>

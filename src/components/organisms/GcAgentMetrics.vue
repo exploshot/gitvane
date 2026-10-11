@@ -238,3 +238,17 @@ defineProps<{
           </GcIsland>
         </div>
 </template>
+
+<style scoped>
+.agents-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-14) var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
+.agents-panel-head p { color: var(--gc-tx3); }
+.agents-metric-throughput { grid-column: 1 / -1; }
+.agents-meter-row { display: grid; grid-template-columns: 1fr auto; gap: var(--gc-size-4); margin: var(--gc-size-8) 0; }
+.agents-meter { width: 100%; height: var(--gc-size-4); background: var(--gc-bd); border-radius: var(--gc-size-4); align-self: end; }
+.agents-meter-row .agents-meter { grid-column: 1 / -1; }
+.agents-meter span { display: block; height: 100%; background: var(--gc-ac); border-radius: inherit; }
+.agents-metric-values { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gc-size-12); }
+.agents-metric-values dt { color: var(--gc-tx3); }
+.agents-metric-values dd { font-weight: 650; }
+@media (max-width: 900px) { .agents-metric-values { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+</style>

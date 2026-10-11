@@ -100,7 +100,7 @@ function toggleRestorePoint(operationId: string) {
             <GcSectionHeader variant="eyebrow" class="sp-empty-top" :title="STACK_VIEW_COPY.stackOverview"><template #actions><GcRefChip :label="stack.trunkBranch" tone="trunk" /></template></GcSectionHeader>
             <div class="sp-empty-hero"><div class="sp-empty-copy">
               <p :class="SECTION_LABEL_CLASSES">{{ STACK_VIEW_COPY.buildFromTrunk }}</p>
-              <GcEmptyState class="sp-trunk-message" icon="branch" layout="stage" heading :line="STACK_VIEW_COPY.trunkOnlyHeading" :detail="STACK_VIEW_COPY.trunkOnlyDetail(stack.trunkBranch)">
+              <GcEmptyState class="sp-trunk-message" icon="branch" layout="stage" appearance="stackTrunk" heading :line="STACK_VIEW_COPY.trunkOnlyHeading" :detail="STACK_VIEW_COPY.trunkOnlyDetail(stack.trunkBranch)">
                 <GcButton data-stack-create variant="primary" @click="openCreateStack">{{ STACK_VIEW_COPY.createStack }}</GcButton>
                 <GcButton data-stack-import variant="secondary" @click="openImport">{{ STACK_VIEW_COPY.importStack }}</GcButton>
               </GcEmptyState>
@@ -161,7 +161,7 @@ function toggleRestorePoint(operationId: string) {
 
           <GcIsland class="sp-lanes" :data-stack-mode="presentationMode"><div class="sp-branches-head"><strong>{{ STACK_VIEW_COPY.branches }}</strong><span>{{ STACK_VIEW_COPY.branchHint }}</span></div><GcStackLaneGraph :stack="stack" :canonical-step-order="canonicalStepOrder" :native-child-by-branch="presentationMode === 'native' ? nativeChildByBranch : {}" :selected-branch="selectedBranch" :current-branch="state.branchSummaries.find((row) => row.checkedOut)?.branchName ?? null" :node-colors="nodeColors" :expanded-branches="expandedCommits" :compact="presentationMode === 'native'" :show-step="false" :show-legend="false" :overview="presentationMode === 'tree'" @select="selectedBranch = $event">
             <template #state="{ row }">
-              <GcStackNodeRow v-if="row.node !== null" compact :branch-name="row.branchName" :verdict="!showRestackPreview || nodeOutcome(row.branchName) !== null ? null : nodeVerdict(row.branchName)"
+              <GcStackNodeRow v-if="row.node !== null" compact lane :branch-name="row.branchName" :verdict="!showRestackPreview || nodeOutcome(row.branchName) !== null ? null : nodeVerdict(row.branchName)"
                 :outcome="nodeOutcome(row.branchName)" :state-label="state.submissionPreview?.layersBottomToTop.some((layer) => layer.branchName === row.branchName) ? STACK_VIEW_COPY.layer(stackNodeDepth(stack, row.branchName) + 1) : undefined" :depth="stackNodeDepth(stack, row.branchName)"
                 :parent-branches="stack.edges.filter((edge) => edge.childBranch === row.branchName).map((edge) => edge.parentBranch).join(', ')"
                 :paused="pausedBranches.has(row.branchName)" :skipped="skippedRows.has(row.branchName)"
@@ -463,16 +463,10 @@ function toggleRestorePoint(operationId: string) {
 .sp-branches-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-8); min-height: var(--gc-size-48); padding: 0 var(--gc-size-18); border-bottom: 1px solid var(--gc-bd); }
 .sp-branches-head strong { font-size: var(--gc-size-13); }
 .sp-branches-head span { color: var(--gc-tx3); font-size: var(--gc-size-11); }
-.sp-lanes :deep([data-stack-current-state][data-stack-outcome]) { border: 0; padding: var(--gc-size-3) var(--gc-size-8); font-size: var(--gc-size-10_5); white-space: nowrap; }
-.sp-lanes :deep([data-stack-outcome='inSync']) { background: var(--gc-passed); }
-.sp-lanes :deep([data-stack-outcome='parentMoved']), .sp-lanes :deep([data-stack-outcome='parentMovedAndTipMovedExternally']) { background: var(--gc-running); }
-.sp-lanes :deep([data-stack-outcome='tipMovedExternally']) { background: var(--gc-ref-blue); }
 .sp-trunk-empty { display: flex; flex-direction: column; min-height: 100%; padding: 0; border: 0; box-shadow: none; }
 .sp-empty-top, .sp-empty-bottom { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-10); padding: var(--gc-size-20) var(--gc-size-24); border-bottom: 1px solid var(--gc-bd); }
 .sp-empty-hero { display: flex; align-items: center; justify-content: center; flex: 1; min-width: 0; padding: var(--gc-size-44); }
 .sp-empty-copy { width: 100%; max-width: var(--gc-size-392); text-align: center; }
-.sp-trunk-message :deep(.gc-empty-state-copy h2) { max-width: var(--gc-size-392); color: var(--gc-tx); font-size: var(--gc-size-26); font-weight: 600; line-height: var(--gc-line-subject); text-wrap: balance; }
-.sp-trunk-message :deep(.gc-empty-state-copy p) { max-width: var(--gc-size-392); color: var(--gc-tx2); font-size: var(--gc-size-13); line-height: var(--gc-line-description); text-wrap: pretty; }
 .sp-empty-bottom { justify-content: flex-start; margin-top: auto; border-top: 1px solid var(--gc-bd); border-bottom: 0; color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .sp-summary-error { padding: var(--gc-size-8); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-6); }
 .sp-row-details { display: flex; flex-direction: column; gap: var(--gc-size-4); min-width: 0; color: var(--gc-tx2); }

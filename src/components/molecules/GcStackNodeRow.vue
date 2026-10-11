@@ -33,6 +33,7 @@ import type {
 const props = defineProps<{
   stateLabel?: string
   compact?: boolean
+  lane?: boolean
   outcome?: StackNodeOutcome['kind'] | null
   branchName: string
   verdict: StackNodePreviewVerdict | null
@@ -123,7 +124,14 @@ const resolutionProvenance = computed(() => props.resolutionTier === 'structural
     />
     <GcStatusPill v-if="!historical && skipped" :data-stack-skipped="branchName" tone="warning" :label="STACK_COPY.skippedBranch" :title="STACK_ROW_COPY.skippedExplainer" />
     <GcStatusPill v-else-if="!historical && stateLabel !== undefined" data-stack-current-state tone="neutral" :label="stateLabel" :title="STACK_ROW_COPY.layerExplainer" />
-    <GcStatusPill v-else-if="!historical && verdict === null && outcome" data-stack-current-state :data-stack-outcome="outcome" :tone="STACK_OUTCOME_TONES[outcome]" :label="STACK_OUTCOME_LABELS[outcome]" :title="STACK_ROW_COPY[outcome]" />
+    <GcStatusPill v-else-if="!historical && verdict === null && outcome" data-stack-current-state :data-stack-outcome="outcome" :class="{ 'stack-node-lane-outcome': lane }" :tone="STACK_OUTCOME_TONES[outcome]" :label="STACK_OUTCOME_LABELS[outcome]" :title="STACK_ROW_COPY[outcome]" />
     <GcStatusPill v-else-if="!historical" :style="verdict === null ? undefined : { color: STACK_VERDICT_COLORS[verdict] }" data-stack-current-state :tone="verdict === null ? 'neutral' : STACK_NODE_VERDICT_TONES[verdict]" :label="verdict === null ? STACK_COPY.nodeNotChecked : STACK_NODE_VERDICT_LABELS[verdict]" :title="verdict === null ? STACK_COPY.nodeNotChecked : STACK_VERDICT_EXPLAINERS[verdict]" />
   </component>
 </template>
+
+<style scoped>
+.stack-node-lane-outcome { border: 0; padding: var(--gc-size-3) var(--gc-size-8); font-size: var(--gc-size-10_5); white-space: nowrap; }
+.stack-node-lane-outcome[data-stack-outcome='inSync'] { background: var(--gc-passed); }
+.stack-node-lane-outcome[data-stack-outcome='parentMoved'], .stack-node-lane-outcome[data-stack-outcome='parentMovedAndTipMovedExternally'] { background: var(--gc-running); }
+.stack-node-lane-outcome[data-stack-outcome='tipMovedExternally'] { background: var(--gc-ref-blue); }
+</style>

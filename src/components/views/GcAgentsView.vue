@@ -421,6 +421,7 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
             
             <GcTextInput
               v-model="authorTitle"
+              class="agents-task-input"
               :maxlength="LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH"
               data-ui="agent-author.title" />
           </GcFormField>
@@ -428,6 +429,7 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
             
             <GcTextarea
               v-model="instructions"
+              class="agents-task-input agents-task-instructions"
               data-ui="agent-author.instructions"
             />
           </GcFormField>
@@ -447,27 +449,18 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
   </div>
 </template>
 
-<style>
+<style scoped>
 .agents-view { height: 100%; min-height: 0; font-size: calc(var(--gc-size-12) + var(--gc-ui-font-offset)); color: var(--gc-tx); }
 .agents-workspace { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: var(--gc-island-gap); }
 .agents-header { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); min-height: var(--gc-size-48); }
 .agents-heading, .agents-header-actions { display: flex; align-items: center; gap: var(--gc-size-12); min-width: 0; }
 .agents-heading h2 { font-size: calc(var(--gc-size-16) + var(--gc-ui-font-offset)); font-weight: 650; }
 .agents-repository { max-width: var(--gc-size-260); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agents-context, .agents-counts, .agents-muted { color: var(--gc-tx3); }
+.agents-context, .agents-counts { color: var(--gc-tx3); }
 .agents-content { min-height: 0; flex: 1; }
 .agents-desk { display: flex; gap: var(--gc-island-gap); height: 100%; min-height: 0; }
-.agents-rail { display: flex; flex: 0 0 var(--gc-size-280); flex-direction: column; min-height: 0; overflow: hidden; }
-.agents-rail-header { padding: var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.agents-task-modal input, .agents-task-modal textarea { width: 100%; min-width: 0; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
-.agents-rail-list { flex: 1; min-height: 0; overflow: auto; padding: var(--gc-size-8); }
-.agents-rail-state { padding: var(--gc-size-12); color: var(--gc-tx2); }
-.agents-rail-list--empty { display: flex; flex-direction: column; }
 .agents-avatar { display: grid; flex: none; place-items: center; width: var(--gc-size-28); height: var(--gc-size-28); border-radius: var(--gc-size-6); background: var(--gc-agent-feature); font-size: calc(var(--gc-size-10) + var(--gc-ui-font-offset)); color: var(--gc-on-accent); }
 .agents-avatar.large { width: var(--gc-size-36); height: var(--gc-size-36); }
-.agents-rail-footer { border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8); max-height: 36%; overflow: auto; }
-.agents-ownership { padding: var(--gc-size-8); overflow-wrap: anywhere; }
-.agents-ownership li { display: grid; gap: var(--gc-size-4); border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8) 0; }
 .agents-main { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .agents-detail { flex: 1; min-height: 0; overflow: auto; padding: var(--gc-size-16); }
 .agents-detail > .agents-detail-prompt { min-height: 100%; max-width: none; }
@@ -490,40 +483,9 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
 .agents-timeline li { display: flex; align-items: center; gap: var(--gc-size-12); padding: var(--gc-size-8); }
 .agents-timeline-dot { width: var(--gc-size-8); height: var(--gc-size-8); border-radius: 50%; background: var(--gc-ac); margin-left: calc(-1 * var(--gc-size-13)); }
 .agents-timeline li span:last-child { color: var(--gc-tx3); }
-.agents-console { flex: 0 0 var(--gc-size-210); min-height: 0; border-top: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-diff-surface); display: flex; flex-direction: column; }
-.agents-console-tabs { padding: 0 var(--gc-size-8); }
-.agents-console-tabs span { margin-left: auto; color: var(--gc-tx3); }
-.agents-console-filter { display: flex; align-items: center; gap: var(--gc-size-12); padding: var(--gc-size-8) var(--gc-size-12); }
-.agents-console-filter input { max-width: var(--gc-size-260); }
-.agents-console-filter small { color: var(--gc-tx3); }
-.agents-console pre { overflow: auto; flex: 1; min-height: 0; padding: var(--gc-size-8) var(--gc-size-12); color: var(--gc-tx2); font-size: calc(var(--gc-size-11) + var(--gc-ui-font-offset)); white-space: pre-wrap; }
-.agents-map, .agents-flows { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
-.agents-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-14) var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.agents-panel-head p { color: var(--gc-tx3); }
-.agents-map-tools { display: flex; align-items: center; gap: var(--gc-size-8); }
-.agents-map-tools button { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); padding: var(--gc-size-4) var(--gc-size-8); }
-.agents-map-layout, .agents-flows-body { display: flex; flex: 1; min-height: 0; }
-.agents-map-canvas { position: relative; flex: 1; min-width: 0; overflow: hidden; cursor: grab; background-image: radial-gradient(var(--gc-bd) var(--gc-size-1), transparent var(--gc-size-1)); background-size: var(--gc-size-16) var(--gc-size-16); }
-.agents-map-plane { position: absolute; inset: 0; transform-origin: top left; pointer-events: none; }
-.agents-map-wires { position: absolute; inset: 0; fill: none; stroke: var(--gc-bd); stroke-width: var(--gc-size-2); }
-.agents-map-node { position: absolute; display: grid; gap: var(--gc-size-4); width: var(--gc-size-260); padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); text-align: left; pointer-events: auto; }
-.agents-map-node small, .agents-map-node span { color: var(--gc-tx3); }
-.agents-map-node.repo { left: var(--gc-size-32); border-color: var(--gc-ac); }
-.agents-map-node.run.selected { border-color: var(--gc-ac); background: var(--gc-acbg); }
-.agents-map-inspector { width: var(--gc-size-260); padding: var(--gc-size-16); border-left: var(--gc-size-1) solid var(--gc-bd); overflow: auto; }
-.agents-map-inspector h3 { margin: var(--gc-size-12) 0; }
-.agents-map-inspector p { overflow-wrap: anywhere; color: var(--gc-tx3); margin: var(--gc-size-8) 0; }
-.agents-metric-throughput { grid-column: 1 / -1; }
-.agents-meter-row { display: grid; grid-template-columns: 1fr auto; gap: var(--gc-size-4); margin: var(--gc-size-8) 0; }
-.agents-meter { width: 100%; height: var(--gc-size-4); background: var(--gc-bd); border-radius: var(--gc-size-4); align-self: end; }
-.agents-meter-row .agents-meter { grid-column: 1 / -1; }
-.agents-meter span { display: block; height: 100%; background: var(--gc-ac); border-radius: inherit; }
-.agents-metric-values { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gc-size-12); }
-.agents-metric-values dt { color: var(--gc-tx3); }
-.agents-metric-values dd { font-weight: 650; }
 .agents-task-modal { display: grid; gap: var(--gc-size-12); min-width: var(--gc-size-392); }
-.agents-task-modal label { display: grid; gap: var(--gc-size-4); }
-.agents-task-modal textarea { min-height: var(--gc-size-140); }
+.agents-task-input { width: 100%; min-width: 0; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
+.agents-task-instructions { min-height: var(--gc-size-140); }
 .agents-feedback { color: var(--gc-tx2); }
-@media (max-width: 900px) { .agents-rail { flex-basis: var(--gc-size-210); } .agents-header { align-items: flex-start; flex-direction: column; } .agents-facts, .agents-metric-values { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .agents-header { align-items: flex-start; flex-direction: column; } .agents-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

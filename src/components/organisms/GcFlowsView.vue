@@ -44,13 +44,13 @@ const flowTabs = FLOW_TABS.map(id => ({ id, label: FLOW_COPY[id], dataUi: `flow.
       </header>
 
       <div v-if="nameDialog" class="flows-dialog">
-        <GcFormField :label="FLOW_COPY.newFlowName"><GcTextInput v-model="newName" data-ui="flow.new-name" /></GcFormField>
+        <GcFormField :label="FLOW_COPY.newFlowName"><GcTextInput v-model="newName" class="flows-dialog-field" data-ui="flow.new-name" /></GcFormField>
         <GcButton @click="nameDialog = false">{{ FLOW_COPY.cancel }}</GcButton>
         <GcButton variant="primary" :disabled="!newName.trim() || pending" data-ui="flow.create" @click="create">{{ FLOW_COPY.create }}</GcButton>
       </div>
       <div v-if="importOpen" class="flows-dialog">
-        <GcFormField :label="FLOW_COPY.importText"><GcTextarea v-model="importText" data-ui="flow.import-text" /></GcFormField>
-        <GcFormField :label="FLOW_COPY.importFile"><GcTextInput type="file" accept=".yaml,.yml,text/yaml" @change="readImportFile" /></GcFormField>
+        <GcFormField :label="FLOW_COPY.importText"><GcTextarea v-model="importText" class="flows-dialog-field flows-dialog-textarea" data-ui="flow.import-text" /></GcFormField>
+        <GcFormField :label="FLOW_COPY.importFile"><GcTextInput type="file" class="flows-dialog-field" accept=".yaml,.yml,text/yaml" @change="readImportFile" /></GcFormField>
         <GcButton @click="importOpen = false">{{ FLOW_COPY.cancel }}</GcButton>
         <GcButton variant="primary" :disabled="!importText.trim() || pending" @click="importYaml">{{ FLOW_COPY.importYaml }}</GcButton>
       </div>
@@ -102,8 +102,8 @@ const flowTabs = FLOW_TABS.map(id => ({ id, label: FLOW_COPY[id], dataUi: `flow.
 .flows-tabs { overflow-x: auto; }
 .flows-dialog { display: flex; align-items: end; gap: var(--gc-size-8); padding: var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .flows-dialog label { flex: 1; }
-.flows-dialog :deep(input), .flows-dialog :deep(textarea) { width: 100%; padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-panel); color: var(--gc-tx); }
-.flows-dialog :deep(textarea) { min-height: var(--gc-size-120); }
+.flows-dialog-field { width: 100%; padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-panel); color: var(--gc-tx); }
+.flows-dialog-textarea { min-height: var(--gc-size-120); }
 .flows-library { overflow: auto; padding: 0 var(--gc-size-16) var(--gc-size-16); }
 .flows-library-row { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .flows-library-row h3 { font-weight: 650; }

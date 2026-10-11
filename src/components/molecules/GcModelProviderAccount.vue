@@ -105,7 +105,7 @@ function saveConcurrency(): void {
       <GcButton size="sm" variant="ghost" @click="action = null">{{ copy.closeDetails }}</GcButton>
     </div>
     <div v-if="action === 'concurrency'" class="model-provider-account-detail">
-      <GcFormField :label="copy.maxParallelRuns"><GcTextInput variant="settings" v-model="editedConcurrency" :label="copy.maxParallelRuns" type="number" :min="MODEL_PROVIDER_MIN_CONCURRENCY" data-model-provider-concurrency @keyup.enter="saveConcurrency" /></GcFormField>
+      <GcFormField :label="copy.maxParallelRuns"><GcTextInput variant="settings" class="model-provider-account-concurrency" v-model="editedConcurrency" :label="copy.maxParallelRuns" type="number" :min="MODEL_PROVIDER_MIN_CONCURRENCY" data-model-provider-concurrency @keyup.enter="saveConcurrency" /></GcFormField>
       <GcButton size="sm" data-model-provider-concurrency-save @click="saveConcurrency">{{ copy.saveChanges }}</GcButton>
       <GcButton size="sm" variant="ghost" @click="action = null">{{ copy.cancelSignIn }}</GcButton>
     </div>
@@ -129,6 +129,6 @@ function saveConcurrency(): void {
 .model-provider-account-detail { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-8); padding: var(--gc-size-8) var(--gc-size-16); background: var(--gc-elev); }
 .model-provider-account-detail code { width: 100%; overflow-wrap: anywhere; color: var(--gc-tx2); }
 .model-provider-account-detail label { display: grid; gap: var(--gc-size-8); }
-.model-provider-account-detail label :deep(input) { max-width: var(--gc-size-96); }
+.model-provider-account-concurrency { max-width: var(--gc-size-96); }
 @media (max-width: 720px) { .model-provider-account-main { flex-wrap: wrap; } .model-provider-account-actions { width: 100%; justify-content: flex-start; padding-left: var(--gc-size-48); } }
 </style>

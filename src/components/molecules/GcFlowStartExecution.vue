@@ -26,14 +26,14 @@ watch(() => props.open, open => {
 <template>
   <div class="flow-start">
     <GcFormField required :label="FLOW_COPY.packageTitle" :hint="FLOW_COPY.packageTitleHint">
-      <GcTextInput ref="titleInput" required :model-value="title" :aria-label="FLOW_COPY.packageTitle" :placeholder="FLOW_COPY.packageTitlePlaceholder" @update:model-value="emit('update:title', $event)" />
+      <GcTextInput ref="titleInput" class="flow-start-field" required :model-value="title" :aria-label="FLOW_COPY.packageTitle" :placeholder="FLOW_COPY.packageTitlePlaceholder" @update:model-value="emit('update:title', $event)" />
     </GcFormField>
     <GcFormField :label="FLOW_COPY.packageBrief" :hint="FLOW_COPY.packageBriefHint">
-      <GcTextarea :model-value="brief" :aria-label="FLOW_COPY.packageBrief" :placeholder="FLOW_COPY.packageBriefPlaceholder" rows="3" @update:model-value="emit('update:brief', $event)" />
+      <GcTextarea class="flow-start-field" :model-value="brief" :aria-label="FLOW_COPY.packageBrief" :placeholder="FLOW_COPY.packageBriefPlaceholder" rows="3" @update:model-value="emit('update:brief', $event)" />
     </GcFormField>
     <GcButton size="content" variant="ghost" type="button" :aria-expanded="planOpen" data-ui="flow.plan-disclosure" @click="planOpen = !planOpen">{{ FLOW_COPY.addPlan }}</GcButton>
     <GcFormField v-if="planOpen" :label="FLOW_COPY.packagePlan" :hint="FLOW_COPY.packagePlanHint">
-      <GcTextarea :model-value="plan" :aria-label="FLOW_COPY.packagePlan" :placeholder="FLOW_COPY.packagePlanPlaceholder" rows="5" @update:model-value="emit('update:plan', $event)" />
+      <GcTextarea class="flow-start-field" :model-value="plan" :aria-label="FLOW_COPY.packagePlan" :placeholder="FLOW_COPY.packagePlanPlaceholder" rows="5" @update:model-value="emit('update:plan', $event)" />
     </GcFormField>
     <footer>
       <GcButton type="button" @click="emit('cancel')">{{ FLOW_COPY.cancel }}</GcButton>
@@ -44,6 +44,6 @@ watch(() => props.open, open => {
 
 <style scoped>
 .flow-start { display: grid; gap: var(--gc-size-12); width: min(80vw, calc(var(--gc-size-320) + var(--gc-size-120))); }
-.flow-start :deep(input), .flow-start :deep(textarea) { width: 100%; padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-panel); color: var(--gc-tx); }
+.flow-start-field { width: 100%; padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-panel); color: var(--gc-tx); }
 .flow-start footer { display: flex; justify-content: flex-end; gap: var(--gc-size-8); padding-top: var(--gc-size-8); }
 </style>

@@ -61,7 +61,7 @@ function onKeydown(event: KeyboardEvent): void {
       :aria-label="tab.ariaLabel" :aria-description="tab.hint" :title="tab.title ?? tab.statusLabel ?? tab.hint" :disabled="disabled || tab.disabled"
       :data-ui="tab.dataUi" :data-integration-option="tab.dataIntegrationOption"
       :data-stack-import-membership-option="tab.dataStackImportMembershipOption"
-      v-bind="tab.attributes ?? {}" :class="{ 'gc-tabs__warning': tab.warning }"
+      v-bind="tab.attributes ?? {}" :class="['gc-tabs__button', { 'gc-tabs__warning': tab.warning }]"
       @click="emit('update:modelValue', tabId(tab))">
       <GcIcon v-if="tab.icon" :name="tab.icon" size="tiny" :data-ui="tab.iconDataUi" aria-hidden="true" />
       <span v-if="tab.status" class="gc-tabs__status" :data-status="tab.status" aria-hidden="true" />
@@ -74,18 +74,18 @@ function onKeydown(event: KeyboardEvent): void {
 
 <style scoped>
 .gc-tabs { display: inline-flex; flex: none; align-items: stretch; gap: var(--gc-size-2); min-width: 0; padding: var(--gc-size-2); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-bg); }
-.gc-tabs :deep(button) { display: inline-flex; align-items: center; gap: var(--gc-size-4); flex: none; border: 0; border-radius: var(--gc-size-6); color: var(--gc-tx2); font-weight: 500; white-space: nowrap; }
-.gc-tabs :deep(button:hover) { background: var(--gc-elev); color: var(--gc-tx); }
-.gc-tabs :deep(button[aria-selected='true']) { background: var(--gc-acbg); color: var(--gc-ac2); font-weight: 600; }
-.gc-tabs :deep(button:focus-visible) { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: calc(-1 * var(--gc-size-2)); }
-.gc-tabs--compact :deep(button) { min-height: var(--gc-size-24); padding: 0 var(--gc-size-8); font-size: var(--gc-size-11); }
-.gc-tabs--default :deep(button) { min-height: var(--gc-size-28); padding: 0 var(--gc-size-10); font-size: var(--gc-size-12); }
-.gc-tabs--large :deep(button) { min-height: var(--gc-size-34); padding: 0 var(--gc-size-12); font-size: var(--gc-size-12_5); }
+.gc-tabs .gc-tabs__button { display: inline-flex; align-items: center; gap: var(--gc-size-4); flex: none; border: 0; border-radius: var(--gc-size-6); color: var(--gc-tx2); font-weight: 500; white-space: nowrap; }
+.gc-tabs .gc-tabs__button:hover { background: var(--gc-elev); color: var(--gc-tx); }
+.gc-tabs .gc-tabs__button[aria-selected='true'] { background: var(--gc-acbg); color: var(--gc-ac2); font-weight: 600; }
+.gc-tabs .gc-tabs__button:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: calc(-1 * var(--gc-size-2)); }
+.gc-tabs--compact .gc-tabs__button { min-height: var(--gc-size-24); padding: 0 var(--gc-size-8); font-size: var(--gc-size-11); }
+.gc-tabs--default .gc-tabs__button { min-height: var(--gc-size-28); padding: 0 var(--gc-size-10); font-size: var(--gc-size-12); }
+.gc-tabs--large .gc-tabs__button { min-height: var(--gc-size-34); padding: 0 var(--gc-size-12); font-size: var(--gc-size-12_5); }
 .gc-tabs--underline { border: 0; border-bottom: var(--gc-size-1) solid var(--gc-bd); border-radius: 0; background: transparent; }
-.gc-tabs--underline :deep(button) { border-radius: 0; border-bottom: var(--gc-size-2) solid transparent; }
-.gc-tabs--underline :deep(button[aria-selected='true']) { border-bottom-color: var(--gc-ac); background: transparent; color: var(--gc-tx); }
+.gc-tabs--underline .gc-tabs__button { border-radius: 0; border-bottom: var(--gc-size-2) solid transparent; }
+.gc-tabs--underline .gc-tabs__button[aria-selected='true'] { border-bottom-color: var(--gc-ac); background: transparent; color: var(--gc-tx); }
 .gc-tabs--equal { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }
-.gc-tabs--equal :deep(button), .gc-tabs--stacked :deep(button) { width: 100%; text-align: left; }
+.gc-tabs--equal .gc-tabs__button, .gc-tabs--stacked .gc-tabs__button { width: 100%; text-align: left; }
 .gc-tabs--stacked { display: flex; flex-direction: column; align-items: stretch; }
 .gc-tabs__status { width: var(--gc-size-6); height: var(--gc-size-6); border-radius: var(--gc-round); background: var(--gc-ac); }
 .gc-tabs__status[data-status='missing'] { background: var(--gc-tx3); }

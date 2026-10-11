@@ -124,11 +124,10 @@ fn model_root() -> Result<std::path::PathBuf, Failure> {
 }
 
 fn login_text(status: &ModelProviderLoginStatus) -> String {
-    let account = match status.account_id.as_deref() {
-        Some(id) => id,
-        None => "-",
-    };
-    format!("{account}  {:?}\n", status.phase)
+    match status.account_id.as_deref() {
+        Some(id) => format!("{id}  {:?}\n", status.phase),
+        None => format!("{:?}\n", status.phase),
+    }
 }
 
 async fn wait_for_login(account_id: String) -> Result<Output, Failure> {
@@ -171,7 +170,7 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                 .iter()
                 .find(|profile| profile.id.as_str() == account_id)
                 .map(|profile| profile.tool)
-                .ok_or_else(|| Error::ModelProviderLoginFailed)?;
+                .ok_or(Error::ModelProviderLoginFailed)?;
             let status =
                 gitvane_core::model_providers::begin_login(store, &root, tool, Some(account_id))
                     .await?;

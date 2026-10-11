@@ -395,6 +395,7 @@ define_error_codes! {
     Error::GraphCursorRejected { .. } => "graph_cursor_rejected", InvalidInput,
     Error::JobCancelled { .. } => "job_cancelled", Refused,
     Error::ReviewAnalysisCancelled => "review_analysis_cancelled", Refused,
+    Error::ReviewAnalysisStale { .. } => "review_analysis_stale", Conflict,
     Error::ReviewAnalysisInventoryLimitExceeded { .. } => "review_analysis_inventory_limit_exceeded", Refused,
     Error::JobNotFound { .. } => "job_not_found", NotFound,
     Error::ProcessStateUnavailable { .. } => "process_state_unavailable", Unavailable,

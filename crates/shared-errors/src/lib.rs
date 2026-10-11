@@ -574,6 +574,15 @@ pub enum Error {
     #[error("review analysis was cancelled")]
     ReviewAnalysisCancelled,
 
+    #[error(
+        "review analysis request is stale for pull request {pull_request_id}: requested head {requested_head_oid}, current head {current_head_oid}; head or order rules changed"
+    )]
+    ReviewAnalysisStale {
+        pull_request_id: String,
+        requested_head_oid: String,
+        current_head_oid: String,
+    },
+
     #[error("review analysis inventory has {actual} files; maximum is {maximum}")]
     ReviewAnalysisInventoryLimitExceeded { actual: usize, maximum: usize },
 

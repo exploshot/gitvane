@@ -1231,7 +1231,7 @@ pub async fn analyze_pull_request(
     let work_provider = Arc::clone(&provider);
     let work_credentials = Arc::clone(&credentials);
     let work_service = Arc::clone(&service);
-    let status = queue
+    let mut status = queue
         .enqueue_current_with_subscription(
             &store,
             target.account.id.as_str().to_owned(),
@@ -1252,7 +1252,6 @@ pub async fn analyze_pull_request(
         )
         .await
         .map_err(IpcError::from)?;
-    let mut status = status.ok_or_else(|| IpcError::from(Error::ReviewAnalysisCancelled))?;
     loop {
         let update = status.borrow_and_update().clone();
         match update {

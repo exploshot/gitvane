@@ -270,6 +270,14 @@ fn formerly_unknown_shared_errors_keep_specific_ipc_codes() {
             },
             IpcErrorCode::ReviewPrecomputeFailed,
         ),
+        (
+            Error::ReviewAnalysisStale {
+                pull_request_id: "pr".into(),
+                requested_head_oid: "old".into(),
+                current_head_oid: "new".into(),
+            },
+            IpcErrorCode::ReviewAnalysisStale,
+        ),
         (Error::RepositoryLeaseHandoffRefused, IpcErrorCode::RepositoryLeaseHandoffRefused),
         (Error::CliOutputClosed, IpcErrorCode::CliOutputClosed),
         (Error::RebasePlanEmpty, IpcErrorCode::RebasePlanEmpty),

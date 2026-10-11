@@ -3096,7 +3096,7 @@ async fn cancelled_managed_preparation_joins_worker_and_returns_cancellation() {
 }
 
 #[tokio::test]
-async fn stale_manifest_enqueue_joins_synced_head_without_replacing_its_job() {
+async fn stale_manifest_enqueue_reports_stale_head_without_replacing_synced_job() {
     const DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
     let directory = tempfile::tempdir().expect("temporary store");
     let store = store::open_app_sql_store(&directory.path().join("app")).expect("open store");
@@ -3104,6 +3104,11 @@ async fn stale_manifest_enqueue_joins_synced_head_without_replacing_its_job() {
     store.upsert_provider_account(target.account.clone()).await.expect("account");
     store.upsert_provider_repository(target.repository.clone()).await.expect("repository");
     store.upsert_pull_request(target.pull_request.clone()).await.expect("pull request");
+    let rows = store
+        .list_pull_requests(target.repository.id.clone())
+        .await
+        .expect("pull request population");
+    assert_eq!(rows.len(), 1);
     let stale_head = target.pull_request.head_oid.as_str().to_owned();
     let new_head = TARGET_TIP_OID.to_owned();
     let key = target.pull_request.id.as_str().to_owned();
@@ -3135,7 +3140,7 @@ async fn stale_manifest_enqueue_joins_synced_head_without_replacing_its_job() {
     tokio::time::timeout(DEADLINE, received.recv()).await.expect("new job starts");
     let stale_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let observed = Arc::clone(&stale_started);
-    let joined = queue
+    let error = queue
         .enqueue_current_with_subscription(
             &store,
             account_id,
@@ -3148,10 +3153,10 @@ async fn stale_manifest_enqueue_joins_synced_head_without_replacing_its_job() {
             },
         )
         .await
-        .expect("stale request is ignored")
-        .expect("joins new job");
+        .err()
+        .expect("stale head is rejected");
     assert!(!stale_started.load(std::sync::atomic::Ordering::SeqCst));
-    assert!(matches!(&*joined.borrow(), ReviewPrecomputeStatus::Progress(_)));
+    assert!(matches!(error, Error::ReviewAnalysisStale { .. }));
     assert!(queue.has_job(&key, &new_head, &digest).expect("new job retained"));
     assert!(!queue.has_job(&key, &stale_head, &digest).expect("old job absent"));
     release.notify_one();
@@ -3159,7 +3164,7 @@ async fn stale_manifest_enqueue_joins_synced_head_without_replacing_its_job() {
 }
 
 #[tokio::test]
-async fn stale_manifest_digest_joins_new_rules_job_without_replacing_it() {
+async fn stale_manifest_digest_reports_stale_rules_without_replacing_job() {
     const DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
     let directory = tempfile::tempdir().expect("temporary store");
     let store = store::open_app_sql_store(&directory.path().join("app")).expect("open store");
@@ -3167,6 +3172,11 @@ async fn stale_manifest_digest_joins_new_rules_job_without_replacing_it() {
     store.upsert_provider_account(target.account.clone()).await.expect("account");
     store.upsert_provider_repository(target.repository.clone()).await.expect("repository");
     store.upsert_pull_request(target.pull_request.clone()).await.expect("pull request");
+    let rows = store
+        .list_pull_requests(target.repository.id.clone())
+        .await
+        .expect("pull request population");
+    assert_eq!(rows.len(), 1);
     let head = target.pull_request.head_oid.as_str().to_owned();
     let key = target.pull_request.id.as_str().to_owned();
     let account_id = target.account.id.as_str().to_owned();
@@ -3199,7 +3209,7 @@ async fn stale_manifest_digest_joins_new_rules_job_without_replacing_it() {
     tokio::time::timeout(DEADLINE, received.recv()).await.expect("new job starts");
     let stale_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let observed = Arc::clone(&stale_started);
-    let joined = queue
+    let error = queue
         .enqueue_current_with_subscription(
             &store,
             account_id,
@@ -3212,10 +3222,10 @@ async fn stale_manifest_digest_joins_new_rules_job_without_replacing_it() {
             },
         )
         .await
-        .expect("stale digest is ignored")
-        .expect("joins new rules job");
+        .err()
+        .expect("stale digest is rejected");
     assert!(!stale_started.load(std::sync::atomic::Ordering::SeqCst));
-    assert!(matches!(&*joined.borrow(), ReviewPrecomputeStatus::Progress(_)));
+    assert!(matches!(error, Error::ReviewAnalysisStale { .. }));
     assert!(queue.has_job(&key, &head, &new_digest).expect("new job retained"));
     assert!(!queue.has_job(&key, &head, &old_digest).expect("old job absent"));
     release.notify_one();

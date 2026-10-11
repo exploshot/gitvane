@@ -119,7 +119,6 @@ export const CONFLICT_SIDE_TONES = {
     header: 'bg-elev text-tx2',
     accent: 'bg-elev2 text-tx2',
     line: 'bg-elev text-tx',
-    emphasis: 'bg-elev2 font-semibold underline decoration-bd2',
     marker: 'border-bd2 text-tx2',
   },
   ours: {
@@ -136,7 +135,7 @@ export const CONFLICT_SIDE_TONES = {
     emphasis: 'bg-theirs-bg font-semibold underline decoration-green',
     marker: 'border-green text-tx',
   },
-} as const satisfies Record<ConflictSide, { header: string; accent: string; line: string; emphasis: string; marker: string }>
+} as const satisfies Record<ConflictSide, { header: string; accent: string; line: string; marker: string; emphasis?: string }>
 
 export const CONFLICT_RESULT_TONES = {
   ancestor: CONFLICT_SIDE_TONES.ancestor,

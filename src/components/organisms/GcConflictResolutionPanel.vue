@@ -186,7 +186,7 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
             <GcConflictMergedEditor
               v-if="!selectedRow.binary" :text="resultText" :choice="selectedChoice"
               :ancestor="selectedRow.ancestor" :ours="selectedRow.ours" :theirs="selectedRow.theirs"
-              :hunk="selectedRow.hunks[selectedHunkIndex] ?? null" :hunk-index="selectedHunkIndex"
+              :hunks="selectedRow.hunks" :hunk-index="selectedHunkIndex"
               :path="selectedRow.conflict.path"
               :active="isChosen(selectedRow.conflict.path, 'merged')"
               @choose="chooseMerged"

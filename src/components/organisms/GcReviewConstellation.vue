@@ -19,6 +19,7 @@ import { reviewConstellationKey } from '@/composables/reviewConstellationContext
 import type { ReviewConstellationProps, ReviewConstellationEvents } from '@/composables/reviewConstellationTypes'
 import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_ICONS, REVIEW_CANVAS_ARIA, REVIEW_CANVAS_NODE_COPY as nodeCopy, REVIEW_CONSTELLATION_COPY as copy } from '@/constants/reviewAnalysis'
 import { REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
+import { BACKGROUND_TASK_PERCENT } from '@/constants/backgroundTasks'
 
 const props = withDefaults(defineProps<ReviewConstellationProps>(), {
   expandedNodeKeysByStackId: () => new Map(),
@@ -50,13 +51,14 @@ const state = useReviewConstellationController(props, emit)
 provide(reviewConstellationKey, state)
 const { view, canvasRef, announcement, steps, stepCounter, currentStepId, stacks,
   positionLabel, actionLabel, actionDisabled, emptyLine, emptyDetail, primaryAction, layout,
+  busy, progressDetail, progressPercent,
   minimapVisible, minimapOpen, viewport, selectedFileId, foldedSectionIds,
   chooseDensity, selectFile, chooseStack, stackForStep,
   centerFromMinimap, zoomPercent, zoomOut, zoomIn, toggleMinimap, minimapNodes,
   markCurrentRead, selectNode, nextStep, previousStep, nextFile, previousFile,
   moveStack, toggleExpandCurrent, panStyle, stageStyle, simplified, placedCards,
   isExpanded, nodePositions, nodeStyle, onNodeKeydown, setHoveredNode,
-  compactTitle, activateCompactCard, tileLabelStyle, tileLabelVisible, goToStep,
+  compactTitle, compactSummary, compactDirectory, activateCompactCard, tileLabelStyle, tileLabelVisible, goToStep,
   diffFor, pathByFileId, stepDisabled, toggleExpanded, stepFrom, hasLongDiff,
   openDetailFromCanvasTrigger, anchorOf, unfold } = state
 
@@ -103,9 +105,13 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
     <GcCanvasHost
       ref="canvasRef"
       class="review-canvas"
-      :aria-busy="progress !== null && progress.phase !== 'complete'"
+      :aria-busy="busy"
     >
-      <div v-if="repositoryUnavailable" class="review-constellation-empty">
+      <div v-if="busy && analysis === null" class="review-constellation-empty" role="status" data-review-analysis-progress>
+        <p>{{ progressDetail }}</p>
+        <progress :value="progressPercent" :max="BACKGROUND_TASK_PERCENT" :aria-label="progressDetail" />
+      </div>
+      <div v-else-if="repositoryUnavailable" class="review-constellation-empty">
         <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" :detail="emptyDetail" />
         <GcButton variant="primary" @click="emit('linkRepository')">{{ actionLabel }}</GcButton>
       </div>
@@ -166,8 +172,11 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
       :aria-label="compactTitle(placed.card)"
       @click="activateCompactCard(placed.card)"
     >
-      <span v-if="placed.card.kind !== 'fold'" class="review-canvas-tile-step" :style="tileLabelStyle">{{ steps.indexOf(placed.node.id) + 1 }}</span>
-      <span v-if="tileLabelVisible(placed.node)" :style="tileLabelStyle">{{ compactTitle(placed.card) }}</span>
+      <span class="review-canvas-tile-copy" :style="tileLabelStyle">
+        <strong class="review-canvas-tile-name">{{ compactTitle(placed.card) }}</strong>
+        <span v-if="tileLabelVisible(placed.node) && compactDirectory(placed.card)" class="review-canvas-tile-directory">{{ compactDirectory(placed.card) }}</span>
+        <span v-if="tileLabelVisible(placed.node) && compactSummary(placed.card) !== null" class="review-canvas-tile-summary">{{ compactSummary(placed.card) }}</span>
+      </span>
     </GcButton>
     <GcButton unstyled
       v-else-if="placed.card.kind === 'file'"
@@ -176,10 +185,11 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
       :data-review-canvas-file="placed.card.file.id"
       @click="goToStep(steps.indexOf(placed.node.id))"
     >
-      <span class="review-constellation-path">
-        {{ steps.indexOf(placed.node.id) + 1 }} ·
-        {{ placed.card.file.path }}
+      <span class="review-constellation-path" :title="placed.card.file.path">
+        <strong class="review-constellation-file-name">{{ placed.card.file.path.split('/').at(-1) }}</strong>
+        <span class="review-constellation-file-directory">{{ placed.card.file.path.slice(0, placed.card.file.path.lastIndexOf('/') + 1) }}</span>
       </span>
+      <span class="review-constellation-file-summary">{{ placed.card.file.explanation }}</span>
 
     </GcButton>
     <template v-else-if="placed.card.kind === 'section'">
@@ -373,6 +383,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   font-size: var(--gc-size-12_5);
   text-align: center;
 }
+.review-constellation-empty progress { width: 100%; accent-color: var(--gc-ac); }
 .review-constellation-steps {
   position: absolute;
   bottom: var(--gc-size-10);
@@ -442,8 +453,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
 .review-canvas-expanded-skeleton-line { height: var(--gc-size-12); border-radius: var(--gc-size-4); background: var(--gc-elev2); }
 .review-canvas-tile {
   display: flex;
-  align-items: center;
-  gap: var(--gc-size-8);
+  align-items: flex-start;
   width: 100%;
   height: 100%;
   overflow: hidden;
@@ -453,18 +463,12 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   padding: var(--gc-size-8);
   color: var(--gc-tx);
   text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   cursor: pointer;
 }
-.review-canvas-tile-step {
-  flex-shrink: 0;
-  border-radius: var(--gc-size-4);
-  background: var(--gc-acbg);
-  color: var(--gc-ac2);
-  padding: 0 var(--gc-size-4);
-  font-weight: 600;
-}
+.review-canvas-tile-copy { display: grid; min-width: 0; width: 100%; gap: var(--gc-size-2); line-height: var(--gc-line-identity); }
+.review-canvas-tile-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-canvas-tile-directory { display: block; overflow: hidden; color: var(--gc-tx3); text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.review-canvas-tile-summary { display: -webkit-box; overflow: hidden; font-weight: 400; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .review-canvas-tile:focus-visible,
 .review-constellation-file:focus-visible {
   outline: var(--gc-size-2) solid var(--gc-ac);
@@ -484,13 +488,16 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   cursor: pointer;
 }
 .review-constellation-path {
+  display: flex;
   overflow: hidden;
   color: var(--gc-tx2);
   font-family: var(--gc-font-mono);
   font-size: var(--gc-size-11);
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
+.review-constellation-file-name { flex: none; max-width: 100%; overflow: hidden; color: var(--gc-tx); text-overflow: ellipsis; direction: rtl; text-align: left; }
+.review-constellation-file-directory { min-width: 0; overflow: hidden; color: var(--gc-tx3); text-overflow: ellipsis; direction: rtl; text-align: left; }
+.review-constellation-file-summary { display: -webkit-box; overflow: hidden; color: var(--gc-tx2); font-size: var(--gc-size-11); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .review-detail-column { display: flex; min-width: 0; min-height: 0; }
 .review-constellation-announcement {
   position: absolute;
@@ -506,10 +513,10 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   .review-detail-column { position: absolute; inset: 0; z-index: 4; }
 }
 .review-stack-label {
-  position: absolute; padding-top: var(--gc-size-8); overflow: hidden;
+  position: absolute; transform: translateY(-100%); padding-top: var(--gc-size-8); overflow: hidden;
   border-top: var(--gc-size-1) solid var(--gc-bd);
   color: var(--gc-tx2); font-size: var(--gc-size-11); text-overflow: ellipsis; white-space: nowrap;
 }
-.review-stack-label.source { transform: translateY(-100%); border-top: 0; padding-bottom: var(--gc-size-8); }
+.review-stack-label.source { border-top: 0; padding-bottom: var(--gc-size-8); }
 .review-edge-label { fill: var(--gc-tx2); font-size: var(--gc-size-10); text-anchor: middle; paint-order: stroke; stroke: var(--gc-review-canvas-bg); stroke-width: var(--gc-size-4); stroke-linejoin: round; }
 </style>

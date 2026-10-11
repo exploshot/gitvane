@@ -166,7 +166,7 @@ describe('computeReviewCanvasLayout', () => {
     expect(layout.edges.every((edge) => placed.has(edge.parentId) && placed.has(edge.childId))).toBe(true)
   })
 
-  it('lays children above their parents', () => {
+  it('lays children below their parents', () => {
     const layout = computeReviewCanvasLayout(inputs())
     const byId = new Map(layout.nodes.map((node) => [node.id, node]))
     const parented = layout.nodes.filter((node) => node.parentId !== null)
@@ -176,7 +176,7 @@ describe('computeReviewCanvasLayout', () => {
       expect(parent).toBeDefined()
       if (parent === undefined) continue
       expect(node.depth).toBe(parent.depth + 1)
-      expect(node.y + node.height).toBeLessThan(parent.y)
+      expect(node.y).toBeGreaterThan(parent.y + parent.height)
     }
     expect(Math.min(...layout.nodes.map((node) => node.y))).toBe(REVIEW_CANVAS_PADDING_PX)
   })

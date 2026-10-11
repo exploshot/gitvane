@@ -37,11 +37,12 @@ beforeEach(() => setActivePinia(createPinia()))
 describe('GcReviewCanvasCard', () => {
   it('shows the title and source location with explanation in the accessible label', () => {
     const wrapper = card()
-    expect(wrapper.get('.review-canvas-path').text()).toBe('src/server/request.ts:10')
+    expect(wrapper.get('.review-canvas-basename').text()).toBe('request.ts')
+    expect(wrapper.get('.review-canvas-directory').text()).toBe('src/server/')
     expect(wrapper.get('.review-canvas-path').attributes('title')).toBe('src/server/request.ts:10')
     expect(wrapper.get('.review-canvas-surface').attributes('aria-label')).toContain(section().explanation)
     expect(wrapper.get('.review-canvas-title').text()).toBe(section().title)
-    expect(wrapper.find('.review-canvas-explanation').exists()).toBe(false)
+    expect(wrapper.get('.review-canvas-explanation').text()).toBe(section().explanation)
   })
 
   it('exposes step and expand affordances without implementing their behaviour', async () => {
@@ -61,9 +62,9 @@ describe('GcReviewCanvasCard', () => {
     expect(reviewedButton.attributes('disabled')).toBeDefined()
   })
 
-  it('fills the fixed-height preview with skeleton lines until its file diff arrives', async () => {
+  it('fills the expanded-density preview with skeleton lines until its file diff arrives', async () => {
     const wrapper = mount(GcReviewCanvasCard, {
-      props: { section: section(), fileId: 'file-1', path, diffLoading: true },
+      props: { section: section(), fileId: 'file-1', path, density: '10x', diffLoading: true },
     })
     const preview = wrapper.get('.review-canvas-preview')
     expect(preview.attributes('aria-busy')).toBe('true')
@@ -79,7 +80,7 @@ describe('GcReviewCanvasCard', () => {
 
   it('uses the shared state for an empty loaded preview and omits failed previews', async () => {
     const wrapper = mount(GcReviewCanvasCard, {
-      props: { section: section(), fileId: 'file-1', path, diff: { ...diffFile, hunks: [] } },
+      props: { section: section(), fileId: 'file-1', path, density: '10x', diff: { ...diffFile, hunks: [] } },
     })
     expect(wrapper.get('.review-canvas-preview [data-ui="empty-state"]').exists()).toBe(true)
     await wrapper.setProps({ diffError: 'Failed to load diff' })

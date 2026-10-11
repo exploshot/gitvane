@@ -5,7 +5,8 @@ import { reviewSelectionFallback } from '@/composables/useReviewConstellationLay
 import { useReviewDensity } from '@/composables/useReviewDensity'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
-import { REVIEW_ANALYSIS_COPY, REVIEW_CANVAS_ARIA, REVIEW_CANVAS_NODE_COPY as nodeCopy, REVIEW_CONSTELLATION_COPY as copy, REVIEW_NODE_EXPANSION_BATCH_LIMIT, REVIEW_RECOVERY_COPY } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_CANVAS_ARIA, REVIEW_CANVAS_NODE_COPY as nodeCopy, REVIEW_CONSTELLATION_COPY as copy, REVIEW_NODE_EXPANSION_BATCH_LIMIT, REVIEW_RECOVERY_COPY, reviewProgressFraction, reviewProgressTaskDetail } from '@/constants/reviewAnalysis'
+import { BACKGROUND_TASK_PERCENT } from '@/constants/backgroundTasks'
 import { REVIEW_CANVAS_ZOOM_STEP, REVIEW_CARD_LONG_DIFF_LINE_THRESHOLD } from '@/constants/reviewCanvas'
 import type { ReviewCanvasCard } from '@/composables/useReviewConstellationLayout'
 import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
@@ -36,6 +37,8 @@ const stepTotal = computed(() => steps.value.length)
 const stepNumber = computed(() => (stepTotal.value === 0 ? 0 : Math.min(stepIndex.value + 1, stepTotal.value)))
 const stepCounter = computed(() => copy.stepCounter(stepNumber.value, stepTotal.value))
 const busy = computed(() => props.loading || props.analyzing)
+const progressDetail = computed(() => reviewProgressTaskDetail(props.progress?.phase ?? null, props.progress, props.analyzing))
+const progressPercent = computed(() => Math.round(reviewProgressFraction(props.progress, props.progress?.phase ?? null) * BACKGROUND_TASK_PERCENT))
 const stackNumber = computed(() => {
   const selectedStack = currentStepId.value === null ? null : stackForStep(currentStepId.value)
   const index = stacks.value.findIndex((stack) => stack.id === (selectedStack?.id ?? props.selectedStackId))
@@ -70,9 +73,22 @@ watch(() => ({ scope: props.analysis?.scope, fileIds: previewFileIds.value }), (
 }, { immediate: true })
 
 function compactTitle(card: ReviewCanvasCard): string {
-  if (card.kind === 'file') return card.file.path
-  if (card.kind === 'section') return card.section.title
+  if (card.kind === 'file') return card.file.path.split('/').at(-1) ?? card.file.path
+  if (card.kind === 'section') {
+    const path = scene.pathByFileId.value.get(card.fileId) ?? card.fileId
+    return path.split('/').at(-1) ?? path
+  }
   return copy.foldPreview(card.previewTitle ?? copy.noSteps)
+}
+
+function compactSummary(card: ReviewCanvasCard): string | null {
+  return card.kind === 'section' ? card.section.title : null
+}
+
+function compactDirectory(card: ReviewCanvasCard): string | null {
+  const path = card.kind === 'file' ? card.file.path
+    : card.kind === 'section' ? scene.pathByFileId.value.get(card.fileId) : null
+  return path === null || path === undefined ? null : path.slice(0, path.lastIndexOf('/') + 1)
 }
 
 function activateCompactCard(card: ReviewCanvasCard): void {
@@ -391,11 +407,13 @@ function toggleExpandCurrent(): void {
 function focusMeasuredCanvas(stackFocus: boolean): void {
   if (!measured.value) return
   if (props.density === '0.1x') { viewport.fitToView(); return }
-  if (stackFocus) {
-    focusStack(stacks.value.find((stack) => stack.id === props.selectedStackId) ?? null)
-    return
-  }
-  viewport.fitToView()
+  const stack = stacks.value.find((entry) => entry.id === props.selectedStackId) ?? null
+  const id = stackFocus && stack !== null ? firstStepForStack(stack) : selectedId.value ?? firstStepForStack(stack)
+  if (id === null) { viewport.fitToView(); return }
+  viewport.setZoom(1)
+  selectedId.value = id
+  const node = layout.value.nodes.find((candidate) => candidate.id === id)
+  if (node !== undefined) viewport.centerOn(nodeRect(node), false, true)
 }
 
 watch(() => props.analysis?.scope, () => {
@@ -423,6 +441,12 @@ watch(() => props.selectedStackId, (stackId) => {
   const currentStack = stackForStep(id)
   if (stackId !== null && currentStack?.id !== stackId) focusStack(stacks.value.find(stack => stack.id === stackId) ?? null)
 })
+watch(() => props.analysis, () => {
+  void nextTick(() => focusMeasuredCanvas(false))
+}, { flush: 'post' })
+watch(() => props.selectedStackId, () => {
+  void nextTick(() => focusMeasuredCanvas(true))
+}, { flush: 'post' })
 watch([layoutMode, () => props.density], () => {
   if (props.density === '0.1x') { void nextTick(viewport.fitToView); return }
   if (selectedId.value !== null) focusNode(selectedId.value, true)
@@ -442,8 +466,8 @@ onMounted(() => {
   if (element) viewport.attach(element)
 })
 return { ...scene, props, emit, view, canvasRef, layoutMode, setLayoutMode, announcement, steps, stepIndex, stepTotal, stepNumber,
-  stepCounter, busy, stackNumber, positionLabel, actionLabel, actionDisabled, emptyLine, emptyDetail,
-  primaryAction, compactTitle, activateCompactCard, anchorOf, isExpanded, diffFor, hasLongDiff,
+  stepCounter, busy, progressDetail, progressPercent, stackNumber, positionLabel, actionLabel, actionDisabled, emptyLine, emptyDetail,
+  primaryAction, compactTitle, compactSummary, compactDirectory, activateCompactCard, anchorOf, isExpanded, diffFor, hasLongDiff,
   openDetailFromCanvasTrigger, focusNode, firstStepForStack, focusStack, goToStep, stackForStep,
   adjacentStackOrdinal, stepFrom, stepDisabled, fileStartIndexes, nextStep, previousStep, nextFile,
   previousFile, toggleExpanded, onNodeKeydown, unfold, chooseDensity, selectNode, selectFile,

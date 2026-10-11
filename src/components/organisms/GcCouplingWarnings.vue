@@ -41,8 +41,9 @@ watch(() => [props.repoPath, JSON.stringify(props.paths)] as const, async ([repo
       subject: COUPLING_COPY.working, identityKey: JSON.stringify([warning.path, warning.companion]) },
       props.context === 'review' ? COUPLING_COPY.reviewWarning(warning.path, warning.companion)
         : COUPLING_COPY.commitWarning(warning.path, warning.companion))
-    for (const path of report.unobservedPaths) tasks.warn({ kind: 'component-progress', repoPath,
-      subject: COUPLING_COPY.working, identityKey: path }, COUPLING_COPY.unobservedPath(path))
+    if (report.unobservedPaths.length > 0) tasks.warn({ kind: 'component-progress', repoPath,
+      subject: COUPLING_COPY.working, identityKey: props.context, detail: report.unobservedPaths.join('\n') },
+      COUPLING_COPY.unobservedPaths(report.unobservedPaths.length))
     state.value = 'ready'
   } catch (reason: unknown) {
     if (request === generation) { state.value = 'error'; failure.value = errorMessage(reason, COUPLING_COPY.unavailable) }

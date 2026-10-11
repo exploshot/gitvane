@@ -202,9 +202,10 @@ export function treeOrder(inputs: readonly ReviewCanvasNodeInput[]): ReviewCanva
 function treeEdgePath(parent: ReviewCanvasNode, child: ReviewCanvasNode): string {
   const startX = parent.x + parent.width / 2
   const endX = child.x + child.width / 2
-  const endY = child.y + child.height + REVIEW_CANVAS_ARROW_GAP_PX
-  const middleY = (parent.y + endY) / 2
-  return `M ${startX} ${parent.y} V ${middleY} H ${endX} V ${endY}`
+  const startY = parent.y + parent.height
+  const endY = child.y - REVIEW_CANVAS_ARROW_GAP_PX
+  const middleY = (startY + endY) / 2
+  return `M ${startX} ${startY} V ${middleY} H ${endX} V ${endY}`
 }
 
 function relationEdgePath(from: ReviewCanvasNode, to: ReviewCanvasNode, nodes: readonly ReviewCanvasNode[]): string {
@@ -227,7 +228,7 @@ function layoutEdges(nodes: readonly ReviewCanvasNode[], relations: readonly Rev
       id: `${parent.id}->${node.id}`, parentId: parent.id, childId: node.id,
       path, straightPath: path, explanation: node.explanation ?? null,
       labelX: node.x + node.width / 2,
-      labelY: (parent.y + node.y + node.height) / 2,
+      labelY: (parent.y + parent.height + node.y) / 2,
     })
   }
   const relationEdges: ReviewCanvasRelationEdge[] = []
@@ -263,14 +264,14 @@ export function computeReviewCanvasLayout(
   for (const root of roots) measure(root)
   const levelHeights = new Map<number, number>()
   for (const node of ordered) levelHeights.set(node.depth, Math.max(levelHeights.get(node.depth) ?? 0, node.height))
-  const levelBottoms = new Map<number, number>()
+  const levelTops = new Map<number, number>()
   let height = REVIEW_CANVAS_PADDING_PX
-  for (let depth = Math.max(...levelHeights.keys()); depth >= 0; depth -= 1) {
+  for (let depth = 0; depth <= Math.max(...levelHeights.keys()); depth += 1) {
     const levelHeight = levelHeights.get(depth)
     if (levelHeight === undefined) throw new RangeError(String(depth))
+    levelTops.set(depth, height)
     height += levelHeight
-    levelBottoms.set(depth, height)
-    if (depth > 0) height += REVIEW_CANVAS_ROW_GAP_PX
+    if (depth < levelHeights.size - 1) height += REVIEW_CANVAS_ROW_GAP_PX
   }
   const spanOf = (id: string): number => {
     const span = spans.get(id)
@@ -280,9 +281,9 @@ export function computeReviewCanvasLayout(
   const place = (input: ReviewCanvasNodeInput, left: number): void => {
     const node = byId.get(input.id)
     if (node === undefined) throw new RangeError(input.id)
-    const bottom = levelBottoms.get(node.depth)
-    if (bottom === undefined) throw new RangeError(node.id)
-    node.y = bottom - node.height
+    const top = levelTops.get(node.depth)
+    if (top === undefined) throw new RangeError(node.id)
+    node.y = top
     const descendants = children.get(node.id) ?? []
     const childrenWidth = descendants.reduce((total, child) => total + spanOf(child.id), 0)
       + Math.max(0, descendants.length - 1) * REVIEW_CANVAS_COLUMN_GAP_PX

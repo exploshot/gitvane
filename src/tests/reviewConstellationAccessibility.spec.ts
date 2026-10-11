@@ -48,15 +48,15 @@ async function zoomToOverview(wrapper: ReturnType<typeof canvas>) {
 }
 
 describe('constellation accessibility', () => {
-  it('keeps global step badges beside section and file titles in overview tiles', async () => {
+  it('names section and file overview tiles without relying on step numbers', async () => {
     const wrapper = canvas()
     await zoomToOverview(wrapper)
     expect(wrapper.findAll('.review-canvas-tile')).toHaveLength(2)
     const section = wrapper.get(`${SECTION_SELECTOR} .review-canvas-tile`)
-    expect(section.get('.review-canvas-tile-step').text()).toBe('1')
+    expect(section.get('.review-canvas-tile-name').text()).toBe('runtime.ts')
     expect(section.text()).toContain('Entry section')
     const file = wrapper.get(FILE_SELECTOR)
-    expect(file.get('.review-canvas-tile-step').text()).toBe('2')
+    expect(file.get('.review-canvas-tile-name').text()).toBe('file.ts')
     expect(file.text()).toContain('file.ts')
   })
 

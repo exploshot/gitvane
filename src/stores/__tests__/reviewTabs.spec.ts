@@ -162,7 +162,7 @@ describe('independent provider review tabs', () => {
     expect(commands.getRepositoryCoupling).toHaveBeenCalledWith('/repo', paths)
     expect(wrapper.get('[data-ui="coupling"]').attributes('data-state')).toBe('partial')
     expect(wrapper.get('[data-ui="coupling"]').text()).toContain(COUPLING_COPY.reviewWarning('first.ts', 'companion.ts'))
-    expect(wrapper.get('[data-ui="coupling"]').text()).toContain(COUPLING_COPY.unobservedPath(newPath))
+    expect(wrapper.get('[data-ui="coupling"]').text()).toContain(COUPLING_COPY.unobservedPaths(1))
     wrapper.unmount()
   })
   it('routes review workspace operations through store actions', async () => {

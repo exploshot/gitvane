@@ -54,8 +54,22 @@ describe('GcCouplingWarnings', () => {
     await flushPromises()
     expect(wrapper.text()).toBe('')
     expect(useMessagesStore().items.map(item => item.text)).toEqual([
-      COUPLING_COPY.reviewWarning(PATH, COMPANION), COUPLING_COPY.unobservedPath(copied),
+      COUPLING_COPY.reviewWarning(PATH, COMPANION), COUPLING_COPY.unobservedPaths(1),
     ])
+    expect(useMessagesStore().items[1]?.detail).toBe(copied)
+  })
+
+  it('collapses many unobserved paths into one message with every path in the detail', async () => {
+    const unobserved = Array.from({ length: 12 }, (_, index) => `src/unknown-${index}.ts`)
+    expect(unobserved.length).toBeGreaterThan(0)
+    commands.getRepositoryCoupling.mockResolvedValue(ready([], [], unobserved))
+    mountWarnings(unobserved)
+    await flushPromises()
+    const warnings = useMessagesStore().items
+    expect(warnings.length).toBeGreaterThan(0)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.text).toBe(COUPLING_COPY.unobservedPaths(unobserved.length))
+    expect(warnings[0]?.detail?.split('\n')).toEqual(unobserved)
   })
 
   it('does not publish when there is no missing companion', async () => {

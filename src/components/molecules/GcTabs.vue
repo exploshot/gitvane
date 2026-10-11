@@ -75,7 +75,7 @@ function onKeydown(event: KeyboardEvent): void {
 <style scoped>
 .gc-tabs { display: inline-flex; flex: none; align-items: stretch; gap: var(--gc-size-2); min-width: 0; padding: var(--gc-size-2); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-bg); }
 .gc-tabs .gc-tabs__button { display: inline-flex; align-items: center; gap: var(--gc-size-4); flex: none; border: 0; border-radius: var(--gc-size-6); color: var(--gc-tx2); font-weight: 500; white-space: nowrap; }
-.gc-tabs .gc-tabs__button:hover { background: var(--gc-elev); color: var(--gc-tx); }
+.gc-tabs .gc-tabs__button:hover { color: var(--gc-tx); }
 .gc-tabs .gc-tabs__button[aria-selected='true'] { background: var(--gc-acbg); color: var(--gc-ac2); font-weight: 600; }
 .gc-tabs .gc-tabs__button:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: calc(-1 * var(--gc-size-2)); }
 .gc-tabs--compact .gc-tabs__button { min-height: var(--gc-size-24); padding: 0 var(--gc-size-8); font-size: var(--gc-size-11); }

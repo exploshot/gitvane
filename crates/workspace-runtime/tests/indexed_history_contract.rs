@@ -434,6 +434,7 @@ fn repository_activity_groups_calendar_punch_volume_and_largest_without_contribu
     let first = ActivityCommit {
         sha: node(1).sha,
         summary: "first".into(),
+        author: "Author".into(),
         timestamp: 30 * 86_400 + 3_600,
         additions: 3,
         deletions: 2,
@@ -441,6 +442,7 @@ fn repository_activity_groups_calendar_punch_volume_and_largest_without_contribu
     let second = ActivityCommit {
         sha: node(2).sha,
         summary: "second".into(),
+        author: "Author".into(),
         timestamp: 31 * 86_400 + 7_200,
         additions: 9,
         deletions: 1,

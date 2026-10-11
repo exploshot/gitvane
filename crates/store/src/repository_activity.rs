@@ -15,6 +15,7 @@ use crate::schema::{
 
 const OPERATION: &str = "repository_activity";
 const SUBJECT: &str = "repository_activity_v1";
+const LINE_STATISTICS_CACHE_VERSION: &str = "non_merge_lines_v2";
 const MAX_META_BYTES: u64 = 4096;
 const MAX_DAY_BYTES: u64 = 65536;
 const MAX_COMMIT_BYTES: u64 = 4096;
@@ -65,6 +66,18 @@ fn validate_snapshot(snapshot: &str) -> Result<(), Error> {
         return Err(failure("invalid activity snapshot length"));
     }
     Ok(())
+}
+
+fn cache_identity(snapshot: &str) -> String {
+    format!("{LINE_STATISTICS_CACHE_VERSION}:{snapshot}")
+}
+
+fn rebuilding_identity(snapshot: &str) -> String {
+    format!("{LINE_STATISTICS_CACHE_VERSION}:rebuilding:{snapshot}")
+}
+
+fn active_identity(current: &str, snapshot: &str) -> bool {
+    current == cache_identity(snapshot) || current == rebuilding_identity(snapshot)
 }
 
 fn encode<T: Serialize>(value: &T, limit: u64) -> Result<Vec<u8>, Error> {
@@ -144,7 +157,7 @@ fn reset_activity(db: &Database, repository_key: &[u8; 32], snapshot: &str) -> R
             repository_key.as_slice(),
             encode(
                 &ActivityMeta {
-                    snapshot: snapshot.to_owned(),
+                    snapshot: cache_identity(snapshot),
                     indexed_count: 0,
                     cached_count: 0,
                     ready: false,
@@ -176,19 +189,28 @@ pub fn begin_repository_activity(
             .transpose()?;
         coverage = match previous {
             Some(previous)
-                if previous.snapshot == snapshot && previous.indexed_count <= indexed_count =>
+                if previous.snapshot == cache_identity(snapshot)
+                    && previous.indexed_count <= indexed_count =>
             {
                 (previous.indexed_count, previous.ready)
             }
-            Some(previous) if previous.snapshot != snapshot => {
+            Some(previous) if previous.snapshot != cache_identity(snapshot) => {
+                let compatible = previous.snapshot.starts_with(LINE_STATISTICS_CACHE_VERSION);
+                if !compatible {
+                    clear_activity(&write, &repository_key)?;
+                }
                 metadata
                     .insert(
                         repository_key.as_slice(),
                         encode(
                             &ActivityMeta {
-                                snapshot: snapshot.to_owned(),
+                                snapshot: if compatible {
+                                    rebuilding_identity(snapshot)
+                                } else {
+                                    cache_identity(snapshot)
+                                },
                                 indexed_count: 0,
-                                cached_count: previous.cached_count,
+                                cached_count: if compatible { previous.cached_count } else { 0 },
                                 ready: false,
                             },
                             MAX_META_BYTES,
@@ -205,7 +227,7 @@ pub fn begin_repository_activity(
                         repository_key.as_slice(),
                         encode(
                             &ActivityMeta {
-                                snapshot: snapshot.to_owned(),
+                                snapshot: cache_identity(snapshot),
                                 indexed_count: 0,
                                 cached_count: 0,
                                 ready: false,
@@ -241,7 +263,7 @@ pub fn missing_repository_activity(
             .value(),
         MAX_META_BYTES,
     )?;
-    if current.snapshot != snapshot {
+    if !active_identity(&current.snapshot, snapshot) {
         return Err(failure("activity cache snapshot changed"));
     }
     let commits = read.open_table(COMMITS).map_err(failure)?;
@@ -284,7 +306,7 @@ pub fn append_repository_activity(
                 .value(),
             MAX_META_BYTES,
         )?;
-        if current.snapshot != snapshot || current.indexed_count != start {
+        if !active_identity(&current.snapshot, snapshot) || current.indexed_count != start {
             return Err(failure("activity append does not follow the current snapshot"));
         }
         let mut days = write.open_table(DAYS).map_err(failure)?;
@@ -324,7 +346,9 @@ pub fn append_repository_activity(
                 *slot = slot.checked_add(1).ok_or_else(|| failure("activity hour overflow"))?;
                 let mut candidate = commit.clone();
                 candidate.summary = candidate.summary.chars().take(SUMMARY_CHARS).collect();
-                cached.largest.push(candidate);
+                if candidate.additions > 0 || candidate.deletions > 0 {
+                    cached.largest.push(candidate);
+                }
             }
             cached.largest.sort_by(|left, right| {
                 (u128::from(right.additions) + u128::from(right.deletions))
@@ -393,10 +417,12 @@ pub fn finish_repository_activity(
             .value(),
         MAX_META_BYTES,
     )?;
-    if current.snapshot != snapshot || current.indexed_count != indexed_count {
+    if !active_identity(&current.snapshot, snapshot) || current.indexed_count != indexed_count {
         return Err(failure("activity coverage differs from indexed history"));
     }
-    let retained = if current.cached_count != indexed_count {
+    let retained = if current.cached_count != indexed_count
+        || current.snapshot == rebuilding_identity(snapshot)
+    {
         let commits = read.open_table(COMMITS).map_err(failure)?;
         let first = [0_u8; std::mem::size_of::<u64>()];
         let last = [u8::MAX; std::mem::size_of::<u64>() + 1];
@@ -447,12 +473,13 @@ pub fn finish_repository_activity(
             .value(),
         MAX_META_BYTES,
     )?;
-    if current.snapshot != snapshot
+    if !active_identity(&current.snapshot, snapshot)
         || current.indexed_count != indexed_count
         || current.cached_count != indexed_count
     {
         return Err(failure("activity cache completion is inconsistent"));
     }
+    current.snapshot = cache_identity(snapshot);
     current.ready = true;
     metadata
         .insert(repository_key.as_slice(), encode(&current, MAX_META_BYTES)?.as_slice())
@@ -484,7 +511,7 @@ pub fn get_repository_activity_days(
         .map_err(failure)?
         .map(|value| decode::<ActivityMeta>(value.value(), MAX_META_BYTES))
         .transpose()?;
-    let Some(current) = current.filter(|value| value.snapshot == snapshot && value.ready) else {
+    let Some(current) = current.filter(|value| value.snapshot == cache_identity(snapshot)) else {
         return Ok(None);
     };
     let days = read.open_table(DAYS).map_err(failure)?;
@@ -528,7 +555,7 @@ pub fn get_repository_activity_commits(
         .map_err(failure)?
         .map(|value| decode::<ActivityMeta>(value.value(), MAX_META_BYTES))
         .transpose()?;
-    if !current.is_some_and(|value| value.snapshot == snapshot && value.ready) {
+    if !current.is_some_and(|value| value.snapshot == cache_identity(snapshot)) {
         return Ok(None);
     }
     let lower = day_key(selection.from_day).to_be_bytes().to_vec();

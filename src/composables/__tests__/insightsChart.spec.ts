@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { barGeometry, calendarCellSize, niceAxis, presetRange, punchOpacity, punchRadius, tooltipPercent } from '@/composables/insightsChart'
+import { barGeometry, calendarCellSize, divergingY, niceAxis, presetRange, punchOpacity, punchRadius, tooltipPercent } from '@/composables/insightsChart'
 import {
   INSIGHTS_CALENDAR_GAP, INSIGHTS_CALENDAR_LABEL_WIDTH, INSIGHTS_CALENDAR_MIN_CELL,
   INSIGHTS_CALENDAR_MAX_CELL, INSIGHTS_CHART_BAR_MAX_WIDTH, INSIGHTS_DATE_PRESETS,
   INSIGHTS_DEFAULT_DAYS, INSIGHTS_PUNCH_MAX_RADIUS, INSIGHTS_PUNCH_MIN_RADIUS,
+  INSIGHTS_CHART_TOP, INSIGHTS_CHART_BOTTOM,
   INSIGHTS_WEEKDAYS,
 } from '@/constants/repositoryInsights'
 
@@ -57,6 +58,13 @@ describe('repository insights chart math', () => {
     expect(barGeometry(0, 4, 400, 0, 2).width).toBe(INSIGHTS_CHART_BAR_MAX_WIDTH / 2)
     expect(barGeometry(0, 1200, 900, 0, 1).width).toBeGreaterThan(0)
     expect(tooltipPercent(0, 365, 300)).toBe(40)
+  })
+
+  it('places additions and deletions on opposite sides of one zero line', () => {
+    const middle = (INSIGHTS_CHART_TOP + INSIGHTS_CHART_BOTTOM) / 2
+    expect(divergingY(0, 100)).toBe(middle)
+    expect(divergingY(100, 100)).toBe(INSIGHTS_CHART_TOP)
+    expect(divergingY(-100, 100)).toBe(INSIGHTS_CHART_BOTTOM)
   })
 
   it('selects each preset with an inclusive through date', () => {

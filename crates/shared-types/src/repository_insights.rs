@@ -253,6 +253,7 @@ pub struct ActivityMatches {
 pub struct ActivityCommit {
     pub sha: String,
     pub summary: String,
+    pub author: String,
     pub timestamp: i64,
     pub additions: u64,
     pub deletions: u64,

@@ -27,7 +27,7 @@ fn fixture() -> (tempfile::TempDir, Repository, Oid) {
 }
 
 #[test]
-fn commit_churn_uses_first_parent_diff_and_root_empty_tree() {
+fn commit_churn_skips_merges_and_diffs_root_against_empty_tree() {
     let directory = tempfile::tempdir().unwrap();
     let repo = Repository::init(directory.path()).unwrap();
     let signature = Signature::new("Author", "author@example.test", &Time::new(100, 0)).unwrap();
@@ -61,13 +61,17 @@ fn commit_churn_uses_first_parent_diff_and_root_empty_tree() {
         .unwrap();
     let second_commit = repo.find_commit(second).unwrap();
     let side_commit = repo.find_commit(side).unwrap();
+    let merge_blob = repo.blob(b"integration\n").unwrap();
+    let mut builder = repo.treebuilder(Some(&second_tree)).unwrap();
+    builder.insert("integration.txt", merge_blob, 0o100644).unwrap();
+    let merge_tree = repo.find_tree(builder.write().unwrap()).unwrap();
     let merge = repo
         .commit(
             Some("HEAD"),
             &signature,
             &signature,
             "merge",
-            &second_tree,
+            &merge_tree,
             &[&second_commit, &side_commit],
         )
         .unwrap();
@@ -97,13 +101,37 @@ fn commit_churn_uses_first_parent_diff_and_root_empty_tree() {
     assert!(checkpoints.get() >= nodes.len());
     let by_sha = nodes
         .iter()
-        .zip(churn)
+        .zip(churn.iter().copied())
         .map(|(node, churn)| (node.sha.as_str(), churn))
         .collect::<HashMap<_, _>>();
     assert_eq!(by_sha.len(), 4);
     assert_eq!(by_sha.get(first.to_string().as_str()), Some(&(1, 0)));
     assert_eq!(by_sha.get(second.to_string().as_str()), Some(&(1, 1)));
     assert_eq!(by_sha.get(merge.to_string().as_str()), Some(&(0, 0)));
+    let activity = nodes
+        .iter()
+        .zip(churn)
+        .map(|(node, (additions, deletions))| shared_types::repository_insights::ActivityCommit {
+            sha: node.sha.clone(),
+            summary: node.summary.clone(),
+            author: node.author.name.clone(),
+            timestamp: node.committer.timestamp,
+            additions,
+            deletions,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(activity.len(), nodes.len());
+    let db = store::open_in_memory().unwrap();
+    store::begin_repository_activity(&db, "repo", "head", 0).unwrap();
+    store::append_repository_activity(&db, "repo", "head", 0, activity.len(), &activity).unwrap();
+    let (_, days) =
+        store::get_repository_activity_days(&db, "repo", "head", 0, 0).unwrap().unwrap();
+    assert_eq!(days.len(), 1);
+    assert_eq!(days[0].commits, nodes.len() as u64);
+    assert_eq!(days[0].additions, 3);
+    assert_eq!(days[0].deletions, 2);
+    assert_eq!(days[0].largest.len(), nodes.len() - 1);
+    assert!(!days[0].largest.iter().any(|item| item.sha == merge.to_string()));
 }
 
 #[test]

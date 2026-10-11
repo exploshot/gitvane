@@ -111,6 +111,16 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('GcFlowsView', () => {
+  it('keeps version and node counts in details instead of the Overview toolbar', async () => {
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.flow-tab-toolbar-left').text()).toBe('')
+    expect(wrapper.get('.flow-tab-toolbar-actions').text()).toContain(FLOW_COPY.openInDesigner)
+    expect(wrapper.get('.flow-tab-inspector-content').text()).toContain(FLOW_COPY.nodeCount)
+  })
+
   it('opens the run modal from the single header action', async () => {
     const saved = fixture()
     saved.versions = [{ number: 1, definition: saved.draft }]

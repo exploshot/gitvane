@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { diffSyntaxRanges, diffTextSegments } from '@/composables/diffPresentation'
 import { FLOW_COPY } from '@/constants/flows'
+import GcTextarea from '@/components/atoms/GcTextarea.vue'
 
 const props = defineProps<{ modelValue: string; errorLine?: number | null }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
@@ -34,8 +35,8 @@ function scroll(event: Event): void {
     </div>
     <div class="yaml-code">
       <pre ref="highlight" aria-hidden="true"><span v-for="line in lines" :key="line.number" class="yaml-line" :class="{ invalid: errorLine === line.number }"><template v-for="(segment, index) in line.segments" :key="index"><span :data-syntax="segment.syntax ?? undefined">{{ segment.text }}</span></template>{{ '\n' }}</span></pre>
-      <textarea :value="modelValue" :aria-label="FLOW_COPY.yaml" data-ui="flow.yaml-editor" spellcheck="false"
-        @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)" @scroll="scroll" />
+      <GcTextarea :model-value="modelValue" :aria-label="FLOW_COPY.yaml" data-ui="flow.yaml-editor" spellcheck="false"
+        @update:model-value="emit('update:modelValue', $event)" @scroll="scroll" />
     </div>
   </div>
 </template>

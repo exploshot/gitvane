@@ -1,4 +1,4 @@
-import { FLOW_CANVAS, FLOW_COPY, flowEdgeLabel } from '@/constants/flows'
+import { FLOW_CANVAS, FLOW_COPY } from '@/constants/flows'
 import { CANVAS_EDGE_LABEL } from '@/constants/canvas'
 import type { NodeCanvasGraph, NodeCanvasNode } from '@/types/nodeCanvas'
 
@@ -99,7 +99,7 @@ export function routeFlow(graph: NodeCanvasGraph): Omit<FlowLayout, 'positions'>
       + flowPortOffset(source, portIndex) }
     const end = { x: target.x, y: target.y + FLOW_CANVAS.nodeHeight / 2 }
     const reverse = end.x <= start.x + FLOW_CANVAS.routeChannel
-    const width = flowEdgeLabel(edge).length * CANVAS_EDGE_LABEL.characterWidth + CANVAS_EDGE_LABEL.padding
+    const width = edge.label.length * CANVAS_EDGE_LABEL.characterWidth + CANVAS_EDGE_LABEL.padding
     let points: FlowPoint[]
     let label: FlowPoint
     if (reverse) {

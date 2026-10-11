@@ -12,7 +12,6 @@ const entries = computed<DefinitionEntry[]>(() => [
   { id: 'entry', label: FLOW_COPY.entryNode, value: props.definition.nodes.find(node => node.type === 'package.received')?.label ?? FLOW_COPY.unavailableValue },
   { id: 'parallel', label: FLOW_COPY.maxParallelAgents, value: String(props.definition.limits.max_parallel_agents) },
   { id: 'steps', label: FLOW_COPY.maxSteps, value: String(props.definition.limits.max_steps) },
-  { id: 'saved', label: FLOW_COPY.lastSaved, value: FLOW_COPY.unavailableValue },
 ])
 </script>
 

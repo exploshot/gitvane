@@ -1,11 +1,8 @@
 import type { FlowNodeType } from '@/types/generated/bindings'
-import type { NodeCanvasEdge } from '@/types/nodeCanvas'
-
-export function flowEdgeLabel(edge: Pick<NodeCanvasEdge, 'label' | 'takenCount'>): string {
-  return `${edge.label}${edge.takenCount ? ` · ${edge.takenCount}` : ''}`
-}
 
 export const FLOW_FAILURE_STATES = new Set(['failed', 'failure', 'unavailable', 'error', 'rejected', 'interrupted', 'exhausted', 'needs_attention'])
+export const FLOW_TERMINAL_STATES = new Set(['completed', 'rejected', 'stopped'])
+export const FLOW_CHECKPOINT_STATES = new Set(['waiting_review', 'waiting_delivery', 'waiting_gate_retry'])
 
 export function visibleFlowState(value: string | null | undefined): string {
   return value === null || value === undefined || FLOW_FAILURE_STATES.has(value) ? '' : value
@@ -33,8 +30,6 @@ export const FLOW_CANVAS = {
   labelGap: 8,
   zoomFactor: 1.2,
   percent: 100,
-  overviewHeightMin: 360,
-  overviewHeightMax: 620,
   fitPadding: 32,
 } as const
 
@@ -69,6 +64,7 @@ export const FLOW_MAX_POSITION = 6_000
 export const FLOW_ID_PREFIX = 'flow-'
 export const FLOW_EXECUTION_POLL_MS = 1_000
 export const FLOW_RECENT_EXECUTION_LIMIT = 5
+export const FLOW_INSPECTOR_WIDTH_PX = 280
 export const FLOW_MINUTE_MS = 60_000
 export const FLOW_HOUR_MS = 60 * FLOW_MINUTE_MS
 export const FLOW_DAY_MS = 24 * FLOW_HOUR_MS
@@ -103,6 +99,34 @@ export const FLOW_COPY = {
   versions: 'Versions',
   recentExecutions: 'Recent executions',
   flowDetails: 'Flow details',
+  openInDesigner: 'Open in designer',
+  refresh: 'Refresh',
+  filterStatus: 'Execution status',
+  filterAll: 'All',
+  filterRunning: 'Running',
+  filterCompleted: 'Completed',
+  filterFailed: 'Failed',
+  selectExecution: 'Select an execution to inspect it.',
+  startedAt: 'Started',
+  duration: 'Duration',
+  nodeTrail: 'Node trail',
+  stepTrace: 'Step trace',
+  versionCount: 'Versions',
+  versionDetails: 'Version details',
+  selectVersion: 'Select a version to inspect it.',
+  openWorkbench: 'Open in Workbench',
+  workspaceReceipts: 'Repository message receipts',
+  workspaceReceiptsScope: 'Message receipts for this repository',
+  workspaceReceiptsLoading: 'Loading message receipts…',
+  noWorkspaceReceipts: 'No message receipts for this repository.',
+  receiptStates: {
+    pending: 'Pending',
+    held: 'Held',
+    leased: 'In delivery',
+    acked: 'Delivered',
+    dead: 'Delivery failed',
+    refused: 'Refused',
+  },
   executionStates: {
     running: 'Running',
     interrupted: 'Interrupted',
@@ -123,7 +147,6 @@ export const FLOW_COPY = {
   currentVersion: 'Current version',
   nodeCount: 'Node count',
   entryNode: 'Entry node',
-  lastSaved: 'Last saved',
   unavailableValue: 'Unavailable',
   timeJustNow: 'Just now',
   timeMinutes: (count: number) => `${count}m ago`,
@@ -132,8 +155,6 @@ export const FLOW_COPY = {
   durationSeconds: (count: number) => `${count}s`,
   durationMinutes: (count: number) => `${count}m`,
   noExecution: 'No execution has been recorded for this flow.',
-  runsEmpty: 'Select a run from the ledger to inspect its recorded history.',
-  executions: 'Executions',
   startExecution: 'Start execution',
   packageTitle: 'Package title',
   packageTitleHint: 'Give this execution a name.',
@@ -146,20 +167,15 @@ export const FLOW_COPY = {
   packagePlanHint: 'Enter one task per line.',
   stop: 'Stop',
   execution: 'Execution',
-  allRuns: 'All runs',
   nodeData: 'Node run data',
-  inputPackage: 'Input package',
   agentRuns: 'Agent runs',
   localPullRequests: 'Local pull requests',
   reviewVerdicts: 'Review verdicts',
   gateResults: 'Gate results',
-  eventTimeline: 'Event timeline',
   approve: 'Approve',
   resume: 'Resume',
   reject: 'Reject',
-  noExecutionData: 'No execution data for this node.',
   executionUnavailable: 'Execution history unavailable.',
-  seconds: 's',
   selectedRun: 'Selected agent run',
   runUnlinked: 'This run has no recorded flow link. Its history is shown separately from the flow definition.',
   runUnavailable: 'The selected run history is unavailable.',
@@ -199,11 +215,8 @@ export const FLOW_COPY = {
   maxAttempts: 'Maximum repair attempts',
   inspector: 'Node settings',
   noNode: 'Select a node to edit its settings.',
-  validation: 'Validation',
-  valid: 'All outcomes are connected.',
   simulationRun: 'Run simulation',
   simulationEmpty: 'Choose outcomes and run a simulation.',
-  simulationNoWorkers: 'Simulation traces the graph without starting workers or changing Git.',
   previous: 'Previous step',
   next: 'Next step',
   step: 'Step',
@@ -215,15 +228,11 @@ export const FLOW_COPY = {
   active: 'Active',
   creator: 'Add node',
   searchNodes: 'Search node types',
-  zoomIn: 'Zoom in',
-  zoomOut: 'Zoom out',
-  fit: 'Fit',
   autoLayout: 'Auto layout',
   undo: 'Undo',
   redo: 'Redo',
   deleteEdge: 'Delete connection',
   invalidNode: 'Node has validation errors',
-  invalidConnection: 'Invalid connection',
   connectionRequired: 'Connect every outcome.',
   invalidFlow: 'The flow is invalid.',
   changesUnsaved: 'Unsaved changes',

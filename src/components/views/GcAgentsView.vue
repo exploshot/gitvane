@@ -394,11 +394,6 @@ function selectRun(runId: AgentRunId | null): void {
   if (runId !== null) void nextTick(() => { if (selectedRunId.value === runId && viewElement.value !== null) viewElement.value.scrollTop = 0 })
 }
 
-function selectFlowRun(runId: AgentRunId): void {
-  selectRun(runId)
-  showFlowRun.value = true
-}
-
 function loadMoreHistory(): void {
   void historyPanel.value?.loadMore()
 }
@@ -1317,15 +1312,15 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             <GcEmptyState v-else icon="spinner" :line="AGENT_WORKSPACE_COPY.loading" />
           </GcCard>
         </div>
-        <GcFlowsView v-if="surface === 'flows'" :runs="runList" :runs-phase="agentRuns.phase"
+        <GcFlowsView v-if="surface === 'flows'"
           :run-id="selectedRunId" :run-detail="detail"
           :run-history-phase="selectedRunUnavailable ? 'unavailable' : history.phase"
-          :run-selection-unavailable="selectedRunUnavailable" :show-run="showFlowRun"
+          :show-run="showFlowRun"
           :bus-principal-id="busPrincipalId" :workspace-receipts="agentBus.rows"
           :workspace-receipts-phase="agentBus.phase"
           :execution-id="selectedFlowExecutionId"
           :repository-path="repository.repoPath" :target-branch="repository.localBranches.find(branch => branch.isHead)?.name ?? null"
-          @select-run="selectFlowRun" @open-workbench="openSelectedInWorkbench"
+          @open-workbench="openSelectedInWorkbench"
           @open-run="selectedRunId = $event; surface = 'workbench'" />
       </div>
       <p

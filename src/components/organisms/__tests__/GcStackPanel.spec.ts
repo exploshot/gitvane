@@ -841,13 +841,14 @@ describe('GcStackPanel', () => {
 
     const illustration = wrapper.get('.sp-trunk-illustration')
     expect(illustration.attributes('aria-hidden')).toBe('true')
-    expect(illustration.findAll('svg path')).toHaveLength(2)
-    expect(illustration.findAll('svg circle')).toHaveLength(1)
+    expect(illustration.get('svg').findAll('path')).toHaveLength(2)
+    expect(illustration.get('svg').findAll('circle')).toHaveLength(1)
     expect(illustration.getComponent(GcRefChip).props('label')).toBe(stack.trunkBranch)
     expect(illustration.text()).toContain(STACK_VIEW_COPY.nextBranch)
     const actions = wrapper.get('.sp-empty-actions').findAllComponents(GcButton)
     expect(actions).toHaveLength(2)
-    expect(actions.map((action) => action.props('variant'))).toEqual(['primary', 'secondary'])
+    expect(actions[0]?.props('variant')).toBe('primary')
+    expect(actions[1]?.props('variant')).toBe('secondary')
   })
 
   it('NGG-1730 creates a named stack from selected local branches and reloads it', async () => {

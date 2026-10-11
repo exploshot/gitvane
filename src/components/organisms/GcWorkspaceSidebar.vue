@@ -761,7 +761,7 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
         <button v-if="entry.action !== null" type="button" :data-ui="NOTE_ACTIONS[entry.action].ui" class="shrink-0 underline" @click="runNoteAction(entry.action)">{{ NOTE_ACTIONS[entry.action].label }}</button>
       </div>
     </div>
-    <div ref="scrollElement" v-show="!collapsed" data-ui="explorer-content" class="min-h-0 flex-1 overflow-y-auto pb-gc-12"
+    <div ref="scrollElement" v-show="!collapsed" data-ui="explorer-content" class="min-h-0 flex-1 overflow-y-auto pb-gc-24"
       @scroll.passive="onTreeScroll" @wheel.passive="cancelScrollRestore" @pointerdown="cancelScrollRestore" @keydown="cancelScrollRestore">
       <div ref="scrollBody">
         <div class="sticky top-0 z-10 h-0">

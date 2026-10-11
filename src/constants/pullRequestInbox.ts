@@ -6,7 +6,7 @@ import { pluralize } from '@/utils/pluralize'
 export const PR_INBOX_CHANGED_EVENT = PR_INBOX_CONSTANTS.changedEvent
 export const PR_INBOX_LIST_LIMIT = PR_INBOX_CONSTANTS.listLimit
 export const PR_INBOX_COUNT_ONLY_LIMIT = 1
-export const PR_INBOX_ROW_HEIGHT_PX = 88
+export const PR_INBOX_ROW_HEIGHT_PX = 60
 export const PR_INBOX_OVERSCAN_ROWS = 6
 export const PR_INBOX_FILTER_TEXT_MAX_LENGTH = 256
 export const PR_INBOX_FILTER_NAME_MAX_LENGTH = 120
@@ -70,7 +70,6 @@ export const PR_INBOX_COPY = {
   unsupportedFilterChip: 'Other filter conditions',
   removeFilter: (label: string) => `Remove ${label} filter`,
   hiddenByFilter: (count: number) => `${count} hidden by filter`,
-  readyForReview: 'Ready for review',
   empty: 'No open pull requests in this bucket.',
   emptyDetail: 'Pull requests from every connected account appear here.',
   unavailable: 'Pull requests are unavailable for this bucket.',

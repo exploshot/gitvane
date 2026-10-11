@@ -66,6 +66,7 @@ function mappedListFailure(reason: unknown): string {
 }
 
 export interface PullRequestDashboardState {
+  automaticSyncEnabled: boolean
   repository: ProviderRepository | null
   repoPath: string | null
   filter: PrFilterPillId
@@ -119,6 +120,7 @@ function matchesQuery(item: NormalizedPullRequest, query: string): boolean {
 
 export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', {
   state: (): PullRequestDashboardState => ({
+    automaticSyncEnabled: true,
     repository: null,
     repoPath: null,
     filter: DEFAULT_PR_FILTER,
@@ -167,6 +169,9 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
     },
   },
   actions: {
+    setAutomaticSyncEnabled(enabled: boolean): void {
+      this.automaticSyncEnabled = enabled
+    },
     setRepository(repository: ProviderRepository, repoPath: string | null = null): void {
       const sameRepository = this.repository !== null && repositoryKey(this.repository) === repositoryKey(repository)
       this.generation++
@@ -381,16 +386,18 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
     },
     nextAutomaticSyncAt(): number | null {
       const repository = this.repository
-      if (repository === null || this.loadState !== 'ready') return null
+      if (!this.automaticSyncEnabled || repository === null || this.loadState !== 'ready') return null
       const schedule = this.syncSchedules[repositoryKey(repository)]
       return schedule === undefined || schedule.inFlight !== null
         || (this.lastSyncSummary?.kind === 'unsupported' && !schedule.pendingFollowUp) ? null
         : schedule.pendingFollowUp ? Math.max(Date.now(), schedule.backoffUntil) : schedule.nextDueAt
     },
     autoRefresh(): Promise<void> {
+      if (!this.automaticSyncEnabled) return Promise.resolve()
       return this.schedule(true)
     },
     triggerRefresh(): Promise<void> {
+      if (!this.automaticSyncEnabled) return Promise.resolve()
       return this.schedule(true, true)
     },
     onRemoteTransport(repoPath: string, remoteUrl: string): void {
@@ -409,6 +416,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       return this.schedule(false)
     },
     schedule(automatic: boolean, event = false): Promise<void> {
+      if (automatic && !this.automaticSyncEnabled) return Promise.resolve()
       const repository = this.repository
       if (repository === null) return Promise.resolve()
       const key = repositoryKey(repository)

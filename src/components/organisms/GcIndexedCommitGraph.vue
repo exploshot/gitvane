@@ -20,6 +20,7 @@ import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcCommitHoverHost from '@/components/organisms/GcCommitHoverHost.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
 import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_RAIL_WIDTH_PX, renderedGraphLaneCount } from '@/constants/graph'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
@@ -680,9 +681,10 @@ async function keydown(event: KeyboardEvent): Promise<void> {
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col">
-    <div class="shrink-0 border-b border-bd px-gc-8 py-gc-4 text-gc-11_5 text-tx2">
-      <button data-ui="graph-insights.toggle" type="button" class="underline" @click="insightsEnabled = !insightsEnabled">{{ insightsEnabled ? GRAPH_INSIGHTS_COPY.hide : GRAPH_INSIGHTS_COPY.show }}</button>
+  <div class="relative flex min-h-0 flex-1 flex-col">
+    <button v-if="!insightsEnabled" data-ui="graph-insights.toggle" type="button" class="absolute right-gc-8 top-gc-8 z-10 rounded-gc-6 bg-panel px-gc-8 py-gc-4 text-gc-11_5 text-tx2" @click="insightsEnabled = true">{{ GRAPH_INSIGHTS_COPY.show }}</button>
+    <div v-if="insightsEnabled" class="shrink-0 border-b border-bd px-gc-8 py-gc-4 text-gc-11_5 text-tx2">
+      <button data-ui="graph-insights.toggle" type="button" class="underline" @click="insightsEnabled = false">{{ GRAPH_INSIGHTS_COPY.hide }}</button>
       <span v-if="insightsState === 'unavailable'" data-ui="graph-insights.unavailable" class="ml-gc-8" />
       <div v-else-if="insightsState === 'ready' && dateMap !== null" class="mt-gc-4 flex flex-col gap-gc-4">
         <label class="flex items-center gap-gc-4">{{ GRAPH_INSIGHTS_COPY.overlay }}
@@ -709,7 +711,11 @@ async function keydown(event: KeyboardEvent): Promise<void> {
       </div>
     </div>
     <div v-if="dateWindow?.count === 0" data-ui="graph-insights.empty" role="status" class="px-gc-8 py-gc-4 text-gc-11_5 text-tx3">{{ GRAPH_INSIGHTS_COPY.none }}</div>
-    <div ref="container" data-ui="indexed-history-scroll" :data-repo-path="repositoryKey" :data-indexed-count="indexedCount" :data-index-complete="indexComplete ? 'true' : 'false'" class="relative min-h-0 flex-1 overflow-y-auto" tabindex="0" role="group" :aria-label="INDEX_COPY.history" :aria-description="`${HISTORY_REORDER_COPY.holdControl} ${HISTORY_REORDER_COPY.keyboard}`" @scroll="hover.leave(); commitHover?.dismiss(); scroll = ($event.target as HTMLElement).scrollTop" @keydown="keydown" @focusin="onFocus" @dragstart="onDragStart" @dragover="onDragOver" @drop="onDrop" @dragend="onDragEnd">
+    <div v-if="history.error.value !== null || commitIndexError !== null" class="flex min-h-0 flex-1 flex-col items-center justify-center gap-gc-8" role="status" data-ui="indexed-history.unavailable">
+      <GcEmptyState icon="repository" :line="INDEX_COPY.indexUnavailable" :detail="INDEX_COPY.historyLoadFailed" />
+      <button type="button" class="underline" @click="history.retry()">{{ INDEX_COPY.retry }}</button>
+    </div>
+    <div v-else ref="container" data-ui="indexed-history-scroll" :data-repo-path="repositoryKey" :data-indexed-count="indexedCount" :data-index-complete="indexComplete ? 'true' : 'false'" class="relative min-h-0 flex-1 overflow-y-auto" tabindex="0" role="group" :aria-label="INDEX_COPY.history" :aria-description="`${HISTORY_REORDER_COPY.holdControl} ${HISTORY_REORDER_COPY.keyboard}`" @scroll="hover.leave(); commitHover?.dismiss(); scroll = ($event.target as HTMLElement).scrollTop" @keydown="keydown" @focusin="onFocus" @dragstart="onDragStart" @dragover="onDragOver" @drop="onDrop" @dragend="onDragEnd">
       <p v-if="dragSource !== null" role="status" data-reorder-status class="sticky top-0 z-20 h-0 text-gc-12" :class="dragReason === null ? 'text-ac2' : 'text-red'"><span class="absolute bg-panel p-gc-8">{{ HISTORY_REORDER_COPY.drop }} {{ HISTORY_REORDER_COPY.keyboard }}</span></p>
       <div class="relative" :style="{ height: `${track}px` }" data-ui="indexed-history-track">
         <div v-if="dragTarget !== null" data-reorder-indicator class="pointer-events-none absolute inset-x-0 z-20 border-t-2" :class="dragReason === null ? 'border-ac' : 'border-red'" :style="{ top: `${dragTarget.top + (dragTarget.before ? 0 : INDEX_ROW_HEIGHT)}px` }" />

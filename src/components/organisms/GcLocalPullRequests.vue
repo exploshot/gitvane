@@ -86,7 +86,7 @@ watch(repoPath, (path) => {
 </script>
 
 <template>
-  <GcCard class="local-pr-card">
+  <GcCard class="local-pr-card" :class="{ 'local-pr-card-empty': localPullRequests.loaded && localPullRequests.records.length === 0 }">
     <header class="local-pr-header">
       <div>
         <h2>{{ copy.title }}</h2>
@@ -142,7 +142,10 @@ watch(repoPath, (path) => {
 </template>
 
 <style scoped>
-.local-pr-card { padding: var(--gc-size-16); }
+.local-pr-card { padding: var(--gc-size-16); flex: none; }
+.local-pr-card-empty { padding-block: var(--gc-size-10); }
+.local-pr-card-empty .local-pr-header p { display: none; }
+.local-pr-card-empty .local-pr-state { margin: 0; }
 .local-pr-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--gc-size-16); }
 .local-pr-header h2 { font-size: var(--gc-size-16); font-weight: 650; }
 .local-pr-header p, .local-pr-state { color: var(--gc-tx3); font-size: var(--gc-size-12); }

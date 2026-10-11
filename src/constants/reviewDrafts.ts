@@ -23,6 +23,7 @@ export const REVIEW_DRAFT_COPY = {
   saveDraft: 'Save draft',
   saving: 'Saving…',
   saved: 'Draft saved',
+  sessionOnly: 'Session only',
   saveFailed: 'The draft could not be saved.',
   deleteFailed: 'The draft comment could not be removed.',
   write: 'Write',

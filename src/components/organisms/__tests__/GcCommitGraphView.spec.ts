@@ -5,6 +5,7 @@ import { nextTick } from 'vue'
 
 import CommitGraphView from '@/components/organisms/GcCommitGraphView.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
+import { INDEX_COPY } from '@/constants/indexedHistory'
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError } from '@/types/generated/bindings'
 
@@ -40,6 +41,7 @@ describe('CommitGraphView', () => {
     await nextTick()
 
     expect(wrapper.text()).not.toContain(REPOSITORY_ERROR.message)
+    expect(wrapper.get('[data-ui="graph.unavailable"]').text()).toContain(INDEX_COPY.indexUnavailable)
     expect(wrapper.get('[data-ui="graph.retry"]').text()).toBe(REPOSITORY_COPY.retry)
   })
 

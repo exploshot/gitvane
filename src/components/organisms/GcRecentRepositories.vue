@@ -150,6 +150,9 @@ defineExpose({ showAllRepositories })
         @open="openPath(recent.path)"
         @remove="removeRepository(recent.path)"
       >
+        <template #status>
+          <span v-if="recent.phase === 'unavailable'" class="repository-unavailable-badge" role="status" :title="recent.detail ?? recent.message">{{ WORKSPACE_COPY.unavailableBadge }}</span>
+        </template>
         <template #branch>
           <template v-if="recent.summary">
             <span v-if="recent.summary.detached" class="text-amber">{{ WORKSPACE_COPY.detachedHead }}</span>
@@ -174,9 +177,6 @@ defineExpose({ showAllRepositories })
           <span v-else-if="recent.summary?.tracking === 'none'" class="text-tx2">{{ WORKSPACE_COPY.noUpstream }}</span>
           <span v-else :aria-label="DASHBOARD_ROW_COPY.unknown" class="text-tx2">{{ DASHBOARD_ROW_COPY.unknown }}</span>
         </template>
-        <template #status>
-          
-        </template>
         <template #freshness>
           <time v-if="recent.checkedAt !== null" :datetime="new Date(recent.checkedAt).toISOString()" class="text-tx2">{{ WORKSPACE_COPY.checked(checkedFormatter.format(recent.checkedAt)) }}</time>
           <span v-else-if="recent.source === 'open' && recent.phase === 'ready'" class="text-tx2">{{ DASHBOARD_ROW_COPY.openTab }}</span>
@@ -194,6 +194,7 @@ defineExpose({ showAllRepositories })
 .repository-column-labels { display: none; }
 .repository-branch-chip { border: var(--gc-size-1) solid var(--gc-bd2); border-radius: var(--gc-size-12); background: var(--gc-elev); padding: var(--gc-size-4) var(--gc-size-8); }
 .repository-filter-chip { display: inline-flex; align-items: center; border: var(--gc-size-1) solid var(--gc-bd2); border-radius: var(--gc-size-12); background: var(--gc-elev); padding: var(--gc-size-4) var(--gc-size-8); color: var(--gc-amber); }
+.repository-unavailable-badge { display: inline-block; border-radius: var(--gc-size-12); background: var(--gc-elev2); padding: var(--gc-size-2) var(--gc-size-6); color: var(--gc-amber); }
 
 @container recent-repositories (min-width: 52rem) {
   .repository-column-labels { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: var(--gc-dashboard-row-columns); gap: var(--gc-size-16); padding: var(--gc-size-8) var(--gc-size-16); background: var(--gc-island-background); color: var(--gc-tx2); font-size: var(--gc-size-11); }

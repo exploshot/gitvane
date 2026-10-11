@@ -7,6 +7,8 @@ import { reservesMacOsChromeInset } from '@/composables/usePlatform'
 import { KEYBOARD_SHORTCUTS, keyboardShortcutChord } from '@/constants/keyboardShortcuts'
 import GcSettingsView from '@/components/views/GcSettingsView.vue'
 import { SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS, SETTINGS_TOAST_KEYS } from '@/constants/settings'
+import type { SettingsSectionId } from '@/constants/settings'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -72,6 +74,22 @@ describe('GcSettingsView', () => {
     await wrapper.get('[data-settings-section="general"]').trigger('click')
     expect(wrapper.text()).toContain(SETTINGS_COPY.prAutoSyncLabel)
     expect(wrapper.text()).toContain(SETTINGS_COPY.prAutoSyncHint)
+    const sync = usePullRequestDashboardStore()
+    const control = wrapper.get('#pr-auto-sync')
+    expect(control.attributes('checked')).toBeDefined()
+    await control.setValue(false)
+    expect(sync.automaticSyncEnabled).toBe(false)
+    await control.setValue(true)
+    expect(sync.automaticSyncEnabled).toBe(true)
+  })
+
+  it('shows an unavailable state for an unknown section', async () => {
+    const { wrapper, shell } = await panel()
+    shell.settingsSection = 'missing-section' as SettingsSectionId
+    await nextTick()
+    expect(wrapper.get('.gc-settings-section-heading h2').text()).toBe(SETTINGS_COPY.unknownSection)
+    expect(wrapper.get('[role="status"]').text()).toBe(SETTINGS_COPY.unknownSectionReason)
+    expect(wrapper.find('[data-settings-live-effect]').exists()).toBe(false)
   })
 
   it.each(['loading', 'saving'] as const)('tracks one settings %s interval without inline copy', async phase => {
@@ -413,10 +431,10 @@ describe('GcSettingsView', () => {
     expect(blocked.map(section => section.id)).not.toContain('engine')
     for (const section of blocked) {
       await wrapper.get(`[data-settings-section="${section.id}"]`).trigger('click')
-      expect(wrapper.get('.gc-settings-detail').text()).toContain('Coming soon')
+      expect(wrapper.get('.gc-settings-detail').text()).toContain(SETTINGS_DETAIL_COPY.plannedReason)
       expect(wrapper.get('.gc-settings-detail').text()).not.toMatch(/NGG-\d+/)
       expect(wrapper.get('.gc-settings-detail').text()).not.toMatch(/not implemented/i)
-      expect(wrapper.find('.gc-settings-detail [aria-disabled="true"]').exists()).toBe(true)
+      expect(wrapper.find('.gc-settings-detail [role="status"]').exists()).toBe(true)
       expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.planned)
       expect(wrapper.text()).not.toMatch(/telemetry|runtime data/i)
       expect(wrapper.get('[data-settings-live-effect]').text()).not.toMatch(/NGG-\d+/)

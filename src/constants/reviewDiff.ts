@@ -51,6 +51,7 @@ export const REVIEW_DIFF_COPY = {
   nextHunkShortcut: 'Alt+]',
   navigationTooltip: (label: string, shortcut: string): string => `${label} · ${shortcut}`,
   files: 'Files',
+  hunks: 'Hunks',
   noFiles: 'No changed files.',
   selectFile: 'Select a file to view its diff.',
   binary: 'Binary file — diff unavailable.',

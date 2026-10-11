@@ -97,7 +97,7 @@ it('resolves deep selection ranges from indexed commit positions and keeps missi
   const firstPosition = 7000
   const lastPosition = 7002
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
-    snapshot: 'deep-range', indexedCount: 10_000, totalCount: 10_000, isComplete: true,
+    refs: [], snapshot: 'deep-range', indexedCount: 10_000, totalCount: 10_000, isComplete: true,
   } })
   commands.getCommitPosition.mockImplementation(async (_repo, _snapshot, sha) => ({
     status: 'ok', data: sha === 'missing' ? null : Number.parseInt(sha, 16),
@@ -134,7 +134,7 @@ it('retries a failed commit index and clears its repository error', async () => 
   repository.repoPath = '/repo'
   repository.commitIndexError = { code: 'git', message: 'Index unavailable' }
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
-    snapshot: 'retry', indexedCount: 0, totalCount: 0, isComplete: true,
+    refs: [], snapshot: 'retry', indexedCount: 0, totalCount: 0, isComplete: true,
   } })
   mount(GcIndexedCommitGraph, {
     props: {
@@ -156,7 +156,7 @@ it('retries a failed commit index and clears its repository error', async () => 
 
 it('reveals and selects a clean worktree through its indexed HEAD commit', async () => {
   const head = commitAt(OLD_POSITION)
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'million', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'million', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
   commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: OLD_POSITION })
   commands.getCommitRange.mockImplementation(async (_path, { snapshot, start, count }) => ({ status: 'ok', data: {
     snapshot, start, layoutPending: false, indexedCount: TOTAL, isComplete: true,
@@ -187,7 +187,7 @@ it('reveals and selects a clean worktree through its indexed HEAD commit', async
 
 it('does not repeat a clean worktree reveal after a status refresh', async () => {
   const head = commitAt(OLD_POSITION)
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'million', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'million', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
   commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: OLD_POSITION })
   commands.getCommitRange.mockImplementation(async (_path, { snapshot, start, count }) => ({ status: 'ok', data: {
     snapshot, start, layoutPending: false, indexedCount: TOTAL, isComplete: true,
@@ -303,7 +303,7 @@ it('cancels an indexed Ctrl drag on Escape and dragend without a drop', async ()
 
 it.each([256, 5000])('automatically reveals an old branch beyond a %i-node provisional window through its indexed position', async (seedCount) => {
   const target = commitAt(OLD_POSITION)
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'million', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'million', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
   commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: OLD_POSITION })
   commands.getCommitRange.mockImplementation(async (_path, { snapshot, start, count }) => ({ status: 'ok', data: {
     snapshot, start, layoutPending: false, indexedCount: TOTAL, isComplete: true,
@@ -359,7 +359,7 @@ it('hydrates an indexed reveal without scanning loaded nodes on successive range
       && entry[1] !== null && 'summary' in entry[1] && 'sha' in entry[1]) scannedNodeMaps += 1
     return mapValues.call(this)
   })
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'indexed-reveal-map', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'indexed-reveal-map', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
   commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: OLD_POSITION })
   commands.getCommitRange.mockImplementation(async (_path, { snapshot, start, count }) => ({ status: 'ok', data: {
     snapshot, start, layoutPending: false, indexedCount: TOTAL, isComplete: true,
@@ -386,8 +386,8 @@ it('hydrates an indexed reveal without scanning loaded nodes on successive range
 
 it('shows the known full track before ingestion and hydrates a scrubbed skeleton without another scroll', async () => {
   let indexedCount = 0
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'growing', indexedCount, totalCount: TOTAL, isComplete: false } })
-  commands.getCommitIndexProgress.mockImplementation(async () => ({ status: 'ok', data: { snapshot: 'growing', indexedCount, totalCount: TOTAL, isComplete: false } }))
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'growing', indexedCount, totalCount: TOTAL, isComplete: false } })
+  commands.getCommitIndexProgress.mockImplementation(async () => ({ status: 'ok', data: { refs: [], snapshot: 'growing', indexedCount, totalCount: TOTAL, isComplete: false } }))
   commands.getCommitRange.mockImplementation(async (_path, { snapshot, start, count }) => ({ status: 'ok', data: {
     snapshot, start, indexedCount: start + count, isComplete: false, layoutPending: false, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
     layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
@@ -461,7 +461,7 @@ it('lays out only provisional viewport rows while the durable index status is pe
   await wrapper.get('[data-index-row="0"]').trigger('click')
   expect(wrapper.emitted('select')).toEqual([[commitAt(0).sha]])
   expect(wrapper.emitted('hydrate')).toEqual([[commitAt(0)]])
-  resolveStatus({ status: 'ok', data: { snapshot: 'ready', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
+  resolveStatus({ status: 'ok', data: { refs: [], snapshot: 'ready', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
   await vi.advanceTimersByTimeAsync(120)
   expect(commands.getCommitRange.mock.calls.length).toBeGreaterThan(0)
   expect(wrapper.get('[data-index-row="0"]').text()).toContain(commitAt(0).summary)
@@ -516,7 +516,7 @@ it('reveals an offscreen provisional SHA with worktree offsets and hands off to 
   expect(surface.element.scrollTop).toBe(manualScroll)
   expect(wrapper.get('[data-index-row="502"]').text()).toContain(commitAt(500).summary)
   expect(wrapper.find('[data-index-row="4002"]').exists()).toBe(false)
-  resolveStatus({ status: 'ok', data: { snapshot: 'durable', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
+  resolveStatus({ status: 'ok', data: { refs: [], snapshot: 'durable', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
   await vi.advanceTimersByTimeAsync(160)
   expect(commands.getCommitPosition).toHaveBeenCalledWith('/repo', 'durable', commitAt(4000).sha)
   expect(wrapper.get('[data-index-row="4002"]').text()).toContain(commitAt(4000).summary)
@@ -537,7 +537,7 @@ it('retains the revealed old tag across diff-pane resize and anchors later delib
     disconnect() { observers.clear() }
     unobserve(element: Element) { observers.delete(element) }
   })
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'large-complete', indexedCount: population, totalCount: population, isComplete: true } })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'large-complete', indexedCount: population, totalCount: population, isComplete: true } })
   commands.getCommitPosition.mockImplementation(async (_path: string, _snapshot: string, sha: string) => ({ status: 'ok', data: Number.parseInt(sha, 16) }))
   commands.getCommitRange.mockImplementation(async (_path, { snapshot, start, count }) => ({ status: 'ok', data: {
     snapshot, start, layoutPending: false, indexedCount: population, isComplete: true,
@@ -760,7 +760,7 @@ it('preserves commit focus after removing a focused worktree row', async () => {
 
 it.each([false, true])('preserves scrolled/focused commit identity across catalog reset and late WIP insertion, delayed range: %s', async delayRange => {
   const commitCount = 100
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'live', indexedCount: commitCount, totalCount: commitCount, isComplete: true } })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'live', indexedCount: commitCount, totalCount: commitCount, isComplete: true } })
   let holdRange = false
   let resolveRange: (() => void) | null = null
   commands.getCommitRange.mockImplementation(async (_path, { snapshot, start, count }) => {
@@ -880,7 +880,7 @@ it('re-reveals the same worktree path after a snapshot relocates its group to a 
   expect(scrolled).toBeGreaterThan(0)
 
   const relocatedWorktree = { ...worktree, headOid: commitAt(5).sha }
-  resolveStatus({ status: 'ok', data: { snapshot: 'relocated', indexedCount: 10, totalCount: 10, isComplete: true } })
+  resolveStatus({ status: 'ok', data: { refs: [], snapshot: 'relocated', indexedCount: 10, totalCount: 10, isComplete: true } })
   await vi.advanceTimersByTimeAsync(160)
   await wrapper.setProps({ worktrees: [relocatedWorktree] })
   await vi.advanceTimersByTimeAsync(160)
@@ -924,7 +924,7 @@ it('keeps the rail aligned to the HEAD lane with 18 WIP rows', async () => {
 })
 
 it.each([false, true])('preserves million-row delayed WIP anchor and respects intervening focus movement: %s', async moveFocus => {
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'million-delayed', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'million-delayed', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
   commands.getCommitRange.mockImplementation(async (_path, { snapshot, start, count }) => ({ status: 'ok', data: {
     snapshot, start, layoutPending: false, indexedCount: TOTAL, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
@@ -1014,7 +1014,7 @@ it.each([false, true])('preserves million-row delayed WIP anchor and respects in
 it('resolves a late WIP HEAD through its indexed position without scanning the full cold seed', async () => {
   const sourceCount = 200_000
   const headPosition = 6000
-  let resolveStatus: (value: { status: 'ok'; data: { snapshot: string; indexedCount: number; totalCount: number; isComplete: boolean } }) => void = () => { throw new Error('status not requested') }
+  let resolveStatus: (value: { status: 'ok'; data: { refs: [], snapshot: string; indexedCount: number; totalCount: number; isComplete: boolean } }) => void = () => { throw new Error('status not requested') }
   commands.getCommitIndexStatus.mockImplementation(() => new Promise(resolve => { resolveStatus = resolve }))
   commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: headPosition })
   commands.getCommitRange.mockImplementation(async (_path, { snapshot, start, count }) => ({ status: 'ok', data: {
@@ -1042,7 +1042,7 @@ it('resolves a late WIP HEAD through its indexed position without scanning the f
   expect(readIndices.has(headPosition)).toBe(false)
   expect(wrapper.findAll('[data-uncommitted-row]')).toHaveLength(0)
   readIndices.clear()
-  resolveStatus({ status: 'ok', data: { snapshot: 'late-head', indexedCount: sourceCount, totalCount: sourceCount, isComplete: true } })
+  resolveStatus({ status: 'ok', data: { refs: [], snapshot: 'late-head', indexedCount: sourceCount, totalCount: sourceCount, isComplete: true } })
   await vi.advanceTimersByTimeAsync(160)
   expect(commands.getCommitPosition).toHaveBeenCalledWith('/repo', 'late-head', worktree.headOid)
   expect(wrapper.get(`[data-index-row="${headPosition}"]`).attributes('data-worktree-path')).toBe(worktree.path)
@@ -1058,7 +1058,7 @@ it('resolves a late WIP HEAD through its indexed position without scanning the f
 })
 
 it('preserves manually scrolled anchor against reveal theft when an unrelated late group inserts above, then re-reveals for a new explicit target object', async () => {
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'live', indexedCount: 50, totalCount: 50, isComplete: true } })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'live', indexedCount: 50, totalCount: 50, isComplete: true } })
   commands.getCommitRange.mockImplementation(async (_path, { snapshot, start, count }) => ({ status: 'ok', data: {
     snapshot, start, layoutPending: false, indexedCount: 50, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),

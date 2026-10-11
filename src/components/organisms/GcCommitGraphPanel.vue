@@ -342,6 +342,7 @@ watch(pages.error, error => {
 })
 const seedFilter = computed(() => graphSeedFilterFor(store.repoPath))
 const { commitGraph, commitGraphLayout, refsBySha, selectedSha, loadState, status, repoPath, worktreeRows, worktreeLoadState, stagingError } = storeToRefs(store)
+const pageRefsBySha = computed(() => pages.refsBySha.value ?? refsBySha.value)
 const { widths, requiredRail, availableWidth, resize } = useGraphColumns()
 const panelRef = ref<HTMLElement | null>(null)
 const scrollbarWidth = ref(0)
@@ -436,7 +437,7 @@ async function onSelect(sha: string): Promise<void> {
         :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :pinned-ref="pinnedRef" :pinned-sha="pinnedSha" :reorderable-shas="reorderableShas" :reorder-reason="reorderReason" @reorder="reorderCommit"
         @hydrate="rememberIndexedNode" @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @switch-ref="actOnRef($event, 'switch')" @open-worktree="openGraphWorktree" @open-ref-worktree="actOnRef($event, 'openWorktree')" @commit-action="actOnCommit" @rail-width="requiredRail = $event" @scrollbar-width="scrollbarWidth = $event" @insights-status="insightsStatus = $event" />
       <GcCommitGraphView v-else class="min-h-0 flex-1">
-        <GcCommitGraphList :can-load-more="pages.more.value && pages.error.value === null && loadState === 'ready'" :loading-more="pages.busy.value" :search-complete="pages.initialized.value && !pages.more.value && !pages.truncated.value && pages.error.value === null" @load-more="pages.loadMore()" :commits="commitGraph" :layout="commitGraphLayout" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :compare-sha="compareSha" :selection-shas="selectionShas" :now="now" :query="query"
+        <GcCommitGraphList :can-load-more="pages.more.value && pages.error.value === null && loadState === 'ready'" :loading-more="pages.busy.value" :search-complete="pages.initialized.value && !pages.more.value && !pages.truncated.value && pages.error.value === null" @load-more="pages.loadMore()" :commits="commitGraph" :layout="commitGraphLayout" :refs-by-sha="pageRefsBySha" :selected-sha="selectedSha" :compare-sha="compareSha" :selection-shas="selectionShas" :now="now" :query="query"
           :repository-key="repoPath" :context-key="refContextKey" :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :reorderable-shas="reorderableShas" :reorder-reason="reorderReason" @reorder="reorderCommit"
           @switch-ref="actOnRef($event, 'switch')" @open-worktree="openGraphWorktree" @open-ref-worktree="actOnRef($event, 'openWorktree')"
           :pinned-ref="pinnedRef" @commit-action="actOnCommit"

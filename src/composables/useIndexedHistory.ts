@@ -4,12 +4,13 @@ import { errorMessage } from '@/utils/ipcError'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { INDEX_COPY, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES } from '@/constants/indexedHistory'
 import { isCommitNodeArray } from '@/stores/repository'
+import { isGraphPageRef } from '@/composables/graphPageRefs'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { BackgroundFailureId, BackgroundTaskId } from '@/stores/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
 import { IpcApiError } from '@/api/ipcResult'
-import type { CommitNode, GraphLayoutRow, GraphSeedFilter, IpcError } from '@/types/generated/bindings'
+import type { CommitNode, GraphLayoutRow, GraphPageRef, GraphSeedFilter, IpcError } from '@/types/generated/bindings'
 
 export const INDEX_CACHE_LIMIT = 5000
 export const INDEX_PREFETCH = 500
@@ -65,6 +66,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   const totalCount = ref<number | null>(null)
   const isComplete = ref(false)
   const snapshot = ref<string | null>(null)
+  const refs = shallowRef<GraphPageRef[]>([])
   const statusError = ref<string | null>(null)
   const rangeError = ref<string | null>(null)
   const statusIpcError = ref<IpcError | null>(null)
@@ -216,6 +218,10 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       if (result.status === 'error') { statusIpcError.value = result.error; statusError.value = errorMessage(result.error, INDEX_COPY.indexUnavailable); retryStatus(owned); return }
       const value = result.data
       if (token !== null && value.snapshot !== token || !Number.isSafeInteger(value.indexedCount) || value.indexedCount < 0 || typeof value.snapshot !== 'string' || typeof value.isComplete !== 'boolean'
+        || !Array.isArray(value.refs) || !value.refs.every(isGraphPageRef)
+        || new Set(value.refs.map(ref => ref.fullName)).size !== value.refs.length
+        || value.refs.filter(ref => ref.isHead).length > 1
+        || token !== null && JSON.stringify(refs.value) !== JSON.stringify(value.refs)
         || (value.totalCount !== null && (!Number.isSafeInteger(value.totalCount) || value.totalCount < value.indexedCount
           || (value.isComplete && value.totalCount !== value.indexedCount)))) {
         statusIpcError.value = null
@@ -234,6 +240,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
         layoutPending.value = true
       }
       snapshot.value = value.snapshot
+      refs.value = value.refs
       totalCount.value = value.totalCount
       indexedCount.value = value.indexedCount
       isComplete.value = value.isComplete
@@ -256,7 +263,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (timer !== null) clearTimeout(timer)
     if (frame !== null) cancelAnimationFrame(frame)
     timer = null; frame = null; busy = false
-    nodesBySha.clear(); nodes.value = new Map(); layout.value = new Map(); snapshot.value = null; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; statusIpcError.value = null; rangeIpcError.value = null; layoutPending.value = false; statusFailures = 0
+    nodesBySha.clear(); nodes.value = new Map(); layout.value = new Map(); snapshot.value = null; refs.value = []; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; statusIpcError.value = null; rangeIpcError.value = null; layoutPending.value = false; statusFailures = 0
     desired = { first: 0, count: 60 }
     void status(generation, retryFailed)
   }
@@ -271,5 +278,5 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (timer !== null) clearTimeout(timer)
     if (frame !== null) cancelAnimationFrame(frame)
   })
-  return { nodes, nodesBySha, layout, retiredNodes, retiredLayout, indexedCount, totalCount, isComplete, snapshot, error, ipcError, layoutPending, request, restart, retry }
+  return { nodes, nodesBySha, layout, retiredNodes, retiredLayout, indexedCount, totalCount, isComplete, snapshot, refs, error, ipcError, layoutPending, request, restart, retry }
 }

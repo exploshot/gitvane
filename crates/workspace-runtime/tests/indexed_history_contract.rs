@@ -519,6 +519,7 @@ fn repository_activity_groups_calendar_punch_volume_and_largest_without_contribu
 }
 fn cases() -> Vec<(ReadOperation, ReadResult)> {
     let status = HistoryIndexStatus {
+        refs: Vec::new(),
         snapshot: "snapshot".into(),
         indexed_count: 2,
         is_complete: true,
@@ -791,6 +792,7 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
         (
             requests[0].0.clone(),
             ReadResult::CommitIndexStatus(HistoryIndexStatus {
+                refs: Vec::new(),
                 snapshot: "snapshot".into(),
                 indexed_count: 2,
                 is_complete: true,
@@ -800,6 +802,7 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
         (
             requests[1].0.clone(),
             ReadResult::CommitIndexProgress(HistoryIndexStatus {
+                refs: Vec::new(),
                 snapshot: "different".into(),
                 indexed_count: 2,
                 is_complete: false,
@@ -870,6 +873,7 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
         })
         .expect("covered rows can still have provisional edges");
     let partial = ReadResult::CommitIndexStatus(HistoryIndexStatus {
+        refs: Vec::new(),
         snapshot: "snapshot".into(),
         indexed_count: 1,
         is_complete: false,

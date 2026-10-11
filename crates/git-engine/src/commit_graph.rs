@@ -6,7 +6,7 @@ use std::path::Path;
 
 use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
-use shared_types::{CommitNode, GraphSeedFilter, Signature};
+use shared_types::{CommitNode, GraphPageRef, GraphSeedFilter, Signature};
 
 use crate::repository::{git_err, open_captured_repository, open_repository};
 
@@ -41,6 +41,9 @@ const EMPTY_FILTER_DETAIL: &str =
 const INVALID_FILTER_DETAIL: &str =
     "Graph filter contains invalid references or exceeds the reference budget.";
 const REF_PREFIX: &str = "refs/";
+const LOCAL_REF_PREFIX: &str = "refs/heads/";
+const REMOTE_REF_PREFIX: &str = "refs/remotes/";
+const TAG_REF_PREFIX: &str = "refs/tags/";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitGraphSeedTip {
@@ -62,6 +65,7 @@ impl CommitGraphSeedTip {
 pub struct CommitGraphRefSnapshot {
     repository_id: String,
     tips: Vec<CommitGraphSeedTip>,
+    head_ref_name: Option<String>,
     shallow: HashSet<String>,
     seed_filter: Option<GraphSeedFilter>,
 }
@@ -77,6 +81,32 @@ impl CommitGraphRefSnapshot {
 
     pub fn tips(&self) -> &[CommitGraphSeedTip] {
         &self.tips
+    }
+
+    pub fn head_ref_name(&self) -> Option<&str> {
+        self.head_ref_name.as_deref()
+    }
+
+    pub fn graph_refs(&self) -> Vec<GraphPageRef> {
+        let head_target = self
+            .tips
+            .iter()
+            .find(|tip| tip.name() == HEAD_REF_NAME)
+            .map(CommitGraphSeedTip::target_oid);
+        self.tips
+            .iter()
+            .filter(|tip| {
+                tip.name().starts_with(LOCAL_REF_PREFIX)
+                    || tip.name().starts_with(REMOTE_REF_PREFIX)
+                    || tip.name().starts_with(TAG_REF_PREFIX)
+            })
+            .map(|tip| GraphPageRef {
+                full_name: tip.name().to_owned(),
+                target_sha: tip.target_oid().to_owned(),
+                is_head: self.head_ref_name() == Some(tip.name())
+                    && head_target == Some(tip.target_oid()),
+            })
+            .collect()
     }
 
     pub fn shallow_boundaries(&self) -> impl Iterator<Item = &str> {
@@ -464,6 +494,11 @@ fn snapshot_from_repo(
     tips: Vec<CommitGraphSeedTip>,
     seed_filter: Option<GraphSeedFilter>,
 ) -> Result<CommitGraphRefSnapshot, Error> {
+    let head_ref_name = match repo.find_reference(HEAD_REF_NAME) {
+        Ok(head) => head.symbolic_target().map(str::to_owned),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+        Err(error) => return Err(git_err(REFERENCE_NAME_OPERATION, error)),
+    };
     let repository_id = repo.path().to_str().map(str::to_string).ok_or_else(|| Error::Git {
         operation: REPOSITORY_ID_OPERATION,
         detail: "repository path is not UTF-8".to_string(),
@@ -471,6 +506,7 @@ fn snapshot_from_repo(
     Ok(CommitGraphRefSnapshot {
         repository_id,
         tips,
+        head_ref_name,
         shallow: shallow_boundaries(repo)?,
         seed_filter,
     })

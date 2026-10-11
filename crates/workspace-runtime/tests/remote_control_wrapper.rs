@@ -113,6 +113,7 @@ fn profiles() -> WorkerControlResult {
 }
 fn read() -> (ReadOperation, ReadResult) {
     let status = HistoryIndexStatus {
+        refs: Vec::new(),
         snapshot: "snapshot".into(),
         indexed_count: 0,
         is_complete: true,

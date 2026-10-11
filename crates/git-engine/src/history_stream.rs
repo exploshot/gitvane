@@ -84,6 +84,7 @@ where
         selected.repository_id(),
         all_tips,
         selected_tips,
+        before.head_ref_name(),
         shallow,
         hidden,
         filter.and_then(|filter| filter.solo_ref.as_deref()),

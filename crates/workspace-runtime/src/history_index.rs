@@ -15,7 +15,8 @@ use shared_types::repository_insights::{
 };
 use shared_types::{
     CommitIndexStatus, CommitRange, GraphDateMap, GraphDateSelection, GraphHeatMetric,
-    GraphHeatPoint, GraphHeatRange, GraphSeedFilter, HistoryIndexStatus, RepositoryStatus,
+    GraphHeatPoint, GraphHeatRange, GraphPageRef, GraphSeedFilter, HistoryIndexStatus,
+    RepositoryStatus,
 };
 
 const UNKNOWN_TOTAL: u64 = u64::MAX;
@@ -115,6 +116,7 @@ struct Entry {
     authority: HistoryAdmission,
     repo: String,
     snapshot: String,
+    refs: Vec<GraphPageRef>,
     store_key: String,
     cancel: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -217,10 +219,15 @@ fn retain_retirement_failures(
     Ok(())
 }
 
-fn live_status(status: CommitIndexStatus, total: &AtomicU64) -> HistoryIndexStatus {
+fn live_status(
+    status: CommitIndexStatus,
+    total: &AtomicU64,
+    refs: &[GraphPageRef],
+) -> HistoryIndexStatus {
     let known = total.load(Ordering::Acquire);
     HistoryIndexStatus {
         snapshot: status.snapshot,
+        refs: refs.to_vec(),
         indexed_count: status.indexed_count,
         is_complete: status.is_complete,
         total_count: if status.is_complete {
@@ -1208,6 +1215,7 @@ impl HistoryIndexService {
             .find(|tip| tip.name() == "HEAD")
             .map(|tip| tip.target_oid().to_owned());
         let snapshot = Arc::new(snapshot);
+        let refs = snapshot.refs().graph_refs();
         let canonical_repo = admission.repository_key().to_path_buf();
         let mut normalized_filter = match filter {
             Some(filter) => filter,
@@ -1248,7 +1256,7 @@ impl HistoryIndexService {
         };
         let total = Arc::new(AtomicU64::new(UNKNOWN_TOTAL));
         let membership = Arc::new(Mutex::new(None));
-        let initial_status = live_status(status.clone(), &total);
+        let initial_status = live_status(status.clone(), &total, &refs);
         let cancel = Arc::new(AtomicBool::new(false));
         let failure = Arc::new(Mutex::new(None));
         let (start_gate, worker_gate) = start_gate_when_retiring(has_retirees).unzip();
@@ -1257,6 +1265,7 @@ impl HistoryIndexService {
             authority: admission.clone(),
             repo,
             snapshot: token.clone(),
+            refs,
             store_key: store_key.clone(),
             cancel: Arc::clone(&cancel),
             worker: None,
@@ -1421,7 +1430,7 @@ impl HistoryIndexService {
                     && status.snapshot == token
                 {
                     self.validate(admission)?;
-                    return Ok(Some(live_status(status, &entry.total)));
+                    return Ok(Some(live_status(status, &entry.total, &entry.refs)));
                 }
                 if !finished {
                     self.validate(admission)?;
@@ -1432,6 +1441,7 @@ impl HistoryIndexService {
                             is_complete: false,
                         },
                         &entry.total,
+                        &entry.refs,
                     )));
                 }
             }
@@ -1478,7 +1488,7 @@ impl HistoryIndexService {
         };
         self.validate(admission)?;
         entry.authority.checkpoint()?;
-        Ok(live_status(status, &entry.total))
+        Ok(live_status(status, &entry.total, &entry.refs))
     }
 
     pub fn activity(

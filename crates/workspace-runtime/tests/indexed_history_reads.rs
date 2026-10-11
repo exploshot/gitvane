@@ -207,6 +207,40 @@ impl Fixture {
 struct ResumeOnDrop(Arc<AtomicBool>);
 
 #[tokio::test]
+async fn indexed_status_keeps_refs_on_the_row_snapshot_after_an_external_commit() {
+    let fixture = Fixture::build();
+    let old = fixture
+        .read(ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false })
+        .await
+        .unwrap()
+        .into_commit_index_status()
+        .unwrap();
+    assert_eq!(old.refs.len(), 1);
+    assert!(old.refs[0].is_head);
+    let old_head = old.refs[0].target_sha.clone();
+    let complete = local_completed(&fixture, &old.snapshot).await;
+    assert_eq!(complete.indexed_count, COMMITS as u64);
+    git(&fixture.path, &["commit", "--allow-empty", "-m", "external"]);
+    let progress = fixture
+        .read(ReadOperation::CommitIndexProgress { snapshot: old.snapshot.clone() })
+        .await
+        .unwrap()
+        .into_commit_index_progress()
+        .unwrap();
+    assert_eq!(progress.refs.len(), 1);
+    assert_eq!(progress.refs[0].target_sha, old_head);
+    let new = fixture
+        .read(ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false })
+        .await
+        .unwrap()
+        .into_commit_index_status()
+        .unwrap();
+    assert_eq!(new.refs.len(), 1);
+    assert_ne!(new.refs[0].target_sha, old_head);
+    assert!(new.refs[0].is_head);
+}
+
+#[tokio::test]
 async fn indexed_hotspots_return_scoped_empty_result_for_commits_without_file_changes() {
     let fixture = Fixture::build();
     let started = fixture

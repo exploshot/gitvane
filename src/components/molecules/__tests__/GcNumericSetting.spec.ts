@@ -16,13 +16,13 @@ describe('GcNumericSetting', () => {
     expect(numericRangeHint(bytes.min, bytes.max, bytes.defaultValue, 'bytes')).toBe('512 MiB–8 GiB · default 1 GiB')
     expect(numericRangeHint(1, 1073741824, 67108864, 'bytes')).toBe('1 B–1 GiB · default 64 MiB')
     expect(numericRangeHint(1, 86400, 3600, 'seconds')).toBe('1 s–24 h · default 60 min')
-    expect(numericRangeHint(1000, 120000, 15000, 'milliseconds')).toBe('1 s–120 s · default 15 s')
+    expect(numericRangeHint(1000, 120000, 15000, 'milliseconds')).toBe('1–120 s · default 15 s')
     expect(numericDisplay(15000, 'milliseconds')).toEqual({ value: '15', suffix: 's', multiplier: 1000 })
     expect(numericDisplay(1500, 'milliseconds')).toEqual({ value: '1.5', suffix: 's', multiplier: 1000 })
     expect(numericDisplay(86400, 'seconds')).toEqual({ value: '24', suffix: 'h', multiplier: 3600 })
     expect(numericDisplay(1, 'cores').suffix).toBe('core')
     expect(numericDisplay(2, 'cores').suffix).toBe('cores')
-    expect(numericRangeHint(1, 8, 2, 'cores')).toBe('1 core–8 cores · default 2 cores')
+    expect(numericRangeHint(1, 8, 2, 'cores')).toBe('1–8 cores · default 2 cores')
     expect(groupedNumericValue('200000')).toBe('200,000')
   })
 
@@ -72,6 +72,6 @@ describe('GcNumericSetting', () => {
     const wrapper = mount(GcNumericSetting, { props: { id: 'cpu', label: 'CPU cores', value: 1,
       defaultValue: 2, min: 1, max: 8, unit: 'cores' } })
     expect(wrapper.get('.gc-numeric-suffix').text()).toBe('core')
-    expect(wrapper.get('.gc-settings-range-hint').text()).toBe('1 core–8 cores · default 2 cores')
+    expect(wrapper.get('.gc-settings-range-hint').text()).toBe('1–8 cores · default 2 cores')
   })
 })

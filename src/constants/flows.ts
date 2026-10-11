@@ -186,6 +186,7 @@ export const FLOW_COPY = {
   reject: 'Reject',
   executionUnavailable: 'Execution history unavailable.',
   selectedRun: 'Selected agent run',
+  selectedRunTitle: (runId: string) => `Selected agent run · ${runId}`,
   runUnlinked: 'This run has no recorded flow link. Its history is shown separately from the flow definition.',
   runUnavailable: 'The selected run history is unavailable.',
   runState: 'Run state',

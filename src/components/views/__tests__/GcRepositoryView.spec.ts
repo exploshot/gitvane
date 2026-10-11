@@ -21,6 +21,7 @@ import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
@@ -124,6 +125,7 @@ it('starts history with a compact search and a resizable persisted-width inspect
   expect(search.attributes('placeholder')).toBe(WORKBENCH_COPY.search)
   expect(search.classes()).toContain('gc-text-input-settings')
   expect(wrapper.get('.repo-inspector').attributes('style')).toContain(`width: ${REPO_LAYOUT.inspector}px`)
+  expect(wrapper.get('.repo-inspector').getComponent(GcSectionHeader).props('variant')).toBe('panel')
   const inspectorResize = wrapper.findAllComponents(GcResizeHandle).find(handle => handle.props('label') === WORKBENCH_COPY.resizeInspector)
   expect(inspectorResize).toBeDefined()
   expect(inspectorResize!.props('min')).toBe(REPO_LAYOUT.minInspector)

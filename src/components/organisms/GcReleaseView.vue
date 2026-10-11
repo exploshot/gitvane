@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import { computed, ref, watch } from 'vue'
@@ -161,11 +162,11 @@ function exportMarkdown(): void {
       <template v-if="state === 'ready' && report !== null">
         <GcEmptyState v-if="report.groups.length === 0" data-ui="release-empty" icon="clock" :line="RELEASE_COPY.empty" />
         <section v-if="report.breakingChanges.length > 0" data-ui="release-breaking">
-          <h3 class="font-semibold">{{ RELEASE_COPY.breaking }}</h3>
+          <GcSectionHeader variant="eyebrow" as="h3" :title="RELEASE_COPY.breaking" />
           <ul class="list-disc pl-gc-16"><li v-for="entry in report.breakingChanges" :key="entry.oid">{{ entry.subject }}</li></ul>
         </section>
         <section v-for="group in report.groups" :key="`${group.kind}:${group.scope ?? ''}`" data-ui="release-group">
-          <h3 class="font-semibold">{{ group.kind }}<template v-if="group.scope"> ({{ group.scope }})</template></h3>
+          <GcSectionHeader variant="eyebrow" as="h3" :title="RELEASE_COPY.groupTitle(group.kind, group.scope)" />
           <ul class="list-disc pl-gc-16"><li v-for="entry in group.commits" :key="entry.oid">
             {{ entry.subject }} <span v-if="entry.ticketKeys.length > 0">(<template v-for="(key, index) in entry.ticketKeys" :key="key"><template v-if="index > 0">, </template><GcIssueText :text="key" /></template>)</span>
           </li></ul>

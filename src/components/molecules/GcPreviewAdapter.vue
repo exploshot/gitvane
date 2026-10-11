@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { PREVIEW_COPY as copy, PREVIEW_ADAPTER_PROTOCOL_VERSION } from '@/constants/preview'
@@ -19,7 +20,7 @@ const emit = defineEmits<{ focus: [instanceId: string] }>()
 
 <template>
     <section class="preview-adapter" :aria-label="copy.adapter" :data-mapping-status="changedMappingStatus" data-ui="preview.adapter">
-      <h3>{{ copy.adapter }}</h3>
+      <GcSectionHeader variant="panel" as="h3" :title="copy.adapter" />
       <p>{{ copy.adapterProtocol(PREVIEW_ADAPTER_PROTOCOL_VERSION) }}</p>
       <p>{{ adapterMessage }}</p>
       <p v-if="visibleAdapter?.adapterName && visibleAdapter.adapterVersion && visibleAdapter.status !== 'available'">{{ copy.adapterReady(visibleAdapter.adapterName, visibleAdapter.adapterVersion) }}</p>
@@ -39,7 +40,7 @@ const emit = defineEmits<{ focus: [instanceId: string] }>()
         <p v-if="unmappedPaths.length > 0">{{ copy.adapterUnmappedChanged(unmappedPaths.length) }}</p>
         <p v-for="path in unreportedSveltePaths" :key="path">{{ copy.adapterSourceNotReported(path) }}</p>
         <div v-if="visibleAdapter.routeCandidates.length > 0">
-          <h4>{{ copy.adapterRoutes }}</h4>
+          <GcSectionHeader variant="eyebrow" as="h4" :title="copy.adapterRoutes" />
           <p>{{ copy.adapterRoutesHint }}</p>
           <ul><li v-for="candidate in visibleAdapter.routeCandidates" :key="candidate.route"><code>{{ candidate.route }}</code></li></ul>
         </div>

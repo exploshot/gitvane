@@ -6,7 +6,7 @@ import { storeToRefs } from 'pinia'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
-import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfirmation.vue'
 import GcWorktreeConfirmation from '@/components/molecules/GcWorktreeConfirmation.vue'
@@ -206,7 +206,7 @@ function requestBreakLease(leaseId: string): void {
   <GcIsland>
     <section :aria-label="WORKTREE_COPY.heading" :aria-busy="busy" data-ui="worktree-manager" class="flex flex-col gap-gc-12 p-gc-14 font-sans text-gc-13 text-tx">
       <div class="flex flex-wrap items-center justify-between gap-gc-8">
-        <GcSectionLabel :label="WORKTREE_COPY.heading" />
+        <GcSectionHeader variant="eyebrow" :title="WORKTREE_COPY.heading" />
         <GcButton :disabled="!repositoryReady || busy" @click="refreshWorktrees()">
           {{ WORKTREE_COPY.refresh }}
         </GcButton>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { AGENT_RUN_COPY, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY, AGENT_STATS_PERCENT } from '@/constants/agentRuns'
@@ -32,9 +33,7 @@ defineProps<{
         >
           <div class="agents-panel-head">
             <div>
-              <h3>
-                {{ AGENT_WORKBENCH_COPY.metricsTitle }}
-              </h3>
+              <GcSectionHeader variant="panel" as="h3" :title="AGENT_WORKBENCH_COPY.metricsTitle" />
               <p>
                 {{ AGENT_WORKSPACE_COPY.title }}
               </p>
@@ -87,7 +86,7 @@ defineProps<{
               class="agents-metric-card"
               data-ui="agent-workspace.metrics.types"
             >
-              <h4>{{ AGENT_WORKBENCH_COPY.typeStatistics }}</h4>
+              <GcSectionHeader variant="panel" as="h4" :title="AGENT_WORKBENCH_COPY.typeStatistics" class="mb-gc-12" />
               <div
                 v-for="entry in runStats.value.byAgentType"
                 :key="entry.kind"
@@ -117,16 +116,14 @@ defineProps<{
               v-else-if="runStats?.state === 'repositoryUnavailable'"
               class="agents-metric-card"
               data-ui="agent-workspace.metrics.types-unavailable"
-            ><h4>{{ AGENT_WORKBENCH_COPY.typeStatistics }}</h4><GcEmptyState icon="agents" :line="AGENT_WORKBENCH_COPY.statsEmpty" /></GcIsland>
+            ><GcSectionHeader variant="panel" as="h4" :title="AGENT_WORKBENCH_COPY.typeStatistics" class="mb-gc-12" /><GcEmptyState icon="agents" :line="AGENT_WORKBENCH_COPY.statsEmpty" /></GcIsland>
             <GcIsland
               v-else-if="runStatsFailed"
               class="agents-metric-card"
               data-ui="agent-workspace.metrics.types-error"
-            ><h4>{{ AGENT_WORKBENCH_COPY.typeStatistics }}</h4><p>{{ AGENT_WORKBENCH_COPY.statsFailed }}</p></GcIsland>
+            ><GcSectionHeader variant="panel" as="h4" :title="AGENT_WORKBENCH_COPY.typeStatistics" class="mb-gc-12" /><p>{{ AGENT_WORKBENCH_COPY.statsFailed }}</p></GcIsland>
             <GcIsland v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card">
-              <h4>
-                {{ AGENT_WORKBENCH_COPY.whereWorkRan }}
-              </h4>
+              <GcSectionHeader variant="panel" as="h4" :title="AGENT_WORKBENCH_COPY.whereWorkRan" class="mb-gc-12" />
               <div
                 v-for="entry in metricIsolation"
                 :key="entry.label"
@@ -145,9 +142,7 @@ defineProps<{
               <GcEmptyState v-if="metricIsolation.length === 0" icon="agents" :line="AGENT_WORKBENCH_COPY.noRuns" />
             </GcIsland>
             <GcIsland v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card agents-metric-throughput">
-              <h4>
-                {{ AGENT_WORKBENCH_COPY.throughput }}
-              </h4>
+              <GcSectionHeader variant="panel" as="h4" :title="AGENT_WORKBENCH_COPY.throughput" class="mb-gc-12" />
               <p class="agents-muted">
                 {{ AGENT_WORKBENCH_COPY.runsStartedPerDay }}
               </p>
@@ -174,9 +169,7 @@ defineProps<{
             class="agents-metric-card"
             data-ui="agent-workspace.metrics.inspector"
           >
-            <h4>
-              {{ selectedRunId }}
-            </h4>
+            <GcSectionHeader variant="panel" as="h4" :title="selectedRunId" class="mb-gc-12" />
             <dl
               class="agents-metric-values"
               data-ui="agent-workspace.metrics.values"
@@ -239,7 +232,7 @@ defineProps<{
             class="agents-metric-card"
             data-ui="agent-workspace.metrics.inspector"
           >
-            <h4>{{ selectedRunId }}</h4>
+            <GcSectionHeader variant="panel" as="h4" :title="selectedRunId" class="mb-gc-12" />
             <div v-if="selectedRunUnavailable || historyPhase === 'unavailable' || historyPhase === 'error'" />
             <GcEmptyState v-else icon="spinner" :line="AGENT_WORKSPACE_COPY.loading" />
           </GcIsland>

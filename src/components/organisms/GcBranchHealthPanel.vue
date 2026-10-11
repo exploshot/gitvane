@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import { computed, ref, watch } from 'vue'
@@ -13,7 +14,6 @@ import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import type { StatusTone } from '@/constants/shell'
-import { SECTION_LABEL_CLASSES } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
@@ -213,8 +213,7 @@ async function deleteSelected(): Promise<void> {
     <template v-else-if="state === 'ready'">
       <GcIsland class="overflow-hidden" data-ui="branch-health.queue">
         <div class="flex flex-wrap items-center gap-gc-8 border-b border-bd2 px-gc-16 py-gc-12">
-          <h3 :class="SECTION_LABEL_CLASSES">{{ copy.cleanup }}</h3>
-          <span class="rounded-gc-20 bg-elev2 px-gc-7 py-gc-2 text-gc-10_5 tabular-nums text-tx2" data-ui="branch-health.eligible-count">{{ copy.eligibleCount(eligibleCount) }}</span>
+          <GcSectionHeader variant="eyebrow" as="h3" :title="copy.cleanup" :count="copy.eligibleCount(eligibleCount)" count-ui="branch-health.eligible-count" />
           <GcButton variant="danger" size="sm" class="ml-auto" data-ui="branch-health.delete-selected"
             :disabled="deleting || selectedEntries.length === 0" @click="confirming = true">{{ copy.deleteSelected(selectedEntries.length) }}</GcButton>
         </div>

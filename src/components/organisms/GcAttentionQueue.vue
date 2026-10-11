@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { storeToRefs } from 'pinia'
 import { computed, ref } from 'vue'
@@ -78,12 +79,12 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
 <template>
   <GcIsland class="attention-card" :class="{ 'attention-card-clear': caughtUp }">
     <div class="attention-heading shrink-0 px-gc-16 py-gc-12">
-      <h2 class="text-gc-14 font-semibold text-tx">{{ WORKSPACE_COPY.attention }}</h2>
+      <GcSectionHeader variant="panel" :title="WORKSPACE_COPY.attention" />
     </div>
     <div class="attention-scroll focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-ac" role="region" :aria-label="WORKSPACE_COPY.attention" tabindex="0">
       <div v-if="groups.length > 0" class="attention-groups">
         <section v-for="group in groups" :key="group.id" class="attention-group px-gc-14 py-gc-10" :class="{ 'attention-group-conflicts': group.id === 'conflicts' }">
-          <h3 class="mb-gc-8 text-gc-11 font-semibold text-tx2">{{ group.title }}</h3>
+          <GcSectionHeader variant="eyebrow" as="h3" :title="group.title" class="mb-gc-8" />
           <ul class="space-y-gc-10">
             <li v-for="item in group.items" :key="item.id" class="attention-item flex items-center gap-gc-10">
               <GcIcon :name="item.icon" class="mt-gc-2 shrink-0" :class="item.actionId === 'conflicts' ? 'text-red' : 'text-tx2'" />

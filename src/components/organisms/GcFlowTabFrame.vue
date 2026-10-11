@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed } from 'vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
@@ -16,7 +17,7 @@ function toggleInspector(): void { inspectorOpenByTab.value[tab.value] = !inspec
     <GcWorkspaceToolbar class="flow-tab-toolbar"><div class="flow-tab-toolbar-left"><slot name="toolbar" /></div><div class="flow-tab-toolbar-actions"><slot name="actions" /></div></GcWorkspaceToolbar>
     <div class="flow-tab-body">
       <main class="flow-tab-main"><slot name="main" /></main>
-      <aside v-if="inspector" class="flow-tab-inspector" :class="{ collapsed: !inspectorOpen }"><header class="flow-tab-inspector-header"><h3 v-if="inspectorOpen">{{ title }}</h3><div class="flow-tab-inspector-actions"><slot v-if="inspectorOpen" name="inspector-actions" /><GcIconButton :label="inspectorOpen ? FLOW_COPY.collapseInspector : FLOW_COPY.expandInspector" :icon="inspectorOpen ? 'panelRightClose' : 'panelRightOpen'" :aria-expanded="inspectorOpen" data-ui="flow.inspector-toggle" @click="toggleInspector" /></div></header><div v-if="inspectorOpen" class="flow-tab-inspector-content"><slot name="inspector" /></div></aside>
+      <aside v-if="inspector" class="flow-tab-inspector" :class="{ collapsed: !inspectorOpen }"><header class="flow-tab-inspector-header"><GcSectionHeader v-if="inspectorOpen" variant="panel" as="h3" :title="title" /><div class="flow-tab-inspector-actions"><slot v-if="inspectorOpen" name="inspector-actions" /><GcIconButton :label="inspectorOpen ? FLOW_COPY.collapseInspector : FLOW_COPY.expandInspector" :icon="inspectorOpen ? 'panelRightClose' : 'panelRightOpen'" :aria-expanded="inspectorOpen" data-ui="flow.inspector-toggle" @click="toggleInspector" /></div></header><div v-if="inspectorOpen" class="flow-tab-inspector-content"><slot name="inspector" /></div></aside>
     </div>
   </section>
 </template>
@@ -33,7 +34,6 @@ function toggleInspector(): void { inspectorOpenByTab.value[tab.value] = !inspec
 .flow-tab-inspector.collapsed { width: var(--gc-flow-inspector-collapsed-width); }
 .flow-tab-inspector-header { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-8); flex: none; min-height: var(--gc-size-48); padding: var(--gc-size-12) var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .flow-tab-inspector.collapsed .flow-tab-inspector-header { justify-content: center; padding-inline: var(--gc-size-8); }
-.flow-tab-inspector-header h3 { font-size: var(--gc-size-12); font-weight: 650; }
 .flow-tab-inspector-actions { display: flex; align-items: center; gap: var(--gc-size-4); }
 .flow-tab-inspector-content { flex: 1; min-height: 0; overflow: auto; padding: var(--gc-size-16); }
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed } from 'vue'
 
@@ -168,7 +169,7 @@ function emphasis(side: ConflictSide): string | undefined {
 <template>
   <section :data-side="side" :data-active="active" :class="CONFLICT_LAYOUT.sidePane" class="flex min-w-0 flex-col overflow-hidden">
     <header :class="[CONFLICT_LAYOUT.paneHeader, CONFLICT_SIDE_TONES[side].header]" class="flex shrink-0 items-center justify-between gap-gc-8 border-b border-bd px-gc-10">
-      <span :title="title" class="truncate text-gc-11 font-semibold uppercase tracking-gc-section">{{ title }}</span>
+      <GcSectionHeader variant="eyebrow" as="span" :title="title" :tooltip="title" />
       <GcButton v-if="action !== null" :variant="active ? 'primary' : 'ghost'" :data-choose="side" @click="emit('choose')">{{ action }}</GcButton>
     </header>
     <div class="min-h-0 min-w-0 flex-1 overflow-auto">

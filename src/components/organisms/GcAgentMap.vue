@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
@@ -73,7 +74,7 @@ function selectNode(id: string): void {
   <GcIsland class="agents-map" data-ui="agent-workspace.map">
     <div class="agents-panel-head">
       <div>
-        <h3>{{ AGENT_WORKBENCH_COPY.mapTitle }}</h3>
+        <GcSectionHeader variant="panel" as="h3" :title="AGENT_WORKBENCH_COPY.mapTitle" />
       </div>
     </div>
     <div v-if="phase === 'repositoryUnavailable' || phase === 'authorization' || phase === 'error' || flowUnavailable" />
@@ -90,7 +91,7 @@ function selectNode(id: string): void {
                 </GcButton>
               </li>
               <li v-if="flowNodes.length > 0">
-                <h4>{{ AGENT_MAP_COPY.flowExecution }}</h4>
+                <GcSectionHeader variant="eyebrow" as="h4" :title="AGENT_MAP_COPY.flowExecution" class="mb-gc-8" />
                 <ul>
                   <li v-for="node in flowNodes" :key="node.id">
                     <GcButton unstyled type="button" class="agents-map-node flow" :data-node-id="node.id"
@@ -103,7 +104,7 @@ function selectNode(id: string): void {
                 </ul>
               </li>
               <li v-for="group in groupedNodes" :key="group.id">
-                <h4>{{ group.label }}</h4>
+                <GcSectionHeader variant="eyebrow" as="h4" :title="group.label" class="mb-gc-8" />
                 <ul>
                   <li v-for="node in group.nodes" :key="node.id">
                     <GcButton unstyled type="button" class="agents-map-node run" :data-node-id="node.id"
@@ -115,7 +116,7 @@ function selectNode(id: string): void {
                 </ul>
               </li>
               <li v-if="owners.length > 0" class="agents-map-worktrees">
-                <h4>{{ AGENT_MAP_COPY.worktree }}</h4>
+                <GcSectionHeader variant="eyebrow" as="h4" :title="AGENT_MAP_COPY.worktree" class="mb-gc-8" />
                 <ul>
                   <li v-for="owner in owners" :key="owner.worktree.path">
                     <div class="agents-map-node worktree">
@@ -126,7 +127,7 @@ function selectNode(id: string): void {
                 </ul>
               </li>
               <li v-if="flows.some(flow => flow.targetBranch !== undefined)">
-                <h4>{{ AGENT_MAP_COPY.target }}</h4>
+                <GcSectionHeader variant="eyebrow" as="h4" :title="AGENT_MAP_COPY.target" class="mb-gc-8" />
                 <ul>
                   <li v-for="flow in flows.filter(entry => entry.targetBranch !== undefined)" :key="flow.id">
                     <div class="agents-map-node target">
@@ -156,13 +157,11 @@ function selectNode(id: string): void {
 <style scoped>
 .agents-map { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
 .agents-panel-head { padding: var(--gc-size-14) var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.agents-panel-head h3 { font-size: var(--gc-size-15); font-weight: 650; }
 .agents-map-main { display: flex; flex: 1; min-height: 0; }
 .agents-map-surface { position: relative; flex: 1; min-width: 0; overflow: auto; background-image: radial-gradient(var(--gc-bd) var(--gc-size-1), transparent var(--gc-size-1)); background-size: var(--gc-size-16) var(--gc-size-16); }
 .agents-map-list { padding: var(--gc-size-24); }
 .agents-map-list > ul { display: grid; grid-template-columns: repeat(6, minmax(var(--gc-size-168), 1fr)); gap: var(--gc-size-24); align-items: flex-start; min-width: max-content; }
 .agents-map-list li { list-style: none; }
-.agents-map-list h4 { margin-bottom: var(--gc-size-8); color: var(--gc-tx3); }
 .agents-map-list ul ul { display: grid; gap: var(--gc-size-8); }
 .agents-map-node { display: grid; gap: var(--gc-size-4); width: 100%; padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); text-align: left; }
 .agents-map-node strong, .agents-map-node span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -311,7 +311,6 @@ export const ADVISORY_CONFIGURATION_ICONS: Record<AdvisoryConfigurationState, Ic
 export const ADVISORY_CONFIGURATION_CLASSES: Record<AdvisoryConfigurationState, string> = {
   configured: 'border-bd text-tx3', notConfigured: 'border-ac text-tx2', failed: 'border-red text-red',
 }
-export const DEPENDENCY_SECTION_HEADING_CLASSES = 'text-gc-10_5 font-semibold uppercase tracking-gc-section text-tx3'
 
 export function dependencyEvidenceStatus(bundles: readonly AdvisoryBundleProvenance[]): 'unknown' | 'absent' | 'stale' | 'invalid' {
   if (bundles.length === 0) return 'absent'

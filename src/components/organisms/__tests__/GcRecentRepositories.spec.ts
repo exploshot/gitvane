@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRecentRepositories from '@/components/organisms/GcRecentRepositories.vue'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
@@ -47,6 +48,7 @@ describe('GcRecentRepositories', () => {
 
   it('shows the complete bounded recent list and filters it by name or path', async () => {
     const { wrapper, recent } = mountRecent()
+    expect(wrapper.getComponent(GcSectionHeader).props('variant')).toBe('panel')
     const paths = Array.from({ length: RECENT_REPOSITORIES_LIMIT }, (_, index) => `/work/repo-${index}`)
     paths.forEach((path, index) => recent.recordRepository(path, index))
     const population = recent.repositories.length

@@ -4,7 +4,7 @@ import { storeToRefs } from 'pinia'
 import { ref, watch } from 'vue'
 
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
-import GcExplorerSectionHeader from '@/components/molecules/GcExplorerSectionHeader.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcSavedPrViewRow from '@/components/molecules/GcSavedPrViewRow.vue'
 import GcSavedPrViewEditor from '@/components/organisms/GcSavedPrViewEditor.vue'
 import type { SavedPrViewEntry } from '@/composables/savedPrViewOrder'
@@ -74,8 +74,8 @@ async function confirmRemoval(id: string): Promise<void> {
 
 <template>
   <section :data-ui="NAMESPACE" class="saved-view-panel">
-    <GcExplorerSectionHeader
-      :label="SAVED_PR_VIEW_COPY.heading"
+    <GcSectionHeader variant="eyebrow" collapsible data-ui="explorer-section"
+      :title="SAVED_PR_VIEW_COPY.heading"
       :count="loadState === 'ready' ? entries.length : null"
       :expanded="open"
       :toggle-ui="`${NAMESPACE}.toggle`"
@@ -91,7 +91,7 @@ async function confirmRemoval(id: string): Promise<void> {
           @click="openCreate"
         />
       </template>
-    </GcExplorerSectionHeader>
+    </GcSectionHeader>
 
     <div v-show="open" :aria-busy="loadState === 'loading'" :data-ui="`${NAMESPACE}.body`">
       <GcEmptyState v-if="providerAccountId === null" :data-ui="`${NAMESPACE}.no-account`" icon="pullRequests" :line="SAVED_PR_VIEW_COPY.noAccount" />

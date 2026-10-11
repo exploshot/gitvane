@@ -3,11 +3,9 @@ import { describe, expect, it } from 'vitest'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
-import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import { AVATAR_SIZES, REF_ICONS, REF_TONES } from '@/constants/repositoryView'
 import type { RefTone } from '@/constants/repositoryView'
-import { SECTION_LABEL_CLASSES } from '@/constants/shell'
 
 const TONES = Object.keys(REF_TONES) as RefTone[]
 const AVATAR_KEYS = Object.keys(AVATAR_SIZES) as (keyof typeof AVATAR_SIZES)[]
@@ -67,11 +65,3 @@ describe('GcUserAvatar', () => {
   })
 })
 
-describe('GcSectionLabel', () => {
-  it('renders the label as a styled section heading', () => {
-    const wrapper = mount(GcSectionLabel, { props: { label: 'Workspace' } })
-    expect(wrapper.element.tagName).toBe('H2')
-    expect(wrapper.text()).toBe('Workspace')
-    expect(wrapper.classes()).toEqual(expect.arrayContaining(SECTION_LABEL_CLASSES.split(' ')))
-  })
-})

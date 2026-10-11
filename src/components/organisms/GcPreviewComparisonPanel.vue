@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -285,7 +286,7 @@ defineExpose({
 <template>
   <aside class="comparison-panel" :style="{ width: `${PREVIEW_COMPARISON_WIDTH_PX}px` }" :aria-label="copy.compare" data-ui="preview.comparison">
     <header class="comparison-header">
-      <h2>{{ copy.compare }}</h2>
+      <GcSectionHeader variant="panel" :title="copy.compare" class="flex-1" />
       <GcButton ref="closeButton" :aria-label="copy.close" @click="closeComparison">{{ copy.close }}</GcButton>
     </header>
     <div class="comparison-controls">
@@ -356,7 +357,6 @@ defineExpose({
 <style scoped>
 .comparison-panel { position: absolute; z-index: 3; inset: 0 0 0 auto; display: flex; flex-direction: column; max-width: 95vw; min-width: 0; background: var(--gc-elev); border-left: 1px solid var(--gc-bd); overflow: auto; }
 .comparison-header, .comparison-controls, .comparison-route { display: flex; align-items: center; gap: var(--gc-size-8); padding: var(--gc-size-8); border-bottom: 1px solid var(--gc-bd); }
-.comparison-header h2 { flex: 1; font-weight: 650; }
 .comparison-panel > p { padding: var(--gc-size-4) var(--gc-size-8); }
 .comparison-route input { min-width: 0; flex: 1; }
 .comparison-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1; min-height: 0; }

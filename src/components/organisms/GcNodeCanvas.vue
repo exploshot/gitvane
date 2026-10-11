@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -524,7 +525,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
       <GcTextInput ref="creatorSearch" v-model="creatorQuery" type="search" :placeholder="FLOW_COPY.searchNodes" :aria-label="FLOW_COPY.searchNodes" />
       <template v-for="group in FLOW_GROUPS" :key="group">
         <section v-if="filteredTypes.some(type => type.group === group)">
-          <h4>{{ group }}</h4>
+          <GcSectionHeader variant="eyebrow" as="h4" :title="group" class="mt-gc-8 mb-gc-4" />
           <GcMenuItem
             v-for="type in filteredTypes.filter(item => item.group === group)"
             :key="type.type"
@@ -567,7 +568,6 @@ function centerFromMinimap(point: { x: number; y: number }): void {
 .node-canvas-tools { position: absolute; left: var(--gc-size-12); bottom: var(--gc-size-12); }
 .node-canvas-creator { position: absolute; left: var(--gc-size-12); bottom: var(--gc-size-56); width: var(--gc-size-260); max-height: 60%; overflow: auto; padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); box-shadow: 0 var(--gc-size-4) var(--gc-size-16) var(--gc-shadow); }
 .node-canvas-creator input { width: 100%; padding: var(--gc-size-6); border: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-panel); }
-.node-canvas-creator h4 { margin: var(--gc-size-8) 0 var(--gc-size-4); color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .node-canvas-creator section button { display: block; width: 100%; padding: var(--gc-size-6); text-align: left; }
 .node-canvas-selection { position: absolute; border: var(--gc-size-1) solid var(--gc-ac); background: var(--gc-acbg); pointer-events: none; }
 .node-canvas-edge-delete { position: absolute; display: grid; place-items: center; width: var(--gc-size-24); height: var(--gc-size-24); border-radius: 50%; background: var(--gc-elev); border: var(--gc-size-1) solid var(--gc-ac); transform: translate(-50%, -50%); }

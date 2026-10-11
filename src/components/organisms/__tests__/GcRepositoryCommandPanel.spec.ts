@@ -4,6 +4,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { emitRepositoryPalette } from '@/composables/repositoryPaletteEvents'
 import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { useRepositoryStore } from '@/stores/repository'
@@ -34,6 +35,7 @@ describe('repository command panels', () => {
     emitRepositoryPalette(shell, 'branch')
     await flushPromises()
     expect(wrapper.get('.command-panel').attributes('aria-label')).toBe(copy.branch)
+    expect(wrapper.getComponent(GcSectionHeader).props('variant')).toBe('panel')
   })
 
   it.each(['fetch', 'pull', 'push'] as const)('opens the existing %s panel for a palette request', async kind => {

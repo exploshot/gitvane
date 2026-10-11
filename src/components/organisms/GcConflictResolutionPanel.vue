@@ -5,7 +5,7 @@ import { computed, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcConflictProgress from '@/components/atoms/GcConflictProgress.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcConflictCaseNotice from '@/components/molecules/GcConflictCaseNotice.vue'
 import GcConflictFileRow from '@/components/molecules/GcConflictFileRow.vue'
@@ -166,7 +166,7 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
     <div class="flex min-h-0 min-w-0 flex-1">
       <aside v-if="!readyToContinue" :class="CONFLICT_LAYOUT.sidebar" :aria-label="CONFLICT_COPY.files" class="flex min-h-0 shrink-0 flex-col border-r border-bd bg-panel">
         <div class="shrink-0 px-gc-12 py-gc-10">
-          <GcSectionLabel :label="CONFLICT_COPY.files" />
+          <GcSectionHeader variant="eyebrow" :title="CONFLICT_COPY.files" />
         </div>
         <div class="min-h-0 flex-1 overflow-y-auto">
           <GcConflictFileRow

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 
@@ -201,9 +202,9 @@ function onKeydown(event: KeyboardEvent): void {
         <div class="flex flex-col gap-gc-14 p-gc-14 text-gc-11_5">
           <div class="flex flex-wrap items-center gap-gc-6"><GcStatusPill :tone="PR_STATE_TONE[selectedPreview.state]" :label="PR_STATE_COPY[selectedPreview.state]" /><span>{{ activityLabel(selectedPreview.providerUpdatedAt) }}</span></div>
           <p>{{ authorLabel(selectedPreview.author) }}</p>
-          <section><h3 class="mb-gc-4 font-semibold">{{ PR_DASHBOARD_COPY.description }}</h3><p class="text-tx3">{{ selectedPreview.display.description ?? '' }}</p></section>
-          <section><h3 class="mb-gc-4 font-semibold">{{ PR_DASHBOARD_COPY.checks }}</h3><p class="text-tx3">{{ checksLabel(selectedPreview) }}</p></section>
-          <section><h3 class="mb-gc-4 font-semibold">{{ PR_DASHBOARD_COPY.reviewers }}</h3><p class="text-tx3">{{ selectedPreview.display.reviewers === null ? '' : selectedPreview.display.reviewers.map(reviewer => reviewer.login).join(', ') || PR_DASHBOARD_COPY.noReviewers }}</p><GcStatusPill v-if="selectedPreview.reviewDecision !== null" class="mt-gc-6" :tone="PR_REVIEW_DECISION_TONE[selectedPreview.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[selectedPreview.reviewDecision]" /></section>
+          <section><GcSectionHeader variant="eyebrow" as="h3" :title="PR_DASHBOARD_COPY.description" class="mb-gc-4" /><p class="text-tx3">{{ selectedPreview.display.description ?? '' }}</p></section>
+          <section><GcSectionHeader variant="eyebrow" as="h3" :title="PR_DASHBOARD_COPY.checks" class="mb-gc-4" /><p class="text-tx3">{{ checksLabel(selectedPreview) }}</p></section>
+          <section><GcSectionHeader variant="eyebrow" as="h3" :title="PR_DASHBOARD_COPY.reviewers" class="mb-gc-4" /><p class="text-tx3">{{ selectedPreview.display.reviewers === null ? '' : selectedPreview.display.reviewers.map(reviewer => reviewer.login).join(', ') || PR_DASHBOARD_COPY.noReviewers }}</p><GcStatusPill v-if="selectedPreview.reviewDecision !== null" class="mt-gc-6" :tone="PR_REVIEW_DECISION_TONE[selectedPreview.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[selectedPreview.reviewDecision]" /></section>
           <GcButton data-ui="pull-request-preview.open-review" @click="openReview(selectedPreview)">{{ PR_DASHBOARD_COPY.openReview }}</GcButton>
         </div>
       </aside>

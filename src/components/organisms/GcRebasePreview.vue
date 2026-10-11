@@ -3,7 +3,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
 
-import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { REBASE_COPY } from '@/constants/rebase'
 import { REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
 import { useRebaseStore } from '@/stores/rebase'
@@ -24,7 +24,7 @@ const rows = computed(() => plan.value?.steps.filter((step) =>
 <template>
   <section :aria-label="REPOSITORY_SURFACE_COPY.preview">
     <header class="border-b border-bd px-gc-18 py-gc-14">
-      <GcSectionLabel :label="REPOSITORY_SURFACE_COPY.preview" />
+      <GcSectionHeader variant="eyebrow" :title="REPOSITORY_SURFACE_COPY.preview" />
     </header>
     <div class="px-gc-18 py-gc-16">
       <GcEmptyState v-if="!plan" icon="branch" :line="REPOSITORY_SURFACE_COPY.noPreview" />

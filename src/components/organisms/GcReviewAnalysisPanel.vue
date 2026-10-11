@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed, ref, watch } from 'vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { unwrapIpc } from '@/api/ipcResult'
@@ -344,8 +345,8 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
   <aside class="review-analysis-panel" :aria-label="copy.title">
     <header class="review-analysis-header">
       <div class="review-analysis-identity">
-        <p class="review-analysis-kicker">{{ copy.title }}</p>
-        <h2>{{ panelTitle }}</h2>
+        <GcSectionHeader variant="eyebrow" as="span" :title="copy.title" />
+        <GcSectionHeader variant="panel" :title="panelTitle" />
       </div>
       <GcSegmentedControl
         v-if="!needsRepository"
@@ -378,15 +379,16 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
       <GcOwnershipGaps :result="ownership.result.value" />
       <GcReviewAnalysisIntent :summary="analysis.summary" :confidence="confidence" />
       <section class="review-analysis-route" :aria-label="copy.stacks">
-        <div class="review-analysis-route-header">
-          <p class="review-analysis-label">{{ copy.stacks }}</p>
+        <GcSectionHeader variant="eyebrow" as="h3" :title="copy.stacks" class="review-analysis-route-header">
+          <template #actions>
             <GcButton size="micro" variant="softLink"
            
             v-if="selectedStack !== null"
             type="button"
             @click="emit('selectStack', null)"
           >{{ copy.clearStack }}</GcButton>
-        </div>
+          </template>
+        </GcSectionHeader>
         <GcReviewStackRail
           :analysis="analysis"
           :manifest="manifest"
@@ -527,15 +529,6 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
   padding: var(--gc-size-12);
 }
 .review-analysis-identity { min-width: 0; }
-.review-analysis-panel h2 { overflow-wrap: break-word; }
-.review-analysis-kicker, .review-analysis-label {
-  color: var(--gc-tx3);
-  font-size: var(--gc-size-10);
-  font-weight: 600;
-  letter-spacing: var(--gc-section-tracking);
-  text-transform: uppercase;
-}
-h2 { margin-top: var(--gc-size-4); font-size: var(--gc-size-14); font-weight: 650; line-height: var(--gc-line-identity); }
 .review-analysis-actions {
   display: flex;
   align-items: center;

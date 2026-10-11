@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
@@ -265,7 +266,7 @@ onBeforeUnmount(() => {
       </GcMenuButton>
     </div>
     <section v-if="active" :id="panelId" ref="panel" class="command-panel" :style="panelStyle" :aria-label="copy[active]">
-      <header><b>{{ copy[active] }}</b><GcButton size="control" variant="quiet" type="button" @click="close()">{{ copy.close }}</GcButton></header>
+      <header><GcSectionHeader variant="panel" :title="copy[active]"><template #actions><GcButton size="control" variant="quiet" type="button" @click="close()">{{ copy.close }}</GcButton></template></GcSectionHeader></header>
 
       <GcCommitComposer v-if="active === 'commit'" />
       <template v-else-if="active === 'branch'">

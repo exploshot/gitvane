@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
 import GcReviewBadge from '@/components/atoms/GcReviewBadge.vue'
@@ -127,23 +128,23 @@ const signals = computed(() => selected.value?.ranking.scoreBreakdown.filter(sig
 <template>
   <div v-if="selected && file" class="review-section-context" data-review-section-context>
     <div class="review-section-badges"><GcReviewBadge variant="kind" :value="selected.changeKind" /><GcReviewBadge variant="priority" :value="selected.reviewPriority" /></div>
-    <h2>{{ section?.title ?? file.path }}</h2>
+    <GcSectionHeader variant="panel" :title="section?.title ?? file.path" class="mt-gc-12" />
     <p class="review-section-path">{{ file.path }}<template v-for="range in section?.changedLineRanges ?? []" :key="`${range.side}:${range.lineStart}:${range.lineEnd}`">:{{ copy.lineRange(range.lineStart, range.lineEnd) }}</template></p>
     <p v-if="symbol !== null" class="review-section-symbol">{{ copy.symbol }} <code>{{ symbol }}</code></p>
-    <section><h3>{{ copy.why }}</h3><p>{{ selected.explanation }}</p></section>
+    <section><GcSectionHeader variant="eyebrow" as="h3" :title="copy.why" class="mb-gc-6" /><p>{{ selected.explanation }}</p></section>
     <details class="review-section-route">
       <summary><span class="review-section-route-title">{{ copy.route }}</span><span class="review-section-route-meta">{{ copy.routeSummary(parent ? 1 : 0, children.length, relations.length) }}</span></summary>
       <section>
-        <h3>{{ copy.reachedFrom }}</h3>
+        <GcSectionHeader variant="eyebrow" as="h3" :title="copy.reachedFrom" class="mb-gc-6" />
         <template v-if="parent"><GcButton unstyled type="button" @click="emit('selectNode', parent.parent)">{{ title(parent.parent) }}</GcButton><p>{{ parent.explanation }}</p></template>
         <p v-else>{{ copy.root }}</p>
       </section>
       <section v-if="children.length">
-        <h3>{{ copy.leadsTo }}</h3>
+        <GcSectionHeader variant="eyebrow" as="h3" :title="copy.leadsTo" class="mb-gc-6" />
         <div v-for="child in children" :key="JSON.stringify(child.child)"><GcButton unstyled type="button" @click="emit('selectNode', child.child)">{{ title(child.child) }}</GcButton><p>{{ child.explanation }}</p></div>
       </section>
-      <section><h3>{{ copy.ranking }}</h3><p>{{ copy.role }} <b>{{ REVIEW_ROLE_LABELS[selected.ranking.role] }}</b> · {{ copy.order }} <b>{{ selected.ranking.orderRank + 1 }}</b></p><ul v-if="signals.length"><li v-for="signal in signals" :key="signal.signal">{{ REVIEW_SIGNAL_LABELS[signal.signal] }}: {{ signal.contribution }}</li></ul></section>
-      <section v-if="relations.length"><h3>{{ copy.relations }}</h3><GcButton unstyled v-for="(entry, index) in relations" :key="index" type="button" @click="emit('selectNode', entry.target)">{{ REVIEW_RELATION_LABELS[entry.relation.kind] }} · {{ title(entry.target) }}</GcButton></section>
+      <section><GcSectionHeader variant="eyebrow" as="h3" :title="copy.ranking" class="mb-gc-6" /><p>{{ copy.role }} <b>{{ REVIEW_ROLE_LABELS[selected.ranking.role] }}</b> · {{ copy.order }} <b>{{ selected.ranking.orderRank + 1 }}</b></p><ul v-if="signals.length"><li v-for="signal in signals" :key="signal.signal">{{ REVIEW_SIGNAL_LABELS[signal.signal] }}: {{ signal.contribution }}</li></ul></section>
+      <section v-if="relations.length"><GcSectionHeader variant="eyebrow" as="h3" :title="copy.relations" class="mb-gc-6" /><GcButton unstyled v-for="(entry, index) in relations" :key="index" type="button" @click="emit('selectNode', entry.target)">{{ REVIEW_RELATION_LABELS[entry.relation.kind] }} · {{ title(entry.target) }}</GcButton></section>
     </details>
   </div>
 </template>
@@ -151,12 +152,10 @@ const signals = computed(() => selected.value?.ranking.scoreBreakdown.filter(sig
 <style scoped>
 .review-section-context { flex: none; padding: var(--gc-size-16) var(--gc-size-16) var(--gc-size-12); color: var(--gc-tx2); font-size: var(--gc-size-12); line-height: var(--gc-line-body); }
 .review-section-badges { display: flex; gap: var(--gc-size-8); }
-h2 { margin-top: var(--gc-size-12); color: var(--gc-tx); font-size: var(--gc-size-16); font-weight: 600; }
 .review-section-path { font-family: var(--gc-font-mono); overflow-wrap: anywhere; }
 .review-section-symbol code { color: var(--gc-tx); font-family: var(--gc-font-mono); overflow-wrap: anywhere; }
 section { margin-top: var(--gc-size-12); padding-top: var(--gc-size-12); border-top: var(--gc-size-1) solid var(--gc-bd); }
 .review-section-context > section:first-of-type { border-top: none; padding-top: 0; }
-h3 { margin-bottom: var(--gc-size-6); color: var(--gc-tx3); font-size: var(--gc-size-11); text-transform: uppercase; letter-spacing: var(--gc-size-1); }
 .review-section-route { margin-top: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); }
 .review-section-route[open] { padding-bottom: var(--gc-size-12); }
 .review-section-route > section { margin-inline: var(--gc-size-12); }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { storeToRefs } from 'pinia'
 import { nextTick, onBeforeUnmount, ref, useId } from 'vue'
@@ -109,7 +110,7 @@ onBeforeUnmount(removeListeners)
         }"
       >
         <div class="flex items-center justify-between px-gc-4 pb-gc-6">
-          <h2 :id="headingId" class="text-gc-11 font-semibold uppercase text-tx3">{{ copy.heading }}</h2>
+          <GcSectionHeader :id="headingId" variant="eyebrow" :title="copy.heading" />
           <GcButton size="compact" v-if="items.length > 0" type="button" data-ui="messages.clear" @click="clearAll">{{ copy.clear }}</GcButton>
         </div>
         <GcEmptyState v-if="items.length === 0" data-ui="messages.empty" icon="messageSquare" :line="copy.empty" />

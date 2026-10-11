@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
 
@@ -62,7 +63,7 @@ function actionLabel(action: StackSubmissionAction): string {
 
 <template>
   <section v-if="preview !== null" data-stack-submission-preview class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
-    <h3 class="text-gc-13 font-semibold text-tx">{{ STACK_COPY.submissionPreviewHeading }}</h3>
+    <GcSectionHeader variant="panel" as="h3" :title="STACK_COPY.submissionPreviewHeading" />
     <div class="overflow-x-auto rounded-gc-6 border border-bd">
       <table class="w-full text-left text-gc-12">
         <thead class="bg-bg2 text-tx3">
@@ -92,7 +93,7 @@ function actionLabel(action: StackSubmissionAction): string {
       </table>
     </div>
     <section data-stack-provider-projection class="grid gap-gc-8 text-gc-12">
-      <h4 class="font-semibold text-tx2">{{ STACK_MODE_COPY.projection }}</h4>
+      <GcSectionHeader variant="eyebrow" as="h4" :title="STACK_MODE_COPY.projection" />
       <div v-if="nativeChains.length > 0" data-stack-native-chains>
         <span class="text-tx3">{{ STACK_MODE_COPY.nativeChains }}</span>
         <p v-for="(chain, index) in nativeChains" :key="index" class="font-mono text-tx">{{ chain.join(STACK_MODE_COPY.chainSeparator) }}</p>
@@ -103,7 +104,7 @@ function actionLabel(action: StackSubmissionAction): string {
       </div>
     </section>
     <div v-if="providerActions.length > 0" data-stack-submission-provider-actions>
-      <h4 class="text-gc-12 text-tx2">{{ STACK_COPY.submissionProviderActions }}</h4>
+      <GcSectionHeader variant="eyebrow" as="h4" :title="STACK_COPY.submissionProviderActions" />
       <ol class="flex flex-col gap-gc-4">
         <li v-for="(action, index) in providerActions" :key="`${action.kind}-${index}`" class="text-gc-12 text-tx">
           {{ actionLabel(action) }}

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 
@@ -62,14 +63,14 @@ onBeforeUnmount(() => { generation += 1 })
 <template>
   <section class="ci-insights" data-ui="ci-insights">
     <header>
-      <h3>{{ copy.title }}</h3>
+      <GcSectionHeader variant="panel" as="h3" :title="copy.title" />
       <GcButton size="row" :disabled="loading || repository === null" @click="refresh">{{ copy.refresh }}</GcButton>
     </header>
     <template v-if="!loading">
       <div v-if="result.kind === 'unavailable'" data-ui="ci-insights.unavailable" />
       <template v-else>
         <p data-ui="ci-insights.sample">{{ copy.attempts(result.data.observedAttempts) }} · {{ result.data.branch }}</p>
-        <h4>{{ copy.flakyChecks }}</h4>
+        <GcSectionHeader variant="eyebrow" as="h4" :title="copy.flakyChecks" />
         <table>
           <thead><tr><th>{{ copy.check }}</th><th>{{ copy.flakeRate }}</th><th>{{ copy.observedHeads }}</th></tr></thead>
           <tbody>
@@ -78,7 +79,7 @@ onBeforeUnmount(() => { generation += 1 })
             </tr>
           </tbody>
         </table>
-        <h4>{{ copy.durationTrend }}</h4>
+        <GcSectionHeader variant="eyebrow" as="h4" :title="copy.durationTrend" />
         <div v-for="check in result.data.checks" :key="check.name" class="ci-trend">
           <strong>{{ check.name }}</strong>
           <ol v-if="check.durationTrend.length">
@@ -88,7 +89,7 @@ onBeforeUnmount(() => { generation += 1 })
           </ol>
           <GcEmptyState v-else icon="clock" :line="copy.noDurations" />
         </div>
-        <h4>{{ copy.slowestJobs }}</h4>
+        <GcSectionHeader variant="eyebrow" as="h4" :title="copy.slowestJobs" />
         <table v-if="result.data.slowestJobs.length">
           <thead><tr><th>{{ copy.check }}</th><th>{{ copy.duration }}</th></tr></thead>
           <tbody>
@@ -106,7 +107,6 @@ onBeforeUnmount(() => { generation += 1 })
 <style scoped>
 .ci-insights { display: grid; gap: var(--gc-size-10); border-top: var(--gc-size-1) solid var(--gc-bd); padding-block: var(--gc-size-16); }
 .ci-insights header { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-10); }
-.ci-insights h4 { font-size: var(--gc-size-12); font-weight: 650; }
 .ci-insights table { width: 100%; border-collapse: collapse; font-size: var(--gc-size-12); }
 .ci-insights th, .ci-insights td { padding: var(--gc-size-7); text-align: left; border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .ci-trend ol { display: flex; flex-wrap: wrap; gap: var(--gc-size-8); font-size: var(--gc-size-11); }

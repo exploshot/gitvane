@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed } from 'vue'
 
 import type { StackPreviewGraphSide } from '@/composables/useStackPreviewGraph'
@@ -49,7 +50,7 @@ function edgeTitle(childBranch: string, parentBranch: string, primary: boolean):
 
 <template>
   <figure :data-stack-graph="side" class="flex min-w-0 flex-col gap-gc-6">
-    <figcaption class="text-gc-11_5 font-semibold uppercase text-tx3">{{ heading }}</figcaption>
+    <figcaption><GcSectionHeader variant="eyebrow" as="span" :title="heading" /></figcaption>
     <svg
       :data-stack-graph-canvas="side" :viewBox="`0 0 ${graph.width} ${graph.height}`"
       :width="graph.width" :height="graph.height"

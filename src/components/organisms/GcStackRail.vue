@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import GcIsland from '@/components/atoms/GcIsland.vue'
-import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
-import GcStackSectionHeader from '@/components/molecules/GcStackSectionHeader.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -36,7 +35,7 @@ const emit = defineEmits<{
 
 <template>
     <GcIsland as="aside" class="sp-rail">
-      <GcStackSectionHeader class="sp-list-head" :label="STACK_VIEW_COPY.stacks" :count="repositoryReady && state.loadState === 'ready' ? visibleStacks.length : null" />
+      <GcSectionHeader variant="eyebrow" class="sp-list-head" :title="STACK_VIEW_COPY.stacks" :count="repositoryReady && state.loadState === 'ready' ? visibleStacks.length : null" />
             <nav :aria-label="STACK_LIST_LABEL" data-ui="stacks.list" class="flex flex-col gap-gc-10">
               <GcIsland as="button"
                 v-for="candidate in visibleStacks" :key="candidate.id" type="button"
@@ -58,10 +57,10 @@ const emit = defineEmits<{
       <GcStackRecoveryBanner v-if="repositoryReady && state.discoveryState === 'available'"
         :count="state.incompleteOperations.length + state.recoverableOperations.length" @review="emit('reviewRecoveries')" />
             <div v-if="repositoryReady && showRecoveries && state.discoveryState === 'available'" data-ui="stacks.recoveries" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
-              <GcSectionLabel :label="STACK_COPY.recoveryBannerHeading" />
+              <GcSectionHeader variant="eyebrow" as="h2" :title="STACK_COPY.recoveryBannerHeading" />
 
               <div v-for="group in recoveries" :key="group.heading" class="flex flex-col gap-gc-4">
-                <h3 class="text-gc-11_5 font-semibold uppercase text-tx3">{{ group.heading }}</h3>
+                <GcSectionHeader variant="eyebrow" as="h3" :title="group.heading" />
                 <GcButton unstyled
                   v-for="entry in group.operations" :key="entry.id"
                   type="button" :data-stack-recovery-operation="entry.id"

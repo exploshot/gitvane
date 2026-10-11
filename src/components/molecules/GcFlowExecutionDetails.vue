@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcDefinitionList from '@/components/atoms/GcDefinitionList.vue'
@@ -24,7 +25,7 @@ const selectedNode = computed(() => props.execution.nodes.find(node => node.node
   <div class="flow-execution-details" data-ui="flow.execution-panel">
     <GcStatusPill :tone="tone" :label="FLOW_COPY.executionStates[execution.state]" />
     <GcDefinitionList section-id="flow-execution" :entries="entries" />
-    <h4>{{ FLOW_COPY.nodeTrail }}</h4>
+    <GcSectionHeader variant="eyebrow" as="h4" :title="FLOW_COPY.nodeTrail" />
     <ol class="flow-node-trail">
       <li v-for="event in execution.events" :key="event.sequence" :class="{ current: selectedNodeId === event.nodeId }">
         <GcButton size="content" variant="ghost" @click="emit('selectNode', event.nodeId)">
@@ -33,9 +34,9 @@ const selectedNode = computed(() => props.execution.nodes.find(node => node.node
       </li>
     </ol>
     <template v-if="selectedNode">
-      <h4>{{ FLOW_COPY.nodeData }}</h4>
+      <GcSectionHeader variant="eyebrow" as="h4" :title="FLOW_COPY.nodeData" />
       <p>{{ selectedNode.nodeId }} · {{ selectedNode.state }}</p>
-      <div v-if="selectedNode.agentRunIds.length"><h4>{{ FLOW_COPY.agentRuns }}</h4>
+      <div v-if="selectedNode.agentRunIds.length"><GcSectionHeader variant="eyebrow" as="h4" :title="FLOW_COPY.agentRuns" />
         <GcButton v-for="id in selectedNode.agentRunIds" :key="id" size="content" variant="ghost" @click="emit('openRun', id as AgentRunId)">{{ id }}</GcButton>
       </div>
       <p v-if="selectedNode.localPullRequestIds.length">{{ FLOW_COPY.localPullRequests }} · {{ selectedNode.localPullRequestIds.join(', ') }}</p>
@@ -55,7 +56,6 @@ const selectedNode = computed(() => props.execution.nodes.find(node => node.node
 
 <style scoped>
 .flow-execution-details { display: grid; justify-items: start; gap: var(--gc-size-16); overflow-wrap: anywhere; }
-h4 { font-weight: 650; }
 .flow-node-trail { width: 100%; }
 .flow-node-trail li.current { background: var(--gc-acbg); }
 .flow-node-trail button { width: 100%; text-align: left; padding: var(--gc-size-8); }

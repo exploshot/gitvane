@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
@@ -354,7 +355,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
           <template #legend><span class="text-green">● {{ copy.additions }}</span><span class="text-red">● {{ copy.deletions }}</span></template>
         </GcInsightsChartFrame>
       <section :aria-label="copy.largest" class="insights-card">
-        <h3 class="mb-gc-10 font-semibold">{{ copy.largest }}</h3>
+        <GcSectionHeader variant="panel" as="h3" :title="copy.largest" class="mb-gc-10" />
         <GcEmptyState v-if="available.largest.length === 0" icon="clock" :line="copy.empty" />
         <ul v-else class="space-y-gc-4">
           <li v-for="commit in available.largest" :key="commit.sha">
@@ -366,7 +367,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
         </ul>
       </section>
       <section v-if="selected !== null" data-ui="insights.matches" :aria-label="copy.matches" class="insights-card">
-        <h3 class="mb-gc-10 font-semibold">{{ copy.matches }}</h3>
+        <GcSectionHeader variant="panel" as="h3" :title="copy.matches" class="mb-gc-10" />
         <GcEmptyState v-if="matching.length === 0" icon="clock" :line="copy.empty" />
         <ul v-else class="space-y-gc-4">
           <li v-for="commit in matching" :key="commit.sha">
@@ -401,7 +402,6 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
 .insights-stats strong { font-size: var(--gc-size-20); font-variant-numeric: tabular-nums; }
 .insights-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gc-size-14); min-width: 0; }
 .insights-card { min-width: 0; padding: var(--gc-size-16); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-panel); }
-.insights-card h3 { font-size: var(--gc-size-13); font-weight: 650; }
 .insights-calendar-host, .insights-punch-host { width: 100%; min-width: 0; }
 .insights-calendar { display: grid; grid-template-columns: var(--gc-size-28) minmax(0, 1fr); column-gap: var(--gc-size-2); width: 100%; }
 .insights-months { grid-column: 2; display: grid; grid-template-columns: repeat(var(--calendar-columns), var(--calendar-cell-size)); column-gap: var(--gc-size-2); color: var(--gc-tx3); font-size: var(--gc-size-10); }

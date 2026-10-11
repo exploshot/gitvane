@@ -15,6 +15,7 @@ import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import GcTabs from '@/components/molecules/GcTabs.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_MIN_BRANCHES } from '@/constants/localPullRequests'
 import {
@@ -191,7 +192,7 @@ async function saveFilter(): Promise<void> {
 <template>
   <section class="pr-inbox" data-ui="pr-inbox">
     <div class="pr-inbox-toolbar">
-      <span class="pr-inbox-title" aria-hidden="true">{{ copy.tabs }}</span>
+      <GcSectionHeader variant="panel" as="span" :title="copy.tabs" aria-hidden="true" class="flex-none" />
       <GcTabs class="pr-inbox-tabs" :label="copy.tabs" :tabs="tabs" :model-value="selectedTab" size="compact"
         @update:model-value="selectTab" />
       <label v-if="!localSelected && accounts.length > 0" class="pr-inbox-saved"><span>{{ copy.savedFilters }}</span>
@@ -285,7 +286,6 @@ async function saveFilter(): Promise<void> {
 .pr-inbox { display: flex; flex-direction: column; gap: var(--gc-island-gap); min-height: 0; flex: 1; }
 .pr-inbox-card { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: hidden; }
 .pr-inbox-toolbar { position: relative; display: flex; align-items: center; gap: var(--gc-size-8); min-width: 0; }
-.pr-inbox-title { flex: none; font-size: var(--gc-size-13); font-weight: 650; }
 .pr-inbox-tabs { display: flex; gap: var(--gc-size-4); }
 .pr-inbox-saved { display: flex; align-items: center; gap: var(--gc-size-6); min-width: 0; margin-left: auto; color: var(--gc-tx3); font-size: var(--gc-size-11_5); }
 .pr-inbox-saved select { max-width: var(--gc-size-150); }

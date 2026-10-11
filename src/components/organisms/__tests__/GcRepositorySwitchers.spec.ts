@@ -61,6 +61,7 @@ describe('GcRepositorySwitchers', () => {
     expect(wrapper.get('[data-ui="branch.switch"]').text()).not.toMatch(/Loading branches/i)
     expect(wrapper.text()).not.toContain(SWITCHER_COPY.detached)
     await wrapper.get('[data-ui="branch.switch"]').trigger('click')
+    expect(popup().querySelector('h2')?.classList.contains('text-gc-13')).toBe(true)
     expect(popup().textContent).not.toMatch(/Loading branches/i)
     expect(popup().textContent).not.toContain(SWITCHER_COPY.noBranches)
 

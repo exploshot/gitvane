@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { FLOW_COPY, visibleFlowState } from '@/constants/flows'
@@ -16,26 +17,26 @@ const emit = defineEmits<{ openWorkbench: [] }>()
 
 <template>
   <section class="flow-run-history" data-ui="flow.selected-run">
-    <h4>{{ FLOW_COPY.selectedRun }} · {{ detail.run.runId }}</h4>
+    <GcSectionHeader variant="panel" as="h4" :title="FLOW_COPY.selectedRunTitle(detail.run.runId)" />
     <GcButton size="row" data-ui="agent-workspace.flows.open-workbench" @click="emit('openWorkbench')">{{ FLOW_COPY.openWorkbench }}</GcButton>
     <p>{{ FLOW_COPY.runUnlinked }}</p>
     <p>{{ FLOW_COPY.runState }} · {{ visibleFlowState(detail.run.state) }}</p>
-    <h4>{{ FLOW_COPY.executionPath }}</h4>
+    <GcSectionHeader variant="eyebrow" as="h4" :title="FLOW_COPY.executionPath" />
     <GcEmptyState v-if="detail.steps.length === 0" icon="agents" :line="FLOW_COPY.noRecordedSteps" />
     <ol v-else data-ui="flow.run-steps"><li v-for="step in detail.steps" :key="step.sequence">
       {{ step.sequence }} · {{ step.kind }} · {{ visibleFlowState(step.state) }} · {{ FLOW_COPY.attempt }} {{ step.attempt }}
     </li></ol>
-    <h4>{{ FLOW_COPY.receipts }}</h4>
+    <GcSectionHeader variant="eyebrow" as="h4" :title="FLOW_COPY.receipts" />
     <GcEmptyState v-if="receiptsPhase === 'ready' && receipts.length === 0" icon="agents" :line="FLOW_COPY.noReceipts" />
     <ul v-else-if="receiptsPhase === 'ready'" data-ui="flow.run-receipts"><li v-for="receipt in receipts" :key="receipt.id">
       {{ receipt.recipient }} · {{ FLOW_COPY.receiptStates[receipt.state] }}
     </li></ul>
-    <h4>{{ FLOW_COPY.artifacts }}</h4>
+    <GcSectionHeader variant="eyebrow" as="h4" :title="FLOW_COPY.artifacts" />
     <GcEmptyState v-if="detail.artifacts.length === 0" icon="file" :line="FLOW_COPY.noArtifacts" />
     <ul v-else data-ui="flow.run-artifacts"><li v-for="artifact in detail.artifacts" :key="artifact.id">
       {{ artifact.kind }} · {{ artifact.id }} · {{ artifact.sizeBytes }} {{ FLOW_COPY.bytes }}
     </li></ul>
-    <h4>{{ FLOW_COPY.workspaceReceipts }}</h4>
+    <GcSectionHeader variant="eyebrow" as="h4" :title="FLOW_COPY.workspaceReceipts" />
     <p>{{ FLOW_COPY.workspaceReceiptsScope }}</p>
     <p v-if="workspaceReceiptsPhase === 'loading'">{{ FLOW_COPY.workspaceReceiptsLoading }}</p>
     <GcEmptyState v-else-if="workspaceReceipts.length === 0" icon="messageSquare" :line="FLOW_COPY.noWorkspaceReceipts" />
@@ -49,6 +50,5 @@ const emit = defineEmits<{ openWorkbench: [] }>()
 
 <style scoped>
 .flow-run-history { display: grid; justify-items: start; gap: var(--gc-size-12); overflow-wrap: anywhere; }
-h4 { font-weight: 650; }
 li { margin: var(--gc-size-4) 0; font-size: var(--gc-size-12); }
 </style>

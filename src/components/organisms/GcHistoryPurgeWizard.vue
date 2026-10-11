@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRadio from '@/components/atoms/GcRadio.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -205,7 +206,7 @@ function addSelectedAuditPaths(): void {
           <GcTextarea v-model="pathsText" rows="4" data-ui="history-purge.paths" class="rounded-gc-6 border border-bd bg-elev p-gc-8 font-mono text-gc-12" />
         </label>
         <section v-if="exactAuditPaths.length > 0" data-ui="history-purge.exact-paths" class="flex flex-col gap-gc-4 text-gc-12">
-          <h3>{{ copy.auditedPaths }}</h3>
+          <GcSectionHeader variant="eyebrow" as="h3" :title="copy.auditedPaths" />
           <div v-for="path in exactAuditPaths" :key="path" class="flex items-center justify-between gap-gc-6">
             <span class="min-w-0 break-all font-mono">{{ path }}</span>
             <GcButton size="sm" type="button" :aria-label="`${copy.removeAuditedPath}: ${path}`" class="shrink-0" @click="purge.removeAuditedPath(path)">{{ copy.removeAuditedPath }}</GcButton>
@@ -215,7 +216,7 @@ function addSelectedAuditPaths(): void {
         <GcButton size="sm" type="button" data-ui="history-purge.size-audit" :disabled="sizeAuditBusy" class="self-start" @click="loadSizeAudit">{{ copy.sizeAudit }}</GcButton>
 
         <section v-if="readySizeAudit" data-ui="history-purge.size-results" class="flex max-h-gc-320 flex-col gap-gc-6 overflow-y-auto text-gc-12">
-          <h3>{{ copy.sizeAuditTitle }}</h3>
+          <GcSectionHeader variant="eyebrow" as="h3" :title="copy.sizeAuditTitle" />
           <GcEmptyState v-if="readySizeAudit.blobs.length === 0" icon="search" :line="copy.sizeAuditEmpty" />
           <p>{{ copy.sizeAuditEstimate(readySizeAudit.estimatedReclaimableBytes) }}</p>
           <label v-for="blob in readySizeAudit.blobs" :key="`${blob.path}:${blob.oid}`" class="flex gap-gc-6">
@@ -239,7 +240,7 @@ function addSelectedAuditPaths(): void {
         <label class="text-gc-12"><GcCheckbox v-model="addToGitignore" :label="copy.addToGitignore" /> {{ copy.addToGitignore }}</label>
         <GcButton size="sm" type="button" data-ui="history-purge.preview" :disabled="!validInput || busy" class="self-end" @click="purge.preview()">{{ busy ? copy.working : copy.preview }}</GcButton>
         <GcButton size="sm" type="button" data-ui="history-purge.load-previous" class="self-start" @click="repoPath !== null && purge.list(repoPath)">{{ copy.loadPrevious }}</GcButton>
-        <section v-if="purges.length > 0" class="flex flex-col gap-gc-4"><h3>{{ copy.previous }}</h3>
+        <section v-if="purges.length > 0" class="flex flex-col gap-gc-4"><GcSectionHeader variant="eyebrow" as="h3" :title="copy.previous" />
           <GcButton size="sm" v-for="entry in purges" :key="entry.purgeId" type="button" class="self-start font-mono" @click="purge.openExisting(entry.purgeId)">{{ entry.purgeId }}</GcButton>
         </section>
       </template>
@@ -253,9 +254,9 @@ function addSelectedAuditPaths(): void {
             <dt>{{ copy.redacted }}</dt><dd>{{ activeReport.blobsRedacted }}</dd>
             <dt>{{ copy.signatures }}</dt><dd>{{ activeReport.signaturesDropped }}</dd>
           </dl>
-          <h3 class="font-semibold">{{ copy.affectedRefs }}</h3>
+          <GcSectionHeader variant="eyebrow" as="h3" :title="copy.affectedRefs" />
           <ul><li v-for="change in activeReport.refsUpdated" :key="change.refName" class="break-all font-mono">{{ change.refName }} → {{ change.newOid }}</li></ul>
-          <h3 class="font-semibold">{{ copy.remotes }}</h3>
+          <GcSectionHeader variant="eyebrow" as="h3" :title="copy.remotes" />
           <GcEmptyState v-if="activeReport.remotesContaining.length === 0" icon="remote" :line="copy.noRemotes" />
           <ul v-else><li v-for="remote in activeReport.remotesContaining" :key="remote.refName" class="break-all font-mono">{{ remote.refName }}</li></ul>
           <p>{{ copy.backup }}</p>
@@ -274,10 +275,10 @@ function addSelectedAuditPaths(): void {
       </template>
       <template v-else-if="report || existing">
         <p data-ui="history-purge.id">{{ copy.purgeId }}: <span class="font-mono">{{ report?.purgeId ?? existing?.purgeId }}</span></p>
-        <h3 class="font-semibold">{{ copy.affectedRefs }}</h3>
+        <GcSectionHeader variant="eyebrow" as="h3" :title="copy.affectedRefs" />
         <ul><li v-for="change in report?.refsUpdated ?? existing?.refs ?? []" :key="change.refName" class="break-all font-mono text-gc-11">{{ change.refName }}: {{ change.backupRef }}</li></ul>
         <GcButton size="sm" type="button" data-ui="history-purge.undo" :disabled="busy" class="self-start" @click="purge.undo()">{{ copy.undo }}</GcButton>
-        <h3 class="font-semibold">{{ copy.forcePush }}</h3>
+        <GcSectionHeader variant="eyebrow" as="h3" :title="copy.forcePush" />
         <ul><li v-for="remote in report?.remotesContaining ?? []" :key="remote.refName">
           <GcButton size="sm" type="button" :disabled="pushedRefs.includes(remote.refName)" @click="selectedRemote = remote">{{ remote.remote }}/{{ remote.branch }}</GcButton>
         </li></ul>
@@ -286,7 +287,7 @@ function addSelectedAuditPaths(): void {
           <label><GcCheckbox v-model="remoteConfirmed" :label="copy.forcePushConfirm" /> {{ copy.forcePushConfirm }}</label>
           <GcButton size="sm" type="button" :disabled="!remoteConfirmed || pushPending" class="self-start" @click="pushRemote">{{ copy.forcePush }}</GcButton>
         </div>
-        <h3 class="font-semibold">{{ copy.finalize }}</h3>
+        <GcSectionHeader variant="eyebrow" as="h3" :title="copy.finalize" />
         <label><GcCheckbox v-model="finalizeConfirmed" :label="copy.finalizeConfirm" data-ui="history-purge.finalize-confirm" /> {{ copy.finalizeConfirm }}</label>
         <GcButton size="sm" type="button" data-ui="history-purge.finalize" :disabled="!finalizeConfirmed || busy" class="self-start" @click="purge.finalize()">{{ copy.finalize }}</GcButton>
       </template>

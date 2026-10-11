@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -98,7 +99,7 @@ defineExpose({ show, close })
         <GcEmptyState v-if="!hasResults" data-ui="global-search.empty" icon="search" :line="GLOBAL_SEARCH_COPY.noMatches" />
         <div v-if="hasResults" :id="listboxId" role="listbox" :aria-label="commandMode ? GLOBAL_SEARCH_COPY.commandTitle : GLOBAL_SEARCH_COPY.title" data-ui="global-search.listbox">
           <div v-for="section in sections" :key="section.id" role="group" :aria-label="section.label" data-ui="global-search.section" :data-section="section.id">
-            <h3 aria-hidden="true" class="px-gc-4 py-gc-4 text-gc-11 font-semibold uppercase text-tx3">{{ section.label }}</h3>
+            <GcSectionHeader aria-hidden="true" variant="eyebrow" as="h3" :title="section.label" class="px-gc-4 py-gc-4" />
             <div
               v-for="result in section.results" :id="optionId(indexOf(result.id))" :key="result.id" role="option" data-ui="global-search.result"
               :data-active="activeResult?.id === result.id" :aria-selected="activeResult?.id === result.id" :aria-disabled="result.disabled || undefined"

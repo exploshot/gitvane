@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -87,7 +88,7 @@ async function onApprove(): Promise<void> {
 
       <template v-else-if="request !== null">
         <section data-ui="remote-consent.destination" class="flex flex-col gap-gc-4">
-          <h3 class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.destinationHeading }}</h3>
+          <GcSectionHeader variant="eyebrow" as="h3" :title="copy.destinationHeading" />
           <dl class="grid grid-cols-[auto_1fr] gap-x-gc-8 gap-y-gc-2 text-gc-12_5">
             <dt class="text-tx3">{{ copy.host }}</dt><dd data-ui="remote-consent.host" class="text-tx">{{ request.host }}</dd>
             <dt class="text-tx3">{{ copy.user }}</dt><dd data-ui="remote-consent.user" class="text-tx">{{ request.user ?? copy.defaultUser }}</dd>
@@ -98,7 +99,7 @@ async function onApprove(): Promise<void> {
         </section>
 
         <section data-ui="remote-consent.staging" class="flex flex-col gap-gc-4">
-          <h3 class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.stagingHeading }}</h3>
+          <GcSectionHeader variant="eyebrow" as="h3" :title="copy.stagingHeading" />
           <dl class="grid grid-cols-[auto_1fr] gap-x-gc-8 gap-y-gc-2 text-gc-12_5">
             <dt class="text-tx3">{{ copy.stagingPath }}</dt><dd data-ui="remote-consent.staging-path" class="font-mono text-tx">{{ request.remoteStagingPath }}</dd>
             <dt class="text-tx3">{{ copy.executableName }}</dt><dd data-ui="remote-consent.executable-name" class="font-mono text-tx">{{ request.remoteExecutableName }}</dd>
@@ -108,7 +109,7 @@ async function onApprove(): Promise<void> {
         </section>
 
         <section data-ui="remote-consent.artifacts" class="flex flex-col gap-gc-8">
-          <h3 class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.artifactsHeading }}</h3>
+          <GcSectionHeader variant="eyebrow" as="h3" :title="copy.artifactsHeading" />
           <div v-for="artifact in request.artifacts" :key="artifact.target" data-ui="remote-consent.artifact" class="flex flex-col gap-gc-2 rounded-gc-6 border border-bd bg-elev p-gc-8">
             <dl class="grid grid-cols-[auto_1fr] gap-x-gc-8 gap-y-gc-2 text-gc-12_5">
               <dt class="text-tx3">{{ copy.artifactTarget }}</dt><dd data-ui="remote-consent.artifact-target" class="text-tx">{{ artifact.target }}</dd>
@@ -132,7 +133,7 @@ async function onApprove(): Promise<void> {
         </section>
 
         <section v-if="request.resources.length > 0" data-ui="remote-consent.resources" class="flex flex-col gap-gc-8">
-          <h3 class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.resourcesHeading }}</h3>
+          <GcSectionHeader variant="eyebrow" as="h3" :title="copy.resourcesHeading" />
           <div v-for="resource in request.resources" :key="resource.path" data-ui="remote-consent.resource" class="rounded-gc-6 border border-bd bg-elev p-gc-8">
             <dl class="grid grid-cols-[auto_1fr] gap-x-gc-8 gap-y-gc-2 text-gc-12_5">
               <dt class="text-tx3">{{ copy.resourcePath }}</dt><dd class="break-all font-mono text-tx">{{ resource.path }}</dd>
@@ -143,7 +144,7 @@ async function onApprove(): Promise<void> {
         </section>
 
         <section data-ui="remote-consent.cleanup" class="flex flex-col gap-gc-4">
-          <h3 class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.cleanupHeading }}</h3>
+          <GcSectionHeader variant="eyebrow" as="h3" :title="copy.cleanupHeading" />
           <p data-ui="remote-consent.cleanup-text" class="text-gc-12_5 text-tx2">{{ cleanupText }}</p>
         </section>
       </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -23,7 +24,7 @@ const recent = computed(() => [...availableExecutions.value]
       :inspector-open="inspectorOpenByTab.overview" @collapse-inspector="inspectorOpenByTab.overview = false" /></template>
     <template #inspector>
       <GcFlowDetails v-if="record && draft" :record="record" :definition="draft" />
-      <section class="flow-inspector-section"><h4>{{ FLOW_COPY.recentExecutions }}</h4>
+      <section class="flow-inspector-section"><GcSectionHeader variant="eyebrow" as="h4" :title="FLOW_COPY.recentExecutions" />
         <div v-if="recent.length" class="flow-inspector-rows">
           <GcFlowExecutionRow v-for="execution in recent" :key="execution.id" :execution="execution" compact
             :selected="selectedExecutionId === execution.id" :now="Date.now()" @select="openExecution" />
@@ -37,6 +38,5 @@ const recent = computed(() => [...availableExecutions.value]
 
 <style scoped>
 .flow-inspector-section { display: grid; gap: var(--gc-size-12); margin-top: var(--gc-size-24); padding-top: var(--gc-size-16); border-top: var(--gc-size-1) solid var(--gc-bd); }
-.flow-inspector-section h4 { font-weight: 650; }
 .flow-inspector-rows { margin-inline: calc(-1 * var(--gc-size-16)); }
 </style>

@@ -4371,6 +4371,50 @@ async fn first_reconciliation_propagates_terminal_account_completion_failure() {
 }
 
 #[tokio::test]
+async fn cancelled_run_reconciliation_waits_for_account_completion() {
+    const EXPECTED_POOL_ACCOUNTS: usize = 1;
+
+    let mut fixture = live_fixture().await;
+    let pool = model_account_pool();
+    let completion_failure = Arc::new(AtomicBool::new(true));
+    fixture.services = fixture
+        .services
+        .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
+        .with_account_completion_failure_for_test(Arc::clone(&completion_failure));
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    assert_eq!(started.state, RunState::Running);
+    assert!(matches!(
+        fixture.services.cancel(started.run_id, started.revision).await,
+        Err(Error::AgentRun { reason: AgentRunError::Persistence })
+    ));
+    assert_eq!(
+        fixture.services.get(started.run_id).await.expect("cancelled run").state,
+        RunState::Cancelled
+    );
+    assert!(fixture.services.terminal_recovery_pending_for_test(started.run_id).await);
+
+    let accounts = pool.snapshot().expect("leased pool");
+    assert_eq!(accounts.len(), EXPECTED_POOL_ACCOUNTS);
+    assert_eq!(accounts[0].running, MODEL_ACCOUNT_CAP);
+    assert!(matches!(
+        fixture.services.reconcile().await,
+        Err(Error::AgentRun { reason: AgentRunError::Persistence })
+    ));
+    let accounts = pool.snapshot().expect("retained pool");
+    assert_eq!(accounts.len(), EXPECTED_POOL_ACCOUNTS);
+    assert_eq!(accounts[0].running, MODEL_ACCOUNT_CAP);
+
+    completion_failure.store(false, Ordering::Release);
+    fixture.services.reconcile().await.expect("completion retry");
+    assert!(!fixture.services.terminal_recovery_pending_for_test(started.run_id).await);
+    assert_eq!(
+        fixture.services.get(started.run_id).await.expect("settled run").state,
+        RunState::Cancelled
+    );
+    assert_account_available(&pool);
+}
+
+#[tokio::test]
 async fn rate_limit_immediately_before_exit_cools_the_leased_account() {
     let argument =
         format!("read -r task || :; printf '%s\\n' '{LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}");

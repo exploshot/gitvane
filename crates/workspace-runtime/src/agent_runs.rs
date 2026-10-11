@@ -4534,7 +4534,10 @@ impl RunServices {
                     .await?;
                 if result.run.state == RunState::Cancelled {
                     if let Some(lease) = entry.account_lease.as_mut() {
-                        lease.complete()?;
+                        if let Err(error) = self.complete_account_lease(lease) {
+                            self.hand_off_terminal_recovery(run_id).await;
+                            return Err(error);
+                        }
                     }
                     live.remove(&run_id);
                     self.queue_notify.notify_one();
@@ -4588,7 +4591,10 @@ impl RunServices {
             }
             if result.run.state == RunState::Cancelled {
                 if let Some(lease) = entry.account_lease.as_mut() {
-                    lease.complete()?;
+                    if let Err(error) = self.complete_account_lease(lease) {
+                        self.hand_off_terminal_recovery(run_id).await;
+                        return Err(error);
+                    }
                 }
                 let cleaned = cleanup_live(self.lifecycle.as_ref(), entry, &result).await?;
                 live.remove(&run_id);

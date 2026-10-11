@@ -13,7 +13,7 @@ import {
   STACK_MEMBERSHIP_KEEP_LABELS,
   STACK_MEMBERSHIP_KEEP_OPTIONS,
 } from '@/constants/stacks'
-import { stackRefusalMessage, useStacksStore } from '@/stores/stacks'
+import { useStacksStore } from '@/stores/stacks'
 import type { StackMembershipChoice, StackMembershipKeep } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null; reviewTarget?: string; reviewOpen?: boolean }>()
@@ -27,10 +27,6 @@ watch(() => props.reviewOpen, (open) => { if (open !== undefined) showPreview.va
 
 watch(showPreview, (open) => emit('review', open))
 
-const importError = computed(() => {
-  const error = state.value?.importError ?? null
-  return error === null ? null : stackRefusalMessage(error)
-})
 const membershipChoices = computed<readonly StackMembershipChoice[]>(
   () => detection.value.kind === 'importable' ? detection.value.preview.membershipChoices : [],
 )

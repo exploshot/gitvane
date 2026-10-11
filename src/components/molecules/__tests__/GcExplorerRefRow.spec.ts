@@ -10,11 +10,10 @@ import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 
 import { clearGraphPins, graphPinFor, seedGraphPin } from '@/composables/graphPin'
 
-import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { BRANCH_ACTION_COPY } from '@/constants/branchActions'
 import { DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
-import { LOCAL_DELETE_COPY, REMOTE_DELETE_COPY } from '@/constants/destructiveConfirmation'
+import { consequenceBlockerSentence, LOCAL_DELETE_COPY, REMOTE_DELETE_COPY } from '@/constants/destructiveConfirmation'
 import { HISTORY_ACTION_COPY } from '@/constants/historyActions'
 import { PUSH_WARNING_COPY } from '@/constants/pushWarnings'
 import type {
@@ -366,6 +365,11 @@ async function reopenMenu(wrapper: VueWrapper) {
   return items
 }
 
+function menuReasons(): string[] {
+  return [...document.querySelectorAll('[data-ui="context-menu"] [id^="gc-menu-reason-"]')]
+    .map(element => element.textContent ?? '')
+}
+
 function itemFor(items: DOMWrapper<Element>[], label: string): DOMWrapper<Element> {
   const match = items.find((item) => item.text() === label)
   if (match === undefined) throw new Error(`Missing context-menu item: ${label}`)
@@ -620,7 +624,7 @@ describe('GcExplorerRefRow', () => {
     const { wrapper, items } = await openMenu(rootBranch)
     const revert = itemFor(items, labels.revertCommit)
     expect(revert.attributes('aria-disabled')).toBe('true')
-    const reasons = wrapper.findAllComponents(GcTooltip).map((tooltip) => tooltip.props('text'))
+    const reasons = menuReasons()
     expect(reasons.length).toBeGreaterThan(0)
     expect(reasons).toContain(CONTEXT_MENU_COPY.unavailable.revertRootCommit)
     await revert.trigger('click')
@@ -633,8 +637,8 @@ describe('GcExplorerRefRow', () => {
     commands.previewDestructiveOperation.mockImplementation((_path: string, operation: DestructiveOperation) =>
       Promise.resolve({ status: 'ok', data: consequence(operation, [{ kind: 'dirtyWorktree' }]) }))
     const wrapper = await chooseFromMenu(localBranch, labels.dropCommit)
-    const blockers = wrapper.findAll('[data-ui="destructive-confirmation.blocker"]')
-    expect(blockers.length).toBe(1)
+    const blockers = useMessagesStore().items.filter(item => item.text === consequenceBlockerSentence({ kind: 'dirtyWorktree' }))
+    expect(blockers).toHaveLength(1)
     const confirm = wrapper.get('[data-ui="destructive-confirmation.confirm"]')
     expect(confirm.attributes('disabled')).toBeDefined()
     await confirm.trigger('click')
@@ -660,7 +664,7 @@ describe('GcExplorerRefRow', () => {
 
   it('reports a paused history edit instead of claiming success', async () => {
     commands.applyHistoryEdit.mockResolvedValue({ status: 'ok', data: PAUSED_HISTORY_EDIT })
-    const wrapper = await chooseFromMenu(localBranch, labels.moveCommitDown)
+    await chooseFromMenu(localBranch, labels.moveCommitDown)
     await flushPromises()
     const notice = (useMessagesStore().items.filter(item => item.severity === 'info').at(-1)?.text ?? '')
     expect(notice).toContain(shortOid(PAUSED_EDIT_OID, 'compact'))
@@ -723,7 +727,7 @@ describe('GcExplorerRefRow', () => {
     const items = await reopenMenu(wrapper)
     expect(items.length).toBeGreaterThan(12)
     for (const label of MUTATION_ENTRY_LABELS) expect(itemFor(items, label).attributes('aria-disabled')).toBe('true')
-    const reasons = wrapper.findAllComponents(GcTooltip).map((tooltip) => tooltip.props('text'))
+    const reasons = menuReasons()
     expect(reasons.filter((reason) => reason === BRANCH_ACTION_COPY.unavailable.busy)).toHaveLength(MUTATION_ENTRY_LABELS.length)
   })
   it('keeps a confirmed reset result with its originating repository tab', async () => {
@@ -850,7 +854,7 @@ describe('Remote branch actions', () => {
     await flushPromises()
     const action = itemFor(wrapper.findAll('[role="menuitem"]'), labels.pullRequestTo(remoteBranch.fullName))
     expect(action.attributes('aria-disabled')).toBe('true')
-    expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text'))).toContain(reason)
+    expect(menuReasons()).toContain(reason)
     expect(commands.startPullRequestInBrowser).not.toHaveBeenCalled()
   })
 
@@ -866,7 +870,7 @@ describe('Remote branch actions', () => {
     } })
     const { wrapper } = await openMenu(remoteBranch, remoteUrl)
     await flushPromises()
-    expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text'))).toContain(expected)
+    expect(menuReasons()).toContain(expected)
   })
 
   it('asks for a connected account before starting a pull request', async () => {
@@ -874,7 +878,7 @@ describe('Remote branch actions', () => {
     await flushPromises()
     const action = itemFor(wrapper.findAll('[role="menuitem"]'), labels.pullRequestTo(remoteBranch.fullName))
     expect(action.attributes('aria-disabled')).toBe('true')
-    expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text')))
+    expect(menuReasons())
       .toContain(CONTEXT_MENU_COPY.unavailable.connectProviderAccount)
     expect(commands.checkStartPullRequest).not.toHaveBeenCalled()
   })
@@ -989,7 +993,7 @@ describe('Remote branch actions', () => {
     for (const label of [labels.editCommitMessage, labels.dropCommit, labels.moveCommitDown]) {
       expect(itemFor(items, label).attributes('aria-disabled')).toBe('true')
     }
-    expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text')))
+    expect(menuReasons())
       .toContain(CONTEXT_MENU_COPY.unavailable.rewriteOutsideHead)
     expect(commands.applyHistoryEdit).not.toHaveBeenCalled()
   })
@@ -1003,7 +1007,7 @@ describe('Remote branch actions', () => {
       } })
       const { wrapper, items } = await openMenu(localBranch)
       expect(itemFor(items, labels.deleteRef(localBranch.name)).attributes('aria-disabled')).toBe('true')
-      expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text'))).toContain(branchCheckedOut
+      expect(menuReasons()).toContain(branchCheckedOut
         ? CONTEXT_MENU_COPY.unavailable.branchDeleteCheckedOut
         : CONTEXT_MENU_COPY.unavailable.branchDeleteWorktreeUnavailable)
     }
@@ -1015,7 +1019,7 @@ describe('Remote branch actions', () => {
     await wrapper.setProps({ branch: { ...localBranch, targetSha: 'changed-tip' } })
     const items = wrapper.findAll('[role="menuitem"]')
     expect(itemFor(items, labels.deleteRef(localBranch.name)).attributes('aria-disabled')).toBe('true')
-    expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text')))
+    expect(menuReasons())
       .toContain(CONTEXT_MENU_COPY.unavailable.targetChanged)
   })
 
@@ -1097,7 +1101,7 @@ describe('Remote branch actions', () => {
     expect(items.length).toBeGreaterThan(12)
     expect(itemFor(items, labels.viewPullRequestChanges).attributes('aria-disabled')).toBe('true')
     expect(itemFor(items, labels.openPullRequestInBrowser).attributes('aria-disabled')).toBe('true')
-    const reasons = wrapper.findAllComponents(GcTooltip).map(tooltip => tooltip.props('text'))
+    const reasons = menuReasons()
     expect(reasons.length).toBeGreaterThan(2)
     expect(reasons.filter(reason => reason === 'No open pull request matches this remote branch.')).toHaveLength(3)
     expect(commands.openChangeRequestInBrowser).not.toHaveBeenCalled()
@@ -1106,7 +1110,7 @@ describe('Remote branch actions', () => {
   it('disables remote deletion without a selected remote oid', async () => {
     const { wrapper, items } = await openMenu({ ...remoteBranch, targetSha: '' })
     expect(itemFor(items, labels.deleteRef(remoteBranch.fullName)).attributes('aria-disabled')).toBe('true')
-    const reasons = wrapper.findAllComponents(GcTooltip).map(tooltip => tooltip.props('text'))
+    const reasons = menuReasons()
     expect(reasons.length).toBeGreaterThan(0)
     expect(reasons).toContain(CONTEXT_MENU_COPY.unavailable.remoteDelete)
     expect(commands.deleteRemoteBranch).not.toHaveBeenCalled()

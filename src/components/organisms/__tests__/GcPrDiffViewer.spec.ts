@@ -136,7 +136,7 @@ describe('GcPrDiffViewer', () => {
     expect(hunkGroup.get(`[aria-label="${REVIEW_DIFF_COPY.previousHunk}"]`).attributes('aria-describedby')).toBeDefined()
     expect(hunkGroup.get(`[aria-label="${REVIEW_DIFF_COPY.nextHunk}"]`).attributes('aria-describedby')).toBeDefined()
     expect(fileGroup.find(`[aria-label="${REVIEW_DIFF_COPY.fileActions}"]`).exists()).toBe(false)
-    expect(toolbar.get(`[aria-label="${REVIEW_DIFF_COPY.fileActions}"]`).exists()).toBe(true)
+    expect(toolbar.find(`[aria-label="${REVIEW_DIFF_COPY.fileActions}"]`).exists()).toBe(true)
     expect(toolbar.findAll('[data-ui="menu-button.trigger"]')).toHaveLength(1)
     wrapper.unmount()
   })

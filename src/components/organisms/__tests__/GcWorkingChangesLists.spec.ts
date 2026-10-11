@@ -74,7 +74,7 @@ function contextMenuItems(): HTMLButtonElement[] {
 }
 
 describe('working changes groups', () => {
-  it.each(['repository_not_in_session', 'diff'])('publishes peer comparison failures by typed code: %s', async code => {
+  it.each(['repository_not_in_session', 'diff'] as const)('publishes peer comparison failures by typed code: %s', async code => {
     create()
     pending[0].resolve({ status: 'error', error: { code, message: 'Changes failed' } })
     await flushPromises()

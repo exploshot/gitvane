@@ -53,7 +53,7 @@ import type { DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/
 
 const commands = vi.hoisted(() => ({
   getGuiBusPrincipal: vi.fn().mockResolvedValue({ status: 'ok', data: 'gui-human' }),
-  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
+  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
   getCommitIndexStatus: vi.fn(), getCommitIdentity: vi.fn(), canonicalizeRepositoryPath: vi.fn(),
   resolveRepositoryProviderLink: vi.fn(),
   listBranchIntegrationSessions: vi.fn(),
@@ -90,6 +90,7 @@ beforeEach(() => {
   commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: null })
   localStorage.clear()
   commands.getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: null, recovery: null } })
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: childCommit.sha })
   commands.patchWorktreeViewState.mockResolvedValue({ status: 'ok', data: null })
   commands.listSubmodules.mockResolvedValue({ status: 'ok', data: submoduleListing() })
   commands.inspectSubmodule.mockResolvedValue({ status: 'ok', data: submoduleInspection() })
@@ -112,6 +113,7 @@ beforeEach(() => {
 function mountView(attach = false) {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
+  store.$patch({ repoPath: '/repo', loadState: 'ready' })
   const wrapper = mount(GcRepositoryView, {
     attachTo: attach ? document.body : undefined,
     global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
@@ -571,7 +573,7 @@ describe('GcRepositoryView', () => {
     expect(toasts.items.some(toast => toast.key === key)).toBe(false)
   })
 
-  it.each(['repository_not_in_session', 'index'])('publishes history load failures by typed code: %s', async code => {
+  it.each(['repository_not_in_session', 'index'] as const)('publishes history load failures by typed code: %s', async code => {
     const path = '/history-failure'
     commands.getCommitIndexStatus.mockReturnValue(new Promise(() => {}))
     const { store, pinia } = mountView()

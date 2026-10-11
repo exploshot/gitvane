@@ -24,7 +24,7 @@ const commands = vi.hoisted(() => ({
   listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(),
   listAgentWorktreeLeases: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', async (importOriginal) => ({ ...await importOriginal<typeof import('@/types/generated/bindings')>(), commands }))
 
 enableAutoUnmount(afterEach)
 

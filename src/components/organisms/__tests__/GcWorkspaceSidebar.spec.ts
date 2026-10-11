@@ -1,4 +1,4 @@
-import { enableAutoUnmount, flushPromises, mount, type DOMWrapper } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -203,7 +203,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
   it('uses eyebrow headers with shared count chips for reference groups', async () => {
     const { wrapper } = mountSidebar(true)
     await flushPromises()
-    const headers = wrapper.get(ui('explorer-tree')).findAllComponents(GcSectionHeader)
+    const headers: VueWrapper[] = wrapper.get(ui('explorer-tree')).findAllComponents(GcSectionHeader)
     expect(headers.length).toBeGreaterThan(0)
     expect(headers.every(header => header.props('variant') === 'eyebrow')).toBe(true)
     expect(headers.every(header => header.find('[data-section-count]').exists())).toBe(true)
@@ -1014,7 +1014,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
   })
 
   it('surfaces remote metadata errors and retries when branch loading also fails', async () => {
-    const { store, wrapper } = mountSidebar(true)
+    const { store } = mountSidebar(true)
     const retry = vi.spyOn(store, 'loadRemoteEntries').mockResolvedValue()
     store.branchLoadError = { code: 'git', message: 'branch listing failed' }
     store.remoteEntriesError = { code: 'git', message: 'remote config failed' }

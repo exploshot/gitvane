@@ -28,7 +28,7 @@ const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getMergeConflicts: vi.fn(), listBranchIntegrationSessions: vi.fn(),
   listSubmodules: vi.fn(), cancelJob: vi.fn(), listAgentWorktreeLeases: vi.fn(), listDiffFiles: vi.fn(), buildRebasePlan: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', async (importOriginal) => ({ ...await importOriginal<typeof import('@/types/generated/bindings')>(), commands }))
 
 const HEAD_SHA = childCommit.sha
 const E2E_WINDOW_WORKSPACE_PX = 1464

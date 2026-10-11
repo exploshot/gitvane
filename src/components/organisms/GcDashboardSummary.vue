@@ -11,7 +11,7 @@ import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
 import { useProvidersStore } from '@/stores/providers'
 import type { PrInboxBucket } from '@/types/generated/bindings'
 
-const props = defineProps<{ attentionOnly: boolean; bucket: PrInboxBucket | null }>()
+defineProps<{ attentionOnly: boolean; bucket: PrInboxBucket | null }>()
 const emit = defineEmits<{ repositories: []; attention: []; reviews: [bucket: PrInboxBucket] }>()
 
 const { rows, refreshing } = storeToRefs(useDashboardRepositoriesStore())

@@ -17,7 +17,7 @@ vi.mock('@/components/atoms/GcModal.vue', async () => {
   const { defineComponent, h } = await import('vue')
   return { default: defineComponent({
     props: { open: Boolean },
-    setup(props, { slots }) { return () => props.open ? h('div', slots.default?.()) : null },
+    setup(props, { slots }) { return () => props.open ? h('div', [slots.default?.(), slots.actions?.()]) : null },
   }) }
 })
 vi.mock('@/components/organisms/GcPreviewPanel.vue', async () => {
@@ -29,8 +29,7 @@ vi.mock('@/components/organisms/GcPreviewPanel.vue', async () => {
       expose({ openRoute: (path: string) => props.sideLabel === PREVIEW_COPY.before
         ? routes.before(path) : routes.after(path) })
       return () => h('div', { 'data-side': props.sideLabel }, [
-        h('span', (store.records[props.tabId as string] as { status?: { kind: string; reason?: string } } | undefined)?.status?.reason === 'repository'
-          ? PREVIEW_COPY.unavailableReason('repository') : props.revision as string),
+        h('span', props.revision as string),
         h('button', { onClick: () => store.open(props.tabId as string) }, PREVIEW_COPY.retry),
       ])
     },

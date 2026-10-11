@@ -78,7 +78,7 @@ describe('GcRemoteConnectionBanner', () => {
     const banner = wrapper.get(BANNER_SELECTOR)
     expect(banner.attributes('role')).toBe('status')
     expect(banner.text()).not.toContain(HOST)
-    expect(wrapper.get(ACTION_SELECTOR).exists()).toBe(true)
+    expect(wrapper.find(ACTION_SELECTOR).exists()).toBe(true)
   })
 
   it('keeps reconnecting neutral without offering a duplicate manual connect', () => {

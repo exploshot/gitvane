@@ -66,7 +66,7 @@ describe('GcVirtualDiff', () => {
     styles.walkRules(rule => {
       if (rule.selector !== '.split-row code' && rule.selector !== '.line-number') return
       const declarations = new Map<string, string>()
-      rule.walkDecls(declaration => declarations.set(declaration.prop, declaration.value))
+      rule.walkDecls(declaration => { declarations.set(declaration.prop, declaration.value) })
       rules.set(rule.selector, declarations)
     })
     expect(rules.get('.split-row code')?.get('white-space')).toBe('pre-wrap')
@@ -103,13 +103,13 @@ describe('GcVirtualDiff', () => {
     const dimensions = new Map<string, string>()
     styles.walkRules(rule => {
       if (!rule.selectors.includes(selector)) return
-      rule.walkDecls(declaration => dimensions.set(declaration.prop, declaration.value))
+      rule.walkDecls(declaration => { dimensions.set(declaration.prop, declaration.value) })
     })
     expect(dimensions.get('width')).toBe('var(--gc-size-24)')
     expect(dimensions.get('height')).toBe('var(--gc-size-24)')
     const tokens = parseCss(readFileSync(resolve('src/styles/tokens.css'), 'utf8'))
     const sizes: string[] = []
-    tokens.walkDecls('--gc-size-24', declaration => sizes.push(declaration.value))
+    tokens.walkDecls('--gc-size-24', declaration => { sizes.push(declaration.value) })
     expect(sizes).toEqual(['24px'])
   })
 

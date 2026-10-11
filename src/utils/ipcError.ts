@@ -34,6 +34,7 @@ export function isBindingsOutOfDate(error: IpcError): boolean {
   return error.code === 'ipc' && error.message === IPC_CONTRACT_COPY.recovery
 }
 
-export function isSchedulerSaturated(error: unknown): error is IpcError {
+export function isSchedulerSaturated(error: unknown): error is { code: 'scheduler_saturated'; message: string } {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 'scheduler_saturated'
+    && 'message' in error && typeof error.message === 'string'
 }

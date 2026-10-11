@@ -169,7 +169,7 @@ export const useProvidersStore = defineStore('providers', {
           useMessagesStore().add({ key: 'provider-account:oauth-availability',
             identity: { kind: 'provider-account', subject: 'oauth-availability' },
             severity: 'error', source: PROVIDER_COPY.signInTitle,
-            text: result.error.message, detail: result.error.detail ?? undefined })
+            text: result.error.message })
           return
         }
         this.availability = result.data
@@ -274,7 +274,7 @@ export const useProvidersStore = defineStore('providers', {
           useMessagesStore().add({ key: `provider-verification:${current.attemptId}`,
             identity: { kind: 'provider-account', subject: `verification:${current.attemptId}` },
             severity: 'error', source: PROVIDER_COPY.signInTitle,
-            text: result.error.message, detail: result.error.detail ?? undefined })
+            text: result.error.message })
           return
         }
       } catch (reason: unknown) {

@@ -5,10 +5,9 @@ import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import GcNumericSetting from '@/components/molecules/GcNumericSetting.vue'
 import { AGENT_CLI_OPTIONS, AGENT_CONCURRENCY_CONTROL_ID, AGENT_SETTINGS_COPY as copy, AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, AGENT_SETTINGS_MIN_CONCURRENCY, NUMERIC_SETTING_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
-import { useSettingsStore } from '@/stores/settings'
+import { useSettingsStore, type ResolvedAppSettings } from '@/stores/settings'
 import { useToastStore } from '@/stores/toasts'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import type { AppSettings } from '@/types/generated/bindings'
 
 const settings = useSettingsStore()
 const toasts = useToastStore()
@@ -21,7 +20,7 @@ const cliOptions = computed(() => AGENT_CLI_OPTIONS.map(option => {
     statusLabel: installed === undefined ? undefined : installed ? copy.installed : copy.missing }
 }))
 const ready = computed(() => settings.loaded && !settings.busy)
-function setCli(role: 'reviewerCli' | 'featureCli' | 'conflictCli', value: AppSettings['agents']['reviewerCli']): void {
+function setCli(role: 'reviewerCli' | 'featureCli' | 'conflictCli', value: ResolvedAppSettings['agents']['reviewerCli']): void {
   void settings.setAgentCli(role, value)
 }
 function invalid(): void {

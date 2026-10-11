@@ -360,9 +360,6 @@ it('keeps unchanged interior lines common in a 10k-line file', () => {
   lines[0] = 'ours-first'
   lines[LARGE_FILE_LINE_COUNT - 1] = 'ours-last'
   const ours = lines.join('\n')
-  const theirs = [
-    'theirs-first', ...lines.slice(1, LARGE_FILE_LINE_COUNT - 1), 'theirs-last',
-  ].join('\n')
   const wrapper = editor(ours, [
     hunk('ours-first\n', 'theirs-first\n', 0, 1),
     hunk('ours-last', 'theirs-last', LARGE_FILE_LINE_COUNT - 1, LARGE_FILE_LINE_COUNT),

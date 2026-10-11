@@ -133,7 +133,7 @@ const stashTabs = computed(() => [
       </template>
       <template #end>
       <div class="repo-tools">
-        <GcButton size="control" variant="repository" data-ui="repo.refresh" :aria-label="copy.refresh" :title="copy.refresh" :disabled="repository.loadState === 'loading' || repoPath === null" @click="refresh">↻<template v-if="!compactHeader">&nbsp;{{ copy.refresh }}</template></GcButton>
+        <GcButton size="control" variant="repository" data-ui="repo.refresh" :aria-label="copy.refresh" :title="copy.refresh" :disabled="repoPath === null" @click="refresh">↻<template v-if="!compactHeader">&nbsp;{{ copy.refresh }}</template></GcButton>
         <GcRepositoryCommands ref="repositoryCommands" inline-commit :compact="compactHeader" :locked="rebaseMode" @focus-commit="focusCommit"
           @rebase-interactive="modes.openInteractiveRebase()" @compare-with-current="modes.compareWithCurrent()" />
       </div>

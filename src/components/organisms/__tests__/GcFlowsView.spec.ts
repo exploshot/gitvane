@@ -296,9 +296,9 @@ describe('GcFlowsView', () => {
     expect(wrapper.get('[data-ui="flow.executions"]').findAll('[data-execution]')).toHaveLength(3)
     await wrapper.findAll('.gc-tabs [role="tab"]').find(button => button.text() === FLOW_COPY.filterCompleted)?.trigger('click')
     expect(wrapper.get('[data-ui="flow.executions"]').findAll('[data-execution]')).toHaveLength(1)
-    expect(wrapper.get('[data-execution="execution-2"]').exists()).toBe(true)
+    expect(wrapper.find('[data-execution="execution-2"]').exists()).toBe(true)
     await wrapper.findAll('.gc-tabs [role="tab"]').find(button => button.text() === FLOW_COPY.filterFailed)?.trigger('click')
-    expect(wrapper.get('[data-execution="execution-3"]').exists()).toBe(true)
+    expect(wrapper.find('[data-execution="execution-3"]').exists()).toBe(true)
   })
 
   it('keeps repository receipt scope and typed delivery states in the run browser', async () => {

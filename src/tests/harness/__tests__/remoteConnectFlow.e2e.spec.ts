@@ -89,7 +89,7 @@ vi.mock('@/types/generated/bindings', () => ({
         ],
       },
     })),
-    getRepositoryChangeToken: async () => ({ status: 'ok', data: 'a'.repeat(40) }),
+    getRepositoryChangeToken: vi.fn(async () => ({ status: 'ok' as const, data: fixtureData.HEAD_SHA })),
     getCommitGraph: vi.fn(async () => ({ status: 'ok' as const, data: graphData(fixtureData.COMMITS) })),
     listBranches: async () => ({ status: 'ok', data: fixtureData.BRANCHES }),
     getRepositoryStatus: async () => ({ status: 'ok', data: fixtureData.STATUS }),
@@ -193,6 +193,7 @@ describe('remote connect flow, driven through the real App shell', () => {
 
     let resolveGraph!: (value: Awaited<ReturnType<typeof commands.getCommitGraph>>) => void
     vi.mocked(commands.getCommitGraph).mockImplementationOnce(() => new Promise(resolve => { resolveGraph = resolve }))
+    vi.mocked(commands.getRepositoryChangeToken).mockResolvedValue({ status: 'ok', data: 'b'.repeat(fixtureData.HEAD_SHA.length) })
 
     const resting = await expectTransientStatusSettles({
       read: () => {
@@ -202,7 +203,10 @@ describe('remote connect flow, driven through the real App shell', () => {
       },
       transient: REMOTE_CONNECTION_PRESENTATION_COPY.syncing,
       trigger: () => { windowEvents.dispatch(REMOTE_EVENT_NAME, invalidatedEvent()) },
-      settle: () => { resolveGraph({ status: 'ok', data: graphData(fixtureData.COMMITS) }) },
+      settle: async () => {
+        await vi.waitFor(() => expect(resolveGraph).toBeTypeOf('function'))
+        resolveGraph({ status: 'ok', data: graphData(fixtureData.COMMITS) })
+      },
     })
     expect(resting).toBe(REMOTE_CONNECTION_PRESENTATION_COPY.connected)
 

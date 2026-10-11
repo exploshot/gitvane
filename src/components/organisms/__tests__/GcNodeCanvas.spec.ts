@@ -180,10 +180,10 @@ describe('GcNodeCanvas', () => {
 
   it('draws a forward arrow and uses the source port label for a back edge', () => {
     const data = graph()
-    data.edges.push({ id: 'worker:failed', from: 'worker', port: 'failed', to: 'start', label: 'failed', taken: false })
-    expect(data.edges).toHaveLength(2)
-    const wrapper = mount(GcNodeCanvas, { props: { graph: data, mode: 'view', selectedId: null } })
-    expect(wrapper.findAll('.node-canvas-wire')).toHaveLength(data.edges.length)
+    const edges = [...data.edges, { id: 'worker:failed', from: 'worker', port: 'failed', to: 'start', label: 'failed', taken: false }]
+    expect(edges).toHaveLength(2)
+    const wrapper = mount(GcNodeCanvas, { props: { graph: { ...data, edges }, mode: 'view', selectedId: null } })
+    expect(wrapper.findAll('.node-canvas-wire')).toHaveLength(edges.length)
     const forward = wrapper.get('[data-edge-id="start:received"]')
     expect(forward.attributes('marker-end')).toBe('url(#flow-canvas-arrow)')
     expect(forward.attributes('d')).toContain(`L ${data.nodes[1]!.x} ${data.nodes[1]!.y + FLOW_CANVAS.nodeOutputTop}`)
@@ -267,7 +267,7 @@ describe('GcNodeCanvas', () => {
     const width = viewportWidth - frameChromeWidth - FLOW_INSPECTOR_COLLAPSED_WIDTH_PX
     observer!.callback([{ target: host, contentRect: { width, height } } as ResizeObserverEntry], {} as ResizeObserver)
     await nextTick()
-    const { x, y, zoom } = stageTransform(wrapper.get('.node-canvas-stage').attributes('style'))
+    const { x, y, zoom } = stageTransform(wrapper.get('.node-canvas-stage').attributes('style') ?? '')
     const geometryTolerance = 0.001
     expect(zoom).toBeGreaterThan(0)
     if (viewportWidth === 1280) expect(zoom).toBeGreaterThanOrEqual(FLOW_CANVAS.minZoom)
@@ -281,7 +281,7 @@ describe('GcNodeCanvas', () => {
     await wrapper.get(`[aria-label="${CANVAS_ARIA.minimapToggle}"]`).trigger('click')
     await wrapper.get(`[aria-label="${CANVAS_ARIA.zoomToFit}"]`).trigger('click')
     expect(wrapper.find('.node-canvas-minimap').exists()).toBe(true)
-    const withMinimap = stageTransform(wrapper.get('.node-canvas-stage').attributes('style'))
+    const withMinimap = stageTransform(wrapper.get('.node-canvas-stage').attributes('style') ?? '')
     for (const node of data.nodes) {
       expect(withMinimap.x + (node.x + FLOW_CANVAS.nodeWidth) * withMinimap.zoom)
         .toBeLessThanOrEqual(width - FLOW_CANVAS.fitPadding - CANVAS_MINIMAP.width - CANVAS_OVERLAY_INSET + geometryTolerance)

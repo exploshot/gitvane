@@ -420,12 +420,6 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     prompt.value = null
   }
 
-  function dismissOutcome(): void {
-    error.value = null
-    notice.value = null
-    warnings.value = []
-  }
-
   async function submitPrompt(): Promise<void> {
     const opened = prompt.value
     if (opened === null) return
@@ -468,6 +462,6 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     confirmation,
     resetReason, revertReason, mutationReason, upstreamTargets, upstreamReason,
     resetTo, requestResetHard, requestDropCommit, requestRevertCommit, moveCommitDown,
-    openPrompt, submitPrompt, cancelPrompt, dismissOutcome,
+    openPrompt, submitPrompt, cancelPrompt,
   }
 }

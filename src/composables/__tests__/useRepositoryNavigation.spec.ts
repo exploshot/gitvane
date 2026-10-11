@@ -389,7 +389,7 @@ describe('useRepositoryNavigation', () => {
       return { status: 'ready' }
     })
     const status = vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({
-      status: 'ok', data: { snapshot: 'renewed-index', indexedCount: 2, totalCount: 2, isComplete: true },
+      status: 'ok', data: { snapshot: 'renewed-index', refs: [], indexedCount: 2, totalCount: 2, isComplete: true },
     })
     const position = vi.spyOn(commands, 'getCommitPosition').mockImplementation(async (_path, _snapshot, sha) => ({
       status: 'ok', data: sha === rootCommit.sha ? 0 : sha === childCommit.sha ? 1 : null,
@@ -449,7 +449,7 @@ describe('useRepositoryNavigation', () => {
       await vi.waitFor(() => expect(settled).toHaveBeenCalledWith({ status: 'opened' }))
       expect(selectCommit).not.toHaveBeenCalled()
     } finally {
-      finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true } })
+      finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, refs: [], indexedCount: 1, totalCount: 1, isComplete: true } })
     }
     expect(await opening).toEqual({ status: 'opened' })
     await vi.waitFor(() => expect(selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId))
@@ -502,7 +502,7 @@ describe('useRepositoryNavigation', () => {
     expect(repository.historySelection).toEqual({ ...historySelection, loadGeneration: repository.loadGeneration })
     const finishStatus = pendingStatus.resolve
     if (finishStatus === null) throw new Error('The index status request must be pending')
-    finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 2, totalCount: 2, isComplete: true } })
+    finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, refs: [], indexedCount: 2, totalCount: 2, isComplete: true } })
     expect(await opening).toEqual({ status: 'opened' })
     await vi.waitFor(() => expect(repository.historySelection?.sha).toBe(rootCommit.sha))
 
@@ -542,7 +542,7 @@ describe('useRepositoryNavigation', () => {
     expect(await navigation.openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
     const finishStatus = pendingStatus.resolve
     if (finishStatus === null) throw new Error('The old index lookup must be pending')
-    finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true } })
+    finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, refs: [], indexedCount: 1, totalCount: 1, isComplete: true } })
     expect(await first).toEqual({ status: 'opened' })
 
     expect(load).toHaveBeenCalledTimes(2)
@@ -563,7 +563,7 @@ describe('useRepositoryNavigation', () => {
       return { status: 'ready' }
     })
     vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({ status: 'ok', data: {
-      snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true,
+      snapshot: INDEX_SNAPSHOT, refs: [], indexedCount: 1, totalCount: 1, isComplete: true,
     } })
     vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: 0 })
     vi.spyOn(commands, 'getCommitRange').mockResolvedValue({ status: 'ok', data: {
@@ -616,7 +616,7 @@ describe('useRepositoryNavigation', () => {
     expect(load).toHaveBeenCalledTimes(2)
     const finishStatus = pendingStatus.resolve
     if (finishStatus === null) throw new Error('The index status request must be pending')
-    finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 2, totalCount: 2, isComplete: true } })
+    finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, refs: [], indexedCount: 2, totalCount: 2, isComplete: true } })
 
     await vi.waitFor(() => expect(repository.historySelection?.sha).toBe(rootCommit.sha))
     expect(repository.selectedSha).toBe(childCommit.sha)
@@ -652,7 +652,7 @@ describe('useRepositoryNavigation', () => {
 
     const finishStatus = pendingStatus.resolve
     if (finishStatus === null) throw new Error('The index status request must be pending')
-    finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true } })
+    finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, refs: [], indexedCount: 1, totalCount: 1, isComplete: true } })
     await vi.waitFor(() => expect(repository.historySelection?.sha).toBe(rootCommit.sha))
   })
 
@@ -692,7 +692,7 @@ describe('useRepositoryNavigation', () => {
     expect(navigation.activateTab(second)).toBe(true)
     const finishStatus = pendingStatus.resolve
     if (finishStatus === null) throw new Error('The index status request must be pending')
-    finishStatus({ status: 'ok', data: { snapshot: 'renewed-index', indexedCount: 1, totalCount: 1, isComplete: true } })
+    finishStatus({ status: 'ok', data: { snapshot: 'renewed-index', refs: [], indexedCount: 1, totalCount: 1, isComplete: true } })
     expect(await opening).toEqual({ status: 'opened' })
 
     await vi.waitFor(() => expect(repository.resolveTab(first)?.state.historySelection?.sha).toBe(rootCommit.sha))
@@ -740,7 +740,7 @@ describe('useRepositoryNavigation', () => {
     if (clear) repository.selectUncommitted(tabId)
     const finishStatus = pendingStatus.resolve
     if (finishStatus === null) throw new Error('The index status request must be pending')
-    finishStatus({ status: 'ok', data: { snapshot: 'renewed-index', indexedCount: 1, totalCount: 1, isComplete: true } })
+    finishStatus({ status: 'ok', data: { snapshot: 'renewed-index', refs: [], indexedCount: 1, totalCount: 1, isComplete: true } })
     expect(await opening).toEqual({ status: 'opened' })
 
     expect(selectCommit).toHaveBeenCalledTimes(1)
@@ -770,7 +770,7 @@ describe('useRepositoryNavigation', () => {
       })
     })
     const indexStatus = vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({ status: 'ok', data: {
-      snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true,
+      snapshot: INDEX_SNAPSHOT, refs: [], indexedCount: 1, totalCount: 1, isComplete: true,
     } })
     vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: 0 })
     vi.spyOn(commands, 'getCommitRange').mockResolvedValue({ status: 'ok', data: {
@@ -811,11 +811,11 @@ describe('useRepositoryNavigation', () => {
       return { status: 'ready' }
     })
     vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({ status: 'ok', data: {
-      snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 2, isComplete: false,
+      snapshot: INDEX_SNAPSHOT, refs: [], indexedCount: 1, totalCount: 2, isComplete: false,
     } })
     const position = vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: null })
     vi.spyOn(commands, 'getCommitIndexProgress').mockResolvedValue({ status: 'ok', data: {
-      snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 2, isComplete: false,
+      snapshot: INDEX_SNAPSHOT, refs: [], indexedCount: 1, totalCount: 2, isComplete: false,
     } })
     const selectCommit = vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
       repository.selectedSha = sha
@@ -846,12 +846,12 @@ describe('useRepositoryNavigation', () => {
       return { status: 'ready' }
     })
     vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({ status: 'ok', data: {
-      snapshot: 'renewed-index', indexedCount: 1, totalCount: 2, isComplete: false,
+      snapshot: 'renewed-index', refs: [], indexedCount: 1, totalCount: 2, isComplete: false,
     } })
     let complete = false
     const progress = vi.spyOn(commands, 'getCommitIndexProgress').mockImplementation(async () => {
       complete = true
-      return { status: 'ok', data: { snapshot: 'renewed-index', indexedCount: 2, totalCount: 2, isComplete: true } }
+      return { status: 'ok', data: { snapshot: 'renewed-index', refs: [], indexedCount: 2, totalCount: 2, isComplete: true } }
     })
     const position = vi.spyOn(commands, 'getCommitPosition').mockImplementation(async (_path, _snapshot, sha) => {
       if (!complete) return { status: 'ok', data: null }
@@ -898,7 +898,7 @@ describe('useRepositoryNavigation', () => {
     })
     const selectCommit = vi.spyOn(repository, 'selectCommit')
     vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({
-      status: 'ok', data: { snapshot: 'renewed-index', indexedCount: 1, totalCount: 1, isComplete: true },
+      status: 'ok', data: { snapshot: 'renewed-index', refs: [], indexedCount: 1, totalCount: 1, isComplete: true },
     })
     const position = vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: null })
 
@@ -927,7 +927,7 @@ describe('useRepositoryNavigation', () => {
       })
       vi.spyOn(commands, 'getCommitIndexStatus').mockImplementation(async () => failure === 'status'
         ? { status: 'error', error: indexError }
-        : { status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true } })
+        : { status: 'ok', data: { snapshot: INDEX_SNAPSHOT, refs: [], indexedCount: 1, totalCount: 1, isComplete: true } })
       vi.spyOn(commands, 'getCommitPosition').mockImplementation(async () => {
         if (failure === 'rejection') throw new Error(indexError.message)
         return failure === 'position' ? { status: 'error', error: indexError } : { status: 'ok', data: 0 }
@@ -956,7 +956,7 @@ describe('useRepositoryNavigation', () => {
       return { status: 'ready' }
     })
     vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({
-      status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true },
+      status: 'ok', data: { snapshot: INDEX_SNAPSHOT, refs: [], indexedCount: 1, totalCount: 1, isComplete: true },
     })
     vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: 0 })
     const range = vi.spyOn(commands, 'getCommitRange')
@@ -992,7 +992,7 @@ describe('useRepositoryNavigation', () => {
       return { status: 'ready' }
     })
     vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({ status: 'ok', data: {
-      snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true,
+      snapshot: INDEX_SNAPSHOT, refs: [], indexedCount: 1, totalCount: 1, isComplete: true,
     } })
     vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: 0 })
     const range = vi.spyOn(commands, 'getCommitRange')

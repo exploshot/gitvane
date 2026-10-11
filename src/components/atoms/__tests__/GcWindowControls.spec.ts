@@ -96,7 +96,9 @@ describe('Linux window chrome', () => {
     native.minimize.mockRejectedValue('x'.repeat(WINDOW_CHROME_REASON_MAX_LENGTH + 50))
     await wrapper.get(button(copy.minimize)).trigger('click')
     await flushPromises()
-    const text = wrapper.emitted('failure')?.at(-1)?.[0] ?? ''
+    const text = wrapper.emitted('failure')?.at(-1)?.[0]
+    expect(typeof text).toBe('string')
+    if (typeof text !== 'string') throw new Error('Expected a failure message')
     expect(text.length).toBe(WINDOW_CHROME_REASON_MAX_LENGTH + 1)
     expect(text.endsWith('…')).toBe(true)
   })

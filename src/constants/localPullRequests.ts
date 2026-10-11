@@ -22,6 +22,7 @@ export const LOCAL_REVIEW_REPLY_ID_PREFIX = 'reply-'
 export const LOCAL_PULL_REQUEST_LOAD_TOAST_KEY = 'local-pull-requests-load'
 
 export const LOCAL_PULL_REQUEST_COPY = {
+  title: 'Local pull request',
   localBadge: 'Local',
   create: 'Create local pull request',
   createTitle: 'Create a local pull request',

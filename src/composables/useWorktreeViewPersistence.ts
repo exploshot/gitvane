@@ -25,7 +25,7 @@ interface ViewAdapter {
 }
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 const stringOrNull = (value: unknown): boolean => value === null || typeof value === 'string'
-const uint = (value: unknown): boolean => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= VIEW_STATE_MAX_UNSIGNED
+const uint = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= VIEW_STATE_MAX_UNSIGNED
 const comparison = (value: unknown): boolean => value === 'workdirToIndex' || value === 'indexToHead'
 const scrollAnchor = (value: unknown): boolean => value === null || object(value)
   && typeof value.sha === 'string' && value.sha.length > 0 && uint(value.offset) && value.offset < COMMIT_ROW_HEIGHT_PX

@@ -16,7 +16,7 @@ const button = ref<HTMLButtonElement | null>(null)
 
 defineExpose({
   focus: () => button.value?.focus(),
-  scrollIntoView: (options?: ScrollIntoViewOptions) => button.value?.scrollIntoView(options),
+  scrollIntoView: (options?: Parameters<HTMLButtonElement['scrollIntoView']>[0]) => button.value?.scrollIntoView(options),
   element: button,
   getElement: () => button.value,
 })

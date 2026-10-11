@@ -41,7 +41,11 @@ const props = withDefaults(defineProps<{
   activation?: 'automatic' | 'manual'
 }>(), { size: 'default', variant: 'segmented', layout: 'inline', activation: 'automatic' })
 const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
-const tabId = (tab: GcTabOption<T>): T => tab.id ?? tab.value
+function tabId(tab: GcTabOption<T>): T {
+  if (tab.id !== undefined) return tab.id
+  if (tab.value !== undefined) return tab.value
+  throw new Error('Tab has no id or value')
+}
 const focusable = computed(() => {
   const available = props.tabs.filter(tab => !props.disabled && !tab.disabled)
   const selected = available.find(tab => tabId(tab) === props.modelValue)

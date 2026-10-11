@@ -2,7 +2,6 @@
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'

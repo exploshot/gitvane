@@ -21,6 +21,17 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
   const listenerUnavailable = ref(false)
   let request = 0
 
+  watch(result, response => {
+    const path = repositoryPath()
+    if (path === null || path === undefined || response === null) return
+    if (response.state !== 'readError' && response.state !== 'repositoryUnavailable'
+      && (response.state !== 'unavailable' || pathAvailability.value === 'available')) return
+    useMessagesStore().add({ key: `review-ownership:${path}`,
+      identity: { kind: 'review-ownership', subject: path },
+      severity: 'warning', source: REVIEW_ANALYSIS_COPY.ownersTitle,
+      text: REVIEW_ANALYSIS_COPY.ownersUnavailable, detail: response.reason })
+  }, { flush: 'sync' })
+
   const repositoryAvailable = computed(() => {
     const path = repositoryPath()
     if (path === null || path === undefined || pathAvailability.value !== 'available'
@@ -121,12 +132,6 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
           pathAvailability.value = 'available'
         }
         result.value = response
-        if (response.state === 'repositoryUnavailable' || response.state === 'readError') useMessagesStore().add({
-          key: `review-ownership:${readPath}`,
-          identity: { kind: 'review-ownership', subject: readPath },
-          severity: 'warning', source: REVIEW_ANALYSIS_COPY.ownersTitle,
-          text: REVIEW_ANALYSIS_COPY.ownersUnavailable, detail: response.reason,
-        })
         const delay = response.state === 'indexBuilding' || response.state === 'snapshotReplaced'
           ? REVIEW_HOTSPOT_INDEX_POLL_MS
           : standalone || recoveringPath || listenerFailed || response.state === 'readError'
@@ -135,10 +140,6 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
       } catch {
         if (currentRequest === request) {
           result.value = { state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
-          useMessagesStore().add({ key: `review-ownership:${readPath}`,
-            identity: { kind: 'review-ownership', subject: readPath },
-            severity: 'warning', source: REVIEW_ANALYSIS_COPY.ownersTitle,
-            text: REVIEW_ANALYSIS_COPY.ownersUnavailable })
           timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)
         }
       }

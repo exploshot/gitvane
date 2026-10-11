@@ -55,6 +55,20 @@ const showAllRestorePoints = ref(false)
 const expandedRestorePoints = ref<string[]>([])
 const visibleRestorePoints = computed(() => showAllRestorePoints.value ? restorePoints.value : restorePoints.value.slice(0, STACK_RESTORE_POINT_PREVIEW_LIMIT))
 const latestUndoableRestackId = computed(() => timeline.value.find((entry) => entry.kind === 'restack' && entry.state.kind === 'completed' && state.value.restoresByStack[entry.stackId]?.operationId !== entry.id)?.id ?? null)
+const previewActionLabel = computed(() => {
+  if (state.value.previewState === 'loading') return STACK_COPY.buildingPreview
+  if (skippedRows.value.size > 0) return STACK_COPY.retrySkipped
+  if (summaryCounts.value.complete && visibleReconciliationError.value === null && summaryCounts.value.restack > 0) {
+    return STACK_VIEW_COPY.restackBranches(summaryCounts.value.restack)
+  }
+  return STACK_COPY.buildPreview
+})
+
+function requiredSummaryTipOid(branchName: string): string {
+  const tipOid = rowSummary(branchName)?.tipOid
+  if (tipOid === null || tipOid === undefined) throw new Error('Stack branch summary has no tip')
+  return tipOid
+}
 
 function toggleRestorePoint(operationId: string) {
   expandedRestorePoints.value = expandedRestorePoints.value.includes(operationId)
@@ -145,7 +159,7 @@ function toggleRestorePoint(operationId: string) {
                 data-stack-build-preview variant="primary" :disabled="previewBusy || mutationBusy"
                 @click="buildPreview()"
               >
-                {{ state.previewState === 'loading' ? STACK_COPY.buildingPreview : skippedRows.size > 0 ? STACK_COPY.retrySkipped : summaryCounts.complete && visibleReconciliationError === null && summaryCounts.restack > 0 ? STACK_VIEW_COPY.restackBranches(summaryCounts.restack) : STACK_COPY.buildPreview }}
+                {{ previewActionLabel }}
               </GcButton>
               <GcButton
                 data-stack-submission-preview-open variant="secondary"
@@ -180,12 +194,12 @@ function toggleRestorePoint(operationId: string) {
               <span v-if="row.node !== null && branchParent(row.branchName) !== null" :title="branchParent(row.branchName)?.name">{{ STACK_VIEW_COPY.parentBase(branchParent(row.branchName)!.name, '') }}<GcOidToken :oid="branchParent(row.branchName)!.fork" mode="full" /></span>
               <span v-else>{{ STACK_VIEW_COPY.forkPoint('') }}<GcOidToken :oid="stackFork(stack)" mode="full" /></span>
             </template>
-            <template #tip="{ row }"><GcOidToken v-if="row.node === null" :oid="stackFork(stack)" mode="full" /><GcOidToken v-else-if="rowSummary(row.branchName)?.tipOid" :oid="rowSummary(row.branchName)!.tipOid" mode="compact" /></template>
+            <template #tip="{ row }"><GcOidToken v-if="row.node === null" :oid="stackFork(stack)" mode="full" /><GcOidToken v-else-if="rowSummary(row.branchName)?.tipOid" :oid="requiredSummaryTipOid(row.branchName)" mode="compact" /></template>
             <template #ahead-behind="{ row }"><span v-if="row.node !== null && rowSummary(row.branchName)?.unavailable === null">{{ STACK_VIEW_COPY.aheadBehindCompact(rowSummary(row.branchName)!.ahead, rowSummary(row.branchName)!.behind) }}</span></template>
             <template #details="{ row }">
               <div v-if="row.node !== null" class="sp-row-details" :data-stack-row-details="row.branchName">
                 <div class="sp-row-meta">
-                  <span :title="rowSummary(row.branchName)?.tipOid ?? undefined">{{ STACK_VIEW_COPY.tip }} <GcOidToken v-if="rowSummary(row.branchName)?.tipOid" :oid="rowSummary(row.branchName)!.tipOid" mode="compact" /></span>
+                  <span :title="rowSummary(row.branchName)?.tipOid ?? undefined">{{ STACK_VIEW_COPY.tip }} <GcOidToken v-if="rowSummary(row.branchName)?.tipOid" :oid="requiredSummaryTipOid(row.branchName)" mode="compact" /></span>
                   <GcStatusPill v-if="rowSummary(row.branchName)?.checkedOut" tone="success" :label="STACK_ROW_COPY.checkedOut" />
                   <span v-if="rowSummary(row.branchName) && rowSummary(row.branchName)?.unavailable === null" data-stack-ahead-behind>{{ STACK_ROW_COPY.aheadBehind(rowSummary(row.branchName)!.ahead, rowSummary(row.branchName)!.behind) }}</span>
                   <span v-if="rowSummary(row.branchName) && rowSummary(row.branchName)?.unavailable === null" data-stack-change-size>{{ STACK_ROW_COPY.changeSize(rowSummary(row.branchName)!.filesChanged, rowSummary(row.branchName)!.additions, rowSummary(row.branchName)!.deletions) }}</span>

@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
-import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
@@ -121,9 +120,9 @@ describe('GcProviderReview comments tab grouping', () => {
     expect(threads[1]!.props('comments')).toHaveLength(1)
     for (const thread of threads) {
       expect(thread.props('resolveDisabled')).toBe(true)
-      expect(thread.props('resolveDisabledReason')).toBe(draftCopy.resolveUnsupported)
       expect(thread.props('replyDisabled')).toBe(true)
-      expect(thread.props('replyDisabledReason')).toBe(draftCopy.replyRequiresDiff)
+      expect(thread.text()).not.toContain(draftCopy.resolveUnsupported)
+      expect(thread.text()).not.toContain(draftCopy.replyRequiresDiff)
     }
     wrapper.unmount()
   })

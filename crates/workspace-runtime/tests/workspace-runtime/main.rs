@@ -16,6 +16,8 @@ mod agent_run_io;
 mod agent_run_microvm;
 #[path = "../agent_runs.rs"]
 mod agent_runs;
+#[path = "../agent_settings.rs"]
+mod agent_settings;
 #[path = "../agent_tooling.rs"]
 mod agent_tooling;
 #[path = "../app_data_run_directory.rs"]

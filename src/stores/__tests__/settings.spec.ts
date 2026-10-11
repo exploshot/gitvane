@@ -1,12 +1,12 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { DEFAULT_UI_FONT_SIZE_PX, SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
+import { AGENT_SETTINGS_MAX_CONCURRENCY, DEFAULT_UI_FONT_SIZE_PX, SANDBOX_MAX_CPU, SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 import { useToastStore } from '@/stores/toasts'
 
 const commands = vi.hoisted(() => ({
-  getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), getWorkspaceSession: vi.fn(), saveWorkspaceSession: vi.fn(),
+  getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), getWorkspaceSession: vi.fn(), saveWorkspaceSession: vi.fn(), getAgentSettingsStatus: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -20,6 +20,7 @@ beforeEach(() => {
   commands.getStoreIdentity.mockResolvedValue({ status: 'ok', data: null })
   commands.getApplicationIdentity.mockResolvedValue({ status: 'ok', data: { name: 'GitVane', version: '1.0.0' } })
   commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: { tabs: [], activeTabId: null } })
+  commands.getAgentSettingsStatus.mockResolvedValue({ status: 'ok', data: { codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: 'microVm', fallbackReason: null, mcpEndpointEnabled: false, mcpEndpointAddress: null } })
 })
 
 describe('settings store', () => {
@@ -44,6 +45,27 @@ describe('settings store', () => {
     expect(await settings.setKeyboardBinding('repo-fetch', 'Mod+Alt+KeyY')).toBe(true)
     expect(await settings.resetKeyboardBindings()).toBe(true)
     expect(settings.settings.keyboard.bindings).toEqual({})
+  })
+  it('persists role CLIs and concurrency with runtime bounds', async () => {
+    const settings = useSettingsStore()
+    expect(await settings.setAgentCli('reviewerCli', 'claudeCode')).toBe(true)
+    expect(await settings.setMaxConcurrentAgents(3)).toBe(true)
+    expect(settings.settings.agents.reviewerCli).toBe('claudeCode')
+    expect(settings.settings.agents.maxConcurrentAgents).toBe(3)
+    expect(await settings.setMaxConcurrentAgents(AGENT_SETTINGS_MAX_CONCURRENCY + 1)).toBe(false)
+    expect(commands.saveAppSettings).toHaveBeenCalledTimes(2)
+  })
+
+  it('persists sandbox limits and reads effective state', async () => {
+    const settings = useSettingsStore()
+    expect(await settings.setAgentNetworkPolicy('off')).toBe(true)
+    expect(await settings.setSandboxLimit('runtimeSeconds', 120)).toBe(true)
+    expect(await settings.setSandboxLimit('cpuCount', SANDBOX_MAX_CPU + 1)).toBe(false)
+    await settings.loadAgentStatus()
+    expect(settings.settings.sandboxing.networkPolicy).toBe('off')
+    expect(settings.settings.sandboxing.runtimeSeconds).toBe(120)
+    expect(settings.agentStatus?.effectiveBackend).toBe('microVm')
+    expect(commands.saveAppSettings).toHaveBeenCalledTimes(2)
   })
   it('uses the Rust default when a persisted font size is omitted', async () => {
     commands.getAppSettings.mockResolvedValueOnce({

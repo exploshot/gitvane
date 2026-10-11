@@ -14,7 +14,7 @@ use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_accounts::initialize_model_pool;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
-use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
+use workspace_runtime::agent_runs::{RunMcpHost, RunServices};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
 
@@ -204,7 +204,7 @@ pub fn initialize_run_services(
             Arc::clone(&store),
             scheduler,
             leases,
-            DEFAULT_RUN_CAPACITY,
+            shared_types::durable::MAX_CONCURRENT_AGENTS as usize,
             launch,
         )?
     } else {
@@ -213,7 +213,7 @@ pub fn initialize_run_services(
             Arc::clone(&store),
             scheduler,
             leases,
-            DEFAULT_RUN_CAPACITY,
+            shared_types::durable::MAX_CONCURRENT_AGENTS as usize,
             launch,
         )?
     }
@@ -245,8 +245,23 @@ pub fn initialize_run_services(
         .and_then(|bundle| {
             bundle
                 .map(|bundle| {
+                    let base_limits = bundle.limits();
+                    let settings_store = Arc::clone(&store);
+                    let limits_loader = Arc::new(move || {
+                        let settings = workspace_runtime::operational_settings::app_settings(
+                            settings_store.as_ref(),
+                        )?;
+                        workspace_runtime::agent_run_microvm::limits_for_app_settings(
+                            base_limits,
+                            &settings.sandboxing,
+                        )
+                    });
                     bundle.runner(store, gateway).map(|runner| {
-                        Arc::new(runner.with_selected_cli_profile(Arc::clone(&profile_loader)))
+                        Arc::new(
+                            runner
+                                .with_selected_cli_profile(Arc::clone(&profile_loader))
+                                .with_limits_loader(limits_loader),
+                        )
                     })
                 })
                 .transpose()

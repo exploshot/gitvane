@@ -285,6 +285,106 @@ fn valid_keyboard_chord(chord: &str) -> bool {
     true
 }
 
+pub const MIN_CONCURRENT_AGENTS: u32 = 1;
+pub const MAX_CONCURRENT_AGENTS: u32 = 16;
+pub const DEFAULT_CONCURRENT_AGENTS: u32 = 4;
+pub const MIN_AGENT_VCPUS: u8 = 1;
+pub const MAX_AGENT_VCPUS: u8 = 8;
+pub const DEFAULT_AGENT_VCPUS: u8 = 2;
+pub const MIN_AGENT_MEMORY_BYTES: u64 = 512 * 1024 * 1024;
+pub const MAX_AGENT_MEMORY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+pub const DEFAULT_AGENT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
+pub const MIN_AGENT_RUNTIME_SECONDS: u64 = 1;
+pub const MAX_AGENT_RUNTIME_SECONDS: u64 = 24 * 60 * 60;
+pub const DEFAULT_AGENT_RUNTIME_SECONDS: u64 = 3600;
+pub const MIN_AGENT_OUTPUT_BYTES: u64 = 1;
+pub const MAX_AGENT_OUTPUT_BYTES: u64 = 1024 * 1024 * 1024;
+pub const DEFAULT_AGENT_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentCli {
+    #[default]
+    Codex,
+    ClaudeCode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct AgentsSettings {
+    pub reviewer_cli: AgentCli,
+    pub feature_cli: AgentCli,
+    pub conflict_cli: AgentCli,
+    pub max_concurrent_agents: u32,
+}
+
+impl Default for AgentsSettings {
+    fn default() -> Self {
+        Self {
+            reviewer_cli: AgentCli::Codex,
+            feature_cli: AgentCli::Codex,
+            conflict_cli: AgentCli::Codex,
+            max_concurrent_agents: DEFAULT_CONCURRENT_AGENTS,
+        }
+    }
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum IsolationBackendPreference {
+    #[default]
+    MicroVm,
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentNetworkPolicy {
+    Off,
+    #[default]
+    Allowlist,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct SandboxingSettings {
+    pub isolation_backend: IsolationBackendPreference,
+    pub network_policy: AgentNetworkPolicy,
+    pub cpu_count: u8,
+    pub memory_bytes: u64,
+    pub runtime_seconds: u64,
+    pub output_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSettingsStatus {
+    pub codex_installed: bool,
+    pub claude_code_installed: bool,
+    pub effective_backend: Option<crate::agent_runtime::IsolationClass>,
+    pub fallback_reason: Option<shared_errors::MicroVmRefusal>,
+    pub mcp_endpoint_enabled: bool,
+    pub mcp_endpoint_address: Option<String>,
+}
+
+impl Default for SandboxingSettings {
+    fn default() -> Self {
+        Self {
+            isolation_backend: IsolationBackendPreference::MicroVm,
+            network_policy: AgentNetworkPolicy::Allowlist,
+            cpu_count: DEFAULT_AGENT_VCPUS,
+            memory_bytes: DEFAULT_AGENT_MEMORY_BYTES,
+            runtime_seconds: DEFAULT_AGENT_RUNTIME_SECONDS,
+            output_bytes: DEFAULT_AGENT_OUTPUT_BYTES,
+        }
+    }
+}
+
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
 )]
@@ -299,6 +399,10 @@ pub struct AppSettings {
     pub performance: PerformanceSettings,
     #[serde(default)]
     pub keyboard: KeyboardSettings,
+    #[serde(default)]
+    pub agents: AgentsSettings,
+    #[serde(default)]
+    pub sandboxing: SandboxingSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

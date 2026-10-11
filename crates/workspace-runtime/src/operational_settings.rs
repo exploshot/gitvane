@@ -1,10 +1,45 @@
 use shared_errors::{Error, Result};
+use shared_types::AgentCli;
 use shared_types::AppSettings;
+use shared_types::agent_runtime::RunKind;
+use shared_types::durable::{
+    MAX_AGENT_MEMORY_BYTES, MAX_AGENT_OUTPUT_BYTES, MAX_AGENT_RUNTIME_SECONDS, MAX_AGENT_VCPUS,
+    MAX_CONCURRENT_AGENTS, MIN_AGENT_MEMORY_BYTES, MIN_AGENT_OUTPUT_BYTES,
+    MIN_AGENT_RUNTIME_SECONDS, MIN_AGENT_VCPUS, MIN_CONCURRENT_AGENTS,
+};
 use shared_types::durable::{MAX_UI_FONT_SIZE_PX, MIN_UI_FONT_SIZE_PX};
 
 const MAX_KEYBOARD_BINDINGS: usize = 128;
 const MAX_KEYBOARD_ID_BYTES: usize = 80;
 const MAX_KEYBOARD_CHORD_BYTES: usize = 80;
+
+pub fn validate_agent_settings(settings: &AppSettings) -> Result<()> {
+    if !(MIN_CONCURRENT_AGENTS..=MAX_CONCURRENT_AGENTS)
+        .contains(&settings.agents.max_concurrent_agents)
+        || !(MIN_AGENT_VCPUS..=MAX_AGENT_VCPUS).contains(&settings.sandboxing.cpu_count)
+        || !(MIN_AGENT_MEMORY_BYTES..=MAX_AGENT_MEMORY_BYTES)
+            .contains(&settings.sandboxing.memory_bytes)
+        || !(MIN_AGENT_RUNTIME_SECONDS..=MAX_AGENT_RUNTIME_SECONDS)
+            .contains(&settings.sandboxing.runtime_seconds)
+        || !(MIN_AGENT_OUTPUT_BYTES..=MAX_AGENT_OUTPUT_BYTES)
+            .contains(&settings.sandboxing.output_bytes)
+    {
+        return Err(Error::Validation {
+            reason: "agent settings exceed runtime limits".to_owned(),
+        });
+    }
+    Ok(())
+}
+pub fn cli_for_role(settings: &AppSettings, kind: RunKind) -> Result<AgentCli> {
+    match kind {
+        RunKind::Author => Ok(settings.agents.feature_cli),
+        RunKind::Reviewer => Ok(settings.agents.reviewer_cli),
+        RunKind::Conflict => Ok(settings.agents.conflict_cli),
+        RunKind::LocalTask => {
+            Err(Error::Validation { reason: "local tasks have no default agent CLI".to_owned() })
+        }
+    }
+}
 
 fn validate_appearance(settings: &AppSettings) -> Result<()> {
     if !(MIN_UI_FONT_SIZE_PX..=MAX_UI_FONT_SIZE_PX).contains(&settings.appearance.font_size_px) {
@@ -40,14 +75,15 @@ pub fn app_settings(store: &store::SqlStore) -> Result<AppSettings> {
     match store::get_app_settings(store)? {
         Some(settings) => {
             validate_appearance(&settings)?;
+            validate_agent_settings(&settings)?;
             Ok(settings)
         }
         None => Ok(AppSettings::default()),
     }
 }
-
 pub fn save_app_settings(store: &store::SqlStore, settings: &AppSettings) -> Result<()> {
     validate_appearance(settings)?;
+    validate_agent_settings(settings)?;
     settings.review_order.validated()?;
     settings.dependency_insights.validated()?;
     store::put_app_settings(store, settings)

@@ -5,8 +5,8 @@ import { defaultReviewOrderRules } from '@/constants/reviewOrder'
 import { KEYBOARD_BINDING_COPY, KEYBOARD_SHORTCUTS, keyboardBindingConflict, setActiveKeyboardBindings, validKeyboardChord } from '@/constants/keyboardShortcuts'
 import { DEFAULT_PERFORMANCE_SETTINGS, PERFORMANCE_COPY, PERFORMANCE_FIELDS } from '@/constants/performance'
 import type { PerformanceKey } from '@/constants/performance'
-import { ACCENT_DOCUMENT_ATTRIBUTE, CONTENT_WIDTH_DOCUMENT_ATTRIBUTE, DEFAULT_UI_FONT_SIZE_PX, DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, FIRST_SESSION_COUNT_SEQUENCE, MAX_UI_FONT_SIZE_PX, MIN_UI_FONT_SIZE_PX, SETTINGS_COPY, SETTINGS_TOAST_KEYS, THEME_DOCUMENT_ATTRIBUTE, THEME_PREFERENCE_DOCUMENT_ATTRIBUTE, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
-import type { AppSettings, ApplicationIdentity, AppearanceTheme, BranchIntegrationDefault, StoreIdentity, SurfaceDensity } from '@/types/generated/bindings'
+import { ACCENT_DOCUMENT_ATTRIBUTE, AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, AGENT_SETTINGS_MIN_CONCURRENCY, AGENT_SETTINGS_COPY, CONTENT_WIDTH_DOCUMENT_ATTRIBUTE, DEFAULT_UI_FONT_SIZE_PX, DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, FIRST_SESSION_COUNT_SEQUENCE, MAX_UI_FONT_SIZE_PX, MIN_UI_FONT_SIZE_PX, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SANDBOX_MAX_MEMORY_BYTES, SANDBOX_MAX_OUTPUT_BYTES, SANDBOX_MAX_RUNTIME_SECONDS, SANDBOX_MIN_CPU, SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MIN_OUTPUT_BYTES, SANDBOX_MIN_RUNTIME_SECONDS, SETTINGS_COPY, SETTINGS_TOAST_KEYS, THEME_DOCUMENT_ATTRIBUTE, THEME_PREFERENCE_DOCUMENT_ATTRIBUTE, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
+import type { AgentSettingsStatus, AppSettings, ApplicationIdentity, AppearanceTheme, BranchIntegrationDefault, StoreIdentity, SurfaceDensity } from '@/types/generated/bindings'
 import { commands } from '@/api/ipcCommands'
 import { useToastStore } from '@/stores/toasts'
 
@@ -14,6 +14,8 @@ interface SettingsStoreState {
   settings: AppSettings
   store: StoreIdentity | null
   application: ApplicationIdentity | null
+  agentStatus: AgentSettingsStatus | null
+  agentStatusLoading: boolean
   loaded: boolean
   loading: boolean
   saving: boolean
@@ -40,6 +42,8 @@ function defaultSettings(): AppSettings {
     branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true },
     performance: { ...DEFAULT_PERFORMANCE_SETTINGS },
     keyboard: { bindings: {} },
+    agents: { reviewerCli: 'codex', featureCli: 'codex', conflictCli: 'codex', maxConcurrentAgents: AGENT_SETTINGS_DEFAULT_CONCURRENCY },
+    sandboxing: { isolationBackend: 'microVm', networkPolicy: 'allowlist', cpuCount: SANDBOX_DEFAULT_CPU, memoryBytes: SANDBOX_DEFAULT_MEMORY_BYTES, runtimeSeconds: SANDBOX_DEFAULT_RUNTIME_SECONDS, outputBytes: SANDBOX_DEFAULT_OUTPUT_BYTES },
   }
 }
 
@@ -82,6 +86,8 @@ export const useSettingsStore = defineStore('settings', {
     settings: defaultSettings(),
     store: null,
     application: null,
+    agentStatus: null,
+    agentStatusLoading: false,
     loaded: false,
     loading: false,
     saving: false,
@@ -118,6 +124,48 @@ export const useSettingsStore = defineStore('settings', {
     },
   },
   actions: {
+    async loadAgentStatus(): Promise<void> {
+      const toasts = useToastStore()
+      this.agentStatusLoading = true
+      try {
+        const result = await commands.getAgentSettingsStatus()
+        if (result.status === 'error') throw result.error
+        this.agentStatus = result.data
+        toasts.remove(SETTINGS_TOAST_KEYS.agentStatus)
+      } catch {
+        this.agentStatus = null
+        toasts.show({ key: SETTINGS_TOAST_KEYS.agentStatus, kind: 'error', message: AGENT_SETTINGS_COPY.statusFailed })
+      } finally {
+        this.agentStatusLoading = false
+      }
+    },
+    setAgentCli(role: 'reviewerCli' | 'featureCli' | 'conflictCli', cli: AppSettings['agents']['reviewerCli']): Promise<boolean> {
+      return this.persist(current => ({ ...current, agents: { ...current.agents, [role]: cli } }))
+    },
+    setMaxConcurrentAgents(value: number): Promise<boolean> {
+      if (!Number.isInteger(value) || value < AGENT_SETTINGS_MIN_CONCURRENCY || value > AGENT_SETTINGS_MAX_CONCURRENCY) {
+        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: AGENT_SETTINGS_COPY.invalidValue })
+        return Promise.resolve(false)
+      }
+      return this.persist(current => ({ ...current, agents: { ...current.agents, maxConcurrentAgents: value } }))
+    },
+    setAgentNetworkPolicy(value: AppSettings['sandboxing']['networkPolicy']): Promise<boolean> {
+      return this.persist(current => ({ ...current, sandboxing: { ...current.sandboxing, networkPolicy: value } }))
+    },
+    setSandboxLimit(key: 'cpuCount' | 'memoryBytes' | 'runtimeSeconds' | 'outputBytes', value: number): Promise<boolean> {
+      const bounds = {
+        cpuCount: [SANDBOX_MIN_CPU, SANDBOX_MAX_CPU],
+        memoryBytes: [SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MAX_MEMORY_BYTES],
+        runtimeSeconds: [SANDBOX_MIN_RUNTIME_SECONDS, SANDBOX_MAX_RUNTIME_SECONDS],
+        outputBytes: [SANDBOX_MIN_OUTPUT_BYTES, SANDBOX_MAX_OUTPUT_BYTES],
+      } as const
+      const [minimum, maximum] = bounds[key]
+      if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
+        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: AGENT_SETTINGS_COPY.invalidValue })
+        return Promise.resolve(false)
+      }
+      return this.persist(current => ({ ...current, sandboxing: { ...current.sandboxing, [key]: value } }))
+    },
     initializeAppearance(): void {
       applyAppearance(this.settings.appearance)
     },

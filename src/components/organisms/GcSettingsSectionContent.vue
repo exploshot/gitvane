@@ -6,6 +6,8 @@ import GcSettingsEngine from '@/components/organisms/GcSettingsEngine.vue'
 import GcSettingsModelProviders from '@/components/organisms/GcSettingsModelProviders.vue'
 import GcSettingsKeyboard from '@/components/organisms/GcSettingsKeyboard.vue'
 import GcSettingsPerformance from '@/components/organisms/GcSettingsPerformance.vue'
+import GcSettingsAgents from '@/components/organisms/GcSettingsAgents.vue'
+import GcSettingsSandboxing from '@/components/organisms/GcSettingsSandboxing.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
@@ -89,8 +91,10 @@ function saveFontSize(): void {
   <GcSettingsKeyboard v-else-if="section.id === 'keyboard'" />
   <GcSettingsEngine v-else-if="section.id === 'engine'" />
   <GcSettingsAccounts v-else-if="section.id === 'accounts'" />
+  <GcSettingsAgents v-else-if="section.id === 'agents'" />
   <GcSettingsModelProviders v-else-if="section.id === 'providers'" />
   <GcSettingsPerformance v-else-if="section.id === 'performance'" />
+  <GcSettingsSandboxing v-else-if="section.id === 'sandboxing'" />
   <GcSettingsGroup v-else-if="section.id === 'storage'" :title="SETTINGS_DETAIL_COPY.storeGroup">
     <template v-if="store">
       <div v-for="field in SETTINGS_STORE_FIELDS" :key="field.key" class="gc-settings-row">

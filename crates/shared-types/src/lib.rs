@@ -329,9 +329,10 @@ pub use branch_integration::{
 };
 
 pub use durable::{
-    AppSettings, AppearanceAccent, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
+    AgentCli, AgentNetworkPolicy, AgentSettingsStatus, AgentsSettings, AppSettings, AppearanceAccent, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
     BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, GeneralSettings,
-    KeyboardSettings, PerformanceSettings, StoreIdentity, SurfaceDensity, WorkspaceReview,
+    IsolationBackendPreference,
+    KeyboardSettings, PerformanceSettings, SandboxingSettings, StoreIdentity, SurfaceDensity, WorkspaceReview,
     WorkspaceSession, WorkspaceTab,
 };
 

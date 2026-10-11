@@ -9,6 +9,7 @@ use providers::egress::{
     PinnedHttpsTransport, ProfileCredentials, Resolver, SystemResolver,
 };
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_types::AgentNetworkPolicy;
 use shared_types::account_registry::AccountId;
 use shared_types::microvm::{EgressDenyReason, EgressHost};
 use std::collections::HashMap;
@@ -127,6 +128,10 @@ impl SessionGateway for ProviderSessionGateway {
         }
         let egress = match &self.profile_store {
             Some(store) => {
+                let network =
+                    workspace_runtime::operational_settings::app_settings(store.as_ref())?
+                        .sandboxing
+                        .network_policy;
                 let profiles = store::list_provider_profiles(store)?;
                 if !profiles.unavailable.is_empty() {
                     return Err(denied());
@@ -137,6 +142,10 @@ impl SessionGateway for ProviderSessionGateway {
                     &registry,
                     account_id,
                 )?;
+                let policy = match network {
+                    AgentNetworkPolicy::Off => EgressPolicy::new(Vec::new()),
+                    AgentNetworkPolicy::Allowlist => policy,
+                };
                 Arc::new(SessionEgress {
                     service: EgressService::new(policy),
                     credentials: Arc::new(credentials),

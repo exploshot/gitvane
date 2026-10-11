@@ -42,9 +42,9 @@ export const SETTINGS_SECTIONS = [
   { id: 'signing', label: 'Commit signing', group: 'git', comingSoon: true },
   { id: 'worktrees', label: 'Worktrees', group: 'git', comingSoon: true },
   { id: 'accounts', label: 'Git host accounts', group: 'connections', comingSoon: false },
-  { id: 'agents', label: 'Agents & MCP', group: 'orchestration', comingSoon: true },
+  { id: 'agents', label: 'Agents & MCP', group: 'orchestration', comingSoon: false },
   { id: 'providers', label: 'Model providers', group: 'orchestration', comingSoon: false },
-  { id: 'sandboxing', label: 'Sandboxing', group: 'orchestration', comingSoon: true },
+  { id: 'sandboxing', label: 'Sandboxing', group: 'orchestration', comingSoon: false },
   { id: 'storage', label: 'Storage & cache', group: 'system', comingSoon: false },
   { id: 'performance', label: 'Performance', group: 'system', comingSoon: false },
   { id: 'about', label: 'About', group: 'system', comingSoon: false },
@@ -116,7 +116,66 @@ export const SETTINGS_TOAST_KEYS = {
   identityRead: 'settings-identity-read',
   session: 'settings-session',
   sessionRead: 'settings-session-read',
+  agentStatus: 'settings-agent-status',
 } as const
+
+export const AGENT_SETTINGS_MIN_CONCURRENCY = 1
+export const AGENT_SETTINGS_MAX_CONCURRENCY = 16
+export const AGENT_SETTINGS_DEFAULT_CONCURRENCY = 4
+export const AGENT_CONCURRENCY_CONTROL_ID = 'agent-concurrency'
+export const SANDBOX_MIN_CPU = 1
+export const SANDBOX_MAX_CPU = 8
+export const SANDBOX_DEFAULT_CPU = 2
+export const SANDBOX_MIN_MEMORY_BYTES = 512 * 1024 * 1024
+export const SANDBOX_MAX_MEMORY_BYTES = 8 * 1024 * 1024 * 1024
+export const SANDBOX_DEFAULT_MEMORY_BYTES = 1024 * 1024 * 1024
+export const SANDBOX_MIN_RUNTIME_SECONDS = 1
+export const SANDBOX_MAX_RUNTIME_SECONDS = 24 * 60 * 60
+export const SANDBOX_DEFAULT_RUNTIME_SECONDS = 3600
+export const SANDBOX_MIN_OUTPUT_BYTES = 1
+export const SANDBOX_MAX_OUTPUT_BYTES = 1024 * 1024 * 1024
+export const SANDBOX_DEFAULT_OUTPUT_BYTES = 64 * 1024 * 1024
+export const AGENT_CLI_OPTIONS = [
+  { value: 'codex', label: 'Codex' },
+  { value: 'claudeCode', label: 'Claude Code' },
+] as const
+export const AGENT_NETWORK_OPTIONS = [
+  { value: 'off', label: 'Off' },
+  { value: 'allowlist', label: 'Allowlist' },
+] as const
+export const AGENT_SETTINGS_COPY = {
+  cliGroup: 'Default agent CLI by role',
+  reviewer: 'Reviewer', feature: 'Feature', conflict: 'Conflict',
+  concurrencyGroup: 'Agent scheduler',
+  concurrency: 'Maximum concurrent agents',
+  concurrencyHint: `From ${AGENT_SETTINGS_MIN_CONCURRENCY} to ${AGENT_SETTINGS_MAX_CONCURRENCY}. Applies to queued runs and flow authors.`,
+  mcpGroup: 'MCP endpoint', endpoint: 'Address', endpointState: 'State',
+  endpointUnavailable: 'No persistent MCP endpoint is shipped with the app.',
+  unavailable: 'Unavailable',
+  installed: 'Installed on host', missing: 'Not installed on host',
+  statusFailed: 'Could not read agent runtime state.',
+  invalidValue: 'The value is outside the supported range.',
+  apply: 'Apply',
+} as const
+export const SANDBOX_SETTINGS_COPY = {
+  backendGroup: 'Isolation', backend: 'Preferred backend', microVm: 'MicroVM',
+  effective: 'Effective backend', osSandbox: 'OS sandbox', unavailable: 'Unavailable',
+  osSandboxHint: 'An active repository must opt in to OS sandbox agents.',
+  fallback: 'Fallback reason',
+  networkGroup: 'Network', network: 'Agent network policy',
+  networkHint: 'The OS sandbox always blocks network. The microVM uses the configured provider allowlist.',
+  limitsGroup: 'MicroVM resource limits', cpu: 'CPU cores', memory: 'Memory bytes',
+  runtime: 'Wall-clock seconds', output: 'Output bytes',
+  processRuntime: 'The wall-clock limit also applies to OS-sandboxed agent processes.',
+  apply: 'Apply',
+} as const
+export const SANDBOX_FALLBACK_REASONS: Readonly<Record<string, string>> = {
+  missingKvm: 'KVM is unavailable on this host.',
+  missingEntitlement: 'Virtualization entitlement is unavailable on this host.',
+  userNamespaceDenied: 'User namespaces are denied on this host.',
+  insufficientIsolation: 'The host does not meet the microVM isolation requirements.',
+  guestLayerUnavailable: 'The packaged guest image is unavailable.',
+}
 
 export const THEME_DOCUMENT_ATTRIBUTE = 'gcTheme'
 export const THEME_PREFERENCE_DOCUMENT_ATTRIBUTE = 'gcThemePreference'
@@ -159,7 +218,7 @@ export const SETTINGS_DESCRIPTIONS = {
   signing: 'Configure the identity used to sign commits.',
   worktrees: 'Manage defaults for isolated repository worktrees.',
   accounts: 'Connect or disconnect GitHub and GitLab accounts used for repository issues and pull requests.',
-  agents: 'Configure concurrent agents and their Model Context Protocol connections.',
+  agents: 'Choose agent CLIs, concurrency and inspect MCP availability.',
   providers: 'Manage model providers and their connections.',
   sandboxing: 'Configure the boundaries for agent execution.',
   storage: 'Inspect the local cache database and its current record counts.',

@@ -50,6 +50,7 @@ async getPoolHistoryRetention() : Promise<Result<PoolHistoryRetentionOutcome, Ip
 async setPoolHistoryRetention(settings: PoolHistoryRetentionSettings) : Promise<Result<PoolHistoryRetentionOutcome, IpcError>> {
 async readAgentArtifactChunk(artifactId: string, offset: number, maxBytes: number) : Promise<Result<AgentArtifactChunk, IpcError>> {
 async getModelProviderSnapshot() : Promise<Result<ModelProviderSnapshot, IpcError>> {
+async getAgentSettingsStatus() : Promise<Result<AgentSettingsStatus, IpcError>> {
 async addModelProviderAccount(profile: AccountProfile, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
 async removeModelProviderAccount(accountId: string, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
 async reorderModelProviderAccounts(accountIds: string[], expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {

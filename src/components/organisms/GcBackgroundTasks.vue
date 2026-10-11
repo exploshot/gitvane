@@ -13,7 +13,7 @@ import {
   BACKGROUND_TASK_ANNOUNCE_MS, BACKGROUND_TASK_COPY as copy, BACKGROUND_TASK_ELAPSED_TICK_MS, BACKGROUND_TASK_PERCENT,
 } from '@/constants/backgroundTasks'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
-import { CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS } from '@/constants/contextMenu'
+import { CONTEXT_MENU_GEOMETRY } from '@/constants/contextMenu'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTask } from '@/stores/backgroundTasks'
 
@@ -76,16 +76,9 @@ function place(): void {
   panelLeft.value = Math.max(margin, Math.min(rect.left, window.innerWidth - element.offsetWidth - margin))
 }
 
-function onOutside(event: Event): void {
-  if (event.target instanceof Node
-    && (panel.value?.contains(event.target) === true || trigger.value?.getElement()?.contains(event.target) === true)) return
-  close()
-}
-
 function onResize(): void { close() }
 
 function removeListeners(): void {
-  document.removeEventListener('pointerdown', onOutside)
   window.removeEventListener('resize', onResize)
   if (tick !== undefined) clearInterval(tick)
   tick = undefined
@@ -104,7 +97,6 @@ async function show(): Promise<void> {
   open.value = true
   now.value = Date.now()
   tick = setInterval(() => { now.value = Date.now() }, BACKGROUND_TASK_ELAPSED_TICK_MS)
-  document.addEventListener('pointerdown', onOutside)
   window.addEventListener('resize', onResize)
   await nextTick()
   if (!open.value) return
@@ -115,12 +107,6 @@ async function show(): Promise<void> {
 function toggle(): void {
   if (open.value) close(true)
   else void show()
-}
-
-function onTriggerKeydown(event: KeyboardEvent): void {
-  if (!open.value || event.key !== CONTEXT_MENU_KEYS.dismiss) return
-  event.preventDefault()
-  close(true)
 }
 
 function onPanelKeydown(event: KeyboardEvent): void {
@@ -140,7 +126,7 @@ onBeforeUnmount(() => {
       aria-haspopup="dialog" :aria-expanded="open" :aria-controls="open ? panelId : undefined"
       :aria-label="`${copy.trigger}: ${summary}`"
       class="min-w-0"
-      @click="toggle" @keydown="onTriggerKeydown"
+      @click="toggle"
     >
       <template v-if="current !== null">
         <GcIcon v-if="current.phase === 'running'" name="spinner" size="tiny" class="motion-safe:animate-spin" aria-hidden="true" />

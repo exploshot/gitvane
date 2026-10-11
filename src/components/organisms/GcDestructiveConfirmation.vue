@@ -93,10 +93,10 @@ watch([() => props.operation, () => props.consequence], () => {
 
 
 
-      <div class="flex gap-gc-8">
-        <GcButton autofocus variant="primary" data-ui="destructive-confirmation.cancel" @click="emit('cancel')">{{ DESTRUCTIVE_CONFIRMATION_COPY.cancel }}</GcButton>
-        <GcButton :disabled="confirmDisabled" data-ui="destructive-confirmation.confirm" @click="emit('confirm')">{{ DESTRUCTIVE_CONFIRMATION_COPY.confirm }}</GcButton>
-      </div>
     </div>
+    <template #actions>
+      <GcButton autofocus data-ui="destructive-confirmation.cancel" @click="emit('cancel')">{{ DESTRUCTIVE_CONFIRMATION_COPY.cancel }}</GcButton>
+      <GcButton variant="primary" :disabled="confirmDisabled" data-ui="destructive-confirmation.confirm" @click="emit('confirm')">{{ DESTRUCTIVE_CONFIRMATION_COPY.confirm }}</GcButton>
+    </template>
   </GcModal>
 </template>

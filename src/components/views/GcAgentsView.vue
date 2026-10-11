@@ -454,16 +454,18 @@ const {
               data-ui="agent-author.instructions"
             />
           </label>
-          <GcButton
-            variant="primary"
-            :disabled="authorPending || authorTitle.trim().length === 0 || instructions.trim().length === 0"
-            data-ui="agent-author.start"
-            @click="startAuthor"
-          >
-            {{ AGENT_RUN_COPY.authorStart }}
-          </GcButton>
         </template>
       </div>
+      <template #actions>
+        <GcButton @click="taskModalOpen = false">{{ AGENT_RUN_COPY.cancel }}</GcButton>
+        <GcButton
+          v-if="agentRuns.phase === 'ready' && repository.repoPath !== null && repository.localBranches.some(branch => branch.isHead)"
+          variant="primary"
+          :disabled="authorPending || authorTitle.trim().length === 0 || instructions.trim().length === 0"
+          data-ui="agent-author.start"
+          @click="startAuthor"
+        >{{ AGENT_RUN_COPY.authorStart }}</GcButton>
+      </template>
     </GcModal>
   </div>
 </template>

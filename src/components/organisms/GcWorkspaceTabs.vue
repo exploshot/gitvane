@@ -5,7 +5,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
+import GcMenuButton from '@/components/molecules/GcMenuButton.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcWorkspaceTab from '@/components/organisms/GcWorkspaceTab.vue'
 import { useOpenRepository } from '@/composables/useOpenRepository'

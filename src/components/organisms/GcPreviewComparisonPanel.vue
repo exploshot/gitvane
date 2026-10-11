@@ -349,10 +349,10 @@ defineExpose({
     </div>
     <GcModal v-if="confirmingOverwrite && !stale && !repositoryUnavailable" open role="alertdialog" :title="copy.overwriteTitle" @close="confirmingOverwrite = false">
       <p>{{ copy.overwriteDescription }}</p>
-      <div class="flex gap-gc-8">
+      <template #actions>
         <GcButton data-ui="preview.cancel-overwrite" variant="secondary" autofocus @click="confirmingOverwrite = false">{{ copy.cancelOverwrite }}</GcButton>
         <GcButton data-ui="preview.confirm-overwrite" variant="primary" :disabled="copying || beforeSessionBlocked" @click="copyConfiguration">{{ copy.confirmOverwrite }}</GcButton>
-      </div>
+      </template>
     </GcModal>
   </aside>
 </template>

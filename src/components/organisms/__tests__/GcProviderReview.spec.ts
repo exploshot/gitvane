@@ -278,6 +278,9 @@ describe('GcProviderReview single submit surface (NGG-232 M6)', () => {
     commands.discardReviewDraft.mockResolvedValue({ status: 'ok', data: null })
     wrapper.vm.requestDiscardReview()
     await wrapper.vm.$nextTick()
+    expect(wrapper.get('.gc-modal-actions').findAll('button').map(button => button.text())).toEqual([
+      draftCopy.keepEditing, draftCopy.discardReviewConfirm,
+    ])
     const confirmButton = wrapper.get('.discard-review-confirm').findAll('button').find(button => button.text() === draftCopy.discardReviewConfirm)!
     await confirmButton.trigger('click')
     await Promise.resolve()

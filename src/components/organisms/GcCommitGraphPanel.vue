@@ -458,11 +458,11 @@ async function onSelect(sha: string): Promise<void> {
           <GcTextarea :value="prompt?.annotation" data-ui="commit-prompt.annotation" rows="3" class="w-full rounded border border-bd bg-bg px-gc-6 py-gc-4 text-gc-13 text-tx" @input="setPromptAnnotation" />
         </label>
         
-        <div class="flex gap-gc-8">
-          <GcButton data-ui="commit-prompt.cancel" @click="prompt = null">{{ HISTORY_ACTION_COPY.cancel }}</GcButton>
-          <GcButton variant="primary" data-ui="commit-prompt.submit" :disabled="commits.pending.value" @click="submitPrompt">{{ promptCopy?.submit }}</GcButton>
-        </div>
       </div>
+      <template #actions>
+        <GcButton data-ui="commit-prompt.cancel" @click="prompt = null">{{ HISTORY_ACTION_COPY.cancel }}</GcButton>
+        <GcButton variant="primary" data-ui="commit-prompt.submit" :disabled="commits.pending.value" @click="submitPrompt">{{ promptCopy?.submit }}</GcButton>
+      </template>
     </GcModal>
     <GcDestructiveConfirmation
       v-if="confirmation.state.value !== null"

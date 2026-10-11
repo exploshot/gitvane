@@ -4,7 +4,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -19,6 +19,7 @@ import type { FeedbackKind, FeedbackReporter } from '@/types/generated/bindings'
 import { useMessagesStore } from '@/stores/messages'
 
 const open = ref(false)
+const formId = `feedback-form-${useId()}`
 const loading = ref(false)
 const sending = ref(false)
 const anonymous = ref(FEEDBACK_ANONYMOUS_DEFAULT)
@@ -86,7 +87,7 @@ async function submit(): Promise<void> {
     <GcIcon name="file" size="utility" />
   </GcButton>
   <GcModal :open="open" :title="copy.title" @close="close">
-    <form v-if="!receipt" class="flex min-w-0 flex-col gap-gc-12" @submit.prevent="submit">
+    <form v-if="!receipt" :id="formId" class="flex min-w-0 flex-col gap-gc-12" @submit.prevent="submit">
       <p class="text-gc-12 text-tx2">{{ copy.privacy }}</p>
       <label class="flex items-center gap-gc-6"><GcCheckbox v-model="anonymous" :label="copy.anonymous" :disabled="sending" data-ui="feedback.anonymous" />{{ copy.anonymous }}</label>
       <p v-if="anonymous" class="text-gc-12 text-tx2">{{ copy.anonymousHint }}</p>
@@ -98,8 +99,10 @@ async function submit(): Promise<void> {
       <p v-if="loading" role="status">{{ copy.loading }}</p>
 
       <GcButton size="text" variant="accent" v-if="kinds.length === 0 && !loading" type="button"  @click="load">{{ copy.retry }}</GcButton>
-      <GcButton size="sm" variant="primary" type="submit" :disabled="sending || loading || kinds.length === 0 || !emailValid">{{ sending ? copy.sending : copy.send }}</GcButton>
     </form>
-    <GcButton size="sm" type="button" :disabled="sending" class="mt-gc-12" @click="close">{{ copy.close }}</GcButton>
+    <template #actions>
+      <GcButton size="sm" type="button" :disabled="sending" @click="close">{{ copy.close }}</GcButton>
+      <GcButton v-if="!receipt" size="sm" variant="primary" type="submit" :form="formId" :disabled="sending || loading || kinds.length === 0 || !emailValid">{{ sending ? copy.sending : copy.send }}</GcButton>
+    </template>
   </GcModal>
 </template>

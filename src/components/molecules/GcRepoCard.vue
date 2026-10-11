@@ -5,7 +5,7 @@ import { useId } from 'vue'
 
 import { DASHBOARD_ROW_COPY, WORKSPACE_COPY } from '@/constants/dashboard'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
+import GcMenuButton from '@/components/molecules/GcMenuButton.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 
 withDefaults(defineProps<{

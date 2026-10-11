@@ -4,6 +4,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcModal from '@/components/atoms/GcModal.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcKeyCap from '@/components/atoms/GcKeyCap.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
@@ -62,7 +63,7 @@ function requestCancel(): void {
 function confirmDiscard(): void { confirmingDiscard.value = false; emit('cancel') }
 function keepEditing(): void { confirmingDiscard.value = false }
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Escape') return
+  if (event.key !== 'Escape' || event.defaultPrevented) return
   event.preventDefault()
   requestCancel()
 }
@@ -75,14 +76,14 @@ defineExpose({ focus: () => textarea.value?.focus() })
 
 <template>
   <div class="rv-composer" :class="{ 'rv-composer--inline': inline }" data-ui="pr-comment-composer" @keydown="onKeydown">
-    <div v-if="confirmingDiscard" class="rv-composer-confirm" role="alertdialog" :aria-label="copy.discardTitle">
+    <GcModal :open="confirmingDiscard" inline role="alertdialog" :title="copy.discardTitle" panel-class="rv-composer-confirm" @close="keepEditing">
       <p>{{ copy.discardBody }}</p>
-      <div class="rv-composer-confirm-actions">
+      <template #actions>
         <GcButton @click="keepEditing">{{ copy.keepEditing }}</GcButton>
         <GcButton variant="primary" @click="confirmDiscard">{{ copy.discardConfirm }}</GcButton>
-      </div>
-    </div>
-    <template v-else>
+      </template>
+    </GcModal>
+    <template v-if="!confirmingDiscard">
       <header v-if="inline" class="rv-composer-inline-header">
         <strong>{{ copy.addComment }}</strong>
         <span v-if="contextLabel">{{ contextLabel }}</span>
@@ -126,7 +127,5 @@ defineExpose({ focus: () => textarea.value?.focus() })
 .rv-composer-preview :deep(code) { background: var(--gc-elev2); padding: 0 var(--gc-size-4); border-radius: var(--gc-size-3); }
 .rv-composer-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--gc-size-8); }
 .rv-composer-status { margin-left: auto; color: var(--gc-tx3); font-size: var(--gc-size-11); }
-.rv-composer-confirm { display: grid; gap: var(--gc-size-8); font-size: var(--gc-size-12); }
-.rv-composer-confirm-actions { display: flex; justify-content: flex-end; gap: var(--gc-size-8); }
 .rv-composer-error { color: var(--gc-red); font-size: var(--gc-size-12); }
 </style>

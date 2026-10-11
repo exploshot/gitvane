@@ -8,7 +8,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } fro
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
+import GcMenuButton from '@/components/molecules/GcMenuButton.vue'
+import GcPopover from '@/components/molecules/GcPopover.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
@@ -96,17 +97,11 @@ function positionPanel(): void {
   panelHeight.value = Math.max(0, window.innerHeight - panelTop.value - viewportMargin)
   positioned.value = true
 }
-function onOutside(event: Event): void {
-  if (event.target instanceof Node && root.value?.contains(event.target)) return
-  close(false)
-}
 function onScroll(event: Event): void {
   if (event.target instanceof Node && panel.value?.contains(event.target)) return
   positionPanel()
 }
 function removeListeners(): void {
-  document.removeEventListener('pointerdown', onOutside)
-  document.removeEventListener('focusin', onOutside)
   document.removeEventListener('scroll', onScroll, true)
   window.removeEventListener('resize', positionPanel)
 }
@@ -192,8 +187,6 @@ watch(active, value => {
   positioned.value = false
   removeListeners()
   if (value === null) return
-  document.addEventListener('pointerdown', onOutside)
-  document.addEventListener('focusin', onOutside)
   document.addEventListener('scroll', onScroll, true)
   window.addEventListener('resize', positionPanel)
 }, { flush: 'sync' })
@@ -238,7 +231,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="root" data-ui="repo.commands" :data-busy="busy ? 'true' : undefined" class="repository-commands" @keydown.esc.stop.prevent="close()">
+  <div ref="root" data-ui="repo.commands" :data-busy="busy ? 'true' : undefined" class="repository-commands">
     <div v-for="group in compact ? REPOSITORY_COMMAND_COMPACT_GROUPS : REPOSITORY_COMMAND_GROUPS" :key="group.label" role="group" :aria-label="copy[group.label]" class="command-group">
       <template v-for="kind in group.commands" :key="kind">
         <GcTooltip v-slot="{ describedBy }" :text="copy[kind]">
@@ -265,7 +258,7 @@ onBeforeUnmount(() => {
         <template #panel><GcButton unstyled v-for="kind in REPOSITORY_COMMAND_NETWORK_MENU_KINDS" :key="kind" type="button" role="menuitem" :data-ui="`repo.overflow.${kind}`" :disabled="commandDisabled(kind)" @click="openFromMenu(kind)">{{ copy[kind] }}</GcButton></template>
       </GcMenuButton>
     </div>
-    <section v-if="active" :id="panelId" ref="panel" class="command-panel" :style="panelStyle" :aria-label="copy[active]">
+    <GcPopover v-if="active" inline :id="panelId" :anchor="trigger" :label="copy[active]" :aria-label="copy[active]" class="command-panel" :style="panelStyle" @element="panel = $event" @close="close()">
       <header><GcSectionHeader variant="panel" :title="copy[active]"><template #actions><GcButton size="control" variant="quiet" type="button" @click="close()">{{ copy.close }}</GcButton></template></GcSectionHeader></header>
 
       <GcCommitComposer v-if="active === 'commit'" />
@@ -310,7 +303,7 @@ onBeforeUnmount(() => {
         <template v-else><p v-if="branchUnavailable || repository.branchesLoaded">{{ branchLabel }}</p><p>{{ copy.pushHint }}</p></template>
         <GcButton size="sm" class="self-end" type="submit" :disabled="busy || remotesLoading || !remote || active === 'push' && !repository.currentBranch">{{ copy[active] }}</GcButton>
       </form>
-    </section>
+    </GcPopover>
   </div>
 </template>
 
@@ -331,7 +324,7 @@ onBeforeUnmount(() => {
 .command-pending::before { content: ''; width: var(--gc-size-6); height: var(--gc-size-6); border-radius: var(--gc-round); background: var(--gc-amber); }
 .repository-commands > span { color: var(--gc-tx2); font-size: var(--gc-size-11); }
 input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: 1px; }
-.command-panel { position: fixed; z-index: 40; box-sizing: border-box; overflow: auto; overscroll-behavior: contain; white-space: normal; padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); box-shadow: 0 var(--gc-size-8) var(--gc-size-24) var(--gc-shadow); }
+.command-panel { position: fixed; z-index: 40; box-sizing: border-box; overflow: auto; overscroll-behavior: contain; white-space: normal; padding: var(--gc-size-12); }
 header { display: flex; align-items: center; justify-content: space-between; }
 form { display: flex; flex-direction: column; gap: var(--gc-size-8); margin-top: var(--gc-size-8); }
 label { display: flex; flex-direction: column; gap: var(--gc-size-4); min-width: 0; }

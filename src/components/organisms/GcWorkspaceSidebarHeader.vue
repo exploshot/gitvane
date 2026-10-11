@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
-import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
+import GcMenuButton from '@/components/molecules/GcMenuButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { EXPLORER_COPY } from '@/constants/explorer'

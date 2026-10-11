@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
+import GcMenuButton from '@/components/molecules/GcMenuButton.vue'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { PREVIEW_COPY } from '@/constants/preview'
 import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'

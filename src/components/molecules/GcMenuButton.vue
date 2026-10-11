@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, useId } from 'vue'
 
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcPopover from '@/components/molecules/GcPopover.vue'
 import { focusableWithin, trapTab } from '@/composables/useFocusTrap'
 import { CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS } from '@/constants/contextMenu'
 
@@ -15,7 +17,7 @@ const props = withDefaults(defineProps<{
 defineSlots<{ default(): unknown; panel(): unknown }>()
 
 const open = ref(false)
-const trigger = ref<HTMLElement | null>(null)
+const trigger = ref<InstanceType<typeof GcButton> | null>(null)
 const panel = ref<HTMLElement | null>(null)
 const panelId = `gc-menu-button-${useId()}`
 const panelTop = ref(0)
@@ -27,7 +29,7 @@ function menuItems(): HTMLElement[] {
 }
 
 function place(): void {
-  const anchor = trigger.value
+  const anchor = trigger.value?.getElement() ?? null
   const element = panel.value
   if (anchor === null || element === null) return
   const rect = anchor.getBoundingClientRect()
@@ -38,16 +40,15 @@ function place(): void {
 }
 
 function removeListeners(): void {
-  document.removeEventListener('pointerdown', onOutside)
   document.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', dismiss)
   document.removeEventListener('scroll', onScroll, true)
 }
 
-function dismiss(): void { close() }
+function dismiss(): void { close(true) }
 
 function triggerMoved(): boolean {
-  const anchor = trigger.value
+  const anchor = trigger.value?.getElement() ?? null
   if (anchor === null || !anchor.isConnected || anchorRect === null) return true
   const current = anchor.getBoundingClientRect()
   return current.top !== anchorRect.top || current.left !== anchorRect.left
@@ -56,7 +57,7 @@ function triggerMoved(): boolean {
 
 function onScroll(event: Event): void {
   if (event.target instanceof Node && panel.value?.contains(event.target) === true) return
-  if (triggerMoved()) close()
+  if (triggerMoved()) close(true)
 }
 
 function close(restore = false): void {
@@ -64,14 +65,8 @@ function close(restore = false): void {
   open.value = false
   removeListeners()
   if (!restore || !wasOpen) return
-  const invoker = trigger.value
+  const invoker = trigger.value?.getElement() ?? null
   if (invoker !== null && invoker.isConnected) invoker.focus()
-}
-
-function onOutside(event: Event): void {
-  if (event.target instanceof Node
-    && (panel.value?.contains(event.target) === true || trigger.value?.contains(event.target) === true)) return
-  close()
 }
 
 function focusAt(index: number): void {
@@ -86,11 +81,6 @@ function focusAt(index: number): void {
 
 function onKeydown(event: KeyboardEvent): void {
   if (!open.value) return
-  if (event.key === CONTEXT_MENU_KEYS.dismiss) {
-    event.preventDefault()
-    close(true)
-    return
-  }
   const elements = menuItems()
   const active = document.activeElement
   const index = active instanceof HTMLElement ? elements.indexOf(active) : -1
@@ -120,8 +110,7 @@ function onKeydown(event: KeyboardEvent): void {
 async function show(): Promise<void> {
   if (props.disabled || open.value) return
   open.value = true
-  anchorRect = trigger.value?.getBoundingClientRect() ?? null
-  document.addEventListener('pointerdown', onOutside)
+  anchorRect = trigger.value?.getElement()?.getBoundingClientRect() ?? null
   document.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', dismiss)
   document.addEventListener('scroll', onScroll, true)
@@ -161,17 +150,16 @@ defineExpose({ close })
 
 <template>
   <div class="relative inline-flex">
-    <button
-      ref="trigger" type="button" data-ui="menu-button.trigger" :disabled="disabled"
+    <GcButton
+      unstyled ref="trigger" type="button" data-ui="menu-button.trigger" :disabled="disabled"
       aria-haspopup="menu" :aria-expanded="open" :aria-controls="open ? panelId : undefined" :aria-label="label"
       class="inline-flex items-center justify-center focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed"
       :class="triggerClass" @click="toggle" @keydown="onTriggerKeydown"
     >
       <slot />
-    </button>
-    <Teleport to="body">
-      <div
-        v-if="open" :id="panelId" ref="panel" role="menu" tabindex="-1" :aria-label="label"
+    </GcButton>
+    <GcPopover
+        :open="open" :anchor="trigger?.getElement()" :id="panelId" :label="label" role="menu" :aria-label="label"
         data-ui="menu-button.panel"
         class="fixed overflow-auto rounded-gc-6 border border-bd bg-panel p-gc-4 text-tx shadow-lg"
         :class="panelClass"
@@ -182,10 +170,10 @@ defineExpose({ close })
           maxHeight: `calc(100vh - ${CONTEXT_MENU_GEOMETRY.viewportMargin * 2}px)`,
           zIndex: CONTEXT_MENU_GEOMETRY.layer,
         }"
+        @element="panel = $event" @close="close(true)"
         @click.capture="onPanelClick"
       >
         <slot name="panel" />
-      </div>
-    </Teleport>
+    </GcPopover>
   </div>
 </template>

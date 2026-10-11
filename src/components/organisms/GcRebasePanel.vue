@@ -6,6 +6,7 @@ import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcModal from '@/components/atoms/GcModal.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcRebaseStep from '@/components/molecules/GcRebaseStep.vue'
@@ -96,13 +97,13 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
           </template>
         </div>
         <GcConflictResolutionPanel v-if="sequencerPath !== null" :repo-path="sequencerPath" class="min-h-0" />
-        <GcIsland v-if="session.abortConfirmation" role="alertdialog" :aria-label="REBASE_COPY.abort" class="flex flex-col gap-gc-8 p-gc-12" @keydown.esc="rebase.cancelAbort(repoPath)">
+        <GcModal v-if="session.abortConfirmation" open role="alertdialog" :title="REBASE_COPY.abort" @close="rebase.cancelAbort(repoPath)">
           <p class="break-all font-mono text-gc-12 text-tx2">{{ session.abortConfirmation.pause.sequencerPath }}</p>
-          <div class="flex gap-gc-8">
+          <template #actions>
             <GcButton autofocus data-rebase-abort-cancel @click="rebase.cancelAbort(repoPath)">{{ REBASE_COPY.cancelAbort }}</GcButton>
-            <GcButton :disabled="session.busy" data-rebase-abort-confirm @click="rebase.confirmAbort(repoPath)">{{ REBASE_COPY.confirmAbort }}</GcButton>
-          </div>
-        </GcIsland>
+            <GcButton variant="primary" :disabled="session.busy" data-rebase-abort-confirm @click="rebase.confirmAbort(repoPath)">{{ REBASE_COPY.confirmAbort }}</GcButton>
+          </template>
+        </GcModal>
         <fieldset :disabled="session.busy || !!session.execution?.pause || session.executionFailed || loadState !== 'ready'" class="flex flex-col gap-gc-8">
           <label class="flex flex-col gap-gc-4 text-gc-12 text-tx2">
             {{ REBASE_COPY.upstream }}

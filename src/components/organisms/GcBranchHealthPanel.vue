@@ -249,10 +249,10 @@ async function deleteSelected(): Promise<void> {
       </GcIsland>
       <GcModal v-if="confirming" open role="alertdialog" :title="copy.confirmDelete" @close="confirming = false">
         <p class="text-gc-13">{{ copy.confirm(selectedEntries.length) }}</p>
-        <div class="mt-gc-12 flex justify-end gap-gc-8">
+        <template #actions>
           <GcButton @click="confirming = false">{{ copy.cancel }}</GcButton>
           <GcButton variant="danger" data-ui="branch-health.confirm-delete" :disabled="deleting || selectedEntries.length === 0" @click="deleteSelected">{{ copy.confirmDelete }}</GcButton>
-        </div>
+        </template>
       </GcModal>
     </template>
   </section>

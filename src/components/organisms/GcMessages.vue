@@ -33,15 +33,9 @@ function place(): void {
   panelLeft.value = Math.max(margin, Math.min(rect.left, window.innerWidth - element.offsetWidth - margin))
 }
 
-function onOutside(event: Event): void {
-  if (event.target instanceof Node && (panel.value?.contains(event.target) || trigger.value?.getElement()?.contains(event.target))) return
-  close()
-}
-
 function onResize(): void { close() }
 
 function removeListeners(): void {
-  document.removeEventListener('pointerdown', onOutside)
   window.removeEventListener('resize', onResize)
 }
 
@@ -55,7 +49,6 @@ function close(restore = false): void {
 async function show(): Promise<void> {
   open.value = true
   store.markRead()
-  document.addEventListener('pointerdown', onOutside)
   window.addEventListener('resize', onResize)
   await nextTick()
   if (!open.value) return
@@ -91,7 +84,7 @@ onBeforeUnmount(removeListeners)
     <GcButton size="trigger" variant="trigger" ref="trigger" type="button" data-ui="messages.trigger" aria-haspopup="dialog"
       :aria-expanded="open" :aria-controls="open ? panelId : undefined"
       :aria-label="`${copy.trigger}: ${copy.unread(unread.error, unread.warning, unread.info)}`"
-      @click="toggle" @keydown.esc="close(true)"
+      @click="toggle"
     >
       <GcIcon name="warning" size="tiny" aria-hidden="true" />
       <span>{{ copy.trigger }}</span>

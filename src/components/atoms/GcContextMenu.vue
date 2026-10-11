@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
 
 import { focusableWithin, trapTab } from '@/composables/useFocusTrap'
+import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import { CONTEXT_MENU_COPY, CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS, withoutEmptySeparatorGroups } from '@/constants/contextMenu'
 import type { ContextMenuAction, ContextMenuCommand } from '@/constants/contextMenu'
 
@@ -16,6 +17,7 @@ const top = ref(0)
 const panel = ref<HTMLElement | null>(null)
 const trigger = ref<HTMLElement | null>(null)
 const requested = ref({ x: 0, y: 0 })
+const reasonPrefix = `gc-menu-reason-${useId()}`
 let anchorRect: DOMRect | null = null
 
 function menuItems(): HTMLElement[] {
@@ -52,24 +54,22 @@ function close(restore = false): void {
 
 function onOutside(event: Event): void {
   if (event.target instanceof Node && panel.value?.contains(event.target) === true) return
-  close()
+  close(true)
 }
 
 function onScroll(event: Event): void {
   if (event.target instanceof Node && panel.value?.contains(event.target) === true) return
   const anchor = trigger.value
   if (anchor === null || !anchor.isConnected || anchorRect === null) {
-    close()
+    close(true)
     return
   }
   const rect = anchor.getBoundingClientRect()
   if (rect.left !== anchorRect.left || rect.top !== anchorRect.top
-    || rect.right !== anchorRect.right || rect.bottom !== anchorRect.bottom) close()
+    || rect.right !== anchorRect.right || rect.bottom !== anchorRect.bottom) close(true)
 }
 
-function onViewportChange(): void {
-  close()
-}
+function onViewportChange(): void { close(true) }
 
 function focusAt(index: number): void {
   const elements = menuItems()
@@ -171,18 +171,18 @@ onBeforeUnmount(() => close())
       >
         <template v-for="action in visibleActions" :key="action.id">
           <div v-if="action.kind === 'separator'" role="separator" class="my-gc-4 border-t border-bd" />
-            <button v-else-if="action.kind === 'disabled'"
-              type="button" role="menuitem" aria-disabled="true"
+            <GcMenuItem v-else-if="action.kind === 'disabled'"
+              unavailable :aria-describedby="`${reasonPrefix}-${action.id}`"
               class="block w-full cursor-not-allowed rounded-gc-4 px-gc-8 py-gc-6 text-left text-gc-12 opacity-dimmed"
               :class="action.destructive ? 'text-red' : 'text-tx'"
-            >{{ action.label }}</button>
-          <button
+            >{{ action.label }}</GcMenuItem>
+          <GcMenuItem
             v-else
-            type="button" role="menuitem"
             class="block w-full rounded-gc-4 px-gc-8 py-gc-6 text-left text-gc-12 hover:bg-elev"
             :class="action.destructive ? 'text-red' : 'text-tx'"
             @click="choose(action)"
-          >{{ action.label }}</button>
+          >{{ action.label }}</GcMenuItem>
+          <span v-if="action.kind === 'disabled'" :id="`${reasonPrefix}-${action.id}`" class="sr-only">{{ action.reason }}</span>
         </template>
       </div>
     </Teleport>

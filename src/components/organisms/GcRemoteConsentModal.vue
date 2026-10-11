@@ -151,16 +151,16 @@ async function onApprove(): Promise<void> {
       </template>
 
 
-      <div class="flex gap-gc-8">
-        <GcButton autofocus data-ui="remote-consent.decline" variant="secondary" :disabled="granting" :aria-label="copy.declineLabel" @click="onDecline">{{ copy.decline }}</GcButton>
-        <GcButton
-          data-ui="remote-consent.approve" variant="primary" :disabled="request === null || preparing || granting || !matchesRequest(target)"
-          :aria-busy="granting" :aria-label="copy.approve" @click="onApprove"
-        >
-          <GcIcon v-if="granting" name="spinner" size="control" class="animate-spin" />
-          {{ granting ? copy.approving : copy.approve }}
-        </GcButton>
-      </div>
     </div>
+    <template #actions>
+      <GcButton autofocus data-ui="remote-consent.decline" variant="secondary" :disabled="granting" :aria-label="copy.declineLabel" @click="onDecline">{{ copy.decline }}</GcButton>
+      <GcButton
+        data-ui="remote-consent.approve" variant="primary" :disabled="request === null || preparing || granting || !matchesRequest(target)"
+        :aria-busy="granting" :aria-label="copy.approve" @click="onApprove"
+      >
+        <GcIcon v-if="granting" name="spinner" size="control" class="animate-spin" />
+        {{ granting ? copy.approving : copy.approve }}
+      </GcButton>
+    </template>
   </GcModal>
 </template>

@@ -64,10 +64,6 @@ function close(): void {
       <GcSegmentedControl class="mt-gc-8" :label="copy.title(selected, integration.choice.preview.sourceRef, integration.choice.candidate.targetRef)"
         :model-value="selected" :options="options" :disabled="integration.pending" selection-role="radiogroup" layout="stacked" native-radio
         @update:model-value="selected = $event" />
-      <div class="mt-gc-12 flex gap-gc-8">
-        <GcButton size="compact" :disabled="integration.pending" @click="close">{{ copy.cancel }}</GcButton>
-        <GcButton size="compact" data-integration-confirm :disabled="integration.pending || reason(selected) !== null" @click="integration.run(selected)">{{ copy.confirm }}</GcButton>
-      </div>
     </template>
     <template v-else-if="integration.outcome?.kind === 'applied'">
       <p id="integration-result-commit-list-label" data-integration-commit-list-label class="mt-gc-8">
@@ -82,21 +78,26 @@ function close(): void {
         {{ copy.moreCommits(integration.movedCommitCount - integration.movedCommitIds.length) }}
       </GcButton>
       <p class="mt-gc-8 font-mono text-gc-11" data-integration-undo>{{ copy.undoReference(integration.outcome.undoRef) }}</p>
-      <div class="mt-gc-12 flex gap-gc-8">
-        <GcButton size="compact" data-integration-undo-action :disabled="integration.pending" @click="integration.undo()">{{ copy.undo }}</GcButton>
-        <GcButton size="compact" :disabled="integration.pending" @click="close">{{ copy.dismiss }}</GcButton>
-      </div>
     </template>
     <template v-else-if="integration.outcome?.kind === 'undone'">
-      <GcButton size="compact" class="mt-gc-12" @click="close">{{ copy.dismiss }}</GcButton>
     </template>
     <template v-else-if="integration.outcome?.kind === 'conflicted'">
       
       <p v-for="path in integration.outcome.paths" :key="path" class="font-mono text-gc-11">{{ path }}</p>
-      <GcButton size="compact" class="mt-gc-12" data-integration-inspect-conflicts @click="emit('inspectConflicts', integration.outcome.worktreePath, integration.outcome.sourceWorktreePath); close()">{{ copy.inspectConflicts }}</GcButton>
     </template>
     <template v-else-if="integration.error !== null">
-      <GcButton size="compact" class="mt-gc-12" @click="close">{{ copy.dismiss }}</GcButton>
+    </template>
+    <template #actions>
+      <template v-if="integration.choice !== null">
+        <GcButton size="compact" :disabled="integration.pending" @click="close">{{ copy.cancel }}</GcButton>
+        <GcButton size="compact" variant="primary" data-integration-confirm :disabled="integration.pending || reason(selected) !== null" @click="integration.run(selected)">{{ copy.confirm }}</GcButton>
+      </template>
+      <template v-else-if="integration.outcome?.kind === 'applied'">
+        <GcButton size="compact" data-integration-undo-action :disabled="integration.pending" @click="integration.undo()">{{ copy.undo }}</GcButton>
+        <GcButton size="compact" variant="primary" :disabled="integration.pending" @click="close">{{ copy.dismiss }}</GcButton>
+      </template>
+      <GcButton v-else-if="integration.outcome?.kind === 'conflicted'" size="compact" variant="primary" data-integration-inspect-conflicts @click="emit('inspectConflicts', integration.outcome.worktreePath, integration.outcome.sourceWorktreePath); close()">{{ copy.inspectConflicts }}</GcButton>
+      <GcButton v-else size="compact" variant="primary" @click="close">{{ copy.dismiss }}</GcButton>
     </template>
   </GcModal>
 </template>

@@ -15,7 +15,6 @@ import { useOpenRepository } from '@/composables/useOpenRepository'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { MODAL_ROOT_SELECTOR } from '@/constants/modal'
 import { SWITCHER_COPY as copy, SWITCHER_GEOMETRY as geometry } from '@/constants/repositorySwitchers'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
@@ -64,9 +63,6 @@ function occupiedPath(branch: BranchRef): string | null {
   return repository.worktreeRows.find(row => row.worktree.branchName === branch.name && row.worktree.path !== repository.repoPath)?.worktree.path ?? null
 }
 function removeListeners(): void {
-  document.removeEventListener('pointerdown', outside)
-  document.removeEventListener('focusin', outside)
-  document.removeEventListener('keydown', escape)
   window.removeEventListener('resize', dismiss)
 }
 function close(restore = false): void {
@@ -76,17 +72,6 @@ function close(restore = false): void {
   if (restore && button?.isConnected) button.focus()
 }
 function dismiss(): void { close() }
-function outside(event: Event): void {
-  const target = event.target
-  if (!(target instanceof Node) || panel.value?.contains(target) || repositoryButton.value?.getElement()?.contains(target) || branchButton.value?.getElement()?.contains(target)) return
-  if (target instanceof Element && target.closest(MODAL_ROOT_SELECTOR) !== null) return
-  close()
-}
-function escape(event: KeyboardEvent): void {
-  if (event.key !== 'Escape' || event.defaultPrevented) return
-  event.preventDefault()
-  close(true)
-}
 async function toggle(kind: 'repositories' | 'branches'): Promise<void> {
   if (active.value === kind) { close(true); return }
   close()
@@ -100,9 +85,6 @@ async function toggle(kind: 'repositories' | 'branches'): Promise<void> {
   query.value = ''
   worktreeOpenError.value = null
   active.value = kind
-  document.addEventListener('pointerdown', outside)
-  document.addEventListener('focusin', outside)
-  document.addEventListener('keydown', escape)
   window.addEventListener('resize', dismiss)
   await nextTick()
   search.value?.focus()

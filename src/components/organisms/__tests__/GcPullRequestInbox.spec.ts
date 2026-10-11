@@ -101,6 +101,10 @@ describe('GcPullRequestInbox', () => {
     expect(wrapper.get('[data-ui="pr-inbox.filter"]').isVisible()).toBe(true)
     expect(wrapper.get('[data-ui="pr-inbox.filter"]').classes()).toContain('gc-island')
     expect(wrapper.get('[data-ui="pr-inbox.filter-title"]').classes()).toContain('gc-text-input-surface')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+    expect(wrapper.find('[data-ui="pr-inbox.filter"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(toggle.element)
   })
 
   it('publishes one message and one toast for a failed inbox load', async () => {

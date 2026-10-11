@@ -42,6 +42,19 @@ describe('GcModal', () => {
     expect(document.getElementById(labelledBy ?? '')?.textContent).toBe(TITLE)
   })
 
+  it('places secondary and primary actions in a right-aligned footer', async () => {
+    const wrapper = mount(GcModal, {
+      attachTo: document.body,
+      props: { open: true, title: TITLE },
+      slots: { actions: '<button data-secondary>Cancel</button><button data-primary>Discard</button>' },
+    })
+    await nextTick()
+    const footer = dialog().querySelector<HTMLElement>('.gc-modal-actions')
+    expect(footer).not.toBeNull()
+    expect([...dialog().querySelectorAll('.gc-modal-actions button')].map(button => button.textContent)).toEqual(['Cancel', 'Discard'])
+    wrapper.unmount()
+  })
+
   it('moves focus to the first control when it opens', async () => {
     open()
     await nextTick()

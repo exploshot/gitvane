@@ -75,11 +75,11 @@ async function confirmRevoke(): Promise<void> {
     <GcModal v-if="pendingRevoke !== null" open role="alertdialog" :title="copy.confirmTitle(pendingRevoke.canonicalPath)" @close="cancelRevoke">
       <div class="flex flex-col gap-gc-12">
         <p data-ui="repo.grants.confirm.body" class="text-gc-13 text-tx">{{ copy.confirmBody }}</p>
-        <div class="flex gap-gc-8">
-          <GcButton data-ui="repo.grants.confirm.cancel" variant="secondary" autofocus @click="cancelRevoke">{{ copy.confirmCancel }}</GcButton>
-          <GcButton data-ui="repo.grants.confirm.confirm" variant="primary" :disabled="revokingIdentity !== null" @click="confirmRevoke">{{ copy.confirmConfirm }}</GcButton>
-        </div>
       </div>
+      <template #actions>
+        <GcButton data-ui="repo.grants.confirm.cancel" variant="secondary" autofocus @click="cancelRevoke">{{ copy.confirmCancel }}</GcButton>
+        <GcButton data-ui="repo.grants.confirm.confirm" variant="primary" :disabled="revokingIdentity !== null" @click="confirmRevoke">{{ copy.confirmConfirm }}</GcButton>
+      </template>
     </GcModal>
   </section>
 </template>

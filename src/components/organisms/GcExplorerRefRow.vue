@@ -2,7 +2,7 @@
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
-import { computed, inject, toRef } from 'vue'
+import { computed, inject, toRef, useId } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { graphPinFor, toggleGraphPin } from '@/composables/graphPin'
@@ -41,6 +41,7 @@ import { HISTORY_ACTION_COPY, RESET_ACTION_IDS, RESET_MODE_BY_ACTION } from '@/c
 import type { BranchRef } from '@/types/generated/bindings'
 
 const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string]; createBranch: [sha: string]; checkoutBranch: [target: string]; createWorktree: [branch: string] }>()
+const promptFormId = `branch-action-form-${useId()}`
 const props = withDefaults(defineProps<{ branch: BranchRef; label?: string | null; worktrees?: ExplorerWorktree[]; divergence?: ExplorerDivergence | null; treeItem?: ExplorerTreeItemAttrs | null }>(), { label: null, worktrees: () => [], divergence: null, treeItem: null })
 
 const repository = useRepositoryStore()
@@ -311,11 +312,11 @@ async function chooseContextAction(action: string): Promise<void> {
     <GcModal v-if="branchRemoval !== null" open :title="branchCopy.removeLinkedBranchTitle" @close="actions.cancelBranchRemoval()">
       <div class="flex flex-col gap-gc-8">
         <p>{{ branchCopy.removeLinkedBranchBody(branchRemoval.request.branchName, branchRemoval.worktreePath) }}</p>
-        <div class="flex gap-gc-8">
-          <GcButton :disabled="pending" @click="actions.cancelBranchRemoval()">{{ HISTORY_ACTION_COPY.cancel }}</GcButton>
-          <GcButton variant="primary" :disabled="pending" data-ui="branch-action.confirm-removal" @click="actions.confirmBranchRemoval()">{{ branchCopy.removeLinkedBranchConfirm }}</GcButton>
-        </div>
       </div>
+      <template #actions>
+        <GcButton :disabled="pending" @click="actions.cancelBranchRemoval()">{{ HISTORY_ACTION_COPY.cancel }}</GcButton>
+        <GcButton variant="primary" :disabled="pending" data-ui="branch-action.confirm-removal" @click="actions.confirmBranchRemoval()">{{ branchCopy.removeLinkedBranchConfirm }}</GcButton>
+      </template>
     </GcModal>
     <GcDestructiveConfirmation
       v-if="confirmationState !== null"
@@ -335,7 +336,7 @@ async function chooseContextAction(action: string): Promise<void> {
       :title="promptCopy.title"
       @close="actions.cancelPrompt()"
     >
-      <form data-ui="branch-action.form" class="flex flex-col gap-gc-8" @submit.prevent="actions.submitPrompt()">
+      <form :id="promptFormId" data-ui="branch-action.form" class="flex flex-col gap-gc-8" @submit.prevent="actions.submitPrompt()">
         <label class="flex flex-col gap-gc-4 text-gc-12 text-tx">
           {{ promptCopy.field }}
           <GcSelect v-if="prompt.kind === 'upstream'" v-model="prompt.text" data-ui="branch-action.value"
@@ -369,16 +370,16 @@ async function chooseContextAction(action: string): Promise<void> {
         <p v-if="prompt.kind === 'upstream' && prompt.text" data-ui="branch-action.confirmation">
           {{ branchCopy.upstreamConfirmation(branch.fullName, prompt.text) }}
         </p>
-        <div class="flex gap-gc-8">
-          <GcButton data-ui="branch-action.cancel" @click="actions.cancelPrompt()">{{ HISTORY_ACTION_COPY.cancel }}</GcButton>
-          <GcButton type="submit" variant="primary" data-ui="branch-action.submit">{{ promptCopy.submit }}</GcButton>
-        </div>
       </form>
+      <template #actions>
+        <GcButton data-ui="branch-action.cancel" @click="actions.cancelPrompt()">{{ HISTORY_ACTION_COPY.cancel }}</GcButton>
+        <GcButton type="submit" :form="promptFormId" variant="primary" data-ui="branch-action.submit">{{ promptCopy.submit }}</GcButton>
+      </template>
     </GcModal>
     <GcModal v-if="outcomeOpen" open :title="branchCopy.outcomeTitle" @close="actions.dismissOutcome()">
-      <div class="flex flex-col gap-gc-8">
-        <GcButton data-ui="branch-action.close" @click="actions.dismissOutcome()">{{ HISTORY_ACTION_COPY.close }}</GcButton>
-      </div>
+      <template #actions>
+        <GcButton variant="primary" data-ui="branch-action.close" @click="actions.dismissOutcome()">{{ HISTORY_ACTION_COPY.close }}</GcButton>
+      </template>
     </GcModal>
   </GcContextMenu>
 </template>

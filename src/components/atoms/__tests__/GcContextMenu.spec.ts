@@ -167,6 +167,15 @@ describe('GcContextMenu', () => {
     expect(document.activeElement).toBe(invoker)
   })
 
+  it('closes on an outside pointer press and returns focus to the invoker', async () => {
+    const wrapper = mountMenu()
+    const invoker = await open(wrapper)
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(invoker)
+  })
+
   it('returns focus to a row without a native focus target after an action', async () => {
     const wrapper = mount(GcContextMenu, {
       attachTo: document.body,

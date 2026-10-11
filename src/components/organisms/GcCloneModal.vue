@@ -219,39 +219,16 @@ defineExpose({ show, close, reopenOnRemoteTab })
 
           
 
-          <div class="flex gap-gc-8">
-            <GcButton data-ui="clone-modal.close" variant="secondary" @click="close">{{ remoteCopy.close }}</GcButton>
-            <GcButton
-              data-ui="clone-modal.local-start" variant="primary" :disabled="!canStartLocalClone"
-              :aria-busy="localClones.starting" @click="startLocal"
-            >
-              <GcIcon v-if="localClones.starting" name="spinner" size="control" class="animate-spin" />
-              {{ localClones.starting ? remoteCopy.starting : remoteCopy.start }}
-            </GcButton>
-          </div>
         </template>
 
         <template v-else>
           <GcCloneProgress :job="localJob" :failure-copy="LOCAL_CLONE_FAILURE_COPY" @cancel="cancelLocal" />
-          <div class="flex gap-gc-8">
-            <GcButton data-ui="clone-modal.close" variant="secondary" @click="close">{{ remoteCopy.close }}</GcButton>
-            <GcButton
-              v-if="localJob.status === 'succeeded'" data-ui="clone-modal.local-open" variant="primary"
-              :disabled="openingLocal" @click="openLocal"
-            >{{ LOCAL_CLONE_COPY.open }}</GcButton>
-          </div>
         </template>
       </div>
 
       <div v-else role="tabpanel" data-ui="clone-modal.panel-remote" class="flex flex-col gap-gc-16">
         <template v-if="activeConnection === null">
           <p data-ui="clone-modal.remote-no-session" class="text-gc-12_5 text-tx2">{{ CLONE_MODAL_COPY.remoteNoSession }}</p>
-          <div class="flex gap-gc-8">
-            <GcButton data-ui="clone-modal.close" variant="secondary" @click="close">{{ remoteCopy.close }}</GcButton>
-            <GcButton data-ui="clone-modal.remote-connect" variant="primary" @click="requestRemoteConnect">
-              {{ CLONE_MODAL_COPY.remoteConnectAction }}
-            </GcButton>
-          </div>
         </template>
 
         <template v-else-if="job === null">
@@ -273,25 +250,30 @@ defineExpose({ show, close, reopenOnRemoteTab })
 
           
 
-          <div class="flex gap-gc-8">
-            <GcButton data-ui="clone-modal.close" variant="secondary" @click="close">{{ remoteCopy.close }}</GcButton>
-            <GcButton
-              data-ui="clone-modal.remote-start" variant="primary" :disabled="!canStartRemoteClone"
-              :aria-busy="clones.starting" @click="startRemote"
-            >
-              <GcIcon v-if="clones.starting" name="spinner" size="control" class="animate-spin" />
-              {{ clones.starting ? remoteCopy.starting : remoteCopy.start }}
-            </GcButton>
-          </div>
         </template>
 
         <template v-else>
           <GcCloneProgress :job="job" :failure-copy="REMOTE_CLONE_FAILURE_COPY" @cancel="cancelRemote" />
-          <div class="flex gap-gc-8">
-            <GcButton data-ui="clone-modal.close" variant="secondary" @click="close">{{ remoteCopy.close }}</GcButton>
-          </div>
         </template>
       </div>
     </div>
+    <template #actions>
+      <GcButton data-ui="clone-modal.close" variant="secondary" @click="close">{{ remoteCopy.close }}</GcButton>
+      <GcButton v-if="tab === 'local' && localJob === null" data-ui="clone-modal.local-start" variant="primary" :disabled="!canStartLocalClone"
+        :aria-busy="localClones.starting" @click="startLocal">
+        <GcIcon v-if="localClones.starting" name="spinner" size="control" class="animate-spin" />
+        {{ localClones.starting ? remoteCopy.starting : remoteCopy.start }}
+      </GcButton>
+      <GcButton v-else-if="tab === 'local' && localJob?.status === 'succeeded'" data-ui="clone-modal.local-open" variant="primary"
+        :disabled="openingLocal" @click="openLocal">{{ LOCAL_CLONE_COPY.open }}</GcButton>
+      <GcButton v-else-if="tab === 'remote' && activeConnection === null" data-ui="clone-modal.remote-connect" variant="primary" @click="requestRemoteConnect">
+        {{ CLONE_MODAL_COPY.remoteConnectAction }}
+      </GcButton>
+      <GcButton v-else-if="tab === 'remote' && job === null" data-ui="clone-modal.remote-start" variant="primary" :disabled="!canStartRemoteClone"
+        :aria-busy="clones.starting" @click="startRemote">
+        <GcIcon v-if="clones.starting" name="spinner" size="control" class="animate-spin" />
+        {{ clones.starting ? remoteCopy.starting : remoteCopy.start }}
+      </GcButton>
+    </template>
   </GcModal>
 </template>

@@ -3,6 +3,8 @@ import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
+import GcPopover from '@/components/molecules/GcPopover.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcCredentialWaitingState from '@/components/molecules/GcCredentialWaitingState.vue'
@@ -10,6 +12,9 @@ import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcIssueFields from '@/components/molecules/GcIssueFields.vue'
 import GcIssueIntakeToolbar from '@/components/organisms/GcIssueIntakeToolbar.vue'
 import { useIssueIntake } from '@/composables/useIssueIntake'
+import { ref } from 'vue'
+
+const menuAnchor = ref<HTMLElement | null>(null)
 
 const props = defineProps<{ repoPath: string | null }>()
 const {
@@ -53,7 +58,7 @@ const {
               role="option" :aria-selected="selectedKey === entry.key" :tabindex="selectedKey === entry.key || selectedKey === null && index === 0 ? 0 : -1"
               class="issue-row group" :class="selectedKey === entry.key ? 'issue-row-selected' : ''"
               :style="{ height: `${ISSUE_ROW_HEIGHT_PX}px` }" @click="onRowClick($event, entry)" @keydown="onRowKeydown($event, entry, index)"
-              @contextmenu.prevent="selectEntry(entry); menuKey = entry.key">
+              @contextmenu.prevent="menuAnchor = $event.currentTarget as HTMLElement; selectEntry(entry); menuKey = entry.key">
               <span class="issue-id">{{ entryId(entry) }}</span>
               <span class="issue-title" :title="entryTitle(entry)">{{ entryTitle(entry) }}</span>
               <GcStatusPill :tone="entryState(entry) === 'inProgress' ? 'accent' : 'neutral'" :label="entryStateLabel(entry)" class="max-w-gc-100" />
@@ -70,12 +75,12 @@ const {
               <span class="issue-actions">
                 <GcButton size="iconAction" variant="mutedIcon" type="button" data-ui="issue.open" :aria-label="copy.open" :title="copy.open" :disabled="opening" @click.stop="openEntry(entry)"><GcIcon name="externalLink" size="utility" /></GcButton>
                 <GcButton size="iconAction" variant="mutedIcon" type="button" data-ui="issue.start" :aria-label="copy.startWork" :title="copy.startWork" :disabled="starting" @click.stop="startEntry(entry)"><GcIcon name="branch" size="utility" /></GcButton>
-                <GcButton size="iconAction" variant="mutedIcon" type="button" data-ui="issue.menu" :aria-label="copy.contextActions" :title="copy.contextActions" @click.stop="toggleMenu(entry)"><GcIcon name="moreHorizontal" size="utility" /></GcButton>
+                <GcButton size="iconAction" variant="mutedIcon" type="button" data-ui="issue.menu" :aria-label="copy.contextActions" :title="copy.contextActions" :aria-expanded="menuKey === entry.key" aria-haspopup="menu" @click.stop="menuAnchor = $event.currentTarget as HTMLElement; toggleMenu(entry)"><GcIcon name="moreHorizontal" size="utility" /></GcButton>
               </span>
-              <div v-if="menuKey === entry.key" class="issue-menu" role="menu" :aria-label="copy.contextActions">
-                <GcButton unstyled role="menuitem" type="button" @click.stop="startEntry(entry)">{{ copy.startWork }}</GcButton>
-                <GcButton unstyled role="menuitem" type="button" @click.stop="openEntry(entry)">{{ copy.open }}</GcButton>
-              </div>
+              <GcPopover v-if="menuKey === entry.key" inline :anchor="menuAnchor" :label="copy.contextActions" role="menu" placement="belowEnd" focus-on-open class="issue-menu" @close="menuKey = null">
+                <GcMenuItem @click.stop="startEntry(entry)">{{ copy.startWork }}</GcMenuItem>
+                <GcMenuItem @click.stop="openEntry(entry)">{{ copy.open }}</GcMenuItem>
+              </GcPopover>
             </li>
           </ul>
           <div v-else-if="state.kind === 'ready' && source === ISSUE_SOURCE_IDS.youtrack && trackerListReady && !trackerLoading && trackerBindings.length === 0 && trackerError === null" class="issue-message">
@@ -143,9 +148,7 @@ const {
 .issue-source { display: inline-flex; width: var(--issue-source-width); flex: none; align-items: center; gap: var(--gc-size-4); color: var(--gc-ac2); }
 .issue-updated { width: 52px; flex: none; color: var(--gc-tx3); text-align: right; white-space: nowrap; }
 .issue-actions { display: flex; width: 78px; flex: none; justify-content: flex-end; }
-.issue-menu { position: absolute; z-index: 10; top: 32px; right: 10px; display: grid; min-width: 150px; border: 1px solid var(--gc-bd); border-radius: 6px; padding: 4px; background: var(--gc-panel); box-shadow: 0 8px 20px #0003; }
-.issue-menu button { padding: 6px 8px; border-radius: 4px; text-align: left; }
-.issue-menu button:hover { background: var(--gc-elev); }
+.issue-menu { display: grid; min-width: var(--gc-size-150); padding: var(--gc-size-4); }
 .issue-detail { width: min(38%, 420px); min-width: 280px; overflow-y: auto; border-left: 1px solid var(--gc-bd); background: var(--gc-panel); }
 .issue-detail-header { display: flex; gap: 8px; align-items: flex-start; border-bottom: 1px solid var(--gc-bd); padding: 14px; }
 .issue-detail-header h2 { overflow-wrap: anywhere; }

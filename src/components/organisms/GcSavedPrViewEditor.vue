@@ -299,11 +299,11 @@ function submit(): void {
 
       <p role="status" :data-ui="`${namespace}.preview`" class="saved-view-editor-preview">{{ previewLabel }}</p>
 
-      <div class="saved-view-editor-actions">
-        <GcButton :data-ui="`${namespace}.cancel`" @click="emit('close')">{{ SAVED_PR_VIEW_COPY.cancel }}</GcButton>
-        <GcButton variant="primary" :data-ui="`${namespace}.submit`" :disabled="!submittable" @click="submit">{{ SAVED_PR_VIEW_COPY.save }}</GcButton>
-      </div>
     </form>
+    <template #actions>
+      <GcButton :data-ui="`${namespace}.cancel`" @click="emit('close')">{{ SAVED_PR_VIEW_COPY.cancel }}</GcButton>
+      <GcButton variant="primary" :data-ui="`${namespace}.submit`" :disabled="!submittable" @click="submit">{{ SAVED_PR_VIEW_COPY.save }}</GcButton>
+    </template>
   </GcModal>
 </template>
 
@@ -321,6 +321,5 @@ function submit(): void {
 .saved-view-editor-preview { font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .saved-view-editor-note { font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .saved-view-invalid-clause { display: flex; justify-content: space-between; gap: var(--gc-size-6); color: var(--gc-tx2); font-size: var(--gc-size-11); }
-.saved-view-editor-actions { display: flex; justify-content: flex-end; gap: var(--gc-size-6); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>

@@ -225,10 +225,10 @@ function confirmRemove(): void {
 
     <GcModal v-if="removeConfirmation !== null" open role="alertdialog" :title="copy.removeConfirmTitle" @close="cancelRemove">
       <p data-ui="submodule-inspector.remove-confirm-body" class="text-gc-13 text-tx">{{ copy.removeConfirmBody(path) }}</p>
-      <div class="flex gap-gc-8">
-        <GcButton autofocus variant="primary" data-ui="submodule-inspector.remove-confirm-cancel" @click="cancelRemove">{{ copy.removeConfirmCancel }}</GcButton>
-        <GcButton data-ui="submodule-inspector.remove-confirm-confirm" @click="confirmRemove">{{ copy.removeConfirmConfirm }}</GcButton>
-      </div>
+      <template #actions>
+        <GcButton autofocus data-ui="submodule-inspector.remove-confirm-cancel" @click="cancelRemove">{{ copy.removeConfirmCancel }}</GcButton>
+        <GcButton variant="primary" data-ui="submodule-inspector.remove-confirm-confirm" @click="confirmRemove">{{ copy.removeConfirmConfirm }}</GcButton>
+      </template>
     </GcModal>
   </section>
 </template>

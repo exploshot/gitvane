@@ -171,11 +171,11 @@ function exportMarkdown(): void {
             {{ entry.subject }} <span v-if="entry.ticketKeys.length > 0">(<template v-for="(key, index) in entry.ticketKeys" :key="key"><template v-if="index > 0">, </template><GcIssueText :text="key" /></template>)</span>
           </li></ul>
         </section>
-        <div class="flex gap-gc-8">
-          <GcButton data-ui="release-copy" @click="copyMarkdown">{{ RELEASE_COPY.copy }}</GcButton>
-          <GcButton data-ui="release-export" @click="exportMarkdown">{{ RELEASE_COPY.export }}</GcButton>
-        </div>
       </template>
     </div>
+    <template v-if="state === 'ready' && report !== null" #actions>
+      <GcButton data-ui="release-copy" @click="copyMarkdown">{{ RELEASE_COPY.copy }}</GcButton>
+      <GcButton variant="primary" data-ui="release-export" @click="exportMarkdown">{{ RELEASE_COPY.export }}</GcButton>
+    </template>
   </GcModal>
 </template>

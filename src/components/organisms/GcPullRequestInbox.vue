@@ -10,6 +10,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcCredentialWaitingState from '@/components/molecules/GcCredentialWaitingState.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcPopover from '@/components/molecules/GcPopover.vue'
 import { retryCredentialStore } from '@/api/credentialStore'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
@@ -44,6 +45,7 @@ const shell = useShellStore()
 const workspace = useWorkspaceStore()
 const localSelected = ref(false)
 const filtersOpen = ref(false)
+const filterTrigger = ref<InstanceType<typeof GcButton> | null>(null)
 const {
   bucket, rows, counts, loading, error, errorCode, statusRefreshError, accountStatuses, neverSyncedAccounts, failedAccounts,
   accountTruncated, filter, filterFields, savedFilterId, savedFilters, pendingSaveCount,
@@ -206,8 +208,9 @@ async function saveFilter(): Promise<void> {
         </GcSelect>
       </label>
       <div v-if="!localSelected && accounts.length > 0" class="pr-inbox-filters">
-        <GcButton data-ui="pr-inbox.filters-toggle" size="row" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen"><GcIcon name="filter" size="control" />{{ copy.filters }}<span v-if="activeFilterCount > 0" class="pr-inbox-filter-count">{{ activeFilterCount }}</span></GcButton>
-        <GcIsland as="form" v-show="filtersOpen" class="pr-inbox-filter-panel" data-ui="pr-inbox.filter" @submit.prevent="applyFilter">
+        <GcButton ref="filterTrigger" data-ui="pr-inbox.filters-toggle" size="row" aria-haspopup="dialog" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen"><GcIcon name="filter" size="control" />{{ copy.filters }}<span v-if="activeFilterCount > 0" class="pr-inbox-filter-count">{{ activeFilterCount }}</span></GcButton>
+        <GcPopover :open="filtersOpen" inline :anchor="filterTrigger?.getElement()" :label="copy.filters" placement="belowEnd" class="pr-inbox-filter-panel" data-ui="pr-inbox.filter" @close="filtersOpen = false">
+          <form @submit.prevent="applyFilter">
           <label class="pr-inbox-field">{{ copy.filterTitle }}<GcTextInput v-model="titleText" surface="raised" data-ui="pr-inbox.filter-title" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false" /></label>
           <label class="pr-inbox-field">{{ copy.filterRepository }}<GcTextInput v-model="repositoryText" surface="raised" data-ui="pr-inbox.filter-repository" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false" /></label>
           <label class="pr-inbox-drafts"><GcTextInput v-model:checked="includeDrafts" type="checkbox" data-ui="pr-inbox.filter-drafts" />{{ copy.includeDrafts }}</label>
@@ -220,7 +223,8 @@ async function saveFilter(): Promise<void> {
             <GcButton data-ui="pr-inbox.filter-save" :disabled="filterName.trim().length === 0 || pendingSaveCount > 0" @click="saveFilter">{{ copy.saveFilter }}</GcButton>
             <GcButton v-if="savedFilterId !== null" data-ui="pr-inbox.filter-delete" @click="store.deleteFilter(savedFilterId)">{{ copy.deleteFilter }}</GcButton>
           </div>
-        </GcIsland>
+          </form>
+        </GcPopover>
       </div>
       </template>
     </GcToolbar>
@@ -297,7 +301,7 @@ async function saveFilter(): Promise<void> {
 .pr-inbox-saved select { color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
 .pr-inbox-filters [data-ui='pr-inbox.filters-toggle'] { gap: var(--gc-size-4); white-space: nowrap; }
 .pr-inbox-filter-count { margin-left: var(--gc-size-5); color: var(--gc-ac); }
-.pr-inbox-filter-panel { position: absolute; z-index: 10; right: 0; top: calc(100% + var(--gc-size-6)); display: grid; grid-template-columns: repeat(2, minmax(var(--gc-size-150), 1fr)); gap: var(--gc-size-10); width: min(var(--gc-size-392), calc(100vw - var(--gc-size-72))); padding: var(--gc-size-12); }
+.pr-inbox-filter-panel form { display: grid; grid-template-columns: repeat(2, minmax(var(--gc-size-150), 1fr)); gap: var(--gc-size-10); width: min(var(--gc-size-392), calc(100vw - var(--gc-size-72))); padding: var(--gc-size-12); }
 .pr-inbox-field { display: grid; gap: var(--gc-size-6); font-size: var(--gc-size-12); min-width: var(--gc-size-150); }
 .pr-inbox-field input { color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); min-width: 0; }
 .pr-inbox-drafts, .pr-inbox-filter-actions { display: flex; align-items: center; gap: var(--gc-size-8); font-size: var(--gc-size-12); }
@@ -312,7 +316,7 @@ async function saveFilter(): Promise<void> {
   .pr-inbox-toolbar { flex-wrap: wrap; }
   .pr-inbox-saved { order: 3; width: 100%; margin-left: 0; }
   .pr-inbox-saved select { flex: 1; max-width: none; }
-  .pr-inbox-filter-panel { left: 0; right: auto; grid-template-columns: 1fr; }
+  .pr-inbox-filter-panel form { grid-template-columns: 1fr; }
   .pr-inbox-row-meta span:nth-child(2) { display: none; }
 }
 </style>

@@ -87,11 +87,11 @@ async function confirmRevoke(): Promise<void> {
     <GcModal v-if="pendingRevoke !== null" open role="alertdialog" :title="copy.confirmTitle(pendingRevoke.host)" @close="cancelRevoke">
       <div class="flex flex-col gap-gc-12">
         <p data-ui="remote-consent-grants.confirm.body" class="text-gc-13 text-tx">{{ copy.confirmBody }}</p>
-        <div class="flex gap-gc-8">
-          <GcButton data-ui="remote-consent-grants.confirm.cancel" variant="secondary" autofocus :disabled="revocationPending" @click="cancelRevoke">{{ copy.confirmCancel }}</GcButton>
-          <GcButton data-ui="remote-consent-grants.confirm.confirm" variant="primary" :disabled="revocationPending" @click="confirmRevoke">{{ copy.confirmConfirm }}</GcButton>
-        </div>
       </div>
+      <template #actions>
+        <GcButton data-ui="remote-consent-grants.confirm.cancel" variant="secondary" autofocus :disabled="revocationPending" @click="cancelRevoke">{{ copy.confirmCancel }}</GcButton>
+        <GcButton data-ui="remote-consent-grants.confirm.confirm" variant="primary" :disabled="revocationPending" @click="confirmRevoke">{{ copy.confirmConfirm }}</GcButton>
+      </template>
     </GcModal>
   </section>
 </template>

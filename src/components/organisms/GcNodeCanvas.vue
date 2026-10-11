@@ -4,6 +4,7 @@ import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
+import GcPopover from '@/components/molecules/GcPopover.vue'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import GcCanvasHost from '@/components/organisms/GcCanvasHost.vue'
 import GcCanvasControls from '@/components/molecules/GcCanvasControls.vue'
@@ -46,6 +47,7 @@ const emit = defineEmits<{
 
 const canvasHost = ref<InstanceType<typeof GcCanvasHost> | null>(null)
 const creatorSearch = ref<InstanceType<typeof GcSearchInput> | null>(null)
+const creatorAnchor = ref<HTMLElement | null>(null)
 const selectedIds = ref<string[]>([])
 const selectedEdge = ref<string | null>(null)
 const hoveredEdge = ref<string | null>(null)
@@ -307,6 +309,7 @@ function selectEdge(id: string): void {
 }
 
 function openCreator(from: string | null = null, port: string | null = null): void {
+  creatorAnchor.value = document.activeElement instanceof HTMLElement ? document.activeElement : null
   if (props.mode !== 'edit') return
   creatorSource.value = from === null || port === null ? null : { from, port }
   creatorQuery.value = ''
@@ -522,7 +525,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
     <GcCanvasMinimap v-if="minimapOpen" class="node-canvas-minimap"
       :nodes="minimapNodes" :content-width="sceneWidth" :content-height="sceneHeight"
       :visible-rect="canvasViewport.visibleRect.value" @center="centerFromMinimap" />
-    <div v-if="creatorOpen && mode === 'edit'" class="node-canvas-creator" data-ui="flow.node-creator">
+    <GcPopover v-if="creatorOpen && mode === 'edit'" inline :anchor="creatorAnchor" :label="FLOW_COPY.creator" placement="belowStart" class="node-canvas-creator" data-ui="flow.node-creator" @close="creatorOpen = false">
       <GcToolbar :label="FLOW_COPY.searchNodes" density="compact"><template #start><GcSearchInput ref="creatorSearch" v-model="creatorQuery" :placeholder="FLOW_COPY.searchNodes" :label="FLOW_COPY.searchNodes" /></template></GcToolbar>
       <template v-for="group in FLOW_GROUPS" :key="group">
         <section v-if="filteredTypes.some(type => type.group === group)">
@@ -538,7 +541,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
           >{{ type.icon }} {{ type.label }}</GcMenuItem>
         </section>
       </template>
-    </div>
+    </GcPopover>
   </GcCanvasHost>
 </template>
 
@@ -567,7 +570,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
 .node-canvas-wire-label, .node-canvas-forward-label { position: absolute; display: flex; align-items: center; justify-content: center; box-sizing: border-box; transform: translate(-50%, -50%); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-9); background: var(--gc-elev); color: var(--gc-tx2); font-family: monospace; font-size: var(--gc-size-11); line-height: var(--gc-size-14); white-space: nowrap; pointer-events: none; }
 .node-canvas-minimap { position: absolute; right: var(--gc-size-12); bottom: var(--gc-size-12); z-index: 2; }
 .node-canvas-tools { position: absolute; left: var(--gc-size-12); bottom: var(--gc-size-12); }
-.node-canvas-creator { position: absolute; left: var(--gc-size-12); bottom: var(--gc-size-56); width: var(--gc-size-260); max-height: 60%; overflow: auto; padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); box-shadow: 0 var(--gc-size-4) var(--gc-size-16) var(--gc-shadow); }
+.node-canvas-creator { width: var(--gc-size-260); max-height: calc(100vh - 2 * var(--gc-size-12)); overflow: auto; padding: var(--gc-size-12); }
 .node-canvas-creator input { width: 100%; padding: var(--gc-size-6); border: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-panel); }
 .node-canvas-creator section button { display: block; width: 100%; padding: var(--gc-size-6); text-align: left; }
 .node-canvas-selection { position: absolute; border: var(--gc-size-1) solid var(--gc-ac); background: var(--gc-acbg); pointer-events: none; }

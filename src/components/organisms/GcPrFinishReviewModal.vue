@@ -77,11 +77,11 @@ function submit(): void {
           </li>
         </ul>
       </div>
-      <div class="rv-finish-actions">
-        <GcButton :disabled="submitting" @click="emit('close')">{{ copy.cancel }}</GcButton>
-        <GcButton variant="primary" :disabled="submitting || summaryTooLong" @click="submit">{{ submitting ? copy.submitting : copy.submit }}</GcButton>
-      </div>
     </div>
+    <template #actions>
+      <GcButton :disabled="submitting" @click="emit('close')">{{ copy.cancel }}</GcButton>
+      <GcButton variant="primary" :disabled="submitting || summaryTooLong" @click="submit">{{ submitting ? copy.submitting : copy.submit }}</GcButton>
+    </template>
   </GcModal>
 </template>
 
@@ -100,5 +100,4 @@ function submit(): void {
 .rv-finish-pending-body { margin-top: 2px; overflow-wrap: anywhere; }
 .rv-finish-pending-body :deep(p) { white-space: pre-wrap; }
 .rv-finish-error { color: var(--gc-danger, #e5484d); font-size: 12px; }
-.rv-finish-actions { display: flex; justify-content: flex-end; gap: 8px; }
 </style>

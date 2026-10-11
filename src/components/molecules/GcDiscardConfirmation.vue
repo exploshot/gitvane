@@ -14,9 +14,9 @@ const title = props.confirmation.lines.kind === 'lines' ? LINE_SELECTION_COPY.di
   <GcModal open role="alertdialog" :title="title" @close="emit('cancel')">
     <p class="text-gc-13 text-tx">{{ confirmation.path }} — {{ confirmation.header }}</p>
     <p v-if="confirmation.lines.kind === 'lines'" class="text-gc-13 text-tx">{{ LINE_SELECTION_COPY.selected(confirmation.lines.lineIndices.length) }}</p>
-    <div class="flex gap-gc-8">
-      <GcButton autofocus variant="primary" data-cancel-discard @click="emit('cancel')">{{ STAGING_COPY.cancel }}</GcButton>
-      <GcButton data-confirm-discard @click="emit('confirm')">{{ confirmation.lines.kind === 'lines' ? LINE_SELECTION_COPY.confirm : STAGING_COPY.confirm }}</GcButton>
-    </div>
+    <template #actions>
+      <GcButton autofocus data-cancel-discard @click="emit('cancel')">{{ STAGING_COPY.cancel }}</GcButton>
+      <GcButton variant="primary" data-confirm-discard @click="emit('confirm')">{{ confirmation.lines.kind === 'lines' ? LINE_SELECTION_COPY.confirm : STAGING_COPY.confirm }}</GcButton>
+    </template>
   </GcModal>
 </template>

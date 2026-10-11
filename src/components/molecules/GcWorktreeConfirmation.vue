@@ -37,10 +37,10 @@ const title = computed(() => {
       <ul>
         <li v-for="target in confirmation.paths" :key="target" class="break-all font-mono">{{ target }}</li>
       </ul>
-      <div class="flex gap-gc-8">
-        <GcButton @click="emit('cancel')">{{ WORKTREE_COPY.cancel }}</GcButton>
-        <GcButton :disabled="busy" @click="emit('confirm')">{{ WORKTREE_COPY.confirm }}</GcButton>
-      </div>
     </div>
+    <template #actions>
+      <GcButton @click="emit('cancel')">{{ WORKTREE_COPY.cancel }}</GcButton>
+      <GcButton variant="primary" :disabled="busy" @click="emit('confirm')">{{ WORKTREE_COPY.confirm }}</GcButton>
+    </template>
   </GcModal>
 </template>

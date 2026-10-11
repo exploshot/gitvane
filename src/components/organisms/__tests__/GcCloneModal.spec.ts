@@ -101,6 +101,9 @@ describe('GcCloneModal', () => {
     const instance = wrapper.vm as unknown as { show: () => void }
     instance.show()
     await wrapper.vm.$nextTick()
+    expect(wrapper.get('.gc-modal-actions').findAll('button').map(button => button.attributes('data-ui'))).toEqual([
+      'clone-modal.close', 'clone-modal.local-start',
+    ])
     expect(wrapper.get('[data-ui="clone-modal.local-start"]').attributes('disabled')).toBeDefined()
     await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
     await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue('relative/not/absolute')

@@ -291,14 +291,8 @@ const {
       :is-pull-pending="isSubtreePullPending" :is-add-pending="isAddSubtreePending"
       @pull="(prefix, remoteUrl, gitRef, squash) => emit('pullSubtree', prefix, remoteUrl, gitRef, squash)"
       @add="(prefix, remoteUrl, gitRef, squash) => emit('addSubtree', prefix, remoteUrl, gitRef, squash)" />
-    <Teleport to="body">
-      <div v-if="comparisonPath !== null" data-ui="worktree-wip-comparison" class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-gc-16">
-        <GcIsland as="section" :aria-label="WORKTREE_COPY.compareHeading" class="flex h-full max-h-full w-full max-w-5xl flex-col overflow-hidden text-tx">
-          <header class="flex items-center gap-gc-8 border-b border-bd p-gc-12">
-            <GcSectionHeader variant="panel" :title="WORKTREE_COPY.compareHeading" />
-            <span class="min-w-0 flex-1 truncate font-mono text-gc-11 text-tx3" :title="comparisonPath">{{ comparisonPath }}</span>
-            <GcButton size="sm" type="button" :aria-label="WORKTREE_COPY.compareClose" @click="closeComparison">{{ WORKTREE_COPY.compareClose }}</GcButton>
-          </header>
+    <GcModal :open="comparisonPath !== null" inline data-ui="worktree-wip-comparison" :title="WORKTREE_COPY.compareHeading" :close-label="WORKTREE_COPY.compareClose" panel-class="h-full w-full max-w-5xl" body-class="flex min-h-0 flex-1 flex-col !p-0" @close="closeComparison">
+          <span class="truncate border-b border-bd p-gc-12 font-mono text-gc-11 text-tx3" :title="comparisonPath ?? undefined">{{ comparisonPath }}</span>
           <form class="flex items-end gap-gc-8 border-b border-bd p-gc-12" @submit.prevent="loadComparison">
             <label class="flex min-w-0 flex-1 flex-col gap-gc-4 text-gc-12">
               {{ WORKTREE_COPY.compareTarget }}
@@ -324,9 +318,7 @@ const {
               <GcVirtualDiff v-else :hunks="comparisonSelectedFile.hunks" :context-key="`${comparisonPath}:${comparisonTarget}:${comparisonSelectedPath}`" bounded />
             </article>
           </template>
-        </GcIsland>
-      </div>
-    </Teleport>
+    </GcModal>
   </aside>
 </template>
 

@@ -2,7 +2,7 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
-import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
+import GcMenuButton from '@/components/molecules/GcMenuButton.vue'
 import { CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS } from '@/constants/contextMenu'
 
 const LABEL = 'More ways to add a repository'
@@ -177,10 +177,11 @@ describe('GcMenuButton', () => {
 
   it('closes on an outside pointerdown', async () => {
     const wrapper = mountMenu()
-    await open(wrapper)
+    const trigger = await open(wrapper)
     document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
     await nextTick()
     expect(wrapper.find(PANEL_SELECTOR).exists()).toBe(false)
+    expect(document.activeElement).toBe(trigger)
   })
 
   it('opens on ArrowDown from the trigger and focuses the first item', async () => {

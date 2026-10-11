@@ -20,4 +20,32 @@ describe('GcPopover', () => {
     expect(wrapper.emitted('element')?.[0]?.[0]).toBe(panel)
     expect(document.activeElement).toBe(panel)
   })
+
+  it('closes on Escape and returns focus to its anchor', async () => {
+    const trigger = document.createElement('button')
+    document.body.append(trigger)
+    trigger.focus()
+    const wrapper = mount(GcPopover, { attachTo: document.body,
+      props: { label: 'Details', anchor: trigger, focusOnOpen: true } })
+    await nextTick()
+    await nextTick()
+    expect(document.activeElement).not.toBe(trigger)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('closes on an outside pointer press and returns focus to its anchor', async () => {
+    const trigger = document.createElement('button')
+    document.body.append(trigger)
+    const wrapper = mount(GcPopover, { attachTo: document.body,
+      props: { label: 'Details', anchor: trigger, focusOnOpen: true } })
+    await nextTick()
+    await nextTick()
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    expect(document.activeElement).toBe(trigger)
+  })
 })

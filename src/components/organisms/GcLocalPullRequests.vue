@@ -72,16 +72,15 @@ async function create(): Promise<void> {
       <GcFormField :label="copy.headLabel">
         <GcSelect v-model="headRef" required><option v-for="branch in branches" :key="branch.fullName" :value="branch.name">{{ branch.name }}</option></GcSelect>
       </GcFormField>
-      <div class="local-pr-form-actions">
-        <GcButton @click="close">{{ copy.cancel }}</GcButton>
-        <GcButton variant="primary" :disabled="!canCreate" @click="create">{{ copy.create }}</GcButton>
-      </div>
     </form>
+    <template #actions>
+      <GcButton @click="close">{{ copy.cancel }}</GcButton>
+      <GcButton variant="primary" :disabled="!canCreate" @click="create">{{ copy.create }}</GcButton>
+    </template>
   </GcModal>
 </template>
 
 <style scoped>
 .local-pr-form { display: grid; min-width: min(26rem, 80vw); gap: var(--gc-size-12); }
 .local-pr-form :deep(input), .local-pr-form :deep(select) { width: 100%; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-bg); padding: var(--gc-size-8); color: var(--gc-tx); }
-.local-pr-form-actions { display: flex; justify-content: flex-end; gap: var(--gc-size-8); }
 </style>

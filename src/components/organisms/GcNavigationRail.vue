@@ -5,7 +5,7 @@ import { storeToRefs } from 'pinia'
 
 import GcBrandMark from '@/components/atoms/GcBrandMark.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
+import GcMenuButton from '@/components/molecules/GcMenuButton.vue'
 import GcProviderIcon from '@/components/atoms/GcProviderIcon.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcRailItem from '@/components/molecules/GcRailItem.vue'

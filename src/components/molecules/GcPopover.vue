@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
+import { CONTEXT_MENU_GEOMETRY } from '@/constants/contextMenu'
 
 defineOptions({ inheritAttrs: false })
 
@@ -10,11 +11,28 @@ const props = withDefaults(defineProps<{
   label: string
   focusOnOpen?: boolean
   restoreFocus?: boolean
-}>(), { open: true, anchor: null, focusOnOpen: false, restoreFocus: true })
+  placement?: 'belowEnd' | 'belowStart'
+  inline?: boolean
+}>(), { open: true, anchor: null, focusOnOpen: false, restoreFocus: true, inline: false })
 const emit = defineEmits<{ close: []; element: [element: HTMLElement | null] }>()
 const panel = ref<InstanceType<typeof GcIsland> | null>(null)
 const panelElement = computed(() => panel.value?.getElement() ?? null)
 const headingId = `gc-popover-heading-${useId()}`
+const position = ref<Record<string, string>>({})
+
+function place(): void {
+  if (props.placement === undefined || props.anchor === null || panelElement.value === null) return
+  const rect = props.anchor.getBoundingClientRect()
+  const margin = CONTEXT_MENU_GEOMETRY.viewportMargin
+  const width = panelElement.value.offsetWidth
+  const left = props.placement === 'belowEnd' ? rect.right - width : rect.left
+  position.value = {
+    position: 'fixed',
+    left: `${Math.max(margin, Math.min(left, window.innerWidth - width - margin))}px`,
+    top: `${Math.max(margin, Math.min(rect.bottom + CONTEXT_MENU_GEOMETRY.triggerGap, window.innerHeight - panelElement.value.offsetHeight - margin))}px`,
+    zIndex: String(CONTEXT_MENU_GEOMETRY.layer),
+  }
+}
 
 function dismiss(restore: boolean): void {
   emit('close')
@@ -24,32 +42,44 @@ function dismiss(restore: boolean): void {
 }
 function onPointerDown(event: PointerEvent): void {
   if (!(event.target instanceof Node) || panelElement.value?.contains(event.target) || props.anchor?.contains(event.target)) return
-  dismiss(false)
+  dismiss(true)
 }
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Escape') return
+  if (event.key !== 'Escape' || event.defaultPrevented) return
   event.preventDefault()
   event.stopPropagation()
   dismiss(true)
 }
 watch(panelElement, element => {
   emit('element', element)
-  if (element !== null && props.focusOnOpen) void nextTick(() => element.focus())
+  if (element !== null) void nextTick(() => {
+    place()
+    if (props.focusOnOpen) element.focus()
+  })
 }, { flush: 'post' })
 watch(() => props.open, open => {
-  if (open) document.addEventListener('pointerdown', onPointerDown)
-  else document.removeEventListener('pointerdown', onPointerDown)
+  if (open) {
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeydown)
+    if (props.placement !== undefined) window.addEventListener('resize', place)
+  } else {
+    document.removeEventListener('pointerdown', onPointerDown)
+    document.removeEventListener('keydown', onKeydown)
+    window.removeEventListener('resize', place)
+  }
 }, { immediate: true })
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onPointerDown)
+  document.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('resize', place)
   emit('element', null)
 })
 defineExpose({ focus: () => panelElement.value?.focus() })
 </script>
 
 <template>
-  <Teleport to="body">
-    <GcIsland v-if="open" ref="panel" as="section" role="dialog" tabindex="-1" :aria-labelledby="headingId" v-bind="$attrs" @keydown="onKeydown">
+  <Teleport to="body" :disabled="inline">
+    <GcIsland v-if="open" ref="panel" as="section" role="dialog" tabindex="-1" :aria-labelledby="headingId" v-bind="$attrs" :style="position">
       <span :id="headingId" class="sr-only">{{ label }}</span>
       <slot />
     </GcIsland>

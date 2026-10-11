@@ -6,13 +6,13 @@ import GcSelect from '@/components/atoms/GcSelect.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcModal from '@/components/atoms/GcModal.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
 import GcCiInsights from '@/components/organisms/GcCiInsights.vue'
 import GcPrFinishReviewModal from '@/components/organisms/GcPrFinishReviewModal.vue'
 import { groupProviderComments, toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { useFocusTrap } from '@/composables/useFocusTrap'
 import { bridgeReviewBusComment } from '@/api/agentBus'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { useAgentBusStore } from '@/stores/agentBus'
@@ -133,13 +133,9 @@ function requestDiscardReview(): void {
   if (!isDraftUnavailable.value) confirmingDiscardReview.value = true
 }
 function cancelDiscardReview(): void { confirmingDiscardReview.value = false }
-const recoveryDialog = ref<HTMLElement | null>(null)
 const recoveryOpen = computed(() => isInterrupted.value || (isUnconfirmed.value && !isDraftUnavailable.value) || confirmingDiscardReview.value)
-const { onKeydown: onRecoveryKeydown } = useFocusTrap({
-  container: recoveryDialog,
-  active: recoveryOpen,
-  onDismiss: () => { if (confirmingDiscardReview.value) cancelDiscardReview() },
-})
+const recoveryTitle = computed(() => confirmingDiscardReview.value ? draftCopy.discardReviewTitle
+  : isInterrupted.value ? draftCopy.interruptedTitle : draftCopy.unconfirmedTitle)
 async function confirmDiscardReview(): Promise<void> {
   confirmingDiscardReview.value = false
   if (isDraftUnavailable.value) return
@@ -200,23 +196,33 @@ function updateAction(event: Event): void {
 
 <template>
   <section class="provider-review">
-    <div v-if="recoveryOpen" ref="recoveryDialog" class="review-recovery-backdrop" tabindex="-1" @keydown="onRecoveryKeydown">
-      <div v-if="confirmingDiscardReview" class="discard-review-confirm" role="alertdialog" aria-modal="true" :aria-label="draftCopy.discardReviewTitle">
+    <GcModal :open="recoveryOpen" inline role="alertdialog" :title="recoveryTitle" panel-class="discard-review-confirm" @close="confirmingDiscardReview && cancelDiscardReview()">
+      <template v-if="confirmingDiscardReview">
         <p>{{ draftCopy.discardReviewBody }}</p>
-        <div class="discard-review-confirm-actions">
+      </template>
+      <template v-else-if="isInterrupted">
+        <p>{{ draftCopy.interruptedBody }}</p>
+      </template>
+      <template v-else>
+        <p>{{ draftCopy.unconfirmedBody }}</p>
+      </template>
+      <template #actions>
+        <template v-if="confirmingDiscardReview">
           <GcButton @click="cancelDiscardReview">{{ draftCopy.keepEditing }}</GcButton>
           <GcButton variant="primary" @click="confirmDiscardReview">{{ draftCopy.discardReviewConfirm }}</GcButton>
-        </div>
-      </div>
-      <div v-else-if="isInterrupted" class="discard-review-confirm" role="alertdialog" aria-modal="true" :aria-label="draftCopy.interruptedTitle">
-        <p>{{ draftCopy.interruptedBody }}</p>
-        <div class="discard-review-confirm-actions"><GcButton data-ui="review-draft.discard-interrupted" :disabled="unconfirmedBusy || drafts.records[id]?.submitting || submitting" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton><GcButton data-ui="review-draft.check-interrupted" :disabled="unconfirmedBusy || drafts.records[id]?.submitting || submitting" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton></div>
-      </div>
-      <div v-else class="discard-review-confirm" role="alertdialog" aria-modal="true" :aria-label="draftCopy.unconfirmedTitle">
-        <p>{{ draftCopy.unconfirmedBody }}</p>
-        <div class="discard-review-confirm-actions"><GcButton :disabled="unconfirmedBusy" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton><GcButton :disabled="unconfirmedBusy" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton><GcButton :disabled="unconfirmedBusy" @click="reopenDraftSubmission">{{ draftCopy.reopenSubmission }}</GcButton><GcButton variant="primary" :disabled="unconfirmedBusy" @click="confirmDraftSubmitted">{{ draftCopy.confirmSubmitted }}</GcButton></div>
-      </div>
-    </div>
+        </template>
+        <template v-else-if="isInterrupted">
+          <GcButton data-ui="review-draft.discard-interrupted" :disabled="unconfirmedBusy || drafts.records[id]?.submitting || submitting" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton>
+          <GcButton data-ui="review-draft.check-interrupted" :disabled="unconfirmedBusy || drafts.records[id]?.submitting || submitting" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton>
+        </template>
+        <template v-else>
+          <GcButton :disabled="unconfirmedBusy" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton>
+          <GcButton :disabled="unconfirmedBusy" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton>
+          <GcButton :disabled="unconfirmedBusy" @click="reopenDraftSubmission">{{ draftCopy.reopenSubmission }}</GcButton>
+          <GcButton variant="primary" :disabled="unconfirmedBusy" @click="confirmDraftSubmitted">{{ draftCopy.confirmSubmitted }}</GcButton>
+        </template>
+      </template>
+    </GcModal>
     <nav class="review-tabs" :aria-label="copy.review">
       <GcButton unstyled type="button" :class="{ active: section === 'files' }" @click="section = 'files'">{{ copy.files }} ({{ filesCountLabel }})</GcButton>
       <GcButton unstyled type="button" :class="{ active: section === 'comments' }" @click="section = 'comments'">{{ copy.comments }} ({{ detail.comments.items.length }})</GcButton>
@@ -281,9 +287,6 @@ function updateAction(event: Event): void {
 <style scoped>
 .provider-review { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; }
 .review-constellation-host { display: flex; flex: 1; min-height: 0; min-width: 0; }
-.review-recovery-backdrop { --review-recovery-layer: 1000; position: fixed; inset: 0; z-index: var(--review-recovery-layer); display: grid; place-items: center; padding: var(--gc-size-16); background: var(--gc-scrim); }
-.discard-review-confirm { display: grid; gap: var(--gc-size-8); max-width: min(100%, var(--gc-settings-content-width)); padding: var(--gc-size-16); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-panel); font-size: var(--gc-size-12); }
-.discard-review-confirm-actions { display: flex; justify-content: flex-end; gap: var(--gc-size-8); }
 .review-tabs { display: flex; flex: none; gap: var(--gc-size-14); padding: 0 var(--gc-size-12); border-block: var(--gc-size-1) solid var(--gc-bd); }
 .review-tabs button { padding: var(--gc-size-8) 0; color: var(--gc-tx3); font-size: var(--gc-size-12); border-bottom: var(--gc-size-2) solid transparent; }
 .review-tabs button.active { color: var(--gc-tx); border-bottom-color: var(--gc-ac); }

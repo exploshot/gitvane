@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { retryAlways, TASK_ABANDONED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { supersededJob } from '@/utils/jobSupersession'
 
@@ -314,5 +315,16 @@ describe('background tasks store', () => {
     await tasks.track({ kind: 'pull', repoPath: REPO, subject: 'main' }, async () => 'cancelled', { outcome: () => TASK_ABANDONED })
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures.map(failure => failure.message)).toEqual(['diverged'])
+  })
+
+  it('publishes an unchanged state warning once and a changed one again', () => {
+    const tasks = useBackgroundTasksStore()
+    const messages = useMessagesStore()
+    const start = { kind: 'component-progress' as const, repoPath: REPO, subject: 'attention', identityKey: 'stale' }
+    tasks.warn(start, 'stale')
+    tasks.warn(start, 'stale')
+    expect(messages.items.map(item => [item.text, item.count])).toEqual([['stale', 1]])
+    tasks.warn(start, 'unavailable')
+    expect(messages.items.map(item => [item.text, item.count])).toEqual([['unavailable', 2]])
   })
 })

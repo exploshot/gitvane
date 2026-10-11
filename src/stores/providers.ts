@@ -86,7 +86,7 @@ export const useProvidersStore = defineStore('providers', {
         const previousAccounts = JSON.stringify(this.accounts)
         const hadLoadedAccounts = this.accountsLoaded
         this.accounts = result.data.accounts
-        for (const account of result.data.accounts) for (const capability of account.compatibility.unavailableCapabilities) useMessagesStore().add({
+        for (const account of result.data.accounts) for (const capability of account.compatibility?.unavailableCapabilities ?? []) useMessagesStore().add({
           key: `provider-account:${account.connectionId}:${capability}`,
           identity: { kind: 'provider-account', subject: `${account.connectionId}:capability:${capability}` },
           severity: 'warning', source: PROVIDER_COPY.operationFailed,

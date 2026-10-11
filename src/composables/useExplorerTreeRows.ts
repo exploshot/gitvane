@@ -61,7 +61,6 @@ export interface ExplorerTreeSources {
   subtreeComplete: () => boolean
   subtreeState: () => SubmoduleLoadState
   subtreeError: () => IpcError | null
-  subtreeActionError: () => IpcError | null
 }
 
 interface MessageExtra { detail?: string | null; action?: ExplorerNoteAction | null }
@@ -260,7 +259,6 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
     const notice = sources.worktreeNotice()
     const submoduleError = sources.submoduleState() === 'loading' ? null : inlineError(sources.submoduleError())
     const subtreeError = sources.subtreeState() === 'error' ? inlineError(sources.subtreeError()) : null
-    const subtreeActionError = inlineError(sources.subtreeActionError())
     return [
       ...(branchError === null ? [] : [message('explorer-branches-error', 'alert', REPOSITORY_COPY.branchErrorHeading,
         { detail: branchError.message, action: sources.repoPath() === null ? null : 'retry-branches' })]),
@@ -276,7 +274,6 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
       ...(notice === null ? [] : [message('explorer-worktree-action.notice', 'status', notice)]),
       ...(submoduleError === null || sources.repoPath() === null ? [] : [message('explorer-submodules-error', 'alert', submoduleError.message)]),
       ...(subtreeError === null ? [] : [message('explorer-subtrees.error', 'alert', subtreeError.message)]),
-      ...(subtreeActionError === null ? [] : [message('explorer-subtrees.action-error', 'alert', subtreeActionError.message)]),
     ]
   })
 

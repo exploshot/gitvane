@@ -289,9 +289,13 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function warn(start: BackgroundTaskStart, message: string): void {
     const subject = JSON.stringify([start.repoPath ?? null, start.subject ?? null, start.identityKey ?? null])
-    useMessagesStore().add({ key: JSON.stringify([start.kind, subject]),
+    const messages = useMessagesStore()
+    const detail = start.detail ?? undefined
+    if (messages.items.some(item => item.identity.kind === start.kind && item.identity.subject === subject
+      && item.text === message && item.detail === detail)) return
+    messages.add({ key: JSON.stringify([start.kind, subject]),
       identity: { kind: start.kind, subject }, severity: 'warning',
-      source: MESSAGE_COPY.backgroundSource, text: message, detail: start.detail ?? undefined })
+      source: MESSAGE_COPY.backgroundSource, text: message, detail })
   }
 
   function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null): BackgroundFailureId | null {

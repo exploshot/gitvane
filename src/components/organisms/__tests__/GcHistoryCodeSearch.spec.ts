@@ -21,14 +21,14 @@ beforeEach(() => {
   commands.getJobProgress.mockResolvedValue({ status: 'ok', data: { job: { queryKey: 'history-search:00000000-0000-4000-8000-000000000000', sequence: 1 }, phase: { kind: 'running' }, completedUnits: 1, totalUnits: null } })
 })
 
-it('labels bordered search fields with short placeholders', () => {
+it('shows a compact accessible search row with short placeholders and closes on Escape', async () => {
   const wrapper = mount(GcHistoryCodeSearch, { props: { repoPath: '/repo', available: true }, global: { plugins: [createPinia()] } })
-  const fields = wrapper.findAll('.history-search-field')
-  expect(fields).toHaveLength(3)
-  expect(fields.map(field => field.text())).toEqual(expect.arrayContaining([expect.stringContaining(HISTORY_SEARCH_COPY.path)]))
+  expect(wrapper.findAll('.history-search-form > *')).toHaveLength(5)
   expect(wrapper.get('[data-ui="history-search.pattern"]').attributes('placeholder')).toBe(HISTORY_SEARCH_COPY.patternPlaceholder)
   expect(wrapper.get('[data-ui="history-search.path"]').attributes('placeholder')).toBe(HISTORY_SEARCH_COPY.pathPlaceholder)
-  expect(wrapper.get('[data-ui="history-search.path"]').element.closest('label')).not.toBeNull()
+  expect(wrapper.get('[data-ui="history-search.path"]').attributes('aria-label')).toBe(HISTORY_SEARCH_COPY.path)
+  await wrapper.get('[data-ui="history-search.pattern"]').trigger('keydown', { key: 'Escape' })
+  expect(wrapper.emitted('close')).toHaveLength(1)
 })
 
 it('searches code history and opens a hit in the graph', async () => {

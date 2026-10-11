@@ -87,6 +87,7 @@ export const BUTTON_VARIANTS = {
   primary: 'border-transparent bg-ac text-on-accent',
   secondary: 'border-bd bg-elev text-tx2',
   ghost: 'border-transparent bg-transparent text-tx2',
+  danger: 'border-red bg-failed text-red hover:bg-red hover:text-white',
 } as const
 
 export const STATUS_TONES = {

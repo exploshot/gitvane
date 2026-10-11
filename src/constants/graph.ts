@@ -2,7 +2,7 @@ import { pluralize } from '@/utils/pluralize'
 
 export const COMMIT_ROW_HEIGHT_PX = 28
 export const COMMIT_GRAPH_RAIL_WIDTH_PX = 48
-export const COMMIT_GRAPH_LANE_WIDTH_PX = 16
+export const COMMIT_GRAPH_LANE_WIDTH_PX = 10
 export const COMMIT_GRAPH_NODE_RADIUS_PX = 4
 export const COMMIT_GRAPH_OVERSCAN_ROWS = 8
 export const COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS = 1

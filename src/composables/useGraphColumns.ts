@@ -22,7 +22,7 @@ export function useGraphColumns() {
     const rail = Math.max(GRAPH_COLUMN_MINIMUMS.graph, Math.min(requiredRail.value, COMMIT_GRAPH_MAX_RAIL_WIDTH_PX))
     const columns = { ...requested.value, graph: Math.min(COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, Math.max(requested.value.graph, rail)) }
     if (availableWidth.value > 0) {
-      const minima = { ...GRAPH_COLUMN_MINIMUMS, graph: rail, refs: Math.min(requested.value.refs, GRAPH_COLUMN_DEFAULTS.refs) }
+      const minima = { ...GRAPH_COLUMN_MINIMUMS, graph: rail }
       const presentation = { ...minima, message: Math.min(requested.value.message, GRAPH_COLUMN_DEFAULTS.message) }
       for (const column of GRAPH_METADATA_COLLAPSE_ORDER) {
         if (graphMinimumWidth(presentation) <= availableWidth.value) break

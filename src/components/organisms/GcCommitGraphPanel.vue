@@ -57,8 +57,8 @@ import { useRebaseStore } from '@/stores/rebase'
 import { useShellStore } from '@/stores/shell'
 import { commitRange, commitSelectionGesture, type CommitSelectionGesture } from '@/utils/commitSelection'
 
-const props = withDefaults(defineProps<{ now: number; query?: string; selectedWorktree?: string | null; revealTarget?: GraphRevealTarget | null; compareSha?: string | null; selectionShas?: ReadonlySet<string> }>(), { query: '', selectedWorktree: null, revealTarget: null, compareSha: null, selectionShas: () => new Set<string>() })
-const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string]; reveal: [sha: string]; toggleSelection: [sha: string]; selectRange: [selection: { end: string; shas: readonly string[] }]; rangeUnavailable: [] }>()
+const props = withDefaults(defineProps<{ now: number; query?: string; searchOpen?: boolean; selectedWorktree?: string | null; revealTarget?: GraphRevealTarget | null; compareSha?: string | null; selectionShas?: ReadonlySet<string> }>(), { query: '', searchOpen: false, selectedWorktree: null, revealTarget: null, compareSha: null, selectionShas: () => new Set<string>() })
+const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string]; reveal: [sha: string]; closeSearch: []; toggleSelection: [sha: string]; selectRange: [selection: { end: string; shas: readonly string[] }]; rangeUnavailable: [] }>()
 const selectionShas = computed(() => props.selectionShas)
 const store = useRepositoryStore()
 const backgroundTasks = useBackgroundTasksStore()
@@ -411,7 +411,7 @@ async function onSelect(sha: string): Promise<void> {
 
 <template>
   <section ref="panelRef" class="flex min-w-0 flex-1 flex-col overflow-x-auto bg-bg" @click.capture="onSelectionClick" @click="endSelectionClick">
-    <GcHistoryCodeSearch :repo-path="repoPath" :available="loadState === 'ready' && store.graphLoadError === null" @reveal="emit('reveal', $event)" />
+    <GcHistoryCodeSearch v-if="searchOpen" :repo-path="repoPath" :available="loadState === 'ready' && store.graphLoadError === null" @reveal="emit('reveal', $event)" @close="emit('closeSearch')" />
     <div class="flex min-h-0 flex-1 flex-col" :style="{ minWidth: `${graphMinimumWidth(widths) + scrollbarWidth}px` }">
       <GcCommitGraphHeader :widths="widths" :required-rail="requiredRail" :style="{ marginRight: `${scrollbarWidth}px` }" @resize="resize" />
       <GcCommitGraphView v-if="store.graphLoadError !== null" class="min-h-0 flex-1" />

@@ -145,7 +145,7 @@ onBeforeUnmount(removeListeners)
 
 <template>
   <div class="repository-switchers">
-    <GcTooltip v-slot="{ describedBy }" :text="`${copy.repositories}\n${repository.displayRepositoryPath ?? ''}`">
+    <GcTooltip v-slot="{ describedBy }" :text="`${copy.repositories}\n${repository.repositoryName ?? ''}\n${repository.displayRepositoryPath ?? ''}`">
       <button ref="repositoryButton" type="button" data-ui="repo.switch" :aria-describedby="describedBy" :aria-label="copy.repositories"
         aria-haspopup="dialog" :aria-expanded="active === 'repositories'" :aria-controls="active === 'repositories' ? panelId : undefined"
         :disabled="repositoryBusy" @click="toggle('repositories')">
@@ -190,9 +190,9 @@ onBeforeUnmount(removeListeners)
 </template>
 
 <style scoped>
-.repository-switchers { display: flex; align-items: center; gap: var(--gc-size-8); min-width: 0; }
-.repository-switchers button { display: inline-flex; align-items: center; gap: var(--gc-size-6); padding: var(--gc-size-4); border-radius: var(--gc-size-4); min-width: 0; }
-.repository-switchers strong, .branch-trigger span { max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repository-switchers { display: flex; align-items: center; gap: var(--gc-size-8); flex: none; min-width: 0; }
+.repository-switchers button { display: inline-flex; align-items: center; gap: var(--gc-size-6); padding: var(--gc-size-4); border-radius: var(--gc-size-4); min-width: var(--gc-size-120); max-width: var(--gc-size-180); }
+.repository-switchers strong, .branch-trigger span { display: block; min-width: 0; flex: 1; max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .branch-trigger { color: var(--gc-teal); }
 .repository-switchers button:hover { background: var(--gc-elev); }
 .repository-switch-menu { position: fixed; z-index: 900; display: flex; flex-direction: column; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); box-shadow: 0 var(--gc-size-8) var(--gc-size-24) var(--gc-shadow); font-size: var(--gc-size-12); overflow: hidden; }

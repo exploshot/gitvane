@@ -12,6 +12,8 @@ export const REPOSITORY_COMMAND_GROUPS = [
   { label: 'networkCommands', commands: ['fetch', 'pull', 'push'] },
 ] as const
 export const REPOSITORY_COMMAND_KINDS = REPOSITORY_COMMAND_GROUPS.flatMap(group => group.commands)
+export const REPOSITORY_COMMAND_COMPACT_GROUPS = [REPOSITORY_COMMAND_GROUPS[0]] as const
+export const REPOSITORY_COMMAND_NETWORK_MENU_KINDS = ['pull', 'push'] as const
 export type RepositoryCommandKind = typeof REPOSITORY_COMMAND_GROUPS[number]['commands'][number]
 
 export const REPOSITORY_COMMAND_SHORTCUTS: readonly { readonly shortcut: KeyboardShortcut, readonly kind: RepositoryCommandKind }[] = [

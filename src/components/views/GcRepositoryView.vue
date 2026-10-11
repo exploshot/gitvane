@@ -12,6 +12,7 @@ import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
 import GcRemoteConnectionBanner from '@/components/organisms/GcRemoteConnectionBanner.vue'
@@ -80,6 +81,7 @@ import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_UNAVAILABLE_ERROR_CODES, WORKTREE_MISSING_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { REPOSITORY_INSPECTOR_COPY } from '@/constants/repositoryInspector'
 import { STASH_COPY } from '@/constants/stash'
+import { HISTORY_SEARCH_COPY } from '@/constants/historySearch'
 import { hunkControlLabel, hunkDiscardText, hunkStageText, stagingKey } from '@/constants/staging'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { retainOpenWorktreeTabs } from '@/utils/worktreeLoadCache'
@@ -98,7 +100,7 @@ const historyPurge = useHistoryPurgeStore()
 const messageStore = useMessagesStore()
 const integrationConflicts = useConflictStore()
 const branchIntegration = useBranchIntegrationStore()
-const { repoPath, selectedSha, selectedPath, selectedDiffFile, commitDiffLoadState, commitDiffError, remoteNames, status,
+const { repoPath, selectedSha, selectedPath, selectedDiffFile, commitDiffLoadState, commitDiffError, status,
   diffFiles, diffFileSummaries, workingDiffPath, diffTarget, diffLoadState, diffError, stagingError, stagingPending, discardConfirmation } = storeToRefs(repository)
 watch(() => [repoPath.value, repository.refreshError?.code, repository.refreshError?.message] as const, ([path, code, failure]) => {
   if (path === null || failure === undefined || code !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(code)) return
@@ -385,6 +387,7 @@ onBeforeUnmount(() => {
   stashSaveDialogOpen.value = false
 })
 const tab = ref<'history' | 'changes'>('history')
+const historySearchOpen = ref(false)
 const search = ref('')
 const explorerQuery = ref('')
 const workspaceElement = ref<HTMLElement | null>(null)
@@ -1161,7 +1164,10 @@ watch(tab, async value => {
         <GcRepositoryCommands ref="repositoryCommands" inline-commit :compact="compactHeader" :locked="rebaseMode" @focus-commit="focusCommit"
           @rebase-interactive="modes.openInteractiveRebase()" @compare-with-current="modes.compareWithCurrent()" />
       </div>
-      <button v-if="!compactHeader" :title="copy.settings" class="remote-label" @click="settingsOpen = true"><GcIcon name="remote" size="branch" />{{ repository.loadState === 'error' || repository.branchLoadError || repository.remoteEntriesError ? copy.unknownCount : remoteNames.join(', ') || (repository.remoteEntriesLoaded ? copy.noRemotes : copy.unknownCount) }}</button>
+      <GcMenuButton v-if="repository.remoteEntriesLoaded && !repository.remoteEntriesError" :label="REPOSITORY_HEADER_COPY.remotesMenu" data-ui="repo.remotes" panel-class="min-w-gc-150" trigger-class="remote-label">
+        <GcIcon name="remote" size="branch" /><span>{{ REPOSITORY_HEADER_COPY.remotes(repository.remoteEntries.length) }}</span><GcIcon name="chevronDown" size="tiny" />
+        <template #panel><button v-for="entry in repository.remoteEntries" :key="entry.name" type="button" role="menuitem" class="block w-full text-left" :title="entry.name" @click="settingsOpen = true">{{ entry.name }}</button><button v-if="repository.remoteEntries.length === 0" type="button" role="menuitem" @click="settingsOpen = true">{{ copy.noRemotes }}</button></template>
+      </GcMenuButton>
       <button data-ui="repo.settings.open" :aria-label="copy.settings" @click="settingsOpen = true"><GcIcon name="settings" size="control" /></button>
     </GcWorkspaceToolbar>
     <GcRepositoryOperationBanner v-if="operation !== null" :operation="operation"
@@ -1216,6 +1222,7 @@ watch(tab, async value => {
           <div class="repo-viewbar">
             <button data-ui="repo.history" :aria-pressed="tab === 'history'" @click="showHistory">{{ REPOSITORY_INSPECTOR_COPY.commits }}</button>
             <button data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ REPOSITORY_INSPECTOR_COPY.workingChanges }} <small>{{ changeCount ?? copy.unknownCount }}</small></button>
+            <GcIconButton v-if="tab === 'history'" icon="search" :label="HISTORY_SEARCH_COPY.open" data-ui="repo.history.code-search" :aria-pressed="historySearchOpen" @click="historySearchOpen = !historySearchOpen" />
             <GcMenuButton v-if="tab === 'history' && repoPath !== null" :label="copy.historyActions" data-ui="repo.history.actions" trigger-class="p-gc-4" panel-class="min-w-gc-210">
               <span aria-hidden="true">⋯</span>
               <template #panel><button type="button" role="menuitem" data-ui="repo.history.purge" class="text-red" @click="historyPurge.open(repoPath, selectedPath === null ? [] : [selectedPath])">{{ HISTORY_PURGE_COPY.action }}</button></template>
@@ -1223,7 +1230,7 @@ watch(tab, async value => {
             <button v-if="tab === 'history' && compareSha !== null && selectedSha !== null" data-ui="repo.history.compare" :title="rangeEnd === null ? REPOSITORY_HEADER_COPY.compareSelectedTitle : REPOSITORY_HEADER_COPY.compareRangeTitle" @click="compareSelected">{{ REPOSITORY_HEADER_COPY.compareSelected }}</button>
             <input v-if="tab === 'history'" v-model="search" type="search" :maxlength="WORKTREE_VIEW_SEARCH_MAX_LENGTH" :aria-label="copy.search" :placeholder="copy.search" :title="copy.searchScope">
           </div>
-          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" :compare-sha="compareSha" :selection-shas="selectedShas" @inspect-worktree="inspectWorktree" @toggle-selection="toggleCommitSha" @select-range="selectCommitRange" @range-unavailable="clearComparison" @reveal="selectRef" @select="clearComparison(); acceptSelection(); graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
+          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :search-open="historySearchOpen" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" :compare-sha="compareSha" :selection-shas="selectedShas" @inspect-worktree="inspectWorktree" @toggle-selection="toggleCommitSha" @select-range="selectCommitRange" @range-unavailable="clearComparison" @close-search="historySearchOpen = false" @reveal="selectRef" @select="clearComparison(); acceptSelection(); graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
           <div v-show="tab === 'changes' && !(focused && showDiff)" class="working-changes">
             <GcRepositoryStatusPanel v-model:query="fileQuery" :selected-key="workingRowKey" @select="selectStatusFile" />
           </div>
@@ -1334,14 +1341,14 @@ watch(tab, async value => {
 .repo-workspace { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: var(--gc-island-gap); font-size: var(--gc-size-12); }
 .repo-workspace > .repo-toolbar { flex-wrap: nowrap; white-space: nowrap; }
 .header-divider { flex: none; width: var(--gc-size-1); height: var(--gc-size-18); background: var(--gc-bd); }
-.header-pickers { display: flex; align-items: center; min-width: 0; }
+.header-pickers { display: flex; align-items: center; flex: none; min-width: 0; }
 .mode-locked { opacity: .5; }
 .parent-link { flex: none; max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .repo-tools { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: var(--gc-size-4); margin-left: auto; }
 button { padding: var(--gc-size-4) var(--gc-size-8); border-radius: var(--gc-size-3); }
 button:hover:not(:disabled), button[aria-pressed=true] { background: var(--gc-acbg); color: var(--gc-ac2); }
 button:disabled { opacity: .4; cursor: default; }
-.remote-label { display: flex; gap: var(--gc-size-6); align-items: center; max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gc-tx2); }
+.remote-label { display: flex; gap: var(--gc-size-6); align-items: center; flex: none; color: var(--gc-tx2); }
 .repo-body { gap: var(--gc-island-gap); display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .repo-columns { display: flex; flex: 1; min-height: 0; overflow-x: auto; overflow-y: hidden; }
 .explorer-column, .repo-inspector { flex: none; min-height: 0; overflow: hidden; }

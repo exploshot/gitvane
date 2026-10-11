@@ -7,6 +7,8 @@ export const HISTORY_SEARCH_COPY = {
   patternPlaceholder: 'Search text',
   pathPlaceholder: 'Path filter',
   search: 'Search',
+  open: 'Search code history',
+  close: 'Close code history search',
   unavailable: 'Repository history is unavailable.',
   invalid: 'Enter a search pattern.',
   invalidResult: 'History search returned an invalid result.',

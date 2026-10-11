@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
-import { BRANCH_HEALTH_COPY as copy, BRANCH_HEALTH_LOCAL_REF_PREFIX, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_DAYS, MIN_STALE_AFTER_DAYS } from '@/constants/branchHealth'
+import { BRANCH_HEALTH_COPY as copy, BRANCH_HEALTH_LOCAL_REF_PREFIX, BRANCH_HEALTH_SKELETON_ROWS, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_DAYS, MIN_STALE_AFTER_DAYS } from '@/constants/branchHealth'
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcModal from '@/components/atoms/GcModal.vue'
+import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcSettingsCheckbox from '@/components/atoms/GcSettingsCheckbox.vue'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
+import GcNumericSetting from '@/components/molecules/GcNumericSetting.vue'
+import type { StatusTone } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
@@ -23,6 +30,7 @@ const state = ref<'idle' | 'loading' | 'ready' | 'unavailable'>('idle')
 const selected = ref(new Set<string>())
 const confirming = ref(false)
 const deleting = ref(false)
+const invalidDays = ref(false)
 let requestId = 0
 
 const entries = computed(() => new Map(report.value?.entries.map(entry => [entry.branchName, entry]) ?? []))
@@ -65,6 +73,13 @@ function rowStatus(row: BranchHealthRow): string {
   if (row.protected) return entry !== undefined && entry.worktrees.length > 0 ? copy.worktreeProtected : copy.protected
   if (row.reason === 'unknown' || row.reason === 'stale' || row.reason === 'diverged') return copy.reason[row.reason]
   return row.stale ? copy.reason.stale : copy.reason[row.reason]
+}
+function rowTone(row: BranchHealthRow): StatusTone {
+  if (row.protected) return 'neutral'
+  if (row.reason === 'unknown') return 'draft'
+  if (row.stale || row.reason === 'diverged') return 'failed'
+  if (row.reason === 'merged') return 'passed'
+  return 'running'
 }
 
 async function load(): Promise<void> {
@@ -143,45 +158,64 @@ async function deleteSelected(): Promise<void> {
   <section class="flex min-h-0 flex-1 flex-col gap-gc-12 overflow-auto p-gc-16" :aria-label="copy.heading" data-ui="branch-health">
     <header class="flex flex-wrap items-center gap-gc-12">
       <h2 class="text-gc-18 font-semibold">{{ copy.heading }}</h2>
-      <label class="flex items-center gap-gc-6">{{ copy.base }}
-        <select v-model="selectedBase" :aria-label="copy.base" :disabled="deleting" class="gc-settings-input">
+      <label class="flex items-center gap-gc-6 text-gc-12 text-tx2">{{ copy.base }}
+        <GcSelect v-model="selectedBase" size="compact" :aria-label="copy.base" :disabled="deleting">
           <option v-for="branch in localBranches" :key="branch.fullName" :value="branch.fullName">{{ branch.name }}</option>
-        </select>
+        </GcSelect>
       </label>
-      <label class="flex items-center gap-gc-6">{{ copy.staleAfter }}
-        <input v-model.number="staleAfterDays" type="number" :min="MIN_STALE_AFTER_DAYS" :max="MAX_STALE_AFTER_DAYS" :aria-label="copy.staleAfter" :disabled="deleting" class="gc-settings-input w-gc-74">
-      </label>
-      <button type="button" class="gc-settings-button" :disabled="deleting" @click="load">{{ copy.retry }}</button>
+      <div class="branch-health-numeric"><GcNumericSetting id="branch-health-days" :label="copy.staleAfter" :value="staleAfterDays" :default-value="DEFAULT_STALE_AFTER_DAYS" :min="MIN_STALE_AFTER_DAYS" :max="MAX_STALE_AFTER_DAYS" unit="count" :disabled="deleting" @change="staleAfterDays = $event; invalidDays = false" @invalid="invalidDays = true" /></div>
+      <GcButton size="sm" :disabled="deleting" @click="load">{{ copy.retry }}</GcButton>
     </header>
-    <p v-if="state === 'loading'" role="status">{{ copy.loading }}</p>
+    <p v-if="invalidDays" role="alert" class="text-gc-11 text-red">{{ copy.invalidDays }}</p>
+    <div v-if="state === 'loading'" role="status" :aria-label="copy.loading" class="branch-health-skeleton">
+      <div v-for="index in BRANCH_HEALTH_SKELETON_ROWS" :key="index" class="branch-health-skeleton-row"><span /><span /><span /><span /></div>
+    </div>
     <div v-else-if="state === 'unavailable'" />
     <p v-else-if="state === 'ready' && rows.length === 0" role="status">{{ copy.empty }}</p>
     <template v-else-if="state === 'ready'">
       <h3 class="text-gc-14 font-semibold">{{ copy.cleanup }}</h3>
-      <div class="grid grid-cols-[auto_minmax(0,1fr)_repeat(5,auto)] gap-gc-8 text-gc-12">
-        <span /> <span /> <span>{{ copy.status }}</span> <span>{{ copy.age }}</span> <span>{{ copy.ahead }}</span> <span>{{ copy.behind }}</span> <span>{{ copy.debt }}</span>
-        <template v-for="row in rows" :key="row.branchName">
-          <input type="checkbox" :aria-label="copy.select(row.branchName)" :checked="selected.has(row.branchName)"
-            :disabled="deleting || !removable(row.branchName)" @change="toggle(row.branchName)">
-          <div class="min-w-0">
+      <div class="branch-health-table" role="table" :aria-label="copy.cleanup">
+        <div class="branch-health-row branch-health-head" role="row">
+          <span role="columnheader" :aria-label="copy.selection" /> <span role="columnheader">{{ copy.branch }}</span> <span role="columnheader">{{ copy.status }}</span> <span role="columnheader">{{ copy.age }}</span> <span role="columnheader">{{ copy.ahead }}</span> <span role="columnheader">{{ copy.behind }}</span> <span role="columnheader">{{ copy.debt }}</span>
+        </div>
+        <div v-for="row in rows" :key="row.branchName" class="branch-health-row" role="row">
+          <span role="cell"><GcSettingsCheckbox :model-value="selected.has(row.branchName)" :label="copy.select(row.branchName)"
+            :disabled="deleting || !removable(row.branchName)" @update:model-value="toggle(row.branchName)" /></span>
+          <div class="min-w-0" role="cell">
             <button type="button" class="text-ac hover:underline" :aria-label="copy.openGraph(row.branchName)"
               :disabled="row.tipOid === null" @click="openGraph(row.tipOid)">{{ row.branchName }}</button>
           </div>
-          <span :data-ui="`branch-health.status.${row.branchName}`">{{ rowStatus(row) }}</span>
-          <span>{{ row.ageDays === null ? copy.unknown : copy.days(row.ageDays) }}</span>
-          <span>{{ row.ahead ?? copy.unknown }}</span>
-          <span>{{ row.behind ?? copy.unknown }}</span>
-          <span>{{ row.debt ?? copy.unknown }}</span>
-        </template>
+          <GcStatusPill :tone="rowTone(row)" :label="rowStatus(row)" :data-ui="`branch-health.status.${row.branchName}`" role="cell" />
+          <span role="cell">{{ row.ageDays === null ? copy.unknown : copy.days(row.ageDays) }}</span>
+          <span role="cell">{{ row.ahead ?? copy.unknown }}</span>
+          <span role="cell">{{ row.behind ?? copy.unknown }}</span>
+          <span role="cell">{{ row.debt ?? copy.unknown }}</span>
+        </div>
       </div>
-      <div class="flex items-center gap-gc-8">
-        <button type="button" class="gc-settings-button" data-ui="branch-health.delete-selected" :disabled="deleting || selectedEntries.length === 0" @click="confirming = true">{{ copy.deleteSelected }}</button>
-        <template v-if="confirming">
-          <span role="status">{{ copy.confirm(selectedEntries.length) }}</span>
-          <button type="button" class="gc-settings-button text-red" data-ui="branch-health.confirm-delete" @click="deleteSelected">{{ copy.confirmDelete }}</button>
-          <button type="button" class="gc-settings-button" @click="confirming = false">{{ copy.cancel }}</button>
-        </template>
-      </div>
+      <GcButton variant="danger" size="sm" data-ui="branch-health.delete-selected" :disabled="deleting || selectedEntries.length === 0" @click="confirming = true">{{ copy.deleteSelected }}</GcButton>
+      <GcModal v-if="confirming" open role="alertdialog" :title="copy.confirmDelete" @close="confirming = false">
+        <p class="text-gc-13">{{ copy.confirm(selectedEntries.length) }}</p>
+        <div class="mt-gc-12 flex justify-end gap-gc-8">
+          <GcButton @click="confirming = false">{{ copy.cancel }}</GcButton>
+          <GcButton variant="danger" data-ui="branch-health.confirm-delete" :disabled="deleting || selectedEntries.length === 0" @click="deleteSelected">{{ copy.confirmDelete }}</GcButton>
+        </div>
+      </GcModal>
     </template>
   </section>
 </template>
+
+<style scoped>
+.branch-health-numeric :deep(.gc-settings-row) { flex-wrap: nowrap; gap: var(--gc-size-6); padding: 0; border: 0; }
+.branch-health-numeric :deep(.gc-settings-row > div:first-child) { flex: none; }
+.branch-health-numeric :deep(.gc-settings-range-hint) { display: none; }
+.branch-health-table { overflow-x: auto; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); }
+.branch-health-row { display: grid; grid-template-columns: var(--gc-size-34) minmax(var(--gc-size-150),1fr) minmax(var(--gc-size-150),auto) repeat(4,minmax(var(--gc-size-56),auto)); align-items: center; gap: var(--gc-size-8); min-height: var(--gc-size-36); padding: 0 var(--gc-size-10); border-bottom: var(--gc-size-1) solid var(--gc-bd2); font-size: var(--gc-size-12); }
+.branch-health-row:last-child { border-bottom: 0; }
+.branch-health-row:not(.branch-health-head):hover { background: var(--gc-elev); }
+.branch-health-head { color: var(--gc-tx3); background: var(--gc-panel); font-size: var(--gc-size-11); }
+.branch-health-row > :nth-child(n+4) { text-align: right; font-variant-numeric: tabular-nums; }
+.branch-health-row button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.branch-health-skeleton { display: grid; gap: var(--gc-size-1); overflow: hidden; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); }
+.branch-health-skeleton-row { display: grid; grid-template-columns: 2fr 1fr repeat(2, var(--gc-size-56)); gap: var(--gc-size-16); align-items: center; min-height: var(--gc-size-36); padding: 0 var(--gc-size-14); background: var(--gc-panel); }
+.branch-health-skeleton-row span { height: var(--gc-size-10); border-radius: var(--gc-size-4); background: var(--gc-elev2); }
+</style>

@@ -71,7 +71,7 @@ function saveFontSize(): void {
     </GcSettingsRow>
     <GcSettingsRow :label="SETTINGS_COPY.accentLabel" :description="SETTINGS_COPY.accentHint">
       <div class="gc-settings-accent-options" role="group" :aria-label="SETTINGS_COPY.accentLabel">
-        <GcButton v-for="option in ACCENT_OPTIONS" :key="option.value" type="button" :aria-pressed="accent === option.value" :disabled="busy || !loaded" @click="settings.setAccent(option.value)"><span class="gc-settings-accent-swatch" :data-accent="option.value" aria-hidden="true" />{{ option.label }}</GcButton>
+        <GcButton unstyled v-for="option in ACCENT_OPTIONS" :key="option.value" :aria-pressed="accent === option.value" :disabled="busy || !loaded" @click="settings.setAccent(option.value)"><span class="gc-settings-accent-swatch" :data-accent="option.value" aria-hidden="true" />{{ option.label }}</GcButton>
       </div>
     </GcSettingsRow>
     <GcSettingsRow :label="SETTINGS_COPY.fontSizeLabel" :description="SETTINGS_COPY.fontSizeHint" control-id="gc-ui-font-size">
@@ -106,7 +106,7 @@ function saveFontSize(): void {
       </div>
     </template>
     <div class="gc-settings-row">
-      <GcButton type="button" class="gc-settings-button" @click="settings.loadIdentities()">{{ SETTINGS_DETAIL_COPY.refresh }}</GcButton>
+      <GcButton unstyled class="gc-settings-button" @click="settings.loadIdentities()">{{ SETTINGS_DETAIL_COPY.refresh }}</GcButton>
     </div>
   </GcSettingsGroup>
   <GcSettingsGroup v-else :title="SETTINGS_DETAIL_COPY.application">

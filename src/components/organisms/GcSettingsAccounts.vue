@@ -44,10 +44,10 @@ function toggleConnect(): void {
         <div>
           <h4 class="gc-settings-label">{{ entry.connectionId }}</h4>
         </div>
-        <GcButton v-if="entry.canDisconnect" type="button" class="gc-settings-button" :disabled="providers.busy" @click="providers.disconnect(entry.connectionId)">{{ copy.disconnect }}</GcButton>
+        <GcButton unstyled v-if="entry.canDisconnect" class="gc-settings-button" :disabled="providers.busy" @click="providers.disconnect(entry.connectionId)">{{ copy.disconnect }}</GcButton>
       </div>
       <div class="gc-settings-row">
-        <GcButton type="button" class="gc-settings-button" :disabled="providers.busy" @click="providers.loadAccounts()">{{ copy.retryAccounts }}</GcButton>
+        <GcButton unstyled class="gc-settings-button" :disabled="providers.busy" @click="providers.loadAccounts()">{{ copy.retryAccounts }}</GcButton>
       </div>
     </template>
     <div v-for="account in providers.accounts" :key="account.connectionId" class="gc-settings-row" data-settings-accounts-account>
@@ -61,11 +61,11 @@ function toggleConnect(): void {
           </template>
         </div>
       </div>
-      <GcButton type="button" class="gc-settings-button" :disabled="providers.busy" @click="providers.disconnect(account.connectionId)">{{ copy.disconnect }}</GcButton>
+      <GcButton unstyled class="gc-settings-button" :disabled="providers.busy" @click="providers.disconnect(account.connectionId)">{{ copy.disconnect }}</GcButton>
     </div>
     <p v-if="!providers.accounts.length && !providers.accountsLoading" class="gc-settings-row gc-settings-description">{{ copy.noAccounts }}</p>
     <div class="gc-settings-row">
-      <GcButton type="button" class="gc-settings-button" data-settings-accounts-toggle @click="toggleConnect">{{ connectFormVisible ? copy.closeConnect : copy.addAccount }}</GcButton>
+      <GcButton unstyled class="gc-settings-button" data-settings-accounts-toggle @click="toggleConnect">{{ connectFormVisible ? copy.closeConnect : copy.addAccount }}</GcButton>
     </div>
   </GcSettingsGroup>
   <GcProviderConnectionForm v-if="connectFormVisible" :busy="providers.connecting" @connect="connect" />

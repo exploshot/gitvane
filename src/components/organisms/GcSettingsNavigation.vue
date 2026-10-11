@@ -26,7 +26,7 @@ const groups = computed(() => SETTINGS_GROUPS.map(group => ({
     <div class="gc-settings-nav-sections">
       <div v-for="group in groups" :key="group.id" class="gc-settings-nav-group">
         <h2>{{ group.label }}</h2>
-        <GcButton v-for="section in group.sections" :key="section.id" type="button" :data-settings-section="section.id" :aria-current="selected === section.id ? 'page' : undefined" @click="emit('select', section.id)">
+        <GcButton v-for="section in group.sections" :key="section.id" unstyled :data-settings-section="section.id" :aria-current="selected === section.id ? 'page' : undefined" @click="emit('select', section.id)">
           <GcIcon :name="SETTINGS_SECTION_ICONS[section.id]" size="control" />
           {{ section.label }}
         </GcButton>

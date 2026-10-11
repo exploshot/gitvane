@@ -77,7 +77,7 @@ async function copyCommand(command: string): Promise<void> {
         <div v-else class="model-provider-cli-state model-provider-cli-missing" :data-model-provider-unavailable="tile.tool">
           <span>{{ copy.cliMissing(tile.name) }}</span>
           <p class="gc-settings-description">{{ copy.cliInstallGuidance }}</p>
-          <GcButton type="button" class="model-provider-code-chip" :aria-label="copy.copyCommand" @click="copyCommand(tile.installCommand)"><code>{{ tile.installCommand }}</code><GcIcon name="copy" size="tiny" /></GcButton>
+          <GcButton unstyled class="model-provider-code-chip" :aria-label="copy.copyCommand" @click="copyCommand(tile.installCommand)"><code>{{ tile.installCommand }}</code><GcIcon name="copy" size="tiny" /></GcButton>
         </div>
         <div class="model-provider-tile-footer">
           <GcButton v-if="providers.connectingTool !== tile.tool" variant="primary" class="model-provider-connect-button" :disabled="providers.pending || providers.connectingTool !== null || !providers.snapshot[tile.tool === 'codex' ? 'codexAvailable' : 'claudeAvailable']" :data-model-provider-connect="tile.tool" @click="providers.connect(tile.tool)">{{ copy.connect }}</GcButton>

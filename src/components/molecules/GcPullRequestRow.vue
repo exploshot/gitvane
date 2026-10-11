@@ -11,7 +11,7 @@ defineEmits<{ open: [] }>()
 </script>
 
 <template>
-  <GcButton data-ui="pr-inbox.row" class="pr-row" @click="$emit('open')">
+  <GcButton unstyled data-ui="pr-inbox.row" class="pr-row" @click="$emit('open')">
     <span class="pr-number">{{ provider ? `#${provider.pullRequest.number}` : '' }}</span>
     <span class="pr-copy">
       <span class="pr-title" :title="provider?.pullRequest.title ?? local?.title">{{ provider?.pullRequest.title ?? local?.title }}</span>

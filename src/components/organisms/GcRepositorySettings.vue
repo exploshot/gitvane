@@ -172,7 +172,7 @@ watch(tab, selected => {
     <nav :aria-label="copy.settings">
       <GcButton data-ui="repo.settings.back" @click="emit('back')">← {{ copy.back }}</GcButton>
       <h1>{{ copy.settings }}</h1><p>{{ repositoryName }}</p>
-      <GcButton v-for="destination in REPO_SETTINGS_TABS" :key="destination" :aria-pressed="tab === destination" @click="tab = destination">{{ copy[destination] }}</GcButton>
+      <GcButton unstyled v-for="destination in REPO_SETTINGS_TABS" :key="destination" :aria-pressed="tab === destination" @click="tab = destination">{{ copy[destination] }}</GcButton>
     </nav>
     <div class="settings-content">
       <h2>{{ copy[tab] }}</h2>

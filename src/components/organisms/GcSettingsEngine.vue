@@ -116,7 +116,7 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
       </GcSettingsRow>
       <GcSettingsRow v-if="!remotesUnavailable && remotesLoaded && !remotesLoading && !error && !remotes.length" :label="copy.noRemotes" :description="copy.noRemotesHint" />
       <div v-if="remotesRetryable" class="gc-settings-row">
-        <GcButton type="button" class="gc-settings-button" data-settings-engine-retry :disabled="pending || remotesLoading" @click="load">{{ copy.retry }}</GcButton>
+        <GcButton unstyled class="gc-settings-button" data-settings-engine-retry :disabled="pending || remotesLoading" @click="load">{{ copy.retry }}</GcButton>
       </div>
     </GcSettingsGroup>
     <GcSettingsGroup :title="copy.operationGroup">
@@ -127,10 +127,10 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
         <GcCheckbox v-model="downloadTags" :label="copy.tags" :disabled="pending" data-settings-engine-tags />
       </GcSettingsRow>
       <div class="gc-settings-row">
-        <GcButton type="button" class="gc-settings-button" data-settings-engine-fetch :disabled="blocked" @click="runFetch">{{ copy.fetch }}</GcButton>
+        <GcButton unstyled class="gc-settings-button" data-settings-engine-fetch :disabled="blocked" @click="runFetch">{{ copy.fetch }}</GcButton>
       </div>
       <GcSettingsRow :label="copy.push" :description="branchName === null && repository.branchesLoaded && !remotesUnavailable ? copy.detachedHint : copy.pushHint">
-        <GcButton type="button" class="gc-settings-button" data-settings-engine-push :disabled="blocked || branchName === null" @click="runPush">{{ copy.push }}</GcButton>
+        <GcButton unstyled class="gc-settings-button" data-settings-engine-push :disabled="blocked || branchName === null" @click="runPush">{{ copy.push }}</GcButton>
       </GcSettingsRow>
 
     </GcSettingsGroup>

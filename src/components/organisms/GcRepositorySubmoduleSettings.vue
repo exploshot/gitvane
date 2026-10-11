@@ -92,7 +92,7 @@ watch(() => props.repoPath, closeAddSubtreeModal)
       <div v-else-if="submoduleState === 'loading'" />
       <template v-else-if="!submoduleError">
         <p v-if="submodules.length === 0 && submoduleIssues.length === 0" :data-ui="`${NAMESPACE}.empty`">{{ SUBMODULE_COPY.empty }}</p>
-        <GcButton v-for="submodule in submodules" :key="submodule.path" type="button" :data-ui="`${NAMESPACE}.submodule`" class="submodule-row" :aria-pressed="submodule.path === selectedSubmodule" @click="emit('selectSubmodule', submodule.path)">
+        <GcButton unstyled v-for="submodule in submodules" :key="submodule.path" :data-ui="`${NAMESPACE}.submodule`" class="submodule-row" :aria-pressed="submodule.path === selectedSubmodule" @click="emit('selectSubmodule', submodule.path)">
           {{ submodule.path }} <small>{{ submodule.presence.kind === 'refused' ? '' : SUBMODULE_PRESENCE_LABELS[submodule.presence.kind] }}</small>
         </GcButton>
       </template>

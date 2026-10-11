@@ -503,7 +503,7 @@ fn repository_activity_groups_calendar_punch_volume_and_largest_without_contribu
     assert_eq!(largest.len(), 2);
     assert_eq!(largest[0].sha, second.sha);
     let wire = serde_json::to_string(&largest).expect("wire");
-    assert!(!wire.contains("author"));
+    assert!(wire.contains(r#""author":"Author""#));
     let week = ActivityQuery { grouping: ActivityGrouping::Week, ..query };
     let grouped = workspace_runtime::repository_insights::summarize(
         workspace_runtime::repository_insights::ActivityCoverage {

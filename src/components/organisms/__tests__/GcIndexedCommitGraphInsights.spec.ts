@@ -104,6 +104,14 @@ function readyHistory(): void {
   }))
 }
 
+it('uses a labelled icon control for history insights', () => {
+  const wrapper = graph()
+  const toggle = wrapper.get('[data-ui="graph-insights.toggle"]')
+  expect(toggle.attributes('aria-label')).toBe(GRAPH_INSIGHTS_COPY.show)
+  expect(toggle.find('svg').exists()).toBe(true)
+  expect(toggle.text()).toBe('')
+})
+
 it('shows an unavailable state when the history index service cannot load', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: { code: 'unsupported', message: 'Index service unavailable' } })
   const wrapper = graph()

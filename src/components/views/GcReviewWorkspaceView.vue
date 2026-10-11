@@ -160,6 +160,10 @@ const draftNotice = computed(() => {
   if (state.pullRequestId === null) return REVIEW_DRAFT_COPY.pullRequestUnavailable
   return sessionCommentsPending.value ? REVIEW_DRAFT_COPY.sessionComments : REVIEW_DRAFT_COPY.persisted
 })
+const draftSavedAt = computed(() => {
+  const state = drafts.records[tab.value?.id ?? '']
+  return state?.syncState === 'saved' ? state.draft?.updatedAt ?? null : null
+})
 const mode = computed<ReviewMode>(() => record.value?.section === 'constellation' ? 'constellation' : 'files')
 const canAnalyze = computed(() => account.value !== null && analysis.active.analysis === null
   && analysis.active.recovery !== 'linkLocalRepository'
@@ -591,6 +595,7 @@ watch(mode, (next) => {
           :busy="record.busy"
           :submitting="record.submitting"
           :draft-notice="draftNotice"
+          :draft-saved-at="draftSavedAt"
           :draft-warning="!drafts.isDurable(providerTab.id) || sessionCommentsPending"
           :draft-can-link="drafts.records[providerTab.id]?.localRepositoryId === null"
           :can-analyze="canAnalyze"

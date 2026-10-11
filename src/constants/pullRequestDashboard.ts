@@ -50,6 +50,7 @@ export const PR_REVIEW_DECISION_COPY: Record<PrReviewDecision, string> = {
   changesRequested: 'Changes requested',
   reviewRequired: 'Review required',
 }
+export const PR_REVIEW_DECISION_DEFAULT: PrReviewDecision = 'reviewRequired'
 
 export const PR_REVIEW_DECISION_TONE: Record<PrReviewDecision, StatusTone> = {
   approved: 'passed',

@@ -4,6 +4,8 @@ export const HISTORY_SEARCH_COPY = {
   regexMode: 'Changed lines (-G)',
   pattern: 'String or regex',
   path: 'Repository path (optional)',
+  patternPlaceholder: 'Search text',
+  pathPlaceholder: 'Path filter',
   search: 'Search',
   unavailable: 'Repository history is unavailable.',
   invalid: 'Enter a search pattern.',

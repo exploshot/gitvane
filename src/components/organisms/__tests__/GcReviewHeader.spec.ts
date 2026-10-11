@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
-import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
+import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVED_TIME_FORMAT, REVIEW_DRAFT_TIMESTAMP_MS } from '@/constants/reviewDrafts'
+import { UI_LOCALE } from '@/constants/locale'
 import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
 import type { LocalPullRequestRecord, ProviderReviewDetail } from '@/types/generated/bindings'
 
@@ -29,6 +30,14 @@ beforeEach(() => setActivePinia(createPinia()))
 afterEach(() => vi.unstubAllGlobals())
 
 describe('GcReviewHeader', () => {
+  it('shows the draft save time in a compact status chip', () => {
+    const savedAt = 1_700_000_000
+    const wrapper = mount(GcReviewHeader, { props: { detail, mode: 'files', draftNotice: REVIEW_DRAFT_COPY.persisted, draftSavedAt: savedAt } })
+    const expectedTime = new Intl.DateTimeFormat(UI_LOCALE, REVIEW_DRAFT_SAVED_TIME_FORMAT).format(new Date(savedAt * REVIEW_DRAFT_TIMESTAMP_MS))
+    expect(wrapper.get('.review-autosave-badge').text()).toBe(REVIEW_DRAFT_COPY.savedAt(expectedTime))
+    expect(wrapper.get('.review-autosave-badge').attributes('title')).toBe(REVIEW_DRAFT_COPY.persisted)
+  })
+
   it('keeps provider review actions in one header group and one overflow menu', async () => {
     const wrapper = mount(GcReviewHeader, {
       props: { detail, mode: 'files', hasDraft: true, draftCount: 2, canDiscard: true },

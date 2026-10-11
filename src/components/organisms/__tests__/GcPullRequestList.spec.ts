@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestList from '@/components/organisms/GcPullRequestList.vue'
-import { PR_BRANCH_OID_LENGTH, PR_DASHBOARD_COPY, PR_DASHBOARD_ROW_HEIGHT_PX, PR_STATE_COPY } from '@/constants/pullRequestDashboard'
+import { PR_BRANCH_OID_LENGTH, PR_DASHBOARD_COPY, PR_DASHBOARD_ROW_HEIGHT_PX, PR_REVIEW_DECISION_COPY, PR_STATE_COPY } from '@/constants/pullRequestDashboard'
 import type { PrEmptyStateKind } from '@/constants/pullRequestDashboard'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import type { PullRequestDashboardState } from '@/stores/pullRequestDashboard'
@@ -57,6 +57,16 @@ function mountList() {
 }
 
 describe('GcPullRequestList', () => {
+  it('keeps review status beside the title instead of clipping the metadata row', async () => {
+    const { wrapper, store } = mountList()
+    store.$patch({ repository, items: [pr({ reviewDecision: 'reviewRequired' })], loadState: 'ready' })
+    await wrapper.vm.$nextTick()
+    const row = wrapper.get('[data-pr-id="pr-1"]')
+    expect(row.element.children.length).toBe(3)
+    expect(row.element.children[0]?.textContent).toContain(PR_REVIEW_DECISION_COPY.reviewRequired)
+    expect(row.element.children[1]?.textContent).not.toContain(PR_REVIEW_DECISION_COPY.reviewRequired)
+  })
+
   it('tracks one list load without an inline loading state', async () => {
     const { wrapper, store } = mountList()
     const tasks = useBackgroundTasksStore()

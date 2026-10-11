@@ -166,13 +166,13 @@ function onKeydown(event: KeyboardEvent): void {
             <span class="flex min-w-0 items-center gap-gc-8">
               <span class="shrink-0 font-mono text-gc-11_5 text-tx3">#{{ pr.number }}</span>
               <span class="min-w-0 flex-1 truncate text-gc-12 font-semibold" :title="pr.title">{{ pr.title }}</span>
+              <GcStatusPill v-if="pr.reviewDecision !== null" :tone="PR_REVIEW_DECISION_TONE[pr.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[pr.reviewDecision]" />
               <GcStatusPill :tone="PR_STATE_TONE[pr.state]" :label="PR_STATE_COPY[pr.state]" />
             </span>
             <span class="flex min-w-0 items-center gap-gc-7 text-gc-11 text-tx3">
               <GcUserAvatar :initials="authorInitials(pr.author)" :label="authorLabel(pr.author)" size="row" />
               <span class="max-w-gc-96 truncate text-tx2">{{ authorLabel(pr.author) }}</span>
               <span class="shrink-0">{{ activityLabel(pr.providerUpdatedAt) }}</span>
-              <GcStatusPill v-if="pr.reviewDecision !== null" :tone="PR_REVIEW_DECISION_TONE[pr.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[pr.reviewDecision]" />
               <span class="truncate">{{ checksLabel(pr) }}</span>
               <!-- see NGG-228: missing comment counts stay unavailable -->
               <GcStatusPill v-if="pr.display.draft === true" tone="draft" :label="PR_DASHBOARD_COPY.draft" />

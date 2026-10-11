@@ -242,8 +242,8 @@ fn selectable_diff(
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
     with_read_repository(repo_path, |repo| {
-        let snapshot = crate::staging::snapshot(&repo)?;
-        let diff = live_diff(&repo, staged, false)?;
+        let snapshot = crate::staging::snapshot(repo)?;
+        let diff = live_diff(repo, staged, false)?;
         let mut files = collect_diff_files(&diff, checkpoint)?;
         for (file_index, file) in files.iter_mut().enumerate() {
             checkpoint()?;
@@ -264,9 +264,9 @@ fn selectable_diff(
         }
         let target = if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
         checkpoint()?;
-        attach_selected_context(&repo, &diff, &mut files, &target, None, None)?;
+        attach_selected_context(repo, &diff, &mut files, &target, None, None)?;
         checkpoint()?;
-        if snapshot != crate::staging::snapshot(&repo)? {
+        if snapshot != crate::staging::snapshot(repo)? {
             return Err(crate::staging::selection_error());
         }
         Ok(files)

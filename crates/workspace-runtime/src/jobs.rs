@@ -1213,87 +1213,89 @@ async fn acquire_admission(inner: &Inner, record: &Arc<Record>) -> Result<(), Er
         let notified = inner.admission_changed.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        let mut registry = lock(&inner.state)?;
-        prune_waiters(&mut registry.interactive_waiters)?;
-        prune_waiters(&mut registry.background_waiters)?;
-        if registry.background_waiters.is_empty() {
-            registry.consecutive_interactive_admissions = 0;
+        if try_admit(inner, record)? {
+            return Ok(());
         }
-        let mut state = lock(&record.state)?;
-        if let Some(reason) = state.cancellation {
-            return Err(cancelled_error(&state.progress.job, reason));
-        }
-        if registry.closed {
-            return Err(ipc(CLOSED));
-        }
-        if !state.admission_queued {
-            match record.lane {
-                JobLane::Interactive => registry.interactive_waiters.push_back(Arc::clone(record)),
-                JobLane::Background => registry.background_waiters.push_back(Arc::clone(record)),
-            }
-            state.admission_queued = true;
-            inner.admission_changed.notify_waiters();
-        }
-        let first = match record.lane {
-            JobLane::Interactive => registry.interactive_waiters.front(),
-            JobLane::Background => registry.background_waiters.front(),
-        }
-        .is_some_and(|waiting| Arc::ptr_eq(waiting, record));
-        if first {
-            let background = if record.lane == JobLane::Background {
-                match Arc::clone(&inner.background_admission).try_acquire_owned() {
-                    Ok(permit) => Some(permit),
-                    Err(tokio::sync::TryAcquireError::NoPermits) => None,
-                    Err(tokio::sync::TryAcquireError::Closed) => return Err(ipc(CLOSED)),
-                }
-            } else {
-                None
-            };
-            let interactive_waiting = !registry.interactive_waiters.is_empty();
-            let background_ready = !registry.background_waiters.is_empty()
-                && (background.is_some() || inner.background_admission.available_permits() > 0);
-            let background_turn = interactive_waiting
-                && background_ready
-                && registry.consecutive_interactive_admissions >= BACKGROUND_STARVATION_LIMIT;
-            if (record.lane == JobLane::Interactive && !background_turn)
-                || (record.lane == JobLane::Background
-                    && background.is_some()
-                    && (!interactive_waiting || background_turn))
-            {
-                let shared = match Arc::clone(&inner.admission).try_acquire_owned() {
-                    Ok(permit) => Some(permit),
-                    Err(tokio::sync::TryAcquireError::NoPermits) => None,
-                    Err(tokio::sync::TryAcquireError::Closed) => return Err(ipc(CLOSED)),
-                };
-                if let Some(shared) = shared {
-                    let waiters = match record.lane {
-                        JobLane::Interactive => &mut registry.interactive_waiters,
-                        JobLane::Background => &mut registry.background_waiters,
-                    };
-                    waiters
-                        .pop_front()
-                        .ok_or_else(|| invalid("admission queue is inconsistent"))?;
-                    state.admission_queued = false;
-                    state.admission = Some(AdmissionLease {
-                        shared: Some(shared),
-                        background,
-                        changed: Arc::clone(&inner.admission_changed),
-                    });
-                    if record.lane == JobLane::Interactive {
-                        registry.consecutive_interactive_admissions +=
-                            usize::from(background_ready);
-                    } else {
-                        registry.consecutive_interactive_admissions = 0;
-                    }
-                    inner.admission_changed.notify_waiters();
-                    return Ok(());
-                }
-            }
-        }
-        drop(state);
-        drop(registry);
         notified.await;
     }
+}
+
+fn try_admit(inner: &Inner, record: &Arc<Record>) -> Result<bool, Error> {
+    let mut registry = lock(&inner.state)?;
+    prune_waiters(&mut registry.interactive_waiters)?;
+    prune_waiters(&mut registry.background_waiters)?;
+    if registry.background_waiters.is_empty() {
+        registry.consecutive_interactive_admissions = 0;
+    }
+    let mut state = lock(&record.state)?;
+    if let Some(reason) = state.cancellation {
+        return Err(cancelled_error(&state.progress.job, reason));
+    }
+    if registry.closed {
+        return Err(ipc(CLOSED));
+    }
+    if !state.admission_queued {
+        match record.lane {
+            JobLane::Interactive => registry.interactive_waiters.push_back(Arc::clone(record)),
+            JobLane::Background => registry.background_waiters.push_back(Arc::clone(record)),
+        }
+        state.admission_queued = true;
+        inner.admission_changed.notify_waiters();
+    }
+    let first = match record.lane {
+        JobLane::Interactive => registry.interactive_waiters.front(),
+        JobLane::Background => registry.background_waiters.front(),
+    }
+    .is_some_and(|waiting| Arc::ptr_eq(waiting, record));
+    if first {
+        let background = if record.lane == JobLane::Background {
+            match Arc::clone(&inner.background_admission).try_acquire_owned() {
+                Ok(permit) => Some(permit),
+                Err(tokio::sync::TryAcquireError::NoPermits) => None,
+                Err(tokio::sync::TryAcquireError::Closed) => return Err(ipc(CLOSED)),
+            }
+        } else {
+            None
+        };
+        let interactive_waiting = !registry.interactive_waiters.is_empty();
+        let background_ready = !registry.background_waiters.is_empty()
+            && (background.is_some() || inner.background_admission.available_permits() > 0);
+        let background_turn = interactive_waiting
+            && background_ready
+            && registry.consecutive_interactive_admissions >= BACKGROUND_STARVATION_LIMIT;
+        if (record.lane == JobLane::Interactive && !background_turn)
+            || (record.lane == JobLane::Background
+                && background.is_some()
+                && (!interactive_waiting || background_turn))
+        {
+            let shared = match Arc::clone(&inner.admission).try_acquire_owned() {
+                Ok(permit) => Some(permit),
+                Err(tokio::sync::TryAcquireError::NoPermits) => None,
+                Err(tokio::sync::TryAcquireError::Closed) => return Err(ipc(CLOSED)),
+            };
+            if let Some(shared) = shared {
+                let waiters = match record.lane {
+                    JobLane::Interactive => &mut registry.interactive_waiters,
+                    JobLane::Background => &mut registry.background_waiters,
+                };
+                waiters.pop_front().ok_or_else(|| invalid("admission queue is inconsistent"))?;
+                state.admission_queued = false;
+                state.admission = Some(AdmissionLease {
+                    shared: Some(shared),
+                    background,
+                    changed: Arc::clone(&inner.admission_changed),
+                });
+                if record.lane == JobLane::Interactive {
+                    registry.consecutive_interactive_admissions += usize::from(background_ready);
+                } else {
+                    registry.consecutive_interactive_admissions = 0;
+                }
+                inner.admission_changed.notify_waiters();
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 async fn acquire(slot: Arc<Semaphore>, record: &Record) -> Result<(), Error> {

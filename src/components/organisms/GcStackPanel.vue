@@ -16,13 +16,13 @@ import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
-import GcStackImportOffer from '@/components/molecules/GcStackImportOffer.vue'
+import GcStackImportOffer from '@/components/organisms/GcStackImportOffer.vue'
 import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
 import GcStackConflictAgentHook from '@/components/molecules/GcStackConflictAgentHook.vue'
 import GcStackRecoveryBanner from '@/components/molecules/GcStackRecoveryBanner.vue'
 import GcStackRestackPreview from '@/components/molecules/GcStackRestackPreview.vue'
 import GcStackSubmissionPreview from '@/components/molecules/GcStackSubmissionPreview.vue'
-import GcStackUpstreamMergeBanner from '@/components/molecules/GcStackUpstreamMergeBanner.vue'
+import GcStackUpstreamMergeBanner from '@/components/organisms/GcStackUpstreamMergeBanner.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
 import { STACK_OUTCOME_LABELS } from '@/constants/stackView'
@@ -746,7 +746,8 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
       <div v-if="repositoryReady && state.loadState === 'ready' && visibleStacks.length === 0" class="sp-list-empty"><GcIcon name="branch" size="card" class="text-ac" /><strong>{{ STACK_VIEW_COPY.noStacks }}</strong><span>{{ STACK_VIEW_COPY.noStacksDetail }}</span></div>
       <p v-if="repositoryReady && state.loadState === 'ready'" class="sp-list-footer">{{ visibleStacks.length === 0 ? STACK_VIEW_COPY.nativeStackCount(0) : STACK_VIEW_COPY.stackListFooter }}</p>
 
-      <GcStackRecoveryBanner v-if="repositoryReady && state.discoveryState === 'available'" :repo-path="repoPath" @review="showRecoveries = true" />
+      <GcStackRecoveryBanner v-if="repositoryReady && state.discoveryState === 'available'"
+        :count="state.incompleteOperations.length + state.recoverableOperations.length" @review="showRecoveries = true" />
             <div v-if="repositoryReady && showRecoveries && state.discoveryState === 'available'" data-ui="stacks.recoveries" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
               <GcSectionLabel :label="STACK_COPY.recoveryBannerHeading" />
 

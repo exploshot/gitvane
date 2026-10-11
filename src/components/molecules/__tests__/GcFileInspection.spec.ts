@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
-import GcFileInspection from '@/components/molecules/GcFileInspection.vue'
+import GcFileInspection from '@/components/organisms/GcFileInspection.vue'
 import { useToastStore } from '@/stores/toasts'
 
 const commands = vi.hoisted(() => ({

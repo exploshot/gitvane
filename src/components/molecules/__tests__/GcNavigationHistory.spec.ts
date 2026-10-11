@@ -17,8 +17,14 @@ function setup() {
   const pinia = createPinia()
   const shell = useShellStore(pinia)
   const workspace = useWorkspaceStore(pinia)
-  const wrapper = mount(GcNavigationHistory, { global: { plugins: [pinia] } })
-  return { wrapper, shell, workspace }
+  const wrapper = mount(GcNavigationHistory, { props: {
+    canGoBack: shell.canGoBack,
+    canGoForward: shell.canGoForward,
+    onBack: () => shell.goBack(),
+    onForward: () => shell.goForward(),
+  } })
+  const sync = () => wrapper.setProps({ canGoBack: shell.canGoBack, canGoForward: shell.canGoForward })
+  return { wrapper, shell, workspace, sync }
 }
 
 describe('GcNavigationHistory', () => {
@@ -43,10 +49,10 @@ describe('GcNavigationHistory', () => {
   })
 
   it('enables back after a navigation and calls through to shell.goBack on click', async () => {
-    const { wrapper, shell, workspace } = setup()
+    const { wrapper, shell, workspace, sync } = setup()
     workspace.openRepositoryTab(FIRST_REPO)
     shell.navigate({ view: 'repository', surface: 'rebase' })
-    await wrapper.vm.$nextTick()
+    await sync()
     const back = wrapper.get(BACK_SELECTOR)
     expect(back.attributes('disabled')).toBeUndefined()
     const goBack = vi.spyOn(shell, 'goBack')
@@ -57,13 +63,13 @@ describe('GcNavigationHistory', () => {
   })
 
   it('drops the forward disabled attribute once a future exists and calls through to shell.goForward on click', async () => {
-    const { wrapper, shell, workspace } = setup()
+    const { wrapper, shell, workspace, sync } = setup()
     workspace.openRepositoryTab(FIRST_REPO)
     shell.navigate({ view: 'repository', surface: 'rebase' })
-    await wrapper.vm.$nextTick()
+    await sync()
     expect(wrapper.get(FORWARD_SELECTOR).attributes('disabled')).toBeDefined()
     shell.goBack()
-    await wrapper.vm.$nextTick()
+    await sync()
     expect(shell.canGoForward).toBe(true)
     const forward = wrapper.get(FORWARD_SELECTOR)
     expect(forward.attributes('disabled')).toBeUndefined()

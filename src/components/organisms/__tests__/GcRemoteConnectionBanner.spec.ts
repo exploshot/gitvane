@@ -2,7 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import GcRemoteConnectionBanner from '@/components/molecules/GcRemoteConnectionBanner.vue'
+import GcRemoteConnectionBanner from '@/components/organisms/GcRemoteConnectionBanner.vue'
 import { REMOTE_CONNECTION_BANNER_COPY, REMOTE_LOSS_LIMIT_COPY, REMOTE_LOSS_SIDE_COPY } from '@/constants/remoteConnect'
 import { remoteLossDetails } from '@/composables/remoteConnectionPresentation'
 import { useMessagesStore } from '@/stores/messages'

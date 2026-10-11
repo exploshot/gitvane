@@ -2,7 +2,7 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { GRAPH_HOVER_DIM_OPACITY, GRAPH_HOVER_TRANSITION_MS, GRAPH_WIP_DASH } from '@/constants/graphWorkspace'
-import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
+import GcCommitGraphCanvas from '@/components/molecules/GcCommitGraphCanvas.vue'
 import { countCommitGraphLanes, type CommitGraphRow } from '@/composables/useCommitGraphLayout'
 import { COMMIT_GRAPH_INVALID_LANE, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_DASH, COMMIT_GRAPH_LANE_COLORS } from '@/constants/graph'
 

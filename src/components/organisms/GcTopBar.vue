@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
 
 import GcWindowControls from '@/components/atoms/GcWindowControls.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -14,10 +15,17 @@ import { useOpenRepository } from '@/composables/useOpenRepository'
 import { SHELL_COPY } from '@/constants/copy'
 import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { TOPBAR_DRAG_REGION_CLASSES } from '@/constants/shell'
+import { WINDOW_CHROME_COPY } from '@/constants/windowChrome'
 import { useMessagesStore } from '@/stores/messages'
+import { useShellStore } from '@/stores/shell'
 
 const { openRepository, opening, error, openResult } = useOpenRepository()
 const messages = useMessagesStore()
+const shell = useShellStore()
+const { canGoBack, canGoForward } = storeToRefs(shell)
+function reportWindowFailure(failure: string): void {
+  messages.add({ key: `window:${failure}`, severity: 'error', source: WINDOW_CHROME_COPY.controls, text: failure })
+}
 watch(error, failure => {
   if (failure) messages.add({ key: `open-repository:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
 })
@@ -42,7 +50,7 @@ function reopenCloneOnRemoteTab(): void {
 
 <template>
   <header data-tauri-drag-region class="flex h-full min-w-0 items-center gap-[var(--gc-shell-topbar-gap)] bg-topbar px-[var(--gc-shell-topbar-padding-x)]">
-    <GcNavigationHistory />
+    <GcNavigationHistory :can-go-back="canGoBack" :can-go-forward="canGoForward" @back="shell.goBack()" @forward="shell.goForward()" />
     <GcWorkspaceTabs />
     <div data-tauri-drag-region :class="TOPBAR_DRAG_REGION_CLASSES" />
     <GcGlobalSearch class="shrink-0" />
@@ -74,6 +82,6 @@ function reopenCloneOnRemoteTab(): void {
     </div>
     <GcRemoteConnectDialog ref="remoteConnectDialog" :show-trigger="false" @return-to-clone="reopenCloneOnRemoteTab" />
     <GcCloneModal ref="cloneModal" @connect-remote="openRemoteConnect" />
-    <GcWindowControls />
+    <GcWindowControls @failure="reportWindowFailure" />
   </header>
 </template>

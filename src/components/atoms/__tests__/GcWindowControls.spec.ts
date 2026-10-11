@@ -1,8 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createPinia, setActivePinia } from 'pinia'
 import GcWindowControls from '@/components/atoms/GcWindowControls.vue'
-import { useMessagesStore } from '@/stores/messages'
 import GcWindowResizeHandles from '@/components/atoms/GcWindowResizeHandles.vue'
 import { WINDOW_CHROME_COPY as copy, WINDOW_CHROME_REASON_MAX_LENGTH, WINDOW_RESIZE_EDGES } from '@/constants/windowChrome'
 
@@ -13,7 +11,6 @@ const native = vi.hoisted(() => ({
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => native }))
 enableAutoUnmount(afterEach)
 beforeEach(() => {
-  setActivePinia(createPinia())
   vi.resetAllMocks()
   vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
   native.isMaximized.mockResolvedValue(false)
@@ -57,7 +54,7 @@ describe('Linux window chrome', () => {
     native.minimize.mockRejectedValue(new Error('<blocked>'))
     await wrapper.get(button(copy.minimize)).trigger('click')
     await flushPromises()
-    expect(useMessagesStore().items.at(-1)?.text).toBe('<blocked>')
+    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toBe('<blocked>')
     expect(wrapper.find('blocked').exists()).toBe(false)
     wrapper.unmount()
     const stop = vi.fn()
@@ -73,7 +70,7 @@ describe('Linux window chrome', () => {
     )
     await wrapper.get(button(copy.minimize)).trigger('click')
     await flushPromises()
-    expect(useMessagesStore().items.at(-1)?.text).toBe(
+    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toBe(
       'window.toggle_maximize not allowed. Permissions associated with this command: core:window:allow-toggle-maximize',
     )
   })
@@ -83,7 +80,7 @@ describe('Linux window chrome', () => {
     native.minimize.mockRejectedValue({ code: 'ipc', message: 'window.minimize not allowed' })
     await wrapper.get(button(copy.minimize)).trigger('click')
     await flushPromises()
-    expect(useMessagesStore().items.at(-1)?.text).toBe('window.minimize not allowed')
+    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toBe('window.minimize not allowed')
   })
   it('falls back to the generic copy only for a genuinely empty rejection', async () => {
     native.onResized.mockReturnValue(new Promise(() => {}))
@@ -91,7 +88,7 @@ describe('Linux window chrome', () => {
     native.minimize.mockRejectedValue('   ')
     await wrapper.get(button(copy.minimize)).trigger('click')
     await flushPromises()
-    expect(useMessagesStore().items.at(-1)?.text).toBe(copy.failed)
+    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toBe(copy.failed)
   })
   it('bounds an over-long rejection instead of rendering it unbounded', async () => {
     native.onResized.mockReturnValue(new Promise(() => {}))
@@ -99,7 +96,7 @@ describe('Linux window chrome', () => {
     native.minimize.mockRejectedValue('x'.repeat(WINDOW_CHROME_REASON_MAX_LENGTH + 50))
     await wrapper.get(button(copy.minimize)).trigger('click')
     await flushPromises()
-    const text = useMessagesStore().items.at(-1)?.text ?? ''
+    const text = wrapper.emitted('failure')?.at(-1)?.[0] ?? ''
     expect(text.length).toBe(WINDOW_CHROME_REASON_MAX_LENGTH + 1)
     expect(text.endsWith('…')).toBe(true)
   })

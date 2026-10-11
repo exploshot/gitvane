@@ -5,10 +5,9 @@ import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { COMMIT_HASH_COPY as copy } from '@/constants/commitHash'
 import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
-import { useToastStore } from '@/stores/toasts'
 
 const props = defineProps<{ sha: string; explanation?: string }>()
-const emit = defineEmits<{ navigate: [sha: string] }>()
+const emit = defineEmits<{ navigate: [sha: string]; copyFailure: [sha: string] }>()
 const feedback = ref<'idle' | 'copied'>('idle')
 let copyRequest = 0
 watch(() => props.sha, () => { copyRequest++; feedback.value = 'idle' }, { flush: 'sync' })
@@ -21,7 +20,7 @@ async function copyHash(): Promise<void> {
     await navigator.clipboard.writeText(props.sha)
     if (request === copyRequest) feedback.value = 'copied'
   } catch {
-    if (request === copyRequest) useToastStore().show({ key: `commit-hash:${props.sha}`, kind: 'error', message: copy.failed })
+    if (request === copyRequest) emit('copyFailure', props.sha)
   }
 }
 </script>

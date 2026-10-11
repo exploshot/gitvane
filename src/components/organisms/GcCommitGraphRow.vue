@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useAttrs, useId, watch } from 'vue'
+import { getActivePinia } from 'pinia'
 
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
-import GcGraphRefMenu from '@/components/organisms/GcGraphRefMenu.vue'
+import GcGraphRefMenu from '@/components/molecules/GcGraphRefMenu.vue'
 import { graphGridTemplate } from '@/composables/useGraphColumns'
 import { useContextTargetState } from '@/composables/useContextTargetState'
 import { graphRefEntries, graphRefIdentity } from '@/composables/useGraphRefMenu'
@@ -24,11 +25,12 @@ import { COMMIT_DETAILS_SHORTCUT, matchesKeyboardShortcut } from '@/constants/ke
 import { CONTEXT_MENU_COPY, conditionalItem, menuItem, menuSeparator } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { COMMIT_ROW_COPY, COMMIT_ROW_KEYS } from '@/constants/commitGraphRow'
-import { useMessagesStore } from '@/stores/messages'
+import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegration'
 import { COMMIT_ROW_SELECT_ATTRIBUTE, GRAPH_REF_MENU_ATTRIBUTE, GRAPH_REF_MENU_COPY, GRAPH_REF_MENU_GEOMETRY, GRAPH_REF_MENU_KEYS, GRAPH_REF_MENU_TRIGGER_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_COLUMN_IDS, GRAPH_REF_PREVIEW_LIMIT, GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
 import type { GraphColumnWidths } from '@/constants/graphWorkspace'
 import type { BranchRef, CommitNode } from '@/types/generated/bindings'
+import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 
 defineOptions({ inheritAttrs: false })
 
@@ -45,9 +47,31 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   hover: [sha: string | null]; select: [sha: string]; refMenuOpen: [sha: string]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]
   commitAction: [request: CommitActionRequest]; commitHover: [anchor: HTMLElement | null]; commitCardFocus: [anchor: HTMLElement]; issueHover: []
+  failure: [message: string, source: string, key: string]
 }>()
 const isCurrent = computed(() => props.current ?? props.selected)
-const messages = useMessagesStore()
+const integration = getActivePinia() === undefined ? null : useBranchIntegrationStore()
+
+function startBranchDrag(branch: BranchRef, event: DragEvent): void {
+  if (branch.kind !== 'localBranch' || integration === null) { event.preventDefault(); return }
+  event.stopPropagation()
+  event.dataTransfer?.setData(BRANCH_DRAG_MIME, BRANCH_DRAG_MARKER)
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+  void integration.start(branch)
+}
+
+function overBranch(branch: BranchRef, event: DragEvent): void {
+  if (integration === null || integration.candidate(branch.fullName) === null) return
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+function dropBranch(branch: BranchRef, event: DragEvent): void {
+  if (integration === null || integration.candidate(branch.fullName) === null) return
+  event.preventDefault()
+  event.stopPropagation()
+  void integration?.drop(branch.fullName)
+}
 
 const issueText = ref<InstanceType<typeof GcIssueText> | null>(null)
 const attrs = useAttrs()
@@ -221,7 +245,7 @@ const primaryRef = computed(() => props.refs[0] ?? null)
 const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() =>
   props.refs.find(branch => branch.kind === 'remoteBranch') ?? primaryRef.value))
 watch(() => startPullRequest.error.value, failure => {
-  if (failure) messages.add({ key: `${props.repositoryKey}:${failure}`, severity: 'error', source: menuLabels.startPullRequest, text: failure })
+  if (failure) emit('failure', failure, menuLabels.startPullRequest, `${props.repositoryKey}:${failure}`)
 })
 const rebaseAvailability = useInteractiveRebaseAvailability(computed(() => props.commit.sha))
 const pinnedHere = computed(() => primaryRef.value !== null && primaryRef.value.fullName === props.pinnedRef)
@@ -350,7 +374,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
         :aria-label="GRAPH_REF_MENU_COPY.trigger(entries.length)"
         class="flex w-full min-w-0 items-center gap-gc-4 overflow-hidden rounded-gc-4 focus-visible:outline focus-visible:outline-ac"
         @click="onTriggerClick" @keydown="onTriggerKeydown" @focus="onTriggerFocus" @blur="hoverBlocked = false" @mouseenter="onTriggerEnter" @mouseleave="onTriggerLeave">
-        <span v-for="branch in visibleRefs" :key="branch.fullName" class="min-w-0 flex-1 overflow-hidden"><GcRefChip :label="refLabel(branch)" :tone="refTone(branch)" :branch="branch" :worktree-title="worktreePathsByBranch.get(branch.fullName)?.join(', ') || undefined" /></span>
+        <span v-for="branch in visibleRefs" :key="branch.fullName" class="min-w-0 flex-1 overflow-hidden"><GcRefChip :label="refLabel(branch)" :tone="refTone(branch)" :branch="branch" :valid-drop="integration?.validTarget(branch.fullName) === true" :worktree-title="worktreePathsByBranch.get(branch.fullName)?.join(', ') || undefined" @drag-start="startBranchDrag(branch, $event)" @drag-end="integration?.end()" @drag-over="overBranch(branch, $event)" @drop="dropBranch(branch, $event)" /></span>
         <span v-if="refs.length > GRAPH_REF_PREVIEW_LIMIT" class="shrink-0 text-gc-10 text-tx2">{{ GRAPH_WORKSPACE_COPY.additionalRefs(refs.length - GRAPH_REF_PREVIEW_LIMIT) }}</span>
       </button>
     </span>
@@ -371,7 +395,8 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
     </span>
     <GcGraphRefMenu v-if="menuOpen" ref="menuRef" :entries="entries" :anchor="anchor" :viewport="viewport"
       :pending="refActionPending" :error="refActionError" :menu-id="menuId"
-      @act="onAct" @hover-enter="clearCloseTimer(); emit('hover', commit.sha)" @hover-leave="scheduleClose(); emit('hover', null)" />
+      @act="onAct" @hover-enter="clearCloseTimer(); emit('hover', commit.sha)" @hover-leave="scheduleClose(); emit('hover', null)"
+      @failure="emit('failure', $event, GRAPH_REF_MENU_COPY.heading, `graph-ref:${$event}`)" />
   </GcContextMenu>
 </template>
 

@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 
-import GcSubtreeDialogs from '@/components/molecules/GcSubtreeDialogs.vue'
+import GcSubtreeDialogs from '@/components/organisms/GcSubtreeDialogs.vue'
 import { subtreeEntry } from '@/composables/__tests__/submoduleFixtures'
 import { SUBMODULE_COPY, SUBTREE_DEFAULT_REF } from '@/constants/submodules'
 import type { SubtreeEntry } from '@/types/generated/bindings'

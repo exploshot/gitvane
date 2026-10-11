@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
-import GcDependencyDiffInsights from '@/components/molecules/GcDependencyDiffInsights.vue'
+import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
+import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { DIFF_COPY } from '@/constants/diff'
 import type { DiffFile, DiffTarget } from '@/types/generated/bindings'

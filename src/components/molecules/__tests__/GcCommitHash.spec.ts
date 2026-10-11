@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcCommitHash from '@/components/molecules/GcCommitHash.vue'
 import { COMMIT_HASH_COPY } from '@/constants/commitHash'
-import { useMessagesStore } from '@/stores/messages'
 import { childCommit, rootCommit } from './repositoryFixtures'
 
 enableAutoUnmount(afterEach)
@@ -57,7 +56,7 @@ describe('GcCommitHash', () => {
     await wrapper.get('[data-ui="commit-hash.copy"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
-    expect(useMessagesStore().items.at(-1)?.text).toBe(COMMIT_HASH_COPY.failed)
+    expect(wrapper.emitted('copyFailure')).toEqual([[childCommit.sha]])
     await wrapper.get('[data-ui="commit-hash.copy"]').trigger('click')
     await flushPromises()
     expect(writeText).toHaveBeenCalledTimes(2)

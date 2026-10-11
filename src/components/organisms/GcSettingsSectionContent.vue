@@ -9,6 +9,8 @@ import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
 import GcSettingsToggle from '@/components/atoms/GcSettingsToggle.vue'
+import GcDependencySettings from '@/components/molecules/GcDependencySettings.vue'
+import { DEPENDENCY_SETTINGS_SECTION } from '@/constants/dependencyInsights'
 import { reservesMacOsChromeInset } from '@/composables/usePlatform'
 import { KEYBOARD_SHORTCUTS, keyboardShortcutChord } from '@/constants/keyboardShortcuts'
 import { ACCENT_OPTIONS, CONTENT_WIDTH_OPTIONS, DEFAULT_UI_FONT_SIZE_PX, DENSITY_OPTIONS, MAX_UI_FONT_SIZE_PX, MIN_UI_FONT_SIZE_PX, SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_STORE_FIELDS, THEME_OPTIONS, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
@@ -117,4 +119,7 @@ function saveFontSize(): void {
       <div class="gc-settings-row"><span class="gc-settings-label">{{ SETTINGS_COPY.aboutVersion }}</span><span class="gc-settings-value">{{ application.version }}</span></div>
     </template>
   </GcSettingsGroup>
+  <GcDependencySettings v-if="section.id === DEPENDENCY_SETTINGS_SECTION"
+    :enabled="settings.loaded && settings.settings.dependencyInsights.onlineScanEnabled && !settings.settings.dependencyInsights.offlineOnly"
+    :disabled="!settings.loaded || settings.busy" @change="settings.setDependencyOnlineScan($event)" />
 </template>

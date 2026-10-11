@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
-import GcCommitDiffPreview from '@/components/molecules/GcCommitDiffPreview.vue'
-import GcDependencyDiffInsights from '@/components/molecules/GcDependencyDiffInsights.vue'
+import GcCommitDiffPreview from '@/components/organisms/GcCommitDiffPreview.vue'
+import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
 import GcDependencySettings from '@/components/molecules/GcDependencySettings.vue'
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcDependencyDetailPane from '@/components/organisms/GcDependencyDetailPane.vue'
@@ -602,7 +602,13 @@ describe('dependency integration', () => {
   it('settings toggle disables online scan and the ui says so', async () => {
     const settings = useSettingsStore()
     settings.loaded = true
-    const panel = mount(GcDependencySettings)
+    const panel = mount(GcDependencySettings, {
+      props: {
+        enabled: settings.loaded && settings.settings.dependencyInsights.onlineScanEnabled && !settings.settings.dependencyInsights.offlineOnly,
+        disabled: !settings.loaded || settings.busy,
+        onChange: (enabled: boolean) => settings.setDependencyOnlineScan(enabled),
+      },
+    })
     expect(settings.settings.dependencyInsights.onlineScanEnabled).toBe(false)
     expect(panel.get('.gc-settings-description').text()).toBe(COPY.onlineDisabled)
     await panel.get('input').setValue(true)

@@ -8,7 +8,7 @@ import { parse as parseCss } from 'postcss'
 import { parse as parseSfc } from 'vue/compiler-sfc'
 
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
-import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
+import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import { mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import { dependencyLineKey, dependencySegments, DEPENDENCY_DECORATION_LIMITS, DEPENDENCY_STATUS_COPY } from '@/constants/dependencyInsights'
 import type { DecorationSpan, DependencyDecorations } from '@/constants/dependencyInsights'
@@ -80,7 +80,7 @@ describe('GcVirtualDiff', () => {
       ? ['Comment on new line 8', 'Comment on old line 9', 'Comment on new line 9', 'Comment on new line 10']
       : ['Comment on old line 8', 'Comment on new line 8', 'Comment on old line 9', 'Comment on new line 9', 'Comment on old line 10', 'Comment on new line 10'])
 
-    const { descriptor } = parseSfc(readFileSync(resolve('src/components/molecules/GcVirtualDiff.vue'), 'utf8'))
+    const { descriptor } = parseSfc(readFileSync(resolve('src/components/organisms/GcVirtualDiff.vue'), 'utf8'))
     expect(descriptor.styles.length).toBeGreaterThan(0)
     const styles = parseCss(descriptor.styles.map(style => style.content).join('\n'))
     const selector = mode === 'unified' ? '.diff-line :deep(.line-comment-affordance)' : '.split-row :deep(.line-comment-affordance)'

@@ -6,6 +6,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'
 import GcHistoryCodeSearch from '@/components/organisms/GcHistoryCodeSearch.vue'
@@ -49,6 +50,7 @@ import { HISTORY_REORDER_COPY } from '@/constants/historyReorder'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
 import { INDEX_COPY } from '@/constants/indexedHistory'
+import { GRAPH_INSIGHTS_COPY } from '@/constants/graphInsights'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
@@ -61,6 +63,8 @@ import { commitRange, commitSelectionGesture, type CommitSelectionGesture } from
 
 const props = withDefaults(defineProps<{ now: number; query?: string; searchOpen?: boolean; selectedWorktree?: string | null; revealTarget?: GraphRevealTarget | null; compareSha?: string | null; selectionShas?: ReadonlySet<string> }>(), { query: '', searchOpen: false, selectedWorktree: null, revealTarget: null, compareSha: null, selectionShas: () => new Set<string>() })
 const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string]; reveal: [sha: string]; closeSearch: []; toggleSelection: [sha: string]; selectRange: [selection: { end: string; shas: readonly string[] }]; rangeUnavailable: [] }>()
+const insightsEnabled = ref(false)
+const insightsStatus = ref<'off' | 'loading' | 'ready' | 'unavailable' | 'error'>('off')
 const selectionShas = computed(() => props.selectionShas)
 const store = useRepositoryStore()
 const backgroundTasks = useBackgroundTasksStore()
@@ -415,12 +419,21 @@ async function onSelect(sha: string): Promise<void> {
   <section ref="panelRef" class="flex min-w-0 flex-1 flex-col overflow-x-auto bg-bg" @click.capture="onSelectionClick" @click="endSelectionClick">
     <GcHistoryCodeSearch v-if="searchOpen" :repo-path="repoPath" :available="loadState === 'ready' && store.graphLoadError === null" @reveal="emit('reveal', $event)" @close="emit('closeSearch')" />
     <div class="flex min-h-0 flex-1 flex-col" :style="{ minWidth: `${graphMinimumWidth(widths) + scrollbarWidth}px` }">
-      <GcCommitGraphHeader :widths="widths" :required-rail="requiredRail" :style="{ marginRight: `${scrollbarWidth}px` }" @resize="resize" />
+      <GcCommitGraphHeader :widths="widths" :required-rail="requiredRail" :style="{ marginRight: `${scrollbarWidth}px` }" @resize="resize">
+        <template #trailing>
+          <template v-if="repoPath !== null && !query.trim() && store.graphLoadError === null">
+            <GcIconButton data-ui="graph-insights.toggle" icon="scanSearch"
+              :label="insightsEnabled ? GRAPH_INSIGHTS_COPY.hide : GRAPH_INSIGHTS_COPY.show"
+              :aria-pressed="insightsEnabled" @click="insightsEnabled = !insightsEnabled" />
+            <span v-if="insightsEnabled && insightsStatus === 'unavailable'" data-ui="graph-insights.unavailable" />
+          </template>
+        </template>
+      </GcCommitGraphHeader>
       <GcCommitGraphView v-if="store.graphLoadError !== null" class="min-h-0 flex-1" />
-      <GcIndexedCommitGraph v-else-if="repoPath !== null && !query.trim()" ref="indexedGraph" :repository-key="repoPath" :context-key="refContextKey" :seed-filter="seedFilter" :reveal-target="revealTarget" :layout="commitGraphLayout"
+      <GcIndexedCommitGraph v-else-if="repoPath !== null && !query.trim()" ref="indexedGraph" v-model:enabled="insightsEnabled" :repository-key="repoPath" :context-key="refContextKey" :seed-filter="seedFilter" :reveal-target="revealTarget" :layout="commitGraphLayout"
         :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :compare-sha="compareSha" :selection-shas="selectionShas" :now="now" :widths="widths" :worktrees="worktrees" :selected-worktree="selectedWorktree"
         :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :pinned-ref="pinnedRef" :pinned-sha="pinnedSha" :reorderable-shas="reorderableShas" :reorder-reason="reorderReason" @reorder="reorderCommit"
-        @hydrate="rememberIndexedNode" @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @switch-ref="actOnRef($event, 'switch')" @open-worktree="openGraphWorktree" @open-ref-worktree="actOnRef($event, 'openWorktree')" @commit-action="actOnCommit" @rail-width="requiredRail = $event" @scrollbar-width="scrollbarWidth = $event" />
+        @hydrate="rememberIndexedNode" @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @switch-ref="actOnRef($event, 'switch')" @open-worktree="openGraphWorktree" @open-ref-worktree="actOnRef($event, 'openWorktree')" @commit-action="actOnCommit" @rail-width="requiredRail = $event" @scrollbar-width="scrollbarWidth = $event" @insights-status="insightsStatus = $event" />
       <GcCommitGraphView v-else class="min-h-0 flex-1">
         <GcCommitGraphList :can-load-more="pages.more.value && pages.error.value === null && loadState === 'ready'" :loading-more="pages.busy.value" :search-complete="pages.initialized.value && !pages.more.value && !pages.truncated.value && pages.error.value === null" @load-more="pages.loadMore()" :commits="commitGraph" :layout="commitGraphLayout" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :compare-sha="compareSha" :selection-shas="selectionShas" :now="now" :query="query"
           :repository-key="repoPath" :context-key="refContextKey" :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :reorderable-shas="reorderableShas" :reorder-reason="reorderReason" @reorder="reorderCommit"

@@ -11,6 +11,7 @@ import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfi
 import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { COMMIT_ACTION_COPY, COMMIT_ACTION_IDS } from '@/constants/commitActions'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_COLUMN_MINIMUMS } from '@/constants/graphWorkspace'
+import { GRAPH_INSIGHTS_COPY } from '@/constants/graphInsights'
 import type { EmittedCommitAction } from '@/constants/commitActions'
 import { FIRST_MAINLINE_PARENT_INDEX, HISTORY_ACTION_COPY, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
 import { useRebaseStore } from '@/stores/rebase'
@@ -67,6 +68,27 @@ function mountPanel() {
 }
 
 describe('GcCommitGraphPanel', () => {
+  it('controls indexed history insights from the column header', async () => {
+    const { store, wrapper } = mountPanel()
+    expect(wrapper.find('[data-ui="graph-insights.toggle"]').exists()).toBe(false)
+    store.$patch({ repoPath: REPO_PATH, loadState: 'ready' })
+    await nextTick()
+    const toggle = wrapper.get('[data-ui="graph-insights.toggle"]')
+    expect(toggle.element.closest('[data-graph-header]')).not.toBeNull()
+    expect(toggle.attributes('aria-pressed')).toBe('false')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-pressed')).toBe('true')
+    expect(toggle.attributes('aria-label')).toBe(GRAPH_INSIGHTS_COPY.hide)
+    const graph = wrapper.getComponent({ name: INDEXED_NAME })
+    expect(graph.props('enabled')).toBe(true)
+    graph.vm.$emit('insightsStatus', 'unavailable')
+    await nextTick()
+    expect(wrapper.get('[data-ui="graph-insights.unavailable"]').element.closest('[data-graph-header]')).not.toBeNull()
+    await toggle.trigger('click')
+    expect(graph.props('enabled')).toBe(false)
+    expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(false)
+  })
+
   it('retries a failed history page and clears the error after recovery', async () => {
     const { store, wrapper } = mountPanel()
     store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit, rootCommit], commitGraphLayout: graphData([childCommit, rootCommit]).layout, loadState: 'ready' })

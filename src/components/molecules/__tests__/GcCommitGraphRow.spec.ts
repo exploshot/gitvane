@@ -102,6 +102,15 @@ function commandLabel(actions: readonly ContextMenuAction[], id: string): string
 }
 
 describe('GcCommitGraphHeader', () => {
+  it('places a trailing control in the final column', () => {
+    const wrapper = mount(GcCommitGraphHeader, {
+      slots: { trailing: '<button data-ui="graph-insights.toggle" type="button" />' },
+    })
+    const toggle = wrapper.get('[data-ui="graph-insights.toggle"]')
+    expect(toggle.element.closest('[data-graph-column="sha"]')).not.toBeNull()
+    expect(wrapper.findAll('[data-ui="graph-insights.toggle"]')).toHaveLength(1)
+  })
+
   it('keeps collapsed tracks aligned without hidden resize targets', () => {
     const widths = { ...GRAPH_COLUMN_DEFAULTS, when: 0, author: 0 }
     const wrapper = mount(GcCommitGraphHeader, { props: { widths } })

@@ -1,7 +1,7 @@
 import { WORKTREE_BRANCH_PATH_SEPARATOR, WORKTREE_PATH_SEPARATOR, WORKTREE_TEMPLATE_BRANCH, WORKTREE_TEMPLATE_REPO } from '@/constants/worktrees'
 import type { AppSettings } from '@/types/generated/bindings'
 
-export function worktreeDefaults(name: string, repoPath: string, settings: AppSettings['worktrees']): { path: string; branch: string } {
+export function worktreeDefaults(name: string, repoPath: string, settings: NonNullable<AppSettings['worktrees']>): { path: string; branch: string } {
   const repo = repoPath.split(WORKTREE_PATH_SEPARATOR).filter(Boolean).at(-1) ?? ''
   const branch = `${settings.branchPrefix}${name}`
   const parent = settings.defaultParentTemplate

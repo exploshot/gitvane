@@ -3,13 +3,14 @@ import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
-import { computed, inject, toRef, useId } from 'vue'
+import { computed, inject, toRef, useId, watch } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { graphPinFor, toggleGraphPin } from '@/composables/graphPin'
 import { graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { branchIssueReferences } from '@/composables/issueReferences'
 import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegration'
@@ -90,13 +91,25 @@ const targetState = useContextTargetState(
 const remoteReview = useRemoteBranchReview(toRef(props, 'branch'))
 const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() => props.branch))
 const {
-  error, notice, prompt, resetReason, revertReason, mutationReason, remoteDelete, localDelete, branchRemoval, pending,
+  error, notice, warnings, prompt, resetReason, revertReason, mutationReason, remoteDelete, localDelete, branchRemoval, pending,
 } = actions
 const {
   state: confirmationState, cancel: cancelConfirmation, confirm: confirmDestructive, selectMainline,
 } = actions.confirmation
 const promptCopy = computed(() => prompt.value === null ? null : branchCopy.prompts[prompt.value.kind])
-const outcomeOpen = computed(() => error.value !== null || notice.value !== null)
+const messages = useMessagesStore()
+watch(error, failure => {
+  if (failure !== null) messages.add({ key: `branch-action:${props.branch.fullName}:error`, severity: 'error',
+    source: branchCopy.outcomeTitle, text: failure })
+})
+watch(notice, text => {
+  if (text !== null) messages.add({ key: `branch-action:${props.branch.fullName}:notice`, severity: 'info',
+    source: branchCopy.outcomeTitle, text })
+})
+watch(warnings, values => {
+  for (const text of values) messages.add({ key: `branch-action:${props.branch.fullName}:warning:${text}`,
+    severity: 'warning', source: branchCopy.outcomeTitle, text })
+})
 
 function actionItem(reason: string | null, id: string, label: string, destructive = false): ContextMenuAction {
   return conditionalItem(reason === null, id, label, reason ?? unavailable.branchMutation, destructive)
@@ -374,11 +387,6 @@ async function chooseContextAction(action: string): Promise<void> {
       <template #actions>
         <GcButton data-ui="branch-action.cancel" @click="actions.cancelPrompt()">{{ HISTORY_ACTION_COPY.cancel }}</GcButton>
         <GcButton type="submit" :form="promptFormId" variant="primary" data-ui="branch-action.submit">{{ promptCopy.submit }}</GcButton>
-      </template>
-    </GcModal>
-    <GcModal v-if="outcomeOpen" open :title="branchCopy.outcomeTitle" @close="actions.dismissOutcome()">
-      <template #actions>
-        <GcButton variant="primary" data-ui="branch-action.close" @click="actions.dismissOutcome()">{{ HISTORY_ACTION_COPY.close }}</GcButton>
       </template>
     </GcModal>
   </GcContextMenu>

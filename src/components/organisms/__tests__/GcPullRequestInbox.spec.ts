@@ -91,7 +91,7 @@ describe('GcPullRequestInbox', () => {
     expect(waiting.get('button').classes()).toContain('bg-ac')
   })
   it('opens filters from a labelled icon button', async () => {
-    const wrapper = await mountInbox()
+    const wrapper = await mountInbox(document.body)
     const toggle = wrapper.get('[data-ui="pr-inbox.filters-toggle"]')
     expect(toggle.text()).toContain(PR_INBOX_COPY.filters)
     expect(toggle.find('svg').exists()).toBe(true)
@@ -141,7 +141,7 @@ describe('GcPullRequestInbox', () => {
     const wrapper = await mountInbox()
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(1)
     expect(wrapper.get('[data-ui="pr-inbox.ci"]').text()).toBe(PR_INBOX_COPY.ciStatus('failure'))
-    expect(wrapper.get('[data-ui="pr-inbox.ci"]').classes()).toContain('pr-inbox-ci-failed')
+    expect(wrapper.get('[data-ui="pr-inbox.ci"]').classes()).toContain('pr-ci-failed')
     expect(useMessagesStore().items.some(item => item.text === PR_INBOX_COPY.ciStatus('failure'))).toBe(false)
     expect(wrapper.get('[data-ui="pr-inbox.change-size"]').text()).toBe(PR_INBOX_COPY.changeSize(14, 3))
   })
@@ -543,7 +543,7 @@ describe('GcPullRequestInbox', () => {
   })
 
   it('shows a refresh failure and reloads account status', async () => {
-    const wrapper = await mountInbox()
+    await mountInbox()
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(1)
     mockCommands.sweepPullRequestInbox.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Sweep rejected' } })
     await usePullRequestInboxStore().sweep()

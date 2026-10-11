@@ -860,7 +860,7 @@ describe('GcStackPanel', () => {
     for (const header of headers) {
       expect(header.classes()).toEqual(expect.arrayContaining(STACK_COLUMN_HEADER_CLASSES.split(' ')))
     }
-    expect(wrapper.get('.sp-rail').get('.sp-import').exists()).toBe(true)
+    expect(wrapper.get('.sp-rail').find('.sp-import').exists()).toBe(true)
     expect(wrapper.get('.sp-main-content').get('[data-stack-trunk-empty]').element.lastElementChild).toBe(wrapper.get('.sp-empty-bottom').element)
     const actions = wrapper.findAllComponents(GcButton)
       .filter(button => wrapper.get('.sp-empty-hero').element.contains(button.element))
@@ -887,7 +887,7 @@ describe('GcStackPanel', () => {
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
 
-    expect(wrapper.get('.sp-empty-top').getComponent(GcRefChip).props('title')).toBe(stack.trunkBranch)
+    expect(wrapper.get('.sp-empty-top').getComponent(GcRefChip).attributes('title')).toBe(stack.trunkBranch)
     expect(wrapper.get('.sp-empty-copy').findAll('h2')).toHaveLength(1)
     const actions = wrapper.get('.sp-empty-hero').findAllComponents(GcButton)
     expect(actions).toHaveLength(2)
@@ -1576,8 +1576,8 @@ describe('GcStackPanel', () => {
     expect(row.get('.sp-timeline-entry').findAllComponents(GcButton).length).toBeGreaterThan(0)
     expect(row.get('[data-stack-timeline-undo]').classes()).toContain('sp-timeline-undo')
     expect(row.get('[data-stack-timeline-undo]').classes()).toContain('is-latest')
-    expect(row.get('.sp-timeline-entry').findAllComponents(GcButton).find((button) => button.attributes('data-stack-timeline-undo') !== undefined)?.props('size')).toBe('row')
-    expect(row.get('.sp-timeline-entry').findAllComponents(GcButton).find((button) => button.attributes('data-stack-timeline-undo') !== undefined)?.props('variant')).toBe('ghost')
+    expect(row.get('.sp-timeline-entry').findAllComponents(GcButton).find((button: { attributes: (name: string) => string | undefined }) => button.attributes('data-stack-timeline-undo') !== undefined)?.props('size')).toBe('row')
+    expect(row.get('.sp-timeline-entry').findAllComponents(GcButton).find((button: { attributes: (name: string) => string | undefined }) => button.attributes('data-stack-timeline-undo') !== undefined)?.props('variant')).toBe('ghost')
     expect(row.find('.sp-operation-branches').exists()).toBe(false)
     await row.get('.sp-timeline-entry').trigger('click')
     const branches = row.get('.sp-operation-branches').findAll('li')

@@ -11,7 +11,7 @@ import type { AgentRunId, FlowExecution } from '@/types/generated/bindings'
 const props = defineProps<{ execution: FlowExecution; selectedNodeId: string | null; checkpointPending: boolean; canResume: boolean }>()
 const emit = defineEmits<{ selectNode: [id: string]; checkpoint: [action: 'approve' | 'reject' | 'stop', nodeId: string]; openRun: [id: AgentRunId] }>()
 const tone = computed<StatusTone>(() => FLOW_FAILURE_STATES.has(props.execution.state) ? 'danger'
-  : props.execution.state === 'completed' ? 'passed' : props.execution.state === 'stopped' ? 'neutral' : 'running')
+  : props.execution.state === 'completed' ? 'success' : props.execution.state === 'stopped' ? 'neutral' : 'info')
 const entries = computed(() => [
   { id: 'package', label: FLOW_COPY.packageTitle, value: props.execution.package.title },
   { id: 'started', label: FLOW_COPY.startedAt, value: new Date(props.execution.createdAtMs).toLocaleString() },

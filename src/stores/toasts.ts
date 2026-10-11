@@ -28,7 +28,7 @@ export const useToastStore = defineStore('toasts', {
     show(input: ToastInput): number {
       if (input.failure?.code !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(input.failure.code)) return 0
       if (!input.journaled && input.kind !== 'success') return useMessagesStore().add({
-        key: input.key, identity: { kind: 'toast', subject: input.key },
+        key: input.key, identity: input.failure === undefined ? { kind: 'toast', subject: input.key } : undefined,
         failure: input.failure,
         severity: input.kind, source: MESSAGE_COPY.operationSource,
         text: input.message, detail: input.details, action: input.action,

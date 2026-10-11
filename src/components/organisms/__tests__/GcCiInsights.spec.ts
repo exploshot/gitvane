@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcCiInsights from '@/components/organisms/GcCiInsights.vue'
 import { CiInsightsApiError } from '@/api/ciInsights'
+import { CI_INSIGHTS_COPY } from '@/constants/ciInsights'
 
 const commands = vi.hoisted(() => ({ getCiInsights: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -40,7 +41,8 @@ describe('GcCiInsights', () => {
     const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: null } })
     await flushPromises()
     expect(commands.getCiInsights).toHaveBeenCalledWith(repository, 7)
-    expect(wrapper.text()).toContain('No check history is available')
+    expect(wrapper.text()).not.toContain(CI_INSIGHTS_COPY.unavailable.noCheckHistory)
+    expect(useMessagesStore().items.some(item => item.text === CI_INSIGHTS_COPY.unavailable.noCheckHistory)).toBe(true)
   })
 
   it('shows typed unavailable data and ignores a late response for another repository', async () => {
@@ -69,7 +71,7 @@ describe('GcCiInsights', () => {
     } })
     const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
     await flushPromises()
-    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('validation: Invalid check history')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe('Invalid check history')
     expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
   })
 
@@ -90,7 +92,7 @@ describe('GcCiInsights', () => {
       } })
       const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
       await flushPromises()
-      expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(`provider_not_found: ${message}`)
+      expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(message)
       expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
     },
   )
@@ -101,8 +103,8 @@ describe('GcCiInsights', () => {
     } })
     const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
     await flushPromises()
-    expect(wrapper.find('[data-ui="ci-insights.unavailable"]').text())
-      .toBe('CI trends are unavailable for this repository.')
+    expect(wrapper.find('[data-ui="ci-insights.unavailable"]').text()).toBe('')
+    expect(useMessagesStore().items.some(item => item.text === CI_INSIGHTS_COPY.unavailable.repositoryUnavailable)).toBe(true)
     expect(wrapper.find('[data-ui="ci-insights.failure"]').exists()).toBe(false)
   })
 
@@ -135,7 +137,7 @@ describe('GcCiInsights', () => {
     } })
     const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
     await flushPromises()
-    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('transport: Remote result mismatch')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe('Remote result mismatch')
     expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
   })
 
@@ -145,7 +147,7 @@ describe('GcCiInsights', () => {
     } })
     const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
     await flushPromises()
-    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('repository_not_in_session: Repository access denied')
+    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe('Repository access denied')
     expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
   })
 
@@ -161,7 +163,8 @@ describe('GcCiInsights', () => {
     rejectOld(new CiInsightsApiError({ code: 'validation', message: 'Old request failed' }))
     await flushPromises()
     expect(wrapper.find('[data-ui="ci-insights.failure"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('No check history is available')
+    expect(wrapper.text()).not.toContain(CI_INSIGHTS_COPY.unavailable.noCheckHistory)
+    expect(useMessagesStore().items.some(item => item.text === CI_INSIGHTS_COPY.unavailable.noCheckHistory)).toBe(true)
   })
 
   it('keeps a pending provider CI result when its local repository path disappears', async () => {

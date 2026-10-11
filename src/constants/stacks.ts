@@ -108,11 +108,10 @@ export const STACK_JOIN_GATE_TONES = {
 
 export const STACK_GRAPH_TONE_MARK_CLASSES = {
   neutral: 'text-tx2',
-  passed: 'text-green',
-  failed: 'text-red',
-  running: 'text-amber',
-  draft: 'text-tx3',
-} as const satisfies Record<StackTone, string>
+  success: 'text-green',
+  danger: 'text-red',
+  warning: 'text-amber',
+} as const satisfies Record<(typeof STACK_NODE_VERDICT_TONES)[StackNodePreviewVerdict], string>
 
 export const STACK_OPERATION_STATE_LABELS = {
   planned: 'Restack planned',

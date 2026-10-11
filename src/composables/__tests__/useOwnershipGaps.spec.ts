@@ -11,6 +11,7 @@ import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
 import { REVIEW_ANALYSIS_COPY, REVIEW_HOTSPOT_INDEX_POLL_MS } from '@/constants/reviewAnalysis'
 import { REPOSITORY_REFRESH, REPOSITORY_WATCH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 
 const mocks = vi.hoisted(() => ({ listen: vi.fn(), watch: vi.fn(), unwatch: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
@@ -52,6 +53,11 @@ function render(path = ref<string | null>(REPO)) {
   }))
   wrappers.push(wrapper)
   return { wrapper, path }
+}
+
+function expectOwnershipWarning(wrapper: VueWrapper): void {
+  expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+  expect(useMessagesStore().items.some(item => item.text === REVIEW_ANALYSIS_COPY.ownersUnavailable)).toBe(true)
 }
 
 function send(name: string, payload: unknown): void {
@@ -111,7 +117,7 @@ describe('linked review repository ownership without a repository tab', () => {
     })
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('unavailable')
-    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expectOwnershipWarning(wrapper)
     expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
   })
 
@@ -159,7 +165,7 @@ describe('linked review repository ownership without a repository tab', () => {
     expect(wrapper.attributes('data-state')).toBe('available')
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs + REPOSITORY_REFRESH.watchRetryInitialMs)
     expect(wrapper.attributes('data-state')).toBe('repositoryUnavailable')
-    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expectOwnershipWarning(wrapper)
     expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
   })
 
@@ -173,7 +179,7 @@ describe('linked review repository ownership without a repository tab', () => {
     const { wrapper, path } = render()
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('repositoryUnavailable')
-    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expectOwnershipWarning(wrapper)
     expect(mocks.watch).toHaveBeenCalledTimes(1)
     const readsBeforeRecovery = vi.mocked(getOwnershipGaps).mock.calls.length
     expect(readsBeforeRecovery).toBeGreaterThan(0)
@@ -400,14 +406,14 @@ describe('linked review repository ownership without a repository tab', () => {
     })
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('unavailable')
-    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expectOwnershipWarning(wrapper)
     send('remote-repository-event', {
       schemaVersion: 1, endpoint: REMOTE_REPO, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
       event: { type: 'invalidated', epoch: '1', sequence: '1', generation: '1', kind: 'changed' },
     })
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('unavailable')
-    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expectOwnershipWarning(wrapper)
     send('remote-repository-event', {
       schemaVersion: 1, endpoint: REMOTE_REPO, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
       event: { type: 'reconnected', catalog: {
@@ -438,7 +444,7 @@ describe('linked review repository ownership without a repository tab', () => {
     })
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('unavailable')
-    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expectOwnershipWarning(wrapper)
     expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
 
     send('remote-repository-event', {
@@ -475,7 +481,7 @@ describe('linked review repository ownership without a repository tab', () => {
     })
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('unavailable')
-    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expectOwnershipWarning(wrapper)
     expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
 
     send('remote-repository-event', {
@@ -509,7 +515,7 @@ describe('linked review repository ownership without a repository tab', () => {
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
     expect(getOwnershipGaps).toHaveBeenCalledTimes(readsAtDisconnect)
     expect(wrapper.attributes('data-state')).toBe('unavailable')
-    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expectOwnershipWarning(wrapper)
   })
 
   it('retries a failed remote listener with bounded backoff and recovers coverage at the same path', async () => {
@@ -524,7 +530,7 @@ describe('linked review repository ownership without a repository tab', () => {
     const { wrapper, path } = render(ref<string | null>(REMOTE_REPO))
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('unavailable')
-    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expectOwnershipWarning(wrapper)
     expect(mocks.listen).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
@@ -645,7 +651,7 @@ describe('linked review repository ownership without a repository tab', () => {
     const { wrapper } = render()
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('unavailable')
-    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expectOwnershipWarning(wrapper)
   })
 
   it('releases the old path and ignores its late events after a linked path changes', async () => {

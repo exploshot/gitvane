@@ -10,8 +10,10 @@ import type { AgentSettingsStatus, AppSettings, ApplicationIdentity, AppearanceT
 import { commands } from '@/api/ipcCommands'
 import { useToastStore } from '@/stores/toasts'
 
+export type ResolvedAppSettings = AppSettings & Required<Pick<AppSettings, 'performance' | 'keyboard' | 'agents' | 'sandboxing' | 'worktrees'>>
+
 interface SettingsStoreState {
-  settings: AppSettings
+  settings: ResolvedAppSettings
   store: StoreIdentity | null
   application: ApplicationIdentity | null
   agentStatus: AgentSettingsStatus | null
@@ -33,7 +35,7 @@ let persistChain: Promise<unknown> = Promise.resolve()
 const settingsLoads = new WeakMap<object, Promise<boolean>>()
 let systemThemeQuery: MediaQueryList | null = null
 
-function defaultSettings(): AppSettings {
+function defaultSettings(): ResolvedAppSettings {
   return {
     general: { restoreSessionOnLaunch: false },
     appearance: { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: DEFAULT_UI_FONT_SIZE_PX, contentWidth: 'fluid' },
@@ -45,6 +47,18 @@ function defaultSettings(): AppSettings {
     agents: { reviewerCli: 'codex', featureCli: 'codex', conflictCli: 'codex', maxConcurrentAgents: AGENT_SETTINGS_DEFAULT_CONCURRENCY },
     sandboxing: { isolationBackend: 'microVm', networkPolicy: 'allowlist', cpuCount: SANDBOX_DEFAULT_CPU, memoryBytes: SANDBOX_DEFAULT_MEMORY_BYTES, runtimeSeconds: SANDBOX_DEFAULT_RUNTIME_SECONDS, outputBytes: SANDBOX_DEFAULT_OUTPUT_BYTES },
     worktrees: { defaultParentTemplate: '', branchPrefix: '', pruneStaleOnOpen: false },
+  }
+}
+
+function resolveSettings(settings: AppSettings): ResolvedAppSettings {
+  const defaults = defaultSettings()
+  return {
+    ...settings,
+    performance: settings.performance ?? defaults.performance,
+    keyboard: settings.keyboard ?? defaults.keyboard,
+    agents: settings.agents ?? defaults.agents,
+    sandboxing: settings.sandboxing ?? defaults.sandboxing,
+    worktrees: settings.worktrees ?? defaults.worktrees,
   }
 }
 
@@ -140,7 +154,7 @@ export const useSettingsStore = defineStore('settings', {
         this.agentStatusLoading = false
       }
     },
-    setAgentCli(role: 'reviewerCli' | 'featureCli' | 'conflictCli', cli: AppSettings['agents']['reviewerCli']): Promise<boolean> {
+    setAgentCli(role: 'reviewerCli' | 'featureCli' | 'conflictCli', cli: ResolvedAppSettings['agents']['reviewerCli']): Promise<boolean> {
       return this.persist(current => ({ ...current, agents: { ...current.agents, [role]: cli } }))
     },
     setMaxConcurrentAgents(value: number): Promise<boolean> {
@@ -150,7 +164,7 @@ export const useSettingsStore = defineStore('settings', {
       }
       return this.persist(current => ({ ...current, agents: { ...current.agents, maxConcurrentAgents: value } }))
     },
-    setAgentNetworkPolicy(value: AppSettings['sandboxing']['networkPolicy']): Promise<boolean> {
+    setAgentNetworkPolicy(value: ResolvedAppSettings['sandboxing']['networkPolicy']): Promise<boolean> {
       return this.persist(current => ({ ...current, sandboxing: { ...current.sandboxing, networkPolicy: value } }))
     },
     setSandboxLimit(key: 'cpuCount' | 'memoryBytes' | 'runtimeSeconds' | 'outputBytes', value: number): Promise<boolean> {
@@ -183,8 +197,9 @@ export const useSettingsStore = defineStore('settings', {
             toasts.show({ key: SETTINGS_TOAST_KEYS.load, kind: 'error', message: SETTINGS_COPY.loadFailed })
             return false
           }
-          setActiveKeyboardBindings(result.data.keyboard.bindings)
-          this.settings = result.data
+          const resolved = resolveSettings(result.data)
+          setActiveKeyboardBindings(resolved.keyboard.bindings)
+          this.settings = resolved
           this.loaded = true
           this.error = null
           toasts.remove(SETTINGS_TOAST_KEYS.load)
@@ -243,7 +258,7 @@ export const useSettingsStore = defineStore('settings', {
         }
       }
     },
-    async writeSettings(next: AppSettings): Promise<boolean> {
+    async writeSettings(next: ResolvedAppSettings): Promise<boolean> {
       const previous = this.settings
       const generation = ++this.persistGeneration
       this.settings = next
@@ -269,14 +284,14 @@ export const useSettingsStore = defineStore('settings', {
         this.saving = false
       }
     },
-    rollback(generation: number, previous: AppSettings, message: string): void {
+    rollback(generation: number, previous: ResolvedAppSettings, message: string): void {
       this.error = message
       if (generation !== this.persistGeneration) return
       this.settings = previous
       setActiveKeyboardBindings(previous.keyboard.bindings)
       applyAppearance(previous.appearance)
     },
-    persist(mutate: (current: AppSettings) => AppSettings): Promise<boolean> {
+    persist(mutate: (current: ResolvedAppSettings) => ResolvedAppSettings): Promise<boolean> {
       const queued = persistChain.then(() => this.writeSettings(mutate(this.settings)))
       persistChain = queued.then(
         () => undefined,

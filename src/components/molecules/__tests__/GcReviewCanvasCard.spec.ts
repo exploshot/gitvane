@@ -82,7 +82,7 @@ describe('GcReviewCanvasCard', () => {
     const wrapper = mount(GcReviewCanvasCard, {
       props: { section: section(), fileId: 'file-1', path, density: '10x', diff: { ...diffFile, hunks: [] } },
     })
-    expect(wrapper.get('.review-canvas-preview [data-ui="empty-state"]').exists()).toBe(true)
+    expect(wrapper.find('.review-canvas-preview [data-ui="empty-state"]').exists()).toBe(true)
     await wrapper.setProps({ diffError: 'Failed to load diff' })
     expect(wrapper.find('.review-canvas-preview').exists()).toBe(false)
   })

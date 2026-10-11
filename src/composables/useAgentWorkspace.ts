@@ -18,7 +18,8 @@ import {
   AGENT_MAP_LINK_LIMIT,
 } from '@/constants/agentRuns'
 import type { AgentWorkspaceSurface } from '@/constants/agentRuns'
-import { LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
+import { LOCAL_PULL_REQUEST_OPEN_JOB_PREFIX, LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
+import { ephemeralJobId } from '@/utils/jobId'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
@@ -493,7 +494,9 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
         subject: AGENT_RUN_COPY.authorTitle, identityKey: `publish:${runId}` }, AGENT_RUN_COPY.publishUnavailable)
       return
     }
-    const existing = await commands.openLocalPullRequest({ repository_path: path, id: artifact.data.id })
+    const existingRequest = { repository_path: path, id: artifact.data.id }
+    const existing = await commands.openLocalPullRequest(existingRequest,
+      await ephemeralJobId(LOCAL_PULL_REQUEST_OPEN_JOB_PREFIX, [existingRequest]))
     if (existing.status === 'error' || existing.data.kind === 'Refused') {
       backgroundTasks.recordFailure({ kind: 'agentRuns', repoPath: path,
         subject: AGENT_RUN_COPY.authorTitle, identityKey: `publish:${runId}` }, AGENT_RUN_COPY.publishFailed, null)
@@ -523,7 +526,8 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
       })
     if (result.status === 'ok' && result.data.kind === 'Refused'
       && artifact.kind === 'New' && result.data.data.reason.kind === 'AlreadyExists') {
-      const reopened = await commands.openLocalPullRequest({ repository_path: path, id: artifact.data.id })
+      const reopened = await commands.openLocalPullRequest(existingRequest,
+        await ephemeralJobId(LOCAL_PULL_REQUEST_OPEN_JOB_PREFIX, [existingRequest]))
       if (repository.repoPath !== path) return
       if (reopened.status === 'ok' && reopened.data.kind === 'Found'
         && reopened.data.data.record.id === artifact.data.id

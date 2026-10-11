@@ -165,6 +165,8 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       return generation === this.generation && loadGeneration === this.loadGeneration && this.loadState === 'ready'
     },
     async refreshMatchCounts(): Promise<void> {
+      const accountId = this.providerAccountId
+      if (accountId === null) return
       const generation = this.generation
       const loadGeneration = this.loadGeneration
       const countGeneration = ++this.countGeneration

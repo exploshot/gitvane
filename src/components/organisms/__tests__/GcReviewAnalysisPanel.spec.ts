@@ -439,7 +439,7 @@ describe('GcReviewAnalysisPanel', () => {
       }
       const status = vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({
         status: 'ok', data: {
-          snapshot: 'observed', indexedCount: indexState === 'complete' ? 2 : 1,
+          snapshot: 'observed', refs: [], indexedCount: indexState === 'complete' ? 2 : 1,
           totalCount: 2, isComplete: indexState === 'complete',
         },
       })

@@ -698,7 +698,7 @@ describe('graph commit actions', () => {
   it('sends only the annotation message and surfaces engine identity failures', async () => {
     const message = 'configure repository user.name and user.email before creating an annotated tag'
     commands.createTag.mockResolvedValue({ status: 'error', error: { code: 'validation', message } })
-    const { wrapper, act } = await ready()
+    const { act } = await ready()
     act(COMMIT_ACTION_IDS.annotatedTag)
     await nextTick()
     await typePrompt('v1.0.0', 'Release one')

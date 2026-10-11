@@ -24,7 +24,7 @@ const { commands, retrySessionPersistence } = vi.hoisted(() => ({
   },
   retrySessionPersistence: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', async (importOriginal) => ({ ...await importOriginal<typeof import('@/types/generated/bindings')>(), commands }))
 vi.mock('@/composables/useSessionPersistence', () => ({ retrySessionPersistence }))
 enableAutoUnmount(afterEach)
 

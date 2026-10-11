@@ -13,7 +13,7 @@ describe('GcListRow', () => {
       meta: '<time>Yesterday</time>',
       actions: '<span data-action>Open</span>',
     } })
-    expect(wrapper.get('[data-leading]').exists()).toBe(true)
+    expect(wrapper.find('[data-leading]').exists()).toBe(true)
     expect(wrapper.text()).toContain('Title')
     expect(wrapper.text()).toContain('Subtitle')
     expect(wrapper.get('time').text()).toBe('Yesterday')

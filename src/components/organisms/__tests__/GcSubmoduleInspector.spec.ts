@@ -247,7 +247,7 @@ describe('submodule inspector', () => {
       },
     })
     expect(wrapper.text()).not.toContain('Submodule is unavailable')
-    await hook(wrapper, 'retry').trigger('click')
+    await wrapper.find('[data-ui="submodule-inspector.retry"]').trigger('click')
     expect(wrapper.emitted('retry')).toHaveLength(1)
   })
 

@@ -67,7 +67,10 @@ describe('independent provider review tabs', () => {
     await flushPromises()
     const state = wrapper.get('[data-ui="review-unavailable-rate-limit"]')
     expect(state.text()).toContain(REVIEW_TAB_COPY.rateLimited)
-    expect(state.text()).toContain(REVIEW_TAB_COPY.retryAt(useReviewTabsStore().records[id]!.unavailable!.retryAt!))
+    const unavailable = useReviewTabsStore().records[id]?.unavailable
+    expect(unavailable?.kind).toBe('rateLimited')
+    if (unavailable?.kind !== 'rateLimited' || unavailable.retryAt === null) throw new Error('Rate limit retry time missing')
+    expect(state.text()).toContain(REVIEW_TAB_COPY.retryAt(unavailable.retryAt))
     expect(useMessagesStore().items).toHaveLength(1)
     wrapper.unmount()
   })

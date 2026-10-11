@@ -25,7 +25,6 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => profiles.val
   repoPath: () => props.worktreePath, subject: () => WORKER_COPY.loading,
   identityKey: () => props.endpoint, failure: () => profiles.value?.error ?? null })
 const pending = computed(() => workers.pending[props.endpoint] !== undefined)
-const error = computed(() => workers.launchErrors[props.endpoint] ?? run.value?.error ?? null)
 const disabled = computed(() => props.blocked || !workers.ready || pending.value || profiles.value?.loading !== false || profileId.value === '' || input.value.trim() === '')
 watch(() => props.endpoint, endpoint => {
   profileId.value = ''

@@ -30,7 +30,7 @@ import { issueJobId } from '@/utils/jobId'
 const purge = useHistoryPurgeStore()
 const messages = useMessagesStore()
 const { sessionId, repoPath, step, pathsText, exactAuditPaths, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
-  confirmationName, finalizeConfirmed, busy, purgeJob, progress, cancelling, error, previewReport, report, repositoryName,
+  confirmationName, finalizeConfirmed, busy, purgeJob, progress, cancelling, previewReport, report, repositoryName,
   canConfirm, validInput, purges, existing } = storeToRefs(purge)
 const selectedRemote = ref<RemoteRef | null>(null)
 const remoteConfirmed = ref(false)

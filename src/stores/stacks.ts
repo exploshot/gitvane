@@ -555,7 +555,7 @@ export const useStacksStore = defineStore('stacks', {
       if (state.repositoryLoadGeneration === repositoryLoadGeneration) recordRepositoryUnavailable(state, error)
       useMessagesStore().add({ key: `stack-projection:${repoPath}`,
         identity: { kind: 'stack-projection', subject: repoPath },
-        severity: 'error', source: STACK_VIEW_COPY.stacks, text: error.message, detail: error.detail ?? undefined })
+        severity: 'error', source: STACK_VIEW_COPY.stacks, text: error.message })
       return error
     },
     async createStack(repoPath: string, displayName: string, trunkBranch: string, initialBranch: string): Promise<boolean> {

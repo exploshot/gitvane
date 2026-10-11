@@ -2,13 +2,13 @@
 import { inject } from 'vue'
 import type { Ref } from 'vue'
 import { FORM_FIELD_HINT_ID } from '@/constants/formField'
-const hintId = inject<Ref<string | undefined>>(FORM_FIELD_HINT_ID, undefined)
-const props = withDefaults(defineProps<{ modelValue?: T | number | null; value?: T | number; size?: 'default' | 'compact'; variant?: 'default' | 'settings'; surface?: 'raised' | 'sunken'; label?: string; options?: readonly { value: T; label: string; disabled?: boolean }[] }>(), { size: 'default', variant: 'default' })
+const hintId = inject<Ref<string | undefined>>(FORM_FIELD_HINT_ID)
+const props = withDefaults(defineProps<{ modelValue?: T | number | null; value?: T | number | null; size?: 'default' | 'compact'; variant?: 'default' | 'settings'; surface?: 'raised' | 'sunken'; label?: string; disabled?: boolean; options?: readonly { value: T; label: string; disabled?: boolean }[] }>(), { size: 'default', variant: 'default' })
 const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
 </script>
 
 <template>
-  <select :value="props.modelValue ?? props.value" :aria-label="label" :aria-describedby="hintId" :class="{ 'gc-select-compact': size === 'compact', 'gc-select-settings': variant === 'settings', 'gc-select-surface': surface, 'gc-select-sunken': surface === 'sunken' }" @change="emit('update:modelValue', ($event.target as HTMLSelectElement).value as T)">
+  <select :value="props.modelValue ?? props.value" :aria-label="label" :aria-describedby="hintId" :disabled="disabled" :class="{ 'gc-select-compact': size === 'compact', 'gc-select-settings': variant === 'settings', 'gc-select-surface': surface, 'gc-select-sunken': surface === 'sunken' }" @change="emit('update:modelValue', ($event.target as HTMLSelectElement).value as T)">
     <option v-for="option in options" :key="option.value" :value="option.value" :disabled="option.disabled">{{ option.label }}</option>
     <slot />
   </select>

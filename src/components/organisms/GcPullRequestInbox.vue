@@ -94,8 +94,7 @@ function openLocal(id: string, title: string): void {
   shell.navigate({ view: 'review', surface: shell.repositorySurface })
 }
 useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value,
-  subject: () => copy.loading, failure: () => error.value,
-  cancelled: () => errorCode.value === CREDENTIAL_STORE_UNAVAILABLE_CODE })
+  subject: () => copy.loading })
 
 const titleText = ref('')
 const repositoryText = ref('')

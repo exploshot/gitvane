@@ -51,4 +51,4 @@ watch(() => [props.repoPath, JSON.stringify(props.paths)] as const, async ([repo
 }, { immediate: true })
 </script>
 
-<template></template>
+<template><slot /></template>

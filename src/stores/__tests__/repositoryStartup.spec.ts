@@ -59,7 +59,7 @@ it('retries scheduler capacity without a toast or background failure', async () 
   expect(commands.getRepositoryStatus.mock.calls.length).toBeGreaterThan(1)
   expect(tasks.failures.some(failure => failure.message === saturated.message)).toBe(false)
   expect(graph.find('[role="alert"]').exists()).toBe(false)
-  expect(useBranchIntegrationStore().recoveryError).toBeNull()
+  expect(useMessagesStore().items.some(item => item.text.includes('scheduler'))).toBe(false)
   graph.unmount()
 })
 

@@ -29,7 +29,7 @@ import type { PrCacheFreshness, ProviderRepository } from '@/types/generated/bin
 const props = defineProps<{ repository: ProviderRepository; repoPath?: string | null }>()
 
 const store = usePullRequestDashboardStore()
-const { filter, activeView, sort, syncState, syncError, freshness, syncUnsupported, syncStatus } = storeToRefs(store)
+const { filter, activeView, sort, syncState, freshness, syncUnsupported, syncStatus } = storeToRefs(store)
 const searchDraft = ref('')
 const now = useClock()
 const debouncedSearch = useDebouncedFn((value: string) => { store.setSearchQuery(value) }, PR_SEARCH_DEBOUNCE_MS)

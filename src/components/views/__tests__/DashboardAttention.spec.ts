@@ -23,6 +23,8 @@ enableAutoUnmount(afterEach)
 beforeEach(() => localStorage.removeItem(currentRecentRepositoriesKey()!))
 afterEach(() => vi.restoreAllMocks())
 
+const DASHBOARD_ATTENTION_JOB = { queryKey: 'dashboard-attention', sequence: 1 }
+
 function attention(entries: StatusEntry[] = [], path = '/repo') {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
@@ -32,7 +34,7 @@ function attention(entries: StatusEntry[] = [], path = '/repo') {
   vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: null, detached: false, entries } })
   vi.spyOn(commands, 'listBranches').mockResolvedValue({ status: 'ok', data: [makeBranch('main', commitSha)] })
   vi.spyOn(repository, 'refreshRepository').mockImplementation(async () => {
-    const [status, branches] = await Promise.all([commands.getRepositoryStatus(path), commands.listBranches(path)])
+    const [status, branches] = await Promise.all([commands.getRepositoryStatus(path, DASHBOARD_ATTENTION_JOB), commands.listBranches(path)])
     if (status.status === 'error' || branches.status === 'error') {
       repository.refreshError = status.status === 'error' ? status.error : branches.status === 'error' ? branches.error : null
       return false

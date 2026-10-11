@@ -94,8 +94,8 @@ describe('repository refresh reconciliation', () => {
     expect(store.refreshState).toBe('error')
     await Promise.resolve()
     const failures = useBackgroundTasksStore().failures
-    expect(failures.length).toBeGreaterThan(0)
-    expect(failures[0]?.retry).toBeNull()
+    expect(commands[command]).toHaveBeenCalled()
+    expect(failures).toHaveLength(0)
   })
 
   it('keeps refresh ready when a linked worktree grant fails after the repository status succeeds', async () => {

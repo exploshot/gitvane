@@ -1,5 +1,6 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcRepositorySubmoduleSettings from '@/components/organisms/GcRepositorySubmoduleSettings.vue'
@@ -46,6 +47,7 @@ function hook(wrapper: ReturnType<typeof mountSettings>, name: string) {
 }
 
 enableAutoUnmount(afterEach)
+beforeEach(() => setActivePinia(createPinia()))
 
 describe('GcRepositorySubmoduleSettings', () => {
   it('shows a no-selection placeholder before a submodule is chosen', () => {

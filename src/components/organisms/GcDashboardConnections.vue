@@ -32,7 +32,7 @@ const store = useDashboardPullRequestsStore()
 const inbox = usePullRequestInboxStore()
 const shell = useShellStore()
 const { accounts } = storeToRefs(providers)
-const { pages, loading, syncing, error, syncError, eventError } = storeToRefs(store)
+const { pages, loading, syncing, error, syncError } = storeToRefs(store)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value,
   subject: () => copy.loading, failure: () => error.value })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => syncing.value,

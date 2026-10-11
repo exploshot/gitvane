@@ -54,7 +54,10 @@ async fn an_unenrolled_directory_is_refused_by_the_dispatch_path() {
 
     assert_eq!(error, opaque_refusal());
     assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
-    assert_eq!(error.message, opaque_refusal().message);
+    assert_eq!(
+        error.message,
+        "Repository access is unavailable in this session. Reopen the repository to grant access."
+    );
     assert!(!error.message.contains("No such file or directory"));
 }
 

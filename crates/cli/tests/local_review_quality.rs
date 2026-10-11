@@ -8,15 +8,15 @@ use flate2::write::GzEncoder;
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::fs::File;
 use std::future::Future;
 use std::io::Write;
 use std::path::Path;
-#[cfg(unix)]
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::{Child, Command, Output, Stdio};
-#[cfg(unix)]
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use workspace_runtime::local_agent_review::LocalReviewer;
 
@@ -24,6 +24,11 @@ const REVIEW_ID: &str = "quality";
 const THREAD_ID: &str = "quality-thread";
 const COMMENT_ID: &str = "quality-comment";
 const CHECK_NAME: &str = "fixture-check";
+const CHECK_PROGRAM: &str = "sh";
+const CHECK_PROGRAM_PATH: &str = "/bin/sh";
+const CHECK_SCRIPT: &str = "true";
+const EXPECTED_CHECK_RESULTS: usize = 1;
+const EXPECTED_REVIEW_LAUNCHES: usize = 1;
 const SECOND_CONTENT: &str = "two\n";
 const THIRD_CONTENT: &str = "three\n";
 const FAKE_REVIEW: &str = r#"{"dependencyAudit":"No manifest changed.","apiAudit":"Changed tracked line.","suggestions":[{"filePath":"tracked.txt","side":"new","line":1,"body":"Check this change.","replacement":null}]}"#;
@@ -39,8 +44,11 @@ const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000001541";
 const RUNNER_PROFILES_ENV: &str = "GITVANE_AGENT_RUNNER_PROFILES";
 const RESOURCE_DIR_ENV: &str = "GITVANE_RESOURCE_DIR";
 const RUNNER_PROFILE: &str = r#"{"local-task":{"program":"/bin/sh","arguments":[],"environment_allowlist":[],"guest_program":"codex","guest_arguments":[],"guest_environment_names":[]}}"#;
-const EXPECTED_REVIEW_RUNS: i64 = 0;
-const CHECK_DURATION_SECONDS: i64 = 1;
+const EXPECTED_REFUSED_REVIEW_RUNS: i64 = 0;
+const CHECK_TIMEOUT_SECONDS: u64 = 5;
+const CHECK_SESSION_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const CHECK_EXIT_SEQUENCE: u64 = 1;
+const CHECK_EXIT_CODE: i32 = 0;
 const SETTLEMENT_LOCK_WAIT: Duration = Duration::from_secs(1);
 const OVERSIZED_REPORT_CONTENT_BYTES: usize = 64 * 1024;
 const OVERSIZED_REVIEW_LINE_COUNT: usize = 4 * 1024;
@@ -56,6 +64,115 @@ struct RunCount {
 }
 
 struct FakeReviewer;
+
+struct AdmittedReviewer {
+    launches: AtomicUsize,
+}
+
+impl LocalReviewer for AdmittedReviewer {
+    fn review<'a>(
+        &'a self,
+        request: shared_types::agent_runtime::AgentRunRequest,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<Option<String>>> + Send + 'a>> {
+        assert_eq!(request.kind, shared_types::agent_runtime::RunKind::Reviewer);
+        assert_eq!(
+            request.required_isolation,
+            shared_types::agent_runtime::IsolationClass::MicroVm
+        );
+        self.launches.fetch_add(1, Ordering::AcqRel);
+        Box::pin(async { Ok(Some(FAKE_REVIEW.to_owned())) })
+    }
+}
+
+struct AdmittedCheckGuest;
+struct AdmittedCheckBackend;
+struct AdmittedCheckSession;
+
+fn check_session_id() -> shared_errors::MicroVmSessionId {
+    shared_errors::MicroVmSessionId::try_from(CHECK_SESSION_ID.to_owned())
+        .expect("check session ID")
+}
+
+fn check_teardown() -> shared_types::microvm::TeardownReport {
+    shared_types::microvm::TeardownReport {
+        session_id: check_session_id(),
+        scratch_used_bytes: None,
+        guest_stopped: true,
+        sidecars_reaped: true,
+        mounts_released: true,
+        overlay_removed: true,
+        residue: Vec::new(),
+    }
+}
+
+impl agents::ContainedWorkerBackend for AdmittedCheckBackend {
+    fn preflight(&self, _task: &agents::GuestTask) -> shared_errors::WorkerResult<()> {
+        Ok(())
+    }
+
+    fn session_id(&self) -> shared_errors::Result<shared_errors::MicroVmSessionId> {
+        Ok(check_session_id())
+    }
+
+    fn start(
+        &self,
+        _id: shared_errors::MicroVmSessionId,
+        _launch: agents::ContainedVmLaunch,
+    ) -> agents::ContainedFuture<'_, Box<dyn agents::ContainedWorkerSession>> {
+        Box::pin(async {
+            Ok(Box::new(AdmittedCheckSession) as Box<dyn agents::ContainedWorkerSession>)
+        })
+    }
+
+    fn stop_start(
+        &self,
+        _id: shared_errors::MicroVmSessionId,
+    ) -> agents::ContainedFuture<'_, shared_types::microvm::TeardownReport> {
+        Box::pin(async { Ok(check_teardown()) })
+    }
+
+    fn force_stop(&self, _id: &shared_errors::MicroVmSessionId) -> shared_errors::Result<()> {
+        Ok(())
+    }
+}
+
+impl agents::ContainedWorkerSession for AdmittedCheckSession {
+    fn session_id(&self) -> shared_errors::MicroVmSessionId {
+        check_session_id()
+    }
+
+    fn acknowledge(&mut self, _task: &agents::GuestTask) -> agents::ContainedFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn next_event(
+        &mut self,
+    ) -> agents::ContainedFuture<'_, Option<shared_types::microvm::SessionEvent>> {
+        Box::pin(async {
+            Ok(Some(shared_types::microvm::SessionEvent::Exited {
+                sequence: CHECK_EXIT_SEQUENCE,
+                outcome: shared_types::microvm::GuestExit::Code { code: CHECK_EXIT_CODE },
+            }))
+        })
+    }
+
+    fn stop(&mut self) -> agents::ContainedFuture<'_, shared_types::microvm::TeardownReport> {
+        Box::pin(async { Ok(check_teardown()) })
+    }
+}
+
+impl workspace_runtime::local_checks::LocalCheckGuest for AdmittedCheckGuest {
+    fn program_path(&self, program: &str) -> Option<PathBuf> {
+        (program == CHECK_PROGRAM).then(|| PathBuf::from(CHECK_PROGRAM_PATH))
+    }
+
+    fn backend(
+        &self,
+        _worktree_directory: Arc<File>,
+    ) -> Result<Arc<dyn agents::ContainedWorkerBackend>, shared_errors::Error> {
+        Ok(Arc::new(AdmittedCheckBackend))
+    }
+}
 
 #[cfg(unix)]
 struct ReplacingReviewer {
@@ -1013,7 +1130,7 @@ async fn local_review_agent_refuses_unpublished_guest_on_owned_host() {
     let runs: RunCount = diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs")
         .get_result(&mut connection)
         .expect("review runs");
-    assert_eq!(runs.count, EXPECTED_REVIEW_RUNS);
+    assert_eq!(runs.count, EXPECTED_REFUSED_REVIEW_RUNS);
 }
 
 #[test]
@@ -1090,6 +1207,7 @@ fn local_review_diff_marks_human_truncation_and_keeps_json_complete() {
     assert!(complete["result"]["data"].to_string().len() > REVIEW_HUMAN_REPORT_LIMIT_BYTES);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
     let fixture = common::repository();
@@ -1269,38 +1387,47 @@ async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
     assert_eq!(unconfigured["result"]["data"]["kind"], "available");
     assert!(unconfigured["result"]["data"]["data"].is_null());
 
-    let sql = store::open_peer_sql_store(&data).expect("shared SQL store");
+    let sql = Arc::new(store::open_peer_sql_store(&data).expect("shared SQL store"));
     let common = fixture.repo.path().canonicalize().expect("common repository");
-    let started_at = i64::try_from(
-        SystemTime::now().duration_since(UNIX_EPOCH).expect("system clock").as_secs(),
-    )
-    .expect("check timestamp");
-    let run = shared_types::LocalCheckRun {
-        head_oid: shared_types::LocalCommitOid::new(second_text.clone()),
-        started_at,
-        finished_at: started_at + CHECK_DURATION_SECONDS,
-        checks: vec![shared_types::LocalCheckResult {
-            name: CHECK_NAME.to_owned(),
-            status: shared_types::LocalCheckStatus::Passed,
-            output_excerpt: String::new(),
-        }],
-        verdict: shared_types::LocalCheckVerdict::Green,
-    };
-    sql.record_local_check_run(
+    sql.put_local_check_definition(
         shared_types::LocalRepositoryIdentity::new(common.to_str().expect("common UTF-8")),
-        shared_types::LocalPullRequestId::new(REVIEW_ID),
-        run,
+        shared_types::LocalCheckDefinition {
+            name: CHECK_NAME.to_owned(),
+            program: CHECK_PROGRAM.to_owned(),
+            args: vec!["-c".to_owned(), CHECK_SCRIPT.to_owned()],
+            timeout_secs: CHECK_TIMEOUT_SECONDS,
+        },
     )
     .await
-    .expect("record green check");
-    let (code, latest_run) = json_command(
+    .expect("check definition");
+    let checked = workspace_runtime::local_review_quality::run_checks(
+        &fixture.path,
+        &common,
+        sql.as_ref(),
+        shared_types::RunLocalChecksRequest {
+            repository_path: path.to_owned(),
+            id: shared_types::LocalPullRequestId::new(REVIEW_ID),
+            expected_head_oid: shared_types::LocalCommitOid::new(second_text.clone()),
+        },
+        Some(&AdmittedCheckGuest),
+    )
+    .await
+    .expect("admitted check run");
+    let shared_types::RunLocalChecksOutcome::Started { run: checked } = checked else {
+        panic!("admitted check run refused")
+    };
+    assert_eq!(checked.checks.len(), EXPECTED_CHECK_RESULTS);
+    assert_eq!(checked.checks[0].name, CHECK_NAME);
+    assert_eq!(checked.checks[0].status, shared_types::LocalCheckStatus::Passed);
+    assert_eq!(checked.verdict, shared_types::LocalCheckVerdict::Green);
+    let (code, latest_check) = json_command(
         &fixture.path,
         &data,
         &["review", "local", "check", "latest", "--request", &latest],
     );
-    assert_eq!(code, 0, "{latest_run}");
-    assert_eq!(latest_run["result"]["data"]["kind"], "available");
-    assert_eq!(latest_run["result"]["data"]["data"]["verdict"]["kind"], "Green");
+    assert_eq!(code, 0, "{latest_check}");
+    assert_eq!(latest_check["result"]["data"]["kind"], "available");
+    assert_eq!(latest_check["result"]["data"]["data"]["verdict"]["kind"], "Green");
 
     let capability =
         json_command(&fixture.path, &data, &["review", "local", "agent", "capability"]);
@@ -1316,9 +1443,11 @@ async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
     );
     assert_eq!(code, 0, "{started}");
     assert_eq!(started["result"]["data"]["kind"], "unavailable");
-    let review = workspace_runtime::local_agent_review::start_local_agent_review(
-        &FakeReviewer,
-        &sql,
+    let reviewer = AdmittedReviewer { launches: AtomicUsize::new(0) };
+    let review = gitvane_cli::commands::review_local::start_admitted_local_agent_review(
+        &local_target(&fixture),
+        &reviewer,
+        Arc::clone(&sql),
         shared_types::local_agent_review::StartLocalAgentReviewRequest {
             repository_path: path.to_owned(),
             local_pull_request_id: shared_types::LocalPullRequestId::new(REVIEW_ID),
@@ -1331,6 +1460,7 @@ async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
     )
     .await
     .expect("fake review");
+    assert_eq!(reviewer.launches.load(Ordering::Acquire), EXPECTED_REVIEW_LAUNCHES);
     let shared_types::local_agent_review::LocalAgentReviewOutcome::Available(report) = review
     else {
         panic!("fake reviewer must return a report")

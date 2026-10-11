@@ -671,7 +671,7 @@ impl RunServices {
             if current.run.state == RunState::Running
                 && self.pending_terminal_settlements.lock().await.contains(&run_id)
             {
-                let Some(entry) = entries.get(&run_id) else {
+                let Some(entry) = entries.get_mut(&run_id) else {
                     continue;
                 };
                 let now = match now_ms() {
@@ -692,7 +692,24 @@ impl RunServices {
                     )
                     .await
                 {
-                    Ok(_) => {
+                    Ok(settled) => {
+                        if !matches!(
+                            settled.run.state,
+                            RunState::Completed | RunState::Failed | RunState::Cancelled
+                        ) {
+                            eprintln!(
+                                "agent run terminal settlement retry retained {:?}",
+                                settled.run.state
+                            );
+                            continue;
+                        }
+                        if let Some(lease) = entry.account_lease.as_mut()
+                            && let Err(error) = lease.complete()
+                        {
+                            eprintln!("model account lease settlement retry failed: {error}");
+                            continue;
+                        }
+                        entry.account_lease = None;
                         self.pending_terminal_settlements.lock().await.remove(&run_id);
                         self.queue_notify.notify_one();
                     }
@@ -702,15 +719,24 @@ impl RunServices {
             }
             if current.run.state != RunState::Running {
                 self.pending_terminal_settlements.lock().await.remove(&run_id);
-                if let Some(entry) = entries.get(&run_id)
+                if let Some(entry) = entries.get_mut(&run_id)
                     && matches!(
                         current.run.state,
                         RunState::Completed | RunState::Failed | RunState::Cancelled
                     )
-                    && let Err(error) = cleanup_live(self.lifecycle.as_ref(), entry, &current).await
                 {
-                    eprintln!("agent run terminal recovery cleanup failed: {error}");
-                    continue;
+                    if let Some(lease) = entry.account_lease.as_mut()
+                        && let Err(error) = lease.complete()
+                    {
+                        eprintln!("model account lease recovery completion failed: {error}");
+                        continue;
+                    }
+                    entry.account_lease = None;
+                    if let Err(error) = cleanup_live(self.lifecycle.as_ref(), entry, &current).await
+                    {
+                        eprintln!("agent run terminal recovery cleanup failed: {error}");
+                        continue;
+                    }
                 }
                 if current.run.kind == RunKind::Author
                     && let Err(error) = self.cleanup_abandoned_author(run_id).await

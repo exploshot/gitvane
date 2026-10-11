@@ -159,6 +159,7 @@ const API_KEY_HANDLE: &str = "keychain:api-account";
 const EXPECTED_LANE_DISPATCHES: usize = 1;
 const LIMIT_RETRY_ATTEMPTS: u64 = 1;
 const FAILED_TERMINAL_TRANSITIONS: usize = 6;
+const SETTLEMENT_RETRY_FAILURES: usize = 3;
 const ONE_RECONCILE_FAILURE: usize = 1;
 const SUCCESSFUL_RETIREMENT_ATTEMPTS: usize = 2;
 const EXPECTED_BLOCKED_PROOF_CHECKS: usize = 2;
@@ -4286,6 +4287,27 @@ async fn model_account_lease_releases_on_completed_and_failed_processes() {
         assert_eq!(settled.state, expected);
         wait_for_account_available(&pool, &fixture.services).await;
     }
+}
+
+#[tokio::test]
+async fn recovered_terminal_settlement_completes_model_account_lease() {
+    let mut fixture = fixture_with_launch(process_config(SHORT_PROCESS_ARGUMENT)).await;
+    let pool = model_account_pool();
+    let failures = Arc::new(AtomicUsize::new(SETTLEMENT_RETRY_FAILURES));
+    fixture.services = fixture
+        .services
+        .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
+        .with_terminal_transition_failures_for_test(Arc::clone(&failures));
+
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
+    assert_eq!(completed.state, RunState::Completed);
+    assert_eq!(failures.load(Ordering::Acquire), 0);
+    assert!(matches!(
+        pool.acquire(&pool_package(started.run_id)),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    assert_account_available(&pool);
 }
 
 #[tokio::test]

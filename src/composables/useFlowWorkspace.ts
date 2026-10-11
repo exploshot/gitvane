@@ -63,6 +63,9 @@ const record = ref<FlowRecord | null>(null)
 const draft = ref<FlowDefinition | null>(null)
 const query = ref('')
 const tab = ref<FlowTab>('overview')
+const inspectorOpenByTab = ref<Record<FlowTab, boolean>>({
+  overview: true, designer: true, runs: true, simulations: true, versions: true,
+})
 const editor = ref<'visual' | 'yaml'>('visual')
 const selectedNodeId = ref<string | null>(null)
 const labelInput = ref<InstanceType<typeof GcTextInput> | null>(null)
@@ -241,9 +244,15 @@ const canvasGraph = computed<NodeCanvasGraph>(() => {
   if (definition === null) return { nodes: [], edges: [] }
   const completed = new Set(simulationEvents.value.slice(0, simulationStep.value).map(event => event.node_id))
   const current = tab.value === 'simulations' ? currentEvent.value : null
+  const latestExecution = tab.value === 'overview'
+    ? selectedExecution.value?.flowId === definition.id ? selectedExecution.value
+      : availableExecutions.value.filter(execution => execution.flowId === definition.id)
+        .sort((left, right) => right.createdAtMs - left.createdAtMs)[0]
+    : undefined
   const nodes: NodeCanvasNode[] = definition.nodes.map(node => {
     const type = nodeType(node.type)
     const problems = tab.value === 'designer' ? nodeProblems(node, definition) : []
+    const runState = latestExecution?.nodes.find(item => item.nodeId === node.id)?.state
     return {
       id: node.id,
       label: node.label,
@@ -251,7 +260,8 @@ const canvasGraph = computed<NodeCanvasGraph>(() => {
       icon: type?.icon ?? '?',
       x: node.position.x,
       y: node.position.y,
-      state: current?.node_id === node.id ? 'waiting' : completed.has(node.id) ? 'done' : 'idle',
+      state: runState === 'completed' ? 'done' : runState === 'needs_attention' ? 'attention'
+        : runState ?? (current?.node_id === node.id ? 'waiting' : completed.has(node.id) ? 'done' : 'idle'),
       input: type?.input ?? true,
       outputs: (type?.outcomes ?? []).map(outcome => ({ id: outcome, label: outcome })),
       problems,
@@ -911,7 +921,7 @@ onBeforeUnmount(() => {
 })
 
   return {
-    props, phase, record, draft, query, tab, editor, selectedNodeId, labelInput,
+    props, phase, record, draft, query, tab, inspectorOpenByTab, editor, selectedNodeId, labelInput,
     nameDialog, newName, importOpen, importText, yamlText, yamlErrorLine, pending,
     versionYaml, choices, simulation, selectedExecutionId,
     packageTitle, runModalOpen, packageBrief, packagePlan, checkpointPending, simulationStep,

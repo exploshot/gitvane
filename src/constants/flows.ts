@@ -68,6 +68,7 @@ export const FLOW_ID_PREFIX = 'flow-'
 export const FLOW_EXECUTION_POLL_MS = 1_000
 export const FLOW_RECENT_EXECUTION_LIMIT = 5
 export const FLOW_INSPECTOR_WIDTH_PX = 280
+export const FLOW_INSPECTOR_COLLAPSED_WIDTH_PX = 40
 export const FLOW_MINUTE_MS = 60_000
 export const FLOW_HOUR_MS = 60 * FLOW_MINUTE_MS
 export const FLOW_DAY_MS = 24 * FLOW_HOUR_MS
@@ -102,6 +103,8 @@ export const FLOW_COPY = {
   versions: 'Versions',
   recentExecutions: 'Recent executions',
   flowDetails: 'Flow details',
+  collapseInspector: 'Collapse side panel',
+  expandInspector: 'Expand side panel',
   openInDesigner: 'Open in designer',
   refresh: 'Refresh',
   filterStatus: 'Execution status',

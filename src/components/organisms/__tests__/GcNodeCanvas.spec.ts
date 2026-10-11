@@ -125,7 +125,7 @@ describe('GcNodeCanvas', () => {
     expect(wrapper.find('.node-canvas-port').exists()).toBe(false)
     expect(wrapper.findAll('.node-canvas-output-label')).toHaveLength(3)
     expect(wrapper.get('[data-node="worker"]').attributes('style')).toContain(`height: ${flowNodeHeight(graph().nodes[1]!)}px`)
-    expect(wrapper.get('[data-node="worker"] .node-canvas-state').text()).toBe('idle')
+    expect(wrapper.find('.node-canvas-state').exists()).toBe(false)
     expect(wrapper.find('.node-canvas-wire-label').exists()).toBe(false)
     expect(wrapper.find('[data-ui="flow.add-node"]').exists()).toBe(false)
     expect(wrapper.find('[aria-label="Auto layout"]').exists()).toBe(false)
@@ -133,6 +133,15 @@ describe('GcNodeCanvas', () => {
     await wrapper.get('[data-ui="node-canvas"]').trigger('keydown', { key: 'Delete' })
     expect(wrapper.emitted('select')).toEqual([['worker']])
     expect(wrapper.emitted('deleteNodes')).toBeUndefined()
+  })
+
+  it('shows a node state when a run supplies one', () => {
+    const data = graph()
+    const nodes = data.nodes.map(node => node.id === 'worker' ? { ...node, state: 'running' as const } : node)
+    expect(nodes).toHaveLength(data.nodes.length)
+    const wrapper = mount(GcNodeCanvas, { props: { graph: { ...data, nodes }, mode: 'view', selectedId: null } })
+    expect(wrapper.findAll('.node-canvas-state')).toHaveLength(1)
+    expect(wrapper.get('.node-canvas-state').text()).toBe('running')
   })
 
   it('draws a forward arrow and labels a rounded back edge', () => {

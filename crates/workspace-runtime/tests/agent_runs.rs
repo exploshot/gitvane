@@ -4311,6 +4311,64 @@ async fn recovered_terminal_settlement_completes_model_account_lease() {
 }
 
 #[tokio::test]
+async fn first_reconciliation_propagates_terminal_account_completion_failure() {
+    let argument = format!(
+        "read -r task || :; while test ! -e {LIMIT_MARKER}; do sleep {LIMIT_MARKER_POLL_SECONDS}; done; exit {SUCCESS_EXIT_CODE}"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool();
+    let completion_failure = Arc::new(AtomicBool::new(true));
+    fixture.services = fixture
+        .services
+        .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
+        .with_account_completion_failure_for_test(Arc::clone(&completion_failure));
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    let worktree = started.worktree_path.as_deref().expect("worktree path");
+    std::fs::write(PathBuf::from(worktree).join(LIMIT_MARKER), b"").expect("release process");
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        loop {
+            let run = fixture.services.get(started.run_id).await.expect("terminal run");
+            if run.state == RunState::Completed
+                && fixture.services.terminal_recovery_pending_for_test(started.run_id).await
+            {
+                break;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("terminal recovery deadline");
+    let leased = pool
+        .snapshot()
+        .expect("leased pool")
+        .into_iter()
+        .find(|account| account.id.as_str() == MODEL_ACCOUNT_ID)
+        .expect("leased account");
+    assert_eq!(leased.running, MODEL_ACCOUNT_CAP);
+    fixture.services.reset_reconciliation_for_test();
+    assert!(matches!(
+        fixture.services.reconcile().await,
+        Err(Error::AgentRun { reason: AgentRunError::Persistence })
+    ));
+    let retained = pool
+        .snapshot()
+        .expect("retained lease")
+        .into_iter()
+        .find(|account| account.id.as_str() == MODEL_ACCOUNT_ID)
+        .expect("retained account");
+    assert_eq!(retained.running, MODEL_ACCOUNT_CAP);
+    completion_failure.store(false, Ordering::Release);
+    fixture.services.reconcile().await.expect("completion retry");
+    let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
+    assert_eq!(completed.state, RunState::Completed);
+    assert!(matches!(
+        pool.acquire(&pool_package(started.run_id)),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    assert_account_available(&pool);
+}
+
+#[tokio::test]
 async fn rate_limit_immediately_before_exit_cools_the_leased_account() {
     let argument =
         format!("read -r task || :; printf '%s\\n' '{LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}");

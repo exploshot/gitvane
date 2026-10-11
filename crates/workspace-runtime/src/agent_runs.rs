@@ -359,6 +359,8 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     terminal_settlement_failures: Arc<AtomicUsize>,
     #[cfg(feature = "test-support")]
+    account_completion_failure: Arc<AtomicBool>,
+    #[cfg(feature = "test-support")]
     before_limit_pool: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     fallback_after_account_acquire: Option<Arc<RunGate>>,
@@ -536,6 +538,8 @@ impl RunServices {
             #[cfg(feature = "test-support")]
             terminal_settlement_failures: Arc::new(AtomicUsize::new(0)),
             #[cfg(feature = "test-support")]
+            account_completion_failure: Arc::new(AtomicBool::new(false)),
+            #[cfg(feature = "test-support")]
             before_limit_pool: None,
             #[cfg(feature = "test-support")]
             fallback_after_account_acquire: None,
@@ -580,6 +584,12 @@ impl RunServices {
     }
 
     #[cfg(feature = "test-support")]
+    pub fn with_account_completion_failure_for_test(mut self, failure: Arc<AtomicBool>) -> Self {
+        self.account_completion_failure = failure;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
     pub fn with_before_limit_pool_for_test(mut self, gate: Arc<RunGate>) -> Self {
         self.before_limit_pool = Some(gate);
         self
@@ -612,6 +622,16 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn state_notifications_for_test(&self) -> Arc<Notify> {
         Arc::clone(&self.state_notify)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn reset_reconciliation_for_test(&self) {
+        self.reconciled.store(false, Ordering::Release);
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn terminal_recovery_pending_for_test(&self, run_id: AgentRunId) -> bool {
+        self.terminal_recovery.lock().await.contains(&run_id)
     }
 
     #[cfg(feature = "test-support")]
@@ -695,6 +715,14 @@ impl RunServices {
             .await
     }
 
+    fn complete_account_lease(&self, lease: &mut AccountLeaseGuard) -> Result<()> {
+        #[cfg(feature = "test-support")]
+        if self.account_completion_failure.load(Ordering::Acquire) {
+            return Err(persistence());
+        }
+        lease.complete()
+    }
+
     async fn reconcile_terminal_recovery(&self) -> Result<()> {
         let pending = self.terminal_recovery.lock().await.iter().copied().collect::<Vec<_>>();
         for run_id in pending {
@@ -732,7 +760,7 @@ impl RunServices {
                             continue;
                         }
                         if let Some(lease) = entry.account_lease.as_mut() {
-                            lease.complete()?;
+                            self.complete_account_lease(lease)?;
                         }
                         entry.account_lease = None;
                         self.pending_terminal_settlements.lock().await.remove(&run_id);
@@ -751,7 +779,7 @@ impl RunServices {
                     )
                 {
                     if let Some(lease) = entry.account_lease.as_mut() {
-                        lease.complete()?;
+                        self.complete_account_lease(lease)?;
                     }
                     entry.account_lease = None;
                     if let Err(error) = cleanup_live(self.lifecycle.as_ref(), entry, &current).await
@@ -2590,7 +2618,7 @@ impl RunServices {
                             #[cfg(feature = "test-support")]
                             services.state_notify.notify_waiters();
                             if let Some(lease) = entry.account_lease.as_mut()
-                                && let Err(error) = lease.complete()
+                                && let Err(error) = services.complete_account_lease(lease)
                             {
                                 eprintln!("model account lease settlement failed: {error}");
                                 services.hand_off_terminal_recovery(run_id).await;
@@ -3643,7 +3671,7 @@ impl RunServices {
         } else {
             (false, false)
         };
-        if scope == ReconcileScope::All && self.reconciled.load(Ordering::Acquire) {
+        if scope == ReconcileScope::All {
             self.reconcile_terminal_recovery().await?;
             self.retry_pending_recovery_proofs().await;
         }
@@ -3902,6 +3930,29 @@ impl RunServices {
                         && !self.granted_only
                         && self.reconciliation_repository.is_none()
                     {
+                        self.reconcile_terminal_recovery().await?;
+                        let entries = self.live.lock().await;
+                        live_agents.extend(entries.iter().filter_map(|(run_id, entry)| {
+                            entry.account_lease.as_ref().map(|_| *run_id)
+                        }));
+                        let pending = self.terminal_recovery.lock().await;
+                        let pending_leases = entries
+                            .iter()
+                            .filter_map(|(run_id, entry)| {
+                                (entry.account_lease.is_some() && pending.contains(run_id))
+                                    .then_some(*run_id)
+                            })
+                            .collect::<Vec<_>>();
+                        drop(pending);
+                        for run_id in pending_leases {
+                            let record = self.store.get_agent_run(run_id).await?;
+                            if matches!(
+                                record.run.state,
+                                RunState::Completed | RunState::Failed | RunState::Cancelled
+                            ) {
+                                return Err(persistence());
+                            }
+                        }
                         match self.current_account_pool() {
                             Ok(Some(pool)) => {
                                 if let Err(error) = pool.reconcile(&live_agents) {

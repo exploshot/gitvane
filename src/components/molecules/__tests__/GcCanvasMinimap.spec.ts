@@ -2,10 +2,10 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
-import GcReviewCanvasMinimap from '@/components/molecules/GcReviewCanvasMinimap.vue'
+import GcCanvasMinimap from '@/components/molecules/GcCanvasMinimap.vue'
 import type { ReviewCanvasMinimapNode } from '@/composables/useReviewConstellationLayout'
 import { REVIEW_CANVAS_ARIA } from '@/constants/reviewAnalysis'
-import { REVIEW_CANVAS_MINIMAP, REVIEW_CANVAS_MINIMAP_DOT_PX } from '@/constants/reviewCanvas'
+import { CANVAS_MINIMAP } from '@/constants/canvas'
 import { pointerEvent } from '@/tests/support/pointerEvents'
 
 const CONTENT_WIDTH_PX = 1800
@@ -19,7 +19,7 @@ const VISIBLE_WIDTH = 800
 const VISIBLE_HEIGHT = 600
 const POINTER_ID = 3
 
-const scale = REVIEW_CANVAS_MINIMAP.width / CONTENT_WIDTH_PX
+const scale = CANVAS_MINIMAP.width / CONTENT_WIDTH_PX
 
 function node(id: string, x: number, y: number, priority: ReviewCanvasMinimapNode['priority']): ReviewCanvasMinimapNode {
   return { id, x, y, width: NODE_SIZE_PX, height: NODE_SIZE_PX, priority }
@@ -32,7 +32,7 @@ const nodes: readonly ReviewCanvasMinimapNode[] = [
 ]
 
 function minimap(contentWidth = CONTENT_WIDTH_PX, contentHeight = CONTENT_HEIGHT_PX) {
-  return mount(GcReviewCanvasMinimap, {
+  return mount(GcCanvasMinimap, {
     props: {
       nodes,
       contentWidth,
@@ -44,7 +44,7 @@ function minimap(contentWidth = CONTENT_WIDTH_PX, contentHeight = CONTENT_HEIGHT
 
 enableAutoUnmount(afterEach)
 
-describe('GcReviewCanvasMinimap', () => {
+describe('GcCanvasMinimap', () => {
   it('buckets neighbouring nodes into one dot and keeps the highest priority of the bucket', () => {
     const wrapper = minimap()
     const dots = wrapper.findAll('[class^="minimap-dot"]')
@@ -53,7 +53,7 @@ describe('GcReviewCanvasMinimap', () => {
     expect(wrapper.findAll('.minimap-dot-primary')).toHaveLength(1)
     expect(wrapper.findAll('.minimap-dot-secondary')).toHaveLength(1)
     expect(wrapper.findAll('.minimap-dot-skim')).toHaveLength(0)
-    expect(dots.every((dot) => dot.attributes('width') === `${Math.max(REVIEW_CANVAS_MINIMAP_DOT_PX, NODE_SIZE_PX * scale)}`)).toBe(true)
+    expect(dots.every((dot) => dot.attributes('width') === `${Math.max(CANVAS_MINIMAP.dotSize, NODE_SIZE_PX * scale)}`)).toBe(true)
   })
 
   it('scales the viewport rectangle into minimap space', () => {

@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import GcBareButton from '@/components/atoms/GcBareButton.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import GcDefinitionList from '@/components/atoms/GcDefinitionList.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import type { DependencyIdentity, DependencyInsight } from '@/types/generated/bindings'
 import type { DependencyPopoverFailure, DependencyPopoverTarget } from '@/composables/useDependencyPopover'
-import type { ReviewCanvasRect } from '@/composables/useReviewCanvasViewport'
+import type { CanvasRect } from '@/composables/useCanvasViewport'
 import {
   DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY, DEPENDENCY_DETAIL_COPY,
   DEPENDENCY_SECTION_HEADING_CLASSES, dependencyAdvisoryLinks, dependencyDefinitionSections,
@@ -18,7 +19,7 @@ const props = defineProps<{
   insight: DependencyInsight | null
   failure?: DependencyPopoverFailure
   pinned: boolean
-  visibleRect?: ReviewCanvasRect
+  visibleRect?: CanvasRect
 }>()
 const emit = defineEmits<{
   details: [identity: DependencyIdentity]
@@ -133,14 +134,14 @@ onBeforeUnmount(() => {
         >
           {{ copy.pinned }}
         </span>
-        <button
+        <GcBareButton
           type="button"
           :aria-label="copy.close"
           class="rounded-gc-3 px-gc-6 py-gc-4 text-tx3 hover:bg-elev"
           @click="emit('close')"
         >
           <GcIcon name="x" />
-        </button>
+        </GcBareButton>
       </header>
       <div class="space-y-gc-14 p-gc-14">
         <section class="grid gap-gc-6">
@@ -251,13 +252,13 @@ onBeforeUnmount(() => {
           :heading="sections.advisory.heading"
           :entries="sections.advisory.entries"
         />
-        <button
+        <GcBareButton
           type="button"
           class="rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev"
           @click="emit('details', { ...target.identity })"
         >
           {{ copy.details }}
-        </button>
+        </GcBareButton>
       </div>
     </section>
   </Teleport>

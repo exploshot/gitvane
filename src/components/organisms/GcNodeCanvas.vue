@@ -1,9 +1,21 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import GcBareButton from '@/components/atoms/GcBareButton.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import GcCanvasHost from '@/components/organisms/GcCanvasHost.vue'
+import GcCanvasControls from '@/components/molecules/GcCanvasControls.vue'
+import GcCanvasMinimap from '@/components/molecules/GcCanvasMinimap.vue'
+import GcCanvasNodeCard from '@/components/molecules/GcCanvasNodeCard.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
+import GcCanvasEdgePath from '@/components/atoms/GcCanvasEdgePath.vue'
+import GcCanvasEdgeLabel from '@/components/atoms/GcCanvasEdgeLabel.vue'
+import GcCanvasPort from '@/components/atoms/GcCanvasPort.vue'
+import { useCanvasViewport } from '@/composables/useCanvasViewport'
 import GcButton from '@/components/atoms/GcButton.vue'
-import { FLOW_CANVAS, FLOW_COPY, FLOW_GROUPS, FLOW_NODE_TYPES, FLOW_STATUS_ICONS } from '@/constants/flows'
+import { FLOW_CANVAS, FLOW_COPY, FLOW_GROUPS, FLOW_NODE_TYPES, flowEdgeLabel } from '@/constants/flows'
 import type { NodeCanvasGraph, NodeCanvasNode } from '@/types/nodeCanvas'
-import { routeFlow } from '@/composables/flowLayout'
+import { flowRoutePath, routeFlow } from '@/composables/flowLayout'
 
 const props = defineProps<{
   graph: NodeCanvasGraph
@@ -30,21 +42,19 @@ const emit = defineEmits<{
   reject: [id: string]
 }>()
 
-const viewport = ref<HTMLElement | null>(null)
-const creatorSearch = ref<HTMLInputElement | null>(null)
+const canvasHost = ref<InstanceType<typeof GcCanvasHost> | null>(null)
+const creatorSearch = ref<InstanceType<typeof GcTextInput> | null>(null)
 const selectedIds = ref<string[]>([])
 const selectedEdge = ref<string | null>(null)
 const hoveredEdge = ref<string | null>(null)
 const creatorOpen = ref(false)
 const creatorQuery = ref('')
 const creatorSource = ref<{ from: string; port: string } | null>(null)
-const zoom = ref<number>(FLOW_CANVAS.initialZoom)
-const pan = ref({ x: 0, y: 0 })
 const wire = ref<{ from: string; port: string; x: number; y: number } | null>(null)
 const box = ref<{ x: number; y: number; width: number; height: number } | null>(null)
 const previews = ref<Record<string, { x: number; y: number }>>({})
 let gesture: {
-  kind: 'node' | 'box' | 'pan'
+  kind: 'node' | 'box'
   x: number
   y: number
   ids: string[]
@@ -73,6 +83,17 @@ const routed = computed(() => routeFlow({ nodes: props.graph.nodes.map(node => (
 const routes = computed(() => new Map(routed.value.routes.map(route => [route.id, route])))
 const sceneWidth = computed(() => routed.value.width)
 const sceneHeight = computed(() => routed.value.height)
+const canvasViewport = useCanvasViewport(() => ({ width: sceneWidth.value, height: sceneHeight.value }),
+  event => props.mode === 'view' || event.altKey, FLOW_CANVAS.minZoom)
+const minimapNodes = computed(() => props.graph.nodes.map(node => ({ id: node.id, ...position(node),
+  width: FLOW_CANVAS.nodeWidth, height: FLOW_CANVAS.nodeHeight, priority: 'primary' as const })))
+const minimapVisible = computed(() => sceneWidth.value > canvasViewport.visibleRect.value.width
+  || sceneHeight.value > canvasViewport.visibleRect.value.height)
+onMounted(() => { const element = canvasHost.value?.element; if (element) canvasViewport.attach(element) })
+let fittedInitially = false
+watch(() => canvasViewport.visibleRect.value.width, width => {
+  if (width > 0 && !fittedInitially) { fittedInitially = true; fit() }
+})
 watch(() => props.graph.nodes.map(node => `${node.id}:${node.x}:${node.y}`).join('|'), () => void nextTick(fit), { immediate: true })
 
 const deleteEdgePosition = computed(() => {
@@ -95,23 +116,19 @@ function portY(node: NodeCanvasNode, index: number): number {
     + (index - (node.outputs.length - 1) / 2) * FLOW_CANVAS.portOffset
 }
 
-function edgePath(id: string): string {
-  const points = routes.value.get(id)?.points
-  return points === undefined ? '' : points.map((point, index) =>
-    `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ')
-}
+function edgePath(id: string): string { return flowRoutePath(routes.value.get(id)?.points) }
 
 function edgeLabel(id: string): { x: number; y: number } | undefined {
   return routes.value.get(id)?.label
 }
 
 function pointAt(clientX: number, clientY: number): { x: number; y: number } {
-  const bounds = viewport.value?.getBoundingClientRect()
+  const bounds = canvasHost.value?.element?.getBoundingClientRect()
   const left = bounds?.left ?? 0
   const top = bounds?.top ?? 0
   return {
-    x: (clientX - left - pan.value.x) / zoom.value,
-    y: (clientY - top - pan.value.y) / zoom.value,
+    x: (clientX - left - canvasViewport.offset.value.x) / canvasViewport.zoom.value,
+    y: (clientY - top - canvasViewport.offset.value.y) / canvasViewport.zoom.value,
   }
 }
 
@@ -124,7 +141,7 @@ function snap(value: number): number {
 }
 
 function selectNode(event: MouseEvent, id: string): void {
-  viewport.value?.focus()
+  canvasHost.value?.element?.focus()
   if (event.shiftKey) {
     selectedIds.value = selectedIds.value.includes(id)
       ? selectedIds.value.filter(selected => selected !== id)
@@ -166,14 +183,10 @@ function startBackground(event: PointerEvent): void {
   selectedIds.value = []
   emit('selection', [])
   emit('select', null)
-  gesture = {
-    kind: props.mode === 'edit' && !event.altKey ? 'box' : 'pan',
-    x: event.clientX, y: event.clientY, ids: [], positions: {},
-  }
-  if (gesture.kind === 'box') {
-    const start = point(event)
-    box.value = { x: start.x, y: start.y, width: 0, height: 0 }
-  }
+  if (props.mode === 'view' || event.altKey) return
+  gesture = { kind: 'box', x: event.clientX, y: event.clientY, ids: [], positions: {} }
+  const start = point(event)
+  box.value = { x: start.x, y: start.y, width: 0, height: 0 }
   ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
 }
 
@@ -183,12 +196,7 @@ function movePointer(event: PointerEvent): void {
     wire.value = { ...wire.value, ...target }
   }
   if (gesture === null) return
-  if (gesture.kind === 'pan') {
-    pan.value = {
-      x: pan.value.x + event.movementX,
-      y: pan.value.y + event.movementY,
-    }
-  } else if (gesture.kind === 'box') {
+  if (gesture.kind === 'box') {
     const start = pointAt(gesture.x, gesture.y)
     const end = point(event)
     box.value = {
@@ -198,8 +206,8 @@ function movePointer(event: PointerEvent): void {
       height: Math.abs(end.y - start.y),
     }
   } else {
-    const dx = (event.clientX - gesture.x) / zoom.value
-    const dy = (event.clientY - gesture.y) / zoom.value
+    const dx = (event.clientX - gesture.x) / canvasViewport.zoom.value
+    const dy = (event.clientY - gesture.y) / canvasViewport.zoom.value
     previews.value = Object.fromEntries(gesture.ids.flatMap(id => {
       const original = gesture?.positions[id]
       return original === undefined ? [] : [[id, { x: snap(original.x + dx), y: snap(original.y + dy) }]]
@@ -254,7 +262,7 @@ function finishWire(event: PointerEvent, to: string): void {
 }
 
 function selectEdge(id: string): void {
-  viewport.value?.focus()
+  canvasHost.value?.element?.focus()
   selectedEdge.value = id
   selectedIds.value = []
   emit('selection', [])
@@ -276,9 +284,9 @@ function insert(type: string, x: number, y: number): void {
 }
 
 function insertAtCenter(type: string): void {
-  const bounds = viewport.value?.getBoundingClientRect()
-  const x = ((bounds?.width ?? sceneWidth.value) / 2 - pan.value.x) / zoom.value
-  const y = ((bounds?.height ?? sceneHeight.value) / 2 - pan.value.y) / zoom.value
+  const bounds = canvasHost.value?.element?.getBoundingClientRect()
+  const x = ((bounds?.width ?? sceneWidth.value) / 2 - canvasViewport.offset.value.x) / canvasViewport.zoom.value
+  const y = ((bounds?.height ?? sceneHeight.value) / 2 - canvasViewport.offset.value.y) / canvasViewport.zoom.value
   insert(type, x, y)
 }
 
@@ -286,9 +294,9 @@ function dropType(event: DragEvent): void {
   if (props.mode !== 'edit') return
   const type = event.dataTransfer?.getData('text/plain')
   if (type === undefined || !FLOW_NODE_TYPES.some(entry => entry.type === type)) return
-  const bounds = viewport.value?.getBoundingClientRect()
-  const x = ((event.clientX - (bounds?.left ?? 0)) - pan.value.x) / zoom.value
-  const y = ((event.clientY - (bounds?.top ?? 0)) - pan.value.y) / zoom.value
+  const bounds = canvasHost.value?.element?.getBoundingClientRect()
+  const x = ((event.clientX - (bounds?.left ?? 0)) - canvasViewport.offset.value.x) / canvasViewport.zoom.value
+  const y = ((event.clientY - (bounds?.top ?? 0)) - canvasViewport.offset.value.y) / canvasViewport.zoom.value
   insert(type, x, y)
 }
 
@@ -336,26 +344,20 @@ function keydown(event: KeyboardEvent): void {
   }
 }
 
-function fit(): void {
-  const bounds = viewport.value?.getBoundingClientRect()
-  if (bounds === undefined || bounds.width <= 0 || bounds.height <= 0) return
-  zoom.value = Math.min(FLOW_CANVAS.maxZoom, Math.max(FLOW_CANVAS.minZoom,
-    Math.min(bounds.width / sceneWidth.value, bounds.height / sceneHeight.value)))
-  pan.value = {
-    x: (bounds.width - sceneWidth.value * zoom.value) / 2,
-    y: (bounds.height - sceneHeight.value * zoom.value) / 2,
-  }
-}
-
+function fit(): void { canvasViewport.fitToView() }
 function changeZoom(direction: -1 | 1): void {
-  zoom.value = Math.max(FLOW_CANVAS.minZoom,
-    Math.min(FLOW_CANVAS.maxZoom, zoom.value + direction * FLOW_CANVAS.zoomStep))
+  const factor = direction < 0 ? 1 / FLOW_CANVAS.zoomFactor : FLOW_CANVAS.zoomFactor
+  const bounds = canvasHost.value?.element?.getBoundingClientRect()
+  if (bounds) canvasViewport.zoomAt(factor, bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
+}
+function centerFromMinimap(point: { x: number; y: number }): void {
+  canvasViewport.centerOn({ left: point.x, top: point.y, width: 0, height: 0 }, false, true)
 }
 </script>
 
 <template>
-  <div
-    ref="viewport"
+  <GcCanvasHost
+    ref="canvasHost"
     class="node-canvas"
     :class="{ 'node-canvas-view': mode === 'view' }"
     :style="{ '--flow-node-width': `${FLOW_CANVAS.nodeWidth}px`, '--flow-node-height': `${FLOW_CANVAS.nodeHeight}px`, '--flow-port-size': `${FLOW_CANVAS.portSize}px` }"
@@ -368,7 +370,7 @@ function changeZoom(direction: -1 | 1): void {
     @dragover.prevent
     @drop="dropType"
   >
-    <div class="node-canvas-stage" :style="{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`, width: `${sceneWidth}px`, height: `${sceneHeight}px` }">
+    <div class="node-canvas-stage" :style="{ transform: `translate(${canvasViewport.offset.value.x}px, ${canvasViewport.offset.value.y}px) scale(${canvasViewport.zoom.value})`, width: `${sceneWidth}px`, height: `${sceneHeight}px` }">
       <svg class="node-canvas-wires" :width="sceneWidth" :height="sceneHeight" @pointerdown="startBackground">
         <template v-for="edge in graph.edges" :key="edge.id">
           <template v-if="nodes.get(edge.from) && nodes.get(edge.to)">
@@ -379,27 +381,26 @@ function changeZoom(direction: -1 | 1): void {
               @click.stop="mode === 'edit' && selectEdge(edge.id)"
               @mouseenter="hoveredEdge = edge.id"
             />
-            <path
+            <GcCanvasEdgePath
               :d="edgePath(edge.id)"
               class="node-canvas-wire"
               :class="{ taken: edge.taken, selected: selectedEdge === edge.id, invalid: invalidEdge(edge.id) }"
             />
-            <text
-              v-if="mode === 'view'"
-              :x="edgeLabel(edge.id)?.x"
-              :y="edgeLabel(edge.id)?.y"
-              class="node-canvas-wire-label"
-            >{{ edge.label }}{{ edge.takenCount ? ` · ${edge.takenCount}` : '' }}</text>
+            <GcCanvasEdgeLabel
+              v-if="mode === 'view' && edgeLabel(edge.id)"
+              :x="edgeLabel(edge.id)!.x" :y="edgeLabel(edge.id)!.y"
+              :label="flowEdgeLabel(edge)"
+            />
           </template>
         </template>
-        <path
+        <GcCanvasEdgePath
           v-if="wire && nodes.get(wire.from)"
           :d="`M ${nodes.get(wire.from)!.x + FLOW_CANVAS.nodeWidth} ${portY(nodes.get(wire.from)!, nodes.get(wire.from)!.outputs.findIndex(output => output.id === wire!.port))} L ${wire.x} ${wire.y}`"
           class="node-canvas-wire draft"
         />
       </svg>
       <div class="node-canvas-background" @pointerdown="startBackground" />
-      <article
+      <GcCanvasNodeCard
         v-for="node in graph.nodes"
         :key="node.id"
         class="node-canvas-card"
@@ -410,16 +411,16 @@ function changeZoom(direction: -1 | 1): void {
         @dblclick.stop="focusNode(node.id)"
         @pointerdown.stop="startNode($event, node.id)"
       >
-        <span class="node-canvas-icon">{{ node.icon }}</span>
+        <span class="node-canvas-icon"><GcIcon name="agents" size="row" /></span>
         <strong>{{ node.label }}</strong>
         <small>{{ node.subtitle }}<span v-if="node.attemptLabel"> · {{ node.attemptLabel }}</span><span v-if="node.durationLabel"> · {{ node.durationLabel }}</span></small>
-        <span v-if="mode === 'view'" class="node-canvas-status" :aria-label="node.state">{{ FLOW_STATUS_ICONS[node.state] }}</span>
+        <GcStatusPill v-if="mode === 'view'" class="node-canvas-status" :tone="node.state === 'done' ? 'passed' : node.state === 'failed' || node.state === 'attention' ? 'failed' : node.state === 'running' || node.state === 'waiting' ? 'running' : 'neutral'" :label="node.state"><GcIcon :name="node.state === 'done' ? 'check' : node.state === 'failed' ? 'failed' : node.state === 'attention' ? 'warning' : 'clock'" size="chip" /></GcStatusPill>
         <div v-if="mode === 'view' && node.checkpoint" class="node-canvas-checkpoint">
-          <button type="button" :aria-label="FLOW_COPY.approve" @click.stop="emit('approve', node.id)">{{ FLOW_COPY.approve }}</button>
-          <button type="button" :aria-label="FLOW_COPY.reject" @click.stop="emit('reject', node.id)">{{ FLOW_COPY.reject }}</button>
+          <GcBareButton type="button" :aria-label="FLOW_COPY.approve" @click.stop="emit('approve', node.id)">{{ FLOW_COPY.approve }}</GcBareButton>
+          <GcBareButton type="button" :aria-label="FLOW_COPY.reject" @click.stop="emit('reject', node.id)">{{ FLOW_COPY.reject }}</GcBareButton>
         </div>
         <span v-if="node.problems.length" class="node-canvas-invalid" :title="node.problems.join('; ')">{{ FLOW_COPY.invalidNode }}</span>
-        <button
+        <GcCanvasPort
           v-if="mode === 'edit' && node.input"
           type="button"
           class="node-canvas-port input"
@@ -429,7 +430,7 @@ function changeZoom(direction: -1 | 1): void {
           @pointerdown.stop
         />
         <template v-if="mode === 'edit'">
-          <button
+          <GcCanvasPort
             v-for="(output, index) in node.outputs"
             :key="output.id"
             type="button"
@@ -441,39 +442,41 @@ function changeZoom(direction: -1 | 1): void {
             @dragover.prevent
             @drop="dropOnPort($event, node.id, output.id)"
             @click.stop="openCreator(node.id, output.id)"
-          ><span>{{ output.label }}</span></button>
+          ><span>{{ output.label }}</span></GcCanvasPort>
         </template>
-      </article>
+      </GcCanvasNodeCard>
       <div
         v-if="box && mode === 'edit'"
         class="node-canvas-selection"
         :style="{ left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` }"
       />
-      <button
+      <GcBareButton
         v-if="mode === 'edit' && selectedEdge && deleteEdgePosition"
         type="button"
         class="node-canvas-edge-delete"
         :style="{ left: `${deleteEdgePosition.x}px`, top: `${deleteEdgePosition.y}px` }"
         :aria-label="FLOW_COPY.deleteEdge"
         @click="emit('deleteEdge', deleteEdgePosition.id)"
-      >×</button>
+      >×</GcBareButton>
     </div>
     <div class="node-canvas-tools">
       <GcButton v-if="mode === 'edit'" size="row" :aria-label="FLOW_COPY.creator" data-ui="flow.add-node" @click="openCreator()">{{ FLOW_COPY.creator }}</GcButton>
-      <GcButton  :aria-label="FLOW_COPY.zoomOut" @click="changeZoom(-1)">−</GcButton>
-      <GcButton  :aria-label="FLOW_COPY.zoomIn" @click="changeZoom(1)">+</GcButton>
-      <GcButton  :aria-label="FLOW_COPY.fit" @click="fit">{{ FLOW_COPY.fit }}</GcButton>
-      <GcButton v-if="mode === 'edit'" size="row" :aria-label="FLOW_COPY.autoLayout" @click="emit('layout')">{{ FLOW_COPY.autoLayout }}</GcButton>
+      <GcCanvasControls :zoom-percent="Math.round(canvasViewport.zoom.value * FLOW_CANVAS.percent)"
+        :auto-layout="mode === 'edit'" :auto-layout-label="FLOW_COPY.autoLayout"
+        @zoom-out="changeZoom(-1)" @zoom-in="changeZoom(1)" @fit="fit" @layout="emit('layout')" />
     </div>
+    <GcCanvasMinimap v-if="minimapVisible && mode === 'view'" class="node-canvas-minimap"
+      :nodes="minimapNodes" :content-width="sceneWidth" :content-height="sceneHeight"
+      :visible-rect="canvasViewport.visibleRect.value" @center="centerFromMinimap" />
     <ul v-if="invalidEdges.length" class="node-canvas-problems">
       <li v-for="edge in invalidEdges" :key="edge.id">{{ FLOW_COPY.invalidConnection }}: {{ edge.id }}</li>
     </ul>
     <div v-if="creatorOpen && mode === 'edit'" class="node-canvas-creator" data-ui="flow.node-creator">
-      <input ref="creatorSearch" v-model="creatorQuery" type="search" :placeholder="FLOW_COPY.searchNodes" :aria-label="FLOW_COPY.searchNodes">
+      <GcTextInput ref="creatorSearch" v-model="creatorQuery" type="search" :placeholder="FLOW_COPY.searchNodes" :aria-label="FLOW_COPY.searchNodes" />
       <template v-for="group in FLOW_GROUPS" :key="group">
         <section v-if="filteredTypes.some(type => type.group === group)">
           <h4>{{ group }}</h4>
-          <button
+          <GcBareButton
             v-for="type in filteredTypes.filter(item => item.group === group)"
             :key="type.type"
             type="button"
@@ -481,11 +484,11 @@ function changeZoom(direction: -1 | 1): void {
             :data-type="type.type"
             @dragstart="$event.dataTransfer?.setData('text/plain', type.type)"
             @click="insertAtCenter(type.type)"
-          >{{ type.icon }} {{ type.label }}</button>
+          >{{ type.icon }} {{ type.label }}</GcBareButton>
         </section>
       </template>
     </div>
-  </div>
+  </GcCanvasHost>
 </template>
 
 <style scoped>
@@ -505,13 +508,14 @@ function changeZoom(direction: -1 | 1): void {
 .node-canvas-card.running, .node-canvas-card.waiting { border-color: var(--gc-amber); }
 .node-canvas-card.done { border-color: var(--gc-green); }
 .node-canvas-icon { grid-row: 1 / 3; display: grid; place-items: center; width: var(--gc-size-28); height: var(--gc-size-28); border-radius: var(--gc-size-6); background: var(--gc-acbg); color: var(--gc-ac2); }
-.node-canvas-card strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-12); }
+.node-canvas-card strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-14); }
 .node-canvas-card small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .node-canvas-invalid { position: absolute; right: var(--gc-size-4); top: calc(-1 * var(--gc-size-8)); border-radius: var(--gc-size-4); background: var(--gc-red); color: var(--gc-elev); padding: 0 var(--gc-size-4); font-size: var(--gc-size-11); }
 .node-canvas-port { position: absolute; top: 50%; display: grid; place-items: center; width: var(--flow-port-size); height: var(--flow-port-size); border: var(--gc-size-2) solid var(--gc-ac); border-radius: 50%; background: var(--gc-elev); transform: translateY(-50%); }
 .node-canvas-port.input { left: calc(-1 * var(--gc-size-12)); }
 .node-canvas-port.output { right: calc(-1 * var(--gc-size-12)); }
 .node-canvas-port.output span { position: absolute; left: var(--gc-size-24); padding: var(--gc-size-2) var(--gc-size-4); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx2); font-size: var(--gc-size-10); white-space: nowrap; }
+.node-canvas-minimap { position: absolute; right: var(--gc-size-12); bottom: var(--gc-size-12); }
 .node-canvas-tools { position: absolute; left: var(--gc-size-12); bottom: var(--gc-size-12); display: flex; gap: var(--gc-size-4); padding: var(--gc-size-4); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); }
 .node-canvas-problems { position: absolute; right: var(--gc-size-12); bottom: var(--gc-size-12); max-width: var(--gc-size-260); padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-red); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-red); font-size: var(--gc-size-11); }
 .node-canvas-creator { position: absolute; left: var(--gc-size-12); bottom: var(--gc-size-56); width: var(--gc-size-260); max-height: 60%; overflow: auto; padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); box-shadow: 0 var(--gc-size-4) var(--gc-size-16) var(--gc-shadow); }

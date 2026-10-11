@@ -1,12 +1,13 @@
 <script setup lang="ts" generic="T extends string">
+import GcSelect from '@/components/atoms/GcSelect.vue'
 defineProps<{ label: string; options: readonly { value: T; label: string; disabled?: boolean }[]; disabled?: boolean }>()
 const model = defineModel<T>({ required: true })
 </script>
 
 <template>
-  <select v-model="model" class="gc-settings-select" :aria-label="label" :disabled="disabled">
+  <GcSelect :model-value="model" @update:model-value="model = $event as T" class="gc-settings-select" :aria-label="label" :disabled="disabled">
     <option v-for="option in options" :key="option.value" :value="option.value" :disabled="option.disabled">{{ option.label }}</option>
-  </select>
+  </GcSelect>
 </template>
 
 <style scoped>

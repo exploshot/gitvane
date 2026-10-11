@@ -260,10 +260,10 @@ it.each(['deleteWordBackward', 'deleteWordForward', 'deleteSoftLineBackward',
 })
 
 it('resets every hunk to a whole-file side even when surrounding text differs', async () => {
+  const chosen = 'changed\nextra\ntheirs-a\nmiddle\ntheirs-b\nend'
   const wrapper = editor('head\nours-a\nmiddle\nours-b\nend', [
     hunk('ours-a\n', 'theirs-a\n', 1, 2, 2, 3), hunk('ours-b\n', 'theirs-b\n', 3, 4, 4, 5),
-  ])
-  const chosen = 'changed\nextra\ntheirs-a\nmiddle\ntheirs-b\nend'
+  ], chosen)
   await wrapper.setProps({ choice: 'theirs', text: chosen })
   expect(wrapper.find('[data-merged-unavailable]').exists()).toBe(false)
   expect(wrapper.get<HTMLTextAreaElement>('[data-merged-text]').element.value).toBe(chosen)

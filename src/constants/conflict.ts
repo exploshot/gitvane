@@ -21,6 +21,7 @@ export const FIRST_LINE_NUMBER = 1
 export const EMPTY_COUNT = 0
 export const PROGRESS_MIN = 0
 export const PROGRESS_MAX = 100
+export const CONFLICT_WORD_TOKENS = /\s+|[^\s]+/gu
 
 export const CONFLICT_COPY = {
   heading: 'Resolve conflicts',
@@ -58,7 +59,22 @@ export const CONFLICT_COPY = {
   unresolved: 'Unresolved',
   editable: 'editable',
   resultLabel: 'Result',
+  resultEditorLabel: 'Result editor. Line markers: B base, O ours, T theirs, M edited, ! unresolved.',
   lineNumber: 'Line',
+  provenance: {
+    ancestor: 'Base',
+    ours: 'Ours',
+    theirs: 'Theirs',
+    manual: 'Edited',
+    unresolved: 'Unresolved hunk',
+  },
+  markers: {
+    ancestor: 'B',
+    ours: 'O',
+    theirs: 'T',
+    manual: 'M',
+    unresolved: '!',
+  },
   ancestorPresent: 'Common ancestor available',
   hunkCount: (count: number) => `${count}`,
   sides: {
@@ -102,16 +118,33 @@ export const CONFLICT_SIDE_TONES = {
   ancestor: {
     header: 'bg-elev text-tx2',
     accent: 'bg-elev2 text-tx2',
+    line: 'bg-elev text-tx',
+    emphasis: 'bg-elev2 font-semibold underline decoration-bd2',
+    marker: 'border-bd2 text-tx2',
   },
   ours: {
     header: 'bg-ours-bg text-blue',
     accent: 'bg-ours-bg text-blue',
+    line: 'bg-ours-bg text-tx',
+    emphasis: 'bg-ours-bg font-semibold underline decoration-blue',
+    marker: 'border-blue text-tx',
   },
   theirs: {
     header: 'bg-theirs-bg text-green',
     accent: 'bg-theirs-bg text-green',
+    line: 'bg-theirs-bg text-tx',
+    emphasis: 'bg-theirs-bg font-semibold underline decoration-green',
+    marker: 'border-green text-tx',
   },
-} as const satisfies Record<ConflictSide, { header: string; accent: string }>
+} as const satisfies Record<ConflictSide, { header: string; accent: string; line: string; emphasis: string; marker: string }>
+
+export const CONFLICT_RESULT_TONES = {
+  ancestor: CONFLICT_SIDE_TONES.ancestor,
+  ours: CONFLICT_SIDE_TONES.ours,
+  theirs: CONFLICT_SIDE_TONES.theirs,
+  manual: { line: 'bg-acbg text-tx', marker: 'border-ac text-tx' },
+  unresolved: { line: 'bg-diff-hunk-bg text-tx', marker: 'border-diff-hunk text-tx' },
+} as const
 
 export const CONFLICT_LAYOUT = {
   bar: 'h-gc-56',
@@ -119,6 +152,7 @@ export const CONFLICT_LAYOUT = {
   progressTrack: 'h-gc-6 w-gc-120',
   paneHeader: 'h-gc-34',
   gutter: 'w-gc-30',
+  provenanceGutter: 'w-gc-20',
   sidePane: 'flex-1',
   resultPane: 'flex-[1.15]',
 } as const

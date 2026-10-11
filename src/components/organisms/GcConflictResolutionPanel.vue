@@ -72,6 +72,33 @@ const paneText = computed<ConflictHunkText>(() => {
   if (row === null) return { ancestor: null, ours: null, theirs: null }
   return row.hunks[selectedHunkIndex.value] ?? { ancestor: row.ancestor, ours: row.ours, theirs: row.theirs }
 })
+const selectedChoice = computed<ConflictChoiceKind | null>(() => selectedPath.value === null
+  ? null : choices.value[selectedPath.value] ?? null)
+const resultText = computed(() => {
+  const row = selectedRow.value
+  if (row === null) return ''
+  if (selectedChoice.value === 'ours') return row.ours ?? ''
+  if (selectedChoice.value === 'theirs') return row.theirs ?? ''
+  return mergedFor(row.conflict.path)
+})
+
+function updateResult(text: string): void {
+  const row = selectedRow.value
+  if (row === null) return
+  store.updateMergedText(row.conflict.path, text)
+  if (selectedChoice.value === 'ours' || selectedChoice.value === 'theirs') {
+    store.chooseSide(row.conflict.path, 'merged')
+  }
+}
+
+function chooseMerged(): void {
+  const row = selectedRow.value
+  if (row === null) return
+  if (selectedChoice.value === 'ours' || selectedChoice.value === 'theirs') {
+    store.updateMergedText(row.conflict.path, resultText.value)
+  }
+  store.chooseSide(row.conflict.path, 'merged')
+}
 
 function isResolved(path: string): boolean {
   return Object.hasOwn(choices.value, path)
@@ -152,17 +179,22 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
             />
             <GcConflictSidePane
               side="ours" :branch="oursBranch" :text="paneText.ours" :binary="selectedRow.binary"
+              :compare-text="paneText.theirs"
               :action="CONFLICT_COPY.choices.ours" :active="isChosen(selectedRow.conflict.path, 'ours')"
               @choose="selectedRow !== null && store.chooseSide(selectedRow.conflict.path, 'ours')"
             />
             <GcConflictMergedEditor
-              v-if="!selectedRow.binary" :text="mergedFor(selectedRow.conflict.path)"
+              v-if="!selectedRow.binary" :text="resultText" :choice="selectedChoice"
+              :ancestor="selectedRow.ancestor" :ours="selectedRow.ours" :theirs="selectedRow.theirs"
+              :hunk="selectedRow.hunks[selectedHunkIndex] ?? null" :hunk-index="selectedHunkIndex"
+              :path="selectedRow.conflict.path"
               :active="isChosen(selectedRow.conflict.path, 'merged')"
-              @choose="selectedRow !== null && store.chooseSide(selectedRow.conflict.path, 'merged')"
-              @update="selectedRow !== null && store.updateMergedText(selectedRow.conflict.path, $event)"
+              @choose="chooseMerged"
+              @update="updateResult"
             />
             <GcConflictSidePane
               side="theirs" :branch="theirsBranch" :text="paneText.theirs" :binary="selectedRow.binary"
+              :compare-text="paneText.ours"
               :action="CONFLICT_COPY.choices.theirs" :active="isChosen(selectedRow.conflict.path, 'theirs')"
               @choose="selectedRow !== null && store.chooseSide(selectedRow.conflict.path, 'theirs')"
             />
